@@ -416,14 +416,24 @@ export function createRender(ctx) {
   function paint(blocks) {
     const list = S.historyList;
     const units = listUnits(blocks, ui.historyListHtml);
+    const usable = (unit) => unit.nodes.every((node) => node.parentNode === list && !forgotten.has(node));
+    // Units unchanged in their place keep their nodes at once; from the first
+    // difference on, the rest find theirs by key.
+    let same = 0;
+    for (const old of paintedUnits) {
+      const unit = units[same];
+      if (!unit || unit.key !== old.key || unit.sig !== old.sig || !usable(old)) break;
+      unit.nodes = old.nodes;
+      same += 1;
+    }
     const spare = new Map();
-    for (const unit of paintedUnits) {
-      if (!unit.nodes.every((node) => node.parentNode === list && !forgotten.has(node))) continue;
+    for (const unit of paintedUnits.slice(same)) {
+      if (!usable(unit)) continue;
       if (!spare.has(unit.key)) spare.set(unit.key, []);
       spare.get(unit.key).push(unit);
     }
     const fresh = [];
-    for (const unit of units) {
+    for (const unit of units.slice(same)) {
       const old = spare.get(unit.key)?.shift();
       if (old && old.sig === unit.sig) unit.nodes = old.nodes;
       else fresh.push(unit);
