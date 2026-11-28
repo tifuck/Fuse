@@ -66,8 +66,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-history-filters { margin: 0 !important; padding: 0 0.35rem !important; }
   & .chat-history-filters select { height: 1.5rem !important; border-radius: var(--tl-r) !important; font-size: var(--tl-fs-sm) !important; color: var(--mute); }
   & .chat-history-kicker { padding: 0.6rem 1.1rem 0.15rem !important; color: var(--mute); font: 0.75rem/1.75rem var(--mono) !important; text-transform: none !important; letter-spacing: 0 !important; }
-  & .chat-history-list { padding: 0 0.5rem 0.5rem !important; }
-  & .chat-history-item { min-height: var(--tl-row) !important; margin: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
+  & .chat-history-list { --history-row-gap: 0px; padding: 0 0.5rem 0.5rem !important; }
+  & .chat-history-item { min-height: var(--tl-row) !important; margin: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; contain-intrinsic-block-size: auto var(--tl-row); }
   & .chat-history-item::before, & .chat-history-item::after { content: none !important; }
   & .chat-history-item:hover, & .chat-history-item:focus-within { background: var(--tl-soft) !important; }
   & .chat-history-item.is-on { background: var(--tl-soft) !important; box-shadow: inset 2px 0 0 var(--tl-ac) !important; }
