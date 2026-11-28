@@ -524,6 +524,7 @@ class _Kernel:
 
     async def _read(self) -> None:
         # The worker runs model code: every line from it is checked like input.
+        bad = True
         try:
             while line := await self.proc.stdout.readline():
                 msg = json.loads(line)
@@ -548,9 +549,12 @@ class _Kernel:
                                                                    "running to make this call."})})
                     continue
                 run.on_call(msg)
+            else:
+                # Its output ended: the process is ending on its own.
+                bad = False
         except (ValueError, RecursionError, KeyError):
             pass
-        if self.proc.returncode is None and not self.killed:
+        if bad and self.proc.returncode is None and not self.killed:
             # A line the worker should never send (or one past the pipe's limit):
             # it no longer runs as built.
             self.kill("it sent a message it should not")
