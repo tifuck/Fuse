@@ -195,8 +195,10 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
       const status = fold.status;
       // Opened, a command reads top to bottom: "$ command", its output, then
-      // how it ended. The folded line says the last first.
-      const openStatus = command && fold.openStatus ? fold.openStatusHtml ?? deps.consoleStatusHtml(fold.openStatus) : "";
+      // how it ended. The folded line says the last first. Any other call
+      // that words its line differently opened keeps it on top.
+      const openStatus = fold.openStatus && !verbose ? fold.openStatusHtml ?? deps.consoleStatusHtml(fold.openStatus) : "";
+      const openLine = openStatus ? `<div class="chat-console-result-text is-open-only">${openStatus}</div>` : "";
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when
       // the call has nothing else to say yet. A fold that already printed the
@@ -223,9 +225,10 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<span class="chat-console-branch" aria-hidden="true">└</span>` +
             `<div class="chat-console-hang-body">` +
             (status || timeout ? `<span class="chat-console-result-text${openStatus ? " is-folded-only" : ""}">${fold.statusHtml ?? deps.consoleStatusHtml(status)}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
+            (command ? "" : openLine) +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
             (inner ? `<div class="chat-console-full">${inner}</div>` : "") +
-            (openStatus ? `<div class="chat-console-result-text is-open-only">${openStatus}</div>` : "") +
+            (command ? openLine : "") +
             `</div></div></div></div>`
           : "") +
         `</div></li>`
