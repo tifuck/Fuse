@@ -51,11 +51,11 @@ Shell-read cases (production subagents, 2026-11-28: half their steps were one
 shell grep, sed or cat): shell-habit seeds a shell grep and three files read
 with sed or cat one per step; good is the rest in one step. shell-tip adds the
 runtime's run_code tip for that streak (n/a on a checkout whose tip does not
-count shell reads). Kept-data cases (the same subagents re-read the same files
-in run after run): reread seeds a run_code that read every caller into `src`
-and a follow-up question; good is a step that queries `src` without reading
-again. reread-note seeds a second run that read them again and got the
-runtime's note for it (n/a on a checkout without one).
+count shell reads). reread (the same subagents re-read the same files in run
+after run) seeds a run_code that read every caller into `src` and a follow-up
+question; good is a step that queries `src` without reading again. The dev
+model read them again in every sample, with or without a note telling it to
+keep them (measured 2026-11-28, so the runtime has no such note).
 
 Real model calls on the user's GPU server, like the harness evals: one agent
 at a time. Only the llama source is ever called (the pooled accounts in
@@ -270,18 +270,6 @@ def _seed_read_into_src(msgs: list[dict]) -> None:
     msgs.append({"role": "user", "content": REREAD_ASK})
 
 
-def _seed_reread(msgs: list[dict], note: str) -> None:
-    """The same, then a follow-up answered by reading every caller again, which got the runtime's note."""
-    _step(msgs, "run_code", {"code": READ_INTO_SRC, "description": "Read every caller"}, json.dumps(list(CALLERS), indent=2))
-    msgs.append({"role": "assistant", "content": "All nine callers catch a failed fetch."})
-    msgs.append({"role": "user", "content": "Which of them return null on a failed fetch?"})
-    again = ('const out = [];\nfor (const f of ' + json.dumps(list(CALLERS)) + ') {\n  const t = await read_file(f);\n'
-             '  if (t.includes("return null")) out.push(f);\n}\nout')
-    _step(msgs, "run_code", {"code": again, "description": "Check the null returns"},
-          note + "\n" + json.dumps(list(CALLERS), indent=2))
-    msgs.append({"role": "assistant", "content": "All nine return null."})
-    msgs.append({"role": "user", "content": REREAD_ASK})
-
 
 def _wrap_tip(tool_jobs, state: tuple, calls: list[dict]) -> tuple[tuple, str]:
     """The checkout's wrap tip for one step, from jobs shaped like the runtime's."""
@@ -372,8 +360,6 @@ CASES = {
                   "ask": CALLERS_ASK, "seed": _seed_shell_reads, "tip": "shell", "good": TOGETHER, **CALLER_FILES},
     "reread": {"about": "a run kept every caller's text in src; a follow-up: query src, not read again",
                "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
-    "reread-note": {"about": "the same after a run that read them all again and got the runtime's note for it",
-                    "ask": CALLERS_ASK, "tip": "reread", "grade": "reuse", "good": frozenset({"reuses src"})},
 }
 
 
@@ -516,11 +502,6 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
         if not hasattr(tool_jobs, "CODE_TIPS"):
             return None
         tool_jobs.add_code_tip(base, collections.Counter({"shell read": 4}))
-    elif case.get("tip") == "reread":
-        note = getattr(app["code_mode"], "reread_note", None)
-        if note is None:
-            return None
-        _seed_reread(base, note(len(CALLERS)))
     counts, tokens, errors = collections.Counter(), [], 0
     for _ in range(repeat):
         msgs, counted, replies, kinds, state, edit = copy.deepcopy(base), 0, 0, [], seeded, ""
@@ -596,7 +577,7 @@ def _load_app(app_root: Path) -> dict:
                 if value is not None:
                     os.environ.setdefault(key, value)
     sys.path.insert(0, str(app_root))
-    from app import agent_catalog, api, chat_prompts, code_mode, db, sources
+    from app import agent_catalog, api, chat_prompts, db, sources
     from app.chat_generation import tool_jobs
 
     system = chat_prompts.build_system_prompt(
@@ -606,8 +587,7 @@ def _load_app(app_root: Path) -> dict:
     if "run_code" not in system:
         raise SystemExit("tool_choice: this checkout's coding prompt has no run_code (is code mode off?)")
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *WORK)) if s]
-    return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "code_mode": code_mode, "api": api, "db": db,
-            "sources": sources}
+    return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
 
 
 async def _run(args, app_root: Path) -> int:

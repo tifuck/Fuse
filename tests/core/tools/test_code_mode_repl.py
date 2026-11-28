@@ -357,19 +357,6 @@ def test_read_result_called_as_a_tool_reads_the_kept_text_and_says_where_the_res
     assert trace["status"] == "error" and text.startswith(f"no kept result {ident}")
 
 
-def test_a_run_that_reads_again_what_an_earlier_run_read_is_told_to_keep_it_in_a_variable():
-    reads = "for (const f of ['a', 'b', 'c', 'd']) await read_file(f);\n'read'"
-    out = runs(reads, reads, "await search_replace({path: 'a', old_string: 'x', new_string: 'y'});\n" + reads,
-               "await run_terminal_command('npm test');\n" + reads, "await run_terminal_command('grep -n x a');\n" + reads,
-               reads, reads)
-    assert "[Fuse: this run read" not in out[0]
-    assert "this run read 4 files that an earlier run_code in this chat already read" in out[1]
-    # An edit makes its file new to read; a command that may change files makes them all new; a shell read does not.
-    assert "this run read 3 files" in out[2]
-    assert "[Fuse: this run read" not in out[3]
-    # At most REREAD_NOTES a REPL.
-    assert sum("[Fuse: this run read" in text for text in out) == code_mode.REREAD_NOTES
-
 
 def test_calls_a_run_makes_in_the_background_cannot_ask_for_permission(ssh_host, monkeypatch):
     from tests.core.tools.test_code_mode_runner import _Connected

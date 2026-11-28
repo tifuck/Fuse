@@ -212,10 +212,6 @@ text in memory for 30 minutes, per user and chat, and a later
 run reads the rest with `read_result(id, {offset, limit})`; a model that calls
 `read_result({id, offset, limit})` as a tool of its own gets the same page and
 where the rest starts (`code_mode.read_direct`), since the cut notes name it.
-A kernel tracks what its runs read (`_Kernel.note_call`: an edit or write
-forgets that file, a command that is not a shell read forgets them all); a run
-that read `REREAD_NOTE_AFTER` (3) files an earlier run read, unchanged since,
-opens with a note to keep them in a variable (`REREAD_NOTES` = 3 a kernel).
 The worker sandboxes
 itself with its own empty network namespace and uid 65534, which needs a server
 running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
