@@ -7,6 +7,7 @@ worker runs the code, nothing reaches a host); several runs of one chat go
 in one event loop, as a chat's turns do in the server.
 """
 import asyncio
+import collections
 import json
 
 from app import chat_tools, code_mode, command_jobs
@@ -333,8 +334,41 @@ def test_a_code_job_reports_its_whole_result_and_its_own_name():
 
 def test_a_run_code_helper_called_as_a_tool_is_told_to_call_it_in_code(monkeypatch):
     monkeypatch.setattr(code_mode, "available", lambda: True)
-    text, trace = chat_tools.unknown_tool_reply("read_result", '{"id": "r_1"}', coding=True)
-    assert "read_result is a function inside run_code's code, not a tool" in text and trace["kind"] == "unknown_tool"
+    text, trace = chat_tools.unknown_tool_reply("sh", '{"command": "ls"}', coding=True)
+    assert "sh is a function inside run_code's code, not a tool" in text and trace["kind"] == "unknown_tool"
+
+
+def test_read_result_called_as_a_tool_reads_the_kept_text_and_says_where_the_rest_starts(ssh_host, monkeypatch):
+    monkeypatch.setattr(code_mode, "_kept", collections.OrderedDict())
+    owner = (ssh_host.uid, 7)
+    ident = code_mode.keep(owner, "a" * 30 + "b" * 30)
+
+    def call(args, thread_id=7):
+        return asyncio.run(chat_tools.execute_tool("read_result", json.dumps(args), user_id=ssh_host.uid,
+                                                   allowed_urls=set(), coding=True, thread_id=thread_id))
+
+    text, trace = call({"id": ident, "offset": 20, "limit": 20})
+    assert text.startswith("a" * 10 + "b" * 10) and trace["status"] == "done"
+    assert f'read_result with {{id: "{ident}", offset: 40}} reads on' in text
+    text, _ = call({"id": ident, "offset": 40})
+    assert text == "b" * 20
+    # Another chat's kept text is not there for it.
+    text, trace = call({"id": ident}, thread_id=8)
+    assert trace["status"] == "error" and text.startswith(f"no kept result {ident}")
+
+
+def test_a_run_that_reads_again_what_an_earlier_run_read_is_told_to_keep_it_in_a_variable():
+    reads = "for (const f of ['a', 'b', 'c', 'd']) await read_file(f);\n'read'"
+    out = runs(reads, reads, "await search_replace({path: 'a', old_string: 'x', new_string: 'y'});\n" + reads,
+               "await run_terminal_command('npm test');\n" + reads, "await run_terminal_command('grep -n x a');\n" + reads,
+               reads, reads)
+    assert "[Fuse: this run read" not in out[0]
+    assert "this run read 4 files that an earlier run_code in this chat already read" in out[1]
+    # An edit makes its file new to read; a command that may change files makes them all new; a shell read does not.
+    assert "this run read 3 files" in out[2]
+    assert "[Fuse: this run read" not in out[3]
+    # At most REREAD_NOTES a REPL.
+    assert sum("[Fuse: this run read" in text for text in out) == code_mode.REREAD_NOTES
 
 
 def test_calls_a_run_makes_in_the_background_cannot_ask_for_permission(ssh_host, monkeypatch):

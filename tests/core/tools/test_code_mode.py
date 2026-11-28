@@ -236,6 +236,17 @@ def test_a_script_that_never_yields_is_stopped_without_holding_the_event_loop():
     assert turns > 100, "the server's event loop stalled while the script spun"
 
 
+def test_an_explore_subagent_is_told_to_search_and_read_with_the_file_tools_not_the_shell():
+    base = dict(instructions="", profile="", thread_context="", tools=[], coding=True, project_session=True,
+                bound_label="box", loaded_tools=["read_file"], subagent=True)
+    code = chat_prompts.build_system_prompt(**base, code_mode=True, subagent_type="explore")
+    assert "use the file functions (list_dir, grep, glob, read_file) — not shell with ls/find/rg/grep/cat/sed" in code
+    direct = chat_prompts.build_system_prompt(**base, code_mode=False, subagent_type="explore")
+    assert "Use `list_dir`, `grep`, `glob`, and `read_file` — not shell" in direct
+    # A plan agent has no shell to search with.
+    assert "not shell with" not in chat_prompts.build_system_prompt(**base, code_mode=True, subagent_type="plan")
+
+
 def test_the_coding_prompt_names_run_code_only_when_it_is_available():
     base = dict(instructions="", profile="", thread_context="", tools=[], coding=True, project_session=True,
                 bound_label="box", loaded_tools=["read_file"])
@@ -438,24 +449,45 @@ def test_a_run_cut_off_mid_way_shows_the_exit_code_of_each_finished_command():
     assert result["content"].endswith("- run_terminal_command make deploy: outcome unknown\n- run_terminal_command npm test: done, exit 1")
 
 
-def test_the_run_code_tip_counts_file_calls_made_one_per_step_and_never_after_a_run_code_that_worked():
-    def jobs(*names, status="done"):
-        return [ToolJob(0, f"c{i}", name, "{}", f"ts_{i}", trace={"status": status}) for i, name in enumerate(names)]
+def test_the_run_code_tip_follows_file_calls_and_shell_reads_made_one_per_step():
+    def jobs(*names, status="done", command=""):
+        return [ToolJob(0, f"c{i}", name, json.dumps({"command": command}), f"ts_{i}", trace={"status": status})
+                for i, name in enumerate(names)]
 
-    seen = collections.Counter()
-    for step in (("read_file",), ("read_file",), ("grep",)):
-        seen = tool_jobs.code_tip_count(jobs(*step), seen)
-    assert seen == collections.Counter(read_file=2, grep=1)
-    # A call made beside others already shares a round trip: file calls together, or a write next to the
-    # command that runs it.
-    for step in (("read_file", "grep", "glob"), ("write_file", "run_terminal_command"), ("read_file", "web_search")):
-        assert tool_jobs.code_tip_count(jobs(*step), seen) == seen
-    # A model that gives up on code after a failed run still gets the tip.
-    assert tool_jobs.code_tip_count(jobs("run_code", status="error"), seen) == seen
-    assert tool_jobs.code_tip_count(jobs("run_code", "read_file"), seen) is None
+    def code(calls):
+        head = ToolJob(0, "c0", "run_code", "{}", "ts_0", trace={"status": "done"})
+        return [head] + [ToolJob(0, "c0", "read_file", "{}", f"ts_0_c{n}", parent="ts_0", trace={"status": "done"})
+                         for n in range(calls)]
+
+    state = (collections.Counter(), 0)
+    for step in (jobs("read_file"), jobs("grep"), jobs("run_terminal_command", command="cd src && sed -n '1,40p' a.js")):
+        state = tool_jobs.code_tip_count(step, state)
+    assert state == (collections.Counter({"read_file": 1, "grep": 1, "shell read": 1}), 0)
+    # A command that is not a read, a failed run or a run of one call leave the row; a model that gives up on code
+    # after a failed run still gets the tip.
+    for step in (jobs("run_terminal_command", command="npm test"), jobs("run_code", status="error"), code(1)):
+        assert tool_jobs.code_tip_count(step, state) == state
+    # A step of several calls, or a run_code that made several, ends it: a write next to the command that runs it
+    # already shares a round trip.
+    for step in (jobs("read_file", "grep", "glob"), jobs("write_file", "run_terminal_command"), code(2)):
+        assert tool_jobs.code_tip_count(step, state) == (collections.Counter(), 0)
     msgs = [{"role": "assistant"}, {"role": "tool", "content": "ok"}]
-    tool_jobs.add_code_tip(msgs, seen)
-    assert "3 file calls one per step this turn (2 read_file, 1 grep)" in msgs[1]["content"]
+    tool_jobs.add_code_tip(msgs, state[0])
+    assert "Your last 3 steps were one call each (" in msgs[1]["content"]
+    assert "1 shell read" in msgs[1]["content"] and "rather than shell grep, sed or cat" in msgs[1]["content"]
+
+
+def test_the_run_code_tip_comes_back_after_each_streak_up_to_the_turns_limit():
+    def lone(i):
+        return [ToolJob(0, f"c{i}", "run_terminal_command", json.dumps({"command": f"grep -n x f{i}"}), f"ts_{i}",
+                        trace={"status": "done"})]
+
+    state, tips = (collections.Counter(), 0), 0
+    for i in range(3 * (tool_jobs.CODE_TIPS + 2)):
+        msgs = [{"role": "assistant"}, {"role": "tool", "content": "ok"}]
+        _, _, state = tool_jobs.add_step_tip(msgs, lone(i), None, None, state)
+        tips += "[Fuse] Your last 3 steps" in msgs[1]["content"]
+    assert tips == tool_jobs.CODE_TIPS
 
 
 def test_the_wrap_tip_follows_run_code_calls_in_a_row_that_only_passed_one_call_through():
@@ -497,7 +529,7 @@ def test_a_wrapped_sh_gets_the_wrap_tip_without_the_exit_code_claim_and_a_failed
 def test_a_call_the_step_gate_held_back_counts_for_no_tip():
     failed = ToolJob(0, "c0", "write_file", "{}", "ts_0", trace={"status": "error"})
     held = ToolJob(1, "c1", "search_replace", "{}", "ts_1", trace={"status": "error", "kind": "not_run"})
-    assert tool_jobs.code_tip_count([failed, held], collections.Counter()) == collections.Counter()
+    assert tool_jobs.code_tip_count([failed, held], (collections.Counter(), 0)) == (collections.Counter(), 0)
     assert tool_jobs.ack_tip([failed, held], (collections.Counter(search_replace=1), 0)) == ((collections.Counter(search_replace=1), 0), "")
     # A run whose one call was held back wrapped nothing.
     head = ToolJob(2, "c2", "run_code", "{}", "ts_2", trace={"status": "done", "code": "return await sh('ls');"})
@@ -532,7 +564,7 @@ def test_a_step_gets_one_tip_and_a_run_code_tip_that_loses_waits_for_a_later_ste
     def results():
         return [{"role": "assistant"}, {"role": "tool", "content": "ok"}]
 
-    states = ((0, 0), (collections.Counter(), 0), collections.Counter())
+    states = ((0, 0), (collections.Counter(), 0), (collections.Counter(), 0))
     shown = []
     for i, name in enumerate(("search_replace", "search_replace", "write_file", "read_file")):
         msgs = results()
@@ -541,7 +573,7 @@ def test_a_step_gets_one_tip_and_a_run_code_tip_that_loses_waits_for_a_later_ste
     # Steps 2 and 3 get the ack tip (the run_code tip is due at step 3 and waits); step 4 gets the run_code tip.
     assert shown[0] == "ok" and all(text.count("[Fuse]") == 1 for text in shown[1:])
     assert "were one call" in shown[1] and "were one call" in shown[2]
-    assert "4 file calls one per step" in shown[3] and states[2] is None
+    assert "Your last 4 steps were one call each" in shown[3] and states[2] == (collections.Counter(), 1)
 
 
 def test_recovered_history_replays_run_code_but_not_the_calls_it_made():

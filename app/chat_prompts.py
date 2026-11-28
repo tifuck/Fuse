@@ -383,6 +383,14 @@ _FILE_TOOLS_IN_CODE = _FILE_TOOLS_OVER_SHELL.replace(
     "- In code as in direct calls, use the file functions (list_dir, grep, glob, read_file, search_replace, "
     "write_file) —",
 )
+# Explore agents have the shell too, and production ones searched and read with it one step at a time
+# (2026-11-28): the same rule, for the file calls they have.
+_FILE_TOOLS_READ = _FILE_TOOLS_OVER_SHELL.replace(
+    "`list_dir`, `grep`, `glob`, `read_file`, `search_replace`, and `write_file`", "`list_dir`, `grep`, `glob`, and "
+    "`read_file`").replace("reading, and editing files", "and reading files")
+_FILE_TOOLS_READ_CODE = _FILE_TOOLS_IN_CODE.replace(
+    "(list_dir, grep, glob, read_file, search_replace, write_file)", "(list_dir, grep, glob, read_file)").replace(
+    "reading, and editing files", "and reading files")
 _EDITS = (
     "- Read a file before editing it. Prefer `search_replace` for targeted edits (`edits` for several "
     "changes to one file); `write_file` for new files or intentional full rewrites."
@@ -934,9 +942,10 @@ def build_system_prompt(
                                     "finding where something is defined or used (grep, read the matches, return the "
                                     "lines); comparing or counting across many files."))
             # A plan agent has no shell and no writes: only the concurrency part applies.
-            parts.append("Tools:\n" + (_BATCH_CODE if kind == "explore" else _BATCH_READ) + _LOCATE_CODE)
+            parts.append("Tools:\n" + (_FILE_TOOLS_READ_CODE + "\n" + _BATCH_CODE if kind == "explore" else _BATCH_READ)
+                         + _LOCATE_CODE)
         else:
-            parts.append("Tools:\n" + _PARALLEL)
+            parts.append("Tools:\n" + (_FILE_TOOLS_READ + "\n" if kind == "explore" else "") + _PARALLEL)
         if kind == "explore":
             parts.append(_SHELL + "\n" + _WAIT + "\n" + _IDLE_CHILD)
     if coding:

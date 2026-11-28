@@ -209,7 +209,14 @@ when that earlier one failed (`Not run: …`, as for direct calls in a step); a
 call sent after the code saw the earlier result always runs. A result over 24,000
 characters reaches the model cut, with an id; `code_mode.keep` holds the whole
 text in memory for 30 minutes, per user and chat, and a later
-run reads the rest with `read_result(id, {offset, limit})`. The worker sandboxes
+run reads the rest with `read_result(id, {offset, limit})`; a model that calls
+`read_result({id, offset, limit})` as a tool of its own gets the same page and
+where the rest starts (`code_mode.read_direct`), since the cut notes name it.
+A kernel tracks what its runs read (`_Kernel.note_call`: an edit or write
+forgets that file, a command that is not a shell read forgets them all); a run
+that read `REREAD_NOTE_AFTER` (3) files an earlier run read, unchanged since,
+opens with a note to keep them in a variable (`REREAD_NOTES` = 3 a kernel).
+The worker sandboxes
 itself with its own empty network namespace and uid 65534, which needs a server
 running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
 nothing: the call answers kind `unavailable` and run_code is off until a
@@ -254,8 +261,11 @@ leaves the count alone); `ack_tip` from the second step of a turn
 that was one call whose result the next did not need (todo_write or scratch,
 an edit or write that worked, a command that exited 0 with under 120
 characters of output; never run_code), then on each one after, `ACK_TIPS` = 10
-times at most; and `add_code_tip` after three steps that were a lone file
-call. A step gets one tip at most (`add_step_tip`): the wrap tip, then the
+times at most; and `add_code_tip` after three steps in a row that were each
+one file call or one shell command that only reads (`code_mode.shell_reads`:
+grep, sed, cat and the like, no write), the count starting over after each
+tip, `CODE_TIPS` = 5 a turn; a step of several calls or a run_code of several
+ends the row. A step gets one tip at most (`add_step_tip`): the wrap tip, then the
 acknowledgement tip, then the run_code tip, which waits for a later step when
 it loses. Calls the gate held back count for none of them. All are orders that
 name one action; advice and two-way choices changed little when measured.

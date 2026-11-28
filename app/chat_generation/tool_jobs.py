@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from ..chat_prompts import _text_of
 from ..chat_schema import TOOL_OUTPUT_MAX
 from ..chat_tools import ARTIFACT_TOOL_IDS
-from ..code_mode import KEEP_S, MUTATING, subject
+from ..code_mode import KEEP_S, MUTATING, shell_reads, subject
 
 from .parsing import _native_reasoning
 
@@ -309,29 +309,46 @@ def _by_call(jobs: list[ToolJob]) -> list[list[ToolJob]]:
     return list(groups.values())[:MAX_TOOL_CALLS]
 
 
-# A turn that makes this many file calls one per step, without a run_code
-# that worked, gets one tip, naming those calls, on its next tool result: a
-# model that gives up on code after one failed run is nudged back. Only a step
-# that is one file call and nothing else counts: a call made beside others
-# (a write next to the command that runs it) already shares a round trip. It
-# rides the conversation, so the cached system prompt is untouched.
+# CODE_TIP_AFTER steps in a row that were each one file call, or one shell
+# command that only reads (grep, sed, cat: production subagents spent half
+# their steps on those, 2026-11-28), get a tip naming them on the next tool
+# result, and the count starts over: CODE_TIPS a turn at most. A step of
+# several calls, or a run_code that made several, ends the row. Only a step
+# that is one call and nothing else counts: a call made beside others (a write
+# next to the command that runs it) already shares a round trip. It rides the
+# conversation, so the cached system prompt is untouched.
 CODE_TIP_AFTER = 3
+CODE_TIPS = 5
 _CODE_TIP_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob", "write_file", "search_replace"})
 
 
-def code_tip_count(jobs: list[ToolJob], seen: collections.Counter) -> collections.Counter | None:
-    """File calls so far this turn that were a step's only call, per tool; None once a run_code call has worked."""
-    if any(j.name == "run_code" and j.trace.get("status") == "done" for j in jobs):
-        return None
-    calls = [j.name for j in jobs if not j.parent]
-    return seen + collections.Counter(calls) if len(calls) == 1 and calls[0] in _CODE_TIP_TOOLS else seen
+def code_tip_count(jobs: list[ToolJob], state: tuple) -> tuple:
+    """(one-call steps in a row, per kind; tips given this turn) after a step."""
+    streak, given = state
+    top = [j for j in jobs if not j.parent]
+    made = collections.Counter(j.parent for j in jobs if j.parent and j.trace.get("kind") != "not_run")
+    if len(top) > 1 or any(j.name == "run_code" and j.trace.get("status") == "done" and made[j.event_id] > 1 for j in top):
+        return collections.Counter(), given
+    if len(top) != 1:
+        return state
+    if top[0].name in _CODE_TIP_TOOLS:
+        return streak + collections.Counter([top[0].name]), given
+    if top[0].name == "run_terminal_command":
+        try:
+            command = json.loads(top[0].arguments or "{}").get("command")
+        except (ValueError, AttributeError, RecursionError):
+            command = ""
+        if shell_reads(command):
+            return streak + collections.Counter(["shell read"]), given
+    return state
 
 
 def add_code_tip(tool_msgs: list[dict], seen: collections.Counter) -> None:
-    calls = ", ".join(f"{n} {name}" for name, n in seen.most_common())
-    add_tip(tool_msgs, f"[Fuse] You have made {sum(seen.values())} file calls one per step this turn ({calls}): each "
-                       "step is a round trip. Switch to run_code for the calls you can already name: one snippet makes "
-                       "all of them in a single step and returns only what you need.")
+    calls = ", ".join(f"{n} {name}{'s' if n > 1 and name == 'shell read' else ''}" for name, n in seen.most_common())
+    shell = " (in it, grep, glob and read_file rather than shell grep, sed or cat)" if seen["shell read"] else ""
+    add_tip(tool_msgs, f"[Fuse] Your last {sum(seen.values())} steps were one call each ({calls}): each step is a round "
+                       "trip. Switch to run_code for the searches and reads you can already name: one snippet makes "
+                       f"all of them in a single step{shell} and returns only what you need.")
 
 
 # The other way round. A run_code call that only passes one call's result
@@ -448,10 +465,11 @@ def add_step_tip(tool_msgs: list[dict], jobs: list[ToolJob], wrap_state: tuple |
         ack_state, ack = ack_tip(jobs, ack_state, room=not tip)
         tip = tip or ack
     if code_seen is not None:
-        code_seen = code_tip_count(jobs, code_seen)
-        if not tip and code_seen is not None and code_seen.total() >= CODE_TIP_AFTER:
-            add_code_tip(tool_msgs, code_seen)
-            code_seen = None
+        streak, given = code_tip_count(jobs, code_seen)
+        code_seen = streak, given
+        if not tip and given < CODE_TIPS and streak.total() >= CODE_TIP_AFTER:
+            add_code_tip(tool_msgs, streak)
+            code_seen = collections.Counter(), given + 1
     if tip:
         add_tip(tool_msgs, tip)
     return wrap_state, ack_state, code_seen
@@ -478,8 +496,9 @@ def _code_clip(text: str, result_id: str = "") -> str:
     cut = TOOL_RESULT_CHARS - 400 - len(calls)
     # read_result counts UTF-16 units, as the code's .length does.
     offset = len(text[:cut].encode("utf-16-le", "surrogatepass")) // 2
-    rest = (f" Read the rest in run_code with `await read_result(\"{result_id}\", {{offset: {offset}}})` (kept "
-            f"{KEEP_S // 60} minutes), or return a narrower result." if result_id else " Return a narrower result.")
+    rest = (f" Read the rest with `await read_result(\"{result_id}\", {{offset: {offset}}})` in run_code, or "
+            f"read_result with {{id: \"{result_id}\", offset: {offset}}} as a call of its own (kept {KEEP_S // 60} "
+            "minutes), or return a narrower result." if result_id else " Return a narrower result.")
     return text[:cut] + (f"\n[Fuse: result cut at {cut} of {len(text)} characters. The code's calls already ran, so do "
                          f"not run its edits or commands again.{rest}]") + calls
 

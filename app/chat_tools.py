@@ -708,7 +708,7 @@ def suggest_tool(bad_name: str, arguments: str = "", *, coding: bool = False) ->
 
 
 # Functions only run_code's code has (app/code_worker.py); the rest share a tool's name.
-_CODE_ONLY = frozenset({"read_result", "sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
+_CODE_ONLY = frozenset({"sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
 
 
 def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None) -> tuple[str, dict]:
@@ -1486,6 +1486,11 @@ async def execute_tool(
     if name in ARTIFACT_TOOL_IDS and coding:
         if loaded is not None and name not in loaded:
             return not_loaded_reply(name)
+    if name == "read_result" and coding:
+        from . import code_mode
+
+        # A cut run_code result names it, and models call it as a tool of its own: it reads the same kept text.
+        return code_mode.read_direct((user_id, thread_id), arguments)
     if name not in TOOL_IDS and name not in ARTIFACT_TOOL_IDS:
         return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded)
     try:

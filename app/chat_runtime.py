@@ -1181,7 +1181,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         resumes_left = MAX_RESUME_RETRIES
         stall_fails = 0
         # File calls made one per step this turn, until the one run_code tip is given.
-        code_tip_seen = collections.Counter() if coding and CODE_MODE else None
+        code_tip_seen = (collections.Counter(), 0) if coding and CODE_MODE else None
         # run_code calls in a row that passed one call through, and the wrap tips given for them.
         wrap_state = (0, 0) if coding and CODE_MODE else None
         # Steps that were one call whose result the next call did not need, and the tips given for them.
