@@ -484,7 +484,7 @@ export default {
     const path = new URL(request.url).pathname.replace(/\/$/, '');
     if (!fake.size || request.method !== 'GET') return '';
     const has = (...names) => names.some((name) => fake.has(name));
-    if (has('agents') && /^\/chat\/threads\/[^/]+\/agents$/.test(path)) return 'agents';
+    if (has('agents') && /^\/chat\/threads\/[^/]+\/work$/.test(path)) return 'agents';
     if (has('secrets') && /^\/chat\/threads\/[^/]+\/secrets\/offer$/.test(path)) return 'secrets';
     if (has('running', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
     if (has('ask') && /^\/chat\/threads\/[^/]+\/permissions$/.test(path)) return 'perms';
