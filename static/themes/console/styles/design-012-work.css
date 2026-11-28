@@ -2,10 +2,10 @@
    on screen, one dense block under the header. Every row is one thin mono
    line on the composer's surface, like Claude Code's agent and task lists:
    no headings, the main row and the `$` prompt say what each group is.
-   Rows are the transcript's line height; main stays tall enough to tap,
-   since it folds the tree and leads back from a subagent. */
+   Every row is main's height: tall enough to tap, since main folds the
+   tree and leads back from a subagent. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work {
-  --work-row: var(--console-row);
+  --work-row: max(var(--console-row), 1.3rem);
   --work-main: max(var(--work-row), 1.3rem);
   padding: 0;
   background: color-mix(in srgb, var(--ink) 92%, var(--panel));
@@ -117,13 +117,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   font-size: 0.95rem;
 }
 
-/* Phones: a taller main row to tap, the lists shorter so the transcript
+/* Phones: taller rows to tap, the lists shorter so the transcript
    keeps the screen. Clocks keep their column so they line up. A subagent
    row drops what it is doing (its tooltip has the full line) so the task
    keeps the room. */
 @media (max-width: 800px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work {
-    --work-main: max(var(--work-row), 1.6rem);
+    --work-row: max(var(--console-row), 1.6rem);
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) {
     --work-gap: 0.4rem;
