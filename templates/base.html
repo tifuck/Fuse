@@ -60,6 +60,7 @@
   {% endif %}
   {% if is_settings %}
   <script src="{{ asset('chat-appearance.js') }}"></script>
+  <script src="{{ asset('chat-appearance-ui.js') }}" defer></script>
   {#- Of a theme's stylesheets only pages.css styles these pages: the rest of
       theme.css and design.css needs html.is-chat-root or the chat's own
       elements (.chat[data-view], the transcript, the Appearance sheet). -#}

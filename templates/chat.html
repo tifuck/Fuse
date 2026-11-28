@@ -13,6 +13,7 @@
 {%- set theme_entry = 'themes/' ~ chat_view ~ '/index.js' %}
 {% for url in (asset_preloads('chat.js') + asset_preloads('chat-backdrop.js') + [asset(theme_entry)] + asset_preloads(theme_entry)) | unique(case_sensitive=true) %}<link rel="modulepreload" href="{{ url }}">{% endfor %}
 <script src="{{ asset('chat-appearance.js') }}"></script>
+<script src="{{ asset('chat-appearance-ui.js') }}" defer></script>
 <script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/theme.css') }}">
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/design.css') }}">
