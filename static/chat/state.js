@@ -110,6 +110,7 @@ function initState() {
   S.contextTabButtons = Array.from(S.root.querySelectorAll("[data-context-tab]"));
   S.contextTab = "instructions";
   S.searchChip = S.root.querySelector("[data-tool-search]");
+  S.codeChip = S.root.querySelector("[data-tool-code]");
   S.liveDock = S.root.querySelector("[data-live-dock]");
   S.liveDockLabel = S.root.querySelector("[data-live-dock-label]");
   S.liveDockSpin = S.root.querySelector("[data-live-dock-spin]");
@@ -345,6 +346,7 @@ function initState() {
   S.pop = null;
   S.popRowKey = null;
   S.searchOn = true;
+  S.codeOn = true;
   S.instructions = (S.config.context && S.config.context.instructions) || "";
   S.profile = (S.config.context && S.config.context.profile) || "";
   S.threadContext = "";

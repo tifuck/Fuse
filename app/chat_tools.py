@@ -70,6 +70,8 @@ def _remember_project_session(session: dict | None, promoted, user_id: int) -> N
 
 
 TOOL_IDS = ("web_search", "read_url")
+# A chat's off switch for run_code, kept with its tools as web search is: on unless the chat lists this.
+CODE_OFF = "code_off"
 ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
 DEFAULT_TOOLS = ["web_search"]
@@ -416,7 +418,13 @@ AVAILABLE = [
         "name": "Web search",
         "description": "Look up current public information. Also lets the model read pages from those results.",
         "default": True,
-    }
+    },
+    {
+        "id": CODE_OFF,
+        "name": "Code mode off",
+        "description": "This chat's coding agent calls its tools directly, without run_code.",
+        "default": False,
+    },
 ]
 
 
@@ -427,7 +435,7 @@ def parse_tool_names(raw) -> list[str]:
         return []
     out: list[str] = []
     for item in raw:
-        if isinstance(item, str) and item in TOOL_IDS and item not in out:
+        if isinstance(item, str) and (item in TOOL_IDS or item == CODE_OFF) and item not in out:
             out.append(item)
     if "read_url" in out and "web_search" not in out:
         out.insert(0, "web_search")
@@ -708,7 +716,7 @@ def suggest_tool(bad_name: str, arguments: str = "", *, coding: bool = False) ->
 
 
 # Functions only run_code's code has (app/code_worker.py); the rest share a tool's name.
-_CODE_ONLY = frozenset({"read_result", "sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
+_CODE_ONLY = frozenset({"sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
 
 
 def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None) -> tuple[str, dict]:
@@ -1486,6 +1494,11 @@ async def execute_tool(
     if name in ARTIFACT_TOOL_IDS and coding:
         if loaded is not None and name not in loaded:
             return not_loaded_reply(name)
+    if name == "read_result" and coding:
+        from . import code_mode
+
+        # A cut run_code result names it, and models call it as a tool of its own: it reads the same kept text.
+        return code_mode.read_direct((user_id, thread_id), arguments)
     if name not in TOOL_IDS and name not in ARTIFACT_TOOL_IDS:
         return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded)
     try:

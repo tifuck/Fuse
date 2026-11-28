@@ -207,9 +207,9 @@
   <header class="set-head">
     <h2 id="set-alerts-title">Alerts</h2>
     {% if 'FuseDesktop/' in request.headers.get('user-agent', '') %}
-    <p>A notification when a chat finishes or needs approval. The desktop app shows them only while one of its chats is open.</p>
+    <p>A notification when a chat finishes or needs approval while you are away from Fuse; with a Fuse window in front of you, it shows in the app instead. The desktop app shows them only while one of its chats is open.</p>
     {% else %}
-    <p>A notification when a chat finishes or needs approval, even with Fuse closed. iPhone and iPad need Fuse on the Home Screen first.</p>
+    <p>A notification when a chat finishes or needs approval, even with Fuse closed. None while a Fuse window is in front of you: it shows in the app instead. iPhone and iPad need Fuse on the Home Screen first.</p>
     {% endif %}
   </header>
   <div class="set-row">

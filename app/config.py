@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     # Site switch for run_code (app/code_mode.py). Off removes the tool from
     # every coding agent; it is also off when mini-racer cannot load.
     code_mode: bool = True
+    # Models (a regex searched in the model id) whose coding agents get
+    # run_code as their only file and shell tool, and the agents that applies
+    # to (main, general-purpose, explore, plan): app/code_mode.py code_only.
+    # Every model and agent by default; empty keeps the direct tools.
+    code_only_models: str = ".*"
+    code_only_agents: str = "main,general-purpose,explore,plan"
     # Append raw Devin stream frames to data/devin-stream-debug.log.
     fuse_devin_debug: bool = False
 

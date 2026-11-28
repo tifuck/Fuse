@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from . import api, artifacts, chats, context_compact as ctxmod, context_meter, provider_errors
 from .config import settings
 from .chat_generation import inbox, metadata, policy, tool_runner
-from .chat_tools import execute_tool, openai_tools, parse_tool_names
+from .chat_tools import CODE_OFF, execute_tool, openai_tools, parse_tool_names
 from .proxy import UPSTREAM_STREAM_ERRORS, merge_usage, usage_from_obj
 from .sources import POOL_TYPES, pool_badge
 
@@ -613,8 +613,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     from . import code_mode
     from .agent_catalog import CODE_MODE, sanitize_loaded
 
-    # Off for the rest of the process once its sandbox could not be set up.
-    CODE_MODE = CODE_MODE and code_mode.available()
+    # Off for the rest of the process once its sandbox could not be set up, and in a chat switched off.
+    CODE_MODE = CODE_MODE and code_mode.available() and CODE_OFF not in tools
+    # run_code as the agent's only file and shell tool, for the models and agents set to it.
+    code_only = bool(coding and CODE_MODE and code_mode.code_only(
+        str(model or ""), kind or ("general-purpose" if is_child else "main")))
 
     loaded_tools: list[str] = sanitize_loaded(agent.get("loaded_tools") if isinstance(agent.get("loaded_tools"), list) else [])
     from .agent_catalog import ARTIFACT_NAMES
@@ -652,6 +655,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             else {"role": "main"}
         ),
         "unattended": bool(agent.get("auto") or agent.get("scheduled")),
+        "code_only": code_only,
+        "code_mode": CODE_MODE,
         "artifacts": artifacts_on,
         "memory": "read" if memory_mode == "full" and prefs.get("memory_readonly") else memory_mode,
         "project_id": memory_project,
@@ -736,6 +741,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         secrets_protected=secrets_noted,
         env_secrets=env_secrets,
         code_mode=CODE_MODE,
+        code_only=code_only,
     )
     snapshot = raw.get("prompt_snapshot") if frozen_context is not None else None
     prompt_snapshot = copy.deepcopy(snapshot) if isinstance(snapshot, dict) and isinstance(snapshot.get("system"), str) else {}
@@ -795,6 +801,14 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         artifacts=artifacts_on,
         memory=memory_mode,
     )
+    # Code-only: still loaded, so run_code's calls pass the loaded check, never offered as tools of their own.
+    hidden = (*(code_mode.CODE_ONLY_HIDDEN if code_only else ()), *(() if CODE_MODE else ("run_code",)))
+    if hidden:
+        candidate_schemas = [s for s in candidate_schemas if (s.get("function") or {}).get("name") not in hidden]
+    if code_only:
+        # Its helpers are all a code-only agent has for files and the shell: declared in full.
+        candidate_schemas = [code_mode.SCHEMA_ONLY if (s.get("function") or {}).get("name") == "run_code" else s
+                             for s in candidate_schemas]
     prompt_context = {"instructions": prefs["instructions"], "profile": prefs["profile"],
                       "thread_context": thread_context}
     schemas = copy.deepcopy(prompt_snapshot.get("tools", candidate_schemas))
@@ -1181,9 +1195,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         resumes_left = MAX_RESUME_RETRIES
         stall_fails = 0
         # File calls made one per step this turn, until the one run_code tip is given.
-        code_tip_seen = collections.Counter() if coding and CODE_MODE else None
+        # A code-only agent has no direct file call to batch or to use instead of a wrapped one.
+        code_tip_seen = (collections.Counter(), 0) if coding and CODE_MODE and not code_only else None
         # run_code calls in a row that passed one call through, and the wrap tips given for them.
-        wrap_state = (0, 0) if coding and CODE_MODE else None
+        wrap_state = (0, 0) if coding and CODE_MODE and not code_only else None
         # Steps that were one call whose result the next call did not need, and the tips given for them.
         ack_state = (collections.Counter(), 0) if coding else None
         idle_stalls = 0

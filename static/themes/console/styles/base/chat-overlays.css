@@ -117,6 +117,7 @@
   transition: color var(--dur-hover) ease, opacity var(--dur-1) ease, filter var(--dur-1) ease;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn svg { display: block; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn[hidden] { display: none; }
 /* Off is struck through, not just dimmer: the state cannot rest on colour. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn .chat-search-off { display: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn[aria-pressed="false"] .chat-search-off { display: inline; }

@@ -209,12 +209,45 @@ when that earlier one failed (`Not run: …`, as for direct calls in a step); a
 call sent after the code saw the earlier result always runs. A result over 24,000
 characters reaches the model cut, with an id; `code_mode.keep` holds the whole
 text in memory for 30 minutes, per user and chat, and a later
-run reads the rest with `read_result(id, {offset, limit})`. The worker sandboxes
+run reads the rest with `read_result(id, {offset, limit})`; a model that calls
+`read_result({id, offset, limit})` as a tool of its own gets the same page and
+where the rest starts (`code_mode.read_direct`), since the cut notes name it.
+The worker sandboxes
 itself with its own empty network namespace and uid 65534, which needs a server
 running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
 nothing: the call answers kind `unavailable` and run_code is off until a
 restart (no longer listed, the prompt without code mode, later calls answered
 `unavailable`). `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
+A chat can switch it off for itself: the composer's code button (Desktop: More ›
+Code mode) keeps `code_off` in the chat's tools, as web search keeps
+`web_search`, and the turn then has no run_code schema, a prompt without code
+mode, and a call to it answered `unavailable`: such a chat's agents get the
+direct tools. Subagents inherit the switch with the request's tools. Tests run
+with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
+
+Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
+models matching `CODE_ONLY_MODELS` (a regex on the model id; every model by
+default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
+and plan by default), the direct file and
+shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
+the loaded check, but are not offered: the prompt's Code mode section takes its
+code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
+helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
+tool-choice eval), a direct call to one is answered with
+the run_code form, and the wrap and run_code tips are off. Both forms of the
+section state what a step costs (`_CODE_COST`: a round trip, while calls inside
+a snippet are nearly free) and that values stay in the REPL (`_CODE_KEEP`).
+`scripts/qa/tool_choice.py --code-only` measures that form.
+
+A result's value is plain text unless the run also logged: then the value comes
+in `<result>` and the console in `<console>` (the views draw them as text). An
+object's part cut for length names its key and points at the variable holding
+it. Notes come before the calls line: calls the permission gate refused (with
+their reason), helper names a run's code declared at its top level (they stay in
+that run), and a promise the code turned into text. The trace carries `calls`,
+`failed_calls`, `refused_calls`, `code_chars`, `lane` (foreground or background)
+and `outcome`, which `run_code_usage.py` reads. In an unattended chat a run that
+passed no timeout moves to the background after `UNATTENDED_DETACH_S` (30 s).
 
 Calls of one step that change a host (write_file, search_replace,
 run_terminal_command, monitor, kill_command, run_code) run in order per host,
@@ -254,8 +287,11 @@ leaves the count alone); `ack_tip` from the second step of a turn
 that was one call whose result the next did not need (todo_write or scratch,
 an edit or write that worked, a command that exited 0 with under 120
 characters of output; never run_code), then on each one after, `ACK_TIPS` = 10
-times at most; and `add_code_tip` after three steps that were a lone file
-call. A step gets one tip at most (`add_step_tip`): the wrap tip, then the
+times at most; and `add_code_tip` after three steps in a row that were each
+one file call or one shell command that only reads (`code_mode.shell_reads`:
+grep, sed, cat and the like, no write), the count starting over after each
+tip, `CODE_TIPS` = 5 a turn; a step of several calls or a run_code of several
+ends the row. A step gets one tip at most (`add_step_tip`): the wrap tip, then the
 acknowledgement tip, then the run_code tip, which waits for a later step when
 it loses. Calls the gate held back count for none of them. All are orders that
 name one action; advice and two-way choices changed little when measured.
