@@ -67,23 +67,23 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-wor
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents > .chat-agents-row.is-main[aria-current="true"] {
   background: var(--work-pick), var(--work-bg);
 }
-/* A running command: a faint band of the run colour sweeps across its row,
-   the strip's one moving thing besides the blinking squares. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--status-run) 11%, transparent), transparent) no-repeat;
-  background-size: 40% 100%;
-  animation: chat-jobs-sweep 2.8s linear infinite;
-}
-@keyframes chat-jobs-sweep {
-  from { background-position: -67% 0; }
-  to { background-position: 167% 0; }
+/* A running command: a gleam runs through its text (not its row), the
+   strip's one moving thing besides the blinking squares. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd {
+  background-image: linear-gradient(
+    108deg,
+    var(--mute) 0 36%,
+    var(--mist) 50%,
+    var(--mute) 64% 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: chat-shimmer 1.8s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running::after { animation: none; background: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running .chat-jobs-cmd { animation: none; background: none; color: color-mix(in srgb, var(--mist) 86%, var(--ink)); }
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents::-webkit-scrollbar-track { margin-top: var(--work-main); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-name {
