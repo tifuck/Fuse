@@ -368,13 +368,25 @@ export function createPaint(ctx) {
     S.log.querySelectorAll("[data-recap]").forEach(node => node.remove());
   }
 
+    // The first child of `el` with the attribute. The recap and its home sit at
+  // a fixed depth, so a long reply's subtree is never searched for them.
+  function childWith(el, name) {
+    for (const child of el.children) if (child.hasAttribute(name)) return child;
+    return null;
+  }
+
     function paintRecaps(target = null) {
     const byAnchor = new Map(S.threadRecaps.map(row => [String(row.anchor_id), String(row.text || "")]));
     for (const article of target ? [target] : S.log.children) {
       const text = byAnchor.get(article.dataset.messageId);
-      // A theme may give the recap a home in the reply ([data-recap-home]); else the article's end.
-      const home = article.querySelector(":scope > * > [data-recap-home]") || article;
-      let node = home.querySelector(":scope > [data-recap]");
+      // A theme may give the recap a home in the reply ([data-recap-home], a
+      // grandchild); else the article's end.
+      let home = article;
+      for (const child of article.children) {
+        const found = childWith(child, "data-recap-home");
+        if (found) { home = found; break; }
+      }
+      let node = childWith(home, "data-recap");
       if (!text || article.hasAttribute("data-deferred-message")) { node?.remove(); continue; }
       if (node?.dataset.text !== text) {
         const fresh = fromHtml(ui.recapHtml(text));
