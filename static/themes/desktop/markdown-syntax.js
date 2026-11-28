@@ -122,20 +122,22 @@ function codeLanguage(lang) {
     return aliases[name] || name;
   }
 
-// `idle`: a large block not highlighted before is drawn plain and filled in
-// later (fillHighlight). Highlighting and restyling it at once stalled the
-// frame it showed in.
+// `idle`: a block of at least _HLJS_WORKER_MIN characters not highlighted
+// before is drawn plain and highlighted off the main thread, in a worker
+// (hljsWorker) or, when none can run, once the page is idle and only past
+// _HLJS_IDLE_MIN (fillHighlight). swapHighlight puts the result in.
 function highlightCode(lang, code, idle = false) {
     const source = String(code || "");
     if (deps.detailProbe) return deps.escapeHtml(source);
     const language = codeLanguage(lang);
-    if (!window.hljs && language && source && source.length <= 100000 && loadHljs()) {
-      return `<span data-hljs-wait="${deps.escapeHtml(language)}">${deps.escapeHtml(source)}</span>`;
-    }
+    if (!window.hljs && language && source && source.length <= 100000 && loadHljs()) return waitHtml(language, source);
     if (!window.hljs || !language || source.length > 100000 || !window.hljs.getLanguage(language)) {
       return deps.escapeHtml(source);
     }
     const key = language + "\u0000" + source;
+    // Still plain on the page until its swap is done: a render drawing it
+    // highlighted at once would restyle the whole block in one frame.
+    if (idle && _hljsAway.has(key)) return waitHtml(language, source);
     const cached = _hljsCache.get(key);
     if (cached !== undefined) {
       // The least recently used entry leaves first: a hit moves to the back.
@@ -143,9 +145,17 @@ function highlightCode(lang, code, idle = false) {
       _hljsCache.set(key, cached);
       return cached;
     }
+    if (idle && source.length >= _HLJS_WORKER_MIN && hljsWorker()) {
+      const id = ++_hljsSeq;
+      _hljsAway.add(key);
+      _hljsJobs.set(id, { key, language, source });
+      clearTimeout(_hljsWorkerEnd);
+      _hljsWorker.postMessage({ id, language, source });
+      return waitHtml(language, source);
+    }
     if (idle && source.length > _HLJS_IDLE_MIN) {
       queueHighlight();
-      return `<span data-hljs-wait="${deps.escapeHtml(language)}">${deps.escapeHtml(source)}</span>`;
+      return waitHtml(language, source);
     }
     let html;
     try {
@@ -153,9 +163,54 @@ function highlightCode(lang, code, idle = false) {
     } catch (_) {
       return deps.escapeHtml(source);
     }
+    keepHighlight(key, html);
+    return html;
+  }
+
+const waitHtml = (language, source) => `<span data-hljs-wait="${deps.escapeHtml(language)}">${deps.escapeHtml(source)}</span>`;
+
+function keepHighlight(key, html) {
     if (_hljsCache.size >= _HLJS_CACHE_MAX) _hljsCache.delete(_hljsCache.keys().next().value);
     _hljsCache.set(key, html);
-    return html;
+  }
+
+// One worker for the page (static/chat/highlight-worker.js), loading the same
+// highlight.js, so its result is the page's own. Started with the first block
+// that needs it and ended after a minute without one; false for good when it
+// cannot run (no Worker, the CSP, a failed load), and the page highlights
+// itself.
+function hljsWorker() {
+    if (_hljsWorker !== null) return _hljsWorker;
+    try {
+      const src = JSON.parse(document.getElementById("hljs-src")?.textContent || '""');
+      if (!src || typeof Worker !== "function") throw new Error("no worker");
+      _hljsWorker = new Worker(new URL("../../chat/highlight-worker.js", import.meta.url));
+      _hljsWorker.onmessage = ({ data }) => {
+        const job = _hljsJobs.get(data.id);
+        if (!job) return;
+        _hljsJobs.delete(data.id);
+        if (!_hljsJobs.size) _hljsWorkerEnd = setTimeout(endWorker, 60000);
+        // As in the page when highlight.js throws: the text, not kept.
+        swapHighlight(job.key, job.language, job.source, data.html ?? deps.escapeHtml(job.source), data.html != null);
+      };
+      _hljsWorker.onerror = _hljsWorker.onmessageerror = () => {
+        endWorker();
+        _hljsWorker = false;
+        for (const job of _hljsJobs.values()) _hljsAway.delete(job.key);
+        _hljsJobs.clear();
+        queueHighlight();
+      };
+      _hljsWorker.postMessage({ hljs: new URL(src, location.href).href });
+    } catch (_) {
+      _hljsWorker = false;
+    }
+    return _hljsWorker;
+  }
+
+function endWorker() {
+    clearTimeout(_hljsWorkerEnd);
+    if (_hljsWorker) _hljsWorker.terminate();
+    _hljsWorker = null;
   }
 
 function queueHighlight() {
@@ -165,38 +220,97 @@ function queueHighlight() {
     else setTimeout(fillHighlight, 50);
   }
 
-// The next block highlightCode drew plain: highlight it in one go, then swap
-// the result in for its text a slice per frame, as restyling thousands of
-// spans in one frame stalled it. A render that drew the block again since
-// (patchMarkdown leaves one filling in alone) starts it over.
+// Without a worker: the next block highlightCode drew plain is highlighted
+// here, once the page is idle.
 function fillHighlight() {
     _hljsIdle = false;
-    const wait = [...document.querySelectorAll("[data-hljs-wait]")].find((el) => !el._hljsFill);
-    if (!wait || !window.hljs) return;
-    wait._hljsFill = true;
-    const template = document.createElement("template");
-    template.innerHTML = highlightCode(wait.dataset.hljsWait, wait.textContent);
-    const nodes = [...template.content.childNodes];
-    const step = () => {
-      let count = 0;
-      let size = 0;
-      while (count < nodes.length && size < _HLJS_SLICE) size += nodes[count++].textContent.length;
-      const slice = nodes.slice(0, count).map((node) => node.textContent).join("");
-      const text = wait.firstChild;
-      if (!wait.isConnected || wait.childNodes.length !== 1 || text.nodeType !== Node.TEXT_NODE || !text.data.startsWith(slice)) {
+    if (!window.hljs) return;
+    for (const wait of document.querySelectorAll("[data-hljs-wait]")) {
+      const language = wait.dataset.hljsWait;
+      const source = wait.textContent;
+      const key = language + "\u0000" + source;
+      if (wait._hljsFill || _hljsAway.has(key)) continue;
+      _hljsAway.add(key);
+      swapHighlight(key, language, source, highlightCode(language, source), false);
+      queueHighlight();
+      return;
+    }
+  }
+
+// Puts a block's highlighted html in place of each plain [data-hljs-wait]
+// span of it, at most _HLJS_FRAME elements a frame: one write for most
+// blocks, a few for a long one. Every element is matched against all of the
+// page's selectors that no class narrows down (hundreds), so restyling
+// thousands of spans in one frame stalled it. A span drawn again meanwhile
+// (patchMarkdown leaves one being filled alone) is looked up again; `keep`
+// puts the html in the cache once all are done.
+function swapHighlight(key, language, source, html, keep) {
+    _hljsSwaps.push({ key, language, source, html, keep, at: 0, targets: null, seen: new Set() });
+    if (!_hljsSwapFrame) _hljsSwapFrame = requestAnimationFrame(applySwaps);
+  }
+
+function applySwaps() {
+    _hljsSwapFrame = 0;
+    let budget = _HLJS_FRAME;
+    while (_hljsSwaps.length && budget > 0) {
+      const job = _hljsSwaps[0];
+      job.targets ||= [...document.querySelectorAll("[data-hljs-wait]")].filter((el) =>
+        !el._hljsFill && !job.seen.has(el) && el.dataset.hljsWait === job.language && el.textContent === job.source);
+      const wait = job.targets[0];
+      if (!wait) {
+        _hljsSwaps.shift();
+        _hljsAway.delete(job.key);
+        if (job.keep) keepHighlight(job.key, job.html);
+        continue;
+      }
+      wait._hljsFill = true;
+      job.seen.add(wait);
+      const [end, weight] = htmlPiece(job.html, job.at, budget);
+      // What does not fit goes first in the next frame.
+      if (weight > budget && budget < _HLJS_FRAME) break;
+      // Parsed a piece at a time too: the whole of a long block took tens
+      // of milliseconds.
+      const template = document.createElement("template");
+      template.innerHTML = job.html.slice(job.at, end);
+      const text = template.content.textContent;
+      const plain = wait.firstChild;
+      const done = end === job.html.length;
+      if (!wait.isConnected || wait.childNodes.length !== 1 || plain.nodeType !== Node.TEXT_NODE || plain.data.slice(0, text.length) !== text) {
         wait._hljsFill = false;
-        queueHighlight();
-        return;
+      } else if (done) {
+        wait.replaceWith(template.content);
+        budget -= weight;
+      } else {
+        wait.before(template.content);
+        plain.deleteData(0, text.length);
+        job.at = end;
+        budget -= weight;
+        continue;
       }
-      wait.before(...nodes.splice(0, count));
-      text.deleteData(0, size);
-      if (nodes.length) requestAnimationFrame(step);
+      job.targets.shift();
+      if (!job.targets.length) job.targets = null;
+      job.at = 0;
+    }
+    if (_hljsSwaps.length) _hljsSwapFrame = requestAnimationFrame(applySwaps);
+  }
+
+// Where the next piece of highlighted html from `from` ends, and how many
+// elements it holds: whole top-level spans until `budget`, so a piece never
+// splits a text node (highlight.js writes spans only, and text holds no "<").
+function htmlPiece(html, from, budget) {
+    const tag = /<(\/?)span\b/g;
+    tag.lastIndex = from;
+    let depth = 0;
+    let count = 0;
+    for (let m = tag.exec(html); m; m = tag.exec(html)) {
+      if (m[1]) depth -= 1;
+      else if (!depth && count >= budget) return [m.index, count];
       else {
-        wait.remove();
-        queueHighlight();
+        depth += 1;
+        count += 1;
       }
-    };
-    requestAnimationFrame(step);
+    }
+    return [html.length, count];
   }
 
 // highlight.js loads the first time a block asks for a language; the page
@@ -360,13 +474,31 @@ const _hljsCache = new Map();
 
 const _HLJS_CACHE_MAX = 600;
 
-// Above this many characters a block highlights when the page is idle, a
-// slice of its text per frame (fillHighlight).
+// Highlighting moves off the main thread from this many characters (about
+// 65 lines), or without a worker from _HLJS_IDLE_MIN.
+const _HLJS_WORKER_MIN = 4000;
+
 const _HLJS_IDLE_MIN = 8000;
 
-const _HLJS_SLICE = 6000;
+// Highlighted elements put in per frame (applySwaps): 10-20 ms of restyling
+// and layout.
+const _HLJS_FRAME = 500;
 
 let _hljsIdle = false;
+
+let _hljsWorker = null;
+
+let _hljsWorkerEnd = 0;
+
+let _hljsSeq = 0;
+
+const _hljsJobs = new Map();
+
+const _hljsAway = new Set();
+
+const _hljsSwaps = [];
+
+let _hljsSwapFrame = 0;
 
 let _hljsLoad = null;
 
