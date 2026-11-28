@@ -195,10 +195,12 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const showHang = Boolean(status || preview || inner || timeout);
       // A fold with only its hidden body prints one line: the branch glyph
       // and the hang's margins wait for the open.
-      const bodyOnly = !status && !preview;
+      const bodyOnly = !status && !preview && !timeout;
       // A non-zero exit Console prints as an error ("Error: Exit code 1")
       // gets the red dot too; exit 1 from grep and friends stays finished.
-      const dotState = (presentation.state === "warning") && trace.name === "run_terminal_command" &&
+      // A watch that reached its timeout ended as asked: a stop, not a failure.
+      const dotState = trace.name === "monitor" && deps.executionState(trace) === "timed_out" ? "interrupted"
+        : (presentation.state === "warning") && trace.name === "run_terminal_command" &&
         deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError ? "error" : presentation.state;
       return (
         `<li class="chat-step is-console-call is-${kind} is-${dotState}${hangOpen || verbose ? " is-console-expanded" : ""}${verbose ? " is-console-verbose" : ""}" style="--console-hang: ${deps.consoleVerb(trace.name, trace).length + 1}ch" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}" data-tool="${deps.escapeHtml(trace.name)}" data-state="${presentation.state}" data-step="${deps.escapeHtml(index)}">` +
@@ -207,7 +209,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
         (showHang
           ? `<div class="chat-step-reveal is-open">` +
             `<div class="chat-step-reveal-inner">` +
-            `<div class="chat-console-hang${running ? " is-running" : ""}${failed ? " is-error" : ""}${fold.keep ? " is-kept" : ""}${bodyOnly ? " is-body-only" : ""}${hangOpen ? " is-expanded" : ""}">` +
+            `<div class="chat-console-hang${running ? " is-running" : ""}${dotState === "error" ? " is-error" : ""}${fold.keep ? " is-kept" : ""}${bodyOnly ? " is-body-only" : ""}${hangOpen ? " is-expanded" : ""}">` +
             `<span class="chat-console-branch" aria-hidden="true">└</span>` +
             `<div class="chat-console-hang-body">` +
             (status || timeout ? `<span class="chat-console-result-text">${fold.statusHtml ?? deps.consoleStatusHtml(status)}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +

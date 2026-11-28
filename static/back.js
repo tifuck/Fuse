@@ -115,30 +115,18 @@ window.FuseBack = (function fuseBack() {
 
   // Modal <dialog>s on every page (confirm, Hosts, Tasks,
   // Sources) register themselves: back closes the dialog like its Close button.
+  // One watch on the open attribute covers every dialog, there now or added
+  // later, without searching each node the page adds (a streamed transcript).
   let dialogSeq = 0;
-  function watchDialog(dialog) {
-    if (dialog._fuseBackId) return;
-    dialog._fuseBackId = "dialog:" + (++dialogSeq);
-    const sync = () => {
-      if (dialog.open) open(dialog._fuseBackId, () => { if (dialog.open) dialog.close(); });
-      else drop(dialog._fuseBackId);
-    };
-    new MutationObserver(sync).observe(dialog, { attributes: true, attributeFilter: ["open"] });
-    if (dialog.open) sync();
+  function syncDialog(dialog) {
+    dialog._fuseBackId ||= "dialog:" + (++dialogSeq);
+    if (dialog.open) open(dialog._fuseBackId, () => { if (dialog.open) dialog.close(); });
+    else drop(dialog._fuseBackId);
   }
-  function watchDialogs(rootEl) {
-    rootEl.querySelectorAll?.("dialog").forEach(watchDialog);
-  }
-  watchDialogs(document);
+  document.querySelectorAll("dialog").forEach((dialog) => { if (dialog.open) syncDialog(dialog); });
   new MutationObserver((records) => {
-    for (const record of records) {
-      record.addedNodes.forEach((node) => {
-        if (node.nodeType !== 1) return;
-        if (node.tagName === "DIALOG") watchDialog(node);
-        else watchDialogs(node);
-      });
-    }
-  }).observe(document.documentElement, { childList: true, subtree: true });
+    for (const record of records) if (record.target.tagName === "DIALOG") syncDialog(record.target);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["open"], subtree: true });
 
   // An iOS Home Screen app has no system back swipe. Give it one: a drag that
   // starts at the left edge steps back, with a chevron that follows the finger.

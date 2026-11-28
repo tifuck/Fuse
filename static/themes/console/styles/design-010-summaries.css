@@ -54,8 +54,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-notice.is-green > .chat-step-node::after { background: var(--call-done); }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-agents.is-done > .chat-step-node::after,
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-agents.is-error > .chat-step-node::after {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-agents:is(.is-done, .is-error, .is-interrupted) > .chat-step-node::after {
   content: "" !important;
   display: block;
   width: var(--console-dot);
@@ -66,54 +65,67 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-agents.is-error > .chat-step-node::after { background: var(--call-fail); }
 
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-agents.is-interrupted > .chat-step-node::after { background: var(--status-live); }
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-agents .chat-step-label { color: var(--mist); }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-agents .chat-console-agent .chat-console-branch {
-  color: color-mix(in srgb, var(--mist) 40%, var(--ink));
-}
-
+/* One line per child; name, counts and clock line up in columns across the
+   lines, the clock right-aligned, the block only as wide as it needs. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree {
   display: grid;
+  grid-template-columns: auto minmax(0, max-content) auto auto;
+  column-gap: 0;
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
+  color: color-mix(in srgb, var(--mist) 58%, var(--ink));
   font: var(--console-type)/var(--console-leading) var(--mono);
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent {
-  min-width: 0;
-  cursor: pointer;
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-console-agent-line, .chat-console-agent-sub) {
-  display: flex;
-  gap: 1ch;
-  min-width: 0;
-  overflow: hidden;
   white-space: nowrap;
 }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-branch.is-blank {
-  visibility: hidden;
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable { cursor: pointer; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent .chat-console-branch {
+  padding-right: 1ch;
+  color: color-mix(in srgb, var(--mist) 40%, var(--ink));
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--mist);
 }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-name.is-dim,
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-sub .chat-console-dim {
-  color: color-mix(in srgb, var(--mist) 58%, var(--ink));
-  overflow: hidden;
-  text-overflow: ellipsis;
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-label { color: var(--mist); }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats { max-width: 48ch; overflow: hidden; text-overflow: ellipsis; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(:empty) { padding-left: 2ch; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-clock {
+  padding-left: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-error .chat-console-agent-sub .chat-console-dim { color: var(--fault); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome.is-error { color: var(--fault); }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent:hover .chat-console-agent-name { color: var(--ink-strong, var(--mist)); text-decoration: underline; text-underline-offset: 2px; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome.is-stopped { color: var(--status-live); }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable:hover .chat-console-agent-label { text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-width: 600px) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats { display: none; }
+}
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {
   color: color-mix(in srgb, var(--mist) 58%, var(--ink));
@@ -143,7 +155,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tur
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose) {
-  background: var(--console-user);
+  background: var(--console-open);
   padding-block: 0.2rem;
 }
 
@@ -197,7 +209,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-notice.is-gold > .chat-step-node::after {
-  background: var(--call-fail);
+  background: var(--status-live);
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-interrupted > .chat-step-node::after {

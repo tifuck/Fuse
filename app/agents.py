@@ -388,6 +388,17 @@ async def _hand_off(user_id: int, parent_run_id: str, child_id: str, description
         await _queue_receipt(parent_run_id, _envelope(row, description=description), child_id)
 
 
+def _child_error(row: dict | None) -> str:
+    """A finished child's own error text, for the spawn row (not just its status)."""
+    message = (row or {}).get("message")
+    if isinstance(message, str):
+        try:
+            message = json.loads(message)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            message = None
+    return str((message or {}).get("error") or "").strip()[:400] if isinstance(message, dict) else ""
+
+
 def _child_summary(row: dict) -> str:
     """Completed report or status-only notification from the shared delivery policy."""
     text = chat_store.child_writeup(row)
@@ -750,7 +761,7 @@ async def spawn(
         **work,
         summary=summary[:2000],
         preview=(summary or description)[:800],
-        error="" if status in ("done", "running") else (done.get("status") if done else "failed"),
+        error="" if status in ("done", "running") else (_child_error(done) or (done.get("status") if done else "failed")),
         background=background or status == "running",
     )
 

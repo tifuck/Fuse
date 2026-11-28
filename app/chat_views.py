@@ -1361,6 +1361,10 @@ def settle_spawn_traces(conn, user_id, messages):
             tool["status"] = "interrupted" if row["status"] != "failed" else "error"
         else:
             continue
+        # The spawn call's own result said the child was still running; once
+        # it settles the report is the summary, not that envelope.
+        if 'state="running"' in str(tool.get("output") or "")[:1000]:
+            tool.pop("output", None)
         msg, req = columns(row)
         stored = transcripts.get(row["id"])
         if stored is not None and stored["messages"] is not None:

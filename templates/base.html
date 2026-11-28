@@ -21,7 +21,10 @@
   <meta name="fuse-build" content="{{ build_id() }}">
   {% endif %}
   <title>{% block title %}Fuse{% endblock %}</title>
-  {#- Before every other script: sets the display time zone they format with. -#}
+  {#- A page's network work that cannot wait for the stylesheets and preloads
+      below (chat's sync request). -#}
+  {% block head_early %}{% endblock %}
+  {#- Before every other script that formats a time: sets the display time zone. -#}
   <script src="{{ asset('time.js') }}"></script>
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="icon" href="/favicon.ico" sizes="32x32">
@@ -57,6 +60,7 @@
   {% endif %}
   {% if is_settings %}
   <script src="{{ asset('chat-appearance.js') }}"></script>
+  <script src="{{ asset('chat-appearance-ui.js') }}" defer></script>
   {#- Of a theme's stylesheets only pages.css styles these pages: the rest of
       theme.css and design.css needs html.is-chat-root or the chat's own
       elements (.chat[data-view], the transcript, the Appearance sheet). -#}

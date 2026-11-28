@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { S } = require('../../static/chat/state.js');
 const { createApply } = require('../../static/chat/sync/apply.js');
-const { createStream } = require('../../static/chat/sync/stream.js');
+const { createStream, sendThreadView } = require('../../static/chat/sync/stream.js');
 const { createPersist } = require('../../static/chat/sync/persist.js');
 const { createPaint } = require('../../static/chat/transcript/paint.js');
 const { createQueue } = require('../../static/chat/turns/queue.js');
@@ -14,6 +14,10 @@ const { createRender, longestRun } = require('../../static/chat/sidebar/render.j
 const { runIsActive } = require('../../static/chat/traces/semantics.js');
 const { readQueue } = require('../../static/chat/turns/queue-store.js');
 const { changeRows } = require('../../static/chat/sync/notices.js');
+const { createNet } = require('../../static/chat/net.js');
+const { createSnapshotCache } = require('../../static/chat/snapshots.js');
+const { createView } = require('../../static/chat/agents/view.js');
+const { createJobs } = require('../../static/chat/agents/jobs.js');
 
 const noop = () => {};
 const stub = (named = {}) => new Proxy(named, { get: (t, k) => (k in t ? t[k] : k === 'then' ? undefined : noop) });
@@ -478,4 +482,153 @@ test('a corrupt or id-less queue record is dropped; the rest of the queue still 
   assert.deepEqual(readQueue('c').map((item) => item.id), ['a', 'b']);
   localStorage.setItem('fuse.chat.queue.d', '[{');
   assert.deepEqual(readQueue('d'), [], 'a corrupt legacy list reads as empty');
+});
+
+const ndjson = (lines) => ({ ok: true, status: 200, headers: { get: () => 'application/x-ndjson' },
+  body: new Blob([lines.map((line) => JSON.stringify(line)).join('\n') + '\n']).stream() });
+const jsonReply = (data) => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => data });
+
+test('a split snapshot paints its tail, joins the rest, and opens again from the kept copy while unchanged', async () => {
+  baseState({ cursor: 60 });
+  localStorage.clear();
+  global.document = { querySelector: () => null };
+  const msg = (id) => ({ id, role: 'assistant', content: 'text ' + id });
+  const head = { id: 't', revision: 4, event_cursor: 50, thread_cursor: 48, running: false, run: null, partial: true, message_count: 3, messages: [msg('m2')] };
+  const rest = { id: 't', revision: 4, event_cursor: 50, thread_cursor: 48, rest: true, messages: [msg('m0'), msg('m1')] };
+  const asked = [];
+  let replies = [];
+  global.fetch = async (url) => { asked.push(String(url)); return replies.shift(); };
+  try {
+    const net = createNet({ picker: stub(), sync: stub(), turns: stub() });
+    const partials = [];
+    replies = [ndjson([head, rest])];
+    const full = await net.fetchThreadSnapshot('t', (data) => partials.push(data));
+    assert.deepEqual(partials.map((data) => data.messages.map((m) => m.id)), [['m2']], 'the tail paints first');
+    assert.deepEqual(full.messages.map((m) => m.id), ['m0', 'm1', 'm2']);
+    assert.equal(full.partial, undefined);
+    assert.equal(full.message_count, undefined);
+    assert.notEqual(full.messages[2], partials[0].messages[0], 'the joined tail is not the object the view was given');
+    assert.match(asked[0], /stream=split/);
+    assert.doesNotMatch(asked[0], /observed_thread_cursor/);
+    full.messages[2].content = 'changed by the view';
+
+    S.cursor = 70;
+    replies = [jsonReply({ unchanged: true, event_cursor: 48, thread_cursor: 48 })];
+    const again = await net.fetchThreadSnapshot('t', (data) => partials.push(data));
+    assert.match(asked[1], /observed_thread_cursor=48/);
+    assert.deepEqual(again.messages.map((m) => [m.id, m.content]), [['m0', 'text m0'], ['m1', 'text m1'], ['m2', 'text m2']]);
+    assert.equal(again.event_cursor, 70, 'current up to what the socket had consumed when asked');
+    assert.equal(partials.length, 1);
+
+    // Queued sends need a fresh read that names them.
+    localStorage.setItem('fuse.chat.queue.t.item.q1', JSON.stringify({ id: 'q1', text: 'later', created: 1 }));
+    replies = [ndjson([{ ...head, partial: undefined, message_count: undefined, messages: [msg('m0')] }])];
+    await net.fetchThreadSnapshot('t', noop);
+    assert.match(asked[2], /queued=q1/);
+    assert.doesNotMatch(asked[2], /observed_thread_cursor/);
+    localStorage.clear();
+
+    // A thread whose run is live is not kept.
+    replies = [ndjson([head, rest]), ndjson([{ ...head, running: true }, rest])];
+    await net.fetchThreadSnapshot('t', noop);
+    await net.fetchThreadSnapshot('t', noop);
+    assert.match(asked[4], /observed_thread_cursor=48/);
+    // Lines from two builds fall back to the ordinary whole read.
+    replies = [ndjson([head, { ...rest, revision: 5 }]), jsonReply({ ...head, partial: undefined, messages: [msg('m0'), msg('m1'), msg('m2')] })];
+    const healed = await net.fetchThreadSnapshot('t', noop);
+    assert.doesNotMatch(asked[5], /observed_thread_cursor/, 'the live snapshot was not kept');
+    assert.match(asked[6], /\?pack=1$/);
+    assert.deepEqual(healed.messages.map((m) => m.id), ['m0', 'm1', 'm2']);
+  } finally {
+    delete global.fetch;
+    delete global.document;
+  }
+});
+
+test('the snapshot cache keeps the most recently opened threads within its count, size and age', () => {
+  let now = 0;
+  const cache = createSnapshotCache({ entries: 2, chars: 10, ttl: 100, now: () => now });
+  cache.put('a', ['aaaa'], 1);
+  cache.put('b', ['bbbb'], 2);
+  assert.equal(cache.get('a').cursor, 1, 'a is now the most recent');
+  cache.put('c', ['cc'], 3);
+  assert.deepEqual([cache.get('b'), cache.count, cache.chars], [null, 2, 6], 'the least recent went');
+  cache.put('d', ['dddddd'], 4);
+  assert.deepEqual([cache.get('a'), cache.get('c')?.cursor, cache.get('d')?.cursor, cache.chars], [null, 3, 4, 8], 'past the size, too');
+  cache.put('e', ['x'.repeat(11)], 5);
+  assert.equal(cache.get('e'), null, 'one bigger than the whole cache is not kept');
+  now = 101;
+  assert.equal(cache.get('c'), null, 'an old copy is dropped');
+  cache.clear();
+  assert.deepEqual([cache.count, cache.chars], [0, 0]);
+});
+
+test('a thread opened mid-reply gets its ticked patches back in the view answer, without reopening the socket', async () => {
+  const sockets = [];
+  global.WebSocket = class { constructor(url) { this.url = String(url); this.readyState = 1; this.sent = []; sockets.push(this); } close() {} send(text) { this.sent.push(JSON.parse(text)); } };
+  global.WebSocket.OPEN = 1;
+  baseState({ messages: [{ id: 'm', role: 'assistant', content: 'Hel' }], cursor: 90, viewCursor: 90, syncInitialized: true, socket: null,
+    activeRun: { id: 'r', message_id: 'm', status: 'running' }, HEARTBEAT_MS: 35000, reconnectAttempt: 0, syncEpoch: 0 });
+  const calls = {};
+  const applied = [];
+  const stream = makeStream(calls, { applyProgressPayload: (_msg, payload) => applied.push(payload.n) }, { persist: stub({ flushSave: async () => {}, flushPending: async () => {} }) });
+  const deliver = async (ws, data) => { ws.onmessage({ data: JSON.stringify(data) }); await tick(); await tick(); };
+  const open = (id, cursor) => {
+    Object.assign(S, { currentId: id, viewCursor: cursor, messages: [{ id: 'm2', role: 'assistant', content: 'Wor' }], activeRun: { id: 'r2', message_id: 'm2', status: 'running' } });
+    sendThreadView();
+  };
+  await stream.connectSync(false, true);
+  const ws = sockets[0];
+  await deliver(ws, { type: 'ready', cursor: 90, view_replay: true });
+  open('u', 85);
+  assert.deepEqual(ws.sent.at(-1), { type: 'view', run_id: null, thread_id: 'u', cursor: 85 });
+  const progress = (id, n) => ({ id, type: 'run.progress', thread_id: 'u', payload: { run_id: 'r2', message_id: 'm2', n } });
+  const reconciles = calls.reconcile;
+  await deliver(ws, { type: 'events', events: [{ id: 91, type: 'run.tick', thread_id: 'u', payload: { run_id: 'r2' } }] });
+  assert.deepEqual([sockets.length, calls.reconcile, S.cursor], [1, reconciles, 91], 'a tick sent before the view is let go');
+  await deliver(ws, { type: 'view', thread_id: 'u', events: [progress(84, 0), progress(88, 1), progress(91, 2)] });
+  assert.deepEqual(applied, [1, 2], 'patches after the snapshot, in order');
+  assert.deepEqual([S.viewCursor, S.cursor, sockets.length], [91, 91, 1]);
+  await deliver(ws, { type: 'events', events: [progress(92, 3)] });
+  assert.deepEqual([applied.at(-1), S.cursor], [3, 92]);
+
+  // A server that cannot resend them: the waived tick reopens the socket, as before.
+  open('w', 92);
+  await deliver(ws, { type: 'events', events: [{ id: 93, type: 'run.tick', thread_id: 'w', payload: { run_id: 'r2' } }] });
+  await deliver(ws, { type: 'view', thread_id: 'w', events: null });
+  assert.equal(sockets.length, 2);
+  assert.equal(new URL(sockets[1].url).searchParams.get('thread'), 'w');
+});
+
+test('agent and command reads share one request, and timer polls wait while agent events arrive', async () => {
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  let live = true;
+  const asked = [];
+  const net = stub({ isLive: () => live, api: async (path) => { asked.push(path); return { agents: [], jobs: [{ id: 'j', output: 'a', output_chars: 1, output_chars_exact: true }], recent: [] }; } });
+  Object.assign(S, { currentId: 't', generation: 1, agentsRequest: null, agentsRefreshAgain: false, agentsRows: [], jobsRows: [], completedJobs: new Map(),
+    agentLifecycle: new Map(), agentLifecycleEpoch: 0, agentsFailCount: 0, agentEventAt: 0, jobsListEl: null });
+  const jobs = createJobs({ live: stub(), net, sync: stub(), traces: stub(), transcript: stub(), ui: stub() });
+  const view = createView({ jobs, live: stub(), net, overlays: stub(), picker: stub(), sync: stub(), traces: stub(), transcript: stub(), ui: stub() });
+  try {
+    await view.refreshAgents();
+    assert.deepEqual(asked, ['/chat/threads/t/work?'], 'one read for both');
+    assert.deepEqual(S.jobsRows.map((job) => job.id), ['j']);
+    S.agentEventAt = now;
+    await view.refreshAgents({ poll: true });
+    await jobs.refreshJobs();
+    assert.equal(asked.length, 1, 'the socket is delivering agent events and the commands were just read');
+    now += 7000;
+    S.agentEventAt = now;
+    await view.refreshAgents({ poll: true });
+    assert.equal(asked.length, 2, 'rows that went stale are read even so');
+    live = false;
+    await view.refreshAgents({ poll: true });
+    assert.equal(asked.length, 3, 'without a live socket the poll reads');
+    await jobs.refreshJobs({ force: true });
+    assert.equal(asked.at(-1), '/chat/threads/t/work?agents=0&known=j%3A1', 'a job just changed: the commands alone');
+  } finally {
+    Date.now = realNow;
+  }
 });

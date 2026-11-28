@@ -10,7 +10,7 @@ function makeState(ctx, k) {
 }
 
 // —— Runner ——
-const run = { kind: "", canvas: null, ctx: null, raf: 0, timer: 0, last: 0, acc: 0, t: 0, state: null, listening: false, shown: true, w: 0, h: 0 };
+const run = { kind: "", canvas: null, ctx: null, raf: 0, timer: 0, last: 0, acc: 0, t: 0, state: null, listening: false, shown: true, w: 0, h: 0, dpr: 0, starting: 0, reveal: null };
 // The timer wakes this much before a scene frame is due, so the display
 // frame that follows it is the one that draws.
 const EARLY = 0.004;
@@ -37,23 +37,32 @@ function next() {
 }
 
 // The canvas covers the window, so its size is read only on a start or a
-// resize (fresh): read every frame, it laid the page out each time.
+// resize (fresh): read every frame, it laid the page out each time. A canvas
+// still hidden (a scene starting) has the scene's box.
+const dprNow = () => Math.min(window.devicePixelRatio || 1, 1.5);
+function readSize() {
+  const box = run.canvas.hidden ? run.canvas.parentElement || run.canvas : run.canvas;
+  run.w = box.clientWidth || window.innerWidth;
+  run.h = box.clientHeight || window.innerHeight;
+}
+
 function measure(fresh) {
   const s = run.state;
   if (!s || !run.canvas) return false;
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  if (fresh || !run.w) {
-    run.w = run.canvas.clientWidth || window.innerWidth;
-    run.h = run.canvas.clientHeight || window.innerHeight;
-  }
+  const dpr = dprNow();
+  if (fresh || !run.w) readSize();
   const { w, h } = run;
   if (w < 2 || h < 2) return false;
   const bw = Math.round(w * dpr);
   const bh = Math.round(h * dpr);
-  if (run.canvas.width !== bw || run.canvas.height !== bh || s.dpr !== dpr) {
+  if (run.canvas.width !== bw || run.canvas.height !== bh || run.dpr !== dpr) {
     run.canvas.width = bw;
     run.canvas.height = bh;
+    run.dpr = dpr;
     run.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  // A state that start() already sized for this canvas is ready.
+  if (s.w !== w || s.h !== h || s.dpr !== dpr) {
     Object.assign(s, { w, h, dpr });
     SCENES[run.kind].resize(s);
   }
@@ -78,20 +87,56 @@ function frame(now) {
   next();
 }
 
+// A scene's setup and sizing take up to tens of milliseconds (a layered
+// scene bakes each layer: s.bake), so start() runs them a step per idle
+// moment and draws the first frame in the last one. Until then the canvas
+// keeps what it shows (hidden on a first start: run.reveal shows it with
+// that frame). A newer start, or another scene, ends one still going.
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 0));
+
 function start() {
   stop();
   const engine = SCENES[run.kind];
   if (!engine || !run.canvas) return;
-  run.state = makeState(run.ctx, 1);
-  engine.setup?.(run.state);
-  // Start mid-flight so the first frame already looks settled.
-  run.t = 40 + Math.random() * 60;
-  if (!measure(true)) return;
-  // Reduced motion holds one frame, so it should be a finished one.
-  engine.warm?.(run.state, run.t, reduce.matches);
-  engine.draw(run.state, run.t, 1 / engine.fps);
-  if (reduce.matches) return;
-  next();
+  run.state = null;
+  const id = ++run.starting;
+  const { kind, canvas } = run;
+  const s = makeState(run.ctx, 1);
+  s.bake = [];
+  let t = 0;
+  const steps = [
+    () => {
+      engine.setup?.(s);
+      // Start mid-flight so the first frame already looks settled.
+      t = 40 + Math.random() * 60;
+      readSize();
+      Object.assign(s, { w: run.w, h: run.h, dpr: dprNow() });
+      if (s.w >= 2 && s.h >= 2) engine.resize(s);
+      steps.unshift(...s.bake);
+    },
+    () => {
+      delete s.bake;
+      run.starting = 0;
+      run.reveal?.();
+      run.reveal = null;
+      run.state = s;
+      run.t = t;
+      // The first frame draws on a cleared canvas.
+      run.dpr = 0;
+      if (!measure(true)) return;
+      // Reduced motion holds one frame, so it should be a finished one.
+      engine.warm?.(s, t, reduce.matches);
+      engine.draw(s, t, 1 / engine.fps);
+      if (reduce.matches) return;
+      next();
+    },
+  ];
+  const step = () => {
+    if (run.starting !== id || run.kind !== kind || run.canvas !== canvas) return;
+    steps.shift()();
+    if (steps.length) idle(step);
+  };
+  step();
 }
 
 // A scene's setup, warm-up and first frame take up to a second, so they wait
@@ -338,13 +383,13 @@ export function sync(scene, kind) {
       if (next === ink) return;
       ink = next;
       repaintPreviews();
-      if (run.state) start();
+      if (run.state || run.starting) start();
     }, SETTLE_MS);
   }
   inkKey = key;
   const canvas = scene && scene.querySelector("canvas[data-chat-scene-fx]");
   const animated = Boolean(canvas && !scene.hidden && hasScene(kind));
-  const same = animated && run.state && run.kind === kind && run.canvas === canvas;
+  const same = animated && (run.state || run.starting) && run.kind === kind && run.canvas === canvas;
   // A custom backdrop is a frame, not a canvas scene: one of the two runs.
   const custom = Boolean(scene && !scene.hidden && isCustom(kind));
   syncFrame(scene, custom ? kind : "");
@@ -357,6 +402,7 @@ export function sync(scene, kind) {
     stop();
     run.kind = kind || "";
     run.state = null;
+    run.starting = 0;
     if (canvas) canvas.hidden = true;
     return;
   }
@@ -364,6 +410,7 @@ export function sync(scene, kind) {
   if (same) return;
   stop();
   run.state = null;
+  run.starting = 0;
   if (run.canvas !== canvas) {
     if (run.canvas) run.watch?.unobserve(run.canvas);
     run.watch?.observe(canvas);
@@ -376,9 +423,11 @@ export function sync(scene, kind) {
   // the page is idle. Until then the layers stay as they were (the CSS wash
   // and veil, or the previous scene's last frame), so nothing flashes.
   loadScene(kind).then(() => whenIdle(() => {
-    if (run.kind !== kind || run.canvas !== canvas || run.state || scene.hidden) return;
-    dress();
-    canvas.hidden = false;
+    if (run.kind !== kind || run.canvas !== canvas || run.state || run.starting || scene.hidden) return;
+    run.reveal = () => {
+      dress();
+      canvas.hidden = false;
+    };
     start();
   }), () => {});
 }
