@@ -5,8 +5,8 @@
    Every row is main's height: tall enough to tap, since main folds the
    tree and leads back from a subagent. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work {
-  --work-row: max(var(--console-row), 1.3rem);
-  --work-main: max(var(--work-row), 1.3rem);
+  --work-row: max(var(--console-row), 1.2rem);
+  --work-main: var(--work-row);
   padding: 0;
   background: color-mix(in srgb, var(--ink) 92%, var(--panel));
   font: calc(var(--console-type) * 0.92)/var(--work-row) var(--mono);
@@ -123,7 +123,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
    keeps the room. */
 @media (max-width: 800px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work {
-    --work-row: max(var(--console-row), 1.6rem);
+    --work-row: max(var(--console-row), 1.5rem);
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) {
     --work-gap: 0.4rem;
