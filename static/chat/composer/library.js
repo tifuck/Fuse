@@ -6,29 +6,15 @@ import { S, draftKey } from '../state.js';
 import { escapeHtml } from '../core.js';
 import { attachSheetSwipe, modalInert, returnFocus } from '../overlays.js';
 import { composePrompt, fillFields, firstBlank, hasBlank, listFields, shiftFields } from './library-core.js';
-import { TILES } from './prompt-tiles.js';
 
-const ICONS = {
-  wrench: '<path d="M10.2 2.4a3.4 3.4 0 0 0-3.9 4.5L2.4 10.8a1.3 1.3 0 0 0 1.8 1.8l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.7-.4-.4-1.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
-  review: '<path d="M2.5 3.5h11M2.5 7h7M2.5 10.5h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="m10 11 1.6 1.6L14 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
-  bug: '<rect x="4.5" y="5" width="7" height="8" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v8M2.5 8h2M11.5 8h2M3 4l2 1.5M13 4l-2 1.5M3 12.5l2-1.3M13 12.5l-2-1.3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
-  shield: '<path d="M8 1.8l4.6 1.7v3.9c0 2.9-1.9 5.4-4.6 6.4-2.7-1-4.6-3.5-4.6-6.4V3.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
-  gauge: '<path d="M2.5 11a5.5 5.5 0 1 1 11 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M8 11l3-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
-  layout: '<rect x="2.2" y="2.5" width="11.6" height="11" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6h11.6M6.5 6v7.5" stroke="currentColor" stroke-width="1.3"/>',
-  flask: '<path d="M6.2 2.5h3.6M6.8 2.5v4L3.3 12.6a.9.9 0 0 0 .8 1.4h7.8a.9.9 0 0 0 .8-1.4L9.2 6.5v-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
-  rocket: '<path d="M9.5 2.5c2.3.2 3.8 1.7 4 4L9 11 5 7z M5 7 3 7.5 2 10l2.5-.5M9 11l-.5 2L6 14l.5-2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
-  layers: '<path d="M8 2 14 5 8 8 2 5z M2 8l6 3 6-3M2 11l6 3 6-3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
-  book: '<path d="M2.5 3.5c2-.8 3.8-.6 5.5.6 1.7-1.2 3.5-1.4 5.5-.6v9c-2-.8-3.8-.6-5.5.6-1.7-1.2-3.5-1.4-5.5-.6z M8 4.1v9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
-  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/>',
-  back: '<path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
-  close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
-  search: '<circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 10.4L13.8 13.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
-};
-const icon = (name, size = 16) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+// The tiles' markup and the icons: prompt-tiles.js, a classic script the
+// theme templates load before chat.js.
+const { icon, tilesHtml } = window.FusePromptTiles;
 
 // The catalog (80 KB) is not part of the page's module graph: it loads once
 // the page is idle or a tile is pointed at (mount), and whatever needs it
-// sooner waits for it. The tiles themselves need only prompt-tiles.js.
+// sooner waits for it. The tiles themselves need only prompt-tiles.js, and
+// on an empty chat chat-empty-boot.js has drawn them before first paint.
 let CATALOG = null;
 let PROMPTS = [];
 let BY_ID = new Map();
@@ -66,16 +52,14 @@ export function createLibrary(ctx) {
     if (!host) return;
     const cat = catId && CATALOG ? CATALOG.categories.find((c) => c.id === catId) : null;
     shownCat = cat ? cat.id : null;
-    host.innerHTML = `<div class="chat-library-body${cat ? " is-category" : ""}">` + (cat
-      ? `<div class="chat-library-bar"><button type="button" class="chat-library-back" data-library-home aria-label="All categories" title="All categories">${icon("back", 16)}</button>` +
-        `<h2 class="chat-library-bar-title">${icon(cat.icon, 18)}<span>${escapeHtml(cat.name)}</span></h2>` +
-        `<span class="chat-library-bar-count">${cat.prompts.length} prompts</span></div>` +
-        `<div class="chat-library-prompts" role="group" aria-label="${escapeHtml(cat.name)} prompts">${cat.prompts.map((p) => {
-          const ok = usable(BY_ID.get(p.id));
-          return `<button type="button" class="chat-library-prompt" data-library-insert="${p.id}"${ok ? "" : ' aria-disabled="true" title="Needs a project session"'}>${escapeHtml(p.title)}</button>`;
-        }).join("")}</div>`
-      : `<div class="chat-library-tiles" role="group" aria-label="Prompt library">${TILES.map((c) =>
-        `<button type="button" class="chat-library-tile" data-library-cat="${c.id}">${icon(c.icon, 18)}<span class="chat-library-tile-name">${escapeHtml(c.name)}</span><span class="chat-library-tile-count">${c.count} prompts</span></button>`).join("")}</div>`) +
+    host.innerHTML = !cat ? tilesHtml() : '<div class="chat-library-body is-category">' +
+      `<div class="chat-library-bar"><button type="button" class="chat-library-back" data-library-home aria-label="All categories" title="All categories">${icon("back", 16)}</button>` +
+      `<h2 class="chat-library-bar-title">${icon(cat.icon, 18)}<span>${escapeHtml(cat.name)}</span></h2>` +
+      `<span class="chat-library-bar-count">${cat.prompts.length} prompts</span></div>` +
+      `<div class="chat-library-prompts" role="group" aria-label="${escapeHtml(cat.name)} prompts">${cat.prompts.map((p) => {
+        const ok = usable(BY_ID.get(p.id));
+        return `<button type="button" class="chat-library-prompt" data-library-insert="${p.id}"${ok ? "" : ' aria-disabled="true" title="Needs a project session"'}>${escapeHtml(p.title)}</button>`;
+      }).join("")}</div>` +
       "</div>";
     host.hidden = false;
   }
@@ -415,13 +399,14 @@ export function createLibrary(ctx) {
     host?.addEventListener("pointerover", () => loadCatalog(), { once: true });
     host?.addEventListener("focusin", () => loadCatalog(), { once: true });
 
-    // An empty chat shows the tiles at once; a chat that is opening draws
-    // them after its own transcript. The catalog waits for an idle moment.
+    // An empty chat opens with the tiles (chat-empty-boot.js drew them before
+    // first paint); a chat that is opening draws them after its own
+    // transcript. The catalog waits for an idle moment.
     const later = () => {
       if (!host?.childElementCount) renderTiles();
       loadCatalog();
     };
-    if (!new URLSearchParams(window.location.search).get("t")) renderTiles();
+    if (!new URLSearchParams(window.location.search).get("t") && !host?.childElementCount) renderTiles();
     if (window.requestIdleCallback) window.requestIdleCallback(later, { timeout: 3000 });
     else window.setTimeout(later, 1500);
     window.addEventListener("resize", place);
