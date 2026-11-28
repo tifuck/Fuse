@@ -1362,6 +1362,11 @@ async def _run(request, user, run):
                 # announces a state that is not durable.
                 return
             settled = True
+            if not parent:
+                from . import code_mode
+
+                # Its run_code REPL served only this subagent (code_mode keys it by the run).
+                code_mode.release_agent(ident)
             current = await asyncio.to_thread(chat_store.get_run, user["id"], ident, transcript=False)
             if current and current["status"] in chat_store.TERMINAL:
                 status = current["status"]

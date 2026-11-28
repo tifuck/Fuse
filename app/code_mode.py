@@ -4,9 +4,9 @@ Each chat (each agent in it) has a kernel: one worker process
 (app/code_worker.py), a V8 isolate with no I/O or network of its own, an
 empty environment and no root, whose JavaScript context outlives its runs.
 Top-level declarations stay defined for the chat's later run_code calls until
-the kernel ends (idle for IDLE_S, evicted for another chat past KERNELS, a
-limit it reached, a run that would not stop, or a server restart); the next
-run says so. The worker sends each helper call back here, and `call`
+the kernel ends (idle for IDLE_S, evicted for another chat once idle for
+EVICT_IDLE_S, its subagent's run ended, a limit it reached, a run that would
+not stop, or a server restart); the next run says so. The worker sends each helper call back here, and `call`
 (tool_runner.run_tools) runs it as a real tool job of the same round: the
 permission gate, confinement, transcript rows and failure log apply exactly
 as to a direct call, and the code only sees the text a direct call would
@@ -62,12 +62,16 @@ VALUE_CHARS = 20_000
 # Calls that change something keep their order per host, like direct calls
 # in one step: one at a time on a host, side by side across hosts.
 MUTATING = ("write_file", "search_replace", "run_terminal_command")
-# Each kernel is a process with its own V8 heap: at most KERNELS live on the
-# server, KERNELS_PER_USER of them one account's; a new chat's run evicts the
-# longest idle one, or waits up to SLOT_WAIT_S for one to go idle. One idle for
-# IDLE_S ends.
-KERNELS = 8
-KERNELS_PER_USER = 4
+# Each kernel is a process with its own V8 heap (about 40 MB): at most KERNELS
+# live on the server, KERNELS_PER_USER of them kept for one account. A kernel
+# idle for less than EVICT_IDLE_S is between its agent's steps (parallel
+# subagents each keep one), so it is never evicted: past the account's share a
+# run gets a kernel of its own that ends with it; past the server's, a new chat
+# evicts the longest idle one or waits up to SLOT_WAIT_S. One idle for IDLE_S
+# ends; a subagent's ends with its run (release_agent).
+KERNELS = 32
+KERNELS_PER_USER = 16
+EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
 IDLE_S = 1800
 # A stopped run's code gets this long to unwind before its kernel is killed.
@@ -477,6 +481,8 @@ class _Kernel:
         self.ready: asyncio.Future = asyncio.get_running_loop().create_future()
         # A run of it read the web: its names may hold that text from then on.
         self.web = False
+        # Its subagent's run ended: it ends once no run of it is going.
+        self.closing = False
 
     def active(self) -> bool:
         return any(not run.outcome.done() for run in self.runs.values())
@@ -518,6 +524,7 @@ class _Kernel:
 
     async def _read(self) -> None:
         # The worker runs model code: every line from it is checked like input.
+        bad = True
         try:
             while line := await self.proc.stdout.readline():
                 msg = json.loads(line)
@@ -542,9 +549,12 @@ class _Kernel:
                                                                    "running to make this call."})})
                     continue
                 run.on_call(msg)
+            else:
+                # Its output ended: the process is ending on its own.
+                bad = False
         except (ValueError, RecursionError, KeyError):
             pass
-        if self.proc.returncode is None and not self.killed:
+        if bad and self.proc.returncode is None and not self.killed:
             # A line the worker should never send (or one past the pipe's limit):
             # it no longer runs as built.
             self.kill("it sent a message it should not")
@@ -555,6 +565,9 @@ class _Kernel:
             reason, kind = "it used its CPU limit", "cpu"
         elif code == 3:
             reason, kind = "it ran out of memory", "memory"
+        elif code == -signal.SIGTERM:
+            # The server stopping takes its kernels with it.
+            reason, kind = "the server restarted", "worker"
         else:
             reason, kind = "it stopped unexpectedly", "worker"
             logger.warning("run_code kernel ended with %s: %s", code,
@@ -599,13 +612,19 @@ def _pool_here() -> None:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(kernel.proc.pid, signal.SIGKILL)
         _pool.clear()
+        _lost.clear()
         _pool_loop = loop
 
 
-def _idle_later(kernel: _Kernel) -> None:
-    """End the kernel once it has been idle for IDLE_S, even if no other run
-    comes along to sweep it."""
+def _after_run(kernel: _Kernel) -> None:
+    """A run left the kernel: one kept for no chat, or a finished subagent's,
+    ends once no run of it is going; a kept one ends once idle for IDLE_S, even
+    if no other run comes along to sweep it."""
     kernel.used = _clock()
+    if not kernel.keeps or kernel.closing:
+        if not kernel.active():
+            kernel.kill("its subagent's run ended" if kernel.closing else "")
+        return
 
     def check() -> None:
         if _pool.get(kernel.key) is kernel and not kernel.active() and kernel.used + IDLE_S <= _clock():
@@ -614,9 +633,20 @@ def _idle_later(kernel: _Kernel) -> None:
     asyncio.get_running_loop().call_later(IDLE_S + 1, check)
 
 
+def release_agent(run_id: str) -> None:
+    """A subagent's run ended (chat_runs): its kernel served only it, so it ends
+    now, or once a run of it still going in the background is done."""
+    scope = f"agent:{run_id}"
+    for kernel in list(_pool.values()):
+        if kernel.keeps and len(kernel.key) > 2 and kernel.key[2] == scope:
+            kernel.closing = True
+            _after_run(kernel)
+
+
 async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
-    """The chat's kernel, started if needed: (kernel, a restart note for the
-    run, None) or (None, "", why not)."""
+    """The chat's kernel, started if needed (or, past the account's share, one
+    for this run alone): (kernel, why the chat's last one ended or "", None) or
+    (None, "", why not)."""
     global _no_sandbox
     _pool_here()
     now = _clock()
@@ -633,23 +663,29 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
         return kernel, "", None
     user = key[0] if key is not None else None
     waited = _clock() + SLOT_WAIT_S
+    kept = key
     while True:
         mine = [k for k in _pool.values() if k.keeps and k.key[0] == user] if user is not None else []
-        crowded = [k for k in mine if not k.active()] if len(mine) >= KERNELS_PER_USER else None
-        if crowded is None and len(_pool) < KERNELS:
+        full = len(mine) >= KERNELS_PER_USER
+        if not full and len(_pool) < KERNELS:
             break
-        # An account over its share makes room among its own; else the server's longest idle goes.
-        idle = crowded if crowded is not None else [k for k in _pool.values() if not k.active()]
-        if idle:
-            min(idle, key=lambda k: k.used).kill("other chats needed the server's REPL slots")
+        # Room comes only from a kernel idle long enough that no agent is between its steps:
+        # the account's own when it is at its share, else the server's.
+        stale = [k for k in (mine if full else _pool.values())
+                 if not k.active() and k.used + EVICT_IDLE_S <= _clock()]
+        if stale:
+            min(stale, key=lambda k: k.used).kill("it was idle while other chats needed the server's REPL slots")
             continue
+        if len(_pool) < KERNELS:
+            # The account's share is in use: this run gets a kernel of its own, not kept.
+            kept = None
+            break
         if _clock() >= waited:
             return None, "", {"kind": "busy", "error": (
-                f"run_code is busy: {KERNELS_PER_USER if crowded is not None else KERNELS} "
-                f"{'of your chats are' if crowded is not None else 'chats are'} running code on this server. Try "
-                "again shortly, or use the tools directly.")}
+                f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or use the tools "
+                "directly.")}
         await asyncio.sleep(0.2)
-    kernel = _Kernel(key)
+    kernel = _Kernel(kept)
     # Taken before it starts, so a second run of the chat waits for this one.
     _pool[kernel.key] = kernel
     failed = await kernel.start()
@@ -888,6 +924,10 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     if note:
         note = (f"[Fuse: this chat's REPL restarted ({note}), so names from earlier run_code calls are gone; "
                 "this run started fresh.]")
+    if kernel is not None and not k.keeps:
+        note = "\n".join(filter(None, [note, (
+            "[Fuse: this run had a REPL of its own (your chats are using all their REPLs on this server), so names "
+            "it defines are not kept for your next run_code.]")]))
     one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner)
     try:
         return await _go(one, code, rec, _timeout_ms(args.get("timeout")) / 1000, background,
@@ -895,10 +935,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     finally:
         if not one.detached:
             k.runs.pop(one.n, None)
-        if kernel is None:
-            k.kill("")
-        else:
-            _idle_later(k)
+        _after_run(k)
 
 
 async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Background | None,
@@ -962,11 +999,11 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
         except asyncio.CancelledError:
             await asyncio.shield(one.stop("its background job was stopped"))
             one.k.runs.pop(one.n, None)
-            _idle_later(one.k)
+            _after_run(one.k)
             raise
         stopped = await one.wind_down()
         one.k.runs.pop(one.n, None)
-        _idle_later(one.k)
+        _after_run(one.k)
         text, trace = _result(code, rec, outcome, kind, one, stopped, note)
         if len(text) > BACKGROUND_CHARS:
             calls = _calls_line(one.done, stopped)
