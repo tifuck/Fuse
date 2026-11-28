@@ -156,7 +156,7 @@ export function createSpinners(ctx) {
   }
 
     function startRunSpinClock() {
-    if (S.runSpinTimer || S.reduceMotion.matches) return;
+    if (S.runSpinTimer || S.reduceMotion.matches || document.hidden) return;
     S.runSpinTimer = window.setInterval(() => {
       const nodes = runSpinNodes.filter((el) => el.isConnected && !el.hidden);
       if (!nodes.length) {
@@ -166,6 +166,13 @@ export function createSpinners(ctx) {
       nodes.forEach((el) => fillSpinEl(el, el.getAttribute("data-run-spin") || "run"));
     }, 250);
   }
+
+    // A hidden page draws nothing: the clock stops, and starts again on return
+  // if anything still runs.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopRunSpinClock();
+    else if (S.runSpinOrigin) startRunSpinClock();
+  });
 
     function syncRunSpinners() {
     const chatBusy = anyRunningOfKind("chat");
