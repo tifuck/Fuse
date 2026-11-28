@@ -155,7 +155,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tur
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose) {
-  background: var(--console-user);
+  background: var(--console-open);
   padding-block: 0.2rem;
 }
 

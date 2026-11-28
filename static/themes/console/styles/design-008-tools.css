@@ -332,7 +332,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-out {
-  max-height: min(28rem, 55vh);
+  /* Whole rows: scrolled to its newest line, the box's top row is never cut. */
+  max-height: min(calc(var(--console-row) * 25), round(down, 55vh, var(--console-row)));
   overflow-y: auto;
   scrollbar-width: thin;
 }

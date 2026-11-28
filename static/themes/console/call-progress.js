@@ -2,7 +2,8 @@
 export function create(deps) {
 function ccCallClockHtml(trace, presentation) {
     const name = trace && trace.name;
-    if (!name || deps.isSearchTool(name) || name === "spawn_subagent") return "";
+    // A settled web search says how long it took on its own line.
+    if (!name || name === "spawn_subagent" || (deps.isSearchTool(name) && !presentation.running)) return "";
     // A background launch returns at once; its clock runs only while its
     // process does. (A Wait on it is flagged background too and keeps its own.)
     // Its finish (backgroundResult) shows how long the command ran.
@@ -19,7 +20,7 @@ function ccCallClockHtml(trace, presentation) {
     if (name === "get_subagent_output") return "";
     // A Wait's elapsed_ms and duration_ms belong to the command it waited on;
     // its own time is the call's.
-    const ms = Number(name === "run_terminal_command" && trace.backgroundResult
+    const ms = Number(trace.backgroundResult
       ? trace.execution_duration_ms ?? trace.latency_ms ?? trace.duration_ms
       : name === "run_terminal_command"
       ? trace.execution_duration_ms ?? trace.call_duration_ms ?? trace.duration_ms
@@ -147,14 +148,18 @@ function consoleOnlyFold(trace, presentation, verbose) {
       // The header says what it is doing. The command goes under it only
       // when a description took its place, with no clock of its own.
       const hint = name === "run_terminal_command" && deps.ccFlat(trace.description) ? deps.ccShellHint(trace) : "";
-      if (!hint) return { status: "", preview: "", full: "" };
+      if (name !== "run_terminal_command") {
+        const doing = name === "read_file" ? (deps.ccImageRead(trace) ? "Viewing…" : "Reading…") : name === "list_dir" ? "Listing…" : "Searching…";
+        return { status: doing, preview: "", full: "" };
+      }
       // The command's own output, not a count of it: the last few lines, the
       // newest last, with the deadline at the end of the last one. A long last
       // line is cut short so the deadline stays on it.
       const out = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
       const tail = out ? out.split("\n").slice(-4).map((line) => deps.ccClip(deps.ccFlat(line), 200)) : [];
       const note = deps.ccTimeoutNote(trace);
-      const rows = [...hint.split("\n"), ...tail].slice(-1);
+      const rows = [...(hint ? hint.split("\n") : []), ...tail].slice(-1);
+      if (!rows.length) return { status: "", preview: "", full: "" };
       const html = rows.map((line, i) => `<div class="chat-console-dim">${deps.escapeHtml(line)}${i === rows.length - 1 && note ? ` <span class="chat-console-timeout">${deps.escapeHtml(note)}</span>` : ""}</div>`).join("");
       return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, full: "" };
     }
@@ -216,6 +221,9 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
       if (body) return { status: deps.consoleResultLine(trace, presentation), preview: "", full: deps.consoleDetailHtml(trace, false, false), keep: true };
     }
+    if (name === "monitor" && deps.executionState(trace) === "timed_out") {
+      return { status: `Stopped ${deps.ccTimeoutNote(trace) || "at its timeout"}`.trim(), preview: "", full: "" };
+    }
     if (failed && name !== "run_terminal_command" && name !== "get_command_output") {
       return deps.ccErrorFold(ccFailure(trace).error.split("\n"));
     }
@@ -269,7 +277,7 @@ function ccInterruptedText(trace) {
       return `${head}: ${trace.host ? `${trace.host} went offline` : "the machine went offline"}`;
     }
     if (state === "cancelled" || /cancel/.test(error) || (trace && trace.status === "cancelled")) {
-      const who = /stopped by the user/.test(error) ? `${head} by user` : head;
+      const who = /(stopped|interrupted) by the user/.test(error) ? `${head} by user` : head;
       return trace && trace.termination_confirmed === false && trace.name === "run_terminal_command"
         ? `${who}: the process may still be running`
         : who;
@@ -348,7 +356,9 @@ function consoleAgentNoticeHtml(trace, key) {
     const show = filled.length === 3 ? 3 : 2;
     const hidden = Math.max(0, filled.length - show);
     const branch = `<span class="chat-console-branch" aria-hidden="true">└</span>`;
-    const text = (rows) => `<div class="chat-console-report">${rows.map((line) => `<div>${deps.escapeHtml(line) || " "}</div>`).join("")}</div>`;
+    // Code spans read as code, not as backticks.
+    const inline = (line) => deps.escapeHtml(line).replace(/`([^`]+)`/g, "<code>$1</code>");
+    const text = (rows) => `<div class="chat-console-report">${rows.map((line) => `<div>${inline(line) || " "}</div>`).join("")}</div>`;
     const open = trace.child_id
       ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent ↗</span></button>`
       : "";

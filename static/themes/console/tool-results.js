@@ -125,7 +125,7 @@ function consoleLastLine(lines) {
     const at = lines.findLastIndex((line) => line.trim());
     const last = at < 0 ? "" : lines[at];
     const more = lines.filter((line) => line.trim()).length - 1;
-    const count = more > 0 ? ` <span class="chat-console-dim">… +${more} ${more === 1 ? "line" : "lines"}</span>` : "";
+    const count = more > 0 ? ` <span class="chat-console-dim chat-console-morecount">… +${more} ${more === 1 ? "line" : "lines"}</span>` : "";
     return { text: deps.ccFlat(last.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")), html: deps.renderAnsi(last.trim()) + count, more: more > 0 || last.length > 120 };
   }
 
@@ -308,9 +308,10 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // One the step gate held back never started: it says only that.
     const statusHtml = notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? `${callsHtml} <span class="chat-console-codeerr">${deps.escapeHtml(/^Error: /.test(errorLine) ? errorLine : `Error: ${errorLine}`)}</span>`
-      : interrupted ? `Stopped, <b>${finished}</b> of <b>${total}</b> ${noun(total)} finished`
-      // A run moved to the background goes on after its turn; its result comes as a delivery of its own.
-      : running && deps.toolBackground(trace) && !trace.backgroundResult
+      : interrupted ? (total ? `Stopped, <b>${finished}</b> of <b>${total}</b> ${noun(total)} finished` : "Stopped")
+      // A run moved to the background goes on after its turn; its result comes
+      // as a delivery of its own, so this row keeps saying where it went.
+      : deps.toolBackground(trace) && !trace.backgroundResult
         ? `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`
       : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
       : total ? callsHtml : "No calls";
@@ -365,7 +366,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // and its console output: shown, not dropped. The row names it like a
     // call's result: a one-line value itself, else how long it is.
     const out = parts.result.trim();
-    if (parts.code && out) {
+    if ((parts.code || trace.backgroundResult) && out) {
       const lines = out.split("\n");
       const said = lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`;
       items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">${failed ? "Error" : "Returned"}</span>(${deps.escapeHtml(said)})</span>`,
@@ -473,13 +474,16 @@ function consoleResultLine(trace, presentation) {
     if (running && name === "run_terminal_command" && deps.toolBackground(trace)) return "Running in the background";
     if (running && name === "run_terminal_command") return `$ ${deps.displayCommand(trace) || "command"}`;
     if (running && name === "spawn_subagent") return deps.toolBackground(trace) ? "Backgrounded agent" : deps.ccAgentLastCall(trace.agent_recent) || "Initializing…";
-    if ((name === "monitor") && !failed) {
+    if ((name === "monitor") && !failed && !interrupted) {
       // The call returns at once; events print as their own rows. The watch's
       // deadline sits on the line under it, like every other pending call.
-      const id = trace.command_id || trace.job_id || deps.executionIdentity(trace) || "";
-      return `Monitor started${id ? `, task ${id}` : ""}`;
+      const n = Number(trace.event_count);
+      const events = Number.isFinite(n) && n > 0 ? `, ${n} ${n === 1 ? "event" : "events"}` : "";
+      return deps.executionState(trace) === "completed" ? `Watch ended${events}` : `Watching${events}…`;
     }
     if ((running) && name === "read_url") return "Fetching…";
+    if (running && deps.isSearchTool(name)) return "Searching…";
+    if (running && name === "get_subagent_output") return "Waiting for the agent…";
     if (running) return presentation.statusLabel === "Stopping" ? "Stopping…" : "Running…";
     if (failed) return String(trace.error || trace.summary || "failed").replace(/\s+/g, " ").trim().replace(/^timed_out$/, "Timed out");
     if (interrupted) return "Stopped";
@@ -601,6 +605,12 @@ function consoleResultLine(trace, presentation) {
       const took = consoleDurationLabel(trace);
       const verb = presentation.failed ? "Failed" : presentation.interrupted ? "Stopped" : "Finished";
       return took ? `${verb} in ${took}` : verb;
+    }
+    if (name === "search_models") {
+      let data = null;
+      try { data = JSON.parse(String(trace.output || "")); } catch (_) { data = null; }
+      const n = data && Array.isArray(data.models) ? data.models.length : NaN;
+      if (Number.isFinite(n)) return n ? `Found ${n} ${n === 1 ? "model" : "models"}` : "No models found";
     }
     if (name === "list_subagents") {
       const rows = deps.agentListRows(trace.output);

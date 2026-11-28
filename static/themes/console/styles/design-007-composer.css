@@ -306,6 +306,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
   --console-band: color-mix(in srgb, var(--mist) 11%, var(--ink));
   --console-user: color-mix(in srgb, var(--mist) 14%, var(--ink));
+  /* An opened row or summary line: lighter than a prompt, so it never reads as one. */
+  --console-open: color-mix(in srgb, var(--mist) 7%, var(--ink));
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-turn.is-user {
