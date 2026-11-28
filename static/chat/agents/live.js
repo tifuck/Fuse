@@ -362,7 +362,7 @@ export function createLive(ctx) {
       // socket's agent events usually beat this.
       if (S.agentsPollTick >= 4) {
         S.agentsPollTick = 0;
-        if (!document.hidden && S.agentsRows.some((row) => agentLive(row.status))) view.refreshAgents();
+        if (!document.hidden && S.agentsRows.some((row) => agentLive(row.status))) view.refreshAgents({ poll: true });
       }
       syncStripTimer();
       return;
@@ -377,7 +377,7 @@ export function createLive(ctx) {
     if (S.agentViewId && S.agentViewFailCount < 3 && (!S.agentRun || agentLive(S.agentRun.status) || S.agentViewFailCount) && !wsHealthy) view.pollAgentView();
     // A live socket reports every start and end; the rows only need reading
     // while one of them is still moving.
-    if (!net.isLive() || S.agentsRows.some((row) => agentLive(row.status))) view.refreshAgents();
+    if (!net.isLive() || S.agentsRows.some((row) => agentLive(row.status))) view.refreshAgents({ poll: true });
   }
 
     function setAgentsFold(open) {

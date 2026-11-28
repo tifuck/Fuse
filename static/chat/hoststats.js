@@ -97,6 +97,9 @@ export function createHostStats() {
   let alias = "";
   let ws = null;
   let retry = 0;
+  // Reopens since the last sample: each waits about twice as long (to a
+  // minute), spread so tabs and pages do not retry in step.
+  let attempts = 0;
   let stale = 0;
   let fitKey = "";
   let shown = null;
@@ -151,16 +154,23 @@ export function createHostStats() {
       if (ws !== sock) return;
       let data;
       try { data = JSON.parse(event.data); } catch (_) { return; }
-      if (data?.type === "stats") paint(data);
+      if (data?.type === "stats") {
+        attempts = 0;
+        paint(data);
+      }
     };
     sock.onclose = (event) => {
       if (ws !== sock) return;
       ws = null;
       // Not a connector, not this user's, signed out: no point asking again.
       if ([4401, 4403, 4404].includes(event.code)) { hide(); refused.add(id); return; }
+      // Other tabs hold every stats socket this account may have: none until
+      // the page is shown again or the chat moves to another machine.
+      if (event.code === 4429) { hide(); return; }
       // A kept card greys out once its samples are overdue, not on every reconnect.
       if (!keep) hide();
-      retry = window.setTimeout(open, event.code === 1012 ? 1000 : 5000);
+      const base = event.code === 1012 ? 1000 : 5000;
+      retry = window.setTimeout(open, Math.min(60000, base * 2 ** Math.min(attempts++, 6)) * (0.75 + Math.random() * 0.5));
     };
   }
 
@@ -350,6 +360,7 @@ export function createHostStats() {
     if (next === hostId) return;
     close();
     hostId = next;
+    attempts = 0;
     open();
   }
 
@@ -358,7 +369,13 @@ export function createHostStats() {
     narrowQuery.addEventListener("change", place);
   }
   if (card) {
-    document.addEventListener("visibilitychange", () => (document.hidden ? close() : open()));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) close();
+      else {
+        attempts = 0;
+        open();
+      }
+    });
     window.addEventListener("resize", () => { if (!card.hidden) { fitKey = ""; fit(); } });
   }
   if (el?.toggle && el.pop) {

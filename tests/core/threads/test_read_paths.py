@@ -1,11 +1,15 @@
 """Cheaper read paths that must answer exactly as before: thread writes that
 publish after building their view, search snippets read from a transcript
 head, the list's running flags, chunked event pruning with cached replay
-floors, the batched title sweep and legacy history recovery."""
+floors, the batched title sweep, legacy history recovery, the split thread
+snapshot, the unchanged answer to a kept copy, brief saves and the project
+instructions file without its body."""
+import json
 from unittest.mock import patch
 from uuid import uuid4
 
 from app import chat_events, chat_store, chat_threads, chat_titles, chat_tx, chats, db
+from app.web import chat as chat_web
 from tests.core.helpers import make_user, quick_user
 
 from ._support import events, pk
@@ -142,3 +146,109 @@ def test_history_without_its_retained_cache_recovers_tool_rounds_from_the_runs(f
     sent = _next_turn(uid, thread)
 
     assert [m["content"] for m in _tool_rows(sent)] == [RESULT]
+
+
+def _long_thread(uid, turns=12):
+    rows = [{"role": role, "content": f"{role} {n}"} for n in range(turns) for role in ("user", "assistant")]
+    return chats.create_thread(uid, model="offline", messages=rows)
+
+
+def test_a_split_snapshot_sends_its_tail_once_and_the_rest_joins_it(fresh_db):
+    from tests.core.auth._support import sign_in, web_client
+
+    uid = make_user()
+    thread = _long_thread(uid)
+    with web_client() as web:
+        sign_in(web, uid)
+        whole = web.get(f"/chat/threads/{thread['id']}?pack=1").json()
+        head, rest = (json.loads(line) for line in web.get(f"/chat/threads/{thread['id']}?pack=1&stream=split").text.splitlines())
+        _, older = (json.loads(line) for line in web.get(f"/chat/threads/{thread['id']}?pack=1&stream=1").text.splitlines())
+
+    tail = chat_web.THREAD_TAIL
+    assert len(whole["messages"]) == 24 > tail
+    assert head["partial"] and head["message_count"] == 24 and head["messages"] == whole["messages"][-tail:]
+    # The second line is only what the first lacks, from the same build.
+    assert rest["rest"] and rest["messages"] == whole["messages"][:-tail]
+    assert {k: rest[k] for k in ("id", "revision", "event_cursor", "thread_cursor")} == \
+        {k: head[k] for k in ("id", "revision", "event_cursor", "thread_cursor")}
+    assert rest["segments_packed"] is True and "run" not in rest
+    # Pages from before ask ?stream=1 and still get the whole thread second.
+    assert older == whole
+
+
+def test_a_thread_unchanged_at_the_cursor_a_page_kept_answers_unchanged(fresh_db):
+    from tests.core.auth._support import sign_in, web_client
+
+    uid = make_user()
+    thread = _long_thread(uid)
+    with web_client() as web:
+        sign_in(web, uid)
+        head = json.loads(web.get(f"/chat/threads/{thread['id']}?pack=1&stream=split").text.splitlines()[0])
+        kept = f"/chat/threads/{thread['id']}?pack=1&stream=split&observed_thread_cursor={head['thread_cursor']}"
+        same = web.get(kept)
+        chats.update_thread(uid, thread["id"], title="Renamed")
+        moved = web.get(kept)
+
+    assert same.headers["content-type"].startswith("application/json")
+    assert same.json() == {"unchanged": True, "event_cursor": head["thread_cursor"], "thread_cursor": head["thread_cursor"]}
+    assert "ndjson" in moved.headers["content-type"]
+    assert json.loads(moved.text.splitlines()[0])["title"] == "Renamed"
+
+
+def test_a_brief_transcript_save_answers_with_the_row_and_no_transcript(fresh_db):
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline", messages=[{"role": "user", "content": "one"}])
+    cursor = chat_store.cursor(uid)
+
+    saved = chats.update_thread(uid, thread["id"], messages=[{"role": "user", "content": "two"}],
+                                expected_revision=thread["revision"], command_id="edit-1", brief=True)
+    again = chats.update_thread(uid, thread["id"], messages=[{"role": "user", "content": "two"}],
+                                expected_revision=thread["revision"], command_id="edit-1", brief=True)
+
+    assert "messages" not in saved and saved["revision"] == thread["revision"] + 1 and again == saved
+    assert [m["content"] for m in chats.get_thread(uid, thread["id"])["messages"]] == ["two"]
+    # The same thread.updated a full answer publishes: other tabs read the edit.
+    [event] = events(uid, cursor)
+    assert event["type"] == "thread.updated" and not event["payload"].get("labels_only")
+
+
+def test_an_opened_project_chat_reads_its_instructions_file_without_the_body(fresh_db):
+    from unittest.mock import AsyncMock
+
+    from app import hosts, vault
+    from tests.core.auth._support import PASSWORD, sign_in, web_client
+
+    uid = make_user(password=PASSWORD)
+    vault.unlock(uid, PASSWORD)
+    host = hosts.add_host(uid, {"alias": "alpha", "hostname": "a.example.com", "username": "ada", "auth_type": "key",
+                                "secret": "KEY", "passphrase": ""})
+    project = hosts.add_project(uid, host["id"], {"name": "site", "remote_path": "/srv/site"})
+    tid = chats.create_thread(uid, model="offline")["id"]
+    db.execute("UPDATE chat_threads SET kind='project', host_id=?, project_id=? WHERE id=?", (host["id"], project["id"], pk(uid, tid)))
+
+    with patch("app.workspace.load_project_agents", new=AsyncMock(return_value=("AGENTS.md", "Be kind.\n"))), web_client() as web:
+        sign_in(web, uid)
+        meta = web.get(f"/chat/threads/{tid}/project-agents?meta=1").json()
+        full = web.get(f"/chat/threads/{tid}/project-agents").json()
+
+    assert full == {**meta, "body": "Be kind.\n"}
+    assert meta["state"] == "loaded" and meta["name"] == "AGENTS.md" and "body" not in meta
+
+
+def test_the_chat_page_carries_what_its_first_reads_asked_for(fresh_db):
+    import re
+
+    from tests.core.auth._support import sign_in, web_client
+
+    uid = make_user()
+    with web_client() as web:
+        sign_in(web, uid)
+        page = web.get("/chat")
+        status = web.get("/notifications/status").json()
+
+    assert page.status_code == 200, page.text[:500]
+    config = json.loads(re.search(r'<script type="application/json" id="chat-config">(.*?)</script>', page.text, re.S).group(1))
+    # static/notifications.js and chat/websetup.js read these instead of a request at load.
+    assert config["notifications"] == status
+    assert config["web_machines"] == (None if config["web"] else 0)
+    assert all(isinstance(family["pool"], bool) for family in config["families"])

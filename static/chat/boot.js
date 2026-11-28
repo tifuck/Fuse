@@ -1,6 +1,7 @@
 // Startup sequence: viewport pinning, mobile home, initial thread/artifact
 // open, and the view a reload comes back to.
 import { S, draftKey } from './state.js';
+import { dropBootThread } from './net.js';
 
 const RESUME = "fuse.chat.resume.v1";
 
@@ -111,7 +112,8 @@ export function createBoot(ctx) {
     let linked = null;
 
     const openLinked = () => linked || (linked = Promise.resolve().then(() => {
-      if (S.navigation !== initialNavigation) return;
+      // Somewhere else already: its snapshot, downloading since <head>, is not read.
+      if (S.navigation !== initialNavigation) { dropBootThread(); return; }
       const params = new URLSearchParams(window.location.search);
       const wanted = (params.get("t") || "").trim();
       const art = resume ? resume.artifact : (params.get("a") || "").trim();

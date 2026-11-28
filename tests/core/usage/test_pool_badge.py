@@ -441,3 +441,11 @@ def test_the_badge_previews_a_lazily_routed_pool_from_the_callers_accounts(fresh
     view = asyncio.run(pool_badge.preview(me, "claude/claude-opus-5-5"))
 
     assert view["id"] == mine
+
+
+def test_the_chat_page_asks_for_a_meter_only_for_providers_that_can_have_one():
+    from app.web.chat import _pool_family
+
+    # A pool, OpenRouter's key, a key preset with a balance route: preview answers.
+    assert [_pool_family(kind) for kind in ("claude", "openrouter", "deepseek")] == [True, True, True]
+    assert _pool_family("llama") is False
