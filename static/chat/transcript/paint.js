@@ -128,11 +128,15 @@ export function createPaint(ctx) {
   const hydrateQueue = new Map();
   let hydrateFrame = 0;
   // A drawn reply this far from the view (in viewports) turns back into a
-  // shell of its height, so reading a long chat does not keep every reply's
-  // tree in the page.
-  const RETIRE_MARGIN = "300%";
+  // shell of its height once more than DRAWN_BUDGET replies are drawn, so
+  // reading a long chat does not keep every reply's tree in the page and a
+  // chat of moderate length never redraws one.
+  const RETIRE_MARGIN = "400%";
+  const DRAWN_BUDGET = 40;
   const retireQueue = new Set();
   let retirePending = false;
+  // Drawn on request (see hydrateHistoricalMessage), held until near the view.
+  const revealed = new WeakSet();
 
     const historyObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
     for (const entry of entries) {
@@ -146,8 +150,11 @@ export function createPaint(ctx) {
 
     const retireObserver = historyObserver && new IntersectionObserver(entries => {
     for (const entry of entries) {
-      if (entry.isIntersecting) retireQueue.delete(entry.target);
-      else retireQueue.add(entry.target);
+      if (!entry.isIntersecting) retireQueue.add(entry.target);
+      else {
+        retireQueue.delete(entry.target);
+        revealed.delete(entry.target);
+      }
     }
     if (retireQueue.size && !retirePending) {
       retirePending = true;
@@ -167,20 +174,21 @@ export function createPaint(ctx) {
   }
 
     // A reply the reader is using stays drawn wherever it is: the newest or
-  // live one, one holding focus, the selection or an open disclosure, playing
-  // media or an artifact page, and one mid-gesture or animating.
+  // live one, one just drawn on request, one holding focus, the selection or
+  // an open disclosure, playing media or an artifact page, and one
+  // mid-gesture or animating.
   function inUse(article, msg) {
     if (msg === S.messages[S.messages.length - 1] || (S.activeRun && msg.id === S.activeRun.message_id) || messageRunLive(msg)) return true;
-    if (article.hidden || article === S.toolGestureOwner || S.toolMotions?.has(article) || article.contains(document.activeElement)) return true;
+    if (revealed.has(article) || article.hidden || article === S.toolGestureOwner || S.toolMotions?.has(article) || article.contains(document.activeElement)) return true;
     const selection = document.getSelection();
     if (selection?.rangeCount && !selection.isCollapsed && selection.containsNode(article, true)) return true;
     if (article.querySelector("details[open], [aria-expanded='true'], iframe, dialog[open]")) return true;
     return [...article.querySelectorAll("audio, video")].some(media => !media.paused);
   }
 
-    // Off-screen work: every box is read before the first swap. A reply below
-  // the view moves nothing on screen; for one above it, the reading position
-  // is kept as hydration keeps it.
+    // Off-screen work, farthest first: every box is read before the first
+  // swap. A reply below the view moves nothing on screen; for one above it,
+  // the reading position is kept as hydration keeps it.
   function retireFarReplies() {
     retirePending = false;
     // A hidden transcript (another chat loading, a subagent's on screen)
@@ -193,15 +201,20 @@ export function createPaint(ctx) {
       if (!article.isConnected || article.hasAttribute("data-deferred-message") || msg?.role !== "assistant") forgetArticle(article);
       else if (!inUse(article, msg)) far.push([article, msg]);
     }
-    if (!far.length) return;
-    const top = S.thread.getBoundingClientRect().top;
-    const boxes = far.map(([article]) => article.getBoundingClientRect());
-    const viewport = boxes.some(box => box.bottom <= top) ? follow.captureThreadViewport() : null;
-    far.forEach(([article, msg], i) => {
+    let drawn = 0;
+    for (const el of S.log.children) if (el.classList.contains("is-assistant") && !el.hasAttribute("data-deferred-message")) drawn += 1;
+    if (!far.length || drawn <= DRAWN_BUDGET) return;
+    const view = S.thread.getBoundingClientRect();
+    const boxes = new Map(far.map(([article]) => [article, article.getBoundingClientRect()]));
+    const distance = ([article]) => { const box = boxes.get(article); return Math.max(view.top - box.bottom, box.top - view.bottom); };
+    far.sort((a, b) => distance(b) - distance(a));
+    far.length = Math.min(far.length, drawn - DRAWN_BUDGET);
+    const viewport = far.some(([article]) => boxes.get(article).bottom <= view.top) ? follow.captureThreadViewport() : null;
+    far.forEach(([article, msg]) => {
       forgetArticle(article);
       ui.disposeThinking(article);
       const shell = deferredShell(msg);
-      shell.style.minHeight = shell.style.height = `${boxes[i].height}px`;
+      shell.style.minHeight = shell.style.height = `${boxes.get(article).height}px`;
       article.replaceWith(shell);
     });
     if (viewport) follow.restoreThreadViewport(viewport);
@@ -215,9 +228,21 @@ export function createPaint(ctx) {
     if (hydrateQueue.size) hydrateFrame = requestAnimationFrame(flushHydration);
   }
 
-    function hydrateHistoricalMessage(shell) {
+    // Drawn on request (its "load" control, a reload's reading position, a
+  // jump to one of its calls): held drawn until it has come near the view.
+  function hydrateHistoricalMessage(shell) {
     hydrateQueue.delete(shell);
-    hydrateHistoricalMessages([shell]);
+    const [article] = hydrateHistoricalMessages([shell]);
+    if (article) revealed.add(article);
+    return article || null;
+  }
+
+    // The drawn article of a shown message, drawn now if it is a shell, for
+  // a feature that looks up one of its calls or steps (jump to a command or
+  // a changed file); null when the view does not show the message.
+  function revealMessage(id) {
+    const article = [...S.log.children].find(el => el.dataset.messageId === id) || null;
+    return article?.hasAttribute("data-deferred-message") ? hydrateHistoricalMessage(article) : article;
   }
 
     // One measure before and one after the whole batch: every shell rendered
@@ -230,7 +255,7 @@ export function createPaint(ctx) {
       const msg = shown.find(item => item.id === shell.dataset.messageId);
       if (msg) ready.push([shell, msg]);
     }
-    if (!ready.length) return;
+    if (!ready.length) return [];
     const viewport = follow.captureThreadViewport();
     const previousHeight = ready.reduce((sum, [shell]) => sum + shell.offsetHeight, 0);
     const articles = ready.map(([shell, msg]) => {
@@ -252,6 +277,7 @@ export function createPaint(ctx) {
       S.lastThreadScrollTop = S.thread.scrollTop;
       follow.scrollThread();
     } else follow.restoreThreadViewport(viewport);
+    return articles;
   }
 
     // What a settled reply's article is drawn from: its message, which one the
@@ -498,6 +524,7 @@ export function createPaint(ctx) {
     playTranscriptFx,
     restoreDisclosures,
     retireWhenFar,
+    revealMessage,
     runPhase,
     saveDisclosures,
     schedulePaintLast,

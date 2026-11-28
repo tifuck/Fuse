@@ -44,7 +44,14 @@ export function createJobs(ctx) {
       // The strip lists the commands of the transcript on screen: a
       // subagent's live in its transcript, the main agent's in the thread.
       const inAgent = Boolean(S.agentsOpen && S.agentViewId);
-      const row = (inAgent ? S.agentBodyEl : S.log)?.querySelector(`[data-execution="${CSS.escape(id)}"]`);
+      const find = () => (inAgent ? S.agentBodyEl : S.log)?.querySelector(`[data-execution="${CSS.escape(id)}"]`);
+      let row = find();
+      if (!row && !inAgent) {
+        // The reply that ran it may be a shell (older history, or one
+        // scrolled far past): draw it, then look again.
+        const msg = S.messages.find((item) => item.role === "assistant" && item.tools?.some((trace) => String(traces.executionIdentity(trace)) === id));
+        if (msg && transcript.revealMessage(msg.id)) row = find();
+      }
       if (row && inAgent) {
         transcript.revealToolRow(row);
         setTimeout(() => { if (row.isConnected) { row.scrollIntoView({ block: "center", behavior: S.reduceMotion.matches ? "auto" : "smooth" }); row.classList.add("is-work-highlight"); setTimeout(() => row.classList.remove("is-work-highlight"), 1800); } }, S.reduceMotion.matches ? 0 : 230);
