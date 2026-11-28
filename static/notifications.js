@@ -236,6 +236,16 @@
     hint("idle", "Off for this device.");
   }
 
+  // /chat comes with the status in its chat config. A browser holding a
+  // subscription still asks, to learn whether it is this account's (mine).
+  function pageStatus() {
+    try {
+      return JSON.parse(document.getElementById("chat-config")?.textContent || "{}").notifications || null;
+    } catch {
+      return null;
+    }
+  }
+
   async function refresh() {
     try {
       const reg =
@@ -244,10 +254,13 @@
           : null;
       localSub =
         reg && "PushManager" in window ? await reg.pushManager.getSubscription().catch(() => null) : null;
-      const query = localSub ? "?endpoint=" + encodeURIComponent(localSub.endpoint) : "";
-      const res = await fetch("/notifications/status" + query, { headers: { Accept: "application/json" } });
-      if (!res.ok) return;
-      const data = await res.json();
+      let data = localSub ? null : pageStatus();
+      if (!data) {
+        const query = localSub ? "?endpoint=" + encodeURIComponent(localSub.endpoint) : "";
+        const res = await fetch("/notifications/status" + query, { headers: { Accept: "application/json" } });
+        if (!res.ok) return;
+        data = await res.json();
+      }
       if (!data.enabled || !("Notification" in window)) {
         btn.hidden = true;
         return;

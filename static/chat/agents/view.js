@@ -4,6 +4,12 @@ import { fromHtml } from '../core.js';
 
 let _agentViewQueued = false;
 
+// A timer poll of the agents list waits while the open thread's agent events
+// keep coming (each lifecycle event reads the list itself), unless the rows
+// are this old: their tool counts come only from a read.
+const AGENTS_QUIET_MS = 3000;
+const AGENTS_STALE_MS = 6000;
+
 export function createView(ctx) {
   const { jobs, live: agentLiveUi, net, overlays, picker, sync, traces, transcript, ui } = ctx;
     function scheduleAgentView() {
@@ -313,7 +319,16 @@ export function createView(ctx) {
     return true;
   }
 
-    async function refreshAgents() {
+    // When the last read of this view's agents started.
+  let agentsReadAt = { tid: "", gen: 0, at: 0 };
+
+    // Every read of the subagents comes here: socket events, the strip's
+  // clock, chat.js's polls. One at a time; a call during one runs once after
+  // it. The same request (/work) brings the background commands, unless a
+  // read of them is in flight already (jobs.jobsRead). A timer poll
+  // ({ poll: true }) also skips while a read is in flight or while the socket
+  // delivers this thread's agent events (AGENTS_QUIET_MS).
+  async function refreshAgents(opts) {
     if (!S.currentId) {
       S.agentsRows = [];
       S.jobsRows = [];
@@ -324,13 +339,19 @@ export function createView(ctx) {
     }
     const tid = S.currentId;
     const gen = S.generation;
-    if (S.agentsRequest?.tid === tid && S.agentsRequest.gen === gen) { S.agentsRefreshAgain = true; return; }
+    const flying = S.agentsRequest?.tid === tid && S.agentsRequest.gen === gen;
+    if (opts?.poll) {
+      const read = agentsReadAt.tid === tid && agentsReadAt.gen === gen ? agentsReadAt.at : 0;
+      if (flying || (net.isLive() && Date.now() - (S.agentEventAt || 0) < AGENTS_QUIET_MS && Date.now() - read < AGENTS_STALE_MS)) return;
+    }
+    if (flying) { S.agentsRefreshAgain = true; return; }
     const ticket = S.agentsRequest = { tid, gen };
+    agentsReadAt = { tid, gen, at: Date.now() };
     const epoch = S.agentLifecycleEpoch;
-    // Alongside the agents, not after them: neither read needs the other.
-    jobs.refreshJobs();
+    const work = jobs.jobsRead();
+    let data = null;
     try {
-      const data = await net.api("/chat/threads/" + encodeURIComponent(tid) + "/agents");
+      data = await net.api("/chat/threads/" + encodeURIComponent(tid) + "/work?" + (work ? work.query : "jobs=0"));
       if (tid !== S.currentId || gen !== S.generation) return;
       if (epoch !== S.agentLifecycleEpoch) { S.agentsRefreshAgain = true; return; }
       S.agentsFailCount = 0;
@@ -354,6 +375,8 @@ export function createView(ctx) {
     } catch {
       if (tid === S.currentId && gen === S.generation) S.agentsFailCount += 1;
     } finally {
+      // The commands do not wait on the lifecycle epoch.
+      if (work) jobs.acceptJobs(work, data);
       if (S.agentsRequest === ticket) {
         S.agentsRequest = null;
         if (S.agentsRefreshAgain) { S.agentsRefreshAgain = false; refreshAgents(); }

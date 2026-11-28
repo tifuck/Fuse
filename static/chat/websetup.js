@@ -41,10 +41,14 @@ export function createWebSetup(ctx) {
 
   async function ask() {
     if (!shouldPrompt(S.config.web, snoozedUntil(), Date.now()) || card || win || !window.fuseUI) return;
-    let data;
-    try { data = await overview(); } catch (_) { return; } // best effort: the next load asks again
-    if (data.available || win) return;
-    const has = setupRows(data).length > 0;
+    // The page came with the machine count; the window reads the rest.
+    let has = Number.isInteger(S.config.web_machines) ? S.config.web_machines > 0 : null;
+    if (has === null) {
+      let data;
+      try { data = await overview(); } catch (_) { return; } // best effort: the next load asks again
+      if (data.available || win) return;
+      has = setupRows(data).length > 0;
+    }
     card = window.fuseUI.toast({
       key: "websetup",
       title: has ? "Set up web search" : "Web search needs a machine",

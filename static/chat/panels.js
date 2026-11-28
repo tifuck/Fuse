@@ -5,6 +5,10 @@ import { modalInert, returnFocus } from './overlays.js';
 
 let viewMenuState = false;
 
+// The chat whose AGENTS.md body the tab holds: an opened chat reads only
+// whether there is one (?meta=1); the Context sheet reads the body.
+let agentsBodyFor = "";
+
 export function createPanels(ctx) {
   const { agents, artifacts, composer, net, overlays, perms, picker, sidebar, sync, transcript } = ctx;
     function setContextTab(name) {
@@ -62,7 +66,10 @@ export function createPanels(ctx) {
     function renderAgentsTab(data) {
     if (!S.agentsTab) return;
     const editable = Boolean(data && data.applicable && (data.state === "loaded" || data.state === "missing"));
-    if (S.agentsFor !== S.currentId) S.agentsDirty = false;
+    if (S.agentsFor !== S.currentId) {
+      S.agentsDirty = false;
+      agentsBodyFor = "";
+    }
     S.agentsFor = S.currentId;
     S.agentsTab.hidden = !editable;
     if (!editable) {
@@ -70,9 +77,14 @@ export function createPanels(ctx) {
       return;
     }
     S.agentsTab.textContent = data.name || "AGENTS.md";
-    if (!S.agentsDirty) S.agentsBody.value = data.body || "";
-    S.agentsBody.readOnly = Boolean(data.truncated);
-    S.agentsSave.disabled = Boolean(data.truncated);
+    if (typeof data.body === "string") {
+      if (!S.agentsDirty) S.agentsBody.value = data.body;
+      agentsBodyFor = S.currentId;
+    } else if (agentsBodyFor !== S.currentId) S.agentsBody.value = "";
+    // Nothing to edit, or save over the file, until its body is here.
+    const locked = Boolean(data.truncated) || agentsBodyFor !== S.currentId;
+    S.agentsBody.readOnly = locked;
+    S.agentsSave.disabled = locked;
     S.agentsStatus.textContent = data.truncated ? "Too long to edit here; open the file on the machine." : "";
     S.agentsStatus.classList.remove("is-ok");
   }
@@ -141,7 +153,8 @@ export function createPanels(ctx) {
     }
     let data;
     try {
-      data = await net.api("/chat/threads/" + id + "/project-agents");
+      // The body only for the open sheet; opening it reads again.
+      data = await net.api("/chat/threads/" + id + "/project-agents" + (S.memoryOpen ? "" : "?meta=1"));
     } catch {
       data = { applicable: true, state: "error", reason: "" };
     }

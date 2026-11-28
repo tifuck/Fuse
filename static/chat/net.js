@@ -1,6 +1,7 @@
 // HTTP/session transport: csrf, api, thread snapshots, stream reads, vault unlock.
 import { S } from './state.js';
 import { readQueue } from './turns/queue-store.js';
+import { createSnapshotCache } from './snapshots.js';
 
 const VAULT_WHAT = "Unlock machines to use SSH. Your account password unwraps those secrets here. Chat still works without it.";
 
@@ -13,6 +14,7 @@ function csrfToken() {
 // guard must not hold the page (Electron cancels the navigation silently).
 function signIn() {
   S.signingIn = true;
+  snapshots.clear();
   window.location.assign("/login");
 }
 
@@ -43,9 +45,25 @@ function unpackThread(data) {
   return data;
 }
 
-// A streamed snapshot (?stream=1) is NDJSON: for long threads a partial line
-// with only the newest messages, then the complete snapshot from the same
-// server build. Resolves with the complete one.
+// Threads opened on this page, for the next open (fetchThreadSnapshot).
+const snapshots = createSnapshotCache();
+
+// The last line of a streamed snapshot is the whole thread, or (?stream=split)
+// the messages before the first line's, from the same build: joined here to
+// the first line, parsed again because the view changes what it was given.
+function joinSnapshot(lines, last) {
+  if (!last.rest) return last;
+  const head = unpackThread(JSON.parse(lines[0]));
+  if (!head.partial || head.id !== last.id || head.revision !== last.revision || head.event_cursor !== last.event_cursor ||
+      head.message_count !== last.messages.length + head.messages.length) throw new Error("Chat snapshot lines do not match.");
+  const { partial: _partial, message_count: _count, ...full } = head;
+  full.messages = last.messages.concat(head.messages);
+  return full;
+}
+
+// A streamed snapshot (?stream=split) is NDJSON: for long threads a partial
+// line with only the newest messages, then the older ones from the same
+// server build. Resolves with the complete snapshot and its lines.
 async function readThreadStream(res, onPartial, signal) {
   const reader = res.body.getReader();
   // The boot download was not started with this signal: end it from here.
@@ -53,8 +71,10 @@ async function readThreadStream(res, onPartial, signal) {
   const decoder = new TextDecoder();
   let parts = [];
   let full = null;
+  const lines = [];
   const take = (line) => {
     if (!line.trim()) return;
+    lines.push(line);
     const data = unpackThread(JSON.parse(line));
     if (data.partial) onPartial(data);
     else full = data;
@@ -78,14 +98,32 @@ async function readThreadStream(res, onPartial, signal) {
   parts.push(decoder.decode());
   take(parts.join(""));
   if (!full) throw new Error("Chat snapshot was incomplete.");
+  return { full: joinSnapshot(lines, full), lines };
+}
+
+// A kept snapshot the server confirmed unchanged at its thread cursor, so
+// nothing about the thread happened up to `seen` (the socket's cursor when
+// asked): the view is that current, and needs no reconcile for those events.
+function openKept(kept, seen) {
+  const full = joinSnapshot(kept.lines, unpackThread(JSON.parse(kept.lines[kept.lines.length - 1])));
+  full.event_cursor = Math.max(full.event_cursor, seen);
   return full;
 }
 
-// chat-boot.js starts the linked thread's download from <head>.
-function takeBootThread(id) {
+// chat-boot.js starts the linked thread's download from <head>. Not taken
+// (another thread opened first, a read that must name queued sends, or no
+// open at all: dropBootThread), it is ended instead of downloading on
+// beside the read that is used.
+function takeBootThread(id, use = true) {
   const boot = window.__fuseBootThread;
   window.__fuseBootThread = null;
-  return boot && boot.id === id ? boot.response : null;
+  if (boot && use && boot.id === id) return boot.response;
+  boot?.abort?.();
+  return null;
+}
+
+function dropBootThread() {
+  takeBootThread("", false);
 }
 
 // chat-boot.js starts the first /chat/sync from <head>; only the first call
@@ -186,8 +224,13 @@ export function createNet(ctx) {
   // the caller then gets the abort as the rejection, never a second request.
   async function fetchThreadSnapshot(id, onPartial, signal) {
     const queued = queuedParam(id);
-    const boot = takeBootThread(id);
-    const res = await ((!queued && boot) || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=1" + queued, {
+    // Queued sends need this read's accepted_queue_ids: neither the boot
+    // download (its address names none) nor a kept copy answers that.
+    const boot = takeBootThread(id, !queued);
+    const kept = !queued && !boot ? snapshots.get(id) : null;
+    const seen = S.cursor;
+    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split" +
+      (kept ? "&observed_thread_cursor=" + kept.cursor : "") + queued, {
       headers: { "X-CSRF-Token": csrfToken() },
       signal,
     }).catch(() => null));
@@ -195,14 +238,32 @@ export function createNet(ctx) {
       res?.body?.cancel().catch(() => {});
       throw signal.reason;
     }
-    const streamed = res && res.ok && res.body && (res.headers.get("Content-Type") || "").includes("ndjson");
-    if (streamed) {
-      try { return await readThreadStream(res, onPartial, signal); } catch (_) {}
+    const type = (res && res.ok && res.headers.get("Content-Type")) || "";
+    if (res?.body && type.includes("ndjson")) {
+      try {
+        const { full, lines } = await readThreadStream(res, onPartial, signal);
+        keepSnapshot(full, lines, !queued);
+        return full;
+      } catch (_) {}
+    } else if (kept && type.includes("json")) {
+      const data = await res.json().catch(() => null);
+      if (signal?.aborted) throw signal.reason;
+      if (data?.unchanged) {
+        try { return openKept(kept, seen); } catch (_) { snapshots.drop(id); }
+      }
     }
     if (signal?.aborted) throw signal.reason;
     // Errors, redirects to sign-in and interrupted streams take the ordinary
     // request path so they surface exactly as before.
     return unpackThread(await api("/chat/threads/" + encodeURIComponent(id) + "?pack=1" + queued, { signal }));
+  }
+
+    // Only a thread at rest is kept: a live run's snapshot is durable only
+  // up to its stamp, and its permission asks and background work move on.
+  function keepSnapshot(data, lines, keep) {
+    const live = data.running !== false || ["queued", "running"].includes(data.run?.status);
+    if (keep && !live && Number.isSafeInteger(data.thread_cursor)) snapshots.put(data.id, lines, data.thread_cursor);
+    else snapshots.drop(data.id);
   }
 
     function isLive() {
@@ -240,4 +301,4 @@ export function createNet(ctx) {
   };
 }
 
-export { VAULT_WHAT, csrfToken, isTransportError, unpackThread };
+export { VAULT_WHAT, csrfToken, dropBootThread, isTransportError, unpackThread };
