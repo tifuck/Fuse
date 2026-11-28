@@ -6,6 +6,7 @@ import { S, draftKey } from '../state.js';
 import { escapeHtml } from '../core.js';
 import { attachSheetSwipe, modalInert, returnFocus } from '../overlays.js';
 import { composePrompt, fillFields, firstBlank, hasBlank, listFields, shiftFields } from './library-core.js';
+import { TILES } from './prompt-tiles.js';
 
 const ICONS = {
   wrench: '<path d="M10.2 2.4a3.4 3.4 0 0 0-3.9 4.5L2.4 10.8a1.3 1.3 0 0 0 1.8 1.8l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.7-.4-.4-1.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
@@ -26,7 +27,8 @@ const ICONS = {
 const icon = (name, size = 16) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 
 // The catalog (80 KB) is not part of the page's module graph: it loads once
-// the page is up (mount), and whatever needs it sooner waits for it.
+// the page is idle or a tile is pointed at (mount), and whatever needs it
+// sooner waits for it. The tiles themselves need only prompt-tiles.js.
 let CATALOG = null;
 let PROMPTS = [];
 let BY_ID = new Map();
@@ -61,8 +63,8 @@ export function createLibrary(ctx) {
   // single-line rows under a back bar. A row inserts its prompt.
   let shownCat = null;
   function renderTiles(catId = null) {
-    if (!host || !CATALOG) return;
-    const cat = CATALOG.categories.find((c) => c.id === catId);
+    if (!host) return;
+    const cat = catId && CATALOG ? CATALOG.categories.find((c) => c.id === catId) : null;
     shownCat = cat ? cat.id : null;
     host.innerHTML = `<div class="chat-library-body${cat ? " is-category" : ""}">` + (cat
       ? `<div class="chat-library-bar"><button type="button" class="chat-library-back" data-library-home aria-label="All categories" title="All categories">${icon("back", 16)}</button>` +
@@ -72,13 +74,17 @@ export function createLibrary(ctx) {
           const ok = usable(BY_ID.get(p.id));
           return `<button type="button" class="chat-library-prompt" data-library-insert="${p.id}"${ok ? "" : ' aria-disabled="true" title="Needs a project session"'}>${escapeHtml(p.title)}</button>`;
         }).join("")}</div>`
-      : `<div class="chat-library-tiles" role="group" aria-label="Prompt library">${CATALOG.categories.map((c) =>
-        `<button type="button" class="chat-library-tile" data-library-cat="${c.id}">${icon(c.icon, 18)}<span class="chat-library-tile-name">${escapeHtml(c.name)}</span><span class="chat-library-tile-count">${c.prompts.length} prompts</span></button>`).join("")}</div>`) +
+      : `<div class="chat-library-tiles" role="group" aria-label="Prompt library">${TILES.map((c) =>
+        `<button type="button" class="chat-library-tile" data-library-cat="${c.id}">${icon(c.icon, 18)}<span class="chat-library-tile-name">${escapeHtml(c.name)}</span><span class="chat-library-tile-count">${c.count} prompts</span></button>`).join("")}</div>`) +
       "</div>";
     host.hidden = false;
   }
 
-  function showCategory(catId) {
+  async function showCategory(catId) {
+    if (catId) {
+      await loadCatalog();
+      if (!CATALOG) return;
+    }
     const from = shownCat;
     renderTiles(catId);
     if (S.overlayMobile.matches && window.FuseBack) {
@@ -405,12 +411,19 @@ export function createLibrary(ctx) {
       showCategory(null);
     });
 
-    // An empty chat shows the tiles at once (chat.html preloads the catalog
-    // for it); a chat that is opening fetches it after its own transcript.
-    const tiles = () => loadCatalog().then(() => renderTiles());
-    if (!new URLSearchParams(window.location.search).get("t")) tiles();
-    else if (window.requestIdleCallback) window.requestIdleCallback(tiles, { timeout: 3000 });
-    else window.setTimeout(tiles, 1500);
+    // A tile about to be picked fetches the catalog its category lists.
+    host?.addEventListener("pointerover", () => loadCatalog(), { once: true });
+    host?.addEventListener("focusin", () => loadCatalog(), { once: true });
+
+    // An empty chat shows the tiles at once; a chat that is opening draws
+    // them after its own transcript. The catalog waits for an idle moment.
+    const later = () => {
+      if (!host?.childElementCount) renderTiles();
+      loadCatalog();
+    };
+    if (!new URLSearchParams(window.location.search).get("t")) renderTiles();
+    if (window.requestIdleCallback) window.requestIdleCallback(later, { timeout: 3000 });
+    else window.setTimeout(later, 1500);
     window.addEventListener("resize", place);
   }
 
