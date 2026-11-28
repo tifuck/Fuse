@@ -33,12 +33,16 @@ async def chat_page(request: Request):
     available, locked = await _models_page_families(user)
 
     def _context():
+        from .. import push
+
         agent_settings = hosts.settings_for(user["id"])
+        web = egress.available(user["id"])
         families = [
             {
                 "type": group["type"],
                 "title": group["title"],
                 "logo": provider_logo_url(group["type"]),
+                "pool": _pool_family(group["type"]),
                 "models": [
                     {
                         "id": m["id"],
@@ -77,7 +81,13 @@ async def chat_page(request: Request):
                 "coding": bool(agent_settings.get("agent_coding")),
                 "openrouter": bool(openrouter_mod.user_has_openrouter(user["id"])),
                 "speech": speech.available(),
-                "web": egress.available(user["id"]),
+                "web": web,
+                # Until web search is set up, its card asks a while after the
+                # page opens, worded by whether there is a machine to pick.
+                "web_machines": None if web else len(egress.machines(user["id"])),
+                # What static/notifications.js reads at load (/notifications/status
+                # on every other page) for a browser holding no subscription.
+                "notifications": {"enabled": push.ready(), "vapid": push.vapid_public_key(), "count": push.count_for(user["id"])},
                 "permission_defaults": {
                     "chat": agent_settings["default_chat_permissions"],
                     "project": agent_settings["default_project_permissions"],
@@ -86,6 +96,15 @@ async def chat_page(request: Request):
         }
 
     return render(request, "chat.html", user, **await asyncio.to_thread(_context))
+
+
+def _pool_family(type_id: str) -> bool:
+    """Whether this provider's models can have the plan meter: those
+    sources.pool_badge.preview answers for (a pool, OpenRouter, a key preset
+    with a balance route). The page asks /chat/pool only for these."""
+    from ..sources import POOL_TYPES, keyed
+
+    return type_id in POOL_TYPES or type_id == "openrouter" or bool(getattr(keyed.preset(type_id), "balance", ""))
 
 
 
@@ -676,7 +695,9 @@ async def chat_thread_get(request: Request, thread_id: str):
     # Command ids the client still holds in its local send queue.
     queued = [item for item in (request.query_params.get("queued") or "").split(",") if item][:128]
     pack = request.query_params.get("pack") == "1"
-    stream = request.query_params.get("stream") == "1"
+    # split: the second line holds only the messages before the first's.
+    split = request.query_params.get("stream") == "split"
+    stream = split or request.query_params.get("stream") == "1"
 
     def _load():
         # Opening a thread is what clears its finished-run badge; get_thread
@@ -699,7 +720,7 @@ async def chat_thread_get(request: Request, thread_id: str):
     public = await asyncio.to_thread(_load)
     if isinstance(public, Response):
         return public
-    return _thread_stream(public)
+    return _thread_stream(public, split)
 
 
 # Messages in the first line of a streamed thread snapshot. Enough to fill the
@@ -721,20 +742,28 @@ def _json(value, status_code: int = 200, headers=None) -> Response:
     return Response(_json_bytes(value), status_code=status_code, media_type="application/json", headers=headers)
 
 
-def _thread_stream(public):
+def _thread_stream(public, split=False):
     """NDJSON thread snapshot: a partial line with the last messages, then the
     complete snapshot. Both lines come from one build and share one revision
-    and cursor, so the client can paint the tail while the rest downloads."""
+    and cursor, so the client can paint the tail while the rest downloads.
+    split (?stream=split): the second line is only the messages before the
+    first line's, with the cursors that prove the two belong together, and
+    the page joins them; the tail, most of an agent chat's bytes, comes once."""
     headers = {"Cache-Control": "no-store"}
     messages = public.get("messages") or []
     if len(messages) <= THREAD_TAIL:
         return Response(_json_line(public), media_type="application/x-ndjson", headers=headers)
     head = {**public, "messages": messages[-THREAD_TAIL:], "partial": True, "message_count": len(messages)}
+    if split:
+        rest = {key: public[key] for key in ("id", "revision", "event_cursor", "thread_cursor", "segments_packed") if key in public}
+        rest.update(rest=True, messages=messages[:-THREAD_TAIL])
+    else:
+        rest = public
 
     async def body():
         yield _json_line(head)
         # Serializing a multi-megabyte transcript must not stall the loop.
-        yield await asyncio.to_thread(_json_line, public)
+        yield await asyncio.to_thread(_json_line, rest)
 
     return StreamingResponse(body(), media_type="application/x-ndjson", headers=headers)
 
@@ -772,7 +801,9 @@ async def chat_project_agents(request: Request, thread_id: str):
     binding = await asyncio.to_thread(_project_binding, user, thread_id)
     if binding is None:
         return JSONResponse({"applicable": False}, headers={"Cache-Control": "no-store"})
-    return await _project_agents_payload(user, *binding)
+    # ?meta=1: what an opened chat shows without the Context sheet (the
+    # notes dot); the sheet reads the body when it opens.
+    return await _project_agents_payload(user, *binding, body=request.query_params.get("meta") != "1")
 
 
 @router.put("/chat/threads/{thread_id}/project-agents")
@@ -805,32 +836,31 @@ async def chat_project_agents_put(request: Request, thread_id: str):
     return await _project_agents_payload(user, host_id, cwd)
 
 
-async def _project_agents_payload(user, host_id: int, cwd: str) -> JSONResponse:
+async def _project_agents_payload(user, host_id: int, cwd: str, body: bool = True) -> JSONResponse:
     from .. import workspace
 
     report: dict = {}
     try:
-        name, body = await asyncio.wait_for(
+        name, text = await asyncio.wait_for(
             workspace.load_project_agents(user["id"], host_id, cwd, report=report),
             timeout=4.0,
         )
     except Exception:
         report = {"reason": "host"}
-        name, body = "", ""
+        name, text = "", ""
     reason = report.get("reason") or "missing"
-    return JSONResponse(
-        {
-            "applicable": True,
-            "state": "loaded" if body else ("missing" if reason in ("missing",) else "error"),
-            "name": name or None,
-            "reason": reason,
-            "chars": len(body or ""),
-            "body": body or "",
-            # A cut body would overwrite the file's tail if saved back.
-            "truncated": "\n[Project instructions truncated: " in (body or ""),
-        },
-        headers={"Cache-Control": "no-store"},
-    )
+    payload = {
+        "applicable": True,
+        "state": "loaded" if text else ("missing" if reason in ("missing",) else "error"),
+        "name": name or None,
+        "reason": reason,
+        "chars": len(text or ""),
+        # A cut body would overwrite the file's tail if saved back.
+        "truncated": "\n[Project instructions truncated: " in (text or ""),
+    }
+    if body:
+        payload["body"] = text or ""
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/chat/pool")
@@ -874,18 +904,71 @@ async def chat_pool_switch(request: Request):
     return JSONResponse({"pool": view}, status_code=200 if view else 409, headers={"Cache-Control": "no-store"})
 
 
+def _thread_agents(user, pk) -> dict:
+    agents = chat_store.list_thread_agents(user["id"], pk)
+    return {"agents": agents, "live_count": sum(1 for item in agents if item["status"] in chat_store.ACTIVE)}
+
+
+def _held_jobs(request: Request) -> tuple[set, dict]:
+    """What the page holds already: the finished jobs it names (done) are not
+    sent again, nor a running job's output up to the characters it has
+    (known, id:output_chars)."""
+    done = set(request.query_params.get("done", "").split(",")[:400])
+    known = {}
+    for part in request.query_params.get("known", "").split(",")[:200]:
+        ident, _, chars = part.partition(":")
+        if ident and chars.isdigit():
+            known[ident] = int(chars)
+    return done, known
+
+
+def _thread_jobs(user, pk, done: set, known: dict) -> dict:
+    from .. import command_jobs
+
+    jobs = command_jobs.list_thread_jobs(user["id"], pk, known)
+    by_id = {item["id"]: item for item in command_jobs.recent_terminal_jobs(user["id"], pk)}
+    by_id.update((item["id"], item) for item in chat_store.historical_command_jobs(user["id"], pk))
+    return {"jobs": jobs, "live_count": len(jobs), "recent": [item for ident, item in by_id.items() if ident not in done]}
+
+
+@router.get("/chat/threads/{thread_id}/work")
+async def chat_thread_work(request: Request, thread_id: str):
+    """The thread's subagents and background commands in one read (the page's
+    agents strip, static/chat/agents/view.js): /agents and /jobs in one
+    object, each live count under its own name. ?agents=0 leaves out the
+    subagents, ?jobs=0 the commands."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    done, known = _held_jobs(request)
+    with_agents = request.query_params.get("agents") != "0"
+    with_jobs = request.query_params.get("jobs") != "0"
+
+    def _load():
+        # Polled while subagents or commands run: keep the database reads off
+        # the event loop that also drives live streams.
+        pk = _chat_thread_pk(user, thread_id)
+        out = {}
+        if with_jobs:
+            jobs = _thread_jobs(user, pk, done, known)
+            out.update(jobs=jobs["jobs"], jobs_live=jobs["live_count"], recent=jobs["recent"])
+        if with_agents:
+            agents = _thread_agents(user, pk)
+            out.update(agents=agents["agents"], agents_live=agents["live_count"])
+        return out
+
+    return JSONResponse(await asyncio.to_thread(_load), headers={"Cache-Control": "no-store"})
+
+
+# /agents and /jobs: what pages loaded before /work read. Kept for one
+# release so tabs left open across the update keep their strip.
 @router.get("/chat/threads/{thread_id}/agents")
 async def chat_thread_agents(request: Request, thread_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
     pk = await asyncio.to_thread(_chat_thread_pk, user, thread_id)
-    agents = await asyncio.to_thread(chat_store.list_thread_agents, user["id"], pk)
-    live = sum(1 for item in agents if item["status"] in chat_store.ACTIVE)
-    return JSONResponse(
-        {"agents": agents, "live_count": live},
-        headers={"Cache-Control": "no-store"},
-    )
+    return JSONResponse(await asyncio.to_thread(_thread_agents, user, pk), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/chat/threads/{thread_id}/jobs")
@@ -893,32 +976,14 @@ async def chat_thread_jobs(request: Request, thread_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
-    from .. import command_jobs
-
-    # What the page holds already: the finished jobs it names (done) are not
-    # sent again, nor a running job's output up to the characters it has
-    # (known, id:output_chars).
-    done = set(request.query_params.get("done", "").split(",")[:400])
-    known = {}
-    for part in request.query_params.get("known", "").split(",")[:200]:
-        ident, _, chars = part.partition(":")
-        if ident and chars.isdigit():
-            known[ident] = int(chars)
+    done, known = _held_jobs(request)
 
     def _load():
         # Polled every few seconds while the agents pane is open: keep the
         # database reads off the event loop that also drives live streams.
-        pk = _chat_thread_pk(user, thread_id)
-        jobs = command_jobs.list_thread_jobs(user["id"], pk, known)
-        by_id = {item["id"]: item for item in command_jobs.recent_terminal_jobs(user["id"], pk)}
-        by_id.update((item["id"], item) for item in chat_store.historical_command_jobs(user["id"], pk))
-        return jobs, [item for ident, item in by_id.items() if ident not in done]
+        return _thread_jobs(user, _chat_thread_pk(user, thread_id), done, known)
 
-    jobs, recent = await asyncio.to_thread(_load)
-    return JSONResponse(
-        {"jobs": jobs, "live_count": len(jobs), "recent": recent},
-        headers={"Cache-Control": "no-store"},
-    )
+    return JSONResponse(await asyncio.to_thread(_load), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/chat/threads/{thread_id}/jobs/{job_id}/kill")
@@ -1093,6 +1158,9 @@ async def chat_thread_patch(request: Request, thread_id: str):
         if not isinstance(raw["reasoning_effort"], str):
             raise HTTPException(400, "Invalid reasoning_effort")
         kwargs["reasoning_effort"] = raw["reasoning_effort"]
+    # ?brief=1: the page reads only the revision and the list row, so a
+    # transcript save answers without the transcript, as a settings save does.
+    kwargs["brief"] = request.query_params.get("brief") == "1"
     try:
         thread = await asyncio.to_thread(chats.update_thread, user["id"], thread_id, **kwargs)
     except chats.ChatValidationError as exc:

@@ -15,17 +15,33 @@ function cue(name) {
   if (name && S.syncState === "live") window.fuseSound?.play(name, { event: true });
 }
 
+// The socket whose server resends a switched view's patches (its ready said
+// view_replay), the thread whose resend is still to come, and whether one of
+// its run.ticks was let go meanwhile.
+let replaySocket = null;
+let viewPending = "";
+let tickWaived = false;
+
 // The thread this tab shows, for the socket (app/chat_events.py): every other
 // thread's run.progress comes as a run.tick. A socket starts with it in its
 // address; this sends it again once the open thread changed.
 export function sendThreadView() {
   const id = String(S.currentId || "");
   if (S._syncThreadSent === id || !S.socket || S.socket.readyState !== WebSocket.OPEN) return;
+  // With the subagent view as last sent: an older server reads a view
+  // without run_id as none.
+  const view = { type: "view", run_id: S._syncViewSent || null, thread_id: id };
+  // A reply streaming here went by as run.ticks while another thread was
+  // open, and some may still be on their way: the server answers this view
+  // with those patches whole, from the cursor the snapshot is durable to.
+  const replay = Boolean(id) && S.socket === replaySocket && ["queued", "running"].includes(S.activeRun?.status) &&
+    Number.isSafeInteger(S.viewCursor) && S.viewCursor > 0;
+  if (replay) view.cursor = S.viewCursor;
   try {
-    // With the subagent view as last sent: an older server reads a view
-    // without run_id as none.
-    S.socket.send(JSON.stringify({ type: "view", run_id: S._syncViewSent || null, thread_id: id }));
+    S.socket.send(JSON.stringify(view));
     S._syncThreadSent = id;
+    viewPending = replay ? id : "";
+    tickWaived = false;
   } catch (_) {}
 }
 
@@ -35,6 +51,9 @@ export function createStream(ctx) {
   let archiveTouched = null;
   // The run.tick that last reopened the socket (receiveEvent).
   let tickReopened = 0;
+  // When the open thread last had an agent event: its timer polls wait
+  // while these keep coming (agents/view.js refreshAgents).
+  S.agentEventAt = 0;
     async function receiveEvent(event) {
     sendThreadView();
     if (event.id <= S.cursor) return;
@@ -144,6 +163,7 @@ export function createStream(ctx) {
       status.notifyTurnDone(event.thread_id, payload, event.type);
       cue(payload.settled !== false && OTHER_RUN_SOUND[event.type]);
     } else if (event.thread_id === S.currentId && event.type === "agent.tick") {
+      S.agentEventAt = Date.now();
       // Compact progress for subagents this socket is not viewing. Enough
       // for the agent tree and permission asks; the full patch stream of the
       // viewed agent arrives as regular agent.progress.
@@ -162,6 +182,7 @@ export function createStream(ctx) {
         agents.refreshAgents();
       }
     } else if (event.thread_id === S.currentId && event.type.startsWith("agent.")) {
+      S.agentEventAt = Date.now();
       const cid = payload.child_id || payload.run_id;
       cue(AGENT_SOUND[event.type]);
       if (cid && event.type !== "agent.progress") {
@@ -192,11 +213,13 @@ export function createStream(ctx) {
           if (compactedNow) agents.pollAgentView();
         }
       }
+      // Progress refreshes the open list as a poll does: not while these
+      // events keep coming, unless its rows went stale.
       if (event.type === "agent.started" || !event.type.startsWith("agent.progress")) {
         agents.refreshAgents();
       } else if (S.agentsOpen && Date.now() - S.agentsRefreshAt > 1500) {
         S.agentsRefreshAt = Date.now();
-        agents.refreshAgents();
+        agents.refreshAgents({ poll: true });
       }
       if (S.agentsOpen && S.agentViewId && cid === S.agentViewId && event.type !== "agent.progress") {
         if (S.agentRun && event.id > (S.agentRun.event_cursor || 0)) {
@@ -221,14 +244,16 @@ export function createStream(ctx) {
         if (S.sendingThread === event.thread_id) S.sendRaced = true;
         else await apply.reconcileThread();
       } else if (event.type === "run.tick") {
-        // Compacted before the socket learned this thread is open: reopen it
-        // here (once per event), and the patches come again whole.
-        if (tickReopened !== event.id) {
+        if (viewPending === event.thread_id) {
+          // Sent before the server took this view: its answer resends it whole.
+          tickWaived = true;
+        } else if (tickReopened !== event.id) {
+          // Compacted before the socket learned this thread is open: reopen it
+          // here (once per event), and the patches come again whole.
           tickReopened = event.id;
           connectSync(false, true);
           return;
-        }
-        await apply.reconcileThread();
+        } else await apply.reconcileThread();
       } else if (event.type === "run.progress") {
         // Applied while a message is being edited too: S.cursor moves past
         // this event either way, so a skipped patch would never come back.
@@ -322,6 +347,29 @@ export function createStream(ctx) {
     S.cursor = Math.max(S.cursor, event.id);
   }
 
+    // The server's answer to a view that named a cursor (sendThreadView): the
+  // open thread's patches after it that went out as run.ticks, whole. They
+  // are behind the socket's cursor, so they go through receiveEvent as a gap
+  // replay's do. No events: the server could not resend them, and a waived
+  // tick reopens the socket as it would have.
+  async function receiveView(data, receive) {
+    if (data.thread_id !== viewPending) return;
+    viewPending = "";
+    if (data.thread_id !== S.currentId) return;
+    if (!Array.isArray(data.events)) {
+      if (tickWaived) connectSync(false, true);
+      return;
+    }
+    const through = S.cursor;
+    S.replayedThrough = Math.max(S.replayedThrough, through);
+    S.cursor = Math.min(S.cursor, S.viewCursor);
+    try {
+      await receive(data.events);
+    } finally {
+      S.cursor = Math.max(S.cursor, through);
+    }
+  }
+
     // A live run's snapshot is durable only up to its stamped cursor, and the
     // run's later patches may already have gone by on this socket (another
     // thread was open, or the snapshot landed after them). Only the server can
@@ -412,6 +460,8 @@ export function createStream(ctx) {
       url.searchParams.set("cursor", String(S.cursor));
       S._syncThreadSent = String(S.currentId || "");
       url.searchParams.set("thread", S._syncThreadSent);
+      // A new socket replays from S.cursor with this thread in its address.
+      viewPending = "";
       const ws = S.socket = new WebSocket(url);
       ws.onopen = () => {
         heartbeat();
@@ -430,6 +480,23 @@ export function createStream(ctx) {
         }, S.HEARTBEAT_MS);
       };
       let chain = Promise.resolve();
+      const receive = async (events) => {
+        for (const event of events || []) {
+          if (epoch !== S.syncEpoch) return;
+          try {
+            await receiveEvent(event);
+          } catch (error) {
+            if (error?.gap && event.thread_id === S.currentId && event.type?.startsWith("run.") && replayGap()) return;
+            // A single poison event used to reject the whole sync chain,
+            // closing the socket and stranding the run spinner until a
+            // refresh. Heal instead: skip the event and refetch state.
+            console.warn("Sync event handler failed", event && event.type, error);
+            S.cursor = Math.max(S.cursor, Number(event && event.id) || S.cursor);
+            if (event.type?.startsWith("agent.") && S.agentViewId) agents.pollAgentView().catch(() => {});
+            else apply.reconcileThread().catch(() => {});
+          }
+        }
+      };
       ws.onmessage = (message) => {
         if (epoch !== S.syncEpoch) return;
         heartbeat();
@@ -438,22 +505,10 @@ export function createStream(ctx) {
           const data = JSON.parse(message.data);
           if (data.type === "ping") { ws.send("pong"); return; }
           if (data.type === "resync_required") { connectSync(true); return; }
-          if (data.type === "events") for (const event of data.events || []) {
-            if (epoch !== S.syncEpoch) return;
-            try {
-              await receiveEvent(event);
-            } catch (error) {
-              if (error?.gap && event.thread_id === S.currentId && event.type?.startsWith("run.") && replayGap()) return;
-              // A single poison event used to reject the whole sync chain,
-              // closing the socket and stranding the run spinner until a
-              // refresh. Heal instead: skip the event and refetch state.
-              console.warn("Sync event handler failed", event && event.type, error);
-              S.cursor = Math.max(S.cursor, Number(event && event.id) || S.cursor);
-              if (event.type?.startsWith("agent.") && S.agentViewId) agents.pollAgentView().catch(() => {});
-              else apply.reconcileThread().catch(() => {});
-            }
-          }
+          if (data.type === "events") await receive(data.events);
+          if (data.type === "view") await receiveView(data, receive);
           if (data.type === "ready") {
+            replaySocket = data.view_replay ? ws : null;
             window.fuseBuild?.(data.build);
             S.cursor = Math.max(S.cursor, data.cursor);
             await apply.reconcileThread(true);
