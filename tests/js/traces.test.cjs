@@ -152,7 +152,21 @@ test('a call signature follows changes made in place and ignores a settled clock
   const running = tracesSig([trace]);
   trace.elapsed_ms = 10;
   assert.notEqual(tracesSig([trace]), running, 'a running call\'s clock is part of it');
-  assert.equal(tracesSig([trace, null]), JSON.stringify([trace, null]));
+  assert.equal(tracesSig([trace, null]), `[${tracesSig([trace]).slice(1, -1)},null]`, 'a list reads as its calls, in order');
+});
+
+// A repaint compares every call of a reply: a signature never carries the call's output.
+test('a call signature is a short stamp that still sees a nested object written in place', () => {
+  reset();
+  const { tracesSig } = merge();
+  const trace = { id: 't2', name: 'read_file', status: 'done', output: 'x'.repeat(50000), image: { mime: 'image/png', width: 4 } };
+  const first = tracesSig([trace]);
+  assert.ok(first.length < 40, first);
+  assert.equal(tracesSig([{ ...trace, image: { ...trace.image } }]), first, 'an equal copy reads the same');
+  trace.image.width = 8;
+  assert.notEqual(tracesSig([trace]), first, 'a field of a nested object changed in place');
+  trace.output = 'y'.repeat(50000);
+  assert.notEqual(tracesSig([{ ...trace, output: 'z'.repeat(50000) }]), tracesSig([trace]), 'outputs of one length still differ');
 });
 
 test('summary counts name each state and never drop a category', () => {
@@ -352,6 +366,21 @@ test('agent reconciliation: a child with no live leg holds its clock and re-anch
   m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5200, work_live: true }]);
   assert.equal(trace.agent_work_live, true);
   assert.ok(Date.now() - trace._workSnap < 1000, 'the idle minute is not counted as work');
+});
+
+test('background polling settles a run_code moved to the background and keeps its own output', () => {
+  const moved = '[Fuse: run_code moved to the background as job job1]';
+  const trace = { name: 'run_code', child_id: 'job1', job_id: 'job1', status: 'done', execution_status: 'running', background: true, output: moved };
+  reset({ messages: [{ role: 'assistant', tools: [trace] }] });
+  const m = merge();
+  assert.equal(m.hasRunningBgTraces(), true, 'its job keeps the jobs poll going');
+  m.reconcileBgTraces([{ id: 'job1', state: 'running', output: 'partial' }]);
+  assert.equal(trace.execution_status, 'running', 'a running job does not touch it');
+  m.reconcileBgTraces([{ id: 'job1', state: 'completed', exit_code: 0, output: 'job output', output_mode: 'full', output_chars: 10 }]);
+  assert.equal(trace.execution_status, 'completed');
+  assert.equal(m.toolPresentation(trace, false).running, false);
+  assert.equal(trace.output, moved, 'the run keeps its own output');
+  assert.equal(m.hasRunningBgTraces(), false);
 });
 
 test('background polling settles nested-agent calls and never rewrites Waits', () => {

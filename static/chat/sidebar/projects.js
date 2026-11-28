@@ -59,6 +59,11 @@ export function createProjects(ctx) {
     } };
   }
 
+    // The filter's options as last written: every list paint asks again, and
+  // the same projects leave the <select> alone.
+  let filledSelect = null;
+  let filledOptions = "";
+
     function fillProjectFilterOptions() {
     const select = S.root.querySelector("[data-project-filter]");
     if (!select) return;
@@ -77,9 +82,13 @@ export function createProjects(ctx) {
     });
     const current = S.projectFilter;
     const options = [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-    select.innerHTML =
-      `<option value="">All projects</option>` +
+    const html = `<option value="">All projects</option>` +
       options.map(([key, label]) => `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`).join("");
+    if (select !== filledSelect || html !== filledOptions) {
+      select.innerHTML = html;
+      filledSelect = select;
+      filledOptions = html;
+    }
     if (current && seen.has(current)) select.value = current;
     else {
       S.projectFilter = "";

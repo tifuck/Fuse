@@ -700,6 +700,7 @@ function syncLiveDock() {
         clearTimeout(deps.liveDockHideTimer);
         deps.liveDockHideTimer = 0;
       }
+      const wasShown = !deps.liveDock.hidden && deps.liveDock.getAttribute("aria-hidden") === "false";
       deps.liveDock.hidden = false;
       if (deps.liveDock.getAttribute("aria-hidden") !== "false") deps.liveDock.setAttribute("aria-hidden", "false");
       const groups = deps.groupTraces(Array.isArray(msg.tools) ? msg.tools : []);
@@ -723,7 +724,11 @@ function syncLiveDock() {
           followLiveDockSlide();
         });
       }
-      deps.syncLatest();
+      // "Jump to latest" hands its spinner to this line once it shows. After
+      // that it is not measured here, right after the transcript and this line
+      // were written (a forced layout every frame): the thread's
+      // ResizeObserver measures it after layout whenever either changes size.
+      if (!wasShown) deps.syncLatest();
       return;
     }
     if (!deps.root.classList.contains("is-live-dock") && deps.liveDock.hidden) return;

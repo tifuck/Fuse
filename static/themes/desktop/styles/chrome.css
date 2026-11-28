@@ -46,6 +46,9 @@ html body.is-chat .chat:is([data-view="desktop"]) .chat-history-tab .chat-run-sp
 
 /* Kickers inside the list line up with the one above it. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-history-list > .chat-history-kicker { padding-inline: 0.625rem; }
+/* Rows off screen skip style, layout and paint: a list can hold hundreds.
+   Each row's height is fixed, so a skipped one keeps its place. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .dk-row { content-visibility: auto; }
 
 @media (min-width: 801px) {
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.75rem; }

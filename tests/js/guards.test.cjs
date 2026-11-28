@@ -300,16 +300,15 @@ test('project reads that land after another chat opened are dropped', async () =
   let project = { host_id: 1, project_id: 2, remote_path: '/p' };
   Object.assign(S, { config: {}, projectListingCache: null });
   const slash = createSlash(deps({ net: stub({ api }), sidebar: stub({ sessionProject: () => project }) }));
-  let loading = slash.refreshProjectListing();
+  // The folder is read when a palette first needs it, not when a chat opens.
+  let loading = slash.loadProjectListing();
   project = null;
   reply.resolve({ path: '/p', entries: [{ name: 'a.txt' }] });
   await loading;
   assert.equal(S.projectListingCache, null, 'a plain chat gets no project listing');
   project = { host_id: 1, project_id: 2, remote_path: '/p' };
-  loading = slash.refreshProjectListing();
-  reply.resolve({ path: '/p', entries: [{ name: 'a.txt' }] });
-  await loading;
-  assert.deepEqual(S.projectListingCache, { path: '/p', entries: [{ name: 'a.txt' }] });
+  slash.refreshProjectListing();
+  assert.deepEqual(S.projectListingCache, { path: '/p', entries: [{ name: 'a.txt' }] }, 'the read is kept for its folder');
 
   Object.assign(S, { currentId: 'a', projectAgentsOk: false, memoryProject: null, root: { classList: { toggle: noop } } });
   const panels = createPanels(deps({ net: stub({ api }), sidebar: stub({ threadById: () => ({ kind: 'project' }) }) }));

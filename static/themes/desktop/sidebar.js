@@ -4,8 +4,10 @@ import { chaosHtml } from './chaos.js';
 // age slot (relative time, the unread dot, or the Chaos spinner while it
 // runs), then the project's pastel folder or logo for project sessions; the
 // timeline sits under Pinned and Recents. The runtime sorts, filters, pins
-// and groups; historyListHtml draws its blocks. Rows keep the runtime's
-// hooks: data-history-item, data-thread / data-draft / data-project,
+// and groups; historyListHtml draws its blocks, each row's markup from
+// drawRow(block, draw), draw() being this theme's own: the runtime passes its
+// own to lay out the list and draw only the rows that changed. Rows keep the
+// runtime's hooks: data-history-item, data-thread / data-draft / data-project,
 // data-pinned, data-row-open, data-row-more.
 export function create(deps) {
   const esc = (value) => deps.escapeHtml(value);
@@ -75,7 +77,7 @@ export function create(deps) {
   }
 
 
-  function historyListHtml(blocks) {
+  function historyListHtml(blocks, drawRow = (block, draw) => draw()) {
     let out = "";
     let heading = "";
     let timeline = true;
@@ -101,9 +103,9 @@ export function create(deps) {
             out += '<h2 class="dk-group" data-history-section>Recents</h2>';
             heading = "Recents";
           }
-          out += block.type === "thread" ? threadRowHtml(block.item, block.row) : draftRowHtml(block.item, block.row);
+          out += drawRow(block, () => (block.type === "thread" ? threadRowHtml(block.item, block.row) : draftRowHtml(block.item, block.row)));
           break;
-        case "project": out += projectRowHtml(block.item, block.row); break;
+        case "project": out += drawRow(block, () => projectRowHtml(block.item, block.row)); break;
         case "empty": out += `<p class="dk-empty" data-history-empty>${esc(block.text)}</p>`; break;
         case "loading": out += '<div class="dk-loading" data-history-loading role="img" aria-label="Loading chats"><span></span><span></span><span></span></div>'; break;
         default: break;

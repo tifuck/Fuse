@@ -4,7 +4,7 @@
 // writes it as before, and this module keeps the fields in step both ways.
 import { S } from '../state.js';
 import { splitBlocks, joinBlocks, locate, offsetOf, fenceTrigger } from './blocks-core.js';
-import { marksHtml, italicKeepsWidth } from './marks.js';
+import { marksHtml, italicKeepsWidth, patchHtml } from './marks.js';
 
 const proto = HTMLTextAreaElement.prototype;
 const nativeValue = Object.getOwnPropertyDescriptor(proto, "value");
@@ -26,6 +26,9 @@ export function createBlocks(ctx) {
   let writing = false;
   let triggering = false;
   let composing = null;
+  // Whether italic keeps the fields' glyph widths: read with the metrics, not
+  // on every keystroke.
+  let oblique = null;
 
   const value = () => nativeValue.get.call(S.input);
   const select = (a, b) => proto.setSelectionRange.call(S.input, a, b);
@@ -88,12 +91,14 @@ export function createBlocks(ctx) {
   function copyMetrics() {
     const style = window.getComputedStyle(S.input);
     for (const name of METRICS) host.style.setProperty(name, style.getPropertyValue(name));
+    oblique = null;
   }
 
   // Each field fits its text. Empty prose between boxes (or above the first)
   // is a thin strip until it has focus, so an empty line costs no space but
-  // stays one click or arrow key away. A keystroke (`typed`) redraws only the
-  // mirrors whose text changed; every other caller redraws them all.
+  // stays one click or arrow key away. A keystroke (`typed`) redraws and
+  // measures only the fields whose text changed and keeps the copied metrics;
+  // every other caller (focus, a resize, an appearance change) does all of it.
   function fit(typed) {
     if (!on) return;
     // As in resizeInput: a transcript kept at the bottom stays there while the composer grows.
@@ -102,7 +107,7 @@ export function createBlocks(ctx) {
     const threadTop = thread ? thread.scrollTop : 0;
     const hostTop = host.scrollTop;
     const bar = host.scrollHeight > host.clientHeight;
-    copyMetrics();
+    if (!typed) copyMetrics();
     // Every write, then every read, then the heights: one layout for all the
     // fields instead of one each. While they are collapsed the box keeps its
     // scrollbar, so prose wraps at the width it will have.
@@ -112,6 +117,11 @@ export function createBlocks(ctx) {
       if (seg.kind === "text") {
         if (!typed) seg.painted = undefined;
         paintLine(seg);
+      }
+      // Focus is where it was at the last full fit: only new text moves a field.
+      if (typed && seg.fitted === el.value) return;
+      seg.fitted = el.value;
+      if (seg.kind === "text") {
         const gap = !el.value && i < segs.length - 1 && document.activeElement !== el;
         seg.el.classList.toggle("is-gap", gap);
         if (gap) {
@@ -139,9 +149,10 @@ export function createBlocks(ctx) {
     if (seg.painted === text) return;
     seg.painted = text;
     const { html, styled } = text === null ? { html: "", styled: false } : marksHtml(text);
-    seg.mirror.innerHTML = styled ? html + "\n" : "";
+    patchHtml(seg.mirror, styled ? html + "\n" : "");
     seg.el.style.webkitTextFillColor = styled ? "transparent" : "";
-    seg.node.classList.toggle("is-oblique", styled && italicKeepsWidth(seg.el));
+    if (styled && oblique === null) oblique = italicKeepsWidth(seg.el);
+    seg.node.classList.toggle("is-oblique", styled && oblique);
   }
 
   function render() {
@@ -364,7 +375,8 @@ export function createBlocks(ctx) {
         return;
       }
     }
-    if (splitBlocks(value()).length > 1) fromInput();
+    const text = value();
+    if (text.includes("```") && splitBlocks(text).length > 1) fromInput();
   }
 
   function onMouseDown(event) {
@@ -455,6 +467,9 @@ export function createBlocks(ctx) {
     });
     document.addEventListener("selectionchange", syncSelection);
     window.addEventListener("resize", () => window.requestAnimationFrame(() => fit()));
+    document.addEventListener("fuse-composer-metrics", () => fit());
+    // A web font that arrives later changes what italic does to the width.
+    document.fonts?.addEventListener?.("loadingdone", () => { oblique = null; });
     fromInput();
   }
 
