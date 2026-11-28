@@ -83,7 +83,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-job
   animation: chat-shimmer 1.8s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running .chat-jobs-cmd { animation: none; background: none; color: color-mix(in srgb, var(--mist) 86%, var(--ink)); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd { animation: none; background: none; color: color-mix(in srgb, var(--mist) 86%, var(--ink)); }
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents::-webkit-scrollbar-track { margin-top: var(--work-main); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-name {
