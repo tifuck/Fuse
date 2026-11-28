@@ -17,16 +17,11 @@
 @import url("pages.css");
 @import url("design-012-work.css");
 @import url("chrome.css");
-@import url("dictation.css");
 @import url("column.css");
 @import url("shell.css");
-@import url("wallpaper-picker.css");
 @import url("ledger.css");
 @import url("activity.css");
 @import url("design-013-markdown.css");
-/* Spinner faces, formerly the shared spinner-next/future.css linked after this file. */
-@import url("base/spinner-next.css");
-@import url("base/spinner-future.css");
 /* Last: the permission ask and the queue above the composer. */
 @import url("dock.css");
 /* Last of all: the one type scale, surface and row shape every part shares. */
@@ -35,5 +30,3 @@
 @import url("secrets.css");
 /* The pool account badge beside the model. */
 @import url("pool-badge.css");
-/* The terminal (static/chat/terminal.js). */
-@import url("terminal.css");

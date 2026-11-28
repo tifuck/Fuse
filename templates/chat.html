@@ -17,6 +17,16 @@
 <script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/theme.css') }}">
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/design.css') }}">
+{#- What no first paint draws (sheets, pickers, dialogs), right after design.css
+    in the cascade. Print media keeps it from holding up first paint;
+    deferred-css.js switches it on once it has loaded. Fuse Desktop links it
+    plainly: desktop-layout.js rewrites the breakpoints of the stylesheets
+    loaded before it, once. #}
+{%- set desktop_app = 'FuseDesktop/' in request.headers.get('user-agent', '') %}
+  <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/deferred.css') }}"{% if not desktop_app %} media="print" data-deferred-css{% endif %}>
+{%- if not desktop_app %}
+  <script src="{{ asset('deferred-css.js') }}" defer></script>
+{%- endif %}
 {% endblock %}
 {% block body %}
 {%- set chat_view = chat_view_for(request) %}

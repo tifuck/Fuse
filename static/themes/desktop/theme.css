@@ -1,5 +1,33 @@
 /* Desktop foundation: preserve import order. */
-/* What the shared app.css used to draw on /chat, now owned here, in app.css order. */
-@import url("styles/base.css");
+/* What the shared app.css used to draw on /chat, now owned here (styles/base/),
+   in app.css order, less what styles/deferred.css loads after first paint. */
+@import url("styles/base/shell-responsive.css");
+@import url("styles/base/chat-shell.css");
+@import url("styles/base/chat-markdown.css");
+@import url("styles/base/chat-composer.css");
+@import url("styles/base/chat-overlays.css");
+@import url("styles/base/chat-model-picker.css");
+@import url("styles/base/chat-context.css");
+@import url("styles/base/chat-activity.css");
+@import url("styles/base/chat-spinner-faces.css");
+@import url("styles/base/chat-timeline.css");
+@import url("styles/base/chat-footer-citations.css");
+@import url("styles/base/chat-layout-a11y.css");
+@import url("styles/base/chat-polish.css");
+@import url("styles/base/artifacts.css");
+@import url("styles/base/chat-wake-turns.css");
+@import url("styles/base/chat-artifact-viewer.css");
+@import url("styles/base/chat-subagents.css");
+@import url("styles/base/toasts.css");
+@import url("styles/base/chat-header-chrome.css");
+@import url("styles/base/chat-context-sheets.css");
+@import url("styles/base/chat-glass-dock.css");
+@import url("styles/base/chat-sidebar-resize.css");
+@import url("styles/base/chat-permissions.css");
+@import url("styles/base/chat-history.css");
+@import url("styles/base/chat-history-account.css");
+@import url("styles/base/chat-todo.css");
+@import url("styles/base/chat-library.css");
+@import url("styles/base/projects-ui.css");
 @import url("styles/foundation-001-tools.css");
 @import url("styles/foundation-002-composer.css");

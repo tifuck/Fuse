@@ -1,0 +1,29 @@
+/* What no first paint of /chat draws: the sheets, pickers, dialogs and
+   docks that open on a click. chat.html links it right after design.css
+   with media="print", so it never holds up first paint, and
+   deferred-css.js switches it on once it has loaded. Each chunk keeps its
+   order from app-chat.css, theme.css and design.css; a chunk belongs here
+   only if no first paint uses it and following the chunks it used to
+   precede changes no computed style. Preserve import order. */
+@import url("../../../styles/components/surfaces.css");
+@import url("../../../styles/components/tables.css");
+@import url("../../../styles/components/bands.css");
+@import url("../../../styles/pages/chat-sheet-motion.css");
+@import url("../../../styles/pages/skills.css");
+@import url("../../../styles/pages/chat-history.css");
+@import url("../../../styles/pages/chat-library.css");
+@import url("base/chat-spinner-loaders.css");
+@import url("base/chat-sheet-motion.css");
+@import url("base/hosts.css");
+@import url("base/skills.css");
+@import url("base/settings.css");
+@import url("base/openrouter.css");
+@import url("base/schedules.css");
+@import url("base/phone-chrome.css");
+@import url("base/projects.css");
+@import url("base/desktop.css");
+@import url("dictation.css");
+@import url("wallpaper-picker.css");
+/* Spinner faces, formerly the shared spinner-next/future.css linked after this file. */
+@import url("base/spinner-next.css");
+@import url("base/spinner-future.css");
