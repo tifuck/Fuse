@@ -1,0 +1,32 @@
+// Sidebar list paint (static/chat/sidebar/render.js): the units a paint keys,
+// keeps or redraws, read from a theme's list layout without drawing a row.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { listUnits } = require('../../static/chat/sidebar/render.js');
+
+const ROWS = new Set(['thread', 'draft', 'project']);
+let drawn = 0;
+// A theme that draws headings itself, rows through drawRow, and puts project
+// rows last (as a theme may regroup them).
+function theme(blocks, drawRow = (block, draw) => draw()) {
+  const ordered = [...blocks.filter((b) => b.type !== 'project'), ...blocks.filter((b) => b.type === 'project')];
+  return ordered.map((b) => (ROWS.has(b.type) ? drawRow(b, () => { drawn += 1; return `<div>${b.item.title || b.item.name}</div>`; }) : `<p>${b.text}</p>`)).join('');
+}
+const thread = (id, title) => ({ type: 'thread', item: { id, title }, row: { on: false } });
+
+test('a sidebar paint keys rows by what they are and signs them by what they show, in the theme\'s order', () => {
+  drawn = 0;
+  const blocks = [
+    { type: 'kicker', text: 'Pinned' }, thread('a', 'One'), { type: 'kicker', text: 'More' }, { type: 'kicker', text: 'Older' },
+    { type: 'project', item: { host_id: 2, id: 7, name: 'Proj' }, row: {} }, thread('b', 'Two'), { type: 'draft', item: { draft: '', title: 'Hi' }, row: {} },
+  ];
+  const units = listUnits(blocks, theme);
+  assert.equal(drawn, 0);
+  assert.deepEqual(units.map((u) => u.key), ['html:<p>Pinned</p>', 'thread:a', 'html:<p>More</p><p>Older</p>', 'thread:b', 'draft:', 'project:2:7']);
+  assert.deepEqual(units.map((u) => u.draw()), ['<p>Pinned</p>', '<div>One</div>', '<p>More</p><p>Older</p>', '<div>Two</div>', '<div>Hi</div>', '<div>Proj</div>']);
+  // The same row again signs the same; a changed one keeps its key, not its sign.
+  const again = listUnits([thread('a', 'One'), thread('b', 'Two, renamed')], theme);
+  assert.equal(again[0].sig, units[1].sig);
+  assert.equal(again[1].key, units[3].key);
+  assert.notEqual(again[1].sig, units[3].sig);
+});

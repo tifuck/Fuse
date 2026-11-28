@@ -307,7 +307,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-history-item { border-radius: var(--tl-r); }
   & .tail-machine { display: flex; align-items: center; gap: 0.5rem; margin: 0.6rem 0 0.15rem; padding: 0 0.6rem; color: var(--mute); font: 0.75rem/1.75rem var(--mono); text-transform: none; letter-spacing: 0; }
   & .tail-machine-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
-  & .chat-history-list:has(.tail-machine) .chat-history-item .chat-history-host-label { display: none; }
+  & .chat-history-list:has(> .tail-machine) .chat-history-item .chat-history-host-label { display: none; }
   & .chat-bar-actions::before { content: ""; align-self: center; margin-right: 0.6rem; color: var(--mute); font-size: var(--tl-fs-sm); white-space: nowrap; }
 }
 html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .chat-bar-actions::before { content: "working"; color: var(--mist); }
