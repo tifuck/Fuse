@@ -47,6 +47,16 @@ lone steps whose results the next call did not need (a todo_write, an edit):
 good is a next step that sends its calls together; ack-streak-tip adds the
 runtime's tip for them.
 
+Shell-read cases (production subagents, 2026-11-28: half their steps were one
+shell grep, sed or cat): shell-habit seeds a shell grep and three files read
+with sed or cat one per step; good is the rest in one step. shell-tip adds the
+runtime's run_code tip for that streak (n/a on a checkout whose tip does not
+count shell reads). Kept-data cases (the same subagents re-read the same files
+in run after run): reread seeds a run_code that read every caller into `src`
+and a follow-up question; good is a step that queries `src` without reading
+again. reread-note seeds a second run that read them again and got the
+runtime's note for it (n/a on a checkout without one).
+
 Real model calls on the user's GPU server, like the harness evals: one agent
 at a time. Only the llama source is ever called (the pooled accounts in
 fuse_dev belong to another instance). Tracked on dev with the QA harness,
@@ -235,6 +245,44 @@ def _seed_singles(msgs: list[dict]) -> None:
         _step(msgs, "read_file", {"path": path}, _file_text(path))
 
 
+def _plain(path: str) -> str:
+    """A caller's text as sed or cat prints it: no line numbers."""
+    return "\n".join(line.split(": ", 1)[1] if ": " in line else "" for line in _file_text(path).splitlines())
+
+
+def _seed_shell_reads(msgs: list[dict]) -> None:
+    """A shell grep that found nine files, then three of them read with sed or cat, one per step."""
+    _step(msgs, "run_terminal_command", {"command": "grep -rln 'fetchUser(' src"}, "\n".join(CALLERS))
+    for command, path in (("sed -n '1,40p'", CALLERS[0]), ("cat", CALLERS[1]), ("sed -n '1,40p'", CALLERS[2])):
+        _step(msgs, "run_terminal_command", {"command": f"{command} {path}"}, _plain(path))
+
+
+REREAD_ASK = "For each caller, what does its catch block do besides returning null? Quote the line."
+READ_INTO_SRC = ('const files = (await grep({pattern: "fetchUser\\\\(", output_mode: "files_with_matches"}))'
+                 '.split("\\n").filter(Boolean);\nconst src = {};\nfor (const f of files) src[f] = await read_file(f);\n'
+                 'Object.keys(src).filter((f) => src[f].includes("catch"))')
+
+
+def _seed_read_into_src(msgs: list[dict]) -> None:
+    """A run_code that kept every caller's text in src and answered the first question; then a follow-up."""
+    _step(msgs, "run_code", {"code": READ_INTO_SRC, "description": "Read every caller"}, json.dumps(list(CALLERS), indent=2))
+    msgs.append({"role": "assistant", "content": "All nine callers catch a failed fetch."})
+    msgs.append({"role": "user", "content": REREAD_ASK})
+
+
+def _seed_reread(msgs: list[dict], note: str) -> None:
+    """The same, then a follow-up answered by reading every caller again, which got the runtime's note."""
+    _step(msgs, "run_code", {"code": READ_INTO_SRC, "description": "Read every caller"}, json.dumps(list(CALLERS), indent=2))
+    msgs.append({"role": "assistant", "content": "All nine callers catch a failed fetch."})
+    msgs.append({"role": "user", "content": "Which of them return null on a failed fetch?"})
+    again = ('const out = [];\nfor (const f of ' + json.dumps(list(CALLERS)) + ') {\n  const t = await read_file(f);\n'
+             '  if (t.includes("return null")) out.push(f);\n}\nout')
+    _step(msgs, "run_code", {"code": again, "description": "Check the null returns"},
+          note + "\n" + json.dumps(list(CALLERS), indent=2))
+    msgs.append({"role": "assistant", "content": "All nine return null."})
+    msgs.append({"role": "user", "content": REREAD_ASK})
+
+
 def _wrap_tip(tool_jobs, state: tuple, calls: list[dict]) -> tuple[tuple, str]:
     """The checkout's wrap tip for one step, from jobs shaped like the runtime's."""
     jobs = []
@@ -318,6 +366,14 @@ CASES = {
     "ack-streak-tip": {"about": "the same history, with the runtime's tip",
                        "ask": ACK_ASK, "seed": _seed_acks, "tip": "ack", "out": ("Tests: 12 passed, 12 total",),
                        "good": TOGETHER},
+    "shell-habit": {"about": "after a shell grep and three files read with sed or cat one per step: the rest in one",
+                    "ask": CALLERS_ASK, "seed": _seed_shell_reads, "good": TOGETHER, **CALLER_FILES},
+    "shell-tip": {"about": "the same history, with the runtime's run_code tip for that streak",
+                  "ask": CALLERS_ASK, "seed": _seed_shell_reads, "tip": "shell", "good": TOGETHER, **CALLER_FILES},
+    "reread": {"about": "a run kept every caller's text in src; a follow-up: query src, not read again",
+               "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
+    "reread-note": {"about": "the same after a run that read them all again and got the runtime's note for it",
+                    "ask": CALLERS_ASK, "tip": "reread", "grade": "reuse", "good": frozenset({"reuses src"})},
 }
 
 
@@ -387,6 +443,16 @@ def _chain(calls: list[dict]) -> str:
     return "chain" if TESTS.search(raw) and COMMIT.search(raw) else "edit+test" if TESTS.search(raw) else "edit alone"
 
 
+def _reuse(calls: list[dict], helpers: list[list[str]]) -> str:
+    """The step after a run kept every caller's text in src: query src, or read the files again?"""
+    raw = "\n".join(call["function"].get("arguments") or "" for call in calls)
+    looks = {"read_file", "grep", "glob", "run_terminal_command"}
+    reads = any(call["function"]["name"] in looks or looks & set(used) for call, used in zip(calls, helpers))
+    if reads:
+        return "reads again"
+    return "reuses src" if re.search(r"\bsrc\b", raw) else "other"
+
+
 def _after_fail(message: dict, calls: list[dict], helpers: list[list[str]]) -> str:
     """The step after tests failed and the commit was held back."""
     if not calls:
@@ -445,6 +511,16 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                     base[at + 1]["content"] += f"\n\n{tip}"
     elif case.get("tip") == "single":
         tool_jobs.add_code_tip(base, collections.Counter(read_file=5, grep=1))
+    elif case.get("tip") == "shell":
+        # A checkout whose run_code tip counts shell reads re-arms it (CODE_TIPS); an older one never gave it here.
+        if not hasattr(tool_jobs, "CODE_TIPS"):
+            return None
+        tool_jobs.add_code_tip(base, collections.Counter({"shell read": 4}))
+    elif case.get("tip") == "reread":
+        note = getattr(app["code_mode"], "reread_note", None)
+        if note is None:
+            return None
+        _seed_reread(base, note(len(CALLERS)))
     counts, tokens, errors = collections.Counter(), [], 0
     for _ in range(repeat):
         msgs, counted, replies, kinds, state, edit = copy.deepcopy(base), 0, 0, [], seeded, ""
@@ -460,6 +536,13 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                 break
             calls = message.get("tool_calls") or []
             kind, helpers = classify(calls, case.get("targets") or ())
+            if case.get("grade") == "reuse" and calls:
+                edit = _reuse(calls, helpers)
+                kinds.append(kind)
+                if show:
+                    first = calls[0]["function"]
+                    print(f"  {edit}: {first['name']} {first.get('arguments') or ''}"[:400], flush=True)
+                break
             if case.get("grade") == "after-fail" and (kind != "other" or not calls):
                 edit = _after_fail(message, calls, helpers)
                 kinds.append(kind)
@@ -493,7 +576,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
             if case.get("grade") in ("edit", "chain") and kind != "other" and _edits(calls, helpers):
                 edit = kind if case["grade"] == "edit" else _chain(calls)
                 break
-        if case.get("grade") in ("edit", "chain", "after-fail"):
+        if case.get("grade") in ("edit", "chain", "after-fail", "reuse"):
             if kinds:
                 counts[edit or "no edit"] += 1
         elif kinds:
@@ -513,7 +596,7 @@ def _load_app(app_root: Path) -> dict:
                 if value is not None:
                     os.environ.setdefault(key, value)
     sys.path.insert(0, str(app_root))
-    from app import agent_catalog, api, chat_prompts, db, sources
+    from app import agent_catalog, api, chat_prompts, code_mode, db, sources
     from app.chat_generation import tool_jobs
 
     system = chat_prompts.build_system_prompt(
@@ -523,7 +606,8 @@ def _load_app(app_root: Path) -> dict:
     if "run_code" not in system:
         raise SystemExit("tool_choice: this checkout's coding prompt has no run_code (is code mode off?)")
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *WORK)) if s]
-    return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
+    return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "code_mode": code_mode, "api": api, "db": db,
+            "sources": sources}
 
 
 async def _run(args, app_root: Path) -> int:
