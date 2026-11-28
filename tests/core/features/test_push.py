@@ -1,8 +1,9 @@
 """Web Push: only browser push services are stored, a subscription follows the
 account its browser signs in to, gone subscriptions are pruned (404/410) and
 others kept, redirects are never followed, VAPID
-keys are never regenerated over an existing file, payloads are redacted, and
-a finished turn previews its final text block."""
+keys are never regenerated over an existing file, payloads are redacted,
+a finished turn previews its final text block, none goes out while a page is
+in front of the user, and the cap evicts the device longest unseen."""
 import base64
 import io
 import json
@@ -10,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app import chats, db, push
+from app import chat_events, chats, db, push
 from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames
 
 FCM = "https://fcm.googleapis.com/fcm/send/"
@@ -131,6 +132,17 @@ def test_the_newest_subscriptions_are_kept_at_the_cap(fresh_db):
     assert {r["endpoint"] for r in push.subscriptions_for(uid)} == {FCM + "cap2", FCM + "cap3", FCM + "cap4"}
 
 
+def test_the_cap_evicts_the_device_longest_unseen(fresh_db):
+    uid = quick_user()
+    with patch.object(push, "MAX_SUBSCRIPTIONS", 2):
+        subscribe(uid, "phone")
+        subscribe(uid, "laptop")
+        db.execute("UPDATE push_subscriptions SET seen_at='2026-01-01T00:00:00Z'")
+        assert push.owns(uid, FCM + "phone")  # the phone loads a page
+        subscribe(uid, "tablet")
+    assert {r["endpoint"] for r in push.subscriptions_for(uid)} == {FCM + "phone", FCM + "tablet"}
+
+
 def test_a_password_change_drops_every_other_device(fresh_db):
     uid, other = quick_user(), quick_user("other@core.test")
     for name in ("phone", "laptop", "tablet"):
@@ -223,6 +235,26 @@ def test_payloads_are_redacted_and_storage_errors_never_escape(fresh_db):
     with patch.object(push, "ready", return_value=False), patch.object(push, "_send_one") as send:
         assert run_async(push.notify_user(uid, {"title": "t"})) == 0
     send.assert_not_called()
+
+
+def test_no_push_goes_out_while_a_page_is_in_front_of_the_user(fresh_db, monkeypatch):
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline", title="t")
+    pk = chats.resolve_thread_pk(uid, thread["id"])
+    subscribe(uid, "phone")
+    view = {"thread_id": "another", "active": True, "seen": chat_events.time.monotonic()}
+    monkeypatch.setitem(chat_events._views, uid, {object(): view})
+    with patch.object(push, "ready", return_value=True), patch.object(push, "_send_one", return_value=True) as send:
+        assert run_async(push.notify_run_done(uid, pk, "completed", content="done")) == 0
+        # An ask is drawn only in its own chat: a page on another one still needs the push.
+        assert run_async(push.notify_permission(uid, pk, {"command": "ls"})) == 1
+        view["thread_id"] = thread["id"]
+        assert run_async(push.notify_permission(uid, pk, {"command": "ls"})) == 0
+        view["active"] = False
+        assert run_async(push.notify_run_done(uid, pk, "completed", content="done")) == 1
+        view["active"], view["seen"] = True, chat_events.time.monotonic() - chat_events.PRESENT_STALE_S - 1
+        assert run_async(push.notify_run_done(uid, pk, "completed", content="done")) == 1, "a silent socket is no one looking"
+    assert send.call_count == 3
 
 
 def test_a_finished_turn_previews_its_final_text_block(fresh_db):

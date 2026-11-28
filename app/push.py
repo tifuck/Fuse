@@ -2,8 +2,10 @@
 
 Each signed-in device subscribes once; a terminal root run fans a notification
 out to every subscription the user owns, so a turn started on the desktop can
-surface on a phone. VAPID keys persist in data/vapid.json — regenerating them
-silently breaks every existing subscription.
+surface on a phone. None goes out while one of the user's pages is in front of
+them (app/chat_events.py present): that page shows it in the app instead.
+VAPID keys persist in data/vapid.json — regenerating them silently breaks
+every existing subscription.
 
 Payload bodies are visible on lock screens, so secret-looking material is
 redacted before it leaves the server.
@@ -213,9 +215,17 @@ def count_for(user_id: int) -> int:
 
 
 def owns(user_id: int, endpoint: str) -> bool:
-    return db.fetchone(
-        "SELECT 1 FROM push_subscriptions WHERE user_id=? AND endpoint=?", (user_id, push_endpoint(endpoint))
-    ) is not None
+    """Asked by every page load of a subscribed browser, so a yes also marks
+    the subscription seen: the cap evicts the devices longest unused."""
+    endpoint = push_endpoint(endpoint)
+    with db.tx() as conn:
+        if conn.execute(
+            "SELECT 1 FROM push_subscriptions WHERE user_id=? AND endpoint=?", (user_id, endpoint)
+        ).fetchone() is None:
+            return False
+        conn.execute("UPDATE push_subscriptions SET seen_at=? WHERE user_id=? AND endpoint=?",
+                     (db.now(), user_id, endpoint))
+    return True
 
 
 def subscriptions_for(user_id: int) -> list:
@@ -233,17 +243,18 @@ def save_subscription(user_id: int, endpoint: str, p256dh: str, auth: str, user_
     endpoint = push_endpoint(endpoint)
     if not endpoint:
         raise ValueError("endpoint is not a supported push service")
+    now = db.now()
     with db.tx() as conn:
         conn.execute(
-            """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at)
-               VALUES (?,?,?,?,?,?)
+            """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, seen_at)
+               VALUES (?,?,?,?,?,?,?)
                ON CONFLICT(endpoint) DO UPDATE SET
                  user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth,
-                 user_agent=excluded.user_agent""",
-            (user_id, endpoint, p256dh, auth, user_agent, db.now()),
+                 user_agent=excluded.user_agent, seen_at=excluded.seen_at""",
+            (user_id, endpoint, p256dh, auth, user_agent, now, now),
         )
         rows = conn.execute(
-            "SELECT id FROM push_subscriptions WHERE user_id=? ORDER BY created_at DESC, id DESC",
+            "SELECT id FROM push_subscriptions WHERE user_id=? ORDER BY COALESCE(seen_at, created_at) DESC, id DESC",
             (user_id,),
         ).fetchall()
         drop = [int(r["id"]) for r in rows[MAX_SUBSCRIPTIONS:]]
@@ -353,6 +364,11 @@ async def notify_run_done(user_id: int, thread_id, status: str, content: str = "
     if ref is None:
         return 0
     title, public = ref
+    from . import chat_events
+
+    # Someone at a Fuse window has it there: the chat itself, or its card.
+    if chat_events.present(user_id):
+        return 0
     if status == "failed":
         body = _redact_secrets(error or "Generation failed.")
     else:
@@ -376,6 +392,11 @@ async def notify_permission(user_id: int, thread_id, ask: dict) -> int:
     if ref is None:
         return 0
     title, public = ref
+    from . import chat_events
+
+    # Asks are drawn only in their own chat: any other window still needs telling.
+    if chat_events.present(user_id, public):
+        return 0
     if ask.get("perm_kind") == "skill":
         what = f"load skill {ask.get('command') or ''}"
     elif ask.get("perm_kind") == "env":

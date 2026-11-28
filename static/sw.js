@@ -52,7 +52,6 @@ self.addEventListener("push", (event) => {
         icon: ICON,
         badge: BADGE,
         tag: threadId ? `fuse-chat-${threadId}` : "fuse-chat",
-        renotify: true,
         data: { url },
       });
     })()

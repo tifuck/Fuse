@@ -23,6 +23,24 @@ VIEW_REPLAY_MAX = 512
 _wakes = {}
 _wake_gen = itertools.count(1)
 _reads = {}
+# Per user, each socket's view: the thread its page shows, whether that page
+# is in front of its user ("active": visible and focused) and when the
+# socket last answered ("seen"). app/push.py sends no Web Push while one is.
+_views = defaultdict(dict)
+# Pings go out every 15 s: a socket silent for longer is a sleeping laptop
+# whose window was focused, not someone looking.
+PRESENT_STALE_S = 45
+
+
+def present(uid, thread_id=None) -> bool:
+    """Whether one of uid's pages is in front of them now: any page, or with
+    thread_id, one showing that thread (its public id)."""
+    now = time.monotonic()
+    return any(
+        view.get("active") and now - view["seen"] < PRESENT_STALE_S
+        and (thread_id is None or view.get("thread_id") == thread_id)
+        for view in _views.get(uid, {}).values()
+    )
 
 
 def notify(users):
@@ -209,7 +227,8 @@ async def events(ws: WebSocket):
     signal = asyncio.Event()
     _subscribers[uid][ws] = signal
     started = last_pong = time.monotonic()
-    view = {"run_id": None, "thread_id": ws.query_params.get("thread")}
+    view = {"run_id": None, "thread_id": ws.query_params.get("thread"), "active": False, "seen": started}
+    _views[uid][ws] = view
 
     async def send(data):
         async with asyncio.timeout(5):
@@ -220,7 +239,7 @@ async def events(ws: WebSocket):
         while True:
             message = await ws.receive_text()
             if message == "pong":
-                last_pong = time.monotonic()
+                last_pong = view["seen"] = time.monotonic()
                 continue
             # The client names the subagent whose full patch stream it renders
             # and the thread it shows; every other live subagent arrives as a
@@ -235,6 +254,9 @@ async def events(ws: WebSocket):
             if not isinstance(data, dict) or data.get("type") != "view":
                 await ws.close(code=4400)
                 return
+            if "active" in data:
+                view["active"] = data.get("active") is True
+                view["seen"] = time.monotonic()
             if "run_id" in data:
                 run_id = data.get("run_id")
                 view["run_id"] = run_id if isinstance(run_id, str) and run_id else None
@@ -305,6 +327,9 @@ async def events(ws: WebSocket):
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
         _subscribers[uid].pop(ws, None)
+        _views[uid].pop(ws, None)
+        if not _views[uid]:
+            _views.pop(uid, None)
         if not _subscribers[uid]:
             _subscribers.pop(uid, None)
             _wakes.pop(uid, None)

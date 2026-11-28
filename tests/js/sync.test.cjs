@@ -18,6 +18,7 @@ const { createNet } = require('../../static/chat/net.js');
 const { createSnapshotCache } = require('../../static/chat/snapshots.js');
 const { createView } = require('../../static/chat/agents/view.js');
 const { createJobs } = require('../../static/chat/agents/jobs.js');
+const { createStatus } = require('../../static/chat/sync/status.js');
 
 const noop = () => {};
 const stub = (named = {}) => new Proxy(named, { get: (t, k) => (k in t ? t[k] : k === 'then' ? undefined : noop) });
@@ -280,6 +281,36 @@ test('events resent by a gap replay fire only the open thread\'s run updates', a
   assert.equal(applied.length, 1, 'the open thread\'s missed patch is applied');
   await stream.receiveEvent({ id: 91, type: 'run.completed', thread_id: 'other', payload: { run_id: 'x', message: { content: 'done' } } });
   assert.equal(calls.notify, 1, 'events past the replay are handled normally');
+});
+
+test('a finished turn alerts once: the in-app card while the page is in front, else the OS alert', () => {
+  const got = [];
+  let focused = true;
+  global.document = { visibilityState: 'visible', hasFocus: () => focused };
+  window.fusePush = { push: false, local: true, show: () => got.push('os') };
+  const status = createStatus(deps({ notices: stub({ turnDone: () => got.push('card') }), sidebar: stub({ threadById: () => null }) }));
+  const done = (payload = {}) => { got.length = 0; status.notifyTurnDone('other', payload, 'run.completed'); return got.join(); };
+  try {
+    baseState({ syncState: 'live' });
+    assert.equal(done(), 'card', 'in front of the user: the card only');
+    focused = false;
+    assert.equal(done(), 'os', 'away: the OS alert only');
+    assert.equal(done({ settled: false }), '', 'a turn still owed reports alerts later');
+    S.syncState = 'connecting';
+    assert.equal(done(), 'card', 'missed while the socket was down: no OS alert on wake');
+    window.fusePush.local = false;
+    window.fusePush.push = true;
+    assert.equal(done(), '', 'away with Web Push: the server alerts');
+    focused = true;
+    assert.equal(done(), 'card', 'and sends none while a page is in front');
+    window.fusePush.push = false;
+    focused = false;
+    S.syncState = 'live';
+    assert.equal(done(), 'card', 'alerts off: the card waits for the user');
+  } finally {
+    delete global.document;
+    delete window.fusePush;
+  }
 });
 
 test('a thread event refreshes the search without clearing its hits', async () => {

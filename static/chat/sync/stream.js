@@ -1,5 +1,6 @@
 // Event stream: receiveEvent and the websocket connect loop.
 import { S } from '../state.js';
+import { pageActive } from '../core.js';
 
 // Terminal run/agent events and their sounds. Cancelled is silent: the Stop
 // that caused it already played one. So is a soft stop, a completed turn that
@@ -45,6 +46,17 @@ export function sendThreadView() {
   } catch (_) {}
 }
 
+// Whether this page is in front of its user, for the socket: while any page
+// is, the server sends no Web Push (app/chat_events.py present).
+function sendPresence() {
+  const active = pageActive();
+  if (S._syncActiveSent === active || !S.socket || S.socket.readyState !== WebSocket.OPEN) return;
+  try {
+    S.socket.send(JSON.stringify({ type: "view", active }));
+    S._syncActiveSent = active;
+  } catch (_) {}
+}
+
 // The archive list loads when the page first needs it: the archived view, a
 // chat or project session that is not in the active list, a card that names
 // one. Until then the Archived button shows the counts the sync carried
@@ -74,6 +86,10 @@ export function createStream(ctx) {
   // When the open thread last had an agent event: its timer polls wait
   // while these keep coming (agents/view.js refreshAgents).
   S.agentEventAt = 0;
+  window.addEventListener?.("focus", sendPresence);
+  // Focus moving into an artifact frame blurs the window, not the page.
+  window.addEventListener?.("blur", () => setTimeout(sendPresence, 0));
+  globalThis.document?.addEventListener("visibilitychange", sendPresence);
     async function receiveEvent(event) {
     sendThreadView();
     if (event.id <= S.cursor) return;
@@ -517,6 +533,8 @@ export function createStream(ctx) {
         S._syncViewSent = null;
         net.sendSyncView(S.agentsOpen ? S.agentViewId : "");
         sendThreadView();
+        S._syncActiveSent = null;
+        sendPresence();
       };
       const heartbeat = () => {
         window.clearTimeout(S.heartbeatTimer);

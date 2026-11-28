@@ -1,6 +1,6 @@
 // Run and sync status painting, failure banner, cancel results.
 import { S } from '../state.js';
-import { runIsStopping } from '../core.js';
+import { pageActive, runIsStopping } from '../core.js';
 
 let renderedRunState = "";
 
@@ -88,16 +88,25 @@ export function createStatus(ctx) {
     }
   }
 
+    // One alert per finished turn, never two. While this page is in front of
+    // its user: the in-app card (none for the open chat), and the server sends
+    // no Web Push (app/chat_events.py present). Otherwise the OS alert: Web
+    // Push from the server, or a local one where this device has no push
+    // service. A turn that ended while the socket was down (a sleeping laptop)
+    // gets the card, not a burst of OS alerts on wake.
     function notifyTurnDone(threadId, payload, type) {
-    notices.turnDone(threadId, payload, type);
+    if (type !== "run.completed" && type !== "run.failed") return;
+    // Subagents or background commands still owe a report: the wake turn
+    // that delivers the last of them is the one that alerts.
+    if (payload && payload.settled === false) return;
+    const active = pageActive();
+    const alerts = window.fusePush;
+    if (!active && alerts?.push) return;
+    if (active || !alerts?.local || S.syncState !== "live") {
+      notices.turnDone(threadId, payload, type);
+      return;
+    }
     try {
-      if (type !== "run.completed" && type !== "run.failed") return;
-      if (!window.fusePush || !window.fusePush.local) return;
-      // Subagents or background commands still owe a report: the wake turn
-      // that delivers the last of them is the one that alerts.
-      if (payload && payload.settled === false) return;
-      // A visible but unfocused window is not being read (another app is in front).
-      if (threadId === S.currentId && document.visibilityState === "visible" && document.hasFocus()) return;
       const thread = sidebar.threadById(threadId);
       const title = thread && thread.title ? `Fuse · ${thread.title}` : "Fuse";
       let body = "";

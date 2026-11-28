@@ -651,6 +651,7 @@ CREATE TABLE `push_subscriptions` (
   `user_agent` longtext NOT NULL DEFAULT '',
   `created_at` longtext NOT NULL,
   `last_push_at` longtext DEFAULT NULL,
+  `seen_at` longtext DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_push_subscriptions_1` (`endpoint`) USING HASH,
   KEY `push_subscriptions_user` (`user_id`),

@@ -4,6 +4,12 @@ import { runIsActive } from './traces/semantics.js';
 
 // Packed snapshots (?pack=1) carry each text/reasoning segment's length in
 // place of a second copy of its text; slice it back out of the message.
+// This page is in front of its user: visible, and its window focused (a
+// visible window behind another app is not being read).
+function pageActive() {
+  return globalThis.document?.visibilityState === "visible" && document.hasFocus();
+}
+
 function untimed(segment) {
   if (!segment || typeof segment !== "object" || !("ms" in segment)) return segment;
   const { ms, ...rest } = segment;
@@ -204,4 +210,4 @@ function fromHtml(html) {
   return tpl.content.firstElementChild;
 }
 
-export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, runIsStopping, safeUrl, splitThink, untimed, usageInOut };
+export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, pageActive, runIsStopping, safeUrl, splitThink, untimed, usageInOut };

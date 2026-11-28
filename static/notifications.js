@@ -162,7 +162,7 @@
   async function tryEnablePush() {
     // Returns "push" on success; throws when the browser has no reachable
     // push service (Electron wrapper, embedded Chromium) or the network fails.
-    if (!("PushManager" in window)) throw new Error("push unavailable");
+    if (!vapid || !("PushManager" in window)) throw new Error("push unavailable");
     const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
     await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
@@ -262,11 +262,12 @@
         if (!res.ok) return;
         data = await res.json();
       }
-      if (!data.enabled || !("Notification" in window)) {
+      // A server without Web Push still offers local alerts.
+      if (!("Notification" in window)) {
         btn.hidden = true;
         return;
       }
-      vapid = data.vapid;
+      vapid = data.enabled ? data.vapid : "";
       serverCount = Number(data.count) || 0;
       if (localSub && data.mine === false) {
         // Another account's subscription, left behind by a sign-out on this
