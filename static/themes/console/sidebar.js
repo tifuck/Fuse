@@ -2,7 +2,10 @@
 // filters, pins and groups, then hands historyListHtml a list of blocks
 // (kicker, sep, thread, draft, project, group, empty, loading); every row
 // keeps the runtime's hooks: data-history-item, data-thread / data-draft /
-// data-project, data-pinned, data-row-open and data-row-more.
+// data-project, data-pinned, data-row-open and data-row-more. Each row's
+// markup comes from drawRow(block, draw), draw() being this theme's own: the
+// runtime passes its own to lay out the list and draw only the rows that
+// changed.
 const DRAFT_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.6 7.6-3.2.7.7-3.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
 
 export function create(deps) {
@@ -100,8 +103,9 @@ export function create(deps) {
     }
   }
 
-  function historyListHtml(blocks) {
-    return blocks.map(blockHtml).join("");
+  const ROWS = new Set(["thread", "draft", "project"]);
+  function historyListHtml(blocks, drawRow = (block, draw) => draw()) {
+    return blocks.map((block) => (ROWS.has(block.type) ? drawRow(block, () => blockHtml(block)) : blockHtml(block))).join("");
   }
 
   return { historyListHtml, runSpinHtml };

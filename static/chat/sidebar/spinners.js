@@ -28,14 +28,28 @@ function ageStamp(iso) {
   return Math.floor(days / 365.25) + "y";
 }
 
+// Each row's tooltip date, by its timestamp: toLocaleString is slow, and
+// every list paint asks for every row's.
+const ageTitles = new Map();
+
+function ageTitle(iso) {
+  let title = ageTitles.get(iso);
+  if (title === undefined) {
+    if (ageTitles.size >= 5000) ageTitles.clear();
+    const when = new Date(iso);
+    title = Number.isFinite(when.getTime()) ? when.toLocaleString() : "";
+    ageTitles.set(iso, title);
+  }
+  return title;
+}
+
 // What a row's age slot shows (the theme draws it; refreshAgeChips keeps
 // [data-age-stamp] text current). Unread rows show a dot, the time in the tooltip.
 function ageInfo(item, unread = false) {
   if (!item || !item.updated_at) return null;
   const text = ageStamp(item.updated_at);
   if (!text) return null;
-  const when = new Date(item.updated_at);
-  return { at: String(item.updated_at), text, unread, title: Number.isFinite(when.getTime()) ? when.toLocaleString() : "" };
+  return { at: String(item.updated_at), text, unread, title: ageTitle(String(item.updated_at)) };
 }
 
 export function createSpinners(ctx) {
