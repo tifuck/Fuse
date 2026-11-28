@@ -835,7 +835,7 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
             text, rec = await _shell(user_id, host_id, alias, args, root, windows=windows, run_id=run_id, thread_id=thread_id, on_started=on_started, on_output=on_output, env=env)
         elif name == "monitor":
             text, rec = await _monitor(user_id, host_id, alias, args, root, windows=windows, run_id=run_id, thread_id=thread_id, on_started=on_started, env=env)
-        elif name == "read_file" and raw:
+        elif name == "read_file" and raw and not _image_args(args):
             body, page = await _read_raw(user_id, host_id, alias, args, root, windows=windows, max_chars=_RAW_READ_MAX)
             if len(body) > _RAW_READ_MAX:
                 raise WorkspaceError(f"file is larger than {_RAW_READ_MAX} characters; pass offset and limit to read part of it")
@@ -2681,6 +2681,14 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
         body += " Re-encoded as JPEG to keep requests small; fine detail may show compression artifacts."
     return _label(alias, body), {"name": "read_file", "status": "done", "host": alias,
                                  "path": path, "preview": body, "image": image}
+
+
+def _image_args(args: dict) -> bool:
+    """A read of a picture (by its extension, or a frame of one): it is shown to
+    the model, so run_code's raw reads hand it to the image path too."""
+    from . import file_images
+
+    return posixpath.splitext(str(args.get("path") or ""))[1].lower() in file_images.EXTENSIONS or "frame" in args
 
 
 async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, max_chars: int | None = None, raw: bool = False):

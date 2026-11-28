@@ -10,7 +10,7 @@ from app import agent_catalog, chat_prompts, chat_tools, code_mode
 from app.chat_generation import tool_jobs, tool_runner
 from tests.core.helpers import fake_provider, run_async, run_turn, text_frames, tool_call_frames
 from tests.core.tools._support import make_project, new_thread
-from tests.core.tools.test_code_mode import Runner, _Connected, project_thread, run_code
+from tests.core.tools.test_code_mode import Runner, _Connected, one_round, project_thread, run_code
 from tests.core.tools.test_code_mode_repl import Moves
 
 BASE = dict(instructions="", profile="", thread_context="", tools=[], coding=True, project_session=True,
@@ -144,3 +144,45 @@ def test_a_chat_switched_off_gets_no_run_code_and_a_call_to_it_is_refused(ssh_ho
     assert "run_code" not in {t["function"]["name"] for t in first["tools"]}
     assert "run_code" not in first["messages"][0]["content"]
     assert "run_code is off in this chat" in json.dumps(second["messages"])
+
+
+def _round(h, thread_id, call, session):
+    async def go():
+        async for item in tool_runner.run_tools(
+                [call], user_id=h.uid, allowed_urls=set(), request=_Connected(), completion_i=0, budgets={},
+                thread_id=thread_id, loaded=list(agent_catalog.WORKSPACE_NAMES), execute_tool=chat_tools.execute_tool,
+                session=session):
+            if isinstance(item, list):
+                return item
+
+    return asyncio.run(go())
+
+
+def test_a_picture_read_from_code_is_shown_to_the_model(ssh_host):
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (40, 20), "red").save(out, format="PNG")
+    ssh_host.fs.write(f"{ssh_host.root}/shot.png", out.getvalue())
+    text, jobs, _ = one_round(ssh_host, "(await read_file('shot.png')).split('\\n')[0]")
+    assert text.startswith("Image: PNG, 40×20")
+    sent = tool_jobs._tool_messages(jobs)
+    assert any(part.get("type") == "image_url" for m in sent if isinstance(m.get("content"), list) for part in m["content"])
+
+
+def test_a_code_only_agent_calls_the_tools_directly_once_run_code_cannot_run(ssh_host, monkeypatch):
+    make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
+    _, thread_id = new_thread(ssh_host.uid)
+    ssh_host.fs.write(f"{ssh_host.root}/a.txt", "hello\n")
+    session = {"coding": True, "bound_host_id": ssh_host.host_id, "bound_cwd": ssh_host.root, "run_id": "",
+               "code_only": True}
+    monkeypatch.setattr(code_mode, "_no_sandbox", True)
+    code = {"id": "c1", "type": "function", "function": {"name": "run_code", "arguments": json.dumps(
+        {"code": "await read_file('a.txt')", "description": "Read"})}}
+    [ran] = _round(ssh_host, thread_id, code, session)
+    assert ran.trace["kind"] == "unavailable"
+    read = {"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "a.txt"})}}
+    [job] = _round(ssh_host, thread_id, read, session)
+    assert job.trace["status"] == "done"
