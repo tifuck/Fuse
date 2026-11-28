@@ -122,7 +122,10 @@ function codeLanguage(lang) {
     return aliases[name] || name;
   }
 
-function highlightCode(lang, code) {
+// `idle`: a large block not highlighted before is drawn plain and filled in
+// later (fillHighlight). Highlighting and restyling it at once stalled the
+// frame it showed in.
+function highlightCode(lang, code, idle = false) {
     const source = String(code || "");
     if (deps.detailProbe) return deps.escapeHtml(source);
     const language = codeLanguage(lang);
@@ -134,18 +137,66 @@ function highlightCode(lang, code) {
     }
     const key = language + "\u0000" + source;
     const cached = _hljsCache.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      // The least recently used entry leaves first: a hit moves to the back.
+      _hljsCache.delete(key);
+      _hljsCache.set(key, cached);
+      return cached;
+    }
+    if (idle && source.length > _HLJS_IDLE_MIN) {
+      queueHighlight();
+      return `<span data-hljs-wait="${deps.escapeHtml(language)}">${deps.escapeHtml(source)}</span>`;
+    }
     let html;
     try {
       html = window.hljs.highlight(source, { language, ignoreIllegals: true }).value;
     } catch (_) {
       return deps.escapeHtml(source);
     }
-    if (_hljsCache.size >= _HLJS_CACHE_MAX) {
-      _hljsCache.clear();
-    }
+    if (_hljsCache.size >= _HLJS_CACHE_MAX) _hljsCache.delete(_hljsCache.keys().next().value);
     _hljsCache.set(key, html);
     return html;
+  }
+
+function queueHighlight() {
+    if (_hljsIdle) return;
+    _hljsIdle = true;
+    if (window.requestIdleCallback) requestIdleCallback(fillHighlight, { timeout: 1000 });
+    else setTimeout(fillHighlight, 50);
+  }
+
+// The next block highlightCode drew plain: highlight it in one go, then swap
+// the result in for its text a slice per frame, as restyling thousands of
+// spans in one frame stalled it. A render that drew the block again since
+// (patchMarkdown leaves one filling in alone) starts it over.
+function fillHighlight() {
+    _hljsIdle = false;
+    const wait = [...document.querySelectorAll("[data-hljs-wait]")].find((el) => !el._hljsFill);
+    if (!wait || !window.hljs) return;
+    wait._hljsFill = true;
+    const template = document.createElement("template");
+    template.innerHTML = highlightCode(wait.dataset.hljsWait, wait.textContent);
+    const nodes = [...template.content.childNodes];
+    const step = () => {
+      let count = 0;
+      let size = 0;
+      while (count < nodes.length && size < _HLJS_SLICE) size += nodes[count++].textContent.length;
+      const slice = nodes.slice(0, count).map((node) => node.textContent).join("");
+      const text = wait.firstChild;
+      if (!wait.isConnected || wait.childNodes.length !== 1 || text.nodeType !== Node.TEXT_NODE || !text.data.startsWith(slice)) {
+        wait._hljsFill = false;
+        queueHighlight();
+        return;
+      }
+      wait.before(...nodes.splice(0, count));
+      text.deleteData(0, size);
+      if (nodes.length) requestAnimationFrame(step);
+      else {
+        wait.remove();
+        queueHighlight();
+      }
+    };
+    requestAnimationFrame(step);
   }
 
 // highlight.js loads the first time a block asks for a language; the page
@@ -171,9 +222,9 @@ function loadHljs() {
 // frame only appends to its text node instead of highlighting and diffing
 // the whole block again; it is highlighted once, when it closes or the reply
 // ends (data-code-open tells transcript.js that one is still plain).
-function renderFence(lang, code, open) {
+function renderFence(lang, code, open, idle = false) {
     const label = deps.escapeHtml((lang || "code").split(/\s+/)[0] || "code");
-    const body = open ? deps.escapeHtml(trimFence(code)) : highlightCode(lang, trimFence(code));
+    const body = open ? deps.escapeHtml(trimFence(code)) : highlightCode(lang, trimFence(code), idle);
     return `<div class="chat-code"${open ? " data-code-open" : ""}><div class="chat-code-head"><span>${label}</span><button type="button" class="chat-icon-btn" data-copy-code title="Copy" aria-label="Copy">${ACTION_ICONS.copy}</button></div><pre><code>${body}</code></pre></div>`;
   }
 
@@ -221,65 +272,26 @@ function renderTokens(tokens, ctx) {
         case "paragraph": return `<p>${renderInline(token.text, ctx)}</p>`;
         case "heading": return renderHeading(token, ctx);
         case "hr": return "<hr>";
-        case "code": return renderFence(token.lang, token.text, Boolean(ctx.streaming) && !token.closed);
+        case "code": return renderFence(token.lang, token.text, Boolean(ctx.streaming) && !token.closed, ctx.base != null);
         case "quote": return renderQuote(token, ctx);
         case "list": return renderList(token, ctx);
         case "table": return renderTable(token, ctx);
+        case "details": {
+          const summary = (token.summary && renderInline(token.summary, ctx)) || "Details";
+          return `<details class="chat-md-details" data-md-details="${(ctx.base || 0) + token.offset}"${token.open ? " open" : ""}><summary>${summary}</summary>${renderTokens(token.children, ctx)}</details>`;
+        }
         default: return "";
       }
     }).join("");
   }
 
-// Markdown without <details> structure: parse, then draw the blocks.
-function renderPlain(text, catalog, streaming) {
-    return renderTokens(deps.parseBlocks(text), { catalog: catalog || [], streaming });
-  }
-
-function renderDetailsBlocks(text, catalog, streaming) {
-    const src = String(text || "");
-    // Only block-position tags are structural. Inline code, prose examples and
-    // fenced HTML must never pair with a closing tag later in the answer.
-    const roots = [], stack = [];
-    let offset = 0, fence = null;
-    for (const line of src.split("\n")) {
-      const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (fence) {
-        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-      } else if (marker) {
-        fence = marker[1];
-      } else {
-        const opening = line.match(/^ {0,3}<details(\s+open)?\s*>(?=\s*(?:<summary>|$))/i);
-        if (opening && stack.length < 32) {
-          const node = { start: offset, body: offset + opening[0].length, open: Boolean(opening[1]), children: [] };
-          (stack.length ? stack[stack.length - 1].children : roots).push(node);
-          stack.push(node);
-        }
-        // A close may follow an inline summary/body, but never a backtick
-        // example or a tag mentioned in ordinary prose.
-        const close = line.match(/<\/details>\s*$/i);
-        if (close && stack.length && (opening || /^ {0,3}<\/details>\s*$/i.test(line))) {
-          const node = stack.pop();
-          node.close = offset + close.index;
-          node.end = node.close + 10;
-        }
-      }
-      offset += line.length + 1;
-    }
-    const renderRange = (start, end, nodes) => {
-      let html = "", cursor = start;
-      for (const node of nodes) {
-        if (node.end == null) continue; // Incomplete streamed markup stays literal.
-        html += renderPlain(src.slice(cursor, node.start), catalog, streaming);
-        const inner = src.slice(node.body, node.close);
-        const summaryMatch = inner.match(/^\s*<summary>([^\n]*?)<\/summary>[ \t]*\n?/i);
-        const summary = summaryMatch ? renderInline(summaryMatch[1].trim(), { catalog, streaming }) : "Details";
-        const bodyStart = node.body + (summaryMatch ? summaryMatch[0].length : 0);
-        html += `<details class="chat-md-details" data-md-details="${node.start}"${node.open ? " open" : ""}><summary>${summary || "Details"}</summary>${renderRange(bodyStart, node.close, node.children)}</details>`;
-        cursor = node.end;
-      }
-      return html + renderPlain(src.slice(cursor, end), catalog, streaming);
-    };
-    return renderRange(0, src.length, roots);
+// Markdown, <details> included (static/chat/markdown.js parses both). `base`:
+// where `text` starts in its message, for a stream's render of part of one
+// (markdown-stream.js). A disclosure's id is its offset in the message, so it
+// keeps its id and open state however much of the message a render draws,
+// and large code blocks highlight when the page is idle.
+function renderDetailsBlocks(text, catalog, streaming, base) {
+    return renderTokens(deps.parseBlocks(text), { catalog: catalog || [], streaming, base });
   }
 
 function looksLikeDiff(text) {
@@ -348,11 +360,19 @@ const _hljsCache = new Map();
 
 const _HLJS_CACHE_MAX = 600;
 
+// Above this many characters a block highlights when the page is idle, a
+// slice of its text per frame (fillHighlight).
+const _HLJS_IDLE_MIN = 8000;
+
+const _HLJS_SLICE = 6000;
+
+let _hljsIdle = false;
+
 let _hljsLoad = null;
 
 const MD_ALERTS = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" };
 
 const ANSI_COLORS = { 30: "black", 31: "red", 32: "green", 33: "yellow", 34: "blue", 35: "magenta", 36: "cyan", 37: "white", 90: "bright-black", 91: "bright-red", 92: "bright-green", 93: "bright-yellow", 94: "bright-blue", 95: "bright-magenta", 96: "bright-cyan", 97: "bright-white" };
 
-  return { citeHost, citeUrlFromPayload, rewriteCites, linkHtml, renderInline, renderNodes, trimFence, codeLanguage, highlightCode, renderFence, renderHeading, renderTable, renderList, renderQuote, renderTokens, renderPlain, renderDetailsBlocks, looksLikeDiff, renderAnsi, ACTION_ICONS, _hljsCache, _HLJS_CACHE_MAX, MD_ALERTS, ANSI_COLORS };
+  return { citeHost, citeUrlFromPayload, rewriteCites, linkHtml, renderInline, renderNodes, trimFence, codeLanguage, highlightCode, renderFence, renderHeading, renderTable, renderList, renderQuote, renderTokens, renderDetailsBlocks, looksLikeDiff, renderAnsi, ACTION_ICONS, _hljsCache, _HLJS_CACHE_MAX, MD_ALERTS, ANSI_COLORS };
 }

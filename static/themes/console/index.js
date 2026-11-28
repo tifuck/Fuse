@@ -163,6 +163,7 @@ export function createConsoleTheme(runtime) {
     get toolPresentation() { return runtime.toolPresentation; },
   }));
   Object.assign(theme, createToolResults({
+    get ccStartedOnly() { return theme.ccStartedOnly; },
     get ccNotRun() { return theme.ccNotRun; },
     get providerErrorLine() { return theme.providerErrorLine; },
     get agentListRows() { return theme.agentListRows; },
@@ -229,6 +230,7 @@ export function createConsoleTheme(runtime) {
     get todoClosed() { return runtime.todoClosed; },
   }));
   Object.assign(theme, createToolRows({
+    get ccStartedOnly() { return theme.ccStartedOnly; },
     get ccNotRun() { return theme.ccNotRun; },
     get STEP_ICONS() { return theme.STEP_ICONS; },
     get agentTraceWorkMs() { return theme.agentTraceWorkMs; },
@@ -320,6 +322,8 @@ export function createConsoleTheme(runtime) {
     get runPhase() { return runtime.runPhase; },
   }));
   Object.assign(theme, createCallProgress({
+    get deliveryTraces() { return runtime.deliveryTraces; },
+    get messages() { return runtime.messages; },
     get providerErrorLine() { return theme.providerErrorLine; },
     get agentLive() { return runtime.agentLive; },
     get agentSubject() { return theme.agentSubject; },
@@ -367,6 +371,7 @@ export function createConsoleTheme(runtime) {
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({
+    get ccStartedOnly() { return theme.ccStartedOnly; },
     get activeRun() { return runtime.activeRun; },
     get agentLive() { return runtime.agentLive; },
     get agentsRows() { return runtime.agentsRows; },
