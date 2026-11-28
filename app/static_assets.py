@@ -21,6 +21,12 @@ import threading
 import time
 from pathlib import Path
 
+try:
+    import brotli
+except ImportError:
+    # A deployment that has not rerun pip install -r requirements.txt: gzip only.
+    brotli = None
+
 ROOT = Path(__file__).resolve().parents[1] / "static"
 _ROOT_REAL = ROOT.resolve()
 
@@ -42,20 +48,31 @@ _CSS_URL = re.compile(r"""(url\(\s*)(["']?)([^"')\s]+)\2(\s*\))""")
 # Static files only change on deploy in production; dev edits them in place,
 # so stat results are trusted for this long before a file is re-read.
 STAT_TTL = 1.0
-# Bodies at least this long are served gzipped to clients that accept it.
+# Bodies at least this long are served compressed to clients that accept it.
 GZIP_MIN = 1024
+# Densest brotli: ~15% smaller than gzip -9 on these files, but ~40x slower
+# (~11 s for the whole tree), so a process that will freeze compresses it in
+# the background after startup (warm) and serves gzip until a body is ready.
+BROTLI_QUALITY = 11
+# A process that never freezes (dev) has its files edited under it and
+# recompresses every importer on demand: this is faster than gzip -9 and
+# still smaller.
+BROTLI_QUALITY_LIVE = 5
 
 _lock = threading.RLock()
 _files: dict[str, dict] = {}
 _versions: dict[str, str] = {}
 _bodies: dict[str, tuple[str, bytes]] = {}
-_gzipped: dict[str, tuple[str, bytes]] = {}
+# (path, coding) -> (version, compressed body)
+_encoded: dict[tuple[str, str], tuple[str, bytes]] = {}
 _preload_lists: dict[str, list[str]] = {}
 _inlining: set[str] = set()
 # A production process serves the tree it started with (a deploy restarts
 # it): once frozen, nothing is re-stat'ed, so a page render no longer stats
 # every file its entries load. Dev never freezes.
 _frozen = False
+# True while warm's background brotli pass runs.
+_warming = False
 
 
 def freeze() -> None:
@@ -250,24 +267,64 @@ def rewritten(rel: str) -> tuple[str, bytes] | None:
         return body
 
 
-def served(rel: str, gzip_ok: bool) -> tuple[str, bytes, str | None] | None:
-    """(version, body, content encoding) to send for a script or stylesheet.
-    The gzip body is compressed once per version at the highest level;
-    GZipMiddleware would redo it at level 3 on every request."""
+def _codings(accept: str) -> list[str]:
+    """Content codings an Accept-Encoding header takes that this module can
+    send, best first: highest q, then br before gzip. One it gives q=0, or
+    leaves out with no "*" to cover it, is refused."""
+    weights = {}
+    for item in accept.lower().split(","):
+        name, *params = (part.strip() for part in item.split(";"))
+        q = 1.0
+        for param in params:
+            key, _, raw = param.partition("=")
+            if key.strip() == "q":
+                try:
+                    q = float(raw)
+                except ValueError:
+                    q = 0.0
+        if name:
+            weights[name] = q
+    offered = ("br", "gzip") if brotli else ("gzip",)
+    ranked = sorted(((weights.get(c, weights.get("*", 0.0)), -i, c) for i, c in enumerate(offered)), reverse=True)
+    return [c for q, _, c in ranked if q > 0]
+
+
+def _compressed(rel: str, value: str, body: bytes, coding: str) -> bytes:
+    with _lock:
+        hit = _encoded.get((rel, coding))
+    if not hit or hit[0] != value:
+        if coding == "br":
+            data = brotli.compress(body, quality=BROTLI_QUALITY if _frozen or _warming else BROTLI_QUALITY_LIVE)
+        else:
+            data = gzip.compress(body, compresslevel=9, mtime=0)
+        hit = (value, data)
+        with _lock:
+            _encoded[(rel, coding)] = hit
+    return hit[1]
+
+
+def served(rel: str, accept: str) -> tuple[str, bytes, str | None] | None:
+    """(version, body, content encoding) to send for a script or stylesheet
+    to a client with this Accept-Encoding. Each coding is compressed once per
+    version at its highest level; GZipMiddleware would redo gzip at level 3
+    on every request."""
     found = rewritten(rel)
     if found is None:
         return None
     value, body = found
-    if not gzip_ok or len(body) < GZIP_MIN:
+    codings = _codings(accept)
+    if not codings or len(body) < GZIP_MIN:
         return value, body, None
     rel = _norm(rel)
-    with _lock:
-        hit = _gzipped.get(rel)
-    if not hit or hit[0] != value:
-        hit = (value, gzip.compress(body, compresslevel=9, mtime=0))
+    coding = codings[0]
+    if coding == "br" and _warming and len(codings) > 1:
         with _lock:
-            _gzipped[rel] = hit
-    return value, hit[1], "gzip"
+            ready = _encoded.get((rel, "br"), (None,))[0] == value
+        if not ready:
+            # Not reached by warm's pass yet: gzip now, never q11 on the
+            # request path while a deploy's reloads come in.
+            coding = codings[1]
+    return value, _compressed(rel, value, body, coding), coding
 
 
 def preloads(entry: str) -> list[str]:
@@ -305,11 +362,27 @@ def build_id() -> str:
 
 def warm(*, compress: bool = False) -> None:
     """Hash every script and stylesheet once, off the request path (and
-    gzip it, for a process that will freeze)."""
-    for path in ROOT.rglob("*"):
-        if path.suffix in _TEXT and path.is_file():
-            rel = path.relative_to(ROOT).as_posix()
-            try:
-                served(rel, compress)
-            except OSError:
-                pass
+    gzip it, for a process that will freeze; brotli follows on a background
+    thread that startup does not wait for)."""
+    global _warming
+    rels = [path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*") if path.suffix in _TEXT and path.is_file()]
+    _serve_all(rels, "gzip" if compress else "")
+    if compress and brotli:
+        _warming = True
+        threading.Thread(target=_warm_brotli, args=(rels,), name="fuse-static-br", daemon=True).start()
+
+
+def _warm_brotli(rels: list[str]) -> None:
+    global _warming
+    try:
+        _serve_all(rels, "br")
+    finally:
+        _warming = False
+
+
+def _serve_all(rels: list[str], accept: str) -> None:
+    for rel in rels:
+        try:
+            served(rel, accept)
+        except OSError:
+            pass
