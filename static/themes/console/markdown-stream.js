@@ -25,8 +25,8 @@ function htmlNodes(html) {
   }
 
 // Brings parent's children from index `skip` on in line with `nodes`, which
-// move in where they differ.
-function syncNodes(parent, nodes, skip) {
+// move in where they differ. Children past them go, unless not `trim`.
+function syncNodes(parent, nodes, skip, trim = true) {
     let current = skip ? parent.childNodes[skip - 1].nextSibling : parent.firstChild;
     for (const fresh of nodes) {
       if (!current) { parent.appendChild(fresh); continue; }
@@ -48,7 +48,7 @@ function syncNodes(parent, nodes, skip) {
       }
       current = next;
     }
-    while (current) { const next = current.nextSibling; current.remove(); current = next; }
+    while (trim && current) { const next = current.nextSibling; current.remove(); current = next; }
   }
 
 function mdStableBoundary(text, from = 0, item = 0) {
@@ -69,15 +69,6 @@ function mdStableBoundary(text, from = 0, item = 0) {
     }
     return cut;
   }
-
-function _mdNodeKey(node) {
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue;
-    // A disclosure the reader opened or closed still matches its markup.
-    const html = node.outerHTML;
-    return html.includes("<details") ? html.replace(/<details\b[^>]*>/g, (tag) => tag.replace(/ open=""/, "")) : html;
-  }
-
-const _mdAligned = (live, fresh) => live.length === fresh.length && live.every((node, i) => _mdNodeKey(node) === _mdNodeKey(fresh[i]));
 
 // Where a list or table keeps its items: the list, or the table's body.
 function _mdItemBox(node) {
@@ -158,16 +149,16 @@ function streamMarkdown(el, text, writing, catalog) {
     let items = reset ? 0 : (el._mdItems || 0);
     const cut = mdStableBoundary(text, anchor, item);
     // A fence that only counts once it closes turned frozen blocks into code.
-    if (cut.block < anchor) anchor = frozen = item = items = 0;
+    if (cut.block < anchor || el.childNodes.length < frozen) anchor = frozen = item = items = 0;
     if (cut.block > anchor) {
+      // A fresh render of the blocks before the cut is final: it is brought
+      // into place once, over whatever an earlier frame drew there, and never
+      // read again.
       const delta = htmlNodes(renderMarkdown(text.slice(anchor, cut.block), writing, catalog, anchor));
-      // Misaligned: freeze nothing this round and re-render from the old
-      // anchor so the visible region is reconciled against the full text.
-      if (_mdAligned([...el.childNodes].slice(frozen, frozen + delta.length), delta)) {
-        frozen += delta.length;
-        anchor = cut.block;
-        item = items = 0;
-      }
+      syncNodes(el, delta, frozen, false);
+      frozen += delta.length;
+      anchor = cut.block;
+      item = items = 0;
     }
     // A list or table that is the last block: its items before the last one
     // are frozen too, and only what follows them is drawn again.
@@ -179,7 +170,8 @@ function streamMarkdown(el, text, writing, catalog) {
       const part = (from, to) => renderMarkdown((from === anchor ? "" : head) + text.slice(from, to), writing, catalog, from === anchor ? from : from - head.length);
       if (cut.item > item) {
         const fresh = _mdFreshItems(htmlNodes(part(item || anchor, cut.item)), block);
-        if (fresh && _mdAligned([...box.childNodes].slice(items, items + fresh.length), fresh)) {
+        if (fresh) {
+          syncNodes(box, fresh, items, false);
           items += fresh.length;
           item = cut.item;
         }
@@ -298,5 +290,5 @@ function paintContentBlock(md, text, writing, catalog, srcKey) {
     }
   }
 
-  return { renderMarkdown, patchMarkdown, patchMarkdownFrom, mdStableBoundary, _mdNodeKey, streamMarkdown, revealCut, revealNow, revealTick, paintContentBlock };
+  return { renderMarkdown, patchMarkdown, patchMarkdownFrom, mdStableBoundary, streamMarkdown, revealCut, revealNow, revealTick, paintContentBlock };
 }
