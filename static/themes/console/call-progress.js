@@ -331,13 +331,16 @@ function consoleMonitorEventHtml(trace, key) {
 // opens the agent's pane.
 function consoleAgentNoticeHtml(trace, key) {
     const label = deps.ccFlat(trace.description) || "subagent";
+    // A resume notice (the user restarted the child) is not a report.
+    const resumed = trace.state === "running";
     const stopped = trace.status === "interrupted";
     const failed = trace.status === "error";
-    const head = stopped ? `Agent "${label}" was stopped`
+    const head = resumed ? `Agent "${label}" was resumed`
+      : stopped ? `Agent "${label}" was stopped`
       : failed ? `Agent "${label}" failed: ${deps.ccClip(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, "") || "Unknown error", 160)}`
       : `Agent "${label}" finished`;
-    const tone = stopped ? "gold" : failed ? "red" : "green";
-    const body = failed ? "" : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
+    const tone = resumed ? "plain" : stopped ? "gold" : failed ? "red" : "green";
+    const body = failed || resumed ? "" : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
     const lines = body ? body.split("\n") : [];
     // The preview is the report's first lines of text; the whole report,
     // blank lines included, opens in place.
@@ -426,10 +429,14 @@ function ccAgentsGroupHtml(agents, live) {
       let clock = "";
       if (presentation.running) {
         // (agent_work_ms, _workSnap) tick together from the last poll; with
-        // no work reported yet the clock runs from the spawn call's start.
+        // no work reported yet the clock runs from the spawn call's start. A
+        // child with no live leg holds its clock.
         const base = hasWork ? Math.round(work) : 0;
         const since = hasWork ? trace._workSnap || Date.now() : deps.ccSince(trace);
-        clock = `<span data-cc-clock="work" data-base="${base}" data-since="${since}">${deps.ccDuration(Math.max(1000, base + Date.now() - since))}</span>`;
+        const state = ["Queued", "Stopping"].includes(presentation.statusLabel) ? `${presentation.statusLabel.toLowerCase()} ` : "";
+        clock = hasWork && trace.agent_work_live === false
+          ? `${state}${deps.ccDuration(Math.max(1000, base))}`
+          : `${state}<span data-cc-clock="work" data-base="${base}" data-since="${since}">${deps.ccDuration(Math.max(1000, base + Date.now() - since))}</span>`;
       } else {
         const uses = Number(trace.agent_tool_uses);
         const tokens = Number(trace.agent_tokens);
@@ -459,7 +466,7 @@ function ccAgentsGroupHtml(agents, live) {
     }).join("");
     const state = running ? `is-running${failed ? " is-errored" : ""}` : failed ? "is-error" : stopped ? "is-interrupted" : "is-done";
     return (
-      `<li class="chat-step is-console-group is-console-agents ${state}" data-step="agents-${deps.escapeHtml(deps.executionIdentity(rows[0].trace))}">` +
+      `<li class="chat-step is-console-group is-console-agents ${state}" data-step="agents-${deps.escapeHtml(agents[0].key)}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
       `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-step-label">${head}</span></div>` +
       `<ul class="chat-console-agent-tree">${items}</ul></div></li>`
