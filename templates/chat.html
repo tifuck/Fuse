@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Chat · Fuse{% endblock %}
 {% block page_title %}Chat{% endblock %}
+{#- First in <head>: the history sync (and a linked thread) download while the
+    stylesheets and the module graph load. #}
+{% block head_early %}<script src="{{ asset('chat-boot.js') }}"></script>{% endblock %}
 {% block head_extra %}
 {%- set chat_view = chat_view_for(request) %}
 {#- The whole module graph, fetched in parallel instead of one import level
@@ -9,7 +12,6 @@
     other themes and the backdrop scenes are not fetched. #}
 {%- set theme_entry = 'themes/' ~ chat_view ~ '/index.js' %}
 {% for url in (asset_preloads('chat.js') + asset_preloads('chat-backdrop.js') + [asset(theme_entry)] + asset_preloads(theme_entry)) | unique(case_sensitive=true) %}<link rel="modulepreload" href="{{ url }}">{% endfor %}
-<script src="{{ asset('chat-boot.js') }}"></script>
 <script src="{{ asset('chat-appearance.js') }}"></script>
 <script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/theme.css') }}">

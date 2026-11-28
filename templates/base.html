@@ -21,7 +21,10 @@
   <meta name="fuse-build" content="{{ build_id() }}">
   {% endif %}
   <title>{% block title %}Fuse{% endblock %}</title>
-  {#- Before every other script: sets the display time zone they format with. -#}
+  {#- A page's network work that cannot wait for the stylesheets and preloads
+      below (chat's sync request). -#}
+  {% block head_early %}{% endblock %}
+  {#- Before every other script that formats a time: sets the display time zone. -#}
   <script src="{{ asset('time.js') }}"></script>
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="icon" href="/favicon.ico" sizes="32x32">
