@@ -137,9 +137,44 @@ function ccAgentDoneText(trace) {
     return parts.length ? `Done (${parts.join(", ")})` : "Done";
   }
 
+// Background work (a command, a watch, a run_code) whose ending a later row
+// reports (its delivered result, the watch's end notice, a Stop Task, or a
+// Wait that saw it end) keeps its own row at "started", so the ending reads
+// once, where it arrived. One pass over the chat serves a whole paint.
+let endsReported = null;
+function ccEndReported(id) {
+    if (!endsReported) {
+      endsReported = new Set();
+      queueMicrotask(() => { endsReported = null; });
+      const ended = (t) => t && t.backgroundResult && !t.agentReport && t.status !== "running";
+      const add = (t) => { const key = String(deps.executionIdentity(t) || ""); if (key) endsReported.add(key); };
+      for (const msg of deps.messages || []) {
+        for (const t of msg.autoSteps || []) if (ended(t)) add(t);
+        for (const part of msg.segments || []) {
+          if (part && part.type === "delivery" && part.text) for (const t of deps.deliveryTraces(part.text)) if (ended(t)) add(t);
+        }
+        for (const t of msg.tools || []) {
+          const state = t && deps.executionState(t);
+          if (t && (t.name === "kill_command" || (t.name === "get_command_output" && state && !["running", "queued", "cancelling"].includes(state)))) add(t);
+        }
+      }
+    }
+    return endsReported.has(String(id || ""));
+  }
+
+function ccStartedOnly(trace, presentation) {
+    if (!trace || trace.backgroundResult || presentation.running || deps.executionPending(trace)) return false;
+    const background = trace.name === "monitor" || (["run_terminal_command", "run_code"].includes(trace.name) && deps.toolBackground(trace));
+    return background && ccEndReported(deps.executionIdentity(trace));
+  }
+
 function consoleOnlyFold(trace, presentation, verbose) {
     const { running, failed, interrupted } = presentation;
     const name = trace && trace.name;
+    if (name !== "run_code" && ccStartedOnly(trace, presentation)) {
+      const status = name === "monitor" ? "Started watching" : "Started in the background";
+      return { status, ...(name === "monitor" ? {} : { openStatus: status }), preview: "", full: "", keep: true };
+    }
     if (interrupted && !running) return ccInterruptedFold(trace, name === "run_terminal_command");
     // Wait (Fuse's get_command_output) blocks on a background command; Claude
     // Code has no such call, so it reads as what it does.
@@ -541,5 +576,5 @@ const CC_CALL_NAMES = {
 
 const CC_TURN_VERBS = ["Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked"];
 
-  return { ccCallClockHtml, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, ccCleanBackgroundEnd, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
+  return { ccStartedOnly, ccCallClockHtml, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, ccCleanBackgroundEnd, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
 }

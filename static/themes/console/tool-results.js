@@ -307,13 +307,14 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const notRun = deps.ccNotRun(trace);
     const errorLine = String(notRun || trace.error || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
-    const statusHtml = notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
+    const moved = `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`;
+    const statusHtml = deps.ccStartedOnly(trace, presentation) ? moved
+      : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? `${callsHtml} <span class="chat-console-codeerr">${deps.escapeHtml(/^Error: /.test(errorLine) ? errorLine : `Error: ${errorLine}`)}</span>`
       : interrupted ? (total ? `Stopped, <b>${finished}</b> of <b>${total}</b> ${noun(total)} finished` : "Stopped")
       // A run moved to the background goes on after its turn; its result comes
       // as a delivery of its own, so this row keeps saying where it went.
-      : deps.toolBackground(trace) && !trace.backgroundResult
-        ? `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`
+      : deps.toolBackground(trace) && !trace.backgroundResult ? moved
       : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
       : total ? callsHtml : "No calls";
     const row = (rowKey, branch, head, body, state, tool, title = "") => {
