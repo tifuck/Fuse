@@ -1,6 +1,8 @@
 // Composer logic: draft saves (composer/drafts.js), @ / path / slash
-// completion (composer-complete.js), spell tokenizing (composer-spell.js) and
-// the prompt library's fields and composition (composer/library-core.js).
+// completion (composer-complete.js), the project folder listing behind it
+// (composer/slash.js), inline marks (composer/marks.js), spell tokenizing
+// (composer-spell.js) and the prompt library's fields and composition
+// (composer/library-core.js).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -8,6 +10,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const { S } = require('../../static/chat/state.js');
 const { createDrafts } = require('../../static/chat/composer/drafts.js');
+const { createSlash } = require('../../static/chat/composer/slash.js');
 
 const noop = () => {};
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -94,6 +97,89 @@ test('@ completes skills by bare slug, even with an empty query', () => {
   assert.ok(complete.items(t, ctx).some((r) => r.kind === 'skill' && r.insert === 'ponytail'));
   const rows = complete.items(complete.trigger('please run @pony', 16, ctx), ctx);
   assert.equal(rows[0].insert, 'ponytail', 'a slug, not /slug');
+});
+
+test('path completion: a known path matches from a segment start; the best twelve come in sort order', () => {
+  const traces = Array.from({ length: 40 }, (_, i) => ({ path: `/srv/app/src/mod${i % 2}/file${i}.py`, cwd: '/srv/app' }));
+  const ctx = { traces, listing: null, attachments: [] };
+  assert.equal(complete.trigger('see src/mo', 10, ctx).kind, 'path');
+  assert.equal(complete.trigger('see rc/mo', 9, ctx), null, 'not from inside a segment');
+  const rows = Array.from(complete.items({ kind: 'path', query: 'src/mod1' }, ctx), (r) => String(r.text));
+  const want = traces.map((t) => t.path).filter((p) => p.includes('src/mod1')).sort((a, b) => a.localeCompare(b)).slice(0, 12);
+  assert.deepEqual(rows, want);
+  // A new list (a call was added) is indexed again.
+  const more = traces.concat([{ path: '/srv/app/docs/guide.md' }]);
+  assert.equal(complete.trigger('see docs/gu', 11, ctx), null);
+  assert.equal(complete.trigger('see docs/gu', 11, { ...ctx, traces: more }).kind, 'path');
+});
+
+test('a project folder is listed when a palette first needs it, then shared by its chats until stale', async () => {
+  const calls = [];
+  const replies = [];
+  const net = { api: (url, opts) => { calls.push([url, JSON.parse(opts.body).path]); return new Promise((resolve) => replies.push(resolve)); } };
+  const listing = { path: '/srv/app', entries: [{ name: 'src', kind: 'dir' }] };
+  const app = { host_id: 7, project_id: 1, remote_path: '/srv/app' };
+  const other = { host_id: 8, project_id: 2, remote_path: '/srv/web' };
+  let bound = app;
+  const field = { value: '', selectionStart: 0, setAttribute: noop, removeAttribute: noop };
+  Object.assign(S, { config: { vault: 'open' }, messages: [], pendingAttachments: [], threads: [], projects: [], allModels: [],
+    SLASH_COMMANDS: [], slashMenu: null, slashList: null, composerInCode: false, input: field, form: { contains: () => true }, projectListingCache: null });
+  global.document = { activeElement: field };
+  window.FuseComposerComplete = global.FuseComposerComplete = complete;
+  const now = Date.now;
+  try {
+    const slash = createSlash({ net, sidebar: { sessionProject: () => bound }, input: {}, library: {}, context: {}, panels: {}, perms: {}, picker: {}, sync: {}, turns: {} });
+    const type = (text) => { field.value = text; field.selectionStart = text.length; slash.renderComposerSuggestions(); };
+    slash.refreshProjectListing();
+    type('fix the loader');
+    type('/help');
+    type('see https://x.io/a');
+    assert.equal(calls.length, 0, 'opening the chat, prose, a command and a URL list nothing');
+    type('look at @');
+    type('look at @s');
+    assert.deepEqual(calls, [['/hosts/7/browse', '/srv/app']], 'the first @ lists the folder, once');
+    // Another chat is open when the listing arrives: kept for the folder, not shown there.
+    bound = other;
+    slash.refreshProjectListing();
+    replies[0](listing);
+    await tick();
+    assert.equal(S.projectListingCache, null);
+    bound = { ...app, project_id: 3 };
+    slash.refreshProjectListing();
+    assert.equal(S.projectListingCache.entries[0].name, 'src', 'a chat on the same folder shows it at once');
+    type('see src/');
+    assert.equal(calls.length, 1, 'and does not list it again');
+    Date.now = () => now() + 6 * 60 * 1000;
+    type('see src/a');
+    assert.equal(calls.length, 2, 'a stale listing is read again when a palette needs it');
+  } finally {
+    Date.now = now;
+    delete window.FuseComposerComplete;
+    delete global.FuseComposerComplete;
+    delete global.document;
+  }
+});
+
+test('composer marks: plain paragraphs skip the parse, a reused parse draws the same, marks stay in order', async () => {
+  const { marksHtml } = await import('../../static/chat/composer/marks.js');
+  const plain = 'Fix teh loader\nso it reads  the file\n\nthen the tests & docs > notes';
+  const issues = [{ start: 4, end: 7 }];
+  // An unmatched backtick sends the last paragraph through the parse, which must agree.
+  assert.equal(marksHtml(plain + '`', issues).html, marksHtml(plain, issues).html + '`');
+  const mark = (i, s) => `<span class="chat-misspell" data-i="${i}">${s}</span>`;
+  assert.deepEqual(marksHtml('ab cd\nef', [{ start: 0, end: 2 }, { start: 3, end: 5 }, { start: 6, end: 8 }]).parts,
+    [mark('0:2', 'ab') + ' ' + mark('3:5', 'cd') + '\n', mark('6:8', 'ef')]);
+  assert.equal(marksHtml('ab cd\nef', [{ start: 3, end: 7 }]).parts.length, 1, 'a mark across a newline keeps its lines together');
+  // Each text of an edit draws the same from the last call's parses as from fresh ones.
+  let text = 'Intro **bold** and `code`\n\nsecond _em_ para\n\nthird [link](https://x.io) ~~gone~~';
+  for (const [at, insert] of [[0, 'x'], [5, '**'], [30, '`'], [12, '\n\n'], [text.length, ' *y*']]) {
+    const next = text.slice(0, at) + insert + text.slice(at);
+    marksHtml(text);
+    const warm = marksHtml(next);
+    marksHtml('unrelated');
+    assert.deepEqual(warm, marksHtml(next), JSON.stringify(next));
+    text = next;
+  }
 });
 
 test('prompt history skips slash commands and duplicates', () => {
