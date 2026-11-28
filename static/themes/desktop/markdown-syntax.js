@@ -122,30 +122,195 @@ function codeLanguage(lang) {
     return aliases[name] || name;
   }
 
-function highlightCode(lang, code) {
+// `idle`: a block of at least _HLJS_WORKER_MIN characters not highlighted
+// before is drawn plain and highlighted off the main thread, in a worker
+// (hljsWorker) or, when none can run, once the page is idle and only past
+// _HLJS_IDLE_MIN (fillHighlight). swapHighlight puts the result in.
+function highlightCode(lang, code, idle = false) {
     const source = String(code || "");
     if (deps.detailProbe) return deps.escapeHtml(source);
     const language = codeLanguage(lang);
-    if (!window.hljs && language && source && source.length <= 100000 && loadHljs()) {
-      return `<span data-hljs-wait="${deps.escapeHtml(language)}">${deps.escapeHtml(source)}</span>`;
-    }
+    if (!window.hljs && language && source && source.length <= 100000 && loadHljs()) return waitHtml(language, source);
     if (!window.hljs || !language || source.length > 100000 || !window.hljs.getLanguage(language)) {
       return deps.escapeHtml(source);
     }
     const key = language + "\u0000" + source;
+    // Still plain on the page until its swap is done: a render drawing it
+    // highlighted at once would restyle the whole block in one frame.
+    if (idle && _hljsAway.has(key)) return waitHtml(language, source);
     const cached = _hljsCache.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      // The least recently used entry leaves first: a hit moves to the back.
+      _hljsCache.delete(key);
+      _hljsCache.set(key, cached);
+      return cached;
+    }
+    if (idle && source.length >= _HLJS_WORKER_MIN && hljsWorker()) {
+      const id = ++_hljsSeq;
+      _hljsAway.add(key);
+      _hljsJobs.set(id, { key, language, source });
+      clearTimeout(_hljsWorkerEnd);
+      _hljsWorker.postMessage({ id, language, source });
+      return waitHtml(language, source);
+    }
+    if (idle && source.length > _HLJS_IDLE_MIN) {
+      queueHighlight();
+      return waitHtml(language, source);
+    }
     let html;
     try {
       html = window.hljs.highlight(source, { language, ignoreIllegals: true }).value;
     } catch (_) {
       return deps.escapeHtml(source);
     }
-    if (_hljsCache.size >= _HLJS_CACHE_MAX) {
-      _hljsCache.clear();
-    }
-    _hljsCache.set(key, html);
+    keepHighlight(key, html);
     return html;
+  }
+
+const waitHtml = (language, source) => `<span data-hljs-wait="${deps.escapeHtml(language)}">${deps.escapeHtml(source)}</span>`;
+
+function keepHighlight(key, html) {
+    if (_hljsCache.size >= _HLJS_CACHE_MAX) _hljsCache.delete(_hljsCache.keys().next().value);
+    _hljsCache.set(key, html);
+  }
+
+// One worker for the page (static/chat/highlight-worker.js), loading the same
+// highlight.js, so its result is the page's own. Started with the first block
+// that needs it and ended after a minute without one; false for good when it
+// cannot run (no Worker, the CSP, a failed load), and the page highlights
+// itself.
+function hljsWorker() {
+    if (_hljsWorker !== null) return _hljsWorker;
+    try {
+      const src = JSON.parse(document.getElementById("hljs-src")?.textContent || '""');
+      if (!src || typeof Worker !== "function") throw new Error("no worker");
+      _hljsWorker = new Worker(new URL("../../chat/highlight-worker.js", import.meta.url));
+      _hljsWorker.onmessage = ({ data }) => {
+        const job = _hljsJobs.get(data.id);
+        if (!job) return;
+        _hljsJobs.delete(data.id);
+        if (!_hljsJobs.size) _hljsWorkerEnd = setTimeout(endWorker, 60000);
+        // As in the page when highlight.js throws: the text, not kept.
+        swapHighlight(job.key, job.language, job.source, data.html ?? deps.escapeHtml(job.source), data.html != null);
+      };
+      _hljsWorker.onerror = _hljsWorker.onmessageerror = () => {
+        endWorker();
+        _hljsWorker = false;
+        for (const job of _hljsJobs.values()) _hljsAway.delete(job.key);
+        _hljsJobs.clear();
+        queueHighlight();
+      };
+      _hljsWorker.postMessage({ hljs: new URL(src, location.href).href });
+    } catch (_) {
+      _hljsWorker = false;
+    }
+    return _hljsWorker;
+  }
+
+function endWorker() {
+    clearTimeout(_hljsWorkerEnd);
+    if (_hljsWorker) _hljsWorker.terminate();
+    _hljsWorker = null;
+  }
+
+function queueHighlight() {
+    if (_hljsIdle) return;
+    _hljsIdle = true;
+    if (window.requestIdleCallback) requestIdleCallback(fillHighlight, { timeout: 1000 });
+    else setTimeout(fillHighlight, 50);
+  }
+
+// Without a worker: the next block highlightCode drew plain is highlighted
+// here, once the page is idle.
+function fillHighlight() {
+    _hljsIdle = false;
+    if (!window.hljs) return;
+    for (const wait of document.querySelectorAll("[data-hljs-wait]")) {
+      const language = wait.dataset.hljsWait;
+      const source = wait.textContent;
+      const key = language + "\u0000" + source;
+      if (wait._hljsFill || _hljsAway.has(key)) continue;
+      _hljsAway.add(key);
+      swapHighlight(key, language, source, highlightCode(language, source), false);
+      queueHighlight();
+      return;
+    }
+  }
+
+// Puts a block's highlighted html in place of each plain [data-hljs-wait]
+// span of it, at most _HLJS_FRAME elements a frame: one write for most
+// blocks, a few for a long one. Every element is matched against all of the
+// page's selectors that no class narrows down (hundreds), so restyling
+// thousands of spans in one frame stalled it. A span drawn again meanwhile
+// (patchMarkdown leaves one being filled alone) is looked up again; `keep`
+// puts the html in the cache once all are done.
+function swapHighlight(key, language, source, html, keep) {
+    _hljsSwaps.push({ key, language, source, html, keep, at: 0, targets: null, seen: new Set() });
+    if (!_hljsSwapFrame) _hljsSwapFrame = requestAnimationFrame(applySwaps);
+  }
+
+function applySwaps() {
+    _hljsSwapFrame = 0;
+    let budget = _HLJS_FRAME;
+    while (_hljsSwaps.length && budget > 0) {
+      const job = _hljsSwaps[0];
+      job.targets ||= [...document.querySelectorAll("[data-hljs-wait]")].filter((el) =>
+        !el._hljsFill && !job.seen.has(el) && el.dataset.hljsWait === job.language && el.textContent === job.source);
+      const wait = job.targets[0];
+      if (!wait) {
+        _hljsSwaps.shift();
+        _hljsAway.delete(job.key);
+        if (job.keep) keepHighlight(job.key, job.html);
+        continue;
+      }
+      wait._hljsFill = true;
+      job.seen.add(wait);
+      const [end, weight] = htmlPiece(job.html, job.at, budget);
+      // What does not fit goes first in the next frame.
+      if (weight > budget && budget < _HLJS_FRAME) break;
+      // Parsed a piece at a time too: the whole of a long block took tens
+      // of milliseconds.
+      const template = document.createElement("template");
+      template.innerHTML = job.html.slice(job.at, end);
+      const text = template.content.textContent;
+      const plain = wait.firstChild;
+      const done = end === job.html.length;
+      if (!wait.isConnected || wait.childNodes.length !== 1 || plain.nodeType !== Node.TEXT_NODE || plain.data.slice(0, text.length) !== text) {
+        wait._hljsFill = false;
+      } else if (done) {
+        wait.replaceWith(template.content);
+        budget -= weight;
+      } else {
+        wait.before(template.content);
+        plain.deleteData(0, text.length);
+        job.at = end;
+        budget -= weight;
+        continue;
+      }
+      job.targets.shift();
+      if (!job.targets.length) job.targets = null;
+      job.at = 0;
+    }
+    if (_hljsSwaps.length) _hljsSwapFrame = requestAnimationFrame(applySwaps);
+  }
+
+// Where the next piece of highlighted html from `from` ends, and how many
+// elements it holds: whole top-level spans until `budget`, so a piece never
+// splits a text node (highlight.js writes spans only, and text holds no "<").
+function htmlPiece(html, from, budget) {
+    const tag = /<(\/?)span\b/g;
+    tag.lastIndex = from;
+    let depth = 0;
+    let count = 0;
+    for (let m = tag.exec(html); m; m = tag.exec(html)) {
+      if (m[1]) depth -= 1;
+      else if (!depth && count >= budget) return [m.index, count];
+      else {
+        depth += 1;
+        count += 1;
+      }
+    }
+    return [html.length, count];
   }
 
 // highlight.js loads the first time a block asks for a language; the page
@@ -171,9 +336,9 @@ function loadHljs() {
 // frame only appends to its text node instead of highlighting and diffing
 // the whole block again; it is highlighted once, when it closes or the reply
 // ends (data-code-open tells transcript.js that one is still plain).
-function renderFence(lang, code, open) {
+function renderFence(lang, code, open, idle = false) {
     const label = deps.escapeHtml((lang || "code").split(/\s+/)[0] || "code");
-    const body = open ? deps.escapeHtml(trimFence(code)) : highlightCode(lang, trimFence(code));
+    const body = open ? deps.escapeHtml(trimFence(code)) : highlightCode(lang, trimFence(code), idle);
     return `<div class="chat-code"${open ? " data-code-open" : ""}><div class="chat-code-head"><span>${label}</span><button type="button" class="chat-icon-btn" data-copy-code title="Copy" aria-label="Copy">${ACTION_ICONS.copy}</button></div><pre><code>${body}</code></pre></div>`;
   }
 
@@ -221,65 +386,26 @@ function renderTokens(tokens, ctx) {
         case "paragraph": return `<p>${renderInline(token.text, ctx)}</p>`;
         case "heading": return renderHeading(token, ctx);
         case "hr": return "<hr>";
-        case "code": return renderFence(token.lang, token.text, Boolean(ctx.streaming) && !token.closed);
+        case "code": return renderFence(token.lang, token.text, Boolean(ctx.streaming) && !token.closed, ctx.base != null);
         case "quote": return renderQuote(token, ctx);
         case "list": return renderList(token, ctx);
         case "table": return renderTable(token, ctx);
+        case "details": {
+          const summary = (token.summary && renderInline(token.summary, ctx)) || "Details";
+          return `<details class="chat-md-details" data-md-details="${(ctx.base || 0) + token.offset}"${token.open ? " open" : ""}><summary>${summary}</summary>${renderTokens(token.children, ctx)}</details>`;
+        }
         default: return "";
       }
     }).join("");
   }
 
-// Markdown without <details> structure: parse, then draw the blocks.
-function renderPlain(text, catalog, streaming) {
-    return renderTokens(deps.parseBlocks(text), { catalog: catalog || [], streaming });
-  }
-
-function renderDetailsBlocks(text, catalog, streaming) {
-    const src = String(text || "");
-    // Only block-position tags are structural. Inline code, prose examples and
-    // fenced HTML must never pair with a closing tag later in the answer.
-    const roots = [], stack = [];
-    let offset = 0, fence = null;
-    for (const line of src.split("\n")) {
-      const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (fence) {
-        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-      } else if (marker) {
-        fence = marker[1];
-      } else {
-        const opening = line.match(/^ {0,3}<details(\s+open)?\s*>(?=\s*(?:<summary>|$))/i);
-        if (opening && stack.length < 32) {
-          const node = { start: offset, body: offset + opening[0].length, open: Boolean(opening[1]), children: [] };
-          (stack.length ? stack[stack.length - 1].children : roots).push(node);
-          stack.push(node);
-        }
-        // A close may follow an inline summary/body, but never a backtick
-        // example or a tag mentioned in ordinary prose.
-        const close = line.match(/<\/details>\s*$/i);
-        if (close && stack.length && (opening || /^ {0,3}<\/details>\s*$/i.test(line))) {
-          const node = stack.pop();
-          node.close = offset + close.index;
-          node.end = node.close + 10;
-        }
-      }
-      offset += line.length + 1;
-    }
-    const renderRange = (start, end, nodes) => {
-      let html = "", cursor = start;
-      for (const node of nodes) {
-        if (node.end == null) continue; // Incomplete streamed markup stays literal.
-        html += renderPlain(src.slice(cursor, node.start), catalog, streaming);
-        const inner = src.slice(node.body, node.close);
-        const summaryMatch = inner.match(/^\s*<summary>([^\n]*?)<\/summary>[ \t]*\n?/i);
-        const summary = summaryMatch ? renderInline(summaryMatch[1].trim(), { catalog, streaming }) : "Details";
-        const bodyStart = node.body + (summaryMatch ? summaryMatch[0].length : 0);
-        html += `<details class="chat-md-details" data-md-details="${node.start}"${node.open ? " open" : ""}><summary>${summary || "Details"}</summary>${renderRange(bodyStart, node.close, node.children)}</details>`;
-        cursor = node.end;
-      }
-      return html + renderPlain(src.slice(cursor, end), catalog, streaming);
-    };
-    return renderRange(0, src.length, roots);
+// Markdown, <details> included (static/chat/markdown.js parses both). `base`:
+// where `text` starts in its message, for a stream's render of part of one
+// (markdown-stream.js). A disclosure's id is its offset in the message, so it
+// keeps its id and open state however much of the message a render draws,
+// and large code blocks highlight when the page is idle.
+function renderDetailsBlocks(text, catalog, streaming, base) {
+    return renderTokens(deps.parseBlocks(text), { catalog: catalog || [], streaming, base });
   }
 
 function looksLikeDiff(text) {
@@ -348,11 +474,37 @@ const _hljsCache = new Map();
 
 const _HLJS_CACHE_MAX = 600;
 
+// Highlighting moves off the main thread from this many characters (about
+// 65 lines), or without a worker from _HLJS_IDLE_MIN.
+const _HLJS_WORKER_MIN = 4000;
+
+const _HLJS_IDLE_MIN = 8000;
+
+// Highlighted elements put in per frame (applySwaps): 10-20 ms of restyling
+// and layout.
+const _HLJS_FRAME = 500;
+
+let _hljsIdle = false;
+
+let _hljsWorker = null;
+
+let _hljsWorkerEnd = 0;
+
+let _hljsSeq = 0;
+
+const _hljsJobs = new Map();
+
+const _hljsAway = new Set();
+
+const _hljsSwaps = [];
+
+let _hljsSwapFrame = 0;
+
 let _hljsLoad = null;
 
 const MD_ALERTS = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" };
 
 const ANSI_COLORS = { 30: "black", 31: "red", 32: "green", 33: "yellow", 34: "blue", 35: "magenta", 36: "cyan", 37: "white", 90: "bright-black", 91: "bright-red", 92: "bright-green", 93: "bright-yellow", 94: "bright-blue", 95: "bright-magenta", 96: "bright-cyan", 97: "bright-white" };
 
-  return { citeHost, citeUrlFromPayload, rewriteCites, linkHtml, renderInline, renderNodes, trimFence, codeLanguage, highlightCode, renderFence, renderHeading, renderTable, renderList, renderQuote, renderTokens, renderPlain, renderDetailsBlocks, looksLikeDiff, renderAnsi, ACTION_ICONS, _hljsCache, _HLJS_CACHE_MAX, MD_ALERTS, ANSI_COLORS };
+  return { citeHost, citeUrlFromPayload, rewriteCites, linkHtml, renderInline, renderNodes, trimFence, codeLanguage, highlightCode, renderFence, renderHeading, renderTable, renderList, renderQuote, renderTokens, renderDetailsBlocks, looksLikeDiff, renderAnsi, ACTION_ICONS, _hljsCache, _HLJS_CACHE_MAX, MD_ALERTS, ANSI_COLORS };
 }

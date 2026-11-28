@@ -408,6 +408,13 @@ def _open_fields(data, row, state, meter, preamble, messages) -> None:
             if isinstance(cp, dict)
         ],
     }
+def archived_counts(user_id: int, conn=None) -> dict:
+    """How many archived chats and project sessions there are: the history's
+    Archived button shows them without the archive list (GET
+    /chat/threads?archived=1, loaded when the archive is opened)."""
+    sql = "SELECT COUNT(*) AS n, COALESCE(SUM(kind='project'),0) AS project FROM chat_threads WHERE user_id=? AND archived=1"
+    row = conn.execute(sql, (user_id,)).fetchone() if conn is not None else db.fetchone(sql, (user_id,))
+    return {"chat": int(row["n"]) - int(row["project"]), "project": int(row["project"])}
 def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
     if archived is None:
         rows = db.fetchall(
@@ -744,7 +751,10 @@ def update_thread(
     auto_permissions: bool | None = None,
     reasoning_effort: str | None = None,
     memory_off: bool | None = None,
+    brief: bool = False,
 ) -> dict | None:
+    """brief: the caller reads only the list row and the revision, so a save
+    that sends a transcript answers like one that does not, without it."""
     from . import chat_store as store, chat_tx
 
     if auto_permissions:
@@ -763,7 +773,7 @@ def update_thread(
             request.append(["memory_off", memory_off])
         fingerprint, previous = store.command(conn, user_id, command_id, request)
         if previous is not None:
-            if messages is not None:
+            if messages is not None and not brief:
                 return previous
             pk = resolve_thread_pk(user_id, thread_id, conn)
             return _saved_view(conn, user_id, pk) if pk is not None else None
@@ -797,14 +807,14 @@ def update_thread(
             permissions_mod.set_auto(user_id, pk, bool(auto_permissions), conn=conn)
         # The rows as stored: a trace the page sent clipped keeps the server's child_id.
         doomed = store.purge_orphan_subagents(conn, user_id, pk, saved) if messages is not None else []
-        if messages is not None:
+        if messages is not None and not brief:
             result = store.publish_thread_view(conn, user_id, pk)
             store.remember(conn, user_id, command_id, fingerprint, result)
         else:
             # A save that sent no transcript gets none back: the page keeps
             # the list row and settings, and a full view is megabytes.
             result = _saved_view(conn, user_id, pk)
-            store.thread_event(conn, user_id, pk, labels_only=all(value is None for value in (model, context, tools, reasoning_effort)))
+            store.thread_event(conn, user_id, pk, labels_only=messages is None and all(value is None for value in (model, context, tools, reasoning_effort)))
             # The receipt remember() keeps for a full view, so a retry is
             # answered with the thread as it is now.
             store.remember(conn, user_id, command_id, fingerprint, {chat_tx._VIEW_RECEIPT: result["id"]})

@@ -28,14 +28,28 @@ function ageStamp(iso) {
   return Math.floor(days / 365.25) + "y";
 }
 
+// Each row's tooltip date, by its timestamp: toLocaleString is slow, and
+// every list paint asks for every row's.
+const ageTitles = new Map();
+
+function ageTitle(iso) {
+  let title = ageTitles.get(iso);
+  if (title === undefined) {
+    if (ageTitles.size >= 5000) ageTitles.clear();
+    const when = new Date(iso);
+    title = Number.isFinite(when.getTime()) ? when.toLocaleString() : "";
+    ageTitles.set(iso, title);
+  }
+  return title;
+}
+
 // What a row's age slot shows (the theme draws it; refreshAgeChips keeps
 // [data-age-stamp] text current). Unread rows show a dot, the time in the tooltip.
 function ageInfo(item, unread = false) {
   if (!item || !item.updated_at) return null;
   const text = ageStamp(item.updated_at);
   if (!text) return null;
-  const when = new Date(item.updated_at);
-  return { at: String(item.updated_at), text, unread, title: Number.isFinite(when.getTime()) ? when.toLocaleString() : "" };
+  return { at: String(item.updated_at), text, unread, title: ageTitle(String(item.updated_at)) };
 }
 
 export function createSpinners(ctx) {
@@ -142,7 +156,7 @@ export function createSpinners(ctx) {
   }
 
     function startRunSpinClock() {
-    if (S.runSpinTimer || S.reduceMotion.matches) return;
+    if (S.runSpinTimer || S.reduceMotion.matches || document.hidden) return;
     S.runSpinTimer = window.setInterval(() => {
       const nodes = runSpinNodes.filter((el) => el.isConnected && !el.hidden);
       if (!nodes.length) {
@@ -152,6 +166,13 @@ export function createSpinners(ctx) {
       nodes.forEach((el) => fillSpinEl(el, el.getAttribute("data-run-spin") || "run"));
     }, 250);
   }
+
+    // A hidden page draws nothing: the clock stops, and starts again on return
+  // if anything still runs.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopRunSpinClock();
+    else if (S.runSpinOrigin) startRunSpinClock();
+  });
 
     function syncRunSpinners() {
     const chatBusy = anyRunningOfKind("chat");
@@ -165,7 +186,8 @@ export function createSpinners(ctx) {
       const tab = btn.getAttribute("data-history-tab");
       const busy = tab === "projects" ? projectBusy : chatBusy;
       btn.classList.toggle("is-busy", busy);
-      btn.setAttribute("aria-busy", busy ? "true" : "false");
+      // A same-value write still wakes app.js's tablist observer on every list paint.
+      if (btn.getAttribute("aria-busy") !== String(busy)) btn.setAttribute("aria-busy", String(busy));
     });
     // Every list paint ends here, so the clock's targets stay current.
     runSpinNodes = [...S.root.querySelectorAll("[data-run-spin]")];

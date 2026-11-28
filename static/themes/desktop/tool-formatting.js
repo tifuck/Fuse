@@ -590,14 +590,47 @@ function consoleLangForPath(path) {
     return map[ext] || "";
   }
 
+// Highlighted HTML for lines of code, a string per line (an empty line's is
+// empty). Highlighted together, in runs of whole lines under highlightCode's
+// 100000-character limit, so a comment or string over several lines reads
+// right; then cut at each newline, closing the spans open there and opening
+// them again on the next line.
+function highlightedLines(lang, lines) {
+    const out = [];
+    for (let i = 0; i < lines.length;) {
+      let j = i;
+      let size = 0;
+      while (j < lines.length && (j === i || size + lines[j].length < 100000)) size += lines[j++].length + 1;
+      const open = [];
+      let line = "";
+      let text = false;
+      for (const part of deps.highlightCode(lang, lines.slice(i, j).join("\n")).split(/(<span[^>]*>|<\/span>|\n)/)) {
+        if (part === "\n") {
+          out.push(text ? line + "</span>".repeat(open.length) : "");
+          line = open.join("");
+          text = false;
+        } else {
+          if (part.startsWith("<span")) open.push(part);
+          else if (part === "</span>") open.pop();
+          else if (part) text = true;
+          line += part;
+        }
+      }
+      out.push(text ? line + "</span>".repeat(open.length) : "");
+      i = j;
+    }
+    return out;
+  }
+
 function consoleNumberedHtml(text, { limit, lang, start = 1 } = {}) {
     const lines = String(text || "").replace(/\s+$/, "").split("\n");
     if (!lines.length || (lines.length === 1 && !lines[0])) return "";
     const cap = Number.isFinite(limit) ? Math.min(limit, lines.length) : lines.length;
     const width = String(start + cap - 1).length;
+    const bodies = lang ? highlightedLines(lang, lines.slice(0, cap)) : null;
     const rows = lines.slice(0, cap).map((line, i) => {
       const n = String(start + i).padStart(width, " ");
-      const body = lang ? deps.highlightCode(lang, line) : deps.escapeHtml(line);
+      const body = bodies ? bodies[i] : deps.escapeHtml(line);
       return `<div class="chat-console-nline"><span class="chat-console-n">${n}</span><span class="chat-console-nbody">${body || " "}</span></div>`;
     }).join("");
     const extra = lines.length > cap

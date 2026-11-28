@@ -259,6 +259,7 @@
 
 /* List. Rows are one line (title) or two (title + snippet/project meta). */
 :where(html:not(.is-chat-root)) .chat-history-list {
+  --history-row-gap: 1px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -298,10 +299,12 @@
   display: flex;
   align-items: center;
   width: 100%;
+  margin-top: var(--history-row-gap);
   border-radius: 6px;
   transition: background-color var(--dur-hover) ease;
 }
-:where(html:not(.is-chat-root)) .chat-history-item + .chat-history-item { margin-top: 1px; }
+:where(html:not(.is-chat-root)) .chat-history-list > :is(.chat-history-kicker, .chat-history-group, .chat-history-project-head) { margin-bottom: calc(-1 * var(--history-row-gap)); }
+:where(html:not(.is-chat-root)) .chat-history-list > .chat-history-item:first-child { margin-top: 0; }
 :where(html:not(.is-chat-root)) .chat-history-item:hover { background: color-mix(in srgb, var(--mist) 5%, transparent); }
 :where(html:not(.is-chat-root)) .chat-history-item:has(> button.open:active) { background: color-mix(in srgb, var(--mist) 11%, transparent); transition-duration: 0ms; }
 :where(html:not(.is-chat-root)) .chat-history-item.is-on { background: color-mix(in srgb, var(--mist) 9%, transparent); }

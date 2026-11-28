@@ -311,6 +311,10 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
           host: trace.name === "read_url" || deps.isSearchTool(trace.name) ? "" : trace.host || "", cwd: trace.name === "run_terminal_command" ? trace.cwd || "" : "",
         });
       }
+      if (opts.part === "body") return inner;
+      // A collapsed row's output (file bodies, long command output) is most of
+      // a long reply's DOM: it is drawn when the row opens (fillLazyBody).
+      const body = opts.lazy && !hangOpen && !verbose ? lazyBodyHtml(live, opts.oneLine) : inner;
       const line = deps.consoleCallHtml(trace, presentation, verbose) + lineResult;
       const head = deps.toolHeadHtml({
         ...presentation, line: opts.oneLine ? rowIconHtml(trace) + line + (expandable ? ROW_CHEV : ROW_CHEV_EMPTY) : line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
@@ -332,13 +336,32 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<div class="chat-console-hang-body">` +
             (lineResult ? "" : result) +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
-            (inner ? inner : "") +
+            (inner ? body : "") +
             `</div></div></div></div>`
           : "") +
         `</div></li>`
       );
     }
 
+  }
+
+// Where a collapsed row's output goes: an empty template, filled from the
+// call itself when the row opens. The call is found again by the row's key in
+// its reply, so nothing is held for rows that never open.
+function lazyBodyHtml(live, oneLine) {
+    return `<template data-lazy-body${live ? " data-live" : ""}${oneLine ? " data-one-line" : ""}></template>`;
+  }
+
+function fillLazyBody(li) {
+    const slot = [...li.querySelectorAll("template[data-lazy-body]")].find((el) => el.closest("[data-step]") === li);
+    if (!slot) return;
+    const msg = li.closest(".chat-turn")?._message;
+    const tools = Array.isArray(msg?.tools) ? msg.tools : [];
+    const index = tools.findIndex((trace, i) => trace && deps.toolKey(trace, i) === li.dataset.step);
+    if (index < 0) return;
+    const body = document.createElement("template");
+    body.innerHTML = toolStepHtml(tools[index], li.dataset.step, "live" in slot.dataset, true, msg.stepOpen, { oneLine: "oneLine" in slot.dataset, part: "body" });
+    slot.replaceWith(body.content);
   }
 
 const TOOL_KIND = {
@@ -361,5 +384,5 @@ const TOOL_KIND = {
     read_transcript: "read",
   };
 
-  return { toolImage, toolImageInfo, toolImageHtml, toolDetailHtml, detailSectionHtml, callBoxHtml, callInput, rowIconHtml, ROW_CHEV, toolRowLabel, toolStepHtml, TOOL_KIND };
+  return { toolImage, toolImageInfo, toolImageHtml, toolDetailHtml, detailSectionHtml, callBoxHtml, callInput, rowIconHtml, ROW_CHEV, toolRowLabel, toolStepHtml, fillLazyBody, TOOL_KIND };
 }

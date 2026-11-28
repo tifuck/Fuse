@@ -6,13 +6,14 @@
    driven by the live chat event socket while this app is open. */
 (() => {
   "use strict";
-  // Signing out drops queued chat messages (static/chat/turns/queue-store.js):
-  // they hold prompt text. Set before the check below, so it runs everywhere.
+  // Signing out drops queued chat messages (static/chat/turns/queue-store.js)
+  // and the new chat's draft copy (static/chat/composer/drafts.js): they hold
+  // prompt text. Set before the check below, so it runs everywhere.
   document.addEventListener("submit", (ev) => {
     if (!(ev.target instanceof HTMLFormElement) || ev.target.getAttribute("action") !== "/logout") return;
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
-      if (key?.startsWith("fuse.chat.queue.")) localStorage.removeItem(key);
+      if (key?.startsWith("fuse.chat.queue.") || key === "fuse.chat.newDraft.v1") localStorage.removeItem(key);
     }
   });
   if (!("serviceWorker" in navigator)) return;
@@ -236,6 +237,16 @@
     hint("idle", "Off for this device.");
   }
 
+  // /chat comes with the status in its chat config. A browser holding a
+  // subscription still asks, to learn whether it is this account's (mine).
+  function pageStatus() {
+    try {
+      return JSON.parse(document.getElementById("chat-config")?.textContent || "{}").notifications || null;
+    } catch {
+      return null;
+    }
+  }
+
   async function refresh() {
     try {
       const reg =
@@ -244,10 +255,13 @@
           : null;
       localSub =
         reg && "PushManager" in window ? await reg.pushManager.getSubscription().catch(() => null) : null;
-      const query = localSub ? "?endpoint=" + encodeURIComponent(localSub.endpoint) : "";
-      const res = await fetch("/notifications/status" + query, { headers: { Accept: "application/json" } });
-      if (!res.ok) return;
-      const data = await res.json();
+      let data = localSub ? null : pageStatus();
+      if (!data) {
+        const query = localSub ? "?endpoint=" + encodeURIComponent(localSub.endpoint) : "";
+        const res = await fetch("/notifications/status" + query, { headers: { Accept: "application/json" } });
+        if (!res.ok) return;
+        data = await res.json();
+      }
       if (!data.enabled || !("Notification" in window)) {
         btn.hidden = true;
         return;

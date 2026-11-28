@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Chat · Fuse{% endblock %}
 {% block page_title %}Chat{% endblock %}
+{#- First in <head>: the history sync (and a linked thread) download while the
+    stylesheets and the module graph load. #}
+{% block head_early %}<script src="{{ asset('chat-boot.js') }}"></script>{% endblock %}
 {% block head_extra %}
 {%- set chat_view = chat_view_for(request) %}
 {#- The whole module graph, fetched in parallel instead of one import level
@@ -9,13 +12,21 @@
     other themes and the backdrop scenes are not fetched. #}
 {%- set theme_entry = 'themes/' ~ chat_view ~ '/index.js' %}
 {% for url in (asset_preloads('chat.js') + asset_preloads('chat-backdrop.js') + [asset(theme_entry)] + asset_preloads(theme_entry)) | unique(case_sensitive=true) %}<link rel="modulepreload" href="{{ url }}">{% endfor %}
-{#- An empty chat opens on the prompt library's tiles (composer/library.js). #}
-{% if not request.query_params.get('t') %}<link rel="modulepreload" href="{{ asset('chat/composer/prompt-catalog.js') }}">{% endif %}
-<script src="{{ asset('chat-boot.js') }}"></script>
 <script src="{{ asset('chat-appearance.js') }}"></script>
+<script src="{{ asset('chat-appearance-ui.js') }}" defer></script>
 <script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/theme.css') }}">
   <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/design.css') }}">
+{#- What no first paint draws (sheets, pickers, dialogs), right after design.css
+    in the cascade. Print media keeps it from holding up first paint;
+    deferred-css.js switches it on once it has loaded. Fuse Desktop links it
+    plainly: desktop-layout.js rewrites the breakpoints of the stylesheets
+    loaded before it, once. #}
+{%- set desktop_app = 'FuseDesktop/' in request.headers.get('user-agent', '') %}
+  <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/deferred.css') }}"{% if not desktop_app %} media="print" data-deferred-css{% endif %}>
+{%- if not desktop_app %}
+  <script src="{{ asset('deferred-css.js') }}" defer></script>
+{%- endif %}
 {% endblock %}
 {% block body %}
 {%- set chat_view = chat_view_for(request) %}

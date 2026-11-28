@@ -871,6 +871,9 @@ export function createArtifacts(ctx) {
     const appearance = window.FuseChatAppearance;
     const post = (replace) => net.api("/api/backdrops", { method: "POST", body: JSON.stringify({ name, scheme, html, replace }) });
     let replace = null;
+    // The user's list loads when first wanted (chat-appearance.js): a full
+    // shelf goes straight to the replacement picker.
+    await appearance?.loadCustomBackdrops?.();
     if (appearance?.customCount >= appearance?.customMax) {
       replace = await appearance.chooseReplacement(name);
       if (!replace) return;

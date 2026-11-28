@@ -14,6 +14,7 @@ import { createArtifacts } from './chat/artifacts.js';
 import { createTranscript } from './chat/transcript.js';
 import { createSidebar } from './chat/sidebar.js';
 import { createSync } from './chat/sync.js';
+import { ensureArchive } from './chat/sync/stream.js';
 import { createAgents } from './chat/agents.js';
 import { createComposer } from './chat/composer.js';
 import { createTurns } from './chat/turns.js';
@@ -23,7 +24,7 @@ import { createHostStats } from './chat/hoststats.js';
 import { createTerminal } from './chat/terminal.js';
 import { bindPool, placePool } from './chat/poolbadge.js';
 import { linkMisleads, parseBlocks, parseInline, stableBoundary } from './chat/markdown.js';
-import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
+import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js';
 
 // Composition root. Everything that remains here is irreducible orchestration:
 // the theme seam (createTheme destructuring with its fixture anchor),
@@ -1224,7 +1225,7 @@ import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
       window.clearTimeout(S.draftRowTimer);
       S.draftRowTimer = window.setTimeout(() => sidebar.renderHistory(), 250);
     }
-    composer.resizeInput();
+    composer.resizeInput(true);
     composer.syncComposer();
     context.queueContextMeter();
     composer.syncEmptyComposer();
@@ -2018,7 +2019,17 @@ import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
   }
 
     if (S.archivedBtn) {
-    S.archivedBtn.addEventListener("click", () => {
+    // The archive list loads the first time the archive is opened.
+    let archiveOpening = false;
+    S.archivedBtn.addEventListener("click", async () => {
+      if (archiveOpening) return;
+      if (!S.showArchived && !S.archiveLoaded) {
+        archiveOpening = true;
+        try { await ensureArchive(); } catch (error) {
+          sync.showFailure("Could not load the archived chats", error);
+          return;
+        } finally { archiveOpening = false; }
+      }
       S.showArchived = !S.showArchived;
       sidebar.renderHistory();
     });
@@ -2261,6 +2272,10 @@ import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
 
     composer.syncDockSpace();
 
+    // The field's colour and italic, read when styling starts, not on every
+    // keystroke; an appearance change reads them again.
+    let styledInk = null;
+
     if (window.FuseComposerSpell) {
     FuseComposerSpell.mount({
       input: S.input,
@@ -2269,12 +2284,16 @@ import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
       getPrefs: composer.composerPrefs,
       getContext: composer.getComposerContext,
       markup: marksHtml,
+      patch: patchHtml,
+      hidden: () => S.composeMirror.parentElement.classList.contains("is-blocks"),
       // Styled text shows from the mirror; the field keeps only its caret.
       onStyled(styled) {
         const compose = S.composeMirror.parentElement;
+        if (!styled) styledInk = null;
+        else if (!styledInk) styledInk = { color: window.getComputedStyle(S.input).color, oblique: italicKeepsWidth(S.input) };
         compose.classList.toggle("is-styled", styled);
-        compose.classList.toggle("is-oblique", styled && italicKeepsWidth(S.input));
-        S.composeMirror.style.color = styled ? window.getComputedStyle(S.input).color : "";
+        compose.classList.toggle("is-oblique", styled && styledInk.oblique);
+        S.composeMirror.style.color = styled ? styledInk.color : "";
       },
       onChange() {
         S.drafts.set(draftKey(), S.input.value);
@@ -2286,11 +2305,15 @@ import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
   }
 
     document.addEventListener("fuse-composer-metrics", () => {
+    styledInk = null;
     if (window.FuseComposerSpell) {
-      FuseComposerSpell.syncMetrics();
+      FuseComposerSpell.syncMetrics(true);
       FuseComposerSpell.refresh();
     }
   });
+
+    // A web font that arrives later changes what italic does to the width.
+    document.fonts?.addEventListener?.("loadingdone", () => { styledInk = null; });
 
     document.addEventListener("fuse-composer-pref", () => {
     if (!composer.composerPrefs().palettes && composer.extraPaletteOpen()) composer.closeSlash();
@@ -2304,7 +2327,7 @@ import { marksHtml, italicKeepsWidth } from './chat/composer/marks.js';
       const savedTop = S.thread ? S.thread.scrollTop : 0;
       const beforeDock = S.root.style.getPropertyValue("--dock-h");
       composer.syncDockSpace();
-      if (window.FuseComposerSpell) FuseComposerSpell.syncMetrics();
+      if (window.FuseComposerSpell) FuseComposerSpell.syncMetrics(true);
       // Open popovers sit on the composer's top edge; follow it as the text grows.
       if (S.pickerOpen) picker.placePicker();
       if (S.permsOpen) perms.placePermsMenu();

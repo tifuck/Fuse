@@ -2,6 +2,7 @@
 import { S } from '../state.js';
 import { escapeHtml } from '../core.js';
 import { newSession } from '../state.js';
+import { ensureArchive } from '../sync/stream.js';
 
 function projectKey(hostId, projectId) {
   return `${hostId}:${projectId}`;
@@ -59,6 +60,11 @@ export function createProjects(ctx) {
     } };
   }
 
+    // The filter's options as last written: every list paint asks again, and
+  // the same projects leave the <select> alone.
+  let filledSelect = null;
+  let filledOptions = "";
+
     function fillProjectFilterOptions() {
     const select = S.root.querySelector("[data-project-filter]");
     if (!select) return;
@@ -77,9 +83,13 @@ export function createProjects(ctx) {
     });
     const current = S.projectFilter;
     const options = [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-    select.innerHTML =
-      `<option value="">All projects</option>` +
+    const html = `<option value="">All projects</option>` +
       options.map(([key, label]) => `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`).join("");
+    if (select !== filledSelect || html !== filledOptions) {
+      select.innerHTML = html;
+      filledSelect = select;
+      filledOptions = html;
+    }
     if (current && seen.has(current)) select.value = current;
     else {
       S.projectFilter = "";
@@ -113,9 +123,13 @@ export function createProjects(ctx) {
     if (!net.requireLive()) return;
     const hid = Number(hostId);
     const pid = Number(projectId);
-    const existing =
-      S.threads.find((item) => item.kind === "project" && Number(item.host_id) === hid && Number(item.project_id) === pid) ||
-      S.archivedThreads.find((item) => item.kind === "project" && Number(item.host_id) === hid && Number(item.project_id) === pid);
+    const session = (item) => item.kind === "project" && Number(item.host_id) === hid && Number(item.project_id) === pid;
+    let existing = S.threads.find(session);
+    // An archived session reopens rather than starting a new one.
+    if (!existing) {
+      await ensureArchive().catch(() => {});
+      existing = S.archivedThreads.find(session);
+    }
     if (existing) {
       await threads.openThread(existing.id);
       return;

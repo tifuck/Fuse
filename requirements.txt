@@ -23,3 +23,6 @@ regex>=2024.11.6
 selectolax==1.0.0
 # V8 isolate for run_code (app/code_worker.py); without it run_code is off.
 mini-racer==0.14.1
+# br for /static scripts and stylesheets (app/static_assets.py); without it they go out gzipped.
+# Installed, it is also httpx's and urllib3's br decoder: < 1.2.1 has CVE-2026-111497 there.
+brotli>=1.2.1

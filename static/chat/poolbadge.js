@@ -106,6 +106,9 @@ function requestPreview() {
   // A chat is opening (the linked one at boot, before its download starts):
   // it asks with its own id once it is open.
   if (!S.currentId && (S.loading || (S.navigation === 0 && window.__fuseBootThread))) return;
+  // A provider whose models never have a meter (chat_config families[].pool).
+  const listed = S.modelsById?.get(S.modelId);
+  if (listed && S.families?.find((family) => family.type === listed.type)?.pool === false) return;
   previewing = key;
   askPool().then((pool) => {
     if (previewing === key) previewing = "";

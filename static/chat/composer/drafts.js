@@ -5,6 +5,33 @@ import { S, draftKey, newSession } from '../state.js';
 const SAVE_MS = 600;
 // Stashed prompts share the draft rows; composer/slash.js owns them.
 const STASH = "stash:";
+// The new chat's draft, mirrored in this browser for chat-empty-boot.js,
+// which shows it before first paint; the server's copy still decides.
+const MIRROR = "fuse.chat.newDraft.v1";
+
+// Code boxes (blocks.js) stand taller than their text, so the composer's
+// height is kept with them, for the boot to reserve at this width. It is
+// measured once the layout has settled (`measure`: a typing pause, leaving
+// the page) while the box shows this text; otherwise the last one stays.
+function mirrorDraft(text, measure = false) {
+  try {
+    if (!text) {
+      localStorage.removeItem(MIRROR);
+      return;
+    }
+    const entry = { uid: S.config.uid, text };
+    const compose = measure && draftKey() === null && S.input.value === text ? S.input.closest("[data-chat-compose]") : null;
+    if (compose) {
+      if (compose.classList.contains("is-blocks")) {
+        entry.box = { view: S.root.dataset.view, width: compose.clientWidth, height: compose.getBoundingClientRect().height };
+      }
+    } else {
+      const last = JSON.parse(localStorage.getItem(MIRROR) || "null");
+      if (last?.box && last.text === text && last.uid === entry.uid) entry.box = last.box;
+    }
+    localStorage.setItem(MIRROR, JSON.stringify(entry));
+  } catch (_) {}
+}
 
 export function createDrafts(ctx) {
   const { input, net, sidebar, sync } = ctx;
@@ -37,6 +64,7 @@ export function createDrafts(ctx) {
     if (!pending.has(wire)) return;
     const text = pending.get(wire);
     pending.delete(wire);
+    if (wire === "") mirrorDraft(text, true);
     const send = (sends.get(wire) || 0) + 1;
     sends.set(wire, send);
     inflight.set(wire, send);
@@ -57,7 +85,18 @@ export function createDrafts(ctx) {
       timers.set(wire, window.setTimeout(() => flushDraft(wire), SAVE_MS));
     };
     // Leaving for another page must not drop the last keystrokes.
-    window.addEventListener("pagehide", () => [...pending.keys()].forEach((wire) => flushDraft(wire, true)));
+    window.addEventListener("pagehide", () => {
+      [...pending.keys()].forEach((wire) => flushDraft(wire, true));
+      if (draftKey() === null && S.syncInitialized) mirrorDraft(S.drafts.get(null) || "", true);
+    });
+    // A signed-out browser keeps no copy.
+    window.addEventListener("submit", (event) => {
+      if (event.target instanceof HTMLFormElement && event.target.getAttribute("action") === "/logout") mirrorDraft("");
+    }, true);
+    // The box may already show the new chat's draft as this browser kept it
+    // (chat-empty-boot.js): the map holds it too, so sending or clearing it
+    // before /chat/sync arrives also clears the server's.
+    if (S.input?.value && draftKey() === null) S.drafts.remote(null, S.input.value);
   }
 
   function showDraft(key) {
@@ -80,6 +119,7 @@ export function createDrafts(ctx) {
     const key = wire === "" ? null : wire;
     S.drafts.remote(key, text || "");
     showDraft(key);
+    if (wire === "") mirrorDraft(text || "");
     sidebar.renderHistory();
   }
 
@@ -88,13 +128,16 @@ export function createDrafts(ctx) {
     if (!map || typeof map !== "object") return;
     S.stash = new Map(Object.entries(map).filter(([wire, text]) => wire.startsWith(STASH) && text));
     input.syncComposer();
-    const keys = new Set([...S.drafts.keys()].map((key) => key ?? ""));
+    // The new chat's is always among them: the box may show this browser's
+    // copy (chat-empty-boot.js), which the server's replaces.
+    const keys = new Set(["", ...[...S.drafts.keys()].map((key) => key ?? "")]);
     Object.keys(map).forEach((wire) => { if (!wire.startsWith(STASH)) keys.add(wire); });
     keys.forEach((wire) => {
       if (saving(wire)) return;
       const key = wire === "" ? null : wire;
       S.drafts.remote(key, String(map[wire] || ""));
       showDraft(key);
+      if (wire === "") mirrorDraft(String(map[wire] || ""));
     });
   }
 

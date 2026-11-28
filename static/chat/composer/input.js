@@ -66,7 +66,14 @@ export function createInput(ctx) {
     menu.style.bottom = Math.round(origin.bottom - top) + "px";
   }
 
-    function resizeInput() {
+    // `typed`: called for a keystroke, which moves nothing else in the dock.
+  function resizeInput(typed) {
+    // Hidden behind the code-block fields, which fit themselves (blocks.js).
+    if (S.input.closest("[data-chat-compose]")?.classList.contains("is-blocks")) {
+      // Expanding moves the fields' padding: they refit on the metrics event.
+      if (syncComposerExpanded(0, 0)) document.dispatchEvent(new CustomEvent("fuse-composer-metrics"));
+      return;
+    }
     // Placeholder text is excluded from the measurement: engines fold wrapped
     // placeholder lines into scrollHeight, which would balloon the terminal
     // composer's single-row layout on narrow screens.
@@ -75,32 +82,38 @@ export function createInput(ctx) {
     const wanted = S.input.dataset.placeholder;
     if (ph !== wanted) S.input.placeholder = wanted;
     S.input.placeholder = "";
+    // Reads before writes, so a keystroke costs two layouts: this one and the
+    // height:auto measure.
     const followGap = S.thread ? S.thread.scrollHeight - S.thread.scrollTop - S.thread.clientHeight : Infinity;
     const threadTop = S.thread ? S.thread.scrollTop : 0;
     const previousHeight = S.input.style.height;
-    dockSpaceLocked = true;
-    S.input.style.height = "auto";
-    syncComposerExpanded();
     const style = window.getComputedStyle(S.input);
     const min = parseFloat(style.minHeight) || 0;
     const max = parseFloat(style.maxHeight) || 192;
+    const line = parseFloat(style.lineHeight) || 24;
+    const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    dockSpaceLocked = true;
+    S.input.style.height = "auto";
+    const flipped = syncComposerExpanded(line, pad);
     const nextHeight = Math.min(Math.max(S.input.scrollHeight, min), Math.max(min, max)) + "px";
-    S.input.style.height = nextHeight;
-    dockSpaceLocked = false;
-    S.input.placeholder = wanted;
     // The height:auto measure collapses a wrapped field to one row for an
     // instant. Where the dock is in flow (Console) that grows the transcript,
     // and the browser clamps its scrollTop to the new max. Restore it before
     // paint, or every keystroke drops the log a line and the eased follow
     // drags it back: a per-key jitter while a reply streams.
-    if (S.thread && S.thread.scrollTop !== threadTop) S.thread.scrollTop = threadTop;
+    const clamped = Boolean(S.thread) && S.thread.scrollTop !== threadTop;
+    S.input.style.height = nextHeight;
+    dockSpaceLocked = false;
+    S.input.placeholder = wanted;
+    if (clamped) S.thread.scrollTop = threadTop;
     // Keep the transcript glued while the row grows or shrinks: the eased
     // follow lags the layout change, so without this re-pin the log bounces
     // up and down on every new wrapped line. Skip the snap when height is
     // unchanged — overlay/focus remeasures used to bounce a settled log.
     if (S.thread && (S.stickToBottom || followGap <= 1) && previousHeight !== nextHeight) S.thread.scrollTop = Math.max(0, S.thread.scrollHeight - S.thread.clientHeight);
-    syncDockSpace();
-    if (window.FuseComposerSpell) FuseComposerSpell.syncMetrics();
+    // A keystroke that kept the height kept the dock's: no third layout to
+    // measure it. Anything else (a chat opened, a draft restored) measures.
+    if (!typed || flipped || previousHeight !== nextHeight) syncDockSpace();
   }
 
     function syncScrollGutter() {
@@ -117,23 +130,19 @@ export function createInput(ctx) {
     syncScrollGutter();
   }
 
-    function syncComposerExpanded() {
+    function syncComposerExpanded(line, pad) {
     const expanded = S.root.classList.contains("is-composer-expanded");
     let next = false;
     if (S.input.value) {
       if (expanded || S.input.value.includes("\n")) next = true;
-      else {
-        const style = window.getComputedStyle(S.input);
-        const line = parseFloat(style.lineHeight) || 24;
-        const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-        next = S.input.scrollHeight - pad > line * 1.5;
-      }
+      else next = S.input.scrollHeight - pad > line * 1.5;
     }
-    if (next === expanded) return;
+    if (next === expanded) return false;
     const moving = composerFlipTargets();
     const before = moving.map((el) => el.getBoundingClientRect());
     S.root.classList.toggle("is-composer-expanded", next);
     composerFlip(moving, before);
+    return true;
   }
 
     function composerFlipTargets() {
@@ -242,6 +251,8 @@ export function createInput(ctx) {
         syncEmptyComposer();
         syncDockSpace();
       }
+      // body.is-keyboard restyles the field (padding, heights): what copies its metrics copies them again.
+      if (keyboardChanged) document.dispatchEvent(new CustomEvent("fuse-composer-metrics"));
       if (layoutChanged) transcript.restoreThreadScroll(wasAtBottom, savedTop);
     });
   }
@@ -310,11 +321,9 @@ export function createInput(ctx) {
     function syncEmptyComposer() {
     const filling = Boolean((S.input && S.input.value.trim()) || S.pendingAttachments.length);
     const empty = S.root.classList.contains("is-empty");
-    if (!empty || !filling) {
-      S.root.classList.remove("is-composing");
-      return;
-    }
-    S.root.classList.add("is-composing");
+    // toggle() writes the class only when it changes; remove() rewrote it on
+    // every keystroke and woke every observer of the root's class.
+    S.root.classList.toggle("is-composing", empty && filling);
   }
 
   return {

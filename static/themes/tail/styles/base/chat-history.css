@@ -252,6 +252,7 @@
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-filters option { color: var(--mist); }
 /* List. Rows are one line (title) or two (title + snippet/project meta). */
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-list {
+  --history-row-gap: 1px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -291,10 +292,20 @@
   display: flex;
   align-items: center;
   width: 100%;
+  margin-top: var(--history-row-gap);
   border-radius: 6px;
+  contain-intrinsic-block-size: auto 2rem;
   transition: background-color var(--dur-hover) ease;
 }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item + .chat-history-item { margin-top: 1px; }
+/* Rows off screen skip style, layout and paint: a list can hold hundreds.
+   The row holding focus draws in full, as its focus ring sits outside it. */
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item:not(:focus-within) { content-visibility: auto; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item.has-snip { contain-intrinsic-block-size: auto 2.625rem; }
+/* Rows sit --history-row-gap apart: each row's top margin, which a heading
+   above it takes back and the list's first row drops. A .row + .row rule
+   would restyle every row in the list on each row added or removed. */
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-list > :is(.chat-history-kicker, .chat-history-group, .chat-history-project-head) { margin-bottom: calc(-1 * var(--history-row-gap)); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-list > .chat-history-item:first-child { margin-top: 0; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item:hover { background: color-mix(in srgb, var(--mist) 5%, transparent); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item:has(> button.open:active) { background: color-mix(in srgb, var(--mist) 11%, transparent); transition-duration: 0ms; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item.is-on { background: color-mix(in srgb, var(--mist) 9%, transparent); }

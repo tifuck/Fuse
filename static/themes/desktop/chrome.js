@@ -61,7 +61,21 @@ export function create(deps) {
   const seen = { output: "" };
   let chromeFrame = 0;
   let watch = null;
-  const q = (sel) => deps.root.querySelector(sel);
+  // The chrome's hooks are single elements outside the transcript, read on
+  // every live paint: a query from the root would walk the whole transcript
+  // first. A plain hook keeps its element while it is still in the page and
+  // still matches; anything with state (:hover, a value) is asked each time.
+  const hooks = new Map();
+  const PLAIN_HOOK = /^\[data-[a-z-]+(?:="[a-z-]+")?\]$/;
+  const q = (sel) => {
+    if (!PLAIN_HOOK.test(sel)) return deps.root.querySelector(sel);
+    const kept = hooks.get(sel);
+    if (kept && kept.isConnected && deps.root.contains(kept) && kept.matches(sel)) return kept;
+    const el = deps.root.querySelector(sel);
+    if (el) hooks.set(sel, el);
+    else hooks.delete(sel);
+    return el;
+  };
   const setText = (el, text) => { if (el) FuseChatDOM.setText(el, text); };
   const setAttr = (el, name, value) => { if (el && el.getAttribute(name) !== value) el.setAttribute(name, value); };
   const show = (el, on) => { if (el && el.hidden === on) el.hidden = !on; };

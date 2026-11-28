@@ -6,8 +6,8 @@
 // alerts), lists (nested, task items), tables and paragraphs. Inline: escapes,
 // code spans, emphasis, strikethrough, links, images, autolinks, line breaks.
 // Every newline inside a paragraph is a line break, as chat expects. Raw HTML
-// stays text, and indented code blocks are not a thing: indentation only
-// nests lists.
+// stays text, except block-position <details> (with an optional <summary>),
+// and indented code blocks are not a thing: indentation only nests lists.
 
 const ALERTS = ["note", "tip", "important", "warning", "caution"];
 
@@ -128,7 +128,7 @@ function readFence(lines, i, fence) {
   return { token: { type: "code", lang, info: fence.info, text: body.join("\n"), closed: close >= 0 }, next: end + (close < 0 ? 0 : 1) };
 }
 
-function readList(lines, i) {
+function readList(lines, i, offsets) {
   const first = listMarker(lines[i]);
   const reach = (marker) => Math.min(marker.content, marker.indent + 2);
   const sibling = (marker) => marker && marker.ordered === first.ordered && marker.bullet === first.bullet && marker.indent < reach(first);
@@ -137,6 +137,7 @@ function readList(lines, i) {
   while (i < lines.length) {
     const marker = listMarker(lines[i]);
     if (!sibling(marker)) break;
+    const start = i;
     const keep = reach(marker);
     const body = [marker.text];
     let lazy = Boolean(marker.text.trim());
@@ -170,7 +171,9 @@ function readList(lines, i) {
     }
     const task = body[0].match(/^\[([ xX])\][ \t]+/);
     if (task) body[0] = body[0].slice(task[0].length);
-    items.push({ task: task ? task[1] !== " " : null, children: parseLines(body) });
+    const entry = { task: task ? task[1] !== " " : null, children: parseLines(body) };
+    if (offsets) entry.offset = offsets[start];
+    items.push(entry);
     if (i < lines.length && isBlank(lines[i])) {
       let j = i;
       while (j < lines.length && isBlank(lines[j])) j += 1;
@@ -215,7 +218,7 @@ function readQuote(lines, i) {
 }
 
 // One block from line i: { token, next } (token null for a skipped line).
-function readBlock(lines, i) {
+function readBlock(lines, i, offsets) {
   const line = lines[i];
   if (isBlank(line)) return { token: null, next: i + 1 };
   const fence = fenceStart(lines, i);
@@ -232,7 +235,7 @@ function readBlock(lines, i) {
   if (heading) return { token: { type: "heading", ...heading }, next: i + 1 };
   if (isRule(line)) return { token: { type: "hr" }, next: i + 1 };
   if (isQuote(line)) return readQuote(lines, i);
-  if (listMarker(line)) return readList(lines, i);
+  if (listMarker(line)) return readList(lines, i, offsets);
   if (tableAt(lines, i)) return readTable(lines, i);
   return readParagraph(lines, i);
 }
@@ -266,7 +269,7 @@ function parseLines(lines, offsets) {
   const out = [];
   let i = 0;
   while (i < lines.length) {
-    const { token, tokens, next } = readBlock(lines, i);
+    const { token, tokens, next } = readBlock(lines, i, offsets);
     const add = tokens || (token ? [token] : []);
     if (offsets) add.forEach((t) => { t.offset = offsets[i]; });
     out.push(...add);
@@ -275,14 +278,98 @@ function parseLines(lines, offsets) {
   return out;
 }
 
-// Block tokens for a message; top-level tokens carry `offset`, where the
-// line they begin on starts in `src` (line endings as given).
-export function parseBlocks(src) {
+function splitLines(src) {
   const text = String(src || "");
   const lines = text.replace(/\r\n?/g, "\n").split("\n").map(expandTabs);
   const offsets = [0];
   for (const m of text.matchAll(/\r\n?|\n/g)) offsets.push(m.index + m[0].length);
-  return parseLines(lines, offsets);
+  return { text, lines, offsets };
+}
+
+// Where the line at `at` ends: [its end, where the next line starts].
+function lineEnd(text, at) {
+  const re = /\r\n?|\n/g;
+  re.lastIndex = at;
+  const m = re.exec(text);
+  return m ? [m.index, m.index + m[0].length] : [text.length, text.length];
+}
+
+const lineAt = (text, at) => expandTabs(text.slice(at, lineEnd(text, at)[0]));
+
+// <details> blocks, found on the raw lines before markdown is read: a line
+// that opens one (`<details>` or `<details open>`, then <summary> or
+// nothing) and a closing tag at the end of that line or alone on a later
+// one. Tags in fenced code, inline code and prose never pair up. A node has
+// the line it opens on, the column its body starts at, `end` ([line, column]
+// of its closing tag, none while it is still open) and its children.
+function detailsTree(lines) {
+  const roots = [];
+  const stack = [];
+  let fence = null;
+  lines.forEach((line, n) => {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      return;
+    }
+    if (marker) {
+      fence = marker[1];
+      return;
+    }
+    const opening = line.match(/^ {0,3}<details(\s+open)?\s*>(?=\s*(?:<summary>|$))/i);
+    if (opening && stack.length < 32) {
+      const node = { line: n, col: opening[0].length, open: Boolean(opening[1]), children: [] };
+      (stack.length ? stack[stack.length - 1].children : roots).push(node);
+      stack.push(node);
+    }
+    // A close may follow an inline summary/body, but never a backtick
+    // example or a tag mentioned in ordinary prose.
+    const close = line.match(/<\/details>\s*$/i);
+    if (close && stack.length && (opening || /^ {0,3}<\/details>\s*$/i.test(line))) stack.pop().end = [n, close.index];
+  });
+  return roots;
+}
+
+// The lines between two [line, column] places. The first is read as a line
+// of its own (its leading tabs widen) unless `raw`.
+function linesBetween(lines, [l0, c0], [l1, c1], raw = false) {
+  const out = lines.slice(l0, l1 + 1);
+  out[out.length - 1] = out[out.length - 1].slice(0, c1);
+  out[0] = out[0].slice(c0);
+  if (!raw) out[0] = expandTabs(out[0]);
+  return out;
+}
+
+// Blocks of lines that hold <details>: the markdown around each closed one,
+// which is a "details" token (its summary text and its own blocks). Those
+// carry `offset` at any depth, other tokens on the top level only.
+function parseDetails(lines, offsets, nodes, from, to, top) {
+  const out = [];
+  const plain = (a, b) => out.push(...parseLines(linesBetween(lines, a, b), top ? offsets.slice(a[0], b[0] + 1) : undefined));
+  let at = from;
+  for (const node of nodes) {
+    if (!node.end) continue; // Still open: its lines stay text.
+    plain(at, [node.line, 0]);
+    const inner = linesBetween(lines, [node.line, node.col], node.end, true).join("\n");
+    const summary = inner.match(/^\s*<summary>([^\n]*?)<\/summary>[ \t]*\n?/i);
+    const skip = summary ? summary[0] : "";
+    const breaks = skip.split("\n").length - 1;
+    const body = breaks ? [node.line + breaks, skip.length - skip.lastIndexOf("\n") - 1] : [node.line, node.col + skip.length];
+    out.push({ type: "details", open: node.open, summary: summary ? summary[1].trim() : null,
+      children: parseDetails(lines, offsets, node.children, body, node.end, false), offset: offsets[node.line] });
+    at = [node.end[0], node.end[1] + "</details>".length];
+  }
+  plain(at, to);
+  return out;
+}
+
+// Block tokens for a message; top-level tokens carry `offset`, where the
+// line they begin on starts in `src` (line endings as given), and so do the
+// items of a top-level list and every details token.
+export function parseBlocks(src) {
+  const { text, lines, offsets } = splitLines(src);
+  if (!/<details/i.test(text)) return parseLines(lines, offsets);
+  return parseDetails(lines, offsets, detailsTree(lines), [0, 0], [lines.length - 1, Infinity], true);
 }
 
 // A fence that only counts once its close arrives: a title after the language
@@ -290,16 +377,76 @@ export function parseBlocks(src) {
 // turns paragraphs already read into code, so nothing before it is final.
 const LATE_FENCE = /[^\s`~][ \t]*(?:`{3,}|~{3,})|(?:`{3,}|~{3,})[ \t]*[^\s`~]\S*[ \t]+\S/;
 
-// Where the last top-level block starts. Every block before it is final, so
-// a stream can freeze what it drew for them. 0 while there is one block.
-// `from`: a boundary an earlier call gave for the start of this text. Blocks
-// parse the same from there, so a long message is not read again from its
-// first line on every streamed frame.
-export function stableBoundary(src, from = 0) {
+// Where a stream can freeze what it drew (static/themes/<t>/markdown-stream.js).
+// It passes whole lines only: a line still being typed can change what the
+// lines before it are ("#" is a heading, "#tag" is not).
+// - block: where the last top-level block starts. Every block before it is
+//   final. `from` while there is one block after `from`.
+// - item: where the last item of that block starts when it is a list (its
+//   last row when a table) with items before it, which are final too; else 0.
+// - code: where the body of that block starts when it is a fence still open
+//   at the margin, else 0. Until it closes, its lines only grow.
+// `from` and `item`: cuts an earlier call gave for the start of this text.
+// Blocks parse the same from there, so a long message is not read again from
+// its first line on every streamed frame.
+export function stableBoundary(src, from = 0, item = 0) {
   const text = String(src || "");
-  if (from && LATE_FENCE.test(text)) from = 0;
-  const tokens = parseBlocks(from ? text.slice(from) : text);
-  return tokens.length > 1 ? from + tokens[tokens.length - 1].offset : from;
+  const late = LATE_FENCE.test(text);
+  if (late) from = item = 0;
+  // A closed <details> is one block. One still open stays text, and nothing
+  // from the block its first line falls in is final: it all folds into the
+  // details once the close comes.
+  let start = from;
+  let stop = text.length;
+  let root = -1;
+  let open = false;
+  if (/<details/i.test(text)) {
+    const { lines, offsets } = splitLines(text);
+    for (const node of detailsTree(lines)) {
+      if (!node.end) {
+        stop = offsets[node.line];
+        open = true;
+        break;
+      }
+      const end = offsets[node.end[0]] + node.end[1] + "</details>".length;
+      if (end > start) {
+        start = end;
+        root = offsets[node.line];
+      }
+    }
+  }
+  // The trailing block goes on from its last item: the items before it are
+  // final, so it is read from there. A table's rows read under its head.
+  const resume = item > start && item < stop;
+  let top = start;
+  while (resume && top < stop && !lineAt(text, top).trim()) top = lineEnd(text, top)[1];
+  const head = resume && !listMarker(lineAt(text, top)) ? text.slice(top, lineEnd(text, lineEnd(text, top)[1])[1]) : "";
+  const at = resume ? item : start;
+  const { lines, offsets } = splitLines(head + text.slice(at, stop));
+  const tokens = parseLines(lines, offsets);
+  if (resume && tokens[0]?.type !== (head ? "table" : "list")) return stableBoundary(text, from);
+  const shift = at - head.length;
+  const last = tokens[tokens.length - 1];
+  let block = from;
+  if (tokens.length > 1 || (last && !resume && (open || start > from))) block = shift + last.offset;
+  else if (!last) block = open ? stop : Math.max(root, from);
+  const begins = resume && tokens.length === 1 ? top : shift + (last?.offset || 0);
+  let cut = 0;
+  if (!late && last?.type === "list" && last.items.length > 1) {
+    const next = shift + last.items[last.items.length - 1].offset;
+    const line = lineAt(text, next);
+    // Read from one of its items, a list takes siblings at that item's indent.
+    if (indentOf(line) === indentOf(lineAt(text, begins)) && !isRule(line)) cut = next;
+  } else if (!late && last?.type === "table" && last.rows.length > 1) {
+    // A row is a line, and the table is the last block: its last row is the
+    // last line that is not blank.
+    let end = stop;
+    while (end > 0 && /\s/.test(text[end - 1])) end -= 1;
+    cut = Math.max(text.lastIndexOf("\n", end - 1), text.lastIndexOf("\r", end - 1)) + 1;
+  }
+  if (!cut && resume && tokens.length === 1) cut = item;
+  const code = !open && last?.type === "code" && !last.closed && /[`~]/.test(text[begins] || "") ? lineEnd(text, begins)[1] : 0;
+  return { block, item: cut, code };
 }
 
 // ---- Inline ----

@@ -5,6 +5,7 @@
 // dialog shows what will change, and the change goes through the same route
 // the setting's own form uses. A page can never pick what gets changed.
 import { S, newSession } from './state.js';
+import { ensureArchive } from './sync/stream.js';
 
 const FIELDS = new Set(["backdrop", "project_logo", "folder_color", "project_name", "chat_title"]);
 const FAILED = {
@@ -61,6 +62,14 @@ export function createChoices(ctx) {
     return S.threads.concat(S.archivedThreads || []).find((item) => item.id === spec.chat) || null;
   }
 
+  // A chat not in the active list may be archived: the archive list loads first.
+  async function findThread(spec) {
+    const found = threadOf(spec);
+    if (found || !spec?.chat) return found;
+    await ensureArchive().catch(() => {});
+    return threadOf(spec);
+  }
+
   // The card is an opaque page with no access to /projects: it gets the
   // current logo as a data: URL.
   function logoData(url) {
@@ -92,7 +101,7 @@ export function createChoices(ctx) {
         : { name: spec.project.name, missing: true };
     }
     if (spec.chat) {
-      const thread = threadOf(spec);
+      const thread = await findThread(spec);
       state.chat = thread ? { title: thread.title || "", current: thread.id === S.currentId } : { missing: true };
     }
     return state;
@@ -165,7 +174,7 @@ export function createChoices(ctx) {
       return true;
     },
     async chat_title(spec, option) {
-      const thread = threadOf(spec);
+      const thread = await findThread(spec);
       if (!thread) throw new Error("That chat is no longer in your chats.");
       const question = thread.id === S.currentId ? `Rename this chat to “${option}”?` : `Rename the chat “${thread.title}” to “${option}”?`;
       if (!(await window.fuseConfirm(question, { confirmLabel: "Rename chat" }))) return false;
