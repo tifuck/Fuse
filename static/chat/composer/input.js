@@ -70,7 +70,8 @@ export function createInput(ctx) {
   function resizeInput(typed) {
     // Hidden behind the code-block fields, which fit themselves (blocks.js).
     if (S.input.closest("[data-chat-compose]")?.classList.contains("is-blocks")) {
-      syncComposerExpanded(0, 0);
+      // Expanding moves the fields' padding: they refit on the metrics event.
+      if (syncComposerExpanded(0, 0)) document.dispatchEvent(new CustomEvent("fuse-composer-metrics"));
       return;
     }
     // Placeholder text is excluded from the measurement: engines fold wrapped

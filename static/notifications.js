@@ -6,13 +6,14 @@
    driven by the live chat event socket while this app is open. */
 (() => {
   "use strict";
-  // Signing out drops queued chat messages (static/chat/turns/queue-store.js):
-  // they hold prompt text. Set before the check below, so it runs everywhere.
+  // Signing out drops queued chat messages (static/chat/turns/queue-store.js)
+  // and the new chat's draft copy (static/chat/composer/drafts.js): they hold
+  // prompt text. Set before the check below, so it runs everywhere.
   document.addEventListener("submit", (ev) => {
     if (!(ev.target instanceof HTMLFormElement) || ev.target.getAttribute("action") !== "/logout") return;
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
-      if (key?.startsWith("fuse.chat.queue.")) localStorage.removeItem(key);
+      if (key?.startsWith("fuse.chat.queue.") || key === "fuse.chat.newDraft.v1") localStorage.removeItem(key);
     }
   });
   if (!("serviceWorker" in navigator)) return;
