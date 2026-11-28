@@ -352,7 +352,7 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-artifact-card-open { flex-shrink: 0; color: var(--brass); font-size: 0.8em; }
 /* Console: cards line up with the reply text, past its bullet column. */
 html:where(.is-chat-root[data-chat-view="console"])[data-chat-console="true"] .chat[data-view="console"] .chat-artifact-cards,
-html:where(.is-chat-root[data-chat-view="console"])[data-chat-console="true"] .chat[data-view="console"] .chat-artifact-inline-list { padding-left: calc(var(--console-col) + 0.45rem); }
+html:where(.is-chat-root[data-chat-view="console"])[data-chat-console="true"] .chat[data-view="console"] .chat-artifact-inline-list { margin: 0; padding-left: calc(var(--console-col) + 0.45rem); }
 html:where(.is-chat-root[data-chat-view="console"])[data-chat-console="true"] .chat[data-view="console"] .chat-artifact-card { border-radius: 0; font: var(--console-type)/var(--console-leading) var(--mono); }
 html:where(.is-chat-root[data-chat-view="console"])[data-chat-console="true"] .chat[data-view="console"] .chat-artifact-card-icon { border-radius: 0; }
 @media (max-width: 800px) {

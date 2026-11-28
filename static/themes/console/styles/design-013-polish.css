@@ -17,6 +17,33 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-full { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang:not(.is-expanded) { cursor: pointer; }
 
+/* A running call's line says what it is doing, quieter than a result. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-hang.is-running .chat-console-result-text { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+
+/* "… +N lines" counts what the open adds; opened, every line is there. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-morecount { display: none; }
+
+/* The machine and the clock beside a call share one grey. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+
+/* A truncation note on a call's line is a note, in the clock's grey. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-console-trunc { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+
+/* In run_code's tree the row's gap spaces the clock; its own leading space goes. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-took { white-space: nowrap; }
+
+/* A delivered subagent report's code spans. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-console-report code { color: var(--mist); font: inherit; }
+
+/* With motion reduced the running dot cannot blink: it is a ring instead, so
+   it never looks like a finished call's dot. */
+@media (prefers-reduced-motion: reduce) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step:is(.is-console-call, .is-console-group).is-running > .chat-step-node::after {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--call-live);
+  }
+}
+
 /* Rendered lists in tool output had their markers clipped ("ı." for "1."). */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-chat-log] .chat-step ol { list-style-position: inside; padding-left: 0; }
 

@@ -139,19 +139,22 @@ function renderAssistant(msg, live) {
         deps.saveDisclosures(msg);
         return;
       }
+      // A folded call's line under it opens the call too, as its header does,
+      // inside an opened summary line as well.
+      const folded = !String(window.getSelection() || "").trim() && !event.target.closest("a, button")
+        && event.target.closest(".chat-step.is-console-call > .chat-step-main .chat-console-hang:not(.is-expanded)");
+      const foldedToggle = folded && folded.closest(".chat-step.is-console-call").querySelector(":scope > .chat-step-main > .chat-step-head [data-step-toggle]");
       // An opened summary line has no header in Console (as in Claude Code):
-      // a click on its printed calls folds it back.
-      const openGroup = (event.target.closest(".chat-step.is-console-group.is-console-expanded"));
+      // a click elsewhere on its printed calls folds it back (not one inside a
+      // call's opened output, which is there to read and select).
+      const openGroup = !foldedToggle && !event.target.closest(".chat-console-hang.is-expanded")
+        && event.target.closest(".chat-step.is-console-group.is-console-expanded");
       if (openGroup && !event.target.closest("a, button, input, textarea, [data-copy-tool]") && !String(window.getSelection() || "").trim()) {
         event.preventDefault();
         collapseConsoleGroup(openGroup, msg);
         return;
       }
-      // A folded call's line under it opens the call too, as its header does.
-      const folded = !String(window.getSelection() || "").trim() && !event.target.closest("a, button")
-        && event.target.closest(".chat-step.is-console-call > .chat-step-main .chat-console-hang:not(.is-expanded)");
-      const btn = event.target.closest("[data-step-toggle]")
-        || (folded && folded.closest(".chat-step.is-console-call").querySelector(":scope > .chat-step-main > .chat-step-head [data-step-toggle]"));
+      const btn = event.target.closest("[data-step-toggle]") || foldedToggle;
       if (!btn || event.target.closest(".chat-step-open")) return;
       if ((event.target.closest("a"))) return;
       const li = btn.closest("[data-step]");
@@ -202,6 +205,12 @@ function renderAssistant(msg, live) {
       }
       if (open) tailConsoleOutput(li);
       deps.saveDisclosures(msg);
+    });
+    // Agent tree rows are role=button: Enter and Space open the agent.
+    article.addEventListener("keydown", (event) => {
+      if ((event.key !== "Enter" && event.key !== " ") || !event.target.matches?.("li.chat-console-agent[data-open-agent]")) return;
+      event.preventDefault();
+      event.target.click();
     });
     deps.updateAssistant(article, msg, live);
     return article;

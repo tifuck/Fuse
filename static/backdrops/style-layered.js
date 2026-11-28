@@ -21,16 +21,33 @@ function canvas(W, H) {
 
 const TILE = 160;
 
-function strip(s, top, bottom = s.h, period = 1.3) {
+// A layer's painting and cropping (tens of milliseconds for a whole scene)
+// waits on s.bake when the engine starts a scene a step at a time; anything
+// else (a resize, a picker preview) bakes at once.
+function bake(s, fn) {
+  if (s.bake) s.bake.push(fn);
+  else fn();
+}
+
+// A strip's rows, without its canvas yet (draft).
+function rows(s, top, bottom = s.h, period = 1.3) {
   const { dpr } = s;
   const SW = Math.round(s.w * dpr);
   const W = Math.max(SW, Math.ceil(s.w * dpr * period));
   const Y0 = Math.max(0, Math.floor(top * dpr));
   const Y1 = Math.max(Y0 + 1, Math.min(Math.round(s.h * dpr), Math.ceil(bottom * dpr)));
-  const c = canvas(W, Y1 - Y0);
+  return { W, P: W / dpr, X0: 0, Y0, Y1, y1: Y1 / dpr };
+}
+
+function draft(s, L) {
+  const c = canvas(L.W, L.Y1 - L.Y0);
   const g = c.getContext("2d", { willReadFrequently: true });
-  g.setTransform(dpr, 0, 0, dpr, 0, -Y0);
-  return { c, g, W, P: W / dpr, X0: 0, Y0, Y1, y1: Y1 / dpr };
+  g.setTransform(s.dpr, 0, 0, s.dpr, 0, -L.Y0);
+  return Object.assign(L, { c, g });
+}
+
+function strip(s, top, bottom = s.h, period = 1.3) {
+  return draft(s, rows(s, top, bottom, period));
 }
 
 // A fixed rectangle of the screen (CSS px), for static overlays.
@@ -233,9 +250,10 @@ function highest(top, P, step = 2) {
 function ridge(s, st, top, solid, col, shade, paint, v, span, bob) {
   const prev = st.layers[st.layers.length - 1];
   const ext = shade.blur * 1.6 + Math.abs(shade.dy || 0);
-  const L = strip(s, top - ext, Math.max(solid, prev ? prev.L.y1 : 0));
-  paper(s, L, paint, shade);
-  st.layers.push({ L: crop(L, col, span, ext, s.dpr), v, bob });
+  const L = rows(s, top - ext, Math.max(solid, prev ? prev.L.y1 : 0));
+  st.layers.push({ L, v, bob });
+  bake(s, () => paper(s, draft(s, L), paint, shade));
+  bake(s, () => crop(L, col, span, ext, s.dpr));
 }
 
 // A sky: a vertical gradient as runs of device rows of one colour (what a
@@ -761,7 +779,8 @@ export const ringplanet = {
       gg.restore();
     };
     ringHalf(rb.g, false);
-    st.ringBack = crop(rb);
+    st.ringBack = rb;
+    bake(s, () => crop(rb));
     // The shade and the front half of the ring.
     const fp = patch(s, p.x - out, p.y - out, p.x + out, p.y + out);
     const f = fp.g;
@@ -778,7 +797,8 @@ export const ringplanet = {
     f.arc(p.x, p.y, R, 0, TAU);
     f.fill();
     ringHalf(f, true);
-    st.front = crop(fp);
+    st.front = fp;
+    bake(s, () => crop(fp));
     const N = 84;
     st.cos = Float32Array.from({ length: N + 1 }, (_, j) => Math.cos(Math.PI - (Math.PI * j) / N));
     st.sin = Float32Array.from({ length: N + 1 }, (_, j) => Math.sin(Math.PI - (Math.PI * j) / N));
@@ -957,7 +977,15 @@ export const cloudscape = {
 // edge, each step reaching less far up, so the curtain is bright at its foot
 // and fades upward in paper-thin layers. Baked per band into a patch a little
 // wider than the screen (it sways), dimmed through the reading column.
-function curtain(s, bands, shore = 0, steps = 4, dim = 1) {
+// The band fills in once it bakes.
+function curtain(s, ...args) {
+  const L = {};
+  bake(s, () => Object.assign(L, paintCurtain(s, ...args)));
+  bake(s, () => crop(L));
+  return L;
+}
+
+function paintCurtain(s, bands, shore = 0, steps = 4, dim = 1) {
   const { w, h } = s;
   const pad = Math.min(w, h) * 0.04;
   let lo = Infinity;
@@ -1002,7 +1030,7 @@ function curtain(s, bands, shore = 0, steps = 4, dim = 1) {
   }
   g.fillStyle = gr;
   g.fillRect(0, 0, L.c.width, L.c.height);
-  return crop(L);
+  return L;
 }
 
 // A band's motion: slow sway, bob and breathing, all pure functions of t.
@@ -1086,26 +1114,29 @@ export const auroralake = {
       const shade = { color: "rgba(0,4,6,0.5)", blur: m * 0.018, dy: -m * 0.003 };
       const ext = shade.blur * 1.6 + Math.abs(shade.dy);
       const hiY = highest(top, P);
-      const up = strip(s, hiY - ext, shore);
-      paper(s, up, (pg, x0, x1) => {
-        pg.fillStyle = col;
-        profile(pg, top, x0, x1, shore + 2);
-      }, shade);
+      const up = rows(s, hiY - ext, shore);
       const rcol = mixHex(col, LAKE.lake, 0.5);
-      const down = strip(s, shore, Math.min(h, 2 * shore - hiY + ext));
-      down.g.translate(0, 2 * shore);
-      down.g.scale(1, -1);
-      down.g.fillStyle = rcol;
-      profile(down.g, top, 0, down.P, shore + 2);
+      const down = rows(s, shore, Math.min(h, 2 * shore - hiY + ext));
       down.up = true;
       const span2 = along(top);
-      st.hills.push({
-        L: crop(up, col, span2, ext, s.dpr),
-        R: crop(down, rcol, (x0, x1) => {
+      st.hills.push({ L: up, R: down, v: speed(s, [0.6, 1.4][i]) });
+      bake(s, () => {
+        paper(s, draft(s, up), (pg, x0, x1) => {
+          pg.fillStyle = col;
+          profile(pg, top, x0, x1, shore + 2);
+        }, shade);
+        draft(s, down);
+        down.g.translate(0, 2 * shore);
+        down.g.scale(1, -1);
+        down.g.fillStyle = rcol;
+        profile(down.g, top, 0, down.P, shore + 2);
+      });
+      bake(s, () => {
+        crop(up, col, span2, ext, s.dpr);
+        crop(down, rcol, (x0, x1) => {
           const [a, b] = span2(x0, x1);
           return [2 * shore - b, 2 * shore - a];
-        }, 1, s.dpr),
-        v: speed(s, [0.6, 1.4][i]),
+        }, 1, s.dpr);
       });
     });
     const n = Math.max(16, Math.min(48, Math.round((w * (h - shore)) / 8000)));

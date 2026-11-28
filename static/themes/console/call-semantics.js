@@ -213,10 +213,13 @@ function ccErrorFold(lines, tail = false) {
     if (!/^(Error|Cancelled|Not run): /.test(all[0])) all[0] = `Error: ${all[0]}`;
     // Folded, one line: the error, and for a command its newest output line.
     const rest = all.slice(1);
-    const last = tail ? ccFlat((rest.findLast((line) => line.trim()) || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")) : "";
+    // An error line that ends in a colon introduces the lines under it: the
+    // last of them is what went wrong ("regex parse error:" … "unclosed group").
+    const lead = /:\s*$/.test(all[0]);
+    const last = tail || lead ? ccFlat((rest.findLast((line) => line.trim()) || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")) : "";
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
     return {
-      status: last ? `${all[0]} — ${last}` : all[0],
+      status: last ? (lead ? `${all[0].replace(/\s+$/, "")} ${last}` : `${all[0]} — ${last}`) : all[0],
       preview: "",
       full: rest.some((line) => line.trim()) ? html(rest) : "",
       keep: true,

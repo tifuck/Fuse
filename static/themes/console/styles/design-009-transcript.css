@@ -76,7 +76,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tool-md.chat-md { display: block; }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tool-md.chat-md::before { content: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-tool-md, .chat-compact-handoff).chat-md::before { content: none; }
 
 html:is( [data-chat-console="true"]) .chat-view-menu { --ap-ui: var(--mono); }
 
@@ -184,7 +184,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 /* Touch screens keep :hover on the last tapped line, which then stayed bright
    after it folded. */
 @media (hover: hover) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-done:hover .chat-step-label { color: var(--mist); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group > .chat-step-main > .chat-step-head > button.chat-step-toggle:hover { background: var(--con-hover); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-done > .chat-step-main > .chat-step-head > button.chat-step-toggle:hover .chat-step-label { color: var(--mist); }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group > .chat-step-main > .chat-console-hang {
@@ -231,6 +232,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main {
   grid-column: 1;
+}
+
+/* Focused, it comes back on the text column, where it sat folded. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-step-head:has(:focus-visible) {
+  padding-left: calc(var(--console-col) + 0.45rem);
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-console-bundle {
