@@ -524,7 +524,7 @@ class VersionedStaticFiles(StaticFiles):
             request_headers = dict(
                 (k.decode("latin-1").lower(), v.decode("latin-1")) for k, v in scope.get("headers") or []
             )
-            found = await asyncio.to_thread(static_assets.served, path, "gzip" in request_headers.get("accept-encoding", ""))
+            found = await asyncio.to_thread(static_assets.served, path, request_headers.get("accept-encoding", ""))
             if found:
                 version, body, encoding = found
                 # Only the current bytes are immutable under their version. A
@@ -532,7 +532,9 @@ class VersionedStaticFiles(StaticFiles):
                 # it gets today's file, which must not be cached as that URL.
                 if versioned and (b"v=" + version.encode()) not in scope.get("query_string", b"").split(b"&"):
                     cache = "no-cache"
-                etag = f'"{version}"'
+                # Each coding is its own representation: a validator for the
+                # gzip bytes must never revalidate a cached br copy.
+                etag = f'"{version}-{encoding}"' if encoding else f'"{version}"'
                 media = "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8"
                 headers = {"ETag": etag, "Cache-Control": cache, "Vary": "Accept-Encoding"}
                 if encoding:
