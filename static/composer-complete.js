@@ -25,17 +25,21 @@
 
   function insideFenceOrUrl(text, caret) {
     const before = text.slice(0, caret);
-    const lines = before.split("\n");
-    const line = lines.pop() || "";
+    const nl = before.lastIndexOf("\n");
+    const line = before.slice(nl + 1);
+    const above = nl < 0 ? "" : before.slice(0, nl);
     // An open fence above the caret: a bare line of the same character, at least as long, closes it.
-    let fence = "";
-    for (const l of lines) {
-      const m = l.match(/^\s*(`{3,}|~{3,})(.*)$/);
-      if (!m) continue;
-      if (!fence) fence = m[1];
-      else if (m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = "";
+    // Only text with a fence in it is read line by line.
+    if (above.includes("```") || above.includes("~~~")) {
+      let fence = "";
+      for (const l of above.split("\n")) {
+        const m = l.match(/^\s*(`{3,}|~{3,})(.*)$/);
+        if (!m) continue;
+        if (!fence) fence = m[1];
+        else if (m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = "";
+      }
+      if (fence) return true;
     }
-    if (fence) return true;
     let ticks = 0;
     for (const ch of line) if (ch === "`") ticks += 1;
     if (ticks % 2 === 1) return true;
@@ -43,12 +47,30 @@
     return false;
   }
 
-  function knownPathStrings(ctx) {
+  // A known path as a token is matched against it: in lower case, and with
+  // every separator a "/" (a token may start at any of its segments).
+  function pathEntry(text) {
+    const low = text.toLowerCase();
+    return { text, low, norm: low.replace(/\\/g, "/") };
+  }
+
+  // Entries of a listing or a traces list, made once per list rather than on
+  // every keystroke: a long transcript holds thousands of paths.
+  const indexed = new WeakMap();
+  function entriesOf(list, strings) {
+    if (!list || typeof list !== "object") return [];
+    let entries = indexed.get(list);
+    if (!entries) {
+      entries = strings(list).filter(Boolean).map(pathEntry);
+      indexed.set(list, entries);
+    }
+    return entries;
+  }
+
+  function listingStrings(listing) {
     const out = [];
-    const listing = ctx && ctx.listing;
-    const base = listing && listing.path;
-    for (const entry of (listing && listing.entries) || []) {
-      const full = joinPath(base, entry.name);
+    for (const entry of listing.entries || []) {
+      const full = joinPath(listing.path, entry.name);
       out.push(full);
       out.push(String(entry.name || ""));
       if (entry.kind === "dir" || entry.kind === "directory") {
@@ -56,33 +78,44 @@
         out.push(String(entry.name || "") + "/");
       }
     }
-    for (const t of (ctx && ctx.traces) || []) {
+    return out;
+  }
+
+  function traceStrings(traces) {
+    const out = [];
+    for (const t of traces) {
       for (const key of ["path", "cwd", "pattern"]) {
         if (t && t[key]) out.push(String(t[key]));
       }
     }
+    return out;
+  }
+
+  function knownPaths(ctx) {
+    const out = [];
     for (const a of (ctx && ctx.attachments) || []) {
       const name = a && (a.name || a.filename || a.path);
       if (name) out.push(String(name));
     }
     if (ctx && ctx.project && ctx.project.remote_path) out.push(String(ctx.project.remote_path));
-    return out.filter(Boolean);
+    return entriesOf(ctx && ctx.listing, listingStrings)
+      .concat(entriesOf(ctx && ctx.traces, traceStrings), out.map(pathEntry));
+  }
+
+  function entryMatches(entry, t, bare) {
+    if (entry.low.startsWith(t) || entry.low === bare) return true;
+    // A suffix from a segment start: an occurrence at the start or after a "/".
+    for (let at = entry.norm.indexOf(t); at >= 0; at = entry.norm.indexOf(t, at + 1)) {
+      if (at === 0 || entry.norm[at - 1] === "/") return true;
+    }
+    return false;
   }
 
   function tokenMatchesKnown(token, known) {
     const t = token.toLowerCase();
     if (!t) return false;
-    return known.some((p) => {
-      const pl = String(p || "").toLowerCase();
-      if (!pl) return false;
-      if (pl.startsWith(t) || pl === t.replace(/\/$/, "")) return true;
-      const parts = pl.split(/[\\/]/);
-      for (let i = 0; i < parts.length; i += 1) {
-        const suffix = parts.slice(i).join("/");
-        if (suffix.startsWith(t)) return true;
-      }
-      return false;
-    });
+    const bare = t.replace(/\/$/, "");
+    return known.some((entry) => entry.low && entryMatches(entry, t, bare));
   }
 
   function trigger(text, caret, ctx) {
@@ -111,8 +144,7 @@
     if (start === 0 && token.startsWith("/")) return null;
     const isRel = /^(?:\.\.?|~)(?:\/[A-Za-z0-9._/-]*)?$/.test(token) && token.includes("/");
     const isAbsMid = start > 0 && /^\/[A-Za-z0-9._/-]*$/.test(token);
-    const known = knownPathStrings(ctx);
-    const knownHit = token.includes("/") && tokenMatchesKnown(token, known);
+    const knownHit = token.includes("/") && tokenMatchesKnown(token, knownPaths(ctx));
     if (isRel || isAbsMid || knownHit) {
       return { kind: "path", query: token, start, end: caret };
     }
@@ -129,6 +161,24 @@
     return score;
   }
 
+  // The `n` best rows in sort order (score, then text; ties keep their
+  // order), as a stable sort and slice would give, without sorting every row:
+  // a long transcript offers thousands. Collator.compare is localeCompare.
+  const collator = new Intl.Collator();
+  function best(rows, q, n = 12) {
+    const order = (a, b) => b.score - a.score || collator.compare(a.row.text, b.row.text);
+    const top = [];
+    for (const row of rows) {
+      const item = { row, score: scoreItem(row, q) };
+      if (top.length === n && order(item, top[n - 1]) >= 0) continue;
+      let i = top.length;
+      while (i > 0 && order(item, top[i - 1]) < 0) i -= 1;
+      top.splice(i, 0, item);
+      if (top.length > n) top.pop();
+    }
+    return top.map((item) => item.row);
+  }
+
   function items(trig, ctx) {
     if (!trig) return [];
     ctx = ctx || {};
@@ -137,23 +187,39 @@
     return [];
   }
 
+  const mentionKey = (row) => row.kind + ":" + row.insert.toLowerCase();
+
+  // What a traces list offers the @ palette, made once per list: its rows
+  // without repeats, their keys, and their text in lower case for the filter.
+  const mentions = new WeakMap();
+  function traceMentions(traces) {
+    let made = mentions.get(traces);
+    if (!made) {
+      const rows = [];
+      traces.forEach((t, idx) => {
+        for (const key of ["path", "cwd", "pattern"]) {
+          if (!t[key]) continue;
+          rows.push({
+            kind: "file",
+            text: String(t[key]),
+            insert: String(t[key]),
+            hint: key === "cwd" ? "cwd" : "file",
+            recent: idx < 8,
+          });
+        }
+      });
+      const items = unique(rows, mentionKey).map((row) => ({ row, text: row.text.toLowerCase(), insert: row.insert.toLowerCase() }));
+      made = { items, keys: new Set(items.map((item) => mentionKey(item.row))) };
+      mentions.set(traces, made);
+    }
+    return made;
+  }
+
   function atItems(query, ctx) {
     const q = String(query || "").toLowerCase();
+    const traced = traceMentions(ctx.traces || []);
     const rows = [];
     const listing = ctx.listing;
-    const traces = ctx.traces || [];
-    traces.forEach((t, idx) => {
-      for (const key of ["path", "cwd", "pattern"]) {
-        if (!t[key]) continue;
-        rows.push({
-          kind: "file",
-          text: String(t[key]),
-          insert: String(t[key]),
-          hint: key === "cwd" ? "cwd" : "file",
-          recent: idx < 8,
-        });
-      }
-    });
     (ctx.attachments || []).forEach((a) => {
       const name = a.name || a.filename || a.path;
       if (!name) return;
@@ -195,25 +261,25 @@
       if (!slug) return;
       rows.push({ kind: "skill", text: slug, insert: slug, hint: s.description || "skill" });
     });
-    const filtered = unique(rows, (row) => row.kind + ":" + row.insert.toLowerCase())
-      .filter((row) => !q || row.text.toLowerCase().includes(q) || row.insert.toLowerCase().includes(q));
-    filtered.sort((a, b) => scoreItem(b, q) - scoreItem(a, q) || a.text.localeCompare(b.text));
-    if (!q) return filtered.slice(0, 12);
-    return filtered.slice(0, 12);
+    // The traces' rows come first, so another row with the same key gives way.
+    const filtered = traced.items.filter((item) => !q || item.text.includes(q) || item.insert.includes(q)).map((item) => item.row)
+      .concat(unique(rows, mentionKey).filter((row) => !traced.keys.has(mentionKey(row))
+        && (!q || row.text.toLowerCase().includes(q) || row.insert.toLowerCase().includes(q))));
+    return best(filtered, q);
   }
 
   function pathItems(query, ctx) {
     const q = String(query || "");
-    const known = knownPathStrings(ctx);
+    const ql = q.toLowerCase();
     const rows = [];
-    known.forEach((p) => {
-      if (!tokenMatchesKnown(q, [p]) && !String(p).toLowerCase().includes(q.toLowerCase())) return;
-      rows.push({ kind: "file", text: p, insert: p, hint: "path" });
+    knownPaths(ctx).forEach((entry) => {
+      if (!tokenMatchesKnown(q, [entry]) && !entry.low.includes(ql)) return;
+      rows.push({ kind: "file", text: entry.text, insert: entry.text, hint: "path" });
     });
     const listing = ctx.listing;
     ((listing && listing.entries) || []).forEach((entry) => {
       const full = joinPath(listing.path, entry.name);
-      if (!tokenMatchesKnown(q, [full, entry.name])) return;
+      if (!tokenMatchesKnown(q, [pathEntry(full), pathEntry(String(entry.name || ""))])) return;
       rows.push({
         kind: "file",
         text: full,
@@ -222,8 +288,7 @@
       });
     });
     const filtered = unique(rows, (row) => row.insert.toLowerCase());
-    filtered.sort((a, b) => scoreItem(b, q) - scoreItem(a, q) || a.text.localeCompare(b.text));
-    return filtered.slice(0, 12);
+    return best(filtered, q);
   }
 
   function history(ctx) {

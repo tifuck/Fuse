@@ -330,13 +330,16 @@ function consoleMonitorEventHtml(trace, key) {
 // opens the agent's pane.
 function consoleAgentNoticeHtml(trace, key) {
     const label = deps.ccFlat(trace.description) || "subagent";
+    // A resume notice (the user restarted the child) is not a report.
+    const resumed = trace.state === "running";
     const stopped = trace.status === "interrupted";
     const failed = trace.status === "error";
-    const head = stopped ? `Agent “${label}” was stopped`
+    const head = resumed ? `Agent “${label}” was resumed`
+      : stopped ? `Agent “${label}” was stopped`
       : failed ? `Agent “${label}” failed: ${deps.ccClip(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, "") || "Unknown error", 160)}`
       : `Agent “${label}” finished`;
-    const tone = stopped ? "gold" : failed ? "red" : "green";
-    const body = failed ? "" : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
+    const tone = resumed ? "plain" : stopped ? "gold" : failed ? "red" : "green";
+    const body = failed || resumed ? "" : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
     const lines = body ? body.split("\n") : [];
     // The preview is the report's first lines of text; the whole report,
     // blank lines included, opens in place.

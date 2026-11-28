@@ -1,9 +1,11 @@
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function ccTurnLineHtml(msg, latest) {
-    if (msg.elapsedMs == null) return "";
-    const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
     const head = `<span class="chat-console-turn-mark" aria-hidden="true">✻</span> `;
+    // A run that died (the server restarted, its worker was lost) has no
+    // clock; it still says how it ended.
+    if (msg.elapsedMs == null) return msg.stopped || msg.error ? `${head}<span>${msg.stopped ? "Stopped" : "Failed"}</span>` : "";
+    const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
     if (pendingAgents) {
       return `${head}<span>Waiting for <b>${pendingAgents}</b> background ${pendingAgents === 1 ? "agent" : "agents"} to finish</span>`;
     }

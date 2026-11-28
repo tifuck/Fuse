@@ -337,10 +337,12 @@ function consoleMonitorEventHtml(trace, key) {
 // opens the agent's pane.
 function consoleAgentNoticeHtml(trace, key) {
     const label = deps.ccFlat(trace.description) || "subagent";
+    // A resume notice (the user restarted the child) is not a report.
+    const resumed = trace.state === "running";
     const stopped = trace.status === "interrupted";
     const failed = trace.status === "error";
-    const tone = stopped ? "gold" : failed ? "red" : "green";
-    const body = failed
+    const tone = resumed ? "plain" : stopped ? "gold" : failed ? "red" : "green";
+    const body = resumed ? "" : failed
       ? deps.ccClip(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, "") || "Unknown error", 160)
       : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
     const lines = body ? body.split("\n") : [];
@@ -363,7 +365,7 @@ function consoleAgentNoticeHtml(trace, key) {
     return (
       `<li class="chat-step is-console-notice is-agent-report is-${tone}${hidden ? " is-event" : ""}" data-agent-report="${deps.escapeHtml(trace.child_id || "")}"${hidden ? ` data-step="${deps.escapeHtml(key)}"` : ""}>` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main">${tailNoteHtml("agent", deps.escapeHtml(label), stopped ? "stopped" : failed ? "failed" : "finished", Boolean(hidden), open)}${preview}${reveal}</div></li>`
+      `<div class="chat-step-main">${tailNoteHtml("agent", deps.escapeHtml(label), resumed ? "resumed" : stopped ? "stopped" : failed ? "failed" : "finished", Boolean(hidden), open)}${preview}${reveal}</div></li>`
     );
   }
 

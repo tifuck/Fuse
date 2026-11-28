@@ -207,6 +207,7 @@ export function createConsoleTheme(runtime) {
     get shortToolText() { return theme.shortToolText; },
     get structuredToolHtml() { return theme.structuredToolHtml; },
     get toolBackground() { return runtime.toolBackground; },
+    get toolImage() { return theme.toolImage; },
     get toolImageHtml() { return theme.toolImageHtml; },
     get toolImageInfo() { return theme.toolImageInfo; },
     get toolPresentation() { return runtime.toolPresentation; },

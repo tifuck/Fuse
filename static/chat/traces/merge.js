@@ -473,7 +473,7 @@ export function createMerge(ctx) {
       (msg) =>
         Array.isArray(msg.tools) &&
         msg.tools.some(
-          (t) => t && (["running", "progress", "queued"].includes(t.status) || executionPending(t)) && executionIdentity(t) && isShellExecTool(t.name)
+          (t) => t && (["running", "progress", "queued"].includes(t.status) || executionPending(t)) && executionIdentity(t) && (isShellExecTool(t.name) || t.name === "run_code")
         )
     );
   }
@@ -487,12 +487,15 @@ export function createMerge(ctx) {
       if (msg.role !== "assistant" || !Array.isArray(msg.tools)) return;
       msg.tools.forEach((trace) => {
         if (!trace || (!executionPending(trace) && !["running", "progress", "queued"].includes(trace.status)) || !executionIdentity(trace)) return;
-        if (!["run_terminal_command", "monitor"].includes(trace.name)) return;
+        if (!["run_terminal_command", "monitor", "run_code"].includes(trace.name)) return;
         const job = done.get(String(executionIdentity(trace)));
-        if (!job || !["completed", "timed_out", "failed", "error", "cancelled", "interrupted", "lost"].includes(job.state) &&
-            !(["running", "cancelling"].includes(job.state) && typeof job.output === "string")) return;
+        const ended = job && ["completed", "timed_out", "failed", "error", "cancelled", "interrupted", "lost"].includes(job.state);
+        if (!job || !ended && (trace.name === "run_code" || !(["running", "cancelling"].includes(job.state) && typeof job.output === "string"))) return;
+        // A run_code moved to the background keeps its own code, calls and
+        // output; its job settles only how it ended.
+        const own = trace.name === "run_code" ? { id: job.id, command_id: job.command_id, child_id: job.child_id, state: job.state, exit_code: job.exit_code, duration_ms: job.duration_ms, error: job.error } : job;
         applyCommandResult(trace, {
-          ...job,
+          ...own,
           state: job.state === "completed" ? "completed" : job.state,
           exit_code: job.exit_code != null && Number.isFinite(Number(job.exit_code)) ? Number(job.exit_code) : null,
           duration_ms: job.duration_ms != null && Number.isFinite(Number(job.duration_ms)) ? Number(job.duration_ms) : null,

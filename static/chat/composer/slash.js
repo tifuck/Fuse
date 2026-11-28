@@ -4,6 +4,9 @@ import { escapeHtml } from '../core.js';
 
 const SLASH_MAX = 24;
 const STASH_MAX = 20;
+// A project folder's listing is read again after this; a failed read sooner.
+const LISTING_TTL = 5 * 60 * 1000;
+const LISTING_RETRY = 30 * 1000;
 
 // [key, text] newest first: keys are "stash:<base36 time><random>".
 function readStash() {
@@ -140,6 +143,25 @@ export function createSlash(ctx) {
     }
   }
 
+    // Every call of the transcript, gathered again only when it changes (a
+    // chat opened, a message or a call added or replaced at the end), not on
+    // every keystroke. The same list each time also lets the path palette
+    // index it once.
+    let traceList = null;
+
+    function transcriptTraces() {
+    const messages = S.messages;
+    const last = messages[messages.length - 1];
+    const lastCall = last && last.tools ? last.tools[last.tools.length - 1] : null;
+    let calls = 0;
+    for (const m of messages) calls += m.tools ? m.tools.length : 0;
+    const t = traceList;
+    if (!t || t.messages !== messages || t.length !== messages.length || t.calls !== calls || t.last !== last || t.lastCall !== lastCall) {
+      traceList = { messages, length: messages.length, calls, last, lastCall, traces: messages.flatMap((m) => m.tools || []) };
+    }
+    return traceList.traces;
+  }
+
     function getComposerContext() {
     const userMsgs = S.messages.filter((m) => m.role === "user" && !m.auto);
     return {
@@ -149,7 +171,7 @@ export function createSlash(ctx) {
       threads: S.threads,
       projects: S.projects,
       project: sidebar.sessionProject(),
-      traces: S.messages.flatMap((m) => m.tools || []),
+      traces: transcriptTraces(),
       attachments: S.pendingAttachments.concat(userMsgs.flatMap((m) => m.attachments || [])),
       prompts: userMsgs.map((m) => m.content),
       listing: S.projectListingCache,
@@ -173,23 +195,60 @@ export function createSlash(ctx) {
     return S.slashMenu && !S.slashMenu.hidden && S.slashKind !== "slash";
   }
 
-    async function refreshProjectListing() {
-    S.projectListingCache = null;
+    // The project folder's top level for the @ and path palettes, kept per
+    // machine and folder across chats ({ at, ok, pending, listing }). Opening
+    // a project chat reads nothing remote: the folder is listed the first time
+    // a palette may need it, and again once the listing is LISTING_TTL old.
+    const listings = new Map();
+
+    function boundListing() {
     const bound = sidebar.sessionProject();
-    if (!bound || S.config.vault === "locked" || !bound.host_id) return;
+    if (!bound || S.config.vault === "locked" || !bound.host_id) return null;
+    return { bound, key: `${bound.host_id}:${bound.remote_path || ""}` };
+  }
+
+    // A chat was opened or its project moved: show what is known of its folder.
+    function refreshProjectListing() {
+    const target = boundListing();
+    const held = target && listings.get(target.key);
+    S.projectListingCache = held ? held.listing : null;
+  }
+
+    async function loadProjectListing() {
+    const target = boundListing();
+    if (!target) return;
+    const { bound, key } = target;
+    const held = listings.get(key);
+    if (held && held.listing) S.projectListingCache = held.listing;
+    if (held && (held.pending || Date.now() - held.at < (held.ok ? LISTING_TTL : LISTING_RETRY))) return;
+    const entry = { at: 0, ok: false, pending: true, listing: held ? held.listing : null };
+    listings.set(key, entry);
     const project = (p) => p && `${p.host_id}:${p.project_id}`;
     try {
       const data = await net.api(`/hosts/${bound.host_id}/browse`, {
         method: "POST",
         body: JSON.stringify({ path: bound.remote_path || "" }),
       });
-      // Another chat may be open now: keep the listing only for its project.
-      if (project(sidebar.sessionProject()) !== project(bound)) return;
-      S.projectListingCache = {
+      entry.listing = {
         path: data.path || bound.remote_path,
         entries: (data.entries || []).slice(0, 200),
       };
+      entry.ok = true;
     } catch (_) {}
+    entry.at = Date.now();
+    entry.pending = false;
+    // Another chat may be open now: keep the listing only for its project.
+    if (!entry.ok || project(sidebar.sessionProject()) !== project(bound)) return;
+    S.projectListingCache = entry.listing;
+    // The palette the word under the caret asked for, now with the folder.
+    if (S.form.contains(document.activeElement) && wantsListing()) renderComposerSuggestions();
+  }
+
+    // An @, or a word with a "/" (a path the folder may complete); not a URL.
+    function wantsListing() {
+    const before = S.input.value.slice(0, S.input.selectionStart);
+    const word = before.slice(before.search(/\S*$/));
+    return /[@/]/.test(word) && !word.includes("://");
   }
 
     function acceptPaletteItem(item) {
@@ -355,6 +414,7 @@ export function createSlash(ctx) {
     }
     const palettesOn = composerPrefs().palettes;
     if (palettesOn && window.FuseComposerComplete) {
+      if (wantsListing()) loadProjectListing();
       const t = FuseComposerComplete.trigger(S.input.value, S.input.selectionStart, getComposerContext());
       if (t && t.kind === "at") {
         S.slashIndex = 0;
@@ -505,6 +565,7 @@ export function createSlash(ctx) {
     extraPaletteOpen,
     filteredSlash,
     getComposerContext,
+    loadProjectListing,
     openHistoryPeek,
     refreshProjectListing,
     refreshSkills,
