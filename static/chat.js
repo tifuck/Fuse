@@ -14,6 +14,7 @@ import { createArtifacts } from './chat/artifacts.js';
 import { createTranscript } from './chat/transcript.js';
 import { createSidebar } from './chat/sidebar.js';
 import { createSync } from './chat/sync.js';
+import { ensureArchive } from './chat/sync/stream.js';
 import { createAgents } from './chat/agents.js';
 import { createComposer } from './chat/composer.js';
 import { createTurns } from './chat/turns.js';
@@ -2018,7 +2019,17 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   }
 
     if (S.archivedBtn) {
-    S.archivedBtn.addEventListener("click", () => {
+    // The archive list loads the first time the archive is opened.
+    let archiveOpening = false;
+    S.archivedBtn.addEventListener("click", async () => {
+      if (archiveOpening) return;
+      if (!S.showArchived && !S.archiveLoaded) {
+        archiveOpening = true;
+        try { await ensureArchive(); } catch (error) {
+          sync.showFailure("Could not load the archived chats", error);
+          return;
+        } finally { archiveOpening = false; }
+      }
       S.showArchived = !S.showArchived;
       sidebar.renderHistory();
     });

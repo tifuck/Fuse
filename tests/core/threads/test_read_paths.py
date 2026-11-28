@@ -252,3 +252,24 @@ def test_the_chat_page_carries_what_its_first_reads_asked_for(fresh_db):
     assert config["notifications"] == status
     assert config["web_machines"] == (None if config["web"] else 0)
     assert all(isinstance(family["pool"], bool) for family in config["families"])
+
+
+def test_the_sync_counts_the_archive_by_kind_without_listing_it(fresh_db):
+    from tests.core.auth._support import sign_in, web_client
+
+    uid = make_user()
+    shelved = [chats.create_thread(uid, model="offline", title=f"Old {n}")["id"] for n in range(3)]
+    chats.create_thread(uid, model="offline", title="Open")
+    for tid in shelved:
+        chats.update_thread(uid, tid, archived=True)
+    db.execute("UPDATE chat_threads SET kind='project' WHERE id=?", (pk(uid, shelved[0]),))
+
+    with web_client() as web:
+        sign_in(web, uid)
+        synced = web.get("/chat/sync").json()
+        counted = web.get("/chat/threads?counts=1").json()
+        listed = web.get("/chat/threads?archived=1").json()["archived"]
+
+    assert synced["archived_counts"] == counted["archived_counts"] == {"chat": 2, "project": 1}
+    assert [t["title"] for t in synced["threads"]] == ["Open"] and "archived" not in synced
+    assert len(listed) == 3

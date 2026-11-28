@@ -45,10 +45,30 @@ export function sendThreadView() {
   } catch (_) {}
 }
 
+// The archive list loads when the page first needs it: the archived view, a
+// chat or project session that is not in the active list, a card that names
+// one. Until then the Archived button shows the counts the sync carried
+// (S.archivedCounts), read again when a row's place in the archive changes
+// in a way this page cannot count.
+let archive = null;
+
+export function ensureArchive() {
+  return archive ? archive.ensure() : Promise.resolve();
+}
+
+export function archiveMayHaveChanged() {
+  archive?.stale();
+}
+
 export function createStream(ctx) {
   const { agents, apply, composer, context, net, notices, perms, persist, picker, secrets, sidebar, status, traces, transcript, turns, ui } = ctx;
   // Chats thread events named while the archive list was loading (loadArchive).
   let archiveTouched = null;
+  // The newest archive load, and the debounced read of the counts.
+  let archiveLoad = null;
+  let countsTimer = 0;
+  S.archiveLoaded = false;
+  S.archivedCounts = null;
   // The run.tick that last reopened the socket (receiveEvent).
   let tickReopened = 0;
   // When the open thread last had an agent event: its timer polls wait
@@ -390,18 +410,42 @@ export function createStream(ctx) {
     // chat a thread event named meanwhile keeps the row that event left.
     function loadArchive() {
     const touched = archiveTouched = new Set();
-    net.api("/chat/threads?archived=1").then((data) => {
-      if (archiveTouched !== touched) return;
+    const load = archiveLoad = net.api("/chat/threads?archived=1").then((data) => {
+      // A newer load (a resync's) answers for this one.
+      if (archiveTouched !== touched) return archiveLoad;
       archiveTouched = null;
       S.archivedThreads = S.archivedThreads.filter((item) => touched.has(item.id))
         .concat((data.archived || []).filter((item) => !touched.has(item.id)))
         .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+      S.archiveLoaded = true;
       sidebar.noteServerRunning(S.archivedThreads);
       // An archived chat opened first had no row for its title.
       sidebar.syncTitle();
       sidebar.renderHistory();
-    }).catch(() => {});
+    });
+    load.catch(() => {
+      if (archiveLoad !== load) return;
+      archiveLoad = null;
+      if (archiveTouched === touched) archiveTouched = null;
+    });
+    return load;
   }
+
+  archive = {
+    // The load in flight answers; none in flight and none landed starts one.
+    ensure: () => (S.archiveLoaded ? Promise.resolve() : archiveTouched ? archiveLoad : loadArchive()),
+    stale() {
+      if (S.archiveLoaded || !S.archivedCounts) return;
+      window.clearTimeout(countsTimer);
+      countsTimer = window.setTimeout(() => {
+        net.api("/chat/threads?counts=1").then((data) => {
+          if (S.archiveLoaded || !data.archived_counts) return;
+          S.archivedCounts = data.archived_counts;
+          sidebar.renderHistory();
+        }).catch(() => {});
+      }, 300);
+    },
+  };
 
     // onHistory runs once the thread list of a resync is in, before the
     // socket: the page's linked thread opens from there.
@@ -438,11 +482,14 @@ export function createStream(ctx) {
         composer.acceptDrafts(data.drafts);
         picker.acceptFavorites(data.favorites);
         notices.accept(data.notices);
+        // A server without counts sends no archive figures: load the list.
+        S.archivedCounts = data.archived_counts || null;
         sidebar.resetSearchLists();
         if (S.historyQuery) sidebar.queueSearch();
         sidebar.renderHistory();
         if (onHistory) onHistory();
-        loadArchive();
+        // An archive list this page has (or is loading) is read again.
+        if (S.archiveLoaded || archiveTouched || !S.archivedCounts) loadArchive().catch(() => {});
         await apply.reconcileThread();
         if (epoch !== S.syncEpoch) return;
         // The socket must not start ahead of the thread snapshot's durable

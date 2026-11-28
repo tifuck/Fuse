@@ -95,6 +95,13 @@ export function createRender(ctx) {
   // Rows rewritten outside a paint (rename); the next paint redraws them.
   const forgotten = new WeakSet();
   let historyFrame = 0;
+  // The chrome is synced on every history paint (typing a draft paints):
+  // only a change is written. Even a same-value write is a mutation, and the
+  // tabs' aria-selected wakes app.js's tablist observer, which rewrites the
+  // list's role and aria-labelledby.
+  const setAttr = (el, key, value) => { if (el.getAttribute(key) !== value) el.setAttribute(key, value); };
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  const setHidden = (el, hidden) => { if (el.hidden !== hidden) el.hidden = hidden; };
 
     function providerLogo(type) {
     const src = S.logoByType.get(type) || "/static/icon.svg";
@@ -123,26 +130,27 @@ export function createRender(ctx) {
     function syncHistoryChrome() {
     S.root.querySelectorAll("[data-history-tab]").forEach((btn) => {
       const on = btn.getAttribute("data-history-tab") === S.historyTab;
-      btn.setAttribute("aria-selected", String(on));
+      setAttr(btn, "aria-selected", String(on));
       btn.classList.toggle("is-on", on);
     });
     syncHistoryUnread();
     spinners.syncRunSpinners();
     const heading = S.root.querySelector("[data-history-heading]");
-    if (heading) heading.textContent = S.historyTab === "projects" ? "Projects" : "Chats";
+    if (heading) setText(heading, S.historyTab === "projects" ? "Projects" : "Chats");
     const newLabel = S.root.querySelector("[data-chat-new-label]");
     const newBtn = S.root.querySelector("[data-chat-new]");
     const projectLabel = S.historyTab === "projects";
-    if (newLabel) newLabel.textContent = projectLabel ? "New project session" : "New chat";
+    const newText = projectLabel ? "New project session" : "New chat";
+    if (newLabel) setText(newLabel, newText);
     if (newBtn) {
-      newBtn.setAttribute("aria-label", projectLabel ? "New project session" : "New chat");
-      newBtn.title = projectLabel ? "New project session" : "New chat";
-      if (projectLabel) newBtn.setAttribute("aria-haspopup", "dialog");
+      setAttr(newBtn, "aria-label", newText);
+      if (newBtn.title !== newText) newBtn.title = newText;
+      if (projectLabel) setAttr(newBtn, "aria-haspopup", "dialog");
       else newBtn.removeAttribute("aria-haspopup");
     }
     const filters = S.root.querySelector("[data-project-filters]");
     if (filters) {
-      filters.hidden = S.historyTab !== "projects" || Boolean(S.historyQuery.trim()) || S.showArchived;
+      setHidden(filters, S.historyTab !== "projects" || Boolean(S.historyQuery.trim()) || S.showArchived);
     }
     projects.fillProjectFilterOptions();
     composer.syncComposer();
@@ -161,8 +169,8 @@ export function createRender(ctx) {
       const badge = btn.querySelector("[data-history-unread]");
       if (!badge) return;
       const count = counts[tab] || 0;
-      badge.hidden = count === 0 || tab === S.historyTab;
-      badge.textContent = count > 9 ? "9+" : String(count);
+      setHidden(badge, count === 0 || tab === S.historyTab);
+      setText(badge, count > 9 ? "9+" : String(count));
     });
   }
 
@@ -317,22 +325,24 @@ export function createRender(ctx) {
     syncHistoryChrome();
     if (S.historyKicker) {
       if (searching || S.showArchived) {
-        S.historyKicker.textContent = searching ? "Results" : "Archived";
-        S.historyKicker.hidden = false;
+        setText(S.historyKicker, searching ? "Results" : "Archived");
+        setHidden(S.historyKicker, false);
       } else {
-        S.historyKicker.hidden = true;
+        setHidden(S.historyKicker, true);
       }
     }
     const archived = archivedForTab();
     if (S.archivedBtn) {
-      S.archivedBtn.hidden = searching || (archived.length === 0 && archivedProjects().length === 0 && !S.showArchived);
+      // Until the archive list is loaded, the counts the sync carried stand in for it.
+      const shelved = S.archiveLoaded || !S.archivedCounts ? archived.length : Number(S.archivedCounts[S.historyTab === "projects" ? "project" : "chat"]) || 0;
+      setHidden(S.archivedBtn, searching || (shelved === 0 && archivedProjects().length === 0 && !S.showArchived));
       S.archivedBtn.classList.toggle("is-on", S.showArchived);
-      S.archivedBtn.setAttribute("aria-pressed", String(S.showArchived));
+      setAttr(S.archivedBtn, "aria-pressed", String(S.showArchived));
       const label = S.archivedBtn.querySelector("[data-history-archived-label]");
       const count = S.archivedBtn.querySelector("[data-history-archived-count]");
-      if (label) label.textContent = S.showArchived ? (S.historyTab === "projects" ? "Back to projects" : "Back to chats") : "Archived";
-      if (label) S.archivedBtn.title = label.textContent;
-      if (count) count.textContent = S.showArchived ? "" : String(archived.length + archivedProjects().length);
+      if (label) setText(label, S.showArchived ? (S.historyTab === "projects" ? "Back to projects" : "Back to chats") : "Archived");
+      if (label && S.archivedBtn.title !== label.textContent) S.archivedBtn.title = label.textContent;
+      if (count) setText(count, S.showArchived ? "" : String(shelved + archivedProjects().length));
     }
     if (searching) {
       const q = S.historyQuery.trim().toLowerCase();
@@ -546,6 +556,7 @@ export function createRender(ctx) {
     S.historyLoaded = true;
     S.threads = data.threads || [];
     S.archivedThreads = data.archived || [];
+    S.archiveLoaded = true;
     spinners.noteServerRunning(S.threads);
     spinners.noteServerRunning(S.archivedThreads);
     if (Array.isArray(data.projects)) S.projects = data.projects;
