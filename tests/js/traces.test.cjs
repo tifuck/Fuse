@@ -152,7 +152,21 @@ test('a call signature follows changes made in place and ignores a settled clock
   const running = tracesSig([trace]);
   trace.elapsed_ms = 10;
   assert.notEqual(tracesSig([trace]), running, 'a running call\'s clock is part of it');
-  assert.equal(tracesSig([trace, null]), JSON.stringify([trace, null]));
+  assert.equal(tracesSig([trace, null]), `[${tracesSig([trace]).slice(1, -1)},null]`, 'a list reads as its calls, in order');
+});
+
+// A repaint compares every call of a reply: a signature never carries the call's output.
+test('a call signature is a short stamp that still sees a nested object written in place', () => {
+  reset();
+  const { tracesSig } = merge();
+  const trace = { id: 't2', name: 'read_file', status: 'done', output: 'x'.repeat(50000), image: { mime: 'image/png', width: 4 } };
+  const first = tracesSig([trace]);
+  assert.ok(first.length < 40, first);
+  assert.equal(tracesSig([{ ...trace, image: { ...trace.image } }]), first, 'an equal copy reads the same');
+  trace.image.width = 8;
+  assert.notEqual(tracesSig([trace]), first, 'a field of a nested object changed in place');
+  trace.output = 'y'.repeat(50000);
+  assert.notEqual(tracesSig([{ ...trace, output: 'z'.repeat(50000) }]), tracesSig([trace]), 'outputs of one length still differ');
 });
 
 test('summary counts name each state and never drop a category', () => {

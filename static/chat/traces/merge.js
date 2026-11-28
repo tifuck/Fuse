@@ -345,15 +345,35 @@ export function createMerge(ctx) {
   }
 
     // A repaint asks for every call of a reply, and most have not changed since
-  // the last one. Each call's text is kept with the fields it was made from.
-  // Calls are also changed in place (progress, agent polls, command results),
-  // so the kept fields are compared on every use: strings and numbers by
-  // value, nested lists by their own text. Nothing is trusted by identity.
+  // the last one. Each call's signature is kept with the fields it was made
+  // from. Calls are also changed in place (progress, agent polls, command
+  // results), so the kept fields are compared on every use: values as they
+  // are, a nested list or object by what it held one level down (nothing
+  // writes deeper into a call in place). Only a changed call is written out
+  // again, and its signature is a stamp of that text: an equal copy reads the
+  // same, and comparing a reply's calls never compares their whole output.
   const traceSigs = new WeakMap();
-  const sigField = (value) => (value && typeof value === "object" ? { json: JSON.stringify(value) } : value);
-  const sameField = (value, kept) => (value && typeof value === "object"
-    ? Boolean(kept) && typeof kept === "object" && JSON.stringify(value) === kept.json
-    : value === kept);
+  const sigField = (value) => (value && typeof value === "object"
+    ? { value, items: Array.isArray(value) ? [...value] : Object.entries(value).flat() } : value);
+  const sameField = (value, kept) => {
+    if (!value || typeof value !== "object") return Object.is(value, kept);
+    if (!kept || typeof kept !== "object" || kept.value !== value) return false;
+    const items = Array.isArray(value) ? value : Object.entries(value).flat();
+    return items.length === kept.items.length && items.every((item, i) => Object.is(item, kept.items[i]));
+  };
+  // cyrb53: 53 bits of a string, plus its length.
+  function textStamp(text) {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return `${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}.${text.length.toString(36)}`;
+  }
 
     function traceSig(trace) {
     if (!trace || typeof trace !== "object") return JSON.stringify(trace) ?? "null";
@@ -362,12 +382,13 @@ export function createMerge(ctx) {
     const kept = traceSigs.get(trace);
     if (kept && kept.running === running && kept.keys.length === keys.length &&
         keys.every((key, i) => key === kept.keys[i] && sameField(trace[key], kept.fields[i]))) return kept.sig;
-    let sig;
-    if (running) sig = JSON.stringify(trace);
+    let text;
+    if (running) text = JSON.stringify(trace);
     else {
       const { elapsed_ms, ...rest } = trace;
-      sig = JSON.stringify(rest);
+      text = JSON.stringify(rest);
     }
+    const sig = textStamp(text);
     traceSigs.set(trace, { running, keys, fields: keys.map((key) => sigField(trace[key])), sig });
     return sig;
   }
@@ -476,6 +497,7 @@ export function createMerge(ctx) {
           ui.updateAssistant(article, msg, messageRunLive(msg));
         }
       });
+      ui.syncLiveDock();
     }
   }
 
