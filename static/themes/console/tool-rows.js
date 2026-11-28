@@ -215,7 +215,9 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // A non-zero exit Console prints as an error ("Error: Exit code 1")
       // gets the red dot too; exit 1 from grep and friends stays finished.
       // A watch that reached its timeout ended as asked: a stop, not a failure.
-      const dotState = trace.name === "monitor" && deps.executionState(trace) === "timed_out" ? "interrupted"
+      // Started background work whose ending a later row reports reads neutral.
+      const dotState = deps.ccStartedOnly(trace, presentation) ? "done"
+        : trace.name === "monitor" && deps.executionState(trace) === "timed_out" ? "interrupted"
         : (presentation.state === "warning") && trace.name === "run_terminal_command" &&
         deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError ? "error" : presentation.state;
       return (

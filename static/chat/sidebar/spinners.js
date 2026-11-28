@@ -186,7 +186,8 @@ export function createSpinners(ctx) {
       const tab = btn.getAttribute("data-history-tab");
       const busy = tab === "projects" ? projectBusy : chatBusy;
       btn.classList.toggle("is-busy", busy);
-      btn.setAttribute("aria-busy", busy ? "true" : "false");
+      // A same-value write still wakes app.js's tablist observer on every list paint.
+      if (btn.getAttribute("aria-busy") !== String(busy)) btn.setAttribute("aria-busy", String(busy));
     });
     // Every list paint ends here, so the clock's targets stay current.
     runSpinNodes = [...S.root.querySelectorAll("[data-run-spin]")];

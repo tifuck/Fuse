@@ -88,7 +88,7 @@ test('a stream can freeze every block before the boundary: split parses match th
     '| a | b |\n|---|---|\n| 1 | 2 |', `${T}js\nconst x = 1;\n\nconst y = 2;\n${T}`, 'Title\n---', '- [x] done\n- [ ] open', 'Last paragraph.'].join('\n\n');
   for (let n = 1; n <= text.length; n += 1) {
     const prefix = text.slice(0, n);
-    const at = stableBoundary(prefix);
+    const at = stableBoundary(prefix).block;
     if (!at) continue;
     assert.equal(strip([...parseBlocks(prefix.slice(0, at)), ...parseBlocks(prefix.slice(at))]), strip(parseBlocks(prefix)), `prefix of ${n}`);
   }
@@ -107,8 +107,8 @@ test('the boundary read from an earlier one is the boundary of the whole text', 
     let from = 0;
     for (let n = 1; n <= text.length; n += 1) {
       const prefix = text.slice(0, n);
-      const whole = stableBoundary(prefix);
-      const next = stableBoundary(prefix, from);
+      const whole = stableBoundary(prefix).block;
+      const next = stableBoundary(prefix, from).block;
       // A line still being typed ("2" before "2." joins its list) can move the
       // whole-text boundary back before `from`; a stream freezes nothing then.
       if (whole >= from) assert.equal(next, whole, `prefix of ${n}: ${JSON.stringify(prefix.slice(-20))}`);
@@ -120,9 +120,167 @@ test('the boundary read from an earlier one is the boundary of the whole text', 
 test('the stable boundary is an offset into the text as given, CRLF included', async () => {
   const { parseBlocks, stableBoundary } = await md();
   const text = `Intro\r\n\r\n${T}js\r\nx = 1\r\n${T}\r\n\r\nSome prose`;
-  const tail = text.slice(stableBoundary(text));
+  const tail = text.slice(stableBoundary(text).block);
   assert.equal(tail, 'Some prose');
   assert.deepEqual(kinds(parseBlocks(tail)), ['paragraph'], 'prose after a fence is not drawn as code');
+});
+
+test('details: a closed block holds blocks of its own; tags in code or still open stay text', async () => {
+  const { parseBlocks } = await md();
+  const text = `Intro\r\n\r\n<details open><summary>Read *me*</summary>\r\n\r\n- a\r\n\r\n<details>\r\nDeep\r\n</details>\r\n</details>\r\n${T}\r\n<details>\r\n${T}\r\n\r\n<details><summary>Late</summary>\r\nnever closed`;
+  const [intro, details, code, ...rest] = parseBlocks(text);
+  assert.deepEqual([intro.type, details.type, details.open, details.summary, code.type, code.text], ['paragraph', 'details', true, 'Read *me*', 'code', '<details>']);
+  assert.deepEqual(details.children.map((t) => t.type), ['list', 'details']);
+  assert.deepEqual([details.children[1].summary, details.children[1].children[0].text], [null, 'Deep']);
+  assert.equal(text.slice(details.offset, details.offset + 14), '<details open>', 'offsets read into the text as given');
+  assert.equal(text.slice(details.children[1].offset, details.children[1].offset + 9), '<details>', 'a nested block has its offset too');
+  assert.deepEqual(rest.map((t) => t.type), ['paragraph'], 'a block still waiting for its close is text');
+  assert.equal(parseBlocks('<details><summary>A</summary>one line</details>')[0].children[0].text, 'one line');
+});
+
+// A stream as markdown-stream.js drives it: whole lines, the cuts it got
+// last time given back.
+function streamCuts(stableBoundary, text, step = 1) {
+  const cuts = [];
+  let from = 0;
+  let item = 0;
+  for (let n = 1; n <= text.length; n += step) {
+    const prefix = text.slice(0, n);
+    const whole = prefix.slice(0, prefix.lastIndexOf('\n') + 1);
+    const cut = stableBoundary(whole, from, item);
+    // A fence that only counts once it closes turned frozen blocks into code:
+    // the stream draws them again.
+    if (cut.block < from) cuts.forEach((c) => { if (c.block > cut.block) c.until ??= whole; });
+    from = cut.block;
+    item = cut.item;
+    cuts.push({ prefix: whole, ...cut });
+  }
+  return cuts;
+}
+
+const STREAMED = [
+  ['Intro', '1. one `x`\n2. two\n   more of two\n3. three\n4. four', '- a\n- b\n  - nested\n- c', 'Middle.', '- [x] done\n\n- [ ] loose', 'End.'].join('\n\n'),
+  '| a | b |\n|---|:-:|\n| 1 | **2** |\n| 3 | 4 |\n| 5 | 6 |\n\nAfter.\n\n| x |\n|---|\n| y |\n| z |',
+  `<details><summary>Notes</summary>\n\nHidden.\n\n1. x\n2. y\n\n</details>\n\nMiddle para\n#tag line\n\n1. a\n2.5 is a number\n3. c\n\n<details open>\n<summary>Open</summary>\n\nInner\n\n<details><summary>Nested</summary>\nDeep\n</details>\n\n</details>\n\nTail\n\n<details><summary>Sources</summary>\n\n- one\n- two\n\n</details>`,
+  `Run this:${T}bash\nnpm i\n\nnpm test\n${T}\n\n- a\n- b\n\n${T}python title="a.py"\nimport x\n\ndef f():\n    pass\n${T}\n\nMore.`,
+];
+
+test('a stream freezes on whole lines, and what it froze stays: blocks, list items, table rows, details', async () => {
+  const { parseBlocks, stableBoundary } = await md();
+  const strip = (tokens) => JSON.stringify(tokens, (key, value) => (key === 'offset' || key === 'start' || key === 'loose' ? undefined : value));
+  const items = (token) => (token.type === 'list' ? token.items : token.rows);
+  for (const text of STREAMED) {
+    const cuts = streamCuts(stableBoundary, text);
+    for (const { prefix, block, item, until } of cuts) {
+      // Every later text, the whole one included, still splits there.
+      for (const later of [prefix, until ? until.slice(0, until.lastIndexOf('\n', until.length - 2) + 1) : text]) {
+        assert.equal(strip([...parseBlocks(later.slice(0, block)), ...parseBlocks(later.slice(block))]), strip(parseBlocks(later)), `block ${block} of ${JSON.stringify(prefix.slice(-30))}`);
+        if (!item) continue;
+        const [trailing] = parseBlocks(later.slice(block));
+        const head = trailing.type === 'table' ? later.slice(block).split('\n').slice(0, 2).join('\n') + '\n' : '';
+        const before = items(parseBlocks(later.slice(block, item))[0]);
+        const after = items(parseBlocks(head + later.slice(item))[0]);
+        assert.equal(strip(items(trailing)), strip([...before, ...after].slice(0, items(trailing).length)), `item ${item} of ${JSON.stringify(prefix.slice(-30))}`);
+        assert.equal(strip(items(trailing).slice(0, before.length)), strip(before));
+      }
+    }
+    // Not with a fence that only counts once it closes: it may swallow them.
+    assert.equal(cuts.some((cut) => cut.item), text !== STREAMED[3], 'items were frozen');
+  }
+  // A line still being typed freezes nothing: "2." might be "2.5".
+  assert.equal(stableBoundary('1. a\n').item, 0);
+  assert.ok(stableBoundary('1. a\n2. b\n').item > 0);
+});
+
+test('the cuts read from earlier ones are those of the whole text', async () => {
+  const { stableBoundary } = await md();
+  for (const text of STREAMED) {
+    for (const { prefix, block, item, code } of streamCuts(stableBoundary, text)) {
+      const whole = stableBoundary(prefix.slice(0, prefix.lastIndexOf('\n') + 1));
+      if (whole.block >= block) assert.deepEqual({ block, item, code }, whole, JSON.stringify(prefix.slice(-30)));
+    }
+  }
+});
+
+test('an open fence at the margin says where its body starts, as its lines only grow', async () => {
+  const { stableBoundary } = await md();
+  const text = `Para\n\n${T}js\nconst a = 1;\n`;
+  assert.equal(stableBoundary(text).code, text.indexOf('const'));
+  assert.equal(stableBoundary(`${text}${T}\n`).code, 0, 'closed');
+  assert.equal(stableBoundary(`Para\n\n  ${T}js\nx\n`).code, 0, 'indented: its lines are cut by that indent');
+  assert.equal(stableBoundary('- a\n\n  ```\n  x\n').code, 0, 'in a list item');
+});
+
+function theme(view, md, extra = {}) {
+  const escapeHtml = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return import(`../../static/themes/${view}/markdown-syntax.js`).then((m) => m.create({ detailProbe: false, escapeHtml, parseBlocks: md.parseBlocks, parseInline: md.parseInline, safeUrl: (u) => u, ...extra }));
+}
+
+test('a disclosure keeps its id however much of the message a render draws', async () => {
+  const m = await md();
+  globalThis.window = {};
+  globalThis.document = { getElementById: () => null };
+  const text = STREAMED[2];
+  for (const view of ['console', 'tail', 'desktop']) {
+    const { renderDetailsBlocks } = await theme(view, m);
+    const full = renderDetailsBlocks(text, [], true, 0);
+    assert.equal((full.match(/data-md-details="\d+"/g) || []).length, 4);
+    for (const { block } of streamCuts(m.stableBoundary, text, 5)) {
+      assert.equal(renderDetailsBlocks(text.slice(0, block), [], true, 0) + renderDetailsBlocks(text.slice(block), [], true, block), full, `split at ${block}`);
+    }
+  }
+});
+
+test('highlights: least recently used leave the cache first; a file body is highlighted once, then cut into lines', async () => {
+  const m = await md();
+  const calls = [];
+  globalThis.window = { hljs: { getLanguage: () => true, highlight: (code) => { calls.push(code); return { value: `<b>${code}</b>` }; } } };
+  for (const view of ['console', 'tail', 'desktop']) {
+    const { highlightCode, _hljsCache, _HLJS_CACHE_MAX } = await theme(view, m);
+    for (let i = 0; i < _HLJS_CACHE_MAX; i += 1) highlightCode('js', `x${i}`);
+    highlightCode('js', 'x0');
+    highlightCode('js', 'new');
+    assert.equal(_hljsCache.size, _HLJS_CACHE_MAX);
+    assert.ok(_hljsCache.has('js\u0000x0') && !_hljsCache.has('js\u0000x1'), 'x1 went, x0 was just used');
+    calls.length = 0;
+    highlightCode('js', 'x0');
+    assert.equal(calls.length, 0, 'a hit');
+    const comment = '<span class="hljs-comment">/* one\n\ntwo */</span>\n<span class="hljs-keyword">let</span> a;';
+    const { consoleNumberedHtml } = (await import(`../../static/themes/${view}/tool-formatting.js`)).create({
+      escapeHtml: String, highlightCode: (lang, code) => { calls.push(code); return comment; },
+    });
+    calls.length = 0;
+    const html = consoleNumberedHtml('/* one\n\ntwo */\nlet a;', { lang: 'js' });
+    assert.equal(calls.length, 1, 'one highlight for the body');
+    assert.deepEqual([...html.matchAll(/class="chat-console-nbody">(.*?)<\/span><\/div>/g)].map((r) => r[1]),
+      ['<span class="hljs-comment">/* one</span>', ' ', '<span class="hljs-comment">two */</span>', '<span class="hljs-keyword">let</span> a;']);
+  }
+});
+
+test('the highlight worker answers with what highlight.js gives in the page, null when it throws', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '../..');
+  const hljsFile = path.join(root, 'static/vendor/highlight/highlight.min.js');
+  const answers = [];
+  const loaded = [];
+  const context = vm.createContext({ postMessage: (data) => answers.push({ ...data }) });
+  context.self = context;
+  context.importScripts = (url) => {
+    loaded.push(url);
+    vm.runInContext(fs.readFileSync(hljsFile, 'utf8'), context);
+  };
+  vm.runInContext(fs.readFileSync(path.join(root, 'static/chat/highlight-worker.js'), 'utf8'), context);
+  const send = (data) => context.onmessage({ data });
+  send({ hljs: '/static/vendor/highlight/highlight.min.js?v=1' });
+  assert.deepEqual(loaded, ['/static/vendor/highlight/highlight.min.js?v=1']);
+  const page = vm.createContext({});
+  vm.runInContext(fs.readFileSync(hljsFile, 'utf8'), page);
+  const source = 'const a = `x\n${b}`; /* two\nlines */\nfunction f() { return "s"; }';
+  send({ id: 7, language: 'javascript', source });
+  send({ id: 8, language: 'no-such-language', source });
+  assert.deepEqual(answers, [{ id: 7, html: page.hljs.highlight(source, { language: 'javascript', ignoreIllegals: true }).value }, { id: 8, html: null }]);
 });
 
 test('composer marks keep every character and style what the sent message renders', async () => {

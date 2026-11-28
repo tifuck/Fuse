@@ -63,6 +63,7 @@ export function create(deps) {
         file.removed += counts.removed;
         file.edits += 1;
         file.step = deps.toolKey(trace, index);
+        file.message = msg.id || "";
         file.label = deps.compactPath(trace.path, trace, 64);
         files.delete(trace.path);
         files.set(trace.path, file);
@@ -75,7 +76,7 @@ export function create(deps) {
     const cut = file.label.lastIndexOf("/") + 1;
     const stat = file.added || file.removed
       ? `<span class="tail-plus">+${file.added}</span>${file.removed ? ` <span class="tail-minus">−${file.removed}</span>` : ""}` : "written";
-    return `<button type="button" class="tail-change" data-tail-change="${esc(file.step)}" title="${esc(file.path)}">` +
+    return `<button type="button" class="tail-change" data-tail-change="${esc(file.step)}" data-tail-message="${esc(file.message)}" title="${esc(file.path)}">` +
       `<span class="tail-change-path"><i>${esc(file.label.slice(0, cut))}</i>${esc(file.label.slice(cut))}</span>` +
       (file.edits > 1 ? `<span class="tail-change-edits">${file.edits} edits</span>` : "") +
       `<span class="tail-change-leader" aria-hidden="true"></span><span class="tail-change-stat">${stat}</span></button>`;
@@ -144,9 +145,16 @@ export function create(deps) {
   try { const saved = localStorage.getItem(WIDE); setWide(saved === "wide" || saved === "full" ? saved : ""); } catch (_) {}
 
   // Opens the call behind a changed file: its burst, then the call itself. A
-  // call run_code made is a row in that run's tree: the run opens first.
-  function showStep(step) {
-    const row = log?.querySelector(`[data-step="${CSS.escape(step)}"]`);
+  // call run_code made is a row in that run's tree: the run opens first. A
+  // reply drawn as a shell (older history, or one scrolled far past) has no
+  // rows: its load control draws it first.
+  function showStep(step, message) {
+    const find = () => log?.querySelector(`[data-step="${CSS.escape(step)}"]`);
+    let row = find();
+    if (!row && message) {
+      [...log.children].find((el) => el.dataset.messageId === message && el.hasAttribute("data-deferred-message"))?.querySelector("[data-load-earlier]")?.click();
+      row = find();
+    }
     const li = row?.closest("li.chat-step");
     if (!li) return;
     const toggle = (el) => el.querySelector(":scope > .chat-step-main > .chat-step-head [data-step-toggle]");
@@ -155,6 +163,30 @@ export function create(deps) {
     if (!li.classList.contains("is-console-expanded")) toggle(li)?.click();
     if (row !== li && toggle(row)?.getAttribute("aria-expanded") === "false") toggle(row).click();
     row.scrollIntoView({ block: "center" });
+    holdRow(row);
+  }
+
+  // Turns near a jump's row that were never on screen lay out at their real
+  // size over the next frames (content-visibility), which would carry the
+  // row away: it is held where it landed until they settle or the reader
+  // scrolls.
+  const READER_INPUT = ["wheel", "touchstart", "pointerdown", "keydown"];
+  function holdRow(row) {
+    const thread = log?.closest("[data-chat-thread]");
+    if (!thread || typeof ResizeObserver !== "function") return;
+    const top = row.getBoundingClientRect().top;
+    const hold = new ResizeObserver(() => {
+      const moved = row.isConnected ? row.getBoundingClientRect().top - top : 0;
+      if (Math.abs(moved) >= 1) thread.scrollTop += moved;
+    });
+    const release = () => {
+      hold.disconnect();
+      clearTimeout(timer);
+      READER_INPUT.forEach((type) => thread.removeEventListener(type, release));
+    };
+    const timer = setTimeout(release, 600);
+    READER_INPUT.forEach((type) => thread.addEventListener(type, release, { passive: true }));
+    hold.observe(log);
   }
 
   // A phone's top bar folds Appearance, Context, Skills and Alerts into one menu.
@@ -174,7 +206,7 @@ export function create(deps) {
     const tab = target.closest("[data-tail-tab]");
     if (tab) { show(tab.dataset.tailTab); return; }
     const change = target.closest("[data-tail-change]");
-    if (change) { showStep(change.dataset.tailChange); return; }
+    if (change) { showStep(change.dataset.tailChange, change.dataset.tailMessage); return; }
     const li = target.closest("li.chat-step.is-console-call");
     if (!li || !root.contains(li) || li.parentElement.closest(".chat-console-full")) return;
     if (li.classList.contains("is-console-expanded")) {
