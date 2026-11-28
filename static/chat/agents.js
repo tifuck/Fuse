@@ -10,7 +10,7 @@ export function createAgents(ctx) {
   });
   const view = createView({ ...ctx,
     live,
-    jobs: { refreshJobs: (...args) => jobs.refreshJobs(...args), renderJobsList: (...args) => jobs.renderJobsList(...args) },
+    jobs: { acceptJobs: (...args) => jobs.acceptJobs(...args), jobsRead: (...args) => jobs.jobsRead(...args), renderJobsList: (...args) => jobs.renderJobsList(...args) },
   });
   const jobs = createJobs({ ...ctx,
     live,

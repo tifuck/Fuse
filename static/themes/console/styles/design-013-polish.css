@@ -17,6 +17,49 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-full { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang:not(.is-expanded) { cursor: pointer; }
 
+/* A running call's line says what it is doing, quieter than a result. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-hang.is-running .chat-console-result-text { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+
+/* "… +N lines" counts what the open adds; opened, every line is there. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-morecount { display: none; }
+
+/* The machine and the clock beside a call share one grey. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+
+/* A truncation note on a call's line is a note, in the clock's grey. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-console-trunc { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+
+/* In run_code's tree the row's gap spaces the clock; its own leading space goes. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-took { white-space: nowrap; }
+
+/* An opened command reads top to bottom: how it ended comes under its output. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-result-text.is-folded-only,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-result-text.is-open-only { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-result-text.is-open-only { display: block; }
+
+/* A report the main agent never got reads as a fault. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-wake.is-dropped { color: var(--fault); }
+
+/* A thought reads at the narration's measure; its headings and bold stand out. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-inline-size: 80ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought :is(strong, b, h1, h2, h3, h4, h5, h6) { font-weight: 700; }
+
+/* A list row keeps its name; its details give way first on a narrow screen. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-title { flex: 0 0 auto; max-width: 70%; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A delivered subagent report's code spans. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-console-report code { color: var(--mist); font: inherit; }
+
+/* With motion reduced the running dot cannot blink: it is a ring instead, so
+   it never looks like a finished call's dot. */
+@media (prefers-reduced-motion: reduce) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step:is(.is-console-call, .is-console-group).is-running > .chat-step-node::after {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--call-live);
+  }
+}
+
 /* Rendered lists in tool output had their markers clipped ("ı." for "1."). */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-chat-log] .chat-step ol { list-style-position: inside; padding-left: 0; }
 

@@ -39,6 +39,7 @@
   let checkTimer = 0;
   let paintFrame = 0;
   let metricsFrame = 0;
+  let metricsCopied = false;
   // The mirror's lines as drawn: { html, node }, one span each.
   let mirrorLines = [];
   let popIndex = 0;
@@ -525,14 +526,22 @@
     return { spell: true, palettes: true, history: true };
   }
 
-  function syncMetrics() {
+  // The field's font, padding and wrapping change only with the appearance or
+  // the layout (a resize, the keyboard): copied then (`restyle`) and the first
+  // time, not on every keystroke. Size and scroll follow on every call.
+  function syncMetrics(restyle) {
     if (!env || !env.input || !env.mirror) return;
     const input = env.input;
     const mirror = env.mirror;
-    const cs = getComputedStyle(input);
-    for (const p of METRIC_PROPS) mirror.style.setProperty(p, cs.getPropertyValue(p));
-    mirror.style.width = input.clientWidth + "px";
-    mirror.style.height = input.clientHeight + "px";
+    if (restyle || !metricsCopied) {
+      metricsCopied = true;
+      const cs = getComputedStyle(input);
+      for (const p of METRIC_PROPS) mirror.style.setProperty(p, cs.getPropertyValue(p));
+    }
+    const width = input.clientWidth + "px";
+    const height = input.clientHeight + "px";
+    if (mirror.style.width !== width) mirror.style.width = width;
+    if (mirror.style.height !== height) mirror.style.height = height;
     mirror.scrollTop = input.scrollTop;
     mirror.scrollLeft = input.scrollLeft;
   }
@@ -558,13 +567,22 @@
     while (tail < kept.length - head && tail < parts.length - head
       && kept[kept.length - 1 - tail].html === parts[parts.length - 1 - tail]) tail += 1;
     const before = tail ? kept[kept.length - tail].node : mirror.lastChild;
-    kept.slice(head, kept.length - tail).forEach((line) => line.node.remove());
-    const fresh = parts.slice(head, parts.length - tail).map((html) => {
+    // Changed lines reuse their spans (env.patch keeps what still matches): a
+    // new element restyles the whole composer, new text does not.
+    const gone = kept.slice(head, kept.length - tail);
+    const patch = env.patch || ((node, html) => { node.innerHTML = html; });
+    const fresh = parts.slice(head, parts.length - tail).map((html, i) => {
+      const line = gone[i];
+      if (line) {
+        patch(line.node, html);
+        return { html, node: line.node };
+      }
       const node = document.createElement("span");
       node.innerHTML = html;
       mirror.insertBefore(node, before);
       return { html, node };
     });
+    gone.slice(fresh.length).forEach((line) => line.node.remove());
     mirrorLines = kept.slice(0, head).concat(fresh, kept.slice(kept.length - tail));
   }
 
@@ -577,6 +595,8 @@
       root.cancelAnimationFrame(paintFrame);
       paintFrame = 0;
     }
+    // Not shown (the code-block fields stand in for the field): drawn once it is.
+    if (env.hidden && env.hidden()) return;
     const mirror = env.mirror;
     const text = env.input.value;
     lastPainted = text;
@@ -966,6 +986,7 @@
     env = next || null;
     if (!env || !env.input) return;
     bindInput();
+    metricsCopied = false;
     syncMetrics();
   }
 

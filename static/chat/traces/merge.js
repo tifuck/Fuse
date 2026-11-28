@@ -80,6 +80,10 @@ export function createMerge(ctx) {
     const byId = new Map(rows.map((row) => [String(row.child_id || row.run_id || row.id), row]));
     let childChanged = false;
     const targets = [...S.messages, ...(S.agentRun?.messages || []), ...(S.agentRun?.message ? [S.agentRun.message] : [])];
+    const newest = new Map();
+    targets.forEach((msg) => (msg.tools || []).forEach((trace) => {
+      if (trace.name === "spawn_subagent" && trace.child_id) newest.set(String(trace.child_id), trace);
+    }));
     targets.forEach((msg, index) => {
       let changed = false;
       (msg.tools || []).forEach((trace) => {
@@ -91,6 +95,9 @@ export function createMerge(ctx) {
         const pending = ["running", "progress", "queued"].includes(trace.status) || executionPending(trace);
         // A finished join is historical. A spawn tracks its child's lifecycle.
         if (trace.name === "get_subagent_output") return;
+        // Only a child's newest spawn follows it: an earlier one (before a
+        // follow-up or a task_id resume) that already settled stays as it ended.
+        if (newest.get(String(trace.child_id)) !== trace && !pending) return;
         if (["running", "queued"].includes(status) && !pending && !allowRestart && !row.cancel_requested) return;
         const next = { ...trace };
         if (["running", "queued"].includes(status) && !pending) {
@@ -111,6 +118,9 @@ export function createMerge(ctx) {
         if (trace.status === "done" && ["running", "queued"].includes(next.status)) next.status = "done";
         if (!["running", "queued"].includes(next.status) && next.summary === "Background task started") next.summary = "";
         if (!["running", "queued"].includes(next.status) && next.preview === "still running") next.preview = "";
+        // The spawn call's own result said the child was still running; once
+        // it settles that envelope is stale and the report is the summary.
+        if (!["running", "queued"].includes(next.status) && /<task [^>]*\bstate="running"/.test(String(next.output || ""))) delete next.output;
         if (row.description) next.description = row.description;
         if (row.subagent_type && !next.subagent_type) next.subagent_type = row.subagent_type;
         // Claude Code's agent rows: the child's latest calls while it runs,
@@ -131,13 +141,17 @@ export function createMerge(ctx) {
         // halves move together: the snap shifts by the base's jump so the
         // clock stays continuous and a repeated payload re-renders nothing,
         // and a pair with no snap (rebuilt after reload) anchors at this poll
-        // instead of extrapolating into the future.
+        // instead of extrapolating into the future. A child with no live leg
+        // (queued, between legs) does not work: its clock holds (work_live
+        // false) and re-anchors when it works again.
         const work = Number(row.work_ms);
         if (Number.isFinite(work) && work >= 0) {
           const prev = Number(trace.agent_work_ms);
+          const resumed = trace.agent_work_live === false && row.work_live !== false;
           next.agent_work_ms = work;
-          next._workSnap = Number.isFinite(prev) && trace._workSnap ? trace._workSnap + (work - prev) : Date.now();
+          next._workSnap = !resumed && Number.isFinite(prev) && trace._workSnap ? trace._workSnap + (work - prev) : Date.now();
         }
+        if (typeof row.work_live === "boolean") next.agent_work_live = row.work_live;
         if (row.wake_state) next.wake_state = row.wake_state;
         else delete next.wake_state;
         const terminalFailure = ["failed", "error", "cancelled", "interrupted", "lost", "timed_out"].includes(row.status);
@@ -345,15 +359,35 @@ export function createMerge(ctx) {
   }
 
     // A repaint asks for every call of a reply, and most have not changed since
-  // the last one. Each call's text is kept with the fields it was made from.
-  // Calls are also changed in place (progress, agent polls, command results),
-  // so the kept fields are compared on every use: strings and numbers by
-  // value, nested lists by their own text. Nothing is trusted by identity.
+  // the last one. Each call's signature is kept with the fields it was made
+  // from. Calls are also changed in place (progress, agent polls, command
+  // results), so the kept fields are compared on every use: values as they
+  // are, a nested list or object by what it held one level down (nothing
+  // writes deeper into a call in place). Only a changed call is written out
+  // again, and its signature is a stamp of that text: an equal copy reads the
+  // same, and comparing a reply's calls never compares their whole output.
   const traceSigs = new WeakMap();
-  const sigField = (value) => (value && typeof value === "object" ? { json: JSON.stringify(value) } : value);
-  const sameField = (value, kept) => (value && typeof value === "object"
-    ? Boolean(kept) && typeof kept === "object" && JSON.stringify(value) === kept.json
-    : value === kept);
+  const sigField = (value) => (value && typeof value === "object"
+    ? { value, items: Array.isArray(value) ? [...value] : Object.entries(value).flat() } : value);
+  const sameField = (value, kept) => {
+    if (!value || typeof value !== "object") return Object.is(value, kept);
+    if (!kept || typeof kept !== "object" || kept.value !== value) return false;
+    const items = Array.isArray(value) ? value : Object.entries(value).flat();
+    return items.length === kept.items.length && items.every((item, i) => Object.is(item, kept.items[i]));
+  };
+  // cyrb53: 53 bits of a string, plus its length.
+  function textStamp(text) {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return `${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}.${text.length.toString(36)}`;
+  }
 
     function traceSig(trace) {
     if (!trace || typeof trace !== "object") return JSON.stringify(trace) ?? "null";
@@ -362,12 +396,13 @@ export function createMerge(ctx) {
     const kept = traceSigs.get(trace);
     if (kept && kept.running === running && kept.keys.length === keys.length &&
         keys.every((key, i) => key === kept.keys[i] && sameField(trace[key], kept.fields[i]))) return kept.sig;
-    let sig;
-    if (running) sig = JSON.stringify(trace);
+    let text;
+    if (running) text = JSON.stringify(trace);
     else {
       const { elapsed_ms, ...rest } = trace;
-      sig = JSON.stringify(rest);
+      text = JSON.stringify(rest);
     }
+    const sig = textStamp(text);
     traceSigs.set(trace, { running, keys, fields: keys.map((key) => sigField(trace[key])), sig });
     return sig;
   }
@@ -438,7 +473,7 @@ export function createMerge(ctx) {
       (msg) =>
         Array.isArray(msg.tools) &&
         msg.tools.some(
-          (t) => t && (["running", "progress", "queued"].includes(t.status) || executionPending(t)) && executionIdentity(t) && isShellExecTool(t.name)
+          (t) => t && (["running", "progress", "queued"].includes(t.status) || executionPending(t)) && executionIdentity(t) && (isShellExecTool(t.name) || t.name === "run_code")
         )
     );
   }
@@ -452,12 +487,15 @@ export function createMerge(ctx) {
       if (msg.role !== "assistant" || !Array.isArray(msg.tools)) return;
       msg.tools.forEach((trace) => {
         if (!trace || (!executionPending(trace) && !["running", "progress", "queued"].includes(trace.status)) || !executionIdentity(trace)) return;
-        if (!["run_terminal_command", "monitor"].includes(trace.name)) return;
+        if (!["run_terminal_command", "monitor", "run_code"].includes(trace.name)) return;
         const job = done.get(String(executionIdentity(trace)));
-        if (!job || !["completed", "timed_out", "failed", "error", "cancelled", "interrupted", "lost"].includes(job.state) &&
-            !(["running", "cancelling"].includes(job.state) && typeof job.output === "string")) return;
+        const ended = job && ["completed", "timed_out", "failed", "error", "cancelled", "interrupted", "lost"].includes(job.state);
+        if (!job || !ended && (trace.name === "run_code" || !(["running", "cancelling"].includes(job.state) && typeof job.output === "string"))) return;
+        // A run_code moved to the background keeps its own code, calls and
+        // output; its job settles only how it ended.
+        const own = trace.name === "run_code" ? { id: job.id, command_id: job.command_id, child_id: job.child_id, state: job.state, exit_code: job.exit_code, duration_ms: job.duration_ms, error: job.error } : job;
         applyCommandResult(trace, {
-          ...job,
+          ...own,
           state: job.state === "completed" ? "completed" : job.state,
           exit_code: job.exit_code != null && Number.isFinite(Number(job.exit_code)) ? Number(job.exit_code) : null,
           duration_ms: job.duration_ms != null && Number.isFinite(Number(job.duration_ms)) ? Number(job.duration_ms) : null,
@@ -476,6 +514,7 @@ export function createMerge(ctx) {
           ui.updateAssistant(article, msg, messageRunLive(msg));
         }
       });
+      ui.syncLiveDock();
     }
   }
 

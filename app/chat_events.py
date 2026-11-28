@@ -16,6 +16,8 @@ _subscribers = defaultdict(dict)
 _loop = None
 _closing = False
 MAX_CONNECTIONS_PER_USER = 8
+# A view switch resends from at most this many of the user's events.
+VIEW_REPLAY_MAX = 512
 # Per user, the generation of its latest wake; a read started since then is
 # current for every socket that wakes now, so they share it (_events_after).
 _wakes = {}
@@ -98,6 +100,23 @@ def replay_valid(uid, cursor):
         if row:
             chat_store.remember_floor(uid, floor, epoch)
     return floor <= cursor <= high
+
+
+def view_replay(uid, thread, since, through):
+    """The run.progress of `thread` in (since, through], whole. This socket
+    sent them as run.ticks while the page showed another thread, and the
+    snapshot the page opened is durable only up to `since`. None when the
+    retention floor or VIEW_REPLAY_MAX leaves a gap: the page then reopens
+    the socket at its snapshot, as before."""
+    rows, at = [], since
+    for _ in range(VIEW_REPLAY_MAX // 256):
+        batch = [row for row in chat_store.events_after(uid, at, limit=256) if row["id"] <= through]
+        rows += [row for row in batch if row["type"] == "run.progress" and row["thread_id"] == thread]
+        if len(batch) < 256:
+            # After the read, as the stream checks: a prune meanwhile moved the floor.
+            return rows if replay_valid(uid, since) else None
+        at = batch[-1]["id"]
+    return None
 
 
 def _downgrade_progress(row, viewed, thread=None):
@@ -222,6 +241,14 @@ async def events(ws: WebSocket):
             if "thread_id" in data:
                 thread_id = data.get("thread_id")
                 view["thread_id"] = thread_id if isinstance(thread_id, str) else ""
+                # A thread opened mid-reply names the cursor its snapshot is
+                # durable to: what went out as run.ticks since comes again
+                # whole, in a "view" answer, instead of a socket reopen.
+                since = data.get("cursor")
+                valid = view["thread_id"] and type(since) is int and 0 < since <= 2**53 - 1
+                view["replay"] = (view["thread_id"], since) if valid else None
+                if valid:
+                    signal.set()
 
     reader = asyncio.create_task(receive())
     reader.add_done_callback(lambda _: signal.set())
@@ -233,6 +260,12 @@ async def events(ws: WebSocket):
         last_ping = time.monotonic()
         while not _closing and not reader.done():
             signal.clear()
+            # Read together, with no await between: every row sent as a tick
+            # for the open thread is before the cursor its replay starts at.
+            replay, thread = view.pop("replay", None), view["thread_id"]
+            if replay is not None:
+                events = await asyncio.to_thread(view_replay, uid, replay[0], replay[1], cursor) if replay[1] < cursor else []
+                await send({"type": "view", "thread_id": replay[0], "events": events})
             rows = await _events_after(uid, cursor)
             # Validate after the read: a prune committed between a check and
             # the read deletes events past the cursor and moves the floor, so
@@ -251,14 +284,15 @@ async def events(ws: WebSocket):
                 await send({"type": "ping"})
                 last_ping = now
             if rows:
-                rows = [_downgrade_progress(row, view["run_id"], view["thread_id"]) for row in rows]
+                rows = [_downgrade_progress(row, view["run_id"], thread) for row in rows]
                 await send({"type": "events", "events": rows})
                 cursor = rows[-1]["id"]
                 continue
             if not ready:
                 # A deploy restarts Fuse and drops every socket, so the build
                 # on the reconnect's ready tells an open page it is stale.
-                await send({"type": "ready", "cursor": cursor, "build": static_assets.build_id()})
+                # view_replay: this server answers a view that names a cursor.
+                await send({"type": "ready", "cursor": cursor, "build": static_assets.build_id(), "view_replay": True})
                 ready = True
             # Local commits wake immediately. Timeout also checks disconnects/auth.
             try:

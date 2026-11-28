@@ -352,3 +352,23 @@ def test_a_socket_sends_full_run_progress_only_for_the_thread_it_views(fresh_db,
         ("run.progress", rows[0]["payload"]), ("run.tick", {"run_id": "r2"}), ("run.completed", {"run_id": "r2"})]
     # A page that names no thread gets every patch.
     assert first_batch("cursor=0") == [(row["type"], row["payload"]) for row in rows]
+
+
+def test_a_view_switch_resends_only_the_open_threads_progress_after_its_cursor(fresh_db):
+    uid = make_user()
+    shown = chats.create_thread(uid, model="offline")
+    other = chats.create_thread(uid, model="offline")
+    since = _publish(uid, "run.progress", {"run_id": "r", "n": 0}, pk(uid, shown["id"]))
+    wanted = _publish(uid, "run.progress", {"run_id": "r", "n": 1}, pk(uid, shown["id"]))
+    _publish(uid, "run.progress", {"run_id": "x", "n": 2}, pk(uid, other["id"]))
+    _publish(uid, "thread.updated", {}, pk(uid, shown["id"]))
+    through = _publish(uid, "run.progress", {"run_id": "r", "n": 3}, pk(uid, shown["id"]))
+    _publish(uid, "run.progress", {"run_id": "r", "n": 4}, pk(uid, shown["id"]))
+
+    replayed = chat_events.view_replay(uid, shown["id"], since, through)
+
+    assert [(e["id"], e["payload"]["n"]) for e in replayed] == [(wanted, 1), (through, 3)]
+    # A cursor the retention floor passed cannot be resent: the page reopens.
+    db.execute("UPDATE chat_event_cursors SET floor=? WHERE user_id=?", (wanted, uid))
+    chat_store.invalidate_committed_cursors()
+    assert chat_events.view_replay(uid, shown["id"], since, through) is None

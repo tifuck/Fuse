@@ -301,6 +301,58 @@ def test_a_settled_spawn_trace_carries_the_childs_work_time(fresh_db):
     assert (trace["status"], trace["agent_work_ms"]) == ("done", 7_000)
 
 
+def test_a_settled_spawn_trace_drops_the_running_envelope_it_returned(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)
+    chat_store.finish_run(worker["id"], {"content": "all fixed", "elapsedMs": 7_000}, "completed")
+    started = f'<task id="{worker["id"]}" state="running">\n<task_result>\nThe task is working in the background.\n</task_result>\n</task>'
+    messages = [{"tools": [{"name": "spawn_subagent", "child_id": worker["id"], "status": "running", "output": started}]}]
+    with db.tx() as conn:
+        chat_store.settle_spawn_traces(conn, uid, messages)
+    trace = messages[0]["tools"][0]
+    assert trace["status"] == "done" and "output" not in trace
+
+
+def test_a_settled_spawn_trace_keeps_the_childs_counts_across_a_reload(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)
+    chat_store.finish_run(worker["id"], {"content": "done", "elapsedMs": 7_000, "usage": {"gen_ms": 2_000, "gen_out": 300},
+                                         "tools": [{"name": "grep", "status": "done"}, {"name": "read_file", "status": "done"}]}, "completed")
+    messages = [{"tools": [{"name": "spawn_subagent", "child_id": worker["id"], "status": "running"}]}]
+    with db.tx() as conn:
+        chat_store.settle_spawn_traces(conn, uid, messages)
+    trace = messages[0]["tools"][0]
+    assert (trace["agent_tool_uses"], trace["agent_gen_ms"], trace["agent_gen_out"]) == (2, 2_000, 300)
+
+
+def test_an_earlier_spawn_of_a_resumed_child_stays_ended_but_a_follow_up_does_not_end_it(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)  # running again after a resume
+    started = {"name": "spawn_subagent", "child_id": worker["id"], "status": "running", "summary": "Background task started"}
+    resumed = {"name": "spawn_subagent", "child_id": worker["id"], "status": "running"}
+    messages = [{"tools": [dict(started)]}, {"tools": [resumed]}]
+    with db.tx() as conn:
+        chat_store.settle_spawn_traces(conn, uid, messages)
+    first = messages[0]["tools"][0]
+    assert first["status"] == "done" and "summary" not in first
+    assert resumed["status"] == "running"
+
+    followed = [{"tools": [dict(started)]}, {"tools": [{**resumed, "summary": "Follow-up delivered"}]}]
+    with db.tx() as conn:
+        chat_store.settle_spawn_traces(conn, uid, followed)
+    assert followed[0]["tools"][0]["status"] == "running"
+
+
+def test_a_failed_spawn_row_carries_the_childs_error_not_its_status():
+    assert agents._child_error({"status": "failed", "message": {"error": "no model is available"}}) == "no model is available"
+    assert agents._child_error({"status": "failed", "message": json.dumps({"error": "boom"})}) == "boom"
+    assert agents._child_error({"status": "failed", "message": {"content": "partial"}}) == ""
+    assert agents._child_error(None) == ""
+
+
 # -- admission under concurrency ---------------------------------------------
 
 class _WatchedLock:

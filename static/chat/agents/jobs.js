@@ -5,9 +5,16 @@ let jobsRendered = "";
 
 let jobsThread = "";
 
+// The one read of the commands in flight (jobsRead): refreshJobs's own, or
+// the agents read that carries them.
 let jobsRequest = null;
 
 let jobsRefreshAgain = false;
+
+// When this view's commands were last read; chat.js's poll skips a read
+// that one just made (agents/view.js reads them with the subagents).
+let jobsReadAt = { tid: "", gen: 0, at: 0 };
+const JOBS_FRESH_MS = 2500;
 
 function jobElapsedMs(job, nowMs) {
   const started = Number(job && job.started_ms);
@@ -62,7 +69,7 @@ export function createJobs(ctx) {
     button.disabled = true;
     try {
       await net.api("/chat/threads/" + encodeURIComponent(tid) + "/jobs/" + encodeURIComponent(button.dataset.killJob) + "/kill", { method: "POST", body: "{}" });
-      if (tid === S.currentId) await refreshJobs();
+      if (tid === S.currentId) await refreshJobs({ force: true });
     } catch (error) {
       button.disabled = false;
       sync.showFailure("Could not stop background command", error);
@@ -106,53 +113,78 @@ export function createJobs(ctx) {
     });
   }
 
-    async function refreshJobs() {
-    if (!S.currentId) {
-      S.jobsRows = [];
-      renderJobsList();
-      return;
-    }
+    // A read of the commands about to go out (/work): what this view holds
+  // of them as its query, and the copy its answer is joined to. Null while
+  // one is in flight already, which answers a poll; `force` (a job just
+  // changed) reads once more after it.
+  function jobsRead(force = false) {
     const tid = S.currentId;
     const gen = S.generation;
-    if (jobsRequest?.tid === tid && jobsRequest.gen === gen) { jobsRefreshAgain = true; return; }
+    if (jobsRequest?.tid === tid && jobsRequest.gen === gen) {
+      if (force) jobsRefreshAgain = true;
+      return null;
+    }
     if (jobsThread !== tid) {
       jobsThread = tid;
       S.completedJobs.clear();
       S.jobsRows = [];
       renderJobsList();
     }
-    const ticket = jobsRequest = { tid, gen };
     // Finished jobs come once; a running job's output comes from where this
     // view's copy ends (output_from) and is joined to it here.
     const priors = new Map(S.jobsRows.map((job) => [String(job.id), job]));
     const known = [...priors.values()].filter((job) => job.output_chars_exact && typeof job.output === "string").map((job) => job.id + ":" + job.output_chars);
     const done = [...S.completedJobs.keys()].slice(-200);
     const query = (known.length ? "&known=" + encodeURIComponent(known.join(",")) : "") + (done.length ? "&done=" + encodeURIComponent(done.join(",")) : "");
+    return jobsRequest = { tid, gen, priors, query: query.slice(1) };
+  }
+
+    // The answer to a jobsRead, or null when the request failed.
+  function acceptJobs(read, data) {
     try {
-      const data = await net.api("/chat/threads/" + encodeURIComponent(tid) + "/jobs" + query.replace("&", "?"));
-      if (tid !== S.currentId || gen !== S.generation) return;
+      if (!data || read.tid !== S.currentId || read.gen !== S.generation) return;
       S.jobsRows = (Array.isArray(data.jobs) ? data.jobs : []).map((job) => {
         if (job.output_from == null) return job;
         const { output_from: _, ...rest } = job;
-        const text = String(priors.get(String(job.id))?.output || "") + job.output;
+        const text = String(read.priors.get(String(job.id))?.output || "") + job.output;
         return { ...rest, output: text.slice(Math.max(0, text.length - Number(job.output_retained_chars))) };
       });
-      S.jobsThreadId = tid;
+      S.jobsThreadId = read.tid;
+      jobsReadAt = { tid: read.tid, gen: read.gen, at: Date.now() };
       renderJobsList();
       live.syncAgentsUi();
       (Array.isArray(data.recent) ? data.recent : []).forEach((job) => S.completedJobs.set(String(job.id), job));
       traces.reconcileBgTraces([...S.jobsRows, ...S.completedJobs.values()]);
-      traces.settleOrphanTraces(["run_terminal_command", "monitor"], [...S.jobsRows, ...S.completedJobs.values()]);
+      traces.settleOrphanTraces(["run_terminal_command", "monitor", "run_code"], [...S.jobsRows, ...S.completedJobs.values()]);
     } catch {} finally {
-      if (jobsRequest === ticket) {
+      if (jobsRequest === read) {
         jobsRequest = null;
-        if (jobsRefreshAgain) { jobsRefreshAgain = false; refreshJobs(); }
+        if (jobsRefreshAgain) { jobsRefreshAgain = false; refreshJobs({ force: true }); }
       }
     }
   }
 
+    // `force`: a read even if one just landed (the caller changed a job).
+  async function refreshJobs(opts) {
+    if (!S.currentId) {
+      S.jobsRows = [];
+      renderJobsList();
+      return;
+    }
+    if (!opts?.force && jobsReadAt.tid === S.currentId && jobsReadAt.gen === S.generation && Date.now() - jobsReadAt.at < JOBS_FRESH_MS) return;
+    const read = jobsRead(Boolean(opts?.force));
+    if (!read) return;
+    let data = null;
+    try {
+      data = await net.api("/chat/threads/" + encodeURIComponent(read.tid) + "/work?agents=0" + (read.query && "&" + read.query));
+    } catch {}
+    acceptJobs(read, data);
+  }
+
   return {
+    acceptJobs,
     jobsFor,
+    jobsRead,
     onJobsClick,
     refreshJobs,
     renderJobsList,

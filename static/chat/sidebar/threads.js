@@ -356,7 +356,6 @@ export function createThreads(ctx) {
     const switched = S.currentId !== data.id;
     if (switched) S.permCards.clear();
     S.currentId = data.id;
-    sendThreadView();
     S.sessionId = "thread-" + data.id;
     const listed = resolveListedModel(data.model);
     // Saved for the chat's own model: another model keeps its own effort.
@@ -373,6 +372,8 @@ export function createThreads(ctx) {
     S.viewCursor = Number(data.event_cursor || 0);
     S.threadWatermark = Number.isSafeInteger(data.thread_cursor) ? Number(data.thread_cursor) : S.viewCursor;
     S.activeRun = data.run;
+    // With the cursor and run it names: a live reply's patches are resent from there.
+    sendThreadView();
     // Restore any live permission asks (parent or subagent) the event stream
     // cannot replay after a reload — child asks never touch the transcript.
     if (snapshotWork(data).live) perms.seedPendingFromServer(S.currentId);

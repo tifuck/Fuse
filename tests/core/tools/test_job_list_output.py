@@ -14,6 +14,20 @@ def _job(uid, tid, ident, status, out, finished=None):
     )
 
 
+def test_a_run_code_moved_to_the_background_settles_how_it_ended_and_keeps_its_own_output(fresh_db):
+    from app import chat_views
+    uid = quick_user()
+    _, tid = new_thread(uid)
+    _job(uid, tid, "codejob00001", "completed", "the run's result", finished=db.now())
+    moved = "[Fuse: run_code moved to the background as job codejob00001]"
+    messages = [{"tools": [{"name": "run_code", "status": "done", "background": True, "execution_status": "running",
+                            "job_id": "codejob00001", "child_id": "codejob00001", "output": moved, "code": "await sh('x')"}]}]
+    with db.tx() as conn:
+        chat_views.settle_command_traces(conn, uid, tid, messages)
+    trace = messages[0]["tools"][0]
+    assert (trace["status"], trace["execution_status"], trace["output"], trace["code"]) == ("done", "completed", moved, "await sh('x')")
+
+
 def test_a_job_held_by_no_live_worker_lists_its_stored_output(fresh_db):
     uid = quick_user()
     _, tid = new_thread(uid)
@@ -58,3 +72,26 @@ def test_finished_jobs_the_page_holds_are_not_sent_again(fresh_db):
     assert [(job["id"], job["output"]) for job in first["recent"]] == [("donejob00001", "built")]
     assert "out" not in first["recent"][0]
     assert again["recent"] == []
+
+
+def test_the_work_read_answers_subagents_and_commands_in_one(fresh_db):
+    uid = make_user()
+    thread, tid = new_thread(uid)
+    _job(uid, tid, "livejob00002", "running", "half")
+    _job(uid, tid, "donejob00002", "completed", "built", finished=db.now())
+
+    with web_client() as web:
+        sign_in(web, uid)
+        base = f"/chat/threads/{thread['id']}"
+        work = web.get(f"{base}/work?done=donejob00002").json()
+        jobs = web.get(f"{base}/jobs?done=donejob00002").json()
+        agents = web.get(f"{base}/agents").json()
+        only_jobs = web.get(f"{base}/work?agents=0").json()
+        only_agents = web.get(f"{base}/work?jobs=0").json()
+
+    # A running job's clock moves between the reads; what it is does not.
+    listed = lambda answer: [(job["id"], job["output"]) for job in answer["jobs"]]  # noqa: E731
+    assert listed(work) == listed(jobs) == [("livejob00002", "half")]
+    assert (work["jobs_live"], work["recent"], work["agents"], work["agents_live"]) == \
+        (jobs["live_count"], jobs["recent"], agents["agents"], agents["live_count"]) == (1, [], [], 0)
+    assert set(only_jobs) == {"jobs", "jobs_live", "recent"} and set(only_agents) == {"agents", "agents_live"}
