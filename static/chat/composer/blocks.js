@@ -468,8 +468,9 @@ export function createBlocks(ctx) {
     document.addEventListener("selectionchange", syncSelection);
     window.addEventListener("resize", () => window.requestAnimationFrame(() => fit()));
     document.addEventListener("fuse-composer-metrics", () => fit());
-    // A web font that arrives later changes what italic does to the width.
-    document.fonts?.addEventListener?.("loadingdone", () => { oblique = null; });
+    // A web font that arrives later changes what italic does to the width,
+    // and the fields' wrapping with it.
+    document.fonts?.addEventListener?.("loadingdone", () => { oblique = null; fit(); });
     fromInput();
   }
 

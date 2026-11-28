@@ -366,6 +366,13 @@
   max-height: 14rem;
   object-fit: contain;
 }
+/* An image whose size the message carries (user-turn.js imagePreviewButton)
+   is laid out at that size before it loads, so the transcript does not move
+   when it arrives. Without size containment it sizes on load, as before. */
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file img[width][height] { width: auto; height: auto; }
+@supports (contain-intrinsic-size: 1px) {
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file img[width][height] { contain: size; }
+}
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file-view {
   display: block;
   padding: 0;

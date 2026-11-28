@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { S } = require('../../static/chat/state.js');
 const { createApply } = require('../../static/chat/sync/apply.js');
-const { createStream, sendThreadView } = require('../../static/chat/sync/stream.js');
+const { createStream, ensureArchive, sendThreadView } = require('../../static/chat/sync/stream.js');
 const { createPersist } = require('../../static/chat/sync/persist.js');
 const { createPaint } = require('../../static/chat/transcript/paint.js');
 const { createQueue } = require('../../static/chat/turns/queue.js');
@@ -156,6 +156,68 @@ test('the compacted view: rows after the cut under the summary, and a full repai
   calls = {};
   makeApply(calls).acceptThread(snapshot({ context_cut: { id: 'u', include: false, summary: 'Earlier work' } }));
   assert.deepEqual(calls, { paint: 1 }, 'the compacted view replaces the transcript');
+});
+
+test('a snapshot redraws a settled reply only when it, or what is drawn around it, changed', () => {
+  const drawn = [];
+  const shell = (msg) => ({ dataset: { messageId: msg.id || '' }, hasAttribute: () => false, querySelector: () => null });
+  const ui = stub({
+    updateAssistant: (el, msg) => { drawn.push(msg.id); el._message = msg; el._paintKey = null; },
+    visibleAssistantError: (msg) => (msg.error && !S.messages.slice(S.messages.indexOf(msg) + 1).some((row) => row.role === 'user') ? msg.error : ''),
+    renderUser: shell, renderAssistant: shell,
+  });
+  const job = { id: 'c', name: 'run_terminal_command', status: 'running', command_id: 'j' };
+  let finishJob = false;
+  let signed = 0;
+  const traces = stub({ runIsActive, tracesSig: (tools) => { signed += 1; return JSON.stringify(tools || []); }, executionPending: () => false,
+    reconcileBgTraces: () => { if (finishJob) S.messages[3].tools[0].status = 'done'; } });
+  const paint = createPaint({ traces, ui });
+  const apply = createApply(deps({ ui, traces, transcript: stub({ captureThreadViewport: () => ({}), visibleRecaps: () => [],
+    viewMessages: paint.viewMessages, syncAssistant: paint.syncAssistant }) }));
+  const rows = () => [{ id: 'u1', role: 'user', content: 'one' }, { id: 'a1', role: 'assistant', content: 'first', error: 'boom' },
+    { id: 'a2', role: 'assistant', content: 'second', tools: [{ id: 'r', name: 'read_file', status: 'done' }] },
+    { id: 'a3', role: 'assistant', content: 'third', tools: [{ ...job }] }, { id: 'a4', role: 'assistant', content: 'newest' }];
+  const snapshot = (messages, revision) => ({ id: 't', revision, event_cursor: 9, run: null, messages });
+  baseState({ messages: rows() });
+  S.log.children = S.messages.map(shell);
+  S.messages.forEach((msg, i) => msg.role === 'assistant' && paint.syncAssistant(S.log.children[i], msg, false));
+  S.log = { children: S.log.children, childElementCount: S.messages.length, appendChild: (el) => S.log.children.push(el) };
+
+  drawn.length = 0;
+  signed = 0;
+  apply.acceptThread(snapshot(rows(), 4));
+  assert.deepEqual(drawn, ['a4'], 'the same rows again: only the newest reply, which is never trusted');
+  assert.equal(signed, 1, 'only the reply with a pending call is signed again');
+
+  drawn.length = 0;
+  const edited = rows();
+  edited[2].content = 'second, edited elsewhere';
+  apply.acceptThread(snapshot(edited, 5));
+  assert.deepEqual(drawn, ['a2', 'a4'], 'a reply another device changed');
+
+  drawn.length = 0;
+  finishJob = true;
+  apply.acceptThread(snapshot([...S.messages], 6));
+  assert.deepEqual(drawn, ['a3', 'a4'], 'a pending call the snapshot left as it was, settled in place');
+
+  drawn.length = 0;
+  apply.acceptThread(snapshot([...S.messages, { id: 'u5', role: 'user', content: 'next' }, { id: 'a5', role: 'assistant', content: '' }], 7));
+  assert.deepEqual(drawn, ['a1', 'a4'], 'a turn\'s reply: the answered error and the reply that is no longer the newest');
+});
+
+test('leaving the chat aborts its thread read; a send in the same chat does not', async () => {
+  baseState({ loadEpoch: 0 });
+  let signal;
+  const apply = createApply(deps({ net: stub({ unpackThread: (data) => data, queuedParam: () => '', api: (path, opts) => new Promise((resolve, reject) => {
+    signal = opts.signal;
+    signal.addEventListener('abort', () => reject(signal.reason));
+  }) }) }));
+  const read = apply.reconcileThread();
+  S.navigation += 1;
+  assert.equal(signal.aborted, false);
+  S.generation += 1;
+  assert.equal(signal.aborted, true);
+  assert.equal(await read, undefined, 'the dropped read settles quietly');
 });
 
 test('run progress lands on the live message; only live progress drives the artifact pane', async () => {
@@ -631,4 +693,24 @@ test('agent and command reads share one request, and timer polls wait while agen
   } finally {
     Date.now = realNow;
   }
+});
+
+test('the archive list loads when first needed, once, and again with every resync after that', async () => {
+  global.WebSocket = class { constructor(url) { this.url = String(url); } close() {} send() {} };
+  baseState({ currentId: '', cursor: 0, viewCursor: 0, socket: null, HEARTBEAT_MS: 35000, reconnectAttempt: 0, syncEpoch: 0, syncInitialized: false,
+    archivedThreads: [] });
+  const asked = [];
+  const routes = { '/chat/sync': () => ({ cursor: 5, threads: [], projects: [], archived_counts: { chat: 2, project: 1 } }),
+    '/chat/threads?archived=1': () => ({ archived: [{ id: 'a', updated_at: '2' }, { id: 'b', updated_at: '1' }] }) };
+  const stream = makeStream({}, {}, { net: stub({ api: async (path) => { asked.push(path); return routes[path](); }, isLive: () => true }) });
+  await stream.connectSync(true);
+  assert.deepEqual(asked, ['/chat/sync'], 'the counts stand in for the list');
+  assert.deepEqual([S.archiveLoaded, S.archivedCounts], [false, { chat: 2, project: 1 }]);
+  await Promise.all([ensureArchive(), ensureArchive()]);
+  assert.deepEqual(asked, ['/chat/sync', '/chat/threads?archived=1'], 'one load answers both');
+  assert.deepEqual([S.archiveLoaded, S.archivedThreads.map((item) => item.id)], [true, ['a', 'b']]);
+  await ensureArchive();
+  await stream.connectSync(true);
+  await tick();
+  assert.deepEqual(asked.slice(2), ['/chat/sync', '/chat/threads?archived=1'], 'a list the page has is read again on resync');
 });

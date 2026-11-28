@@ -59,7 +59,7 @@
           </div>
           <button type="button" class="dk-mi" role="menuitem" data-theme-customize>Backdrop<kbd>/theme</kbd></button>
           <button type="button" class="dk-mi" role="menuitemcheckbox" aria-checked="false" data-theme-scheme>Light mode</button>
-          <button type="button" class="dk-mi" role="menuitemcheckbox" aria-checked="false" data-notif-toggle>Alerts</button>
+          <button type="button" class="dk-mi" role="menuitemcheckbox" aria-checked="false" data-notif-toggle{% if not chat_config.notifications.enabled %} hidden{% endif %}>Alerts</button>
           <div class="dk-menu-sep" role="separator"></div>
           <a class="dk-mi" role="menuitem" href="/tasks">Scheduled</a>
           <a class="dk-mi" role="menuitem" href="/projects">Projects</a>

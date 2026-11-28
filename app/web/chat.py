@@ -115,6 +115,8 @@ async def chat_sync_snapshot(request: Request):
         return err
 
     def _snapshot():
+        from ..chat_threads import archived_counts
+
         changelog.announce(user["id"])
         with db.tx() as conn:
             conn.execute("BEGIN")
@@ -142,6 +144,8 @@ async def chat_sync_snapshot(request: Request):
                 "drafts": chat_drafts.list_drafts(user["id"], conn),
                 "favorites": model_favorites.from_prefs(account["pool_prefs"] if account else None),
                 "notices": notices.list_open(user["id"], conn),
+                # The archive list itself loads when the page first needs it.
+                "archived_counts": archived_counts(user["id"], conn),
             }
         data["projects"] = chats.list_sidebar_projects(user["id"])
         return data
@@ -594,13 +598,17 @@ async def chat_threads(request: Request):
     q = (request.query_params.get("q") or "").strip()
 
     def build():
+        from ..chat_threads import archived_counts, search_thread_lists
+
         # The archive alone: /chat/sync omits it, since it is most of a long
         # account's rows and the history drawer must not wait on it.
         if request.query_params.get("archived") == "1":
             return {"archived": chats.list_threads(user["id"], archived=True)}
+        # ?counts=1: the Archived button's numbers, after a change the page
+        # cannot place without the archive list.
+        if request.query_params.get("counts") == "1":
+            return {"archived_counts": archived_counts(user["id"])}
         if q:
-            from ..chat_threads import search_thread_lists
-
             threads, archived = search_thread_lists(user["id"], q)
             return {"threads": threads, "archived": archived, "projects": chats.search_projects(user["id"], q)}
         return {

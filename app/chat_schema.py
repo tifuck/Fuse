@@ -42,6 +42,8 @@ ATTACH_MAX = 4
 ATTACH_NAME_MAX = 200
 ATTACH_DATA_MAX = 1_500_000
 ATTACH_TOTAL_MAX = 6_000_000
+# An image's decoded size in pixels, each side (the browser's canvas limit).
+ATTACH_DIM_MAX = 16_384
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 _IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 _FILE_MIMES = frozenset({"application/pdf"})
@@ -145,7 +147,8 @@ def parse_attachments(raw, *, strict: bool = False, field: str = "attachments") 
                 raise ChatValidationError(f"{prefix} must be an object")
             continue
         if strict:
-            unknown = set(item) - {"id", "name", "mime", "kind", "data"}
+            allowed = {"id", "name", "mime", "kind", "data"} | ({"width", "height"} if item.get("kind") == "image" else set())
+            unknown = set(item) - allowed
             if unknown:
                 raise ChatValidationError(f"{prefix} contains unsupported fields")
         kind = item.get("kind")
@@ -200,6 +203,14 @@ def parse_attachments(raw, *, strict: bool = False, field: str = "attachments") 
                 raise ChatValidationError("attachments are too large", 413)
             break
         rec = {"name": name, "mime": mime, "kind": kind, "data": data}
+        # An image's decoded size (composer/attachments.js), so the transcript
+        # lays it out before it loads: both sides or neither.
+        if kind == "image" and ("width" in item or "height" in item):
+            size = (item.get("width"), item.get("height"))
+            if all(type(side) is int and 0 < side <= ATTACH_DIM_MAX for side in size):
+                rec["width"], rec["height"] = size
+            elif strict:
+                raise ChatValidationError(f"{prefix}.width and .height must be whole numbers from 1 to {ATTACH_DIM_MAX}")
         if ident:
             rec["id"] = ident
         else:

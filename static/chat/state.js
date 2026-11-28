@@ -22,6 +22,23 @@ class DraftMap extends Map {
 
 const root = typeof document === "undefined" ? null : document.querySelector("[data-chat]");
 const S = { root };
+// Opening another chat or an empty one moves S.generation on, which aborts
+// S.generationSignal: requests that only serve the chat being left stop.
+let generation = 0;
+let generationAbort = new AbortController();
+Object.defineProperties(S, {
+  generation: {
+    enumerable: true,
+    get: () => generation,
+    set: (value) => {
+      if (value === generation) return;
+      generation = value;
+      generationAbort.abort();
+      generationAbort = new AbortController();
+    },
+  },
+  generationSignal: { get: () => generationAbort.signal },
+});
 if (root) initState();
 
 function initState() {

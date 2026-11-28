@@ -118,7 +118,13 @@ function fileExtLabel(name) {
 
 function imagePreviewButton(att) {
     const name = att.name || "";
-    return `<button type="button" class="chat-user-file-view" data-image-preview="${deps.escapeHtml(att.data)}" data-image-name="${deps.escapeHtml(name)}" aria-label="Preview ${deps.escapeHtml(name || "image")} full screen"><img src="${deps.escapeHtml(att.data)}" alt="${deps.escapeHtml(name || "Image")}" loading="lazy"></button>`;
+    // A size the message carries (composer/attachments.js) lays the image out
+    // before it loads (chat-composer.css), so the transcript does not move.
+    const w = Number(att.width);
+    const h = Number(att.height);
+    const size = Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0
+      ? ` width="${w}" height="${h}" style="contain-intrinsic-size: ${w}px ${h}px"` : "";
+    return `<button type="button" class="chat-user-file-view" data-image-preview="${deps.escapeHtml(att.data)}" data-image-name="${deps.escapeHtml(name)}" aria-label="Preview ${deps.escapeHtml(name || "image")} full screen"><img src="${deps.escapeHtml(att.data)}" alt="${deps.escapeHtml(name || "Image")}"${size} loading="lazy"></button>`;
   }
 
 const STEP_CHEVRON =

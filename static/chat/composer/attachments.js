@@ -96,15 +96,21 @@ export function createAttachments(ctx) {
     input.syncEmptyComposer();
   }
 
+    // The image's url and mime, and its pixel size, which the transcript lays
+    // it out with before it loads (themes' user-turn.js).
     async function resizeImage(file) {
     const original = await readAsDataUrl(file);
-    if (file.type === "image/gif" && original.length <= ATTACH_CHARS) return { url: original, mime: "image/gif" };
+    if (file.type === "image/gif" && original.length <= ATTACH_CHARS) {
+      // Kept as sent (animated): decoded only for its size.
+      const gif = await loadImage(original).catch(() => null);
+      return { url: original, mime: "image/gif", width: gif?.width, height: gif?.height };
+    }
     const img = await loadImage(original);
     const maxEdge = 1280;
     // PNG/WebP keep transparency and sharp text; re-encode only when too big.
     const keep = file.type === "image/png" || file.type === "image/webp";
     if (keep && original.length <= ATTACH_CHARS && Math.max(img.width || 0, img.height || 0) <= maxEdge) {
-      return { url: original, mime: file.type };
+      return { url: original, mime: file.type, width: img.width, height: img.height };
     }
     const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
     const width = Math.max(1, Math.round((img.width || 1) * scale));
@@ -125,7 +131,7 @@ export function createAttachments(ctx) {
       url = canvas.toDataURL("image/jpeg", quality);
     }
     if (url.length > ATTACH_CHARS) throw new Error((file.name || "Image") + " is too large after shrinking");
-    return { url, mime: "image/jpeg" };
+    return { url, mime: "image/jpeg", width, height };
   }
 
     async function fileToAttachment(file) {
@@ -133,7 +139,9 @@ export function createAttachments(ctx) {
     const name = (file.name || "attachment").slice(0, 200);
     if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
       const data = await resizeImage(file);
-      return { id: newSession(), name, mime: data.mime, kind: "image", data: data.url };
+      const att = { id: newSession(), name, mime: data.mime, kind: "image", data: data.url };
+      if (data.width > 0 && data.height > 0) Object.assign(att, { width: data.width, height: data.height });
+      return att;
     }
     if (mime === "application/pdf" || /\.pdf$/i.test(name)) {
       const url = await readAsDataUrl(file);

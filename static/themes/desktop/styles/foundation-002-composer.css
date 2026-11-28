@@ -107,3 +107,10 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-history-tab { fo
   html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-history-tab { font-size: 0.875rem; }
 }
 
+/* The model picker draws its button once chat.js runs. Until then its slot
+   in the footer row holds the button's height (shell.css: 28px, 36px on
+   touch), so the row does not move when the button arrives. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .dk-model:empty { min-height: 28px; }
+@media (max-width: 800px), (pointer: coarse) {
+  html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .dk-model:empty { min-height: 36px; }
+}
