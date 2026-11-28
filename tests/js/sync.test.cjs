@@ -154,6 +154,68 @@ test('the compacted view: rows after the cut under the summary, and a full repai
   assert.deepEqual(calls, { paint: 1 }, 'the compacted view replaces the transcript');
 });
 
+test('a snapshot redraws a settled reply only when it, or what is drawn around it, changed', () => {
+  const drawn = [];
+  const shell = (msg) => ({ dataset: { messageId: msg.id || '' }, hasAttribute: () => false, querySelector: () => null });
+  const ui = stub({
+    updateAssistant: (el, msg) => { drawn.push(msg.id); el._message = msg; el._paintKey = null; },
+    visibleAssistantError: (msg) => (msg.error && !S.messages.slice(S.messages.indexOf(msg) + 1).some((row) => row.role === 'user') ? msg.error : ''),
+    renderUser: shell, renderAssistant: shell,
+  });
+  const job = { id: 'c', name: 'run_terminal_command', status: 'running', command_id: 'j' };
+  let finishJob = false;
+  let signed = 0;
+  const traces = stub({ runIsActive, tracesSig: (tools) => { signed += 1; return JSON.stringify(tools || []); }, executionPending: () => false,
+    reconcileBgTraces: () => { if (finishJob) S.messages[3].tools[0].status = 'done'; } });
+  const paint = createPaint({ traces, ui });
+  const apply = createApply(deps({ ui, traces, transcript: stub({ captureThreadViewport: () => ({}), visibleRecaps: () => [],
+    viewMessages: paint.viewMessages, syncAssistant: paint.syncAssistant }) }));
+  const rows = () => [{ id: 'u1', role: 'user', content: 'one' }, { id: 'a1', role: 'assistant', content: 'first', error: 'boom' },
+    { id: 'a2', role: 'assistant', content: 'second', tools: [{ id: 'r', name: 'read_file', status: 'done' }] },
+    { id: 'a3', role: 'assistant', content: 'third', tools: [{ ...job }] }, { id: 'a4', role: 'assistant', content: 'newest' }];
+  const snapshot = (messages, revision) => ({ id: 't', revision, event_cursor: 9, run: null, messages });
+  baseState({ messages: rows() });
+  S.log.children = S.messages.map(shell);
+  S.messages.forEach((msg, i) => msg.role === 'assistant' && paint.syncAssistant(S.log.children[i], msg, false));
+  S.log = { children: S.log.children, childElementCount: S.messages.length, appendChild: (el) => S.log.children.push(el) };
+
+  drawn.length = 0;
+  signed = 0;
+  apply.acceptThread(snapshot(rows(), 4));
+  assert.deepEqual(drawn, ['a4'], 'the same rows again: only the newest reply, which is never trusted');
+  assert.equal(signed, 1, 'only the reply with a pending call is signed again');
+
+  drawn.length = 0;
+  const edited = rows();
+  edited[2].content = 'second, edited elsewhere';
+  apply.acceptThread(snapshot(edited, 5));
+  assert.deepEqual(drawn, ['a2', 'a4'], 'a reply another device changed');
+
+  drawn.length = 0;
+  finishJob = true;
+  apply.acceptThread(snapshot([...S.messages], 6));
+  assert.deepEqual(drawn, ['a3', 'a4'], 'a pending call the snapshot left as it was, settled in place');
+
+  drawn.length = 0;
+  apply.acceptThread(snapshot([...S.messages, { id: 'u5', role: 'user', content: 'next' }, { id: 'a5', role: 'assistant', content: '' }], 7));
+  assert.deepEqual(drawn, ['a1', 'a4'], 'a turn\'s reply: the answered error and the reply that is no longer the newest');
+});
+
+test('leaving the chat aborts its thread read; a send in the same chat does not', async () => {
+  baseState({ loadEpoch: 0 });
+  let signal;
+  const apply = createApply(deps({ net: stub({ unpackThread: (data) => data, queuedParam: () => '', api: (path, opts) => new Promise((resolve, reject) => {
+    signal = opts.signal;
+    signal.addEventListener('abort', () => reject(signal.reason));
+  }) }) }));
+  const read = apply.reconcileThread();
+  S.navigation += 1;
+  assert.equal(signal.aborted, false);
+  S.generation += 1;
+  assert.equal(signal.aborted, true);
+  assert.equal(await read, undefined, 'the dropped read settles quietly');
+});
+
 test('run progress lands on the live message; only live progress drives the artifact pane', async () => {
   const live = { id: 'm', role: 'assistant', content: '', tools: [] };
   baseState({ messages: [{ id: 'u', role: 'user', content: 'Hi' }, live], cursor: 10, viewCursor: 10,

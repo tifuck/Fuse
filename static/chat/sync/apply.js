@@ -8,6 +8,23 @@ import { deltaParts, messageRunLive, splitThink, untimed } from '../core.js';
 // parse_messages). A merge into the prior object would keep the old value.
 const SERVER_OPTIONAL = ["notice", "elapsedMs", "endedAt", "stopped", "auto", "usage", "model", "tools", "permissions", "segments", "attachments"];
 
+// Parsed JSON values: equal when every nested value is.
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((item, i) => sameJson(item, b[i]));
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameJson(a[key], b[key]));
+}
+
+// Whether merging a stored message into the one this view holds would change
+// nothing: the same object (a turn's reply carries only its own rows), or the
+// same fields with none of the optional ones newly left out.
+function mergeKeeps(prior, msg) {
+  return prior === msg || (Object.keys(msg).every((key) => sameJson(prior[key], msg[key])) &&
+    SERVER_OPTIONAL.every((key) => key in msg || !(key in prior)));
+}
+
 export function createApply(ctx) {
   const { agents, artifacts, composer, context, net, panels, perms, persist, picker, secrets, sidebar, status, traces, transcript, turns, ui } = ctx;
   // Patches are suffixes of the last published text. One that does not fit
@@ -157,14 +174,25 @@ export function createApply(ctx) {
     const oldLength = S.messages.length;
     S.contextCut = data.context_cut || null;
     S.threadRecaps = transcript.visibleRecaps(data);
+    // Stored rows this snapshot leaves as they were need no patch; a reply's
+    // article is only checked against the page state around it (transcript
+    // syncAssistant). Not a reply with a call still pending: a finished
+    // background command can settle it in place first (reconcileBgTraces).
+    const unchanged = new Set();
+    const pending = (trace) => trace && (traces.executionPending(trace) || ["running", "progress", "queued"].includes(trace.status));
     S.messages = data.messages.map((msg) => {
       const prior = old.get(msg.id);
       if (!prior) return { ...msg };
       if (prior === keepLive) return prior;
       // The live reply's projection is cursor-stamped and fills in as it
       // streams; only stored rows are complete.
-      if (msg.id !== data.run?.message_id) for (const key of SERVER_OPTIONAL) if (!(key in msg)) delete prior[key];
-      Object.assign(prior, msg);
+      const stored = msg.id !== data.run?.message_id;
+      if (stored && mergeKeeps(prior, msg)) {
+        if (!prior.tools?.some(pending)) unchanged.add(prior);
+      } else {
+        if (stored) for (const key of SERVER_OPTIONAL) if (!(key in msg)) delete prior[key];
+        Object.assign(prior, msg);
+      }
       delete prior._raw;
       delete prior._reason;
       return prior;
@@ -217,13 +245,14 @@ export function createApply(ctx) {
           article.dataset.messageId = msg.id || "";
           if (msg.role === "assistant" && S.log.childElementCount) transcript.markArriving(article);
           S.log.appendChild(article);
+          if (msg.role === "assistant") transcript.retireWhenFar(article);
           return;
         }
         const article = S.log.children[i];
         if (msg.role === "assistant") {
           const live = messageRunLive(msg);
-          transcript.syncAssistant(article, msg, live);
-        } else if (article.querySelector("[data-user-text]")) {
+          transcript.syncAssistant(article, msg, live, unchanged.has(msg));
+        } else if (!unchanged.has(msg) && article.querySelector("[data-user-text]")) {
           const text = article.querySelector("[data-user-text]");
           if (text.dataset.userText !== msg.content) ui.fillUserText(text, msg.content);
           ui.fillUserFiles(article, msg, i);
@@ -268,9 +297,11 @@ export function createApply(ctx) {
     return ticket.read;
   }
 
+    // Leaving the chat (S.generation moves on) aborts its read: the result
+    // would be dropped below anyway.
     async function readThread(id, gen, load, query) {
     let data;
-    try { data = net.unpackThread(await net.api("/chat/threads/" + id + query)); }
+    try { data = net.unpackThread(await net.api("/chat/threads/" + id + query, { signal: S.generationSignal })); }
     catch (error) {
       if (id !== S.currentId || gen !== S.generation || load !== S.loadEpoch) return;
       if (error.status !== 404) throw error;

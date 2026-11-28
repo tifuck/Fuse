@@ -123,8 +123,16 @@ export function createPaint(ctx) {
   // layouts) into one frame.
   const HISTORY_MARGIN = 600;
   const HYDRATE_PER_FRAME = 2;
+  // Newest messages drawn at once; older replies start as shells.
+  const EAGER_MESSAGES = 2;
   const hydrateQueue = new Map();
   let hydrateFrame = 0;
+  // A drawn reply this far from the view (in viewports) turns back into a
+  // shell of its height, so reading a long chat does not keep every reply's
+  // tree in the page.
+  const RETIRE_MARGIN = "300%";
+  const retireQueue = new Set();
+  let retirePending = false;
 
     const historyObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
     for (const entry of entries) {
@@ -135,6 +143,69 @@ export function createPaint(ctx) {
     }
     if (hydrateQueue.size && !hydrateFrame) hydrateFrame = requestAnimationFrame(flushHydration);
   }, { root: S.thread, rootMargin: `${HISTORY_MARGIN}px 0px` }) : null;
+
+    const retireObserver = historyObserver && new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) retireQueue.delete(entry.target);
+      else retireQueue.add(entry.target);
+    }
+    if (retireQueue.size && !retirePending) {
+      retirePending = true;
+      whenIdle(retireFarReplies);
+    }
+  }, { root: S.thread, rootMargin: `${RETIRE_MARGIN} 0px` });
+
+    function retireWhenFar(article) {
+    retireObserver?.observe(article);
+  }
+
+    function forgetArticle(article) {
+    historyObserver?.unobserve(article);
+    retireObserver?.unobserve(article);
+    hydrateQueue.delete(article);
+    retireQueue.delete(article);
+  }
+
+    // A reply the reader is using stays drawn wherever it is: the newest or
+  // live one, one holding focus, the selection or an open disclosure, playing
+  // media or an artifact page, and one mid-gesture or animating.
+  function inUse(article, msg) {
+    if (msg === S.messages[S.messages.length - 1] || (S.activeRun && msg.id === S.activeRun.message_id) || messageRunLive(msg)) return true;
+    if (article.hidden || article === S.toolGestureOwner || S.toolMotions?.has(article) || article.contains(document.activeElement)) return true;
+    const selection = document.getSelection();
+    if (selection?.rangeCount && !selection.isCollapsed && selection.containsNode(article, true)) return true;
+    if (article.querySelector("details[open], [aria-expanded='true'], iframe, dialog[open]")) return true;
+    return [...article.querySelectorAll("audio, video")].some(media => !media.paused);
+  }
+
+    // Off-screen work: every box is read before the first swap. A reply below
+  // the view moves nothing on screen; for one above it, the reading position
+  // is kept as hydration keeps it.
+  function retireFarReplies() {
+    retirePending = false;
+    // A hidden transcript (another chat loading, a subagent's on screen)
+    // intersects nothing; its replies wait for the next real scroll.
+    if (!retireQueue.size || S.log.hidden || S.agentsOpen) return;
+    const byId = new Map(viewMessages().map(msg => [msg.id, msg]));
+    const far = [];
+    for (const article of retireQueue) {
+      const msg = byId.get(article.dataset.messageId);
+      if (!article.isConnected || article.hasAttribute("data-deferred-message") || msg?.role !== "assistant") forgetArticle(article);
+      else if (!inUse(article, msg)) far.push([article, msg]);
+    }
+    if (!far.length) return;
+    const top = S.thread.getBoundingClientRect().top;
+    const boxes = far.map(([article]) => article.getBoundingClientRect());
+    const viewport = boxes.some(box => box.bottom <= top) ? follow.captureThreadViewport() : null;
+    far.forEach(([article, msg], i) => {
+      forgetArticle(article);
+      ui.disposeThinking(article);
+      const shell = deferredShell(msg);
+      shell.style.minHeight = shell.style.height = `${boxes[i].height}px`;
+      article.replaceWith(shell);
+    });
+    if (viewport) follow.restoreThreadViewport(viewport);
+  }
 
     function flushHydration() {
     hydrateFrame = 0;
@@ -172,6 +243,7 @@ export function createPaint(ctx) {
     ready.forEach(([shell], i) => {
       shell.replaceWith(articles[i]);
       paintRecaps(articles[i]);
+      retireWhenFar(articles[i]);
     });
     if (viewport.following && S.stickToBottom) {
       // Loading older history is not new model output. Compensate its height
@@ -202,16 +274,36 @@ export function createPaint(ctx) {
 
     // A snapshot or full paint repeats every reply. A settled one that is not
   // the newest keeps its article when nothing it is drawn from changed; the
-  // theme clears the key whenever it draws the article itself.
-  function syncAssistant(article, msg, live) {
+  // theme clears the key whenever it draws the article itself. `unchanged`:
+  // the snapshot left the message as it was (sync/apply.js), so only the page
+  // state the key starts with can have moved.
+  function syncAssistant(article, msg, live, unchanged = false) {
     const settled = !live && S.messages[S.messages.length - 1] !== msg && !article.hasAttribute("data-deferred-message");
     const kept = settled && article._paintKey;
     if (kept) {
+      if (unchanged && kept[0] === (article._message === msg) && kept[1] === S.showThinking && kept[2] === ui.visibleAssistantError(msg)) return;
       const key = assistantKey(article, msg);
       if (kept.length === key.length && kept.every((value, i) => value === key[i])) return;
     }
     ui.updateAssistant(article, msg, live);
     article._paintKey = settled ? assistantKey(article, msg) : null;
+  }
+
+    // One parse of the theme's shell markup, cloned for every older reply.
+  let shellHtml = "";
+  let shellNode = null;
+
+    function deferredShell(msg) {
+    const html = ui.deferredShellHtml();
+    if (html !== shellHtml) {
+      shellHtml = html;
+      shellNode = fromHtml(html);
+    }
+    const shell = shellNode.cloneNode(true);
+    shell.dataset.messageId = msg.id;
+    shell.querySelector("[data-load-earlier]")?.addEventListener("click", () => hydrateHistoricalMessage(shell));
+    historyObserver.observe(shell);
+    return shell;
   }
 
     function renderTranscriptMessage(msg, index, live, older) {
@@ -221,13 +313,33 @@ export function createPaint(ctx) {
     if (msg.role === "marker" || msg.kind === "compaction" || msg.compaction) return agents.agentSeedArticle(msg, index);
     if (historyObserver && msg.role === "assistant" && !live && older &&
         (msg.content || msg.reasoning || msg.tools?.length || msg.permissions?.length || ui.visibleAssistantError(msg))) {
-      const shell = fromHtml(ui.deferredShellHtml());
-      shell.dataset.messageId = msg.id;
-      shell.querySelector("[data-load-earlier]")?.addEventListener("click", () => hydrateHistoricalMessage(shell));
-      historyObserver.observe(shell);
-      return shell;
+      return deferredShell(msg);
     }
     return msg.role === "user" ? ui.renderUser(msg, index) : ui.renderAssistant(msg, live);
+  }
+
+    // An opened chat draws only its newest messages. Shells still in view are
+  // drawn before the first frame is painted, so nothing pops in at the
+  // bottom. Turns off screen lay out at a placeholder size until rendered
+  // (content-visibility), so the view is measured once the frame's layout has
+  // run: in a resize observation, which runs again after each fill.
+  function fillView() {
+    if (!historyObserver || typeof ResizeObserver !== "function") return;
+    const thread = S.currentId;
+    let passes = 0;
+    const filler = new ResizeObserver(() => {
+      const top = S.thread.getBoundingClientRect().top;
+      const shells = [];
+      for (let el = S.log.lastElementChild; el && thread === S.currentId; el = el.previousElementSibling) {
+        if (el.hidden) continue;
+        if (el.getBoundingClientRect().bottom <= top) break;
+        if (el.hasAttribute("data-deferred-message")) shells.push(el);
+      }
+      if (!shells.length || ++passes > 4) filler.disconnect();
+      else hydrateHistoricalMessages(shells);
+    });
+    filler.observe(S.log);
+    requestAnimationFrame(() => requestAnimationFrame(() => filler.disconnect()));
   }
 
     // A compacted thread shows the session the model still has: the rows from
@@ -277,7 +389,8 @@ export function createPaint(ctx) {
     traces.foldAutoCommandResults(S.messages);
     traces.reconcileBgTraces([...S.completedJobs.values()], false);
     const viewport = follow.captureThreadViewport();
-    const existing = new Map(S.log._threadId === S.currentId ? [...S.log.children].map(el => [el.dataset.messageId, el]) : []);
+    const opened = S.log._threadId !== S.currentId;
+    const existing = new Map(opened ? [] : [...S.log.children].map(el => [el.dataset.messageId, el]));
     const keep = new Set();
     let cursor = S.log.firstElementChild;
     const shown = viewMessages();
@@ -292,9 +405,9 @@ export function createPaint(ctx) {
         (msg.role === "assistant" || article._userSignature === signature) && !(live && article.hasAttribute("data-deferred-message"));
       if (!reusable) {
         const old = article;
-        article = renderTranscriptMessage(msg, index, live, shownIndex < shown.length - 8);
+        article = renderTranscriptMessage(msg, index, live, shownIndex < shown.length - EAGER_MESSAGES);
         if (!old && !cursor && msg.role === "assistant" && S.log._threadId === S.currentId && S.log.childElementCount) markArriving(article);
-        if (old) { ui.disposeThinking(old); historyObserver?.unobserve(old); old.replaceWith(article); if (cursor === old) cursor = article; }
+        if (old) { ui.disposeThinking(old); forgetArticle(old); old.replaceWith(article); if (cursor === old) cursor = article; }
       } else if (msg.role === "assistant") {
         for (const key of ["stepOpen", "activityOpenMap"]) if (!msg[key] && article._message?.[key]) msg[key] = article._message[key];
       }
@@ -304,8 +417,9 @@ export function createPaint(ctx) {
       cursor = article.nextElementSibling;
       keep.add(article);
       if (reusable && msg.role === "assistant") syncAssistant(article, msg, live);
+      if (msg.role === "assistant" && !article.hasAttribute("data-deferred-message")) retireWhenFar(article);
     });
-    for (const article of [...S.log.children]) if (!keep.has(article)) { ui.disposeThinking(article); historyObserver?.unobserve(article); article.remove(); }
+    for (const article of [...S.log.children]) if (!keep.has(article)) { ui.disposeThinking(article); forgetArticle(article); article.remove(); }
     S.log._threadId = S.currentId;
     paintRecaps();
     setActive(S.messages.length > 0);
@@ -315,6 +429,7 @@ export function createPaint(ctx) {
     ui.syncLiveDock();
     follow.restoreThreadViewport(viewport);
     if (viewport.threadId !== S.currentId) follow.scrollThread();
+    if (opened) fillView();
   }
 
     function schedulePaintLast() {
@@ -370,6 +485,7 @@ export function createPaint(ctx) {
     paintRecaps,
     playTranscriptFx,
     restoreDisclosures,
+    retireWhenFar,
     runPhase,
     saveDisclosures,
     schedulePaintLast,
