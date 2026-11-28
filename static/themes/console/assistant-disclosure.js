@@ -203,6 +203,12 @@ function renderAssistant(msg, live) {
       if (open) tailConsoleOutput(li);
       deps.saveDisclosures(msg);
     });
+    // Agent tree rows are role=button: Enter and Space open the agent.
+    article.addEventListener("keydown", (event) => {
+      if ((event.key !== "Enter" && event.key !== " ") || !event.target.matches?.("li.chat-console-agent[data-open-agent]")) return;
+      event.preventDefault();
+      event.target.click();
+    });
     deps.updateAssistant(article, msg, live);
     return article;
   }

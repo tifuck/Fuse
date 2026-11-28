@@ -405,62 +405,59 @@ function consoleAutoStepsHtml(msg) {
     return out.join("");
   }
 
+// Subagents started together (or one on its own): "Spawned N subagents",
+// then one line per child: its name and type, and in aligned columns on the
+// right its counts once it settles and its clock (ticking while it runs).
+// What a running child is doing shows in the agents strip, not here.
 function ccAgentsGroupHtml(agents, live) {
-    const rows = agents.map(({ entry }) => {
-      const trace = entry.trace;
-      const presentation = deps.toolPresentation(trace, live);
-      return { trace, presentation, background: deps.toolBackground(trace), type: ccAgentType(trace) };
-    });
-    const unresolved = rows.some((row) => row.presentation.running);
-    const errored = rows.some((row) => row.presentation.failed);
-    const allBackground = rows.every((row) => row.background);
-    const sameType = rows.every((row) => row.type === rows[0].type);
-    const typeLabel = sameType && rows[0].type !== "Agent" ? `${rows[0].type} agents` : "agents";
+    const rows = agents.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
+    const running = rows.some((row) => row.presentation.running);
+    const failed = rows.some((row) => row.presentation.failed);
+    const stopped = rows.some((row) => row.presentation.interrupted);
     const n = rows.length;
-    const head = !unresolved
-      ? (allBackground ? `<b>${n}</b> background agents launched` : `<b>${n}</b> ${deps.escapeHtml(typeLabel)} finished`)
-      : `Running <b>${n}</b> ${deps.escapeHtml(typeLabel)}…`;
-    const items = rows.map((row, index) => {
-      const { trace, presentation, background } = row;
-      const last = index === rows.length - 1;
-      const description = deps.ccFlat(deps.agentSubject(trace) || trace.description || "");
-      const label = sameType
-        ? `<b>${deps.escapeHtml(description || row.type)}</b>`
-        : `<b>${deps.escapeHtml(row.type)}</b>${description ? ` (${deps.escapeHtml(description)})` : ""}`;
-      const resolvedBackground = background && !presentation.running;
-      const uses = Number(trace.agent_tool_uses);
-      const tokens = Number(trace.agent_tokens);
-      // A running child shows its clock — its counts are still moving. A
-      // settled one says so, so its bare name is never confused with a live
-      // row: a background child's report comes with its wake, so its line
-      // keeps just the state and how long it took.
-      const base = Number(trace.agent_work_ms);
-      const hasWork = Number.isFinite(base) && base >= 0;
-      const liveClock = presentation.running && hasWork;
-      // A rebuilt trace (persisted base, no snap) must never freeze at
-      // data-since=0: render it ticking from this paint. The snap stays off
-      // the trace so the next poll anchors the pair at server work_ms.
-      const since = trace._workSnap || Date.now();
-      const took = hasWork ? `, ${deps.ccDuration(Math.max(1000, base))}` : "";
-      const speed = presentation.running ? null : deps.ccGenSpeed(trace.agent_gen_out, trace.agent_gen_ms, trace.agent_gen_est > 0);
-      const rate = speed ? `, <span class="chat-console-speed" title="${deps.escapeHtml(speed.title)}">${deps.escapeHtml(speed.text)}</span>` : "";
-      const stats = resolvedBackground
-        ? ` — ${presentation.failed ? "failed" : presentation.interrupted ? "stopped" : "finished"}${presentation.failed || presentation.interrupted ? "" : took}`
-        : liveClock
-          ? ` <span data-cc-clock="work" data-base="${Math.round(base)}" data-since="${since}">${deps.ccDuration(Math.max(1000, base))}</span>`
-          : ` — ${Number.isFinite(uses) ? uses : 0} ${uses === 1 ? "tool use" : "tool uses"}${Number.isFinite(tokens) && tokens > 0 ? `, ${deps.ccTokens(tokens)} tokens` : ""}${presentation.running ? "" : took}${rate}`;
-      const status = presentation.running
-        ? (background ? "Running in the background" : ccAgentLastCall(trace.agent_recent) || "Initializing…")
-        : presentation.failed ? "Failed" : presentation.interrupted ? "Stopped" : "Done";
-      const sub = resolvedBackground ? "" :
-        `<div class="chat-console-agent-sub"><span class="chat-console-branch${last ? " is-blank" : ""}" aria-hidden="true">│</span><span class="chat-console-dim"><span aria-hidden="true">└ </span>${deps.escapeHtml(status)}</span></div>`;
+    const head = `<b>Spawned</b> ${n} ${n === 1 ? "subagent" : "subagents"}`;
+    const items = rows.map(({ trace, presentation }, index) => {
+      const name = deps.ccFlat(deps.agentSubject(trace) || trace.description || "") || "subagent";
+      const type = String(trace.subagent_type || "").trim();
+      const tags = [type && type !== "general-purpose" ? type : "", deps.ccFlat(trace.model)].filter(Boolean).join(", ");
+      const work = Number(trace.agent_work_ms);
+      const hasWork = trace.agent_work_ms != null && Number.isFinite(work) && work >= 0;
+      let stats = "";
+      let clock = "";
+      if (presentation.running) {
+        // (agent_work_ms, _workSnap) tick together from the last poll; with
+        // no work reported yet the clock runs from the spawn call's start.
+        const base = hasWork ? Math.round(work) : 0;
+        const since = hasWork ? trace._workSnap || Date.now() : deps.ccSince(trace);
+        clock = `<span data-cc-clock="work" data-base="${base}" data-since="${since}">${deps.ccDuration(Math.max(1000, base + Date.now() - since))}</span>`;
+      } else {
+        const uses = Number(trace.agent_tool_uses);
+        const tokens = Number(trace.agent_tokens);
+        const speed = deps.ccGenSpeed(trace.agent_gen_out, trace.agent_gen_ms, trace.agent_gen_est > 0);
+        // A child that never started has no counts: its line says why.
+        const reason = presentation.failed && !(uses > 0)
+          ? deps.ccClip(deps.ccFlat(deps.providerErrorLine(deps.ccFlat(trace.error || trace.summary)) || "").replace(/^subagent( failed)?:?\s*/i, ""), 90) : "";
+        stats = reason ? deps.escapeHtml(reason) : [
+          uses > 0 ? deps.escapeHtml(uses === 1 ? "1 tool use" : `${uses} tool uses`) : "",
+          tokens > 0 ? `${deps.escapeHtml(deps.ccTokens(tokens))} tokens` : "",
+          speed ? `<span class="chat-console-speed" title="${deps.escapeHtml(speed.title)}">${deps.escapeHtml(speed.text)}</span>` : "",
+        ].filter(Boolean).join(", ");
+        const ms = hasWork ? work : deps.toolBackground(trace) ? NaN : Number(trace.call_duration_ms ?? trace.duration_ms);
+        const took = Number.isFinite(ms) && ms >= 0 ? deps.ccDuration(Math.max(1000, ms)) : "";
+        const outcome = presentation.failed ? `<span class="chat-console-agent-outcome is-error">failed</span>`
+          : presentation.interrupted ? `<span class="chat-console-agent-outcome is-stopped">stopped</span>` : "";
+        clock = [outcome, took ? deps.escapeHtml(took) : ""].filter(Boolean).join(" ");
+      }
+      const id = deps.escapeHtml(trace.child_id || "");
       return (
-        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${presentation.failed ? " is-error" : ""}" data-open-agent="${deps.escapeHtml(trace.child_id || "")}">` +
-        `<div class="chat-console-agent-line"><span class="chat-console-branch" aria-hidden="true">${last ? "└" : "├"}</span>` +
-        `<span class="chat-console-agent-name${presentation.running ? " is-dim" : ""}">${label}${stats}</span></div>${sub}</li>`
+        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
+        `<span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
+        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(name)}</span>${tags ? `<span class="chat-console-agent-type"> · ${deps.escapeHtml(tags)}</span>` : ""}</span>` +
+        `<span class="chat-console-agent-stats">${stats}</span>` +
+        `<span class="chat-console-agent-clock">${clock}</span></li>`
       );
     }).join("");
-    const state = unresolved ? `is-running${errored ? " is-errored" : ""}` : errored ? "is-error" : "is-done";
+    const state = running ? `is-running${failed ? " is-errored" : ""}` : failed ? "is-error" : stopped ? "is-interrupted" : "is-done";
     return (
       `<li class="chat-step is-console-group is-console-agents ${state}" data-step="agents-${deps.escapeHtml(deps.executionIdentity(rows[0].trace))}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +

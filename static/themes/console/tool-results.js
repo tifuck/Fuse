@@ -593,16 +593,25 @@ function consoleResultLine(trace, presentation) {
     }
     if (name === "read_artifact") return trace.preview ? `Read ${deps.shortToolText(String(trace.preview), 80)}` : "Read source";
     if (name === "get_subagent_output") {
-      const subject = deps.agentSubject(trace) || "subagent";
-      // A join that returned while its child was still going is stored done
-      // with execution_status running (chat_runtime rewrites the call, not
-      // the child). Same signal the bash Wait reads; "finished" here is a lie.
-      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") {
-        return `Agent "${subject}" still running`;
-      }
+      // The header names the agent; this says how the wait ended. A join that
+      // returned while its child was still going is stored done with
+      // execution_status running (chat_runtime rewrites the call, not the
+      // child). Same signal the bash Wait reads; "finished" here is a lie.
+      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return "Still running";
       const took = consoleDurationLabel(trace);
-      const verb = presentation.failed ? "failed" : presentation.interrupted ? "stopped" : "finished";
-      return took ? `Agent "${subject}" ${verb} in ${took}` : `Agent "${subject}" ${verb}`;
+      const verb = presentation.failed ? "Failed" : presentation.interrupted ? "Stopped" : "Finished";
+      return took ? `${verb} in ${took}` : verb;
+    }
+    if (name === "list_subagents") {
+      const rows = deps.agentListRows(trace.output);
+      if (!rows) return preview && preview !== "still running" ? deps.shortToolText(preview, 80) : "Listed subagents";
+      if (!rows.length) return "No subagents";
+      const counts = new Map();
+      rows.forEach((row) => {
+        const status = row.status === "queued" ? "running" : String(row.status || "listed");
+        counts.set(status, (counts.get(status) || 0) + 1);
+      });
+      return [...counts].map(([status, n]) => `${n} ${status.replace(/_/g, " ")}`).join(", ");
     }
     if (name === "monitor") {
       const n = Number(trace.event_count);

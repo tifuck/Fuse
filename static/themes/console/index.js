@@ -165,6 +165,7 @@ export function createConsoleTheme(runtime) {
   Object.assign(theme, createToolResults({
     get ccNotRun() { return theme.ccNotRun; },
     get providerErrorLine() { return theme.providerErrorLine; },
+    get agentListRows() { return theme.agentListRows; },
     get agentSubject() { return theme.agentSubject; },
     get ccAgentLastCall() { return theme.ccAgentLastCall; },
     get ccBytes() { return theme.ccBytes; },

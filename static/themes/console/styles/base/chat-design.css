@@ -773,9 +773,9 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-scheme="light"] .p
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-title { min-width: 0; overflow: hidden; color: var(--mist); text-overflow: ellipsis; white-space: nowrap; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-detail { flex-shrink: 0; color: var(--mute); font: calc(0.6875rem * var(--chat-text-scale, 1))/1.4 var(--mono); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot { flex-shrink: 0; align-self: center; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: var(--mute); }
-:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot.is-live { background: var(--status-live); }
-:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot.is-done { background: var(--ok); }
-:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot.is-fail { background: var(--fault); }
+:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot.is-live { background: var(--status-run); }
+:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot.is-done { background: var(--status-done); }
+:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-kv-dot.is-fail { background: var(--status-fail); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-tool-note { margin: 0; color: var(--mute); font: calc(0.75rem * var(--chat-text-scale, 1))/1.5 var(--mono); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-tool-md > :first-child { margin-top: 0; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-tool-md > :last-child { margin-bottom: 0; }

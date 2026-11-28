@@ -200,6 +200,23 @@ function fileBodyHtml(trace, body, limit) {
     return consoleNumberedHtml(parsed ? parsed.text : body, { limit, lang: consoleLangForPath(trace.path), start: parsed ? parsed.start : 1 });
   }
 
+// list_subagents' payload as rows: {"live": [...], "finished": [...]}, whose
+// entries are objects, or bare ids when the list was too large to send whole
+// (a bare live id is running; a bare finished one has no status). null when
+// the output is not that payload; retained output cut mid-payload keeps its
+// complete objects.
+function agentListRows(output) {
+    const text = String(output || "").trim();
+    let data = null;
+    try { data = JSON.parse(text); } catch (_) { data = null; }
+    if (data && typeof data === "object" && (Array.isArray(data.live) || Array.isArray(data.finished))) {
+      const row = (item, live) => item && typeof item === "object" ? item : { id: String(item), status: live ? "running" : "" };
+      return [...(data.live || []).map((item) => row(item, true)), ...(data.finished || []).map((item) => row(item, false))];
+    }
+    const salvaged = (text.match(/\{[^{}]*\}/g) || []).map((raw) => { try { return JSON.parse(raw); } catch (_) { return null; } }).filter((row) => row && row.id && row.status);
+    return salvaged.length ? salvaged : null;
+  }
+
 function kvListHtml(rows, limit = 12) {
     const items = rows.filter((row) => row && row.title).map((row) =>
       `<div class="chat-kv-row">${row.state ? `<span class="chat-kv-dot is-${deps.escapeHtml(row.state)}" aria-hidden="true"></span>` : ""}` +
@@ -224,9 +241,8 @@ function structuredToolHtml(trace, output) {
       return `<div class="chat-tool-md chat-md">${deps.renderMarkdown(body, false, [])}</div>`;
     }
     if (name === "list_subagents") {
-      const data = json();
-      const list = data ? [...(data.live || []), ...(data.finished || [])] : objects().filter((row) => row.id && row.status);
-      if (!data && !list.length) return null;
+      const list = agentListRows(text);
+      if (!list) return null;
       const rows = list.map((row) => ({
         state: row.status === "running" || row.status === "queued" ? "live" : row.status === "completed" ? "done" : row.status === "failed" ? "fail" : "idle",
         title: row.description || row.id,
@@ -592,5 +608,5 @@ function codeRunParts(trace) {
     return { result, code, calls };
   }
 
-  return { codeRunParts, isSearchTool, stackSpec, stackKey, toolIcon, shortToolPath, compactPath, displayCommand, toolSubject, toolAction, pageHost, stripPreview, relatedTrace, agentDescriptionFor, commandFor, commandOrigin, agentSubject, toolText, shortToolText, cleanToolOutput, splitNumberedLines, fileBodyHtml, kvListHtml, structuredToolHtml, webResultsHtml, transcriptRange, consoleArgText, consoleCallHtml, scratchAction, consoleOutputText, consoleMatchCount, consoleLineCount, consoleLangForPath, consoleNumberedHtml, STEP_ICONS, TOOL_ICON, STACK, visibleTraces, groupTraces, normErr, failNoteHtml, stepOpenAt, searchCountFor, searchQueries };
+  return { codeRunParts, isSearchTool, stackSpec, stackKey, toolIcon, shortToolPath, compactPath, displayCommand, toolSubject, toolAction, pageHost, stripPreview, relatedTrace, agentDescriptionFor, commandFor, commandOrigin, agentSubject, toolText, shortToolText, cleanToolOutput, splitNumberedLines, fileBodyHtml, agentListRows, kvListHtml, structuredToolHtml, webResultsHtml, transcriptRange, consoleArgText, consoleCallHtml, scratchAction, consoleOutputText, consoleMatchCount, consoleLineCount, consoleLangForPath, consoleNumberedHtml, STEP_ICONS, TOOL_ICON, STACK, visibleTraces, groupTraces, normErr, failNoteHtml, stepOpenAt, searchCountFor, searchQueries };
 }
