@@ -458,7 +458,7 @@ function updateAssistant(article, msg, live) {
     const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${permSig}|${runNotices.length}`;
     // What else a block is drawn from: a block whose key reads the same keeps
     // its node through a change of shape.
-    const blockKey = (block, blockIndex) => `${blockSig(block, blockIndex)}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
+    const blockKey = (block, blockIndex, blockSigNow = blockSig(block, blockIndex)) => `${blockSigNow}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
       `${Boolean(live)}|${blockIndex === blocks.length - 1}|${blockIndex === lastActivity}|${deps.showThinking}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
     // An activity block draws its frame (the summary line, the classes around
     // its rows) apart from its rows, so a new or changed call redraws its own
@@ -515,19 +515,19 @@ function updateAssistant(article, msg, live) {
             ? deps.permissionCardHtml(block.entries[0].perm, msg)
             : block.kind === "delivery" ? deliveryBlockHtml(block, msg)
             : block.kind === "notices" ? noticeBlockHtml(block.lines, live) : markerBlockHtml(block);
-          if (node.outerHTML === html) { node._blockSig = next; node._blockKey = blockKey(block, blockIndex); return; }
+          if (node.outerHTML === html) { node._blockSig = next; node._blockKey = blockKey(block, blockIndex, next); return; }
           const fresh = document.createElement("template");
           fresh.innerHTML = html;
           const replacement = fresh.content.firstElementChild;
           if (!replacement) return;
           replacement._blockSig = next;
-          replacement._blockKey = blockKey(block, blockIndex);
+          replacement._blockKey = blockKey(block, blockIndex, next);
           node.replaceWith(replacement);
           return;
         }
         drawActivity(node, activityParts(block, blockIndex));
         node._blockSig = next;
-        node._blockKey = blockKey(block, blockIndex);
+        node._blockKey = blockKey(block, blockIndex, next);
       });
     } else if (flow._sig !== sig) {
       reasoningPositions = new Map([...flow.querySelectorAll("[data-reason-preview]")].map(el =>
@@ -547,7 +547,8 @@ function updateAssistant(article, msg, live) {
       // the same keeps its node, and an activity block that gained a call adds
       // that call's row (drawActivity).
       const old = [...flow.children];
-      const keys = blocks.map(blockKey);
+      const sigs = blocks.map(blockSig);
+      const keys = blocks.map((block, blockIndex) => blockKey(block, blockIndex, sigs[blockIndex]));
       const next = blocks.map((block, blockIndex) => {
         const node = old[blockIndex];
         if (node && node._blockKey === keys[blockIndex]) return node;
@@ -574,7 +575,7 @@ function updateAssistant(article, msg, live) {
       let cursor = flow.firstElementChild;
       next.forEach((node, blockIndex) => {
         if (!node) return;
-        node._blockSig = blockSig(blocks[blockIndex], blockIndex);
+        node._blockSig = sigs[blockIndex];
         node._blockKey = keys[blockIndex];
         if (node === cursor) cursor = cursor.nextElementSibling;
         else flow.insertBefore(node, cursor);
