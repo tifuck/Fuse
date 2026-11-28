@@ -305,6 +305,70 @@ SCHEMA = {
 }
 
 
+# A code-only agent's run_code (code_only): its helpers are all it has for files
+# and the shell, so they come declared in full, as Claude Code's Code Mode
+# declares its REPL's. The hybrid description stays short: listing every helper
+# in full there cut the tool-choice eval (scripts/qa/tool_choice.py) from 82 to
+# 72-76 of 114, because models then wrapped lone calls in code.
+_HELPERS_FULL = (
+    "/** The shell of the call's host. Each ${} value reaches the shell quoted as one argument (an array: one "
+    "argument per item), so write ${x} bare, never inside quotes of your own; $.raw(s) splices s unquoted. "
+    "$(command, ms) runs a plain string. A non-zero exit throws an Error carrying stdout and exitCode, unless "
+    ".nothrow(); exit 1 of a command line that is one grep, rg, find, diff, test or [ (no match, or a difference) "
+    "resolves with a note instead. A command still running at its timeout (2 minutes unless .timeout(ms) says, up to "
+    "10) moves to the background and resolves with exitCode null and running.id: its result arrives later as a "
+    "command result, so do not run it again. */\n"
+    "declare function $(strings: TemplateStringsArray, ...values: unknown[]): ShellPromise;\n"
+    "interface ShellPromise extends Promise<{stdout: string, exitCode: number | null, output: string, "
+    "running?: {id: string}, note?: string}> {nothrow(): ShellPromise; timeout(ms: number): ShellPromise; "
+    "cwd(dir: string): ShellPromise; host(alias: string): ShellPromise; env(secretNames: string[]): ShellPromise; "
+    "text(): Promise<string>; lines(): Promise<string[]>; json(): Promise<unknown>}\n"
+    "/** A step that must succeed: the output text; throws unless the command exits 0 (the exit 1 of a search "
+    "above is no failure), and an uncaught throw ends the code there, so the steps after it do not run. */\n"
+    "declare function sh(command: string, a?: {cwd?: string, timeout?: number, host?: string, env?: string[]}): "
+    "Promise<string>;\n"
+    "/** An exact-text edit: throws when old is not in the file, or is there more than once without {all}; {soft} "
+    "resolves {ok: false, error} instead. The list form applies its edits in order, each to the text the one before "
+    "left, and writes nothing if one misses. */\n"
+    "declare function edit(path: string, old: string, next: string, o?: {all?: boolean, soft?: boolean, host?: string}): "
+    "Promise<{ok: boolean, replacements: number, error?: string}>;\n"
+    "declare function edit(path: string, edits: [old: string, next: string][], o?: {all?: boolean, soft?: boolean, "
+    "host?: string}): Promise<{ok: boolean, replacements: number, error?: string}>;\n"
+    "/** Writes a whole file, creating its folders; resolves its size in bytes. */\n"
+    "declare function write(path: string, content: string, o?: {host?: string}): Promise<number>;\n"
+    "/** One file, read when a method is called; slice gives lines from a 1-based offset, at most limit. A picture's "
+    "read shows you the picture with the result. */\n"
+    "declare function file(path: string, o?: {host?: string}): {text(): Promise<string>; lines(): Promise<string[]>; "
+    "json(): Promise<unknown>; slice(offset?: number, limit?: number): Promise<string>; exists(): Promise<boolean>};\n"
+    "/** The first n characters of a value (200 by default) and its length when cut: return preview(out, 2000) to "
+    "look at a long output without taking all of it into your context. */\n"
+    "declare function preview(value: unknown, n?: number): string;\n"
+    "declare function sleep(ms: number): Promise<void>;\n"
+    "/** A line shown with the result, as console.log's are. */\n"
+    "declare function log(...values: unknown[]): void;\n"
+    "The tools by their names, each taking that tool's arguments (a string is the path, pattern or command):\n"
+)
+
+
+def _only_description(text: str) -> str:
+    """The hybrid description with the code-only opening and every helper declared."""
+    first, _, rest = text.partition("\n")
+    rules, sep, calls = rest.partition("Each function takes the same arguments as the tool of that name (a string is the "
+                                       "path, pattern or command):\n")
+    also = calls.index("; $`cmd ${x}`")
+    names = calls.index(" Names the code defines at its top level")
+    assert first and sep and also < names
+    # sh is declared above with the other helpers.
+    tools = "".join(line for line in calls[:also].splitlines(keepends=True) if not line.startswith("declare function sh("))
+    return ("Your file and shell work in this chat: a JavaScript snippet in a REPL that lasts the chat, where every "
+            "function below makes a real, permission-checked tool call; only what the snippet returns, and what it "
+            "logs, comes back to you.\n" + rules.rstrip() + "\n" + _HELPERS_FULL + tools + "." + calls[names:])
+
+
+SCHEMA_ONLY = json.loads(json.dumps(SCHEMA))
+SCHEMA_ONLY["function"]["description"] = _only_description(SCHEMA["function"]["description"])
+
+
 def _timeout_ms(raw) -> int:
     try:
         value = int(raw)

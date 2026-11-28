@@ -231,7 +231,9 @@ default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
 and plan by default), the direct file and
 shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
 the loaded check, but are not offered: the prompt's Code mode section takes its
-code-only form (`chat_prompts._CODE_ONLY`), a direct call to one is answered with
+code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
+helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
+tool-choice eval), a direct call to one is answered with
 the run_code form, and the wrap and run_code tips are off. Both forms of the
 section state what a step costs (`_CODE_COST`: a round trip, while calls inside
 a snippet are nearly free) and that values stay in the REPL (`_CODE_KEEP`).

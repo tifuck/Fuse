@@ -805,6 +805,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     hidden = (*(code_mode.CODE_ONLY_HIDDEN if code_only else ()), *(() if CODE_MODE else ("run_code",)))
     if hidden:
         candidate_schemas = [s for s in candidate_schemas if (s.get("function") or {}).get("name") not in hidden]
+    if code_only:
+        # Its helpers are all a code-only agent has for files and the shell: declared in full.
+        candidate_schemas = [code_mode.SCHEMA_ONLY if (s.get("function") or {}).get("name") == "run_code" else s
+                             for s in candidate_schemas]
     prompt_context = {"instructions": prefs["instructions"], "profile": prefs["profile"],
                       "thread_context": thread_context}
     schemas = copy.deepcopy(prompt_snapshot.get("tools", candidate_schemas))

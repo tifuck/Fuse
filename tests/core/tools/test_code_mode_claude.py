@@ -59,6 +59,8 @@ def test_a_turn_for_a_code_only_model_offers_run_code_and_no_direct_file_tools(s
     sent = run_async(body())
     names = {t["function"]["name"] for t in sent["tools"]}
     assert "run_code" in names and not names & set(code_mode.CODE_ONLY_HIDDEN)
+    run_code = next(t for t in sent["tools"] if t["function"]["name"] == "run_code")
+    assert "declare function $(" in run_code["function"]["description"]
     assert "`run_code` is your only file and shell tool" in sent["messages"][0]["content"]
 
 

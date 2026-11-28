@@ -596,6 +596,10 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
         raise SystemExit("tool_choice: this checkout's coding prompt has no run_code (is code mode off?)")
     names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *(() if code_only else WORK))
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
+    if code_only:
+        from app import code_mode
+
+        tools = [copy.deepcopy(code_mode.SCHEMA_ONLY) if s["function"]["name"] == "run_code" else s for s in tools]
     return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
 
 

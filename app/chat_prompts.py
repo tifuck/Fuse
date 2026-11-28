@@ -322,15 +322,19 @@ _CODE_COST = (
 )
 _CODE_KEEP = (
     "- Keep what you read: names a snippet defines at its top level stay for later run_code calls in this chat, and "
-    "so does a value whether you return it or not. Return what you want to read now (findings with path:line, not "
-    "whole files) and keep the rest in variables to slice or search later instead of reading it again.\n"
+    "so does a value whether you return it or not, until the REPL restarts (the next result says so). Return what "
+    "you want to read now (findings with path:line, not whole files) and keep the rest in variables to slice or "
+    "search later instead of reading it again; `preview(out, 2000)` shows the start of a long output without taking "
+    "all of it into your context.\n"
 )
 _CODE_HOW = (
     "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"
     "- How: plain JavaScript, not Node.js (no require, import, fs, child_process or process). Write "
     "`await read_file(\"src/app.py\")`, run independent calls together with `await Promise.all(...)`, and "
     "end with the value as the last expression (or `return`); promises inside a returned object are awaited for "
-    "you. Inside a plain backtick string `${x}` is JavaScript: write shell commands and edit text that contains `${` "
+    "you, while one used inline (in a string, a template or another call's arguments) needs `await`. The code is "
+    "JavaScript whatever the project is written in: run the project's own tools (pytest, cargo, go test, npm) with "
+    "`sh` or `$`. Inside a plain backtick string `${x}` is JavaScript: write shell commands and edit text that contains `${` "
     "or backticks as '…' or \"…\" strings; in $`…` each `${}` value is quoted as one shell argument. Line numbers "
     "come from grep, or are the index + 1 after splitting a file's text. read_file on a picture (png, jpg, webp, gif) "
     "shows it to you with the snippet's result. Example (one search, every file it names "
@@ -361,6 +365,10 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             "snippet, with `sh` for the commands (it throws unless the command exits 0); a call whose result you do "
             "not need, such as a todo_write, goes beside the next run_code, never in a step of its own."
         ) if writes else ""
+        serve = (
+            " A dev server, a watcher or a long build: `run_terminal_command({command, background: true})` in a "
+            "snippet, then `monitor`, `get_command_output` or `kill_command` directly."
+        ) if shell else ""
         return (
             "Code mode: `run_code` is your only file and shell tool. Every read, search"
             + (", edit, write and command" if writes else (" and command" if shell else ""))
@@ -370,7 +378,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             + _CODE_COST
             + "- One snippet per decision, not per call: put every read, search and command the next decision may "
             "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
-            f"more. A lone call is fine when its output alone decides everything after it.{ahead}\n"
+            f"more. A lone call is fine when its output alone decides everything after it.{ahead}{serve}\n"
             + _CODE_KEEP + _CODE_HOW
         )
     whole = "the whole result and a command's exit code" if shell else "the whole result"
