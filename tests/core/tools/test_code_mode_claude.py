@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 from app import agent_catalog, chat_prompts, chat_tools, code_mode
 from app.chat_generation import tool_jobs, tool_runner
+from app.chat_generation.tool_jobs import ToolJob
 from tests.core.helpers import fake_provider, run_async, run_turn, text_frames, tool_call_frames
 from tests.core.tools._support import make_project, new_thread
 from tests.core.tools.test_code_mode import Runner, _Connected, one_round, project_thread, run_code
@@ -113,7 +115,7 @@ def test_console_output_comes_apart_from_the_value_and_a_cut_part_names_its_key(
     text, _ = run_code("console.log('note');\n42", Runner())
     assert text.startswith("<result>\n42\n</result>\n<console>\nnote\n</console>\n")
     text, _ = run_code("({big: 'x\\n'.repeat(30000), n: 1})", Runner())
-    assert "characters cut from big: slice or search the variable that holds it" in text
+    assert re.search(r"characters \d+-\d+ of 60000 cut from big: a variable holding this text has them as \.slice\(", text)
 
 
 def test_an_unattended_run_without_a_timeout_moves_to_the_background_early():
@@ -188,3 +190,56 @@ def test_a_code_only_agent_calls_the_tools_directly_once_run_code_cannot_run(ssh
     read = {"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "a.txt"})}}
     [job] = _round(ssh_host, thread_id, read, session)
     assert job.trace["status"] == "done"
+
+
+def test_files_returned_under_a_key_each_come_back_whole_as_direct_reads_did():
+    # Two source files of 40,000 characters: one step, as two direct reads were, not a slice a step.
+    text, trace = run_code("({a: 'a line\\n'.repeat(5714), b: 'b line\\n'.repeat(5714)})", Runner())
+    assert trace["status"] == "done" and " cut" not in text
+    assert text.count("a line\n") == 5714 and text.count("b line") == 5714
+    assert len(tool_jobs._code_clip(text)) == len(text)
+
+
+def test_a_cut_marker_names_the_slice_that_gets_exactly_what_is_missing():
+    whole = "".join(f"row {i}\n" for i in range(9000))
+    text, _ = run_code("Array.from({length: 9000}, (_, i) => `row ${i}\\n`).join('')", Runner())
+    start, end, total, a, b = map(int, re.search(
+        r"\[… characters (\d+)-(\d+) of (\d+) cut: a variable holding this text has them as \.slice\((\d+), (\d+)\)", text).groups())
+    assert (start, end, total) == (a, b, len(whole)) and len(whole) > code_mode.PART_CHARS
+    head, _, rest = text.partition("\n[… characters ")
+    tail = rest.partition(" …]\n")[2].split("\n[Fuse:")[0]
+    assert head + whole[start:end] + tail == whole
+
+
+def test_parts_that_pass_the_whole_value_share_it_and_json_parts_get_no_slice_hint():
+    text, _ = run_code("({a: 'a\\n'.repeat(24000), b: 'b\\n'.repeat(24000), c: 'c\\n'.repeat(24000), "
+                       "d: 'd\\n'.repeat(24000), rows: Array.from({length: 20000}, (_, i) => i)})", Runner())
+    assert len(text) <= tool_jobs.CODE_RESULT_CHARS and all(f"cut from {k}:" in text for k in "abcd")
+    assert "cut from rows: filter or slice the data in its variable" in text
+
+
+def _code_step(n, calls=0, **trace):
+    head = ToolJob(0, f"c{n}", "run_code", "{}", f"ts_{n}_0", done=True, trace={"status": "done", **trace})
+    kids = [ToolJob(0, f"c{n}", "read_file", "{}", f"ts_{n}_0_c{i}", parent=f"ts_{n}_0", done=True, trace={"status": "done"})
+            for i in range(calls)]
+    return [head, *kids]
+
+
+def test_the_page_tip_follows_run_code_steps_in_a_row_that_made_no_call():
+    state, tip = tool_jobs.page_tip(_code_step(0, calls=2))
+    assert not tip
+    state, tip = tool_jobs.page_tip(_code_step(1), state)
+    assert not tip
+    state, tip = tool_jobs.page_tip(_code_step(2), state)
+    assert "Your last 2 run_code calls made no tool calls" in tip and "50,000 characters a key, 150,000 in all" in tip
+    # A run that makes a call ends the row; a failed run or one started in the background is no such step.
+    state, tip = tool_jobs.page_tip(_code_step(3, calls=1), state)
+    assert state[0] == 0 and not tip
+    for n, extra in ((4, {"status": "error"}), (5, {"background": True})):
+        state, tip = tool_jobs.page_tip(_code_step(n, **extra), state)
+        assert state[0] == 0 and not tip
+    given = 0
+    for n in range(6, 20):
+        state, tip = tool_jobs.page_tip(_code_step(n), state)
+        given += bool(tip)
+    assert given == tool_jobs.PAGE_TIPS - 1

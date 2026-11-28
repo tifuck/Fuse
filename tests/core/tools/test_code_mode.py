@@ -607,7 +607,7 @@ def test_a_shell_variable_left_in_a_template_string_gets_the_template_hint_not_t
     assert "run_code provides only" in text and "backtick" not in text
 
 
-def test_a_cut_run_code_result_says_the_calls_already_ran():
+def test_a_cut_run_code_result_says_the_calls_already_ran(small_code_result):
     head = ToolJob(0, "call-1", "run_code", "{}", "ts_0_0", text="x" * 30_000, done=True, trace={"status": "done"})
 
     _, result = tool_jobs._tool_messages([head])
@@ -617,11 +617,12 @@ def test_a_cut_run_code_result_says_the_calls_already_ran():
 
 
 def test_a_cut_value_is_kept_whole_for_its_chat_and_a_later_run_reads_the_rest(ssh_host):
-    text, jobs, _ = one_round(ssh_host, 'return Array.from({length: 4000}, (_, i) => `row ${i}`).join("\\n");')
-    whole = "\n".join(f"row {i}" for i in range(4000))
+    text, jobs, _ = one_round(ssh_host, 'return Array.from({length: 8000}, (_, i) => `row ${i}`).join("\\n");')
+    whole = "\n".join(f"row {i}" for i in range(8000))
+    assert len(whole) > code_mode.PART_CHARS
     ident = re.search(r'read_result\("(r_[0-9a-f]+)"\)', text).group(1)
     # Cut head and tail where marked, within the limit, the rest named by its id.
-    assert "characters cut" in text and len(text) <= tool_jobs.TOOL_RESULT_CHARS
+    assert f"of {len(whole)} cut:" in text and len(text) <= tool_jobs.CODE_RESULT_CHARS
     assert text.startswith(whole[:1000]) and whole[-1000:] in text
 
     owner = code_mode._kept[ident][1]
@@ -649,7 +650,7 @@ def test_kept_results_expire_and_the_oldest_go_first_past_the_cap(monkeypatch):
     assert code_mode._kept_chars == 0
 
 
-def test_a_cut_result_keeps_its_calls_line():
+def test_a_cut_result_keeps_its_calls_line(small_code_result):
     text = "x" * 30_000 + "\n[Fuse: 3 calls: read_file×3]"
     head = ToolJob(0, "call-1", "run_code", "{}", "ts_0_0", text=text, done=True, trace={"status": "done"})
 

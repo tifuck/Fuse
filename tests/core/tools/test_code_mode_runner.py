@@ -176,7 +176,7 @@ def test_the_wrap_tip_says_the_exit_code_is_hidden_only_when_the_code_returned_t
     assert tip and "exit code" not in tip
 
 
-def test_the_cut_note_says_how_long_the_rest_is_kept():
+def test_the_cut_note_says_how_long_the_rest_is_kept(small_code_result):
     assert f"(kept {code_mode.KEEP_S // 60} minutes)" in tool_jobs._code_clip("x" * 30_000, "r_1")
 
 

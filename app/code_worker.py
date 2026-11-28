@@ -2,7 +2,7 @@
 
 argv[1] is the isolate heap limit in MB. stdin/stdout carry JSON lines. Once
 sandboxed the worker answers {"ready": true}; the parent then sends runs:
-{"run": n, "code": ..., "budget": chars, "shells": {host: "bash" |
+{"run": n, "code": ..., "budget": chars, "part": chars, "shells": {host: "bash" |
 "powershell"}}. Each helper call goes out as {"call": k, "run": n, "name":
 ..., "args": "<json>", "pending": [that run's calls still without a reply]}
 and waits for {"reply": k, "body": "<json>"}; a run ends with {"done":
@@ -120,28 +120,33 @@ const render = (v) => {
   if (!plain(v) || !Object.values(v).some(isText)) return JSON.stringify(v, json, 2);
   return Object.entries(v).map(([k, x]) => isText(x) ? `--- ${k} ---\n${x}` : `${k}: ${JSON.stringify(x, json)}`).join("\n");
 };
-// Head and tail of a text over n characters, with a marker where the middle went;
-// an object's part names its key and the variable it can still be read from.
-const cut = (s, n, key) => {
+// Head and tail of a text over n characters, with a marker where the middle went
+// that says which characters those are: one slice of a variable holding the text
+// (sliceable: the part is that text itself, not its JSON) gets exactly them.
+const cut = (s, n, key, sliceable) => {
   if (s.length <= n) return s;
-  const room = key === undefined ? 60 : 140 + key.length;
-  const keep = Math.max(0, n - room), head = Math.ceil(keep * 0.6), tail = keep - head;
-  const where = key === undefined ? "" : ` from ${key}: slice or search the variable that holds it instead of reading it again`;
-  return s.slice(0, head) + `\n[… ${s.length - head - tail} characters cut${where} …]\n` + (tail ? s.slice(-tail) : "");
+  const keep = Math.max(0, n - 210 - (key === undefined ? 0 : key.length)), head = Math.ceil(keep * 0.6), tail = keep - head;
+  const end = s.length - tail, from = key === undefined ? "" : ` from ${key}`;
+  const how = sliceable ? `a variable holding this text has them as .slice(${head}, ${end}); return that slice in one snippet`
+    : "filter or slice the data in its variable and return less of it";
+  return s.slice(0, head) + `\n[… characters ${head}-${end} of ${s.length} cut${from}: ${how} instead of reading it again …]\n` + (tail ? s.slice(-tail) : "");
 };
-// The value within budget, cut part by part (each text of an object gets a fair
-// share, so one long log does not crowd out the rest), and the uncut text.
-const shape = (v, budget) => {
+// The value as the model gets it, and the uncut text. Each part (a string, or each
+// key of a plain object holding multi-line text) shows up to `part` characters, what
+// one direct read of a file shows; parts that together pass the budget share it
+// fairly, so one long log does not crowd out the rest.
+const shape = (v, budget, part) => {
   const full = render(v);
-  if (full === undefined || full.length <= budget) return [full, full];
-  if (!plain(v) || !Object.values(v).some(isText)) return [cut(full, budget), full];
+  if (full === undefined) return [full, full];
+  if (!plain(v) || !Object.values(v).some(isText)) return [cut(full, Math.min(budget, part), undefined, typeof v === "string"), full];
+  const keys = Object.keys(v);
   const parts = Object.entries(v).map(([k, x]) => isText(x) ? [`--- ${k} ---\n`, x] : [`${k}: `, JSON.stringify(x, json)]);
+  if (full.length <= budget && parts.every((p) => p[1].length <= part)) return [full, full];
   const order = parts.map((_, i) => i).sort((a, b) => parts[a][1].length - parts[b][1].length);
   let left = budget - parts.reduce((n, p) => n + p[0].length + 1, 0);
   const share = [];
-  order.forEach((i, k) => { share[i] = Math.min(parts[i][1].length, Math.max(200, Math.floor(left / (order.length - k)))); left -= share[i]; });
-  const keys = Object.keys(v);
-  return [parts.map((p, i) => p[0] + cut(p[1], share[i], keys[i])).join("\n"), full];
+  order.forEach((i, k) => { share[i] = Math.min(parts[i][1].length, part, Math.max(200, Math.floor(left / (order.length - k)))); left -= share[i]; });
+  return [parts.map((p, i) => p[0] + cut(p[1], share[i], keys[i], isText(v[keys[i]]))).join("\n"), full];
 };
 
 // Exit 1 that means "no match" or "they differ": only for one pipeline whose last
@@ -410,7 +415,7 @@ hidden("__fuse_transform", (code) => {
   return JSON.stringify({ok: true, code: out, head, shift, kept});
 });
 
-hidden("__fuse_settle", async (v, h, budget) => {
+hidden("__fuse_settle", async (v, h, budget, part) => {
   v = flat(v);
   if (plain(v)) {
     // Promises inside a returned object are awaited: ({a: $`git status`}).
@@ -421,7 +426,7 @@ hidden("__fuse_settle", async (v, h, budget) => {
   const promise_text = coerced > h.__coerced || undefined;
   try {
     if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text});
-    const [value, full] = shape(v, budget);
+    const [value, full] = shape(v, budget, part || budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
     return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text});
   } catch (e) {
@@ -445,7 +450,7 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
 # number); `let` so code may reassign one for itself.
 HEAD = ("(() => { const __h = __fuse_helpers(%RUN%, %SHELLS%); return (async () => { let {"
         + ", ".join(LOCAL) + "} = __h; return await (async () => {\n")
-TAIL = ("\n})(); })().then((v) => __fuse_settle(v, __h, %BUDGET%)).catch((e) => __fuse_fail(e, __h)); })()\n"
+TAIL = ("\n})(); })().then((v) => __fuse_settle(v, __h, %BUDGET%, %PART%)).catch((e) => __fuse_fail(e, __h)); })()\n"
         f"//# sourceURL={SOURCE}")
 OFFSET = HEAD.count("\n")
 
@@ -572,7 +577,7 @@ async def _main() -> None:
             ctx.eval(PRELUDE)
             _write({"ready": True})
 
-            async def start(run: int, code: str, budget: int, shells: dict) -> None:
+            async def start(run: int, code: str, budget: int, part: int, shells: dict) -> None:
                 # Each run gets its own CPU allowance on top of what the kernel used.
                 used = int(time.process_time()) + 1
                 resource.setrlimit(resource.RLIMIT_CPU, (min(KERNEL_CPU_SECONDS, used + CPU_SECONDS), KERNEL_CPU_SECONDS))
@@ -586,7 +591,7 @@ async def _main() -> None:
                     head = HEAD.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
                     if made.get("ok"):
                         head = head.removesuffix("\n") + " " + made["head"] + "\n"
-                    script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget)))
+                    script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part)))
                     settled = asyncio.ensure_future(ctx.eval(script))
                     # Memory exhausted after an await leaves the promise unsettled.
                     while not settled.done() and not ctx.was_hard_memory_limit_reached():
@@ -630,7 +635,9 @@ async def _main() -> None:
                     ctx.eval(f"__fuse_end({int(msg['end'])})")
                 elif "run" in msg:
                     task = asyncio.ensure_future(start(int(msg["run"]), str(msg.get("code") or ""),
-                                                       int(msg.get("budget") or RESULT_CHARS), dict(msg.get("shells") or {})))
+                                                       int(msg.get("budget") or RESULT_CHARS),
+                                                       int(msg.get("part") or msg.get("budget") or RESULT_CHARS),
+                                                       dict(msg.get("shells") or {})))
                     runs.add(task)
                     task.add_done_callback(runs.discard)
 

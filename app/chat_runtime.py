@@ -100,9 +100,11 @@ from .chat_generation.tool_jobs import (
     _tool_result_clip,
     _tool_rounds_done,
     add_step_tip,
+    add_tip,
     apply_skill_preload,
     fold_preload_skill,
     jobs_from_calls,
+    page_tip,
 )
 from .chat_generation.tool_runner import (
     MAX_CALLS_PER_ROUND,
@@ -1201,6 +1203,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         wrap_state = (0, 0) if coding and CODE_MODE and not code_only else None
         # Steps that were one call whose result the next call did not need, and the tips given for them.
         ack_state = (collections.Counter(), 0) if coding else None
+        # run_code calls in a row that made no tool call, and the tips given for them.
+        page_state = (0, 0) if coding and CODE_MODE else None
         idle_stalls = 0
         length_salvages = 0
         empty_retries = 0
@@ -1972,6 +1976,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 tool_msgs = _tool_messages(jobs, content=str(summary.get("content") or ""))
                 tool_msgs[0].update(_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess))
                 wrap_state, ack_state, code_tip_seen = add_step_tip(tool_msgs, jobs, wrap_state, ack_state, code_tip_seen)
+                if page_state is not None:
+                    page_state, paging = page_tip(jobs, page_state)
+                    if paging:
+                        add_tip(tool_msgs, paging)
                 transcript = transcript + tool_msgs
                 current_messages = transcript
                 if truncated_calls and run_calls:

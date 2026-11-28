@@ -71,7 +71,7 @@ def kept(monkeypatch):
 
 # -- result contract -----------------------------------------------------------
 
-def test_every_size_around_the_cut_fits_and_keeps_the_closing_calls_lines():
+def test_every_size_around_the_cut_fits_and_keeps_the_closing_calls_lines(small_code_result):
     plain, _ = run_code("await read_file('a');\nawait grep('x');\nawait read_file('b');\nreturn 'v';", Runner())
     stopped, _ = run_code("write_file('a.txt', 'x');\nawait read_file('b');\nreturn 'v';", Blocking(blocked={"a.txt"}))
     tails = [plain.removeprefix("v"), stopped.removeprefix("v"),
@@ -94,7 +94,7 @@ def test_every_size_around_the_cut_fits_and_keeps_the_closing_calls_lines():
                     assert shown == body + tail
 
 
-def test_an_error_result_over_the_limit_still_says_which_calls_ran():
+def test_an_error_result_over_the_limit_still_says_which_calls_ran(small_code_result):
     def answer(name, args):
         return "From host box:\nnot found", {"name": name, "status": "error", "host": "box"}
 
@@ -111,7 +111,7 @@ throw new Error("E".repeat(20000));""", Runner(answer))
     assert "- run_terminal_command ls 39 deploy/" in shown
 
 
-def test_a_cut_run_pages_back_exactly_from_the_offset_the_note_names(ssh_host, kept):
+def test_a_cut_run_pages_back_exactly_from_the_offset_the_note_names(ssh_host, kept, small_code_result):
     ssh_host.fs.write(f"{ssh_host.root}/a.txt", "alpha\n")
     # The value is cut to fit on its own; a long console output then takes the whole past the limit.
     text, jobs, _ = one_round(ssh_host, """
@@ -152,7 +152,7 @@ return all === want ? "same" : `differs: ${{all.length}} of ${{want.length}}`;""
     assert out.startswith("same"), out
 
 
-def test_the_cut_notes_offset_pages_back_the_rest_whole_after_emoji(kept):
+def test_the_cut_notes_offset_pages_back_the_rest_whole_after_emoji(kept, small_code_result):
     owner = (1, 1)
     text = "".join(f"\U0001F600 row {i}\n" for i in range(3000))
     ident = code_mode.keep(owner, text)

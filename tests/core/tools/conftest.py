@@ -24,6 +24,16 @@ def _unprivileged_run_code(monkeypatch):
     monkeypatch.setattr(code_mode, "UNCONFINED", True)
 
 
+@pytest.fixture
+def small_code_result(monkeypatch):
+    """run_code's result limit as low as the other tools' (TOOL_RESULT_CHARS), so a test's data passes it and the
+    cut can be checked: the real one (CODE_RESULT_CHARS) lets a whole value through."""
+    from app.chat_generation import tool_jobs, tool_runner
+
+    for module in (tool_jobs, tool_runner):
+        monkeypatch.setattr(module, "CODE_RESULT_CHARS", tool_jobs.TOOL_RESULT_CHARS)
+
+
 @pytest.fixture(autouse=True)
 def _clean_tool_state():
     """Process-wide tool state from an earlier test (jobs bound to a closed
