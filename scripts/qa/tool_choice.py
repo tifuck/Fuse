@@ -57,6 +57,10 @@ question; good is a step that queries `src` without reading again. The dev
 model read them again in every sample, with or without a note telling it to
 keep them (measured 2026-11-28, so the runtime has no such note).
 
+--code-only sends the code-only prompt (code_mode.code_only) and no direct file
+or shell schemas; a run_code of one call then counts as good wherever a direct
+call would. Seeded histories still hold the direct calls they were written with.
+
 Real model calls on the user's GPU server, like the harness evals: one agent
 at a time. Only the llama source is ever called (the pooled accounts in
 fuse_dev belong to another instance). Tracked on dev with the QA harness,
@@ -156,7 +160,7 @@ def _result(name: str, body: str, helpers=()) -> str:
         used = collections.Counter(helpers)
         n = sum(used.values())
         calls = f"{n} call{'' if n == 1 else 's'}: " + ", ".join(f"{k}×{v}" for k, v in used.items()) if n else "no tool calls"
-        return f"{body}\n[Fuse: {calls}]"
+        return f"<result>\n{body}\n</result>\n[Fuse: {calls}]"
     if name == "run_terminal_command":
         return f"From host qa-box:\nstatus: completed\nexit_code: 0\nduration_ms: 41\n\n{body}"
     return f"From host qa-box:\n{body}" if name in WORK else "ok"
@@ -566,8 +570,8 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
     return {"counts": counts, "tokens": tokens, "errors": errors}
 
 
-def _load_app(app_root: Path) -> dict:
-    """Import `app` from a checkout, on this instance's settings."""
+def _load_app(app_root: Path, code_only: bool = False) -> dict:
+    """Import `app` from a checkout, on this instance's settings; code_only: run_code as the only file and shell tool."""
     if app_root != ROOT:
         from dotenv import dotenv_values
 
@@ -580,18 +584,23 @@ def _load_app(app_root: Path) -> dict:
     from app import agent_catalog, api, chat_prompts, db, sources
     from app.chat_generation import tool_jobs
 
-    system = chat_prompts.build_system_prompt(
-        instructions="", profile="", thread_context="", tools=[], host_catalog=CATALOG, coding=True,
-        project_session=True, bound_label="qa-box cwd=/srv/app", loaded_tools=list(WORK), code_mode=True,
-        temp_dir="/tmp/fuse/c-eval")
+    only = {"code_only": True} if code_only else {}
+    try:
+        system = chat_prompts.build_system_prompt(
+            instructions="", profile="", thread_context="", tools=[], host_catalog=CATALOG, coding=True,
+            project_session=True, bound_label="qa-box cwd=/srv/app", loaded_tools=list(WORK), code_mode=True,
+            temp_dir="/tmp/fuse/c-eval", **only)
+    except TypeError:
+        raise SystemExit("tool_choice: this checkout has no code-only mode") from None
     if "run_code" not in system:
         raise SystemExit("tool_choice: this checkout's coding prompt has no run_code (is code mode off?)")
-    tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *WORK)) if s]
+    names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *(() if code_only else WORK))
+    tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
     return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
 
 
 async def _run(args, app_root: Path) -> int:
-    app = _load_app(app_root)
+    app = _load_app(app_root, args.code_only)
     user = app["db"].fetchone("SELECT id FROM users WHERE email=?", (QA_EMAIL,))
     if not user:
         raise SystemExit("tool_choice: no QA login in this database (scripts/qa/dev_qa_account.py)")
@@ -613,7 +622,8 @@ async def _run(args, app_root: Path) -> int:
         return result.body["choices"][0]["message"], (result.body.get("usage") or {}).get("completion_tokens")
 
     head = subprocess.run(["git", "-C", str(app_root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    print(f"model {model} · app {app_root} ({head}) · {args.repeat} samples · system {len(app['system'])} chars", flush=True)
+    print(f"model {model} · app {app_root} ({head}) · {args.repeat} samples · system {len(app['system'])} chars"
+          + (" · code-only" if args.code_only else ""), flush=True)
     good = steps = wraps = failed = 0
     tokens: list[int] = []
     for name in args.cases or list(CASES):
@@ -623,7 +633,9 @@ async def _run(args, app_root: Path) -> int:
             print(f"== {name}: n/a (this checkout has no such tip)", flush=True)
             continue
         counts = got["counts"]
-        n, ok = sum(counts.values()), sum(v for k, v in counts.items() if k in case["good"])
+        # Code-only has no direct call: a run_code of one call is its direct call.
+        right = case["good"] | ({"wrap"} if args.code_only and "direct" in case["good"] else set())
+        n, ok = sum(counts.values()), sum(v for k, v in counts.items() if k in right)
         mix = ", ".join(f"{k} {v}" for k, v in counts.most_common())
         print(f"== {name}: {ok}/{n} good · {mix or 'no calls'}" + (f" · {got['errors']} failed calls" if got["errors"] else ""), flush=True)
         good, steps, wraps, failed = good + ok, steps + n, wraps + counts["wrap"], failed + got["errors"]
@@ -640,6 +652,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default="", help="model id on the llama source (default: its first)")
     parser.add_argument("--app", default="", help="checkout whose prompt, schemas and tips to use (default: this one)")
     parser.add_argument("--show", action="store_true", help="print each step's class and its first call")
+    parser.add_argument("--code-only", action="store_true",
+                        help="run_code as the only file and shell tool (code_mode.code_only): its prompt, no direct schemas")
     parser.add_argument("--list", action="store_true", help="list the cases and exit")
     args = parser.parse_args(argv)
     if args.list:

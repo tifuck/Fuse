@@ -22,8 +22,9 @@ export function createPanels(ctx) {
     });
   }
 
+    // Code mode is on unless the chat lists code_off (chat_tools.CODE_OFF).
     function enabledTools() {
-    return S.searchOn ? ["web_search"] : [];
+    return [...(S.searchOn ? ["web_search"] : []), ...(S.codeOn ? [] : ["code_off"])];
   }
 
     function hasMemory() {
@@ -58,6 +59,14 @@ export function createPanels(ctx) {
       S.searchChip.setAttribute("aria-pressed", S.searchOn && ready ? "true" : "false");
       S.searchChip.title = !ready ? "Web search is off: pick a machine for it in Settings › Web search"
         : S.searchOn ? "Web search is on" : "Web search is off";
+    }
+    if (S.codeChip) {
+      // Only a coding agent has run_code, and only where the server can run it.
+      S.codeChip.hidden = !(S.config.code_mode && (S.config.coding || sidebar.sessionProject()));
+      S.codeChip.classList.toggle("is-on", S.codeOn);
+      S.codeChip.setAttribute("aria-pressed", S.codeOn ? "true" : "false");
+      S.codeChip.title = S.codeOn ? "Code mode is on: the agent can batch tool calls in run_code"
+        : "Code mode is off: the agent calls its tools directly";
     }
   }
 

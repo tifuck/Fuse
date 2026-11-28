@@ -85,6 +85,9 @@ const HELPERS = %HELPERS%;
 const LOCAL = new Set(%LOCAL%);
 const RETURN = %RETURN%;
 const plain = (v) => v !== null && typeof v === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+// A promise turned into text ("[object Promise]" in a string or a call's arguments): a missing await.
+let coerced = 0;
+Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() { coerced += 1; return "[object Promise]"; }});
 const isText = (x) => typeof x === "string" && x.includes("\n");
 
 class ShellOutput {
@@ -117,11 +120,14 @@ const render = (v) => {
   if (!plain(v) || !Object.values(v).some(isText)) return JSON.stringify(v, json, 2);
   return Object.entries(v).map(([k, x]) => isText(x) ? `--- ${k} ---\n${x}` : `${k}: ${JSON.stringify(x, json)}`).join("\n");
 };
-// Head and tail of a text over n characters, with a marker where the middle went.
-const cut = (s, n) => {
+// Head and tail of a text over n characters, with a marker where the middle went;
+// an object's part names its key and the variable it can still be read from.
+const cut = (s, n, key) => {
   if (s.length <= n) return s;
-  const keep = Math.max(0, n - 60), head = Math.ceil(keep * 0.6), tail = keep - head;
-  return s.slice(0, head) + `\n[… ${s.length - head - tail} characters cut …]\n` + (tail ? s.slice(-tail) : "");
+  const room = key === undefined ? 60 : 140 + key.length;
+  const keep = Math.max(0, n - room), head = Math.ceil(keep * 0.6), tail = keep - head;
+  const where = key === undefined ? "" : ` from ${key}: slice or search the variable that holds it instead of reading it again`;
+  return s.slice(0, head) + `\n[… ${s.length - head - tail} characters cut${where} …]\n` + (tail ? s.slice(-tail) : "");
 };
 // The value within budget, cut part by part (each text of an object gets a fair
 // share, so one long log does not crowd out the rest), and the uncut text.
@@ -134,7 +140,8 @@ const shape = (v, budget) => {
   let left = budget - parts.reduce((n, p) => n + p[0].length + 1, 0);
   const share = [];
   order.forEach((i, k) => { share[i] = Math.min(parts[i][1].length, Math.max(200, Math.floor(left / (order.length - k)))); left -= share[i]; });
-  return [parts.map((p, i) => p[0] + cut(p[1], share[i])).join("\n"), full];
+  const keys = Object.keys(v);
+  return [parts.map((p, i) => p[0] + cut(p[1], share[i], keys[i])).join("\n"), full];
 };
 
 // Exit 1 that means "no match" or "they differ": only for one pipeline whose last
@@ -267,7 +274,7 @@ hidden("__fuse_helpers", (run, shells) => {
     if (!reply.ok) throw new Error(reply.error);
     return reply.value;
   };
-  const h = {__logs: logs, log: say, console: {log: say, info: say, warn: say, error: say, debug: say}};
+  const h = {__logs: logs, __coerced: coerced, log: say, console: {log: say, info: say, warn: say, error: say, debug: say}};
   // The raw bridge, as __h.__call(name, argsJson): the parent checks every call it gets, so this reaches nothing
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => call(via(), String(name), String(raw));
@@ -368,19 +375,22 @@ hidden("__fuse_transform", (code) => {
     const at = e.loc ? ` (line ${e.loc.line}, column ${e.loc.column + 1})` : "";
     return JSON.stringify({ok: false, error: `SyntaxError: ${String(e.message).replace(/ \(\d+:\d+\)$/, "")}${at}`});
   }
-  const edits = [], hoisted = [];
+  const edits = [], hoisted = [], kept = [];
   for (const s of ast.body) {
     if (s.type === "VariableDeclaration") {
-      if (s.declarations.some((d) => names(d.id, []).some((n) => LOCAL.has(n)))) continue;
+      const local = s.declarations.flatMap((d) => names(d.id, [])).filter((n) => LOCAL.has(n));
+      if (local.length) { kept.push(...local); continue; }
       // The keyword becomes ";" and spaces, newlines kept: nothing after it moves.
       edits.push([s.start, s.declarations[0].start, ";" + code.slice(s.start + 1, s.declarations[0].start).replace(/[^\n]/g, " ")]);
       for (const d of s.declarations) {
         if (d.id.type === "ObjectPattern") edits.push([d.start, d.start, "("], [d.end, d.end, ")"]);
         if (!d.init) edits.push([d.id.end, d.id.end, " = undefined"]);
       }
-    } else if (s.type === "FunctionDeclaration" && s.id && !LOCAL.has(s.id.name)) {
+    } else if ((s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") && s.id && LOCAL.has(s.id.name)) {
+      kept.push(s.id.name);
+    } else if (s.type === "FunctionDeclaration" && s.id) {
       hoisted.push(s.id.name);
-    } else if (s.type === "ClassDeclaration" && s.id && !LOCAL.has(s.id.name)) {
+    } else if (s.type === "ClassDeclaration" && s.id) {
       edits.push([s.start, s.start, `;${s.id.name} = `], [s.end, s.end, ";"]);
     }
   }
@@ -397,7 +407,7 @@ hidden("__fuse_transform", (code) => {
   edits.map((e, i) => [...e, i]).sort((a, b) => b[0] - a[0] || b[3] - a[3])
     .forEach(([start, end, text]) => { out = out.slice(0, start) + text + out.slice(end); });
   const head = hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`).join(" ");
-  return JSON.stringify({ok: true, code: out, head, shift});
+  return JSON.stringify({ok: true, code: out, head, shift, kept});
 });
 
 hidden("__fuse_settle", async (v, h, budget) => {
@@ -408,21 +418,23 @@ hidden("__fuse_settle", async (v, h, budget) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
+  const promise_text = coerced > h.__coerced || undefined;
   try {
-    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs});
+    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text});
     const [value, full] = shape(v, budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
-    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs});
+    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text});
   } catch (e) {
-    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs});
+    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text});
   }
 });
 
-hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(e && e.__fuse_sh
+hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.assign(e && e.__fuse_sh
   // An sh failure: the message (with the command's output) apart from the stack lines.
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
-     "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs})));
+     "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
+  {promise_text: coerced > h.__coerced || undefined}))));
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(
@@ -581,8 +593,11 @@ async def _main() -> None:
                         await asyncio.wait({settled}, timeout=0.1)
                     if settled.done():
                         outcome = json.loads(settled.result())
-                        # The code may write any outcome, but never the worker's kind.
+                        # The code may write any outcome, but never the worker's kind or the names it kept.
                         outcome.pop("kind", None)
+                        outcome.pop("kept", None)
+                        if made.get("kept"):
+                            outcome["kept"] = [str(n) for n in made["kept"]]
                         _unshift(outcome, made.get("shift"))
                     else:
                         settled.cancel()

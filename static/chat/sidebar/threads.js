@@ -412,6 +412,7 @@ export function createThreads(ctx) {
     S.threadContext = data.context || "";
     S.threadMemoryOff = Boolean(data.memory_off);
     S.searchOn = Array.isArray(data.tools) ? data.tools.includes("web_search") : true;
+    S.codeOn = !(Array.isArray(data.tools) && data.tools.includes("code_off"));
     panels.syncMemoryUi();
     if (data.kind === "project") panels.refreshProjectAgents();
     else panels.renderProjectAgents(null);

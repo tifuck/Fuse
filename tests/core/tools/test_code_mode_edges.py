@@ -24,7 +24,7 @@ from app import code_mode
 from app.chat_generation import tool_jobs
 from app.chat_generation.tool_jobs import TOOL_RESULT_CHARS, ToolJob
 from app.code_worker import HELPERS
-from tests.core.tools.test_code_mode import Runner, one_round, run_code
+from tests.core.tools.test_code_mode import Runner, one_round, run_code, value_of
 
 OK = ("From host box:\nok", {"status": "done", "host": "box"})
 
@@ -135,7 +135,7 @@ for (;;) {{ const page = await read_result("{head.result_id}", {{offset: off}});
 let h = 0;
 for (let i = 0; i < rest.length; i++) h = (h * 31 + rest.charCodeAt(i)) >>> 0;
 return JSON.stringify({{n: rest.length, h}});""", Runner(), owner=kept[head.result_id][1])
-    got = json.loads(out.split("\n[Fuse:")[0])
+    got = json.loads(value_of(out))
     assert got == {"n": len(head.text) - offset, "h": digest(head.text[offset:])}
     assert "logged alpha" in head.text and head.text.endswith("[Fuse: 1 call: read_file×1]")
 
@@ -163,11 +163,11 @@ def test_the_cut_notes_offset_pages_back_the_rest_whole_after_emoji(kept):
 let off = {offset}, rest = "";
 for (;;) {{ const page = await read_result("{ident}", {{offset: off}}); if (!page) break; rest += page; off += page.length; }}
 return rest;""", Runner(), owner=owner)
-    assert out.split("\n[Fuse:")[0] == text[cut:]
+    assert value_of(out) == text[cut:]
 
 
 def test_outcomes_without_a_value_still_close_with_the_calls_line():
-    for code, want in (("await read_file('a');\nconsole.log('a', {b: 1});\nreturn;", "[console]\na {\"b\":1}\n[Fuse: 1 call: read_file×1]"),
+    for code, want in (("await read_file('a');\nconsole.log('a', {b: 1});\nreturn;", "<console>\na {\"b\":1}\n</console>\n[Fuse: 1 call: read_file×1]"),
                        ("const a = await read_file('a');", "(no value: end the code with an expression or `return …`)\n[Fuse: 1 call: read_file×1]"),
                        ("await read_file('a');", "ok\n[Fuse: 1 call: read_file×1]"),
                        ("return '';", "\n[Fuse: no tool calls]")):
@@ -177,7 +177,7 @@ def test_outcomes_without_a_value_still_close_with_the_calls_line():
 
 def test_a_value_json_cannot_encode_is_explained_not_shown_as_python_none():
     text, _ = run_code("return () => 1;", Runner())
-    assert not text.startswith("None") and "return" in text.split("\n[Fuse:")[0]
+    assert not text.startswith("None") and "return" in value_of(text)
 
 
 def test_code_that_throws_an_empty_value_is_told_what_it_threw():
@@ -330,7 +330,7 @@ def test_every_refused_helper_call_names_the_helper_and_the_fix():
 
     text, _ = run_code(code, runner)
 
-    got = json.loads(text.split("\n[Fuse:")[0])
+    got = json.loads(value_of(text))
     for (js, want), message in zip(cases.items(), got):
         assert want in message, (js, message)
     assert runner.calls == []
@@ -365,7 +365,7 @@ for (const [name, raw] of [["read_file", "{"], ["read_file", "null"], ["read_fil
 }
 return out;""", runner)
     assert trace["status"] == "done", text
-    assert json.loads(text.split("\n[Fuse:")[0]) == [False] * 6 and runner.calls == []
+    assert json.loads(value_of(text)) == [False] * 6 and runner.calls == []
 
 
 def test_read_result_with_an_infinite_offset_is_refused_by_name():
@@ -483,7 +483,7 @@ r.fraction = await read_result(id, {{offset: 1.9, limit: 2.9}});
 try {{ await read_result(id, {{offset: "x"}}); }} catch (e) {{ r.badType = e.message; }}
 try {{ await read_result(); }} catch (e) {{ r.noId = e.message; }}
 return r;""", Runner(), owner=owner)
-    got = json.loads(text.split("\n[Fuse:")[0])
+    got = json.loads(value_of(text))
     assert trace["status"] == "done"
     assert {k: got[k] for k in ("past", "negative", "huge", "zeroLimit", "fraction")} == {
         "past": "", "negative": "ab", "huge": "", "zeroLimit": "abcdef", "fraction": "bc"}

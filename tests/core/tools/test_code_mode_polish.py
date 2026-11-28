@@ -5,16 +5,13 @@ Unit cases drive code_mode.run with a recording fake runner (the real V8
 worker runs the code), as tests/core/tools/test_code_mode.py does.
 """
 import json
+import re
 import threading
 
 import pytest
 
 from app import code_mode
-from tests.core.tools.test_code_mode import Runner, command_answer, run_code
-
-
-def value_of(text):
-    return text.split("\n[Fuse:")[0]
+from tests.core.tools.test_code_mode import Runner, command_answer, run_code, value_of
 
 
 def test_a_string_first_argument_keeps_the_options_after_it():
@@ -34,7 +31,7 @@ def test_errors_maps_sets_and_bigints_read_as_text_in_the_value_and_the_console(
     text, trace = run_code("console.log(undefined, new Map([['k', new Set([1])]]), new TypeError('bad'), 10n);\n"
                            "return [new Error('boom'), new Map([['a', 1]]), new Set([1, 2]), 10n];", Runner())
 
-    value, logs = value_of(text).split("\n[console]\n")
+    value, logs = value_of(text), re.search(r"<console>\n(.*)\n</console>", text, re.S).group(1)
     assert trace["status"] == "done"
     assert json.loads(value) == ["Error: boom", {"a": 1}, [1, 2], "10"]
     assert logs == 'undefined {"k":[1]} TypeError: bad 10'

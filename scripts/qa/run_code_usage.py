@@ -16,14 +16,16 @@ instance's python from its own folder:
 Columns: direct file and shell calls; run_code runs that worked; runs that made
 one call (and the share of runs), of them shell commands, and pass-throughs (one
 call, three lines of code or fewer, what the wrap tip counts); runs of several
-calls and their mean calls; failed runs, and of them runs whose sh command
-failed (kind command_failed); the longest row of one-call runs in one reply;
+calls and their mean calls (the run_code trace's own calls count where it has
+one); failed runs, and of them runs whose sh command failed (kind
+command_failed); the longest row of one-call runs in one reply;
 the share of steps that carry one call (a step is the calls whose trace ids
 share their ts_<round>_ prefix; calls with a parent are run_code's own);
 steps that were one call whose result the next call did not need (a
 todo_write or scratch, an edit or write that worked, a command that exited 0
 with under 120 characters of output: what tool_jobs.ack_tip counts); calls the
-step gate held back (kind not_run). Tracked on dev with the QA harness, never
+step gate held back (kind not_run); runs whose result came from the
+background (bg) and calls the permission gate refused inside runs (refsd). Tracked on dev with the QA harness, never
 released.
 """
 from __future__ import annotations
@@ -83,6 +85,9 @@ def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) ->
             if t.get("kind") == "not_run":
                 # Held back by the step gate (counted in held): it never ran.
                 continue
+            # Runs since the run_code trace carries them: which lane its result came on, refused calls.
+            c["bg"] += t.get("lane") == "background"
+            c["refused"] += t.get("refused_calls") or 0
             if t.get("status") != "done":
                 c["failed"] += 1
                 c["cmd_failed"] += t.get("kind") == "command_failed"
@@ -92,6 +97,8 @@ def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) ->
             # The run's own calls line is the last: a returned read_result page can hold an earlier run's.
             found = CALLS.findall(str(t.get("output") or ""))
             n = max(len(calls), sum(int(k) for name, k in COUNT.findall(found[-1]) if name != "read_result") if found else 0)
+            if type(t.get("calls")) is int:
+                n = t["calls"]
             c["runs"] += 1
             if n == 1:
                 c["one"] += 1
@@ -133,10 +140,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
     print(f"replies ended {args.since} .. {args.until}: {len(ids)} chats with run_code, {len(direct_only)} without")
     head = ("model", "direct", "runs", "1call", "%1", "shell", "pass", "multi", "avgN", "fail", "shF", "row", "1step",
-            "ack", "held")
-    print("%-28s %7s %6s %6s %4s %6s %5s %6s %5s %5s %4s %4s %5s %5s %4s" % head)
+            "ack", "held", "bg", "refsd")
+    print("%-28s %7s %6s %6s %4s %6s %5s %6s %5s %5s %4s %4s %5s %5s %4s %4s %5s" % head)
     total = collections.Counter()
-    line = "%-28s %7d %6d %6d %3d%% %6d %5d %6d %5.1f %5d %4d %4s %4d%% %5d %4d"
+    line = "%-28s %7d %6d %6d %3d%% %6d %5d %6d %5.1f %5d %4d %4s %4d%% %5d %4d %4d %5d"
     for model, c in sorted(stats.items(), key=lambda kv: -kv[1]["runs"]):
         total.update(c)
         if c["runs"] + c["direct"] < args.min:
@@ -144,11 +151,12 @@ def main(argv: list[str] | None = None) -> int:
         print(line % (
             model[:28], c["direct"], c["runs"], c["one"], 100 * c["one"] // max(c["runs"], 1), c["one_shell"], c["pass"],
             c["multi"], c["multi_calls"] / max(c["multi"], 1), c["failed"], c["cmd_failed"], streaks[model],
-            100 * c["lone"] // max(c["steps"], 1), c["ack"], c["held"]))
+            100 * c["lone"] // max(c["steps"], 1), c["ack"], c["held"], c["bg"], c["refused"]))
     print(line % (
         "all models", total["direct"], total["runs"], total["one"], 100 * total["one"] // max(total["runs"], 1),
         total["one_shell"], total["pass"], total["multi"], total["multi_calls"] / max(total["multi"], 1), total["failed"],
-        total["cmd_failed"], "", 100 * total["lone"] // max(total["steps"], 1), total["ack"], total["held"]))
+        total["cmd_failed"], "", 100 * total["lone"] // max(total["steps"], 1), total["ack"], total["held"], total["bg"],
+        total["refused"]))
     return 0
 
 

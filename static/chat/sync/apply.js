@@ -216,6 +216,7 @@ export function createApply(ctx) {
     if (!keepLocalSettings) {
       S.threadContext = data.context || "";
       S.searchOn = data.tools?.includes("web_search") ?? true;
+      S.codeOn = !data.tools?.includes("code_off");
       const listed = resolveListedModel(data.model);
       const effort = data.reasoning_effort && listed ? { model: listed, value: data.reasoning_effort } : null;
       const effortChanged = (effort && effort.value) !== (S.threadEffort && S.threadEffort.value) ||

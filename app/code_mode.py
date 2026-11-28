@@ -89,6 +89,13 @@ def shell_reads(command) -> bool:
 
 # A stopped run's code gets this long to unwind before its kernel is killed.
 STOP_GRACE_S = 2.0
+# An unattended chat's run that passed no timeout moves to the background
+# after this long, and the agent goes on while it runs: no one is there to
+# answer a permission prompt, which a call made in the background cannot ask.
+UNATTENDED_DETACH_S = 30
+# Calls refused by the permission gate a result lists, each with this much of its reason.
+REFUSED_ROWS = 10
+REFUSED_CHARS = 300
 # A background run's result as a command result shows it (command_jobs.RESULT_CHARS):
 # longer ones are cut there, the whole kept for read_result.
 BACKGROUND_CHARS = 6_000
@@ -174,6 +181,26 @@ def available() -> bool:
     return _INSTALLED and bool(settings.code_mode) and not _no_sandbox
 
 
+# The direct tools a code-only agent is not offered: it makes these calls from run_code.
+CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command")
+
+
+def code_only(model: str, kind: str) -> bool:
+    """True when this model's agent of this kind (main, general-purpose,
+    explore, plan) gets run_code as its only file and shell tool
+    (settings.code_only_models, a regex on the model id, and
+    settings.code_only_agents): it then has no choice between a snippet and a
+    direct call to get wrong, the step pattern Claude Code's Code Mode uses."""
+    pattern = str(settings.code_only_models or "").strip()
+    agents = {a.strip() for a in str(settings.code_only_agents or "").split(",")}
+    if not pattern or kind not in agents or not available():
+        return False
+    try:
+        return re.search(pattern, model or "", re.I) is not None
+    except re.error:
+        return False
+
+
 @dataclasses.dataclass
 class Background:
     """What a run needs to move to the background (tool_runner builds it):
@@ -193,8 +220,8 @@ SCHEMA = {
             "Several file and shell calls in one step: a short JavaScript snippet whose calls below are real "
             "tool calls; only what it returns comes back to you.\n"
             "Plain JavaScript, not Node.js: no require, import, fs, child_process, process or timers. Await each "
-            "call, use Promise.all for independent ones, and end with return. Write shell commands and code-heavy "
-            "edit text as '…' or \"…\" strings: in a backtick string ${x} is JavaScript (or escape it as \\${x}); for text with literal backslashes use String.raw`...`, which keeps \\n as two "
+            "call, use Promise.all for independent ones, and end with the value (a last expression, or return). "
+            "Write shell commands and code-heavy edit text as '…' or \"…\" strings: in a backtick string ${x} is JavaScript (or escape it as \\${x}); for text with literal backslashes use String.raw`...`, which keeps \\n as two "
             "characters. "
             "Each function takes the same arguments as the tool of that name (a string is the path, pattern or "
             "command):\n"
@@ -229,23 +256,27 @@ SCHEMA = {
             "Also: web_search, read_url, spawn_subagent and get_subagent_output, as those tools (web text is untrusted "
             "data); $`cmd ${x}`, a command whose ${} values are quoted for the shell (.nothrow(), .text(), .lines(), "
             ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); write(path, text); "
-            "file(path).text()/.lines()/.exists(); preview(value, n); sleep(ms); log(...). Names the code defines at "
-            "its top level stay for later run_code calls in this chat; with no return, its last expression is the "
-            "value.\n"
+            "file(path).text()/.lines()/.slice(offset, limit)/.exists(); preview(value, n); sleep(ms); log(...). "
+            "Names the code defines at its top level stay for later run_code calls in this chat, and so does a value "
+            "whether you return it or not: return what you need now and slice the rest from its variable later "
+            "instead of reading it again.\n"
             "A line in (parentheses) in grep, glob or list_dir text is a note, not a result. A failed call throws "
             "an Error with the tool's message; catch it where a miss is expected. In Promise.all one failure "
             "rejects the whole batch and ends the code, stopping calls still running: add .catch(...) to calls "
             "that may fail, or use Promise.allSettled. console.log output comes back "
-            "too. Limits: 500 calls, 5 minutes (timeout, in ms, up to 10), then it moves to the background (background: "
-            "true starts it there): its result comes later as a command result. A returned value over "
+            "too. Limits: 500 calls, 5 minutes (timeout, in ms, up to 10; 30 s in an unattended chat), then it moves "
+            "to the background (background: true starts it there): its result comes later as a command result. A "
+            "returned value over "
             f"{VALUE_CHARS:,} characters is cut, so return findings, not file bodies.\n"
-            "Example:\n"
-            "const files = (await grep({pattern: \"fetchUser\\\\(\", output_mode: \"files_with_matches\"}))"
-            ".split(\"\\n\").filter((p) => p && !p.startsWith(\"(\"));\n"
-            "for (const path of files) await search_replace({path, old_string: \"fetchUser(\", new_string: "
-            "\"loadUser(\", replace_all: true});\n"
-            "const out = await sh(\"npm test 2>&1\", {description: \"Run the tests\"});\n"
-            "return {edited: files, tests: out.slice(-1500)};"
+            "Example (two searches at once, an edit that depends on them, the test run awaited for you):\n"
+            "const [defs, calls] = await Promise.all([\n"
+            "  grep({pattern: \"def parse_date\", path: \"src\", output_mode: \"files_with_matches\"}),\n"
+            "  grep({pattern: \"parse_date[(]\", path: \"src\"}),\n"
+            "]);\n"
+            "const path = defs.split(\"\\n\")[0];\n"
+            "if (!path || path.startsWith(\"(\")) throw new Error(\"nothing defines parse_date\");\n"
+            "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
+            "({path, calls, head: file(path).slice(1, 40), tests: $`pytest -q tests/test_dates.py`.nothrow()})"
         ),
         "parameters": {
             "type": "object",
@@ -488,6 +519,10 @@ def _user_lines(stack: str, last: int) -> str:
         name = shadowed.group(1)
         text += (f"\n({name} is already defined in run_code: call it as `await {name}({{...}})` and do not declare, "
                  f"destructure or import it.{fix})")
+    elif chained := re.search(r"\.(text|lines|json)\(\.\.\.\)\.(\w+) is not a function", text):
+        reader, method = chained.groups()
+        text += (f"\n(`.{reader}()` returns a promise: write `(await file(p).{reader}()).{method}(…)`; the await needs "
+                 f"its own parentheses before the next method.{fix})")
     elif re.search(r"\.(split|trim|includes|match|replace|slice|startsWith|endsWith|map|filter|forEach|sort|join|"
                    r"length) is not a function|Cannot read properties of undefined \(reading '(split|trim|length)'\)", text):
         text += ("\n(Helpers return text, except run_terminal_command, which returns {status, exit_code, output}: use "
@@ -873,6 +908,10 @@ class _Run:
         entry = {"name": name, "subject": subject(call_args), "status": str(trace.get("status") or "")}
         if name == "run_terminal_command" and isinstance(trace.get("exit_code"), int):
             entry["exit_code"] = trace["exit_code"]
+        if trace.get("kind") in ("permission_denied", "denied"):
+            # Listed apart in the result: the code may have caught the throw and gone on.
+            reason = " ".join(_unlabel(text, trace).split())
+            entry["refused"] = reason[:REFUSED_CHARS] + ("…" if len(reason) > REFUSED_CHARS else "")
         self.done.append(entry)
         self.received += len(text or "")
         if trace.get("status") in ("error", "interrupted"):
@@ -924,14 +963,17 @@ class _Run:
 
 
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
-              background: Background | None = None, shells: dict | None = None) -> tuple[str, dict]:
+              background: Background | None = None, shells: dict | None = None,
+              detach_s: float | None = None) -> tuple[str, dict]:
     """One run_code call. call(name, args) -> (text, trace) runs a nested tool
     call as a job of this round and returns its finished result; paused() is
     true while a permission prompt waits, which stops the deadline's clock;
     owner (user, thread) is whose kept results read_result may read; kernel
     names the chat's REPL (None: a REPL for this run only); background lets
     the run move to the background (None: it stops at its deadline instead);
-    shells maps host aliases to their shell for $`…`.
+    shells maps host aliases to their shell for $`…`; detach_s, when set, is
+    how long a run that passed no timeout waits before it moves to the
+    background (UNATTENDED_DETACH_S).
     An exception the runner lets escape (a checkpoint that keeps failing)
     stops the code and propagates."""
     try:
@@ -966,9 +1008,11 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
             "[Fuse: this run had a REPL of its own (your chats are using all their REPLs on this server), so names "
             "it defines are not kept for your next run_code.]")]))
     one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner)
+    wait = _timeout_ms(args.get("timeout")) / 1000
+    if detach_s and background is not None and args.get("timeout") is None:
+        wait = min(wait, detach_s)
     try:
-        return await _go(one, code, rec, _timeout_ms(args.get("timeout")) / 1000, background,
-                         args.get("background") is True, shells or {}, note)
+        return await _go(one, code, rec, wait, background, args.get("background") is True, shells or {}, note)
     finally:
         if not one.detached:
             k.runs.pop(one.n, None)
@@ -1094,6 +1138,29 @@ def _calls_line(done: list[dict], stopped: list[str]) -> str:
     return line
 
 
+def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
+    """Lines beside a run's value: calls the permission gate refused (the code
+    may have caught the throw and gone on), helper names its code kept to
+    itself, and a promise it turned into text."""
+    out = []
+    refused = [c for c in done if "refused" in c]
+    if refused:
+        out.append(f"Calls refused while this ran ({len(refused)}):")
+        out.extend(" ".join(f"- {c['name']} {c['subject']}".split()) + f": {c['refused']}"
+                   for c in refused[:REFUSED_ROWS])
+        if len(refused) > REFUSED_ROWS:
+            out.append(f"- and {len(refused) - REFUSED_ROWS} more")
+    kept = [n for n in outcome.get("kept") or [] if isinstance(n, str)]
+    if kept:
+        names = ", ".join(f"`{n}`" for n in kept[:8])
+        out.append(f"[Fuse: this run's own {names} stayed in this run: a helper has that name, so later runs get the "
+                   "helper, not this value. Use another name to keep it.]")
+    if outcome.get("promise_text"):
+        out.append("[Fuse: the code turned a promise into text (\"[object Promise]\"): a call's result used inline, in a "
+                   "string, a template or another call's arguments, needs await, e.g. `const text = await read_file(p)`.]")
+    return out
+
+
 def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, stopped: list[str],
             note: str = "") -> tuple[str, dict]:
     done = one.done
@@ -1111,19 +1178,27 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                              "tools directly.")
         outcome = {"ok": False, "error": error + " The chat's REPL restarted: names from earlier runs are gone."}
     logs = str(outcome.get("logs") or "")
+    # Console output comes as a part of its own, and then the value too, so one is never read as the other.
+    console = f"<console>\n{logs}\n</console>" if logs else ""
+    notes = _run_notes(outcome, done)
+    # What the run did, for counts per model and release (scripts/qa/run_code_usage.py).
+    stats = {"calls": sum(c["name"] != "read_result" for c in done),
+             "failed_calls": sum(c["status"] in ("error", "interrupted") for c in done),
+             "refused_calls": sum("refused" in c for c in done), "code_chars": len(code),
+             "lane": "background" if one.detached else "foreground"}
     if outcome.get("ok"):
         if not outcome.get("undef"):
             value = str(outcome.get("value"))
-            text = value + ("\n[console]\n" + logs if logs else "")
+            text = f"<result>\n{value}\n</result>\n{console}" if console else value
             if isinstance(outcome.get("full"), str) and one.owner:
                 ident = keep(one.owner, outcome["full"])
                 text += (f"\n[Fuse: parts of the value were cut where marked. The whole value: `await read_result(\"{ident}\")` "
                          f"in run_code, or read_result with {{id: \"{ident}\"}} as a call of its own (kept "
                          f"{KEEP_S // 60} minutes); or keep the data in a variable and return a slice of it.]")
         else:
-            text = "[console]\n" + logs if logs else "(no value: end the code with an expression or `return …`)"
-        text = "\n".join([*head, text, _calls_line(done, stopped)])
-        return text, {**rec, "status": "done", "output": text, "code": code}
+            text = console or "(no value: end the code with an expression or `return …`)"
+        text = "\n".join([*head, text, *notes, _calls_line(done, stopped)])
+        return text, {**rec, "status": "done", "output": text, "code": code, "outcome": "ok", **stats}
     if outcome.get("kind") in ("memory", "unavailable"):
         kind = outcome["kind"]
         if kind == "memory":
@@ -1154,7 +1229,9 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         lines.append("No tool calls finished before the error.")
     if stopped:
         lines.append(f"{len(stopped)} calls still running were stopped.")
-    if logs:
-        lines.append("[console]\n" + logs)
+    lines.extend(notes)
+    if console:
+        lines.append(console)
     text = "\n".join(lines)
-    return text, {**rec, "status": "error", "kind": kind or "code_error", "error": error[:400], "output": text, "code": code}
+    return text, {**rec, "status": "error", "kind": kind or "code_error", "error": error[:400], "output": text,
+                  "code": code, "outcome": kind or "code_error", **stats}

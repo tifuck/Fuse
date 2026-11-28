@@ -60,7 +60,7 @@ return {slow, exit: t.exit_code, out: t.output.trim()};"""
     # One call, one result: the code's return value, not the files it read.
     [result] = tool_results(bodies[1])
     assert result["tool_call_id"] == "call-1"
-    returned = json.loads(result["content"].split("\n[Fuse:")[0])
+    returned = json.loads(value_of(result["content"]))
     assert returned == {"slow": ["services/a.json", "services/c.json"], "exit": 0, "out": "checks ok"}
     assert "PADDING-MARKER" not in json.dumps(bodies[1]["messages"])
     # Each call really ran on the host.
@@ -104,6 +104,12 @@ class Runner:
         self.calls.append((name, args))
         return self.answer(name, args)
 
+
+
+def value_of(text: str) -> str:
+    """A run_code result's value: what its <result> part holds, else the text before its closing [Fuse: …] lines."""
+    m = re.search(r"<result>\n(.*?)\n</result>", text, re.S)
+    return m.group(1) if m else text.split("\n[Fuse:")[0]
 
 def run_code(code, runner, owner=(), **extra):
     return asyncio.run(code_mode.run(json.dumps({"code": code, "description": "Run the test", **extra}), call=runner, owner=owner))
@@ -294,7 +300,7 @@ let huge = "read";
 try { await read_file("huge.txt"); } catch (e) { huge = e.message; }
 return JSON.stringify({count: whole.trimEnd().split("\\n").length, last: whole.trimEnd().split("\\n").pop(), part, huge});""")
 
-    got = json.loads(text.split("\n[Fuse:")[0])
+    got = json.loads(value_of(text))
     assert got["count"] == 3000 and got["last"] == "line 3000"
     assert got["part"] == "line 2\nline 3\n"
     assert "larger than 50000 characters" in got["huge"]

@@ -612,6 +612,9 @@ function codeRunParts(trace) {
     let end = at + 1;
     while (at >= 0 && end < lines.length && lines[end].startsWith("[Fuse: ")) end += 1;
     let result = at < 0 ? text : lines.slice(0, at).join("\n");
+    // A value beside console output comes in parts of its own (code_mode._result): drawn as text.
+    result = result.replace(/^<result>\n/m, "").replace(/\n<\/result>$/m, "")
+      .replace(/^<console>$/m, "[console]").replace(/\n<\/console>$/m, "");
     let code = typeof trace?.code === "string" ? trace.code : "";
     if (!code && at >= 0) code = lines.slice(end).join("\n").replace(/^\n+/, "");
     else if (!code && trace?.status === "error" && text.includes("\n\n")) {

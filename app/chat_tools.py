@@ -70,6 +70,8 @@ def _remember_project_session(session: dict | None, promoted, user_id: int) -> N
 
 
 TOOL_IDS = ("web_search", "read_url")
+# A chat's off switch for run_code, kept with its tools as web search is: on unless the chat lists this.
+CODE_OFF = "code_off"
 ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
 DEFAULT_TOOLS = ["web_search"]
@@ -416,7 +418,13 @@ AVAILABLE = [
         "name": "Web search",
         "description": "Look up current public information. Also lets the model read pages from those results.",
         "default": True,
-    }
+    },
+    {
+        "id": CODE_OFF,
+        "name": "Code mode off",
+        "description": "This chat's coding agent calls its tools directly, without run_code.",
+        "default": False,
+    },
 ]
 
 
@@ -427,7 +435,7 @@ def parse_tool_names(raw) -> list[str]:
         return []
     out: list[str] = []
     for item in raw:
-        if isinstance(item, str) and item in TOOL_IDS and item not in out:
+        if isinstance(item, str) and (item in TOOL_IDS or item == CODE_OFF) and item not in out:
             out.append(item)
     if "read_url" in out and "web_search" not in out:
         out.insert(0, "web_search")

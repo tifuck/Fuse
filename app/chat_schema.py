@@ -1018,6 +1018,8 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "max_events",
             "bytes", "http_status",
             "subagent_type", "agent_tool_uses", "agent_tokens", "agent_gen_ms", "agent_gen_out", "agent_gen_est",
+            # What a run_code did (code_mode._result).
+            "calls", "failed_calls", "refused_calls", "code_chars", "outcome", "lane",
             # Bash edit tracking (retired): still accepted so saved threads
             # load, but nothing writes or renders them any more.
             "edited_files", "edit_diff", "lines_added", "lines_removed", "image",
@@ -1108,6 +1110,8 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             ("permission_id", 64),
             ("parent", 64),
             ("subagent_type", 32),
+            ("outcome", 32),
+            ("lane", 16),
             ("edit_diff", TOOL_EDIT_DIFF_MAX),
         ):
             if key in item:
@@ -1170,7 +1174,8 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
                 if strict:
                     raise ChatValidationError(f"{field}[{index}].event_count must be an integer")
         for count_key in ("bytes", "http_status", "agent_tool_uses", "agent_tokens", "agent_gen_ms", "agent_gen_out", "agent_gen_est",
-                          "lines_added", "lines_removed", "output_lines", "match_count"):
+                          "lines_added", "lines_removed", "output_lines", "match_count", "calls", "failed_calls",
+                          "refused_calls", "code_chars"):
             value = item.get(count_key)
             if value is None:
                 continue

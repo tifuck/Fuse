@@ -1091,6 +1091,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.threadContext = "";
     S.threadMemoryOff = false;
     S.searchOn = true;
+    S.codeOn = true;
     S.pendingAttachments = S.draftFiles.get(null) || [];
     composer.renderAttachList();
     sync.setThreadUrl(null, { stay: stayOnList });
@@ -1387,6 +1388,16 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         return;
       }
       S.searchOn = !S.searchOn;
+      composer.persist();
+      panels.syncMemoryUi();
+    });
+  }
+
+    if (S.codeChip) {
+    S.codeChip.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (!net.requireLive()) return;
+      S.codeOn = !S.codeOn;
       composer.persist();
       panels.syncMemoryUi();
     });

@@ -12,7 +12,7 @@ import json
 
 from app import chat_tools, code_mode, command_jobs
 from app.chat_generation import tool_runner
-from tests.core.tools.test_code_mode import Runner
+from tests.core.tools.test_code_mode import Runner, value_of
 
 
 def command_answer(code, out="out"):
@@ -32,7 +32,7 @@ def runs(*codes, runner=None, kernel=("u", 1, ""), **extra):
         for code in codes:
             text, _ = await code_mode.run(json.dumps({"code": code, "description": "Test", **extra}), call=runner,
                                           kernel=kernel, shells={"": "bash", "win": "powershell"})
-            out.append(text.split("\n[Fuse: ")[0])
+            out.append(value_of(text))
         return out
 
     return asyncio.run(go())

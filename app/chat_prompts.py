@@ -311,13 +311,67 @@ _LOCATE_CODE = (
 )
 
 
-def _code_mode(helpers: str, single: str, uses: str) -> str:
-    """The run_code section: what it is, how to choose between a snippet and
-    direct calls, what a snippet suits, how to write one. The choice is stated
-    here and nowhere else: a rule repeated across the prompt reads as emphasis,
-    and models then wrap every call in code. It comes before the other tool
-    rules, which models read as the default."""
+# What a step costs, said once, for both forms of the section (Claude Code's Code
+# Mode states the same cost model; production agents made one call per step).
+_CODE_COST = (
+    "- What a step costs: each step is a full model round trip: the whole conversation is read again before your "
+    "calls run, and you wait for the reply. The calls inside a snippet cost next to nothing, and run side by side "
+    "under `Promise.all`. So coming back to decide is the expensive part: in the snippet you are writing, gather "
+    "what the next decision could plausibly need (the files a search will point to, the likely next checks), and "
+    "come back when the next step depends on what this one shows.\n"
+)
+_CODE_KEEP = (
+    "- Keep what you read: names a snippet defines at its top level stay for later run_code calls in this chat, and "
+    "so does a value whether you return it or not. Return what you want to read now (findings with path:line, not "
+    "whole files) and keep the rest in variables to slice or search later instead of reading it again.\n"
+)
+_CODE_HOW = (
+    "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"
+    "- How: plain JavaScript, not Node.js (no require, import, fs, child_process or process). Write "
+    "`await read_file(\"src/app.py\")`, run independent calls together with `await Promise.all(...)`, and "
+    "end with the value as the last expression (or `return`); promises inside a returned object are awaited for "
+    "you. Inside a plain backtick string `${x}` is JavaScript: write shell commands and edit text that contains `${` "
+    "or backticks as '…' or \"…\" strings; in $`…` each `${}` value is quoted as one shell argument. Line numbers "
+    "come from grep, or are the index + 1 after splitting a file's text. Example (one search, every file it names "
+    "read at once and kept, only the matching lines returned):\n"
+    "  const files = (await grep({pattern: \"retry_limit\", output_mode: \"files_with_matches\"})).split(\"\\n\")"
+    ".filter((p) => p && !p.startsWith(\"(\"));\n"
+    "  const text = {};                                  // stays for later run_code calls\n"
+    "  await Promise.all(files.map(async (f) => { text[f] = await read_file(f); }));\n"
+    "  Object.entries(text).flatMap(([f, body]) => body.split(\"\\n\").flatMap((line, i) =>\n"
+    "    line.includes(\"retry_limit\") ? [`${f}:${i + 1}: ${line.trim()}`] : [])).join(\"\\n\")\n"
+)
+
+
+def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> str:
+    """The run_code section: what it is, what a step costs, how to choose
+    between a snippet and direct calls (only=False) or that every file and
+    shell call is made from code (only=True, code_mode.code_only), what a
+    snippet suits, how to write one. The choice is stated here and nowhere
+    else: a rule repeated across the prompt reads as emphasis, and models then
+    wrap every call in code. It comes before the other tool rules, which models
+    read as the default."""
     shell = "run_terminal_command" in helpers
+    writes = "write_file" in helpers
+    if only:
+        # No direct file or shell tool to choose: one snippet per decision.
+        ahead = (
+            " Calls that only need the one before to have worked (an edit, then its test, then the commit) go in one "
+            "snippet, with `sh` for the commands (it throws unless the command exits 0); a call whose result you do "
+            "not need, such as a todo_write, goes beside the next run_code, never in a step of its own."
+        ) if writes else ""
+        return (
+            "Code mode: `run_code` is your only file and shell tool. Every read, search"
+            + (", edit, write and command" if writes else (" and command" if shell else ""))
+            + f" in this session is a call inside a run_code snippet, where {helpers} are async functions taking the "
+            "same arguments as the tools of those names; the other tools in your list are called directly. Only what "
+            "a snippet returns comes back to you. Each call is still permission-checked and shown to the user.\n"
+            + _CODE_COST
+            + "- One snippet per decision, not per call: put every read, search and command the next decision may "
+            "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
+            f"more. A lone call is fine when its output alone decides everything after it.{ahead}\n"
+            + _CODE_KEEP + _CODE_HOW
+        )
     whole = "the whole result and a command's exit code" if shell else "the whole result"
     direct = "`run_terminal_command` call (say, `docker compose ps`)" if shell else "`grep` call (say, for `class Session`)"
     # Only an agent that changes things sends calls that need the earlier ones to have worked.
@@ -326,41 +380,28 @@ def _code_mode(helpers: str, single: str, uses: str) -> str:
         "commit): send them in one step, as direct calls (on a host they run in order and the first failure stops "
         "the rest, which come back \"Not run\") or in a snippet with `sh` (it throws unless the command exits 0). "
         "Never give a call whose result you do not need to read a step of its own.\n"
-    ) if "write_file" in helpers else ""
+    ) if writes else ""
     return (
         "Code mode (`run_code`): one snippet that makes several tool calls in a single step.\n"
         f"- What it is: you write a short JavaScript snippet in which {helpers} are async functions taking the same "
         "arguments as the tools. Only what the snippet returns comes back to you. Each call is still "
         "permission-checked and shown to the user.\n"
-        "- Choosing, for each step, by what you need back:\n"
-        "  - You already know the next calls, because each follows from the one before (find the files, then read "
-        "each match), or you want only part of a large result: write one snippet. It saves a round trip per call "
-        "and keeps the bulk out of your context, so you stay fast and accurate in big projects.\n"
-        f"  - You must read a result before you can choose the next step ({single}): call that tool directly. You "
-        f"get {whole}, and a snippet around one call only adds cost.\n"
+        + _CODE_COST
+        + "- Choosing, for each step:\n"
+        "  - Reads, searches or commands you can already name (the files a result named, a search and the files it "
+        "will point to, the likely next checks): one snippet, even when you will read the results before deciding "
+        "what comes next.\n"
+        f"  - One call ({single}) whose output alone decides everything after it, with nothing worth fetching beside "
+        f"it: call that tool directly. You get {whole}, and a snippet around one call only adds cost.\n"
         f"{ahead}"
-        "  - You want several results whole and none depends on another: direct calls together in one step.\n"
+        "  - Several whole results with no code needed between them can also go as direct calls in one step.\n"
         f"- A snippet suits: {uses}\n"
-        "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"
-        "- How: plain JavaScript, not Node.js (no require, import, fs, child_process or process). Write "
-        "`await read_file(\"src/app.py\")`, run independent calls together with `await Promise.all(...)`, and "
-        "end with `return` (or the value as the last expression). Inside a plain backtick string `${x}` is "
-        "JavaScript: write shell commands and edit text that contains `${` or backticks as '…' or \"…\" strings; "
-        "in $`…` each `${}` value is quoted as one shell argument. Return findings with path:line (line numbers "
-        "come from grep, or are the index + 1 after splitting a file's text), not whole files. Example (each read "
-        "follows from the glob, and only the matching lines come back):\n"
-        "  const files = (await glob(\"src/**/*.js\")).split(\"\\n\").filter((p) => p && !p.startsWith(\"(\"));\n"
-        "  const found = [];\n"
-        "  for (const f of files) {\n"
-        "    const lines = (await read_file(f)).split(\"\\n\");\n"
-        "    lines.forEach((line, i) => { if (line.includes(\"fetchUser\")) found.push(`${f}:${i + 1}: ${line.trim()}`); });\n"
-        "  }\n"
-        "  return found.join(\"\\n\");\n"
-        f"  Not a snippet: when what a call prints decides where you look next, make it one direct {direct}."
+        + _CODE_KEEP + _CODE_HOW
+        + f"  Not a snippet: when one call's output alone decides where you look next, make it one direct {direct}."
     )
 
 
-_CODE_MODE = _code_mode(
+_CODE_ARGS = (
     "read_file, list_dir, grep, glob, write_file, search_replace, run_terminal_command, web_search, read_url and "
     "spawn_subagent",
     "one command, one read, one grep",
@@ -368,6 +409,8 @@ _CODE_MODE = _code_mode(
     "several files (grep for them, then search_replace each); comparing or counting across many files; running "
     "tests or a build and returning only the failures.",
 )
+_CODE_MODE = _code_mode(*_CODE_ARGS)
+_CODE_ONLY = _code_mode(*_CODE_ARGS, only=True)
 _FILE_TOOLS_OVER_SHELL = (
     "- Use `list_dir`, `grep`, `glob`, `read_file`, `search_replace`, and `write_file` — not shell with "
     "ls/find/rg/grep/cat/sed — for listing, searching, reading, and editing files. They cost fewer "
@@ -782,9 +825,16 @@ def expand_slash_messages(messages: list[dict], *, project_session: bool, bound_
 _FILE_TOOL_NAMES = ("read_file", "list_dir", "grep", "glob")
 
 
-def _loaded_line(names: list[str], read_only: bool = False, code: bool = False) -> str:
+def _only_code(rule: str, code_only: bool) -> str:
+    """A file-tools rule for an agent whose file functions exist only in run_code."""
+    return rule.replace("In code as in direct calls, use", "In code, use") if code_only else rule
+
+
+def _loaded_line(names: list[str], read_only: bool = False, code: bool = False, code_only: bool = False) -> str:
     use = "Call them directly or inside `run_code` (see Code mode)" if code else "Call them directly"
     no_search = "; they need no `search_tools` call." if code else " without `search_tools`."
+    if code_only and not names:
+        return "File and shell calls go through `run_code` (see Code mode); `search_tools` loads other packs."
     if names and read_only:
         # Explore/plan children can load nothing beyond their own allowlist.
         return (
@@ -796,7 +846,7 @@ def _loaded_line(names: list[str], read_only: bool = False, code: bool = False) 
             "Loaded tools: " + ", ".join(names) + f". {use}{no_search} "
             "`search_tools` still loads other packs or answers query hosts / query skills."
         )
-        if not any(name in names for name in _FILE_TOOL_NAMES):
+        if not code_only and not any(name in names for name in _FILE_TOOL_NAMES):
             # Otherwise the first read_file/run_terminal_command call is spent
             # on a "not loaded" refusal before the model loads the pack.
             line += (
@@ -866,6 +916,7 @@ def build_system_prompt(
     secrets_protected: bool = False,
     env_secrets: list[str] | None = None,
     code_mode: bool = False,
+    code_only: bool = False,
 ) -> str:
     sources = ["User instructions", "profile notes", "this-chat notes"]
     memory_block = "" if subagent else memory_section(memory, memory_index, project=memory_project)
@@ -928,8 +979,9 @@ def build_system_prompt(
     if coding and not read_only:
         parts.append("How to work:\n" + (_ACT_CHILD if subagent else _ACT_MAIN) + "\n" + _TASK_METHOD)
         if code_mode:
-            parts.append(_CODE_MODE)
-            parts.append("Tools:\n" + _FILE_TOOLS_IN_CODE + "\n" + _BATCH_CODE + _LOCATE_CODE + "\n" + _EDITS)
+            parts.append(_CODE_ONLY if code_only else _CODE_MODE)
+            parts.append("Tools:\n" + _only_code(_FILE_TOOLS_IN_CODE, code_only) + "\n" + _BATCH_CODE + _LOCATE_CODE
+                         + "\n" + _EDITS)
         else:
             parts.append("Tools:\n" + _FILE_TOOLS_OVER_SHELL + "\n" + _PARALLEL + "\n" + _EDITS)
         parts.append(_SHELL + "\n" + (_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK))
@@ -940,10 +992,10 @@ def build_system_prompt(
                 else "read_file, list_dir, grep and glob"
             parts.append(_code_mode(helpers, "one read, one grep",
                                     "finding where something is defined or used (grep, read the matches, return the "
-                                    "lines); comparing or counting across many files."))
+                                    "lines); comparing or counting across many files.", only=code_only))
             # A plan agent has no shell and no writes: only the concurrency part applies.
-            parts.append("Tools:\n" + (_FILE_TOOLS_READ_CODE + "\n" + _BATCH_CODE if kind == "explore" else _BATCH_READ)
-                         + _LOCATE_CODE)
+            parts.append("Tools:\n" + (_only_code(_FILE_TOOLS_READ_CODE, code_only) + "\n" + _BATCH_CODE
+                                        if kind == "explore" else _BATCH_READ) + _LOCATE_CODE)
         else:
             parts.append("Tools:\n" + (_FILE_TOOLS_READ + "\n" if kind == "explore" else "") + _PARALLEL)
         if kind == "explore":
@@ -956,9 +1008,14 @@ def build_system_prompt(
     else:
         parts.append("Web search is off for this turn. Do not claim you browsed the web.")
     _loaded = [str(n) for n in (loaded_tools or []) if isinstance(n, str)]
+    if code_only:
+        # Still loaded, for the calls run_code makes, but not offered as tools of their own.
+        from .code_mode import CODE_ONLY_HIDDEN
+
+        _loaded = [n for n in _loaded if n not in CODE_ONLY_HIDDEN]
     if coding and project_session:
         parts.append(session_frame(project_session=True, bound_label=bound_label))
-        parts.append(_loaded_line(_loaded, read_only, code_mode))
+        parts.append(_loaded_line(_loaded, read_only, code_mode, code_only))
         if host_catalog:
             parts.append(
                 "Connected machines (alias, user@host, auth type, allowed roots, project paths; never secrets)."
@@ -980,7 +1037,7 @@ def build_system_prompt(
                 "rules."
             )
     elif coding:
-        parts.append(_loaded_line(_loaded, read_only, code_mode))
+        parts.append(_loaded_line(_loaded, read_only, code_mode, code_only))
         parts.append(session_frame(project_session=False))
         if host_catalog:
             parts.append(

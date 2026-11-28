@@ -423,7 +423,11 @@ async def run_tools(
                 emit({"event": "tool", "id": job.event_id, "status": "progress", **fields})
 
             run_coding = bool(session.get("coding")) if session else coding
-            if job.name == "run_code" and not job.parent and run_coding:
+            if job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
+                # The chat switched code mode off: the schema is gone, but a model may still call it.
+                text = "run_code is off in this chat: call the tools directly."
+                trace = {"name": "run_code", "status": "error", "kind": "unavailable", "error": text}
+            elif job.name == "run_code" and not job.parent and run_coding:
                 # The chat's REPL; a subagent shares its parent's thread, so it gets one of its own
                 # (one with no run id gets a REPL for this call alone, never the main agent's).
                 agent_run = str(session.get("run_id") or "")
@@ -436,7 +440,13 @@ async def run_tools(
                     owner=(user_id, thread_id), kernel=kernel,
                     background=code_background(job, run_coding) if thread_id else None,
                     shells=await asyncio.to_thread(code_mode.shells, user_id, bound),
+                    detach_s=code_mode.UNATTENDED_DETACH_S if session and session.get("unattended") else None,
                 )
+            elif not job.parent and session and session.get("code_only") and job.name in code_mode.CODE_ONLY_HIDDEN:
+                # A code-only agent's file and shell tools exist only inside run_code.
+                text = (f"{job.name} is not a tool of its own in this session: call it inside run_code, e.g. "
+                        f"run_code({{code: \"await {job.name}({{...}})\", description: \"...\"}}).")
+                trace = {"name": job.name, "status": "error", "kind": "unknown_tool", "error": text}
             else:
                 text, trace = await execute_tool(
                     job.name,

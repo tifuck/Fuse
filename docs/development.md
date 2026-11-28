@@ -218,6 +218,32 @@ running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
 nothing: the call answers kind `unavailable` and run_code is off until a
 restart (no longer listed, the prompt without code mode, later calls answered
 `unavailable`). `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
+A chat can switch it off for itself: the composer's code button (Desktop: More ›
+Code mode) keeps `code_off` in the chat's tools, as web search keeps
+`web_search`, and the turn then has no run_code schema, a prompt without code
+mode, and a call to it answered `unavailable`. Subagents inherit the switch with
+the request's tools.
+
+Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
+models matching `CODE_ONLY_MODELS` (a regex on the model id) and the agents in
+`CODE_ONLY_AGENTS` (main, general-purpose, explore, plan), the direct file and
+shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
+the loaded check, but are not offered: the prompt's Code mode section takes its
+code-only form (`chat_prompts._CODE_ONLY`), a direct call to one is answered with
+the run_code form, and the wrap and run_code tips are off. Both forms of the
+section state what a step costs (`_CODE_COST`: a round trip, while calls inside
+a snippet are nearly free) and that values stay in the REPL (`_CODE_KEEP`).
+`scripts/qa/tool_choice.py --code-only` measures that form.
+
+A result's value is plain text unless the run also logged: then the value comes
+in `<result>` and the console in `<console>` (the views draw them as text). An
+object's part cut for length names its key and points at the variable holding
+it. Notes come before the calls line: calls the permission gate refused (with
+their reason), helper names a run's code declared at its top level (they stay in
+that run), and a promise the code turned into text. The trace carries `calls`,
+`failed_calls`, `refused_calls`, `code_chars`, `lane` (foreground or background)
+and `outcome`, which `run_code_usage.py` reads. In an unattended chat a run that
+passed no timeout moves to the background after `UNATTENDED_DETACH_S` (30 s).
 
 Calls of one step that change a host (write_file, search_replace,
 run_terminal_command, monitor, kill_command, run_code) run in order per host,
