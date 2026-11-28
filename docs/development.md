@@ -156,10 +156,17 @@ classes become globals of the context, so the chat's next run sees them, and
 a last expression statement is the run's value (`return` still works);
 promises inside a returned object are awaited. Code acorn cannot parse goes to
 V8 as written (its syntax error, or a run without those forms). At most
-`KERNELS` (8) live on the server and `KERNELS_PER_USER` (4) per account: a new
-chat evicts the longest idle one (its account's own when it is at its share) or
-waits `SLOT_WAIT_S` (else `busy`); one idle for `IDLE_S` ends; a run that will
-not stop (an endless loop past its deadline or a stop) ends with its kernel.
+`KERNELS` (32, about 40 MB each) live on the server and `KERNELS_PER_USER` (16)
+are kept per account. Only a kernel idle for `EVICT_IDLE_S` (5 minutes) is ever
+evicted (its account's own when it is at its share, else the server's longest
+idle): a shorter pause is an agent between its steps, and parallel subagents
+each keep one (with a share of 4, production saw 106 restarts in 17 hours). A
+run past its account's share with none to evict gets a kernel of its own that
+ends with it, and says its names are not kept; past the server's limit it
+waits `SLOT_WAIT_S` (else `busy`). One idle for `IDLE_S` ends; a subagent's
+ends when its run does (`chat_runs` calls `code_mode.release_agent`); a run
+that will not stop (an endless loop past its deadline or a stop) ends with its
+kernel; kernels the server's own stop ends are not logged as failures.
 Whenever a chat's kernel ended, its next run starts with a `[Fuse: this
 chat's REPL restarted (…)]` line. A run without a chat (`kernel=None`) gets a
 kernel of its own. Each helper call comes back over the pipe and

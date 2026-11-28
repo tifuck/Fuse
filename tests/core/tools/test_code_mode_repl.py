@@ -167,20 +167,86 @@ def test_code_a_run_left_going_cannot_call_tools_once_the_run_ended():
     assert runner.calls.count(("read_file", {"path": "late"})) <= 20
 
 
-def test_an_account_past_its_share_of_kernels_makes_room_among_its_own(monkeypatch):
+COUNT = "globalThis.n = (globalThis.n || 0) + 1; n"
+
+
+async def count_in(key):
+    text, _ = await code_mode.run(json.dumps({"code": COUNT, "description": "Count"}), call=Runner(), kernel=key)
+    return text
+
+
+def test_an_account_at_its_share_evicts_only_its_own_kernel_idle_long_enough(monkeypatch):
     monkeypatch.setattr(code_mode, "KERNELS_PER_USER", 1)
+    monkeypatch.setattr(code_mode, "EVICT_IDLE_S", 0)
 
     async def go():
-        out = []
-        for key in (("u", 1, ""), ("u", 2, ""), ("u", 1, "")):
-            text, _ = await code_mode.run(json.dumps({"code": "globalThis.n = (globalThis.n || 0) + 1; n",
-                                                      "description": "Count"}), call=Runner(), kernel=key)
-            out.append(text)
-        return out
+        return [await count_in(key) for key in (("u", 1, ""), ("u", 2, ""), ("u", 1, ""))]
 
     first, second, third = asyncio.run(go())
     assert first.startswith("1") and second.startswith("1")
-    assert "restarted (other chats needed the server's REPL slots)" in third and "\n1\n" in third
+    assert "restarted (it was idle while other chats needed the server's REPL slots)" in third and "\n1\n" in third
+
+
+def test_a_kernel_between_its_agents_steps_is_never_evicted_a_run_past_the_share_gets_its_own(monkeypatch):
+    monkeypatch.setattr(code_mode, "KERNELS_PER_USER", 1)
+
+    async def go():
+        return [await count_in(key) for key in (("u", 1, ""), ("u", 2, ""), ("u", 2, ""), ("u", 1, ""))]
+
+    first, other, again, back = asyncio.run(go())
+    assert first.startswith("1") and back.startswith("2") and "restarted" not in back
+    # The other chat's runs each had a REPL of their own, said so, and kept nothing.
+    for text in (other, again):
+        assert "had a REPL of its own" in text and "\n1\n" in text and "restarted" not in text
+    assert ("u", 2, "") not in code_mode._pool
+
+
+def test_parallel_subagents_past_the_share_never_restart_each_other(monkeypatch):
+    # Production, 2026-11-28: 12 parallel subagents with a share of 4 restarted each other's REPLs 89 times.
+    monkeypatch.setattr(code_mode, "KERNELS_PER_USER", 4)
+
+    async def agent(i):
+        out = []
+        for _ in range(3):
+            out.append(await count_in(("u", 1, f"agent:r{i}")))
+            await asyncio.sleep(0.05)
+        return out
+
+    async def go():
+        return await asyncio.gather(*(agent(i) for i in range(6)))
+
+    for texts in asyncio.run(go()):
+        assert not any("restarted" in t for t in texts)
+        # Each agent either kept its REPL throughout or ran in REPLs of its own, and was told.
+        kept = [t.split("\n")[0] for t in texts] == ["1", "2", "3"]
+        assert kept or all("had a REPL of its own" in t for t in texts[1:])
+
+
+def test_a_finished_subagents_repl_ends_and_its_next_run_is_told(monkeypatch):
+    async def go():
+        await count_in(("u", 1, "agent:r1"))
+        await count_in(("u", 1, ""))
+        code_mode.release_agent("r1")
+        gone = ("u", 1, "agent:r1") not in code_mode._pool and ("u", 1, "") in code_mode._pool
+        return gone, await count_in(("u", 1, "agent:r1"))
+
+    gone, resumed = asyncio.run(go())
+    assert gone and "restarted (its subagent's run ended)" in resumed
+
+
+def test_a_kernel_stopped_with_the_server_is_no_warning(caplog):
+    import os
+    import signal
+
+    async def go():
+        await count_in(("u", 1, ""))
+        os.kill(code_mode._pool[("u", 1, "")].proc.pid, signal.SIGTERM)
+        await asyncio.sleep(0.5)
+        return await count_in(("u", 1, ""))
+
+    after = asyncio.run(go())
+    assert "restarted (the server restarted)" in after
+    assert "kernel ended with" not in caplog.text
 
 
 def test_a_turn_stopped_while_the_run_moves_to_the_background_leaves_no_run_behind():
