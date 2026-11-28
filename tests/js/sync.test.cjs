@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { S } = require('../../static/chat/state.js');
 const { createApply } = require('../../static/chat/sync/apply.js');
-const { createStream, sendThreadView } = require('../../static/chat/sync/stream.js');
+const { createStream, ensureArchive, sendThreadView } = require('../../static/chat/sync/stream.js');
 const { createPersist } = require('../../static/chat/sync/persist.js');
 const { createPaint } = require('../../static/chat/transcript/paint.js');
 const { createQueue } = require('../../static/chat/turns/queue.js');
@@ -631,4 +631,24 @@ test('agent and command reads share one request, and timer polls wait while agen
   } finally {
     Date.now = realNow;
   }
+});
+
+test('the archive list loads when first needed, once, and again with every resync after that', async () => {
+  global.WebSocket = class { constructor(url) { this.url = String(url); } close() {} send() {} };
+  baseState({ currentId: '', cursor: 0, viewCursor: 0, socket: null, HEARTBEAT_MS: 35000, reconnectAttempt: 0, syncEpoch: 0, syncInitialized: false,
+    archivedThreads: [] });
+  const asked = [];
+  const routes = { '/chat/sync': () => ({ cursor: 5, threads: [], projects: [], archived_counts: { chat: 2, project: 1 } }),
+    '/chat/threads?archived=1': () => ({ archived: [{ id: 'a', updated_at: '2' }, { id: 'b', updated_at: '1' }] }) };
+  const stream = makeStream({}, {}, { net: stub({ api: async (path) => { asked.push(path); return routes[path](); }, isLive: () => true }) });
+  await stream.connectSync(true);
+  assert.deepEqual(asked, ['/chat/sync'], 'the counts stand in for the list');
+  assert.deepEqual([S.archiveLoaded, S.archivedCounts], [false, { chat: 2, project: 1 }]);
+  await Promise.all([ensureArchive(), ensureArchive()]);
+  assert.deepEqual(asked, ['/chat/sync', '/chat/threads?archived=1'], 'one load answers both');
+  assert.deepEqual([S.archiveLoaded, S.archivedThreads.map((item) => item.id)], [true, ['a', 'b']]);
+  await ensureArchive();
+  await stream.connectSync(true);
+  await tick();
+  assert.deepEqual(asked.slice(2), ['/chat/sync', '/chat/threads?archived=1'], 'a list the page has is read again on resync');
 });

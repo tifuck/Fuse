@@ -2,7 +2,7 @@
 import { S } from '../state.js';
 import { acceptPool } from '../poolbadge.js';
 import { draftKey, newSession, resolveListedModel } from '../state.js';
-import { sendThreadView } from '../sync/stream.js';
+import { archiveMayHaveChanged, ensureArchive, sendThreadView } from '../sync/stream.js';
 
 function isUntitledThread(current) {
   if (!current) return true;
@@ -58,6 +58,10 @@ export function createThreads(ctx) {
     const other = thread.archived ? S.threads : S.archivedThreads;
     const idx = bucket.findIndex((item) => item.id === thread.id);
     const prior = idx >= 0 ? bucket[idx] : other.find((item) => item.id === thread.id);
+    // A row this page did not know, or one whose place in the archive moved,
+    // can change the Archived counts.
+    if (!prior || Boolean(prior.archived) !== Boolean(thread.archived) ||
+        (thread.archived && (prior.kind === "project") !== (thread.kind === "project"))) archiveMayHaveChanged();
     let running;
     if (Object.prototype.hasOwnProperty.call(thread, "running")) S.serverRunning.set(thread.id, Boolean(thread.running));
     if (thread.id === S.currentId) running = spinners.currentThreadBusy();
@@ -107,6 +111,7 @@ export function createThreads(ctx) {
 
     function dropThread(id) {
     if (id == null) return;
+    if (!S.threads.some((item) => item.id === id)) archiveMayHaveChanged();
     S.pendingDeletes.delete(id);
     S.threads = S.threads.filter((item) => item.id !== id);
     S.archivedThreads = S.archivedThreads.filter((item) => item.id !== id);
@@ -315,6 +320,8 @@ export function createThreads(ctx) {
       });
     }
     composer.refreshProjectListing();
+    // An archived chat: its row (title, menu) is in the archive list.
+    if (!threadById(id)) ensureArchive().catch(() => {});
     // Covers events consumed while the navigation snapshot was in flight:
     // none when the snapshot is as new as everything this tab has consumed.
     if (S.viewCursor < Math.max(S.cursor, S.replayedThrough)) sync.reconcileThread(true).catch(sync.syncFailure);
