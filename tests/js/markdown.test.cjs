@@ -257,6 +257,32 @@ test('highlights: least recently used leave the cache first; a file body is high
   }
 });
 
+test('the highlight worker answers with what highlight.js gives in the page, null when it throws', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '../..');
+  const hljsFile = path.join(root, 'static/vendor/highlight/highlight.min.js');
+  const answers = [];
+  const loaded = [];
+  const context = vm.createContext({ postMessage: (data) => answers.push({ ...data }) });
+  context.self = context;
+  context.importScripts = (url) => {
+    loaded.push(url);
+    vm.runInContext(fs.readFileSync(hljsFile, 'utf8'), context);
+  };
+  vm.runInContext(fs.readFileSync(path.join(root, 'static/chat/highlight-worker.js'), 'utf8'), context);
+  const send = (data) => context.onmessage({ data });
+  send({ hljs: '/static/vendor/highlight/highlight.min.js?v=1' });
+  assert.deepEqual(loaded, ['/static/vendor/highlight/highlight.min.js?v=1']);
+  const page = vm.createContext({});
+  vm.runInContext(fs.readFileSync(hljsFile, 'utf8'), page);
+  const source = 'const a = `x\n${b}`; /* two\nlines */\nfunction f() { return "s"; }';
+  send({ id: 7, language: 'javascript', source });
+  send({ id: 8, language: 'no-such-language', source });
+  assert.deepEqual(answers, [{ id: 7, html: page.hljs.highlight(source, { language: 'javascript', ignoreIllegals: true }).value }, { id: 8, html: null }]);
+});
+
 test('composer marks keep every character and style what the sent message renders', async () => {
   const { marksHtml } = await import('../../static/chat/composer/marks.js');
   const text = (html) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
