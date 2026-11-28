@@ -142,7 +142,7 @@ export function createJobs(ctx) {
       live.syncAgentsUi();
       (Array.isArray(data.recent) ? data.recent : []).forEach((job) => S.completedJobs.set(String(job.id), job));
       traces.reconcileBgTraces([...S.jobsRows, ...S.completedJobs.values()]);
-      traces.settleOrphanTraces(["run_terminal_command", "monitor"], [...S.jobsRows, ...S.completedJobs.values()]);
+      traces.settleOrphanTraces(["run_terminal_command", "monitor", "run_code"], [...S.jobsRows, ...S.completedJobs.values()]);
     } catch {} finally {
       if (jobsRequest === ticket) {
         jobsRequest = null;

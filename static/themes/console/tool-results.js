@@ -161,8 +161,9 @@ function consoleFold(trace, presentation, verbose) {
       // One line says what the image is (or why the run stopped), the image
       // sits under it.
       const info = deps.toolImageInfo(trace);
-      return { status: presentation.interrupted ? deps.ccInterruptedText(trace) : info || "Image preview unavailable",
-        preview: "", full: info ? deps.toolImageHtml(trace) : "" };
+      const shown = Boolean(deps.toolImage(trace));
+      return { status: presentation.interrupted ? deps.ccInterruptedText(trace) : info ? (shown ? info : `${info}, preview unavailable`) : "Image preview unavailable",
+        preview: "", full: shown ? deps.toolImageHtml(trace) : "" };
     }
     {
       const own = deps.consoleOnlyFold(trace, presentation, verbose);

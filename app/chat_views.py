@@ -1081,7 +1081,11 @@ def _stamp_cursors(result, user_id, thread_id, cursor, stamps):
         result["thread_cursor"] = result["event_cursor"]
 
 
-COMMAND_TOOLS = ("run_terminal_command", "get_command_output", "kill_command", "monitor")
+COMMAND_TOOLS = ("run_terminal_command", "get_command_output", "kill_command", "monitor", "run_code")
+# A run_code moved to the background keeps its own code, calls and output; its
+# job row settles only how it ended.
+_CODE_JOB_KEYS = ("status", "state", "execution_status", "exit_code", "duration_ms", "execution_duration_ms",
+                  "error", "termination_confirmed")
 
 
 def command_rows(conn, user_id, thread_id, ids):
@@ -1177,6 +1181,15 @@ def settle_command_traces(conn, user_id, thread_id, messages):
     jobs_table = bool(wanted) and conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'").fetchone() is not None
     for tool in wanted:
+        if tool.get("name") == "run_code":
+            row = rows.get(tool.get("job_id") or tool.get("child_id"))
+            if row is not None and row["status"] not in ("running", "cancelling"):
+                update = command_trace(row, "run_code")
+                tool.update({key: update[key] for key in _CODE_JOB_KEYS})
+            elif row is None and jobs_table and tool.get("execution_status") in ("running", "cancelling", "queued"):
+                tool.update(status="interrupted", execution_status="lost",
+                            error=tool.get("error") or "The run's record has expired; its final state is unknown.")
+            continue
         # Only the invocation's result can finish a wait. Returned observations
         # are historical receipts, not subscriptions to later execution state.
         if tool.get("name") not in ("run_terminal_command", "monitor"):
@@ -1330,10 +1343,25 @@ def settle_spawn_traces(conn, user_id, messages):
         ):
             transcripts[row["id"]] = row
 
+    # Only a child's newest spawn follows it. An earlier one is historical once
+    # the child was resumed (task_id) after it: that leg had ended, whatever
+    # the child does now. A follow-up to a running child is the same leg.
+    newest = {}
+    for tool in wanted:
+        newest[tool["child_id"]] = tool
     for tool in wanted:
         row = rows.get(tool["child_id"])
         if row is None:
             continue
+        latest = newest[tool["child_id"]]
+        if latest is not tool and latest.get("summary") != "Follow-up delivered":
+            if tool.get("status") in ("done", "error", "interrupted") and tool.get("execution_status") not in chat_tx.ACTIVE:
+                continue
+            if row["status"] in chat_tx.ACTIVE:
+                tool.update(status="done", execution_status="completed")
+                if tool.get("summary") == "Background task started":
+                    tool.pop("summary", None)
+                continue
         if row["status"] in chat_tx.ACTIVE:
             # A running child has no settlement yet. Drop one left by an earlier
             # pass (or the "Background task started" handoff) so a reload cannot
@@ -1352,8 +1380,20 @@ def settle_spawn_traces(conn, user_id, messages):
             # A background spawn's own call latency is milliseconds; the row
             # shows the child's total active time across all of its legs.
             msg, req = columns(row)
-            tool["agent_work_ms"] = chat_run_state.run_work_ms(
-                row["id"], (req if isinstance(req, dict) else {}).get("agent"), msg if isinstance(msg, dict) else {})
+            agent = (req if isinstance(req, dict) else {}).get("agent")
+            tool["agent_work_ms"] = chat_run_state.run_work_ms(row["id"], agent, msg if isinstance(msg, dict) else {})
+            # What the agents pane counts for it (tool calls, context used, its
+            # own speed), so a reload keeps the row's counts.
+            if isinstance(msg, dict):
+                calls = [t for t in msg.get("tools") or [] if isinstance(t, dict) and t.get("name")]
+                tool["agent_tool_uses"] = len(calls)
+                usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+                for key in ("gen_ms", "gen_out", "gen_est"):
+                    if type(usage.get(key)) is int:
+                        tool[f"agent_{key}"] = usage[key]
+            meter = agent.get("meter") if isinstance(agent, dict) and isinstance(agent.get("meter"), dict) else {}
+            if isinstance(meter.get("used"), int) and meter["used"] > 0:
+                tool["agent_tokens"] = meter["used"]
         if row["status"] == "completed":
             tool["status"] = "done"
             tool.pop("error", None)

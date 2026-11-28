@@ -220,6 +220,8 @@ function ccErrorFold(lines, tail = false) {
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
     return {
       status: last ? (lead ? `${all[0].replace(/\s+$/, "")} ${last}` : `${all[0]} — ${last}`) : all[0],
+      // Opened, a command's output comes first and the error under it.
+      ...(tail ? { openStatus: all[0] } : {}),
       preview: "",
       full: rest.some((line) => line.trim()) ? html(rest) : "",
       keep: true,

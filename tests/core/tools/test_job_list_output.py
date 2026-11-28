@@ -14,6 +14,20 @@ def _job(uid, tid, ident, status, out, finished=None):
     )
 
 
+def test_a_run_code_moved_to_the_background_settles_how_it_ended_and_keeps_its_own_output(fresh_db):
+    from app import chat_views
+    uid = quick_user()
+    _, tid = new_thread(uid)
+    _job(uid, tid, "codejob00001", "completed", "the run's result", finished=db.now())
+    moved = "[Fuse: run_code moved to the background as job codejob00001]"
+    messages = [{"tools": [{"name": "run_code", "status": "done", "background": True, "execution_status": "running",
+                            "job_id": "codejob00001", "child_id": "codejob00001", "output": moved, "code": "await sh('x')"}]}]
+    with db.tx() as conn:
+        chat_views.settle_command_traces(conn, uid, tid, messages)
+    trace = messages[0]["tools"][0]
+    assert (trace["status"], trace["execution_status"], trace["output"], trace["code"]) == ("done", "completed", moved, "await sh('x')")
+
+
 def test_a_job_held_by_no_live_worker_lists_its_stored_output(fresh_db):
     uid = quick_user()
     _, tid = new_thread(uid)

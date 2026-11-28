@@ -32,6 +32,22 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 /* In run_code's tree the row's gap spaces the clock; its own leading space goes. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-took { white-space: nowrap; }
 
+/* An opened command reads top to bottom: how it ended comes under its output. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-result-text.is-folded-only,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-result-text.is-open-only { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-result-text.is-open-only { display: block; }
+
+/* A report the main agent never got reads as a fault. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-wake.is-dropped { color: var(--fault); }
+
+/* A thought reads at the narration's measure; its headings and bold stand out. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-inline-size: 80ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought :is(strong, b, h1, h2, h3, h4, h5, h6) { font-weight: 700; }
+
+/* A list row keeps its name; its details give way first on a narrow screen. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-title { flex: 0 0 auto; max-width: 70%; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* A delivered subagent report's code spans. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-console-report code { color: var(--mist); font: inherit; }
 

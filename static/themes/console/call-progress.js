@@ -178,7 +178,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (name === "run_terminal_command") {
       if (deps.toolBackground(trace)) {
-        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "Running in the background", preview: "", full: "", keep: true };
+        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "Running in the background", openStatus: "Running in the background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said, then its newest output
         // line. (Interrupted is above.)
@@ -189,10 +189,14 @@ function consoleOnlyFold(trace, presentation, verbose) {
           : `Completed in the background${code}`;
         const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
         const line = body ? deps.consoleLastLine(body.split("\n")) : null;
+        const full = deps.consoleSameText(out, "") || (line && !line.more) ? "" : out;
+        const statusHtml = line ? `${deps.escapeHtml(status)}<span class="chat-console-dim"> — </span>${line.html}` : undefined;
         return {
           status: line ? `${status} — ${line.text}` : status,
-          statusHtml: line ? `${deps.escapeHtml(status)}<span class="chat-console-dim"> — </span>${line.html}` : undefined,
-          preview: "", full: deps.consoleSameText(out, "") || (line && !line.more) ? "" : out, keep: true,
+          statusHtml,
+          // Opened, the output prints above how it ended.
+          openStatus: status, openStatusHtml: full ? undefined : statusHtml,
+          preview: "", full, keep: true,
         };
       }
       const raw = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output)
@@ -208,10 +212,12 @@ function consoleOnlyFold(trace, presentation, verbose) {
       }
       // No file diff here: a working-tree snapshot around the call cannot tell
       // its edits from another agent's in the same repository.
-      if (empty) return { status: meaning.message || "(No output)", preview: "", full: "" };
-      // Folded, one line: the newest output line; the open prints it all.
+      if (empty) return { status: meaning.message || "(No output)", openStatus: meaning.message || "(No output)", preview: "", full: "" };
+      // Folded, one line: the newest output line; the open prints it all,
+      // under the command (a one-line output under it, too).
       const line = deps.consoleLastLine(lines);
-      return { status: line.text, statusHtml: line.html, preview: "", full: line.more ? deps.consoleDetailHtml(trace, false, false) : "" };
+      if (!line.more) return { status: line.text, statusHtml: line.html, openStatus: line.text, openStatusHtml: line.html, preview: "", full: "" };
+      return { status: line.text, statusHtml: line.html, preview: "", full: deps.consoleDetailHtml(trace, false, false) };
     }
     if (name === "read_file" && !running && !failed && !interrupted) {
       const body = deps.consoleFileBody(trace);
@@ -219,7 +225,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (name === "run_terminal_command" && trace.backgroundResult && !running) {
       const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-      if (body) return { status: deps.consoleResultLine(trace, presentation), preview: "", full: deps.consoleDetailHtml(trace, false, false), keep: true };
+      if (body) { const status = deps.consoleResultLine(trace, presentation); return { status, openStatus: status, preview: "", full: deps.consoleDetailHtml(trace, false, false), keep: true }; }
     }
     if (name === "monitor" && deps.executionState(trace) === "timed_out") {
       return { status: `Stopped ${deps.ccTimeoutNote(trace) || "at its timeout"}`.trim(), preview: "", full: "" };
@@ -235,9 +241,11 @@ function consoleOnlyFold(trace, presentation, verbose) {
 function ccInterruptedFold(trace, shell) {
     const text = ccInterruptedText(trace);
     const kept = shell && typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-    if (!kept) return { status: text, preview: "", full: "", keep: false };
+    // Opened, a command prints first and why it stopped under it.
+    const open = shell ? { openStatus: text } : {};
+    if (!kept) return { status: text, ...open, preview: "", full: "", keep: false };
     // Folded, one line: why it stopped; the open prints the kept output.
-    return { status: text, preview: "", full: deps.consoleDetailHtml(trace, false, false), keep: true };
+    return { status: text, ...open, preview: "", full: deps.consoleDetailHtml(trace, false, false), keep: true };
   }
 
 // What a failed call prints as its error, and what as its output. A call that
@@ -465,6 +473,9 @@ function ccAgentsGroupHtml(agents, live) {
           : presentation.interrupted ? `<span class="chat-console-agent-outcome is-stopped">stopped</span>` : "";
         clock = [outcome, took ? deps.escapeHtml(took) : ""].filter(Boolean).join(" ");
       }
+      // Where its report stands, once it has one to hand over.
+      const wake = { held: "report waits for your next message", retrying: "report pending", dropped: "report not delivered" }[trace.wake_state];
+      if (wake) stats = [stats, `<span class="chat-console-agent-wake is-${deps.escapeHtml(trace.wake_state)}">${wake}</span>`].filter(Boolean).join(", ");
       const id = deps.escapeHtml(trace.child_id || "");
       return (
         `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +

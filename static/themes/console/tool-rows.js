@@ -19,7 +19,14 @@ function toolImage(trace) {
 
 // One line for what the image is: "PNG | 640 × 480 | resized from … | frame 2 of 3".
 function toolImageInfo(trace) {
-    const image = toolImage(trace);
+    // Without a preview (pruned or never kept) what the image was still shows.
+    const raw = trace?.name === "read_file" && trace.image && typeof trace.image === "object" ? trace.image : null;
+    const image = toolImage(trace) || (raw && {
+      mime: typeof raw.mime === "string" ? raw.mime.slice(0, 40) : "image",
+      format: typeof raw.format === "string" ? raw.format.slice(0, 32) : undefined,
+      ...Object.fromEntries(["width", "height", "original_width", "original_height", "frame", "frames"]
+        .filter((key) => Number.isSafeInteger(raw[key]) && raw[key] >= (key === "frame" ? 0 : 1)).map((key) => [key, raw[key]])),
+    });
     if (!image) return "";
     const info = [image.format || image.mime];
     if (image.width && image.height) info.push(`${image.width} × ${image.height}`);
@@ -187,6 +194,9 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
       const status = fold.status;
+      // Opened, a command reads top to bottom: "$ command", its output, then
+      // how it ended. The folded line says the last first.
+      const openStatus = command && fold.openStatus ? fold.openStatusHtml ?? deps.consoleStatusHtml(fold.openStatus) : "";
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when
       // the call has nothing else to say yet. A fold that already printed the
@@ -212,9 +222,10 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<div class="chat-console-hang${running ? " is-running" : ""}${dotState === "error" ? " is-error" : ""}${fold.keep ? " is-kept" : ""}${bodyOnly ? " is-body-only" : ""}${hangOpen ? " is-expanded" : ""}">` +
             `<span class="chat-console-branch" aria-hidden="true">└</span>` +
             `<div class="chat-console-hang-body">` +
-            (status || timeout ? `<span class="chat-console-result-text">${fold.statusHtml ?? deps.consoleStatusHtml(status)}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
+            (status || timeout ? `<span class="chat-console-result-text${openStatus ? " is-folded-only" : ""}">${fold.statusHtml ?? deps.consoleStatusHtml(status)}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
             (inner ? `<div class="chat-console-full">${inner}</div>` : "") +
+            (openStatus ? `<div class="chat-console-result-text is-open-only">${openStatus}</div>` : "") +
             `</div></div></div></div>`
           : "") +
         `</div></li>`
