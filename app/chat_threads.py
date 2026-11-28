@@ -408,6 +408,13 @@ def _open_fields(data, row, state, meter, preamble, messages) -> None:
             if isinstance(cp, dict)
         ],
     }
+def archived_counts(user_id: int, conn=None) -> dict:
+    """How many archived chats and project sessions there are: the history's
+    Archived button shows them without the archive list (GET
+    /chat/threads?archived=1, loaded when the archive is opened)."""
+    sql = "SELECT COUNT(*) AS n, COALESCE(SUM(kind='project'),0) AS project FROM chat_threads WHERE user_id=? AND archived=1"
+    row = conn.execute(sql, (user_id,)).fetchone() if conn is not None else db.fetchone(sql, (user_id,))
+    return {"chat": int(row["n"]) - int(row["project"]), "project": int(row["project"])}
 def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
     if archived is None:
         rows = db.fetchall(
