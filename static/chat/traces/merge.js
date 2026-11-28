@@ -80,6 +80,10 @@ export function createMerge(ctx) {
     const byId = new Map(rows.map((row) => [String(row.child_id || row.run_id || row.id), row]));
     let childChanged = false;
     const targets = [...S.messages, ...(S.agentRun?.messages || []), ...(S.agentRun?.message ? [S.agentRun.message] : [])];
+    const newest = new Map();
+    targets.forEach((msg) => (msg.tools || []).forEach((trace) => {
+      if (trace.name === "spawn_subagent" && trace.child_id) newest.set(String(trace.child_id), trace);
+    }));
     targets.forEach((msg, index) => {
       let changed = false;
       (msg.tools || []).forEach((trace) => {
@@ -91,6 +95,9 @@ export function createMerge(ctx) {
         const pending = ["running", "progress", "queued"].includes(trace.status) || executionPending(trace);
         // A finished join is historical. A spawn tracks its child's lifecycle.
         if (trace.name === "get_subagent_output") return;
+        // Only a child's newest spawn follows it: an earlier one (before a
+        // follow-up or a task_id resume) that already settled stays as it ended.
+        if (newest.get(String(trace.child_id)) !== trace && !pending) return;
         if (["running", "queued"].includes(status) && !pending && !allowRestart && !row.cancel_requested) return;
         const next = { ...trace };
         if (["running", "queued"].includes(status) && !pending) {
@@ -111,6 +118,9 @@ export function createMerge(ctx) {
         if (trace.status === "done" && ["running", "queued"].includes(next.status)) next.status = "done";
         if (!["running", "queued"].includes(next.status) && next.summary === "Background task started") next.summary = "";
         if (!["running", "queued"].includes(next.status) && next.preview === "still running") next.preview = "";
+        // The spawn call's own result said the child was still running; once
+        // it settles that envelope is stale and the report is the summary.
+        if (!["running", "queued"].includes(next.status) && /<task [^>]*\bstate="running"/.test(String(next.output || ""))) delete next.output;
         if (row.description) next.description = row.description;
         if (row.subagent_type && !next.subagent_type) next.subagent_type = row.subagent_type;
         // Claude Code's agent rows: the child's latest calls while it runs,
@@ -131,13 +141,17 @@ export function createMerge(ctx) {
         // halves move together: the snap shifts by the base's jump so the
         // clock stays continuous and a repeated payload re-renders nothing,
         // and a pair with no snap (rebuilt after reload) anchors at this poll
-        // instead of extrapolating into the future.
+        // instead of extrapolating into the future. A child with no live leg
+        // (queued, between legs) does not work: its clock holds (work_live
+        // false) and re-anchors when it works again.
         const work = Number(row.work_ms);
         if (Number.isFinite(work) && work >= 0) {
           const prev = Number(trace.agent_work_ms);
+          const resumed = trace.agent_work_live === false && row.work_live !== false;
           next.agent_work_ms = work;
-          next._workSnap = Number.isFinite(prev) && trace._workSnap ? trace._workSnap + (work - prev) : Date.now();
+          next._workSnap = !resumed && Number.isFinite(prev) && trace._workSnap ? trace._workSnap + (work - prev) : Date.now();
         }
+        if (typeof row.work_live === "boolean") next.agent_work_live = row.work_live;
         if (row.wake_state) next.wake_state = row.wake_state;
         else delete next.wake_state;
         const terminalFailure = ["failed", "error", "cancelled", "interrupted", "lost", "timed_out"].includes(row.status);

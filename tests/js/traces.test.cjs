@@ -337,6 +337,37 @@ test('agent reconciliation: dead children have no report, delivered reports stay
   assert.equal(tools[2].status, 'done');
 });
 
+test('agent reconciliation: a settled spawn drops its running envelope; an earlier settled spawn of the child stays put', () => {
+  const envelope = '<task id="c" state="running">\n<task_result>\nThe task is working in the background.\n</task_result>\n</task>';
+  const first = { name: 'spawn_subagent', child_id: 'c', status: 'done', execution_status: 'completed', summary: 'first report' };
+  const latest = { name: 'spawn_subagent', child_id: 'c', status: 'running', background: true, output: envelope };
+  reset({ messages: [{ tools: [first] }, { tools: [latest] }] });
+  const m = merge();
+  m.reconcileAgentTraces([{ id: 'c', status: 'running' }], true);
+  assert.equal(first.status, 'done', 'a follow-up does not bring the earlier row back to life');
+  assert.equal(first.summary, 'first report');
+  m.reconcileAgentTraces([{ id: 'c', status: 'completed', message: { content: 'second report' } }]);
+  assert.equal(latest.status, 'done');
+  assert.equal(latest.output, undefined, 'the stale "working in the background" envelope is gone');
+  assert.equal(latest.summary, 'second report');
+  assert.equal(first.summary, 'first report');
+});
+
+test('agent reconciliation: a child with no live leg holds its clock and re-anchors when it works again', () => {
+  const trace = { name: 'spawn_subagent', child_id: 'c', status: 'running' };
+  reset({ messages: [{ tools: [trace] }] });
+  const m = merge();
+  m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5000, work_live: true }]);
+  const snap = trace._workSnap;
+  m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5000, work_live: false }]);
+  assert.equal(trace.agent_work_live, false);
+  assert.equal(trace._workSnap, snap, 'an idle poll repaints nothing');
+  trace._workSnap = snap - 60000;  // a minute idle
+  m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5200, work_live: true }]);
+  assert.equal(trace.agent_work_live, true);
+  assert.ok(Date.now() - trace._workSnap < 1000, 'the idle minute is not counted as work');
+});
+
 test('background polling settles nested-agent calls and never rewrites Waits', () => {
   const trace = { name: 'run_terminal_command', child_id: 'job', status: 'done', execution_status: 'running', background: true };
   let paints = 0;

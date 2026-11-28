@@ -165,6 +165,7 @@ export function createConsoleTheme(runtime) {
   Object.assign(theme, createToolResults({
     get ccNotRun() { return theme.ccNotRun; },
     get providerErrorLine() { return theme.providerErrorLine; },
+    get agentListRows() { return theme.agentListRows; },
     get agentSubject() { return theme.agentSubject; },
     get ccAgentLastCall() { return theme.ccAgentLastCall; },
     get ccBytes() { return theme.ccBytes; },
@@ -334,6 +335,7 @@ export function createConsoleTheme(runtime) {
     get ccShellHint() { return theme.ccShellHint; },
     get ccShellKind() { return theme.ccShellKind; },
     get ccSince() { return theme.ccSince; },
+    get ccImageRead() { return theme.ccImageRead; },
     get ccTimeoutNote() { return theme.ccTimeoutNote; },
     get ccTokens() { return theme.ccTokens; },
     get cleanToolOutput() { return theme.cleanToolOutput; },

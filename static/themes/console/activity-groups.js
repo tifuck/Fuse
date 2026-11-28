@@ -426,17 +426,16 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         continue;
       }
       flush();
-      // Console: subagents started together print as one block.
-      if ((entry.trace.name === "spawn_subagent")) {
+      // Console: subagents started together print as one block, and a lone
+      // one prints the same way.
+      if (entry.trace.name === "spawn_subagent") {
         const agents = [{ entry, key }];
         while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "spawn_subagent") {
           const next = entries[i++];
           agents.push({ entry: next, key: deps.toolKey(next.trace, next.index) });
         }
-        if (agents.length > 1) {
-          rows.push({ agents });
-          continue;
-        }
+        rows.push({ agents });
+        continue;
       }
       rows.push({ entry, key });
     }

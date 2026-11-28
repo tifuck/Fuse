@@ -301,6 +301,26 @@ def test_a_settled_spawn_trace_carries_the_childs_work_time(fresh_db):
     assert (trace["status"], trace["agent_work_ms"]) == ("done", 7_000)
 
 
+def test_a_settled_spawn_trace_drops_the_running_envelope_it_returned(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)
+    chat_store.finish_run(worker["id"], {"content": "all fixed", "elapsedMs": 7_000}, "completed")
+    started = f'<task id="{worker["id"]}" state="running">\n<task_result>\nThe task is working in the background.\n</task_result>\n</task>'
+    messages = [{"tools": [{"name": "spawn_subagent", "child_id": worker["id"], "status": "running", "output": started}]}]
+    with db.tx() as conn:
+        chat_store.settle_spawn_traces(conn, uid, messages)
+    trace = messages[0]["tools"][0]
+    assert trace["status"] == "done" and "output" not in trace
+
+
+def test_a_failed_spawn_row_carries_the_childs_error_not_its_status():
+    assert agents._child_error({"status": "failed", "message": {"error": "no model is available"}}) == "no model is available"
+    assert agents._child_error({"status": "failed", "message": json.dumps({"error": "boom"})}) == "boom"
+    assert agents._child_error({"status": "failed", "message": {"content": "partial"}}) == ""
+    assert agents._child_error(None) == ""
+
+
 # -- admission under concurrency ---------------------------------------------
 
 class _WatchedLock:
