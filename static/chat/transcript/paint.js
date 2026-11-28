@@ -175,14 +175,15 @@ export function createPaint(ctx) {
 
     // A reply the reader is using stays drawn wherever it is: the newest or
   // live one, one just drawn on request, one holding focus, the selection or
-  // an open disclosure, playing media or an artifact page, and one
+  // a disclosure the reader opened (stepOpen; rows a theme opens by default
+  // draw the same again), playing media or an artifact page, and one
   // mid-gesture or animating.
   function inUse(article, msg) {
     if (msg === S.messages[S.messages.length - 1] || (S.activeRun && msg.id === S.activeRun.message_id) || messageRunLive(msg)) return true;
     if (revealed.has(article) || article.hidden || article === S.toolGestureOwner || S.toolMotions?.has(article) || article.contains(document.activeElement)) return true;
     const selection = document.getSelection();
     if (selection?.rangeCount && !selection.isCollapsed && selection.containsNode(article, true)) return true;
-    if (article.querySelector("details[open], [aria-expanded='true'], iframe, dialog[open]")) return true;
+    if (Object.values(msg.stepOpen || {}).includes(true) || article.querySelector("details[open], iframe, dialog[open]")) return true;
     return [...article.querySelectorAll("audio, video")].some(media => !media.paused);
   }
 
