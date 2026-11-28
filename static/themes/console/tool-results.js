@@ -478,8 +478,9 @@ function consoleResultLine(trace, presentation) {
       // The call returns at once; events print as their own rows. The watch's
       // deadline sits on the line under it, like every other pending call.
       const n = Number(trace.event_count);
-      const events = Number.isFinite(n) && n > 0 ? `, ${n} ${n === 1 ? "event" : "events"}` : "";
-      return deps.executionState(trace) === "completed" ? `Watch ended${events}` : `Watching${events}…`;
+      const events = Number.isFinite(n) && n > 0 ? `${n} ${n === 1 ? "event" : "events"}` : "";
+      if (deps.executionState(trace) === "completed") return events ? `Watch ended, ${events}` : "Watch ended";
+      return events ? `Watching, ${events} so far` : "Watching…";
     }
     if ((running) && name === "read_url") return "Fetching…";
     if (running && deps.isSearchTool(name)) return "Searching…";
