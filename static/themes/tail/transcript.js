@@ -146,32 +146,128 @@ function activityBlockHtml(entries, msg, live, blockIndex, showElapsed, turnLive
     );
   }
 
-// A running call's output grew: only its row is drawn again, when the block
-// around it reads the same and the call draws one row of its own (or none).
-// Anything else, a call that settles into a line included, redraws the block.
-function patchEntries(node, entries, sigs, wrap, msg, stepLive, blockLive) {
-    const kept = node._entrySigs;
-    if (!kept || kept.length !== sigs.length || node._wrapSig !== wrap) return false;
-    const timeline = node.querySelector(":scope > .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline");
-    const rows = [];
-    for (let i = 0; i < sigs.length; i += 1) {
-      if (sigs[i] === kept[i]) continue;
-      const entry = entries[i];
-      const trace = entry?.type === "tool" ? entry.trace : null;
-      if (!trace || !timeline || trace.parent || trace.name === "run_code" || trace.name === "spawn_subagent" || !deps.toolPresentation(trace, stepLive).running) return false;
-      const fresh = document.createElement("template");
-      fresh.innerHTML = activityEntriesHtml([entry], msg, stepLive, node.dataset.activityBlock, blockLive);
-      const row = fresh.content.firstElementChild;
-      // Drawn nowhere while it runs, as it was before (it ran then too).
-      if (!row && kept[i].endsWith(":true")) continue;
-      // One call row, never a line of several: the block's own row of it is patched.
-      const old = row?.dataset.step && fresh.content.childElementCount === 1 && !row.querySelector("li[data-step]") &&
-        timeline.querySelector(`:scope > li[data-step="${CSS.escape(row.dataset.step)}"]`);
-      if (!old) return false;
-      rows.push([old, row]);
+// A row of an activity block on the page, by the key its descriptor carries
+// (activity-groups.js consoleActivityRows): its data-step, a thought inside a
+// line by its data-thought.
+function rowKey(el) {
+    return el.dataset.step ?? (el.dataset.thought != null ? `thought-${el.dataset.thought}` : "");
+  }
+
+// The one element some markup draws, or null when it draws none or several.
+function oneElement(html) {
+    const fresh = document.createElement("template");
+    fresh.innerHTML = html;
+    return fresh.content.childElementCount === 1 ? fresh.content.firstElementChild : null;
+  }
+
+// A row keeps what it was drawn from (_rowSig, and a line's own text in
+// _shellSig), and so do the rows inside a line.
+function stampRows(el, row) {
+    el._rowSig = row.sig;
+    el._shellSig = row.shellSig;
+    const list = row.rows && row.inner(el);
+    if (list) stampList(list, row.rows);
+  }
+
+function stampList(list, rows) {
+    const byKey = new Map(rows.map((row) => [row.key, row]));
+    for (const el of list.children) {
+      const row = byKey.get(rowKey(el));
+      if (row) stampRows(el, row);
     }
-    rows.forEach(([old, row]) => FuseChatDOM.patch(old, row, deps.transcriptDomOptions));
+  }
+
+// Only the rows that changed are drawn again: a new call adds its row, a call
+// that settles redraws its own, and every other row keeps its node (with its
+// open state, scroll offsets and focus). A line whose own text reads the same
+// keeps it and patches only the rows under it. False when the page's rows do
+// not match the descriptors (an unkeyed or repeated row, one that draws as
+// several elements): the caller then draws the whole block.
+function patchRows(list, rows) {
+    const old = new Map();
+    for (const el of list.children) {
+      const key = rowKey(el);
+      if (!key || old.has(key)) return false;
+      old.set(key, el);
+    }
+    // Rows that draw nothing (a line of hidden calls) are remembered too, so
+    // they are not drawn again to find that out.
+    const empty = list._emptyRows || new Map();
+    list._emptyRows = new Map();
+    const drop = (el) => { deps.transcriptDomOptions.dispose(el); el.remove(); };
+    const next = [];
+    for (const row of rows) {
+      let el = old.get(row.key);
+      old.delete(row.key);
+      if (el ? el._rowSig === row.sig : empty.get(row.key) === row.sig) {
+        if (el) next.push(el);
+        else list._emptyRows.set(row.key, row.sig);
+        continue;
+      }
+      const inner = el && row.rows && row.inner(el);
+      if (inner) {
+        if (el._shellSig !== row.shellSig) {
+          const shell = oneElement(row.html(false));
+          if (!shell || rowKey(shell) !== row.key) return false;
+          FuseChatDOM.patch(el, shell, { ...deps.transcriptDomOptions, island: (node) => node === inner || deps.transcriptDomOptions.island(node) });
+        }
+        if (!patchRows(inner, row.rows)) return false;
+        el._rowSig = row.sig;
+        el._shellSig = row.shellSig;
+      } else {
+        const html = row.html();
+        if (!html) {
+          if (el) drop(el);
+          list._emptyRows.set(row.key, row.sig);
+          continue;
+        }
+        const fresh = oneElement(html);
+        if (!fresh || rowKey(fresh) !== row.key) return false;
+        if (el) FuseChatDOM.patch(el, fresh, deps.transcriptDomOptions);
+        else el = fresh;
+        stampRows(el, row);
+      }
+      next.push(el);
+    }
+    // Gone rows leave first, so the rows that stay are never moved (a moved
+    // node loses its scroll offsets and focus).
+    old.forEach(drop);
+    let cursor = list.firstElementChild;
+    for (const el of next) {
+      if (el === cursor) cursor = cursor.nextElementSibling;
+      else list.insertBefore(el, cursor);
+    }
     return true;
+  }
+
+// The reply's own parts, found once: a search for one that sits after the
+// flow walked every row of the flow first, on every repaint.
+function replyParts(article) {
+    const find = (name) => article.querySelector(`[${name}]`);
+    return { flow: find("data-flow"), err: find("data-err"), foot: find("data-foot"), meta: find("data-meta"), notice: find("data-notice"),
+      citations: find("data-citations"), sourceGrid: find("data-source-grid"), sourceCount: find("data-source-count"),
+      inline: find("data-artifact-inline-list"), cards: find("data-artifact-cards"), errActions: find("data-err-actions") };
+  }
+
+// A live thought is marked clipped once it outgrows its window. Its size is
+// read here, after layout, where reading forces none: read right after its
+// text was written, it forced a layout on every streamed frame.
+let clipObserver = null;
+function watchClip(peek) {
+    if (!peek._live) { peek.classList.remove("is-clipped"); return; }
+    if (peek._clipWatched) return;
+    peek._clipWatched = true;
+    clipObserver ||= new ResizeObserver((entries) => entries.forEach(({ target }) => {
+      const box = target.closest("[data-reason-preview]");
+      if (!box?.isConnected) {
+        clipObserver.unobserve(target);
+        if (box) box._clipWatched = false;
+        return;
+      }
+      box.classList.toggle("is-clipped", Boolean(box._live) && box.scrollHeight > box.clientHeight + 1);
+    }));
+    clipObserver.observe(peek);
+    if (peek.firstElementChild) clipObserver.observe(peek.firstElementChild);
   }
 
 // Run notices (provider retries, cut-off calls, limits) sit where they
@@ -204,8 +300,7 @@ function visibleAssistantError(msg) {
     return String(msg.error).replace(/\s+/g, " ").trim();
   }
 
-function syncNotices(article, lines, live) {
-    const box = article.querySelector("[data-notice]");
+function syncNotices(box, lines, live) {
     if (!box) return;
     const key = lines.join("\n") + "\0" + (live ? 1 : 0);
     if (box._key === key) return;
@@ -229,10 +324,17 @@ function updateAssistant(article, msg, live) {
       deps.pendingToolPaint = { article, msg, live };
       return;
     }
-    const flow = article.querySelector("[data-flow]");
-    const err = article.querySelector("[data-err]");
-    const foot = article.querySelector("[data-foot]");
-    const meta = article.querySelector("[data-meta]");
+    const own = article._parts ||= replyParts(article);
+    const { flow, err, foot, meta } = own;
+    // A collapsed call's output is drawn as the call opens (tool-rows.js
+    // fillLazyBody), before the disclosure handler measures or tails it.
+    if (!article._lazyBodies) {
+      article._lazyBodies = true;
+      article.addEventListener("click", (event) => {
+        const li = event.target.closest?.("[data-step]");
+        if (li && event.target.closest("[data-step-toggle], .chat-console-hang")) deps.fillLazyBody(li);
+      }, true);
+    }
     const traces = Array.isArray(msg.tools) ? msg.tools : [];
     const isNotice = (part) => part && part.type === "marker" && part.kind === "notice";
     const hasMarker = Array.isArray(msg.segments) && msg.segments.some((part) => part && ((part.type === "marker" && !isNotice(part)) || part.type === "delivery"));
@@ -262,18 +364,18 @@ function updateAssistant(article, msg, live) {
     });
     const content = String(msg.content || "");
     const sources = [...sourceMap.values()].map((row) => ({ ...row, cited: content.includes(row.url) }));
-    const citations = article.querySelector("[data-citations]");
+    const citations = own.citations;
     const inActivity = Boolean(traces.length);
     // Hidden states are compared before they are written: a streamed frame
     // repeats them all, and a repeated write is still a DOM mutation.
     const noCitations = inActivity || !sources.length || !msg.content;
     if (citations.hidden !== noCitations) citations.hidden = noCitations;
-    const sourceGrid = article.querySelector("[data-source-grid]");
+    const sourceGrid = own.sourceGrid;
     const sourceSignature = JSON.stringify(sources);
     if (sourceGrid._src !== sourceSignature) {
       sourceGrid._src = sourceSignature;
       sourceGrid.innerHTML = deps.sourceList(sources);
-      article.querySelector("[data-source-count]").textContent = `${sources.length} ${sources.length === 1 ? "source" : "sources"}`;
+      own.sourceCount.textContent = `${sources.length} ${sources.length === 1 ? "source" : "sources"}`;
     }
     const catalog = sources.map((row) => row.url);
     const allCards = artifactCards(traces);
@@ -281,7 +383,7 @@ function updateAssistant(article, msg, live) {
     const isInline = (card) => card.display === "inline" && !card.gone;
     const inlineCards = allCards.filter(isInline);
     const cards = allCards.filter((card) => !isInline(card));
-    const inlineEl = article.querySelector("[data-artifact-inline-list]");
+    const inlineEl = own.inline;
     if (inlineEl) {
       const inlineSig = JSON.stringify(inlineCards);
       if (inlineEl._sig !== inlineSig) {
@@ -290,7 +392,7 @@ function updateAssistant(article, msg, live) {
       }
       if (inlineEl.hidden !== !inlineCards.length) inlineEl.hidden = !inlineCards.length;
     }
-    const cardsEl = article.querySelector("[data-artifact-cards]");
+    const cardsEl = own.cards;
 
     if (cardsEl) {
       const cardSig = JSON.stringify(cards);
@@ -353,9 +455,9 @@ function updateAssistant(article, msg, live) {
     const liveGroups = deps.groupTraces(traces);
     const liveKind = deps.activityKind(msg, liveGroups, live);
     // Structure only: types, ids and immutable marker text. Including segment
-    // text here would rebuild the whole message DOM on every streamed delta
-    // (the shape-change path innerHTML-renders every block); text growth is
-    // handled per block by the settled/tail markdown streamer below.
+    // text here would send every streamed delta down the shape-change path;
+    // text growth is handled per block by the settled/tail markdown streamer
+    // below.
     const structure = segments.map((part) => part?.type === "marker"
       ? `marker:${part.kind || ""}:${part.text || ""}:${part.summary || ""}`
       : part?.type === "delivery" ? `delivery:${String(part.text || "").length}`
@@ -388,6 +490,51 @@ function updateAssistant(article, msg, live) {
     // showThinking changes which blocks exist without changing the segment
     // structure, so it belongs to the shape: a toggle must reach the rebuild.
     const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${permSig}|${runNotices.length}`;
+    // What else a block is drawn from: a block whose key reads the same keeps
+    // its node through a change of shape.
+    const blockKey = (block, blockIndex) => `${blockSig(block, blockIndex)}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
+      `${Boolean(live)}|${blockIndex === blocks.length - 1}|${blockIndex === lastActivity}|${deps.showThinking}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
+    // An activity block draws its frame (the summary line, the classes around
+    // its rows) apart from its rows, so a new or changed call redraws its own
+    // row, never the whole block (patchRows).
+    const activityParts = (block, blockIndex) => {
+      const blockLive = live && blockIndex === blocks.length - 1;
+      const showElapsed = !live && blockIndex === lastActivity;
+      const stepLive = live || Boolean(msg.tools_live);
+      const rows = deps.consoleActivityRows(block.entries, msg, stepLive, blockLive);
+      return {
+        rows,
+        ctx: `${stepLive}|${blockLive}|${deps.showThinking}`,
+        frame: () => activityBlockHtml(block.entries, msg, blockLive, blockIndex, showElapsed, live, ""),
+        html: () => activityBlockHtml(block.entries, msg, blockLive, blockIndex, showElapsed, live, rows.map((row) => row.html()).join("")),
+      };
+    };
+    const timelineOf = (node) => node?.querySelector(":scope > .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline");
+    const drawActivity = (node, parts) => {
+      const timeline = timelineOf(node);
+      if (timeline && node._rowCtx === parts.ctx) {
+        const frame = parts.frame();
+        const wrap = frame.replace(/chat-activity-\d+/g, "");
+        const fresh = node._wrapSig === wrap ? null : oneElement(frame);
+        if (fresh) {
+          FuseChatDOM.patch(node, fresh, { ...deps.transcriptDomOptions, island: (el) => el === timeline || deps.transcriptDomOptions.island(el) });
+          node._wrapSig = wrap;
+        }
+        if (node._wrapSig === wrap && patchRows(timeline, parts.rows)) return node;
+      }
+      const incoming = oneElement(parts.html());
+      if (!incoming) return node;
+      if (node) FuseChatDOM.patch(node, incoming, deps.transcriptDomOptions);
+      else node = incoming;
+      node._rowCtx = parts.ctx;
+      node._wrapSig = parts.frame().replace(/chat-activity-\d+/g, "");
+      const list = timelineOf(node);
+      if (list) {
+        list._emptyRows = null;
+        stampList(list, parts.rows);
+      }
+      return node;
+    };
     let reasoningPositions = null;
     const sameShape = flow._sig === sig && flow.childElementCount === blocks.length;
     if (sameShape) {
@@ -402,29 +549,19 @@ function updateAssistant(article, msg, live) {
             ? deps.permissionCardHtml(block.entries[0].perm, msg)
             : block.kind === "delivery" ? deliveryBlockHtml(block, msg)
             : block.kind === "notices" ? noticeBlockHtml(block.lines, live) : markerBlockHtml(block);
-          if (node.outerHTML === html) { node._blockSig = next; return; }
+          if (node.outerHTML === html) { node._blockSig = next; node._blockKey = blockKey(block, blockIndex); return; }
           const fresh = document.createElement("template");
           fresh.innerHTML = html;
           const replacement = fresh.content.firstElementChild;
           if (!replacement) return;
           replacement._blockSig = next;
+          replacement._blockKey = blockKey(block, blockIndex);
           node.replaceWith(replacement);
           return;
         }
-        const blockLive = live && blockIndex === blocks.length - 1;
-        const sigs = entrySigs(block, blockIndex);
-        const wrap = activityBlockHtml(block.entries, msg, blockLive, blockIndex, !live && blockIndex === lastActivity, live, "").replace(/chat-activity-\d+/g, "");
-        if (!patchEntries(node, block.entries, sigs, wrap, msg, live || Boolean(msg.tools_live), blockLive)) {
-          const html = activityBlockHtml(block.entries, msg, blockLive, blockIndex, !live && blockIndex === lastActivity, live);
-          const fresh = document.createElement("template");
-          fresh.innerHTML = html;
-          const incoming = fresh.content.firstElementChild;
-          if (!incoming) return;
-          FuseChatDOM.patch(node, incoming, deps.transcriptDomOptions);
-        }
+        drawActivity(node, activityParts(block, blockIndex));
         node._blockSig = next;
-        node._entrySigs = sigs;
-        node._wrapSig = wrap;
+        node._blockKey = blockKey(block, blockIndex);
       });
     } else if (flow._sig !== sig) {
       reasoningPositions = new Map([...flow.querySelectorAll("[data-reason-preview]")].map(el =>
@@ -440,25 +577,42 @@ function updateAssistant(article, msg, live) {
 
 
       flow._sig = sig;
-      const nextFlow = blocks.map((block, blockIndex) => {
-        if (block.kind === "permission") {
-          return deps.permissionCardHtml(block.entries[0].perm, msg);
-        }
-        if (block.kind === "marker") {
-          return markerBlockHtml(block);
-        }
-        if (block.kind === "delivery") return deliveryBlockHtml(block, msg);
-        if (block.kind === "notices") return noticeBlockHtml(block.lines, live);
+      // A new segment draws only the blocks it changed: every block that reads
+      // the same keeps its node, and an activity block that gained a call adds
+      // that call's row (drawActivity).
+      const old = [...flow.children];
+      const keys = blocks.map(blockKey);
+      const next = blocks.map((block, blockIndex) => {
+        const node = old[blockIndex];
+        if (node && node._blockKey === keys[blockIndex]) return node;
+        if (block.kind === "activity") return drawActivity(node?.dataset.activityBlock === String(blockIndex) ? node : null, activityParts(block, blockIndex));
         if (block.kind === "content") {
-          const text = block.entries.map((entry) => entry.text).join("");
+          // Its text is painted below, into the same node while it is the same block.
+          if (node?.dataset.contentBlock === String(blockIndex)) return node;
           const writing = live && blockIndex === blocks.length - 1;
-          return `<div class="chat-md${writing ? " is-writing" : ""}" data-content-block="${blockIndex}"></div>`;
+          return oneElement(`<div class="chat-md${writing ? " is-writing" : ""}" data-content-block="${blockIndex}"></div>`);
         }
-        const blockLive = live && blockIndex === blocks.length - 1;
-         return activityBlockHtml(block.entries, msg, blockLive, blockIndex, !live && blockIndex === lastActivity, live);
-       }).join("");
-      FuseChatDOM.reconcile(flow, nextFlow, deps.transcriptDomOptions);
-      [...flow.children].forEach((node, blockIndex) => { node._blockSig = blockSig(blocks[blockIndex], blockIndex); });
+        const fresh = oneElement(block.kind === "permission" ? deps.permissionCardHtml(block.entries[0].perm, msg)
+          : block.kind === "marker" ? markerBlockHtml(block)
+          : block.kind === "delivery" ? deliveryBlockHtml(block, msg) : noticeBlockHtml(block.lines, live));
+        if (!fresh || !node || node.tagName !== fresh.tagName || FuseChatDOM.identity(node) !== FuseChatDOM.identity(fresh)) return fresh;
+        FuseChatDOM.patch(node, fresh, deps.transcriptDomOptions);
+        return node;
+      });
+      const kept = new Set(next);
+      old.forEach((node) => {
+        if (kept.has(node)) return;
+        deps.transcriptDomOptions.dispose(node);
+        node.remove();
+      });
+      let cursor = flow.firstElementChild;
+      next.forEach((node, blockIndex) => {
+        if (!node) return;
+        node._blockSig = blockSig(blocks[blockIndex], blockIndex);
+        node._blockKey = keys[blockIndex];
+        if (node === cursor) cursor = cursor.nextElementSibling;
+        else flow.insertBefore(node, cursor);
+      });
       flow.querySelectorAll("pre").forEach((el, i) => {
         const position = positions.get(preKey(el, i));
         if (!position) return;
@@ -474,10 +628,13 @@ function updateAssistant(article, msg, live) {
       if (focusedThinking != null) flow.querySelector(`[data-reason-preview="${CSS.escape(focusedThinking)}"]`)?.focus({ preventScroll: true });
     }
     deps.tailConsoleOutput(flow);
-    if (live) deps.syncLiveDock();
-    normalized.filter((part) => part.type === "reasoning").forEach((part) => {
-      const peek = flow.querySelector(`[data-reason-preview="${part.segmentIndex}"]`);
-      const li = flow.querySelector(`[data-step="think-${part.segmentIndex}"]`);
+    const thoughts = normalized.filter((part) => part.type === "reasoning");
+    // One search for the live thought windows, not two per thought.
+    const peeks = new Map();
+    if (thoughts.length) flow.querySelectorAll("[data-reason-preview]").forEach((el) => { if (!peeks.has(el.dataset.reasonPreview)) peeks.set(el.dataset.reasonPreview, el); });
+    thoughts.forEach((part) => {
+      const peek = peeks.get(String(part.segmentIndex));
+      const li = peek?.closest(`[data-step="think-${part.segmentIndex}"]`);
       if (!li || !peek) return;
       const later = normalized.some((entry) => entry.segmentIndex > part.segmentIndex);
       const liveThink = Boolean(live && !later);
@@ -504,8 +661,7 @@ function updateAssistant(article, msg, live) {
       if (peek._source !== source || peek._live !== liveThink) {
         peek._source = source; peek._live = liveThink;
         deps.streamMarkdown(peek.firstElementChild, source, liveThink, catalog);
-        peek.classList.toggle("is-clipped", liveThink && peek.scrollHeight > peek.clientHeight + 1);
-        ;
+        watchClip(peek);
       }
       if (reasoningPositions?.has(String(part.segmentIndex)) && saved) {
         peek.scrollTop = saved.top;
@@ -522,7 +678,8 @@ function updateAssistant(article, msg, live) {
     });
     blocks.forEach((block, blockIndex) => {
       if (block.kind !== "content") return;
-      const md = flow.querySelector(`[data-content-block="${blockIndex}"]`);
+      const at = flow.children[blockIndex];
+      const md = at?.dataset.contentBlock === String(blockIndex) ? at : flow.querySelector(`[data-content-block="${blockIndex}"]`);
       if (!md) return;
       const text = dropCardLinks(block.entries.map((entry) => entry.text).join(""), cardIds);
       const writing = live && blockIndex === blocks.length - 1;
@@ -566,11 +723,11 @@ function updateAssistant(article, msg, live) {
       err._text = "";
       err.textContent = "";
     }
-    syncNotices(article, noticeLines, live);
+    syncNotices(own.notice, noticeLines, live);
     // A failed final turn can pick up where it stopped: Continue keeps the
     // work already done (the failed run's history is retained), unlike Retry,
     // which discards the turn and replays the prompt from scratch.
-    const errActions = article.querySelector("[data-err-actions]");
+    const errActions = own.errActions;
     if (errActions) {
       const last = deps.messages[deps.messages.length - 1] === msg || (msg.id && deps.messages.at(-1)?.id === msg.id);
       const noActions = !(errText && !live && last);

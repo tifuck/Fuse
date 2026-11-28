@@ -447,7 +447,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     const callRow = (item) => ({ key: item.key, sig: callSig(item.entry.trace), html: () => ccGroupRowHtml(item, live, stepOpen) });
     return rows.map((row) => {
       if (row.agents) {
-        return { key: `agents-${deps.executionIdentity(row.agents[0].entry.trace)}`, sig: row.agents.map(({ entry }) => callSig(entry.trace)).join(","),
+        return { key: `agents-${row.agents[0].key}`, sig: row.agents.map(({ entry }) => callSig(entry.trace)).join(","),
           html: () => deps.ccAgentsGroupHtml(row.agents, live) };
       }
       // A script starts folded like any row, running or not: its line counts

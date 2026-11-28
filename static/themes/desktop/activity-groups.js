@@ -205,7 +205,8 @@ function failedCall(trace, presentation) {
       deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError));
   }
 
-function ccGroupHtml(group, live, openMap) {
+// rowsHtml: the line's rows as drawn, "" for its own line alone.
+function ccGroupHtml(group, live, openMap, rowsHtml) {
     const key = "cgroup-" + group.items[0].key;
     const open = group.items.some((item) => deps.stepOpenAt(openMap, "cgroup-" + item.key));
     let search = 0;
@@ -362,10 +363,7 @@ function ccGroupHtml(group, live, openMap) {
     // reads as its own row; the same element folds to the summary when a
     // second call joins.
     const single = counted.filter((item) => item.type === "tool").length === 1 && !stillRunning;
-    const rows = group.items.map((item) => item.type === "think"
-      ? thoughtRowHtml(item.key, item.text, item.ms, item.segmentIndex, deps.stepOpenAt(openMap, item.key))
-      : item.calls ? scriptRowHtml(item, live, openMap)
-      : deps.toolStepHtml(item.entry.trace, item.key, live, deps.stepOpenAt(openMap, item.key), openMap, { oneLine: true })).join("");
+    const rows = rowsHtml ?? group.items.map((item) => ccGroupRowHtml(item, live, openMap)).join("");
     return (
       `<li class="chat-step is-console-group is-done${single ? " is-console-expanded is-dk-single" : open ? " is-console-expanded" : ""}" data-step="${deps.escapeHtml(key)}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
@@ -385,6 +383,23 @@ function ccGroupHtml(group, live, openMap) {
 // Only reply text ends a line. Subagent calls stay out: the agents pane
 // shows them.
 function consoleActivityEntriesHtml(entries, msg, live) {
+    return consoleActivityRows(entries, msg, live).map((row) => row.html()).join("");
+  }
+
+// A line's own rows: a thought, a script, or a call (a collapsed call's
+// output waits for its open, tool-rows.js).
+function ccGroupRowHtml(item, live, openMap) {
+    return item.type === "think"
+      ? thoughtRowHtml(item.key, item.text, item.ms, item.segmentIndex, deps.stepOpenAt(openMap, item.key))
+      : item.calls ? scriptRowHtml(item, live, openMap)
+      : deps.toolStepHtml(item.entry.trace, item.key, live, deps.stepOpenAt(openMap, item.key), openMap, { oneLine: true, lazy: true });
+  }
+
+// A block's rows, each with its key (its data-step), what it is drawn from
+// (sig) and how to draw it, so the transcript draws again only the rows that
+// changed. The summary line also lists its own rows; html(false) draws its
+// line alone, shellSig is what that line is drawn from.
+function consoleActivityRows(entries, msg, live) {
     const stepOpen = msg.stepOpen || {};
     const times = deps.consoleFreezeThoughtTimes(msg, live);
     const segs = deps.assistantSegments(msg);
@@ -433,11 +448,25 @@ function consoleActivityEntriesHtml(entries, msg, live) {
       if (cls?.kind === "silent" && !deps.toolPresentation(entry.trace, live).interrupted) continue;
       items.push({ type: "tool", entry, cls, key: deps.toolKey(entry.trace, entry.index) });
     }
+    // A call is drawn from its fields and from how it shows now: its state
+    // can follow the run's (a stop), not only its own.
+    const callSig = (trace) => `${deps.tracesSig([trace])}:${deps.toolPresentation(trace, live).state}`;
+    const rows = items.map((item) => ({
+      key: item.key,
+      sig: item.type === "think" ? `${item.ms}:${item.text}` : [item.entry, ...(item.calls || [])].map((call) => callSig(call.trace)).join(","),
+      html: () => ccGroupRowHtml(item, live, stepOpen),
+    }));
     // No call yet: a thought is its own line, since the summary counts calls.
-    if (!items.some((item) => item.type === "tool")) {
-      return items.map((item) => thoughtRowHtml(item.key, item.text, item.ms, item.segmentIndex, deps.stepOpenAt(stepOpen, item.key))).join("");
-    }
-    return ccGroupHtml({ items }, live, stepOpen);
+    if (!items.some((item) => item.type === "tool")) return rows;
+    const shellSig = rows.map((row) => row.sig).join(",");
+    return [{
+      key: `cgroup-${items[0].key}`,
+      sig: shellSig,
+      shellSig,
+      rows,
+      html: (nested = true) => ccGroupHtml({ items }, live, stepOpen, nested ? rows.map((row) => row.html()).join("") : ""),
+      inner: (li) => li.querySelector(":scope > .chat-step-main > .chat-console-bundle > .chat-timeline"),
+    }];
   }
 
 // A script's row reads like any call: its description, then how many calls
@@ -473,7 +502,7 @@ function scriptRowHtml(item, live, openMap) {
       }
       const c = calls[at++];
       const k = deps.toolKey(c.trace, c.index);
-      rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true }));
+      rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
     if (parts.code && parts.result.trim()) rows.push(resultRowHtml(trace, parts, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
     // A description reads as a sentence, like a described command's.
@@ -512,7 +541,7 @@ function readsRowHtml(reads, live, openMap) {
     // It opens to the reads themselves, each opening to what it read.
     const rows = reads.map((c) => {
       const k = deps.toolKey(c.trace, c.index);
-      return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true });
+      return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true });
     }).join("");
     return boxRowHtml(key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, key));
   }
@@ -582,5 +611,5 @@ const CC_PR_VERBS = { created: "created", edited: "edited", merged: "merged", co
 
 const CC_LIVE_TOOLS = new Set(["run_terminal_command", "read_file", "grep", "glob", "list_dir"]);
 
-  return { ccTurnLineHtml, ccShellHint, ccPathHint, ccActivityText, ccRunning, ccSince, ccHeadline, ccLiveText, ccElapsedText, ccShellSuffix, ccThinkClock, syncConsoleClocks, workClocksLive, syncWorkClocks, ccGroupHtml, consoleActivityEntriesHtml, CC_PR_VERBS, CC_LIVE_TOOLS };
+  return { ccTurnLineHtml, ccShellHint, ccPathHint, ccActivityText, ccRunning, ccSince, ccHeadline, ccLiveText, ccElapsedText, ccShellSuffix, ccThinkClock, syncConsoleClocks, workClocksLive, syncWorkClocks, ccGroupHtml, consoleActivityEntriesHtml, consoleActivityRows, CC_PR_VERBS, CC_LIVE_TOOLS };
 }

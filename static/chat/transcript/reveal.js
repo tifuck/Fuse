@@ -53,13 +53,11 @@ export function createReveal(ctx) {
     toolGestureTimer = setTimeout(flushToolGesture, 0); // after the native click
   }
 
-    // Collapsed tool rows render an empty details body carrying a token for
-  // their trace (see toolStepHtml). Weak references keep the registry from
-  // pinning traces of threads that are no longer shown.
+    // A collapsed call row's output is drawn by its theme as the row opens
+  // (themes/*/tool-rows.js fillLazyBody), before any of this measures it.
 
   function setToolReveal(reveal, open, fromHeight) {
     if (!reveal) return;
-    if (open) void 0;
     const owner = reveal.closest(".chat-turn");
     const start = fromHeight ?? reveal.getBoundingClientRect().height;
     reveal._disclosureAnimation?.cancel();

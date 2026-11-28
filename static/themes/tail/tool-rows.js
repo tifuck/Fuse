@@ -186,6 +186,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       if (inner && !verbose) {
         inner = `<div class="tail-pane-head"><span class="tail-pane-title">${line}</span></div><div class="tail-pane-body">${inner}</div>`;
       }
+      if (opts.part === "body") return inner;
       // Tail: a finished edit's line is its size, +added −removed.
       const counts = !failed && !running && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleEditCounts(trace) : null;
       const diffStat = counts && (counts.added || counts.removed)
@@ -195,6 +196,9 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
         contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
+      // A collapsed row's output (file bodies, long command output) is most of
+      // a long reply's DOM: it is drawn when the row opens (fillLazyBody).
+      const body = opts.lazy && !hangOpen && !verbose && trace.name !== "run_code" ? lazyBodyHtml(live) : inner;
       const status = fold.status;
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when
@@ -221,13 +225,32 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<div class="chat-console-hang-body">` +
             (status || timeout ? `<span class="chat-console-result-text">${diffStat || (fold.statusHtml ?? deps.consoleStatusHtml(status))}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
-            (inner ? `<div class="chat-console-full">${inner}</div>` : "") +
+            (inner ? `<div class="chat-console-full">${body}</div>` : "") +
             `</div></div></div></div>`
           : "") +
         `</div></li>`
       );
     }
 
+  }
+
+// Where a collapsed row's output goes: an empty template, filled from the
+// call itself when the row opens. The call is found again by the row's key in
+// its reply, so nothing is held for rows that never open.
+function lazyBodyHtml(live) {
+    return `<template data-lazy-body${live ? " data-live" : ""}></template>`;
+  }
+
+function fillLazyBody(li) {
+    const slot = [...li.querySelectorAll("template[data-lazy-body]")].find((el) => el.closest("[data-step]") === li);
+    if (!slot) return;
+    const msg = li.closest(".chat-turn")?._message;
+    const tools = Array.isArray(msg?.tools) ? msg.tools : [];
+    const index = tools.findIndex((trace, i) => trace && deps.toolKey(trace, i) === li.dataset.step);
+    if (index < 0) return;
+    const body = document.createElement("template");
+    body.innerHTML = toolStepHtml(tools[index], li.dataset.step, "live" in slot.dataset, true, msg.stepOpen, { part: "body" });
+    slot.replaceWith(body.content);
   }
 
 const TOOL_KIND = {
@@ -250,5 +273,5 @@ const TOOL_KIND = {
     read_transcript: "read",
   };
 
-  return { toolImage, toolImageInfo, toolImageHtml, toolDetailHtml, detailSectionHtml, toolRowLabel, toolStepHtml, TOOL_KIND };
+  return { toolImage, toolImageInfo, toolImageHtml, toolDetailHtml, detailSectionHtml, toolRowLabel, toolStepHtml, fillLazyBody, TOOL_KIND };
 }

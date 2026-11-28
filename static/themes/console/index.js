@@ -387,7 +387,6 @@ export function createConsoleTheme(runtime) {
     get shellExitCode() { return runtime.shellExitCode; },
     get displayCommand() { return theme.displayCommand; },
     get escapeHtml() { return runtime.escapeHtml; },
-    get executionIdentity() { return runtime.executionIdentity; },
     get liveElapsedSeconds() { return runtime.liveElapsedSeconds; },
     get renderMarkdown() { return theme.renderMarkdown; },
     get runPhase() { return runtime.runPhase; },
