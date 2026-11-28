@@ -62,8 +62,9 @@ class Settings(BaseSettings):
     # Models (a regex searched in the model id) whose coding agents get
     # run_code as their only file and shell tool, and the agents that applies
     # to (main, general-purpose, explore, plan): app/code_mode.py code_only.
-    code_only_models: str = r"claude-(opus|sonnet|haiku)-5[-.]5|claude-fable-5[-.]2"
-    code_only_agents: str = "general-purpose,explore,plan"
+    # Every model and agent by default; empty keeps the direct tools.
+    code_only_models: str = ".*"
+    code_only_agents: str = "main,general-purpose,explore,plan"
     # Append raw Devin stream frames to data/devin-stream-debug.log.
     fuse_devin_debug: bool = False
 

@@ -221,12 +221,14 @@ restart (no longer listed, the prompt without code mode, later calls answered
 A chat can switch it off for itself: the composer's code button (Desktop: More ›
 Code mode) keeps `code_off` in the chat's tools, as web search keeps
 `web_search`, and the turn then has no run_code schema, a prompt without code
-mode, and a call to it answered `unavailable`. Subagents inherit the switch with
-the request's tools.
+mode, and a call to it answered `unavailable`: such a chat's agents get the
+direct tools. Subagents inherit the switch with the request's tools. Tests run
+with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
 
 Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
-models matching `CODE_ONLY_MODELS` (a regex on the model id) and the agents in
-`CODE_ONLY_AGENTS` (main, general-purpose, explore, plan), the direct file and
+models matching `CODE_ONLY_MODELS` (a regex on the model id; every model by
+default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
+and plan by default), the direct file and
 shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
 the loaded check, but are not offered: the prompt's Code mode section takes its
 code-only form (`chat_prompts._CODE_ONLY`), a direct call to one is answered with

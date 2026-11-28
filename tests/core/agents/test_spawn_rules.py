@@ -353,3 +353,12 @@ def test_one_users_spawn_cannot_target_another_users_run_or_host(fresh_db):
     _, trace = _spawn(uid, thread, parent, host=intruder_host["alias"], background=True)
     assert trace["status"] == "error"
     assert _child_count(uid, parent["thread_id"]) == 0
+
+
+def test_a_child_keeps_the_chats_code_mode_switch(fresh_db):
+    # A chat that turned code mode off runs its subagents without it too: they take the parent's tools.
+    uid = coding_user()
+    thread = chats.create_thread(uid, model="offline", tools=["code_off"])
+    parent = chat_store.start_turn(uid, thread["id"], "Hello", thread["revision"], None)["run"]
+    kid = child(uid, thread, parent)
+    assert "code_off" in chat_store.get_run(uid, kid["id"])["request"]["tools"]

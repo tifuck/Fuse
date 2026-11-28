@@ -17,12 +17,18 @@ BASE = dict(instructions="", profile="", thread_context="", tools=[], coding=Tru
             bound_label="box", loaded_tools=list(agent_catalog.WORKSPACE_NAMES))
 
 
-def test_code_only_follows_the_model_pattern_and_the_agent_kinds(monkeypatch):
+def test_code_only_is_every_model_and_agent_by_default_and_follows_the_settings(monkeypatch):
+    from app.config import Settings
+
+    defaults = Settings.model_fields
     monkeypatch.setattr(code_mode, "available", lambda: True)
-    assert code_mode.code_only("claude/claude-opus-5-5", "general-purpose")
-    assert code_mode.code_only("devin/claude-sonnet-5.5", "explore")
+    monkeypatch.setattr(code_mode.settings, "code_only_models", defaults["code_only_models"].default)
+    for kind in ("main", "general-purpose", "explore", "plan"):
+        assert code_mode.code_only("zai/glm-5.3", kind) and code_mode.code_only("claude/claude-opus-5-5", kind)
+    monkeypatch.setattr(code_mode.settings, "code_only_models", "claude-")
+    assert not code_mode.code_only("zai/glm-5.3", "main")
+    monkeypatch.setattr(code_mode.settings, "code_only_agents", "explore")
     assert not code_mode.code_only("claude/claude-opus-5-5", "main")
-    assert not code_mode.code_only("zai/glm-5.3", "general-purpose")
     monkeypatch.setattr(code_mode.settings, "code_only_models", "")
     assert not code_mode.code_only("claude/claude-opus-5-5", "general-purpose")
     monkeypatch.setattr(code_mode.settings, "code_only_models", "(")

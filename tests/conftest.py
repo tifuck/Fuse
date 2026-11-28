@@ -87,6 +87,19 @@ def _web_from_the_server():
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _direct_tools_offered():
+    """Coding agents get run_code as their only file and shell tool by default
+    (settings.code_only_models); most tests script direct file and shell calls,
+    so they run with the direct tools offered. Code-only tests opt back in."""
+    from app.config import settings
+
+    saved = settings.code_only_models
+    settings.code_only_models = ""
+    yield
+    settings.code_only_models = saved
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _production_oauth_refresh():
     """Dev's config turns pooled OAuth refresh off (production owns those
     tokens); tests run the production path against faked token endpoints."""
