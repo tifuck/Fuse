@@ -329,6 +329,7 @@ _PENDING_CHECKPOINTS: dict = {}
 _CHECKPOINT_TASKS: set = set()
 CHECKPOINT_LATER_DELAYS = (2, 10, 30, 120)
 _METER_TASKS: set = set()
+_PUSH_TASKS: set = set()
 
 
 async def _drain_meter_saves(saves: dict) -> None:
@@ -1351,8 +1352,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         from . import push
 
                         # Like a permission card, the answer comes only from someone looking.
-                        asyncio.create_task(push.notify_permission(
+                        push_task = asyncio.create_task(push.notify_permission(
                             user["id"], thread_id, {"description": "choose which detected secrets to protect"}))
+                        _PUSH_TASKS.add(push_task)
+                        push_task.add_done_callback(_PUSH_TASKS.discard)
                         settled = "decided"
                         async with contextlib.aclosing(_with_beats(
                             secret_guard_mod.wait_for_decision(user["id"], thread_id))) as offer_wait:
