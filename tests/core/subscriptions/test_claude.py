@@ -131,6 +131,15 @@ def test_effort_and_thinking_per_model(fresh_db, model, effort, output, thinking
     assert payload.get("thinking") == thinking
 
 
+def test_long_tool_descriptions_reach_the_model_whole(fresh_db):
+    from app.code_mode import SCHEMA_ONLY
+
+    full = SCHEMA_ONLY["function"]["description"]
+    assert len(full) > 4096
+    tools = build({"messages": [{"role": "user", "content": "hi"}], "tools": [SCHEMA_ONLY]})["tools"]
+    assert tools[0]["description"] == full
+
+
 def test_forced_tool_choice_is_demoted_where_the_model_rejects_it(fresh_db):
     body = {"messages": [{"role": "user", "content": "hi"}], "tool_choice": "required", "parallel_tool_calls": False,
             "tools": [{"type": "function", "function": {"name": "a"}}]}

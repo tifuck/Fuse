@@ -325,7 +325,7 @@ def convert_tools(body: dict) -> list[dict]:
         tools.append(
             {
                 "name": name[:64],
-                "description": str(fn.get("description") or "")[:4096],
+                "description": str(fn.get("description") or ""),
                 "input_schema": schema,
                 # Without it Anthropic holds each argument until it is
                 # complete: a large write_file body was minutes of silence
