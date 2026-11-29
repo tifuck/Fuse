@@ -7,10 +7,10 @@
   height: 2rem;
   padding: 0 0.7rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--mist);
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
   transition: border-color var(--dur-hover) ease, background-color var(--dur-hover) ease;
 }
 :where(html:not(.is-chat-root)) .chat-picker-btn:hover {
@@ -30,7 +30,7 @@
   flex-shrink: 0;
   color: var(--mute);
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -48,8 +48,8 @@
   flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.6);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
   z-index: 8;
   overflow: hidden;
   font-family: var(--sans);
@@ -118,7 +118,7 @@
   flex-shrink: 0;
   padding: 0.18rem 0.32rem;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--mute);
   font: 0.58rem/1 var(--mono);
   letter-spacing: 0.04em;
@@ -152,10 +152,10 @@
   width: 100%;
   min-height: 2rem;
   padding: 0.3rem 0.6rem 0.3rem var(--star-col);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: color-mix(in srgb, var(--mist) 88%, var(--mute));
   text-align: left;
-  font-size: 0.83rem;
+  font-size: var(--fs-md);
   line-height: 1.2;
 }
 :where(html:not(.is-chat-root)) .chat-picker-row > [role="option"]:hover,
@@ -313,7 +313,7 @@
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider:focus-visible { outline: none; }
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider::-webkit-slider-runnable-track {
   height: var(--effort-track);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(to right, var(--brass) var(--effort-fill), var(--line) var(--effort-fill));
 }
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider::-webkit-slider-thumb {
@@ -329,15 +329,15 @@
   transition: transform 120ms ease, box-shadow var(--dur-hover) ease;
 }
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider:active::-webkit-slider-thumb { transform: scale(1.15); }
-:where(html:not(.is-chat-root)) .chat-picker-efforts-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--brass); }
+:where(html:not(.is-chat-root)) .chat-picker-efforts-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--focus-ring); }
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider::-moz-range-track {
   height: var(--effort-track);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--line);
 }
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider::-moz-range-progress {
   height: var(--effort-track);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--brass);
 }
 :where(html:not(.is-chat-root)) .chat-picker-efforts-slider::-moz-range-thumb {
@@ -348,12 +348,12 @@
   background: var(--brass);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line));
 }
-:where(html:not(.is-chat-root)) .chat-picker-efforts-slider:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--brass); }
+:where(html:not(.is-chat-root)) .chat-picker-efforts-slider:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--focus-ring); }
 :where(html:not(.is-chat-root)) .chat-picker-empty {
   margin: 0;
   padding: 0.8rem 0.6rem;
   color: var(--mute);
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
 }
 :where(html:not(.is-chat-root)) .chat-box-right {
   display: flex;

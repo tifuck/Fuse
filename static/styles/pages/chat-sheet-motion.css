@@ -69,10 +69,10 @@
   :where(html:not(.is-chat-root)) .chat-picker-menu.is-sheet .chat-picker-row > [role="option"] {
     min-height: 2.75rem;
     padding: 0.35rem 0.6rem 0.35rem var(--star-col);
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     font-size: 0.95rem;
   }
-  :where(html:not(.is-chat-root)) .chat-picker-menu.is-sheet .chat-picker-meta { font-size: 0.72rem; }
+  :where(html:not(.is-chat-root)) .chat-picker-menu.is-sheet .chat-picker-meta { font-size: var(--fs-xs); }
   :where(html:not(.is-chat-root)) .chat-picker-menu.is-sheet .chat-picker-thinking-host {
     padding-bottom: var(--safe-bottom);
   }

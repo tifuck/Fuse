@@ -2,29 +2,14 @@
    NanoGPT's panels and every provider's list (sources/_models.html). */
 .or-switch { display: flex; flex-direction: row; align-items: flex-start; gap: 0.75rem; padding: 0.5rem 0; cursor: pointer; }
 .or-switch > span { display: grid; gap: 0.12rem; min-width: 0; }
-.or-switch b { font-weight: 500; font-size: 0.9rem; color: var(--mist); }
-.or-switch small { color: var(--mute); font-size: 0.78rem; line-height: 1.35; }
-.or-switch code { font-size: 0.72rem; }
+.or-switch b { font-weight: 500; font-size: var(--fs-base); color: var(--mist); }
+.or-switch small { color: var(--mute); font-size: var(--fs-sm); line-height: 1.35; }
+.or-switch code { font-size: var(--fs-xs); }
 .or-switch[hidden] { display: none; }
 .or-switch:has(input:disabled) { cursor: default; }
 .or-switch input:disabled + span { opacity: 0.55; }
-.or-switch input, .or-toggle input {
-  position: relative; flex: 0 0 auto; width: 2.1rem; height: 1.2rem; margin: 0.1rem 0 0; padding: 0;
-  border: 1px solid var(--line); border-radius: 999px;
-  background: color-mix(in srgb, var(--mute) 28%, var(--ink));
-  -webkit-appearance: none; appearance: none; cursor: pointer;
-  transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease;
-}
-.or-switch input::after, .or-toggle input::after {
-  content: ""; position: absolute; top: 50%; left: 2px; width: 0.85rem; height: 0.85rem;
-  border-radius: 50%; background: var(--mist); transform: translateY(-50%);
-  transition: transform var(--dur-1) var(--ease-snap);
-}
-.or-switch input:checked, .or-toggle input:checked { border-color: var(--brass); background: var(--brass); }
-.or-switch input:checked::after, .or-toggle input:checked::after { background: var(--ink); transform: translate(0.88rem, -50%); }
-.or-switch input:focus-visible, .or-toggle input:focus-visible,
-.or-prov-btn:focus-visible, .or-seg button:focus-visible, .or-choice:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
-.or-switch input:disabled, .or-toggle input:disabled { opacity: 0.5; cursor: default; }
+.or-switch input, .or-toggle input { margin: 0.1rem 0 0; }
+.or-prov-btn:focus-visible, .or-choice:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* The key: who it is, then three readings side by side. */
 .or-account-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; }
@@ -34,13 +19,13 @@
   gap: 1rem 1.5rem; margin-top: 0.85rem; padding-top: 0.85rem; border-top: 1px solid var(--line);
 }
 .or-account-stats .metric-value { margin: 0.28rem 0 0.2rem; font-size: clamp(1.15rem, 2vw, 1.4rem); }
-.or-account-stats .metric-value small { color: var(--mute); font-size: 0.72rem; font-weight: 400; }
+.or-account-stats .metric-value small { color: var(--mute); font-size: var(--fs-xs); font-weight: 400; }
 .or-account-stats .usage-meter { max-width: none; margin: 0.35rem 0; }
 .or-account > .callout { margin: 0.85rem 0 0; }
 
 .or-manage { display: grid; gap: 1.5rem; margin-top: 0.6rem; }
 .or-section-title { margin: 0; color: var(--mist); font: 600 0.95rem/1.3 var(--mono); }
-.or-section-title span { margin-left: 0.5rem; color: var(--mute); font-size: 0.72rem; font-weight: 400; }
+.or-section-title span { margin-left: 0.5rem; color: var(--mute); font-size: var(--fs-xs); font-weight: 400; }
 
 /* Routing: the rule in one sentence, then one row per setting (what it
    means on the left, the choices on the right; stacked when narrow). */
@@ -51,27 +36,27 @@
   color: var(--mist); font-size: 0.95rem; line-height: 1.45; max-width: 68ch;
 }
 .or-rule:empty { display: none; }
-.or-routing-note { margin: 0 0 0.9rem; color: var(--mute); font-size: 0.8rem; line-height: 1.45; max-width: 72ch; }
+.or-routing-note { margin: 0 0 0.9rem; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; max-width: 72ch; }
 .or-set {
   display: grid; grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr); gap: 0.6rem 1.5rem;
   padding: 0.9rem 0; border-top: 1px solid var(--line);
 }
 .or-set-text { display: grid; align-content: start; gap: 0.2rem; }
-.or-set-text b { color: var(--mist); font-size: 0.88rem; font-weight: 500; }
-.or-set-text small { color: var(--mute); font-size: 0.75rem; line-height: 1.4; }
-.or-set-text code { font-size: 0.7rem; }
+.or-set-text b { color: var(--mist); font-size: var(--fs-base); font-weight: 500; }
+.or-set-text small { color: var(--mute); font-size: var(--fs-sm); line-height: 1.4; }
+.or-set-text code { font-size: var(--fs-xs); }
 .or-set-ctl { display: grid; gap: 0.25rem; min-width: 0; }
 .or-set-ctl > .or-switch:first-child { padding-top: 0; }
 .or-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.4rem), 1fr)); gap: 0.4rem; }
 .or-choices-3 { max-width: 30rem; }
 .or-choice {
   display: grid; align-content: start; gap: 0.15rem; min-height: 3.4rem; padding: 0.5rem 0.7rem;
-  border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--mute);
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: none; color: var(--mute);
   font: inherit; text-align: left; cursor: pointer;
   transition: border-color var(--dur-hover) ease, background-color var(--dur-hover) ease;
 }
-.or-choice b { color: var(--mist); font-size: 0.84rem; font-weight: 500; }
-.or-choice small { font-size: 0.72rem; line-height: 1.3; }
+.or-choice b { color: var(--mist); font-size: var(--fs-md); font-weight: 500; }
+.or-choice small { font-size: var(--fs-xs); line-height: 1.3; }
 .or-choice:hover { border-color: color-mix(in srgb, var(--mist) 30%, transparent); }
 .or-choice.on { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, transparent); }
 .or-choice.on b { color: var(--brass); }
@@ -84,24 +69,15 @@
 .or-toolbar { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 :where(html:not(.is-chat-root)) .or-toolbar input[type="search"] {
   flex: 1 1 16rem; min-width: 0; height: var(--control); padding: 0 0.75rem;
-  background: var(--raise); border: 1px solid var(--line); border-radius: 8px; color: var(--mist);
+  background: var(--raise); border: 1px solid var(--line); border-radius: var(--radius-md); color: var(--mist);
 }
-.or-seg { display: inline-flex; flex-wrap: wrap; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
-.or-seg button {
-  border: 0; background: none; color: var(--mute); font: inherit; font-size: 0.82rem;
-  padding: 0.3rem 0.7rem; border-radius: 7px; cursor: pointer;
-}
-.or-seg button:hover { color: var(--mist); }
-.or-seg button:disabled { cursor: default; opacity: 0.6; }
-:where(html:not(.is-chat-root)) .or-seg button.on { background: var(--raise); color: var(--mist); }
+.or-seg { flex-wrap: wrap; }
+.or-seg button { font: inherit; font-size: var(--fs-md); padding: 0.3rem 0.7rem; }
 .or-count { margin-left: auto; color: var(--mute); font: 0.74rem/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .or-models-head .or-count { margin-left: 0; }
 .or-bulk { display: inline-flex; gap: 0.3rem; }
 /* The model list under a provider: folded to one line until opened. */
-.provider-models > summary { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; margin: -0.5rem 0; cursor: pointer; list-style: none; }
-.provider-models > summary::-webkit-details-marker { display: none; }
-.provider-models > summary::before { content: "▸"; color: var(--mute); font-size: 0.7rem; transition: transform var(--dur-1) var(--ease-snap); }
-.provider-models[open] > summary::before { transform: rotate(90deg); }
+.provider-models > summary { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; margin: -0.5rem 0; cursor: pointer; }
 .provider-models > summary b { font-weight: 500; }
 .provider-models[open] > summary { margin-bottom: 0.6rem; }
 
@@ -132,10 +108,10 @@
 .or-row:hover > .or-row-main { background: color-mix(in srgb, var(--mist) 3%, transparent); }
 .or-toggle { display: flex; }
 .or-row-title { display: grid; gap: 0.12rem; min-width: 0; }
-:where(html:not(.is-chat-root)) .or-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; color: var(--mist); }
+:where(html:not(.is-chat-root)) .or-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); color: var(--mist); }
 :where(html:not(.is-chat-root)) .or-row.is-on { box-shadow: inset 2px 0 0 var(--brass); }
 .or-row-sub { display: flex; align-items: baseline; gap: 0.55rem; min-width: 0; }
-.or-row-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 0.7rem; color: var(--mute); }
+.or-row-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-xs); color: var(--mute); }
 .or-plan, .or-paygo { flex: 0 0 auto; font: 0.66rem/1.2 var(--mono); }
 .or-plan { color: var(--ok); }
 .or-paygo { color: var(--mute); }
@@ -147,34 +123,32 @@
 .or-row.is-covered :is(.or-row-in, .or-row-out) { color: var(--mute); opacity: 0.75; }
 .or-free { color: var(--ok); }
 .or-prov-btn {
-  justify-self: end; border: 1px solid var(--line); background: none; color: var(--mute); font: inherit; font-size: 0.78rem;
-  padding: 0.25rem 0.6rem; border-radius: 7px; cursor: pointer; white-space: nowrap;
-  transition: color var(--dur-hover) ease, border-color var(--dur-hover) ease;
+  justify-self: end; color: var(--mute); font: inherit; font-size: var(--fs-sm);
+  transition: color var(--dur-hover) ease, border-color var(--dur-hover) ease, background-color var(--dur-hover) ease;
 }
-.or-prov-btn::after { content: "▸"; margin-left: 0.4rem; font-size: 0.65rem; transition: transform var(--dur-1) var(--ease-snap); }
-:where(html:not(.is-chat-root)) .or-prov-btn:hover,
+.or-prov-btn::after { content: "▸"; margin-left: 0.4rem; font-size: var(--fs-2xs); transition: transform var(--dur-1) var(--ease-snap); }
 :where(html:not(.is-chat-root)) .or-row.is-open .or-prov-btn { color: var(--mist); border-color: color-mix(in srgb, var(--mist) 35%, transparent); }
 :where(html:not(.is-chat-root)) .or-row.is-open .or-prov-btn::after { transform: rotate(90deg); }
 .or-row[data-pinned]:not([data-pinned="0"]) .or-prov-btn { color: var(--brass); border-color: color-mix(in srgb, var(--brass) 45%, transparent); }
-.or-empty { margin: 0; color: var(--mute); font-size: 0.85rem; text-align: center; padding: 1rem 0; }
-.or-foot { margin: 0; color: var(--mute); font-size: 0.78rem; line-height: 1.45; }
+.or-empty { margin: 0; color: var(--mute); font-size: var(--fs-md); text-align: center; padding: 1rem 0; }
+.or-foot { margin: 0; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; }
 .or-foot b { color: var(--mist); font-weight: 500; }
 
 /* The provider ledger under a model: the one detailed surface on this tab. */
 .or-drawer {
-  margin: 0 0.85rem 0.85rem 3.3rem; padding: 0.75rem 0.85rem; border-radius: 10px;
+  margin: 0 0.85rem 0.85rem 3.3rem; padding: 0.75rem 0.85rem; border-radius: var(--radius-md);
   background: var(--ink); border: 1px solid var(--line); display: grid; gap: 0.65rem;
   animation: or-open var(--dur-2) var(--ease-glide);
 }
 @keyframes or-open { from { opacity: 0; transform: translateY(-4px); } }
 .or-drawer-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 1rem; }
-.or-drawer-note { margin: 0; color: var(--mute); font-size: 0.82rem; }
-.or-drawer-title { margin: 0; color: var(--mist); font-size: 0.88rem; font-weight: 500; }
-.or-drawer-order { margin: 0; color: var(--mute); font-size: 0.76rem; }
+.or-drawer-note { margin: 0; color: var(--mute); font-size: var(--fs-md); }
+.or-drawer-title { margin: 0; color: var(--mist); font-size: var(--fs-base); font-weight: 500; }
+.or-drawer-order { margin: 0; color: var(--mute); font-size: var(--fs-sm); }
 :where(html:not(.is-chat-root)) .or-drawer-note.bad { color: var(--fault); }
 .or-prov-scroll { overflow-x: auto; }
-.or-prov { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-.or-prov th { text-align: left; color: var(--mute); font-weight: 400; font-size: 0.74rem; padding: 0 0.5rem 0.35rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.or-prov { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+.or-prov th { text-align: left; color: var(--mute); font-weight: 400; font-size: var(--fs-xs); padding: 0 0.5rem 0.35rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .or-prov td { padding: 0.4rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); cursor: pointer; }
 .or-prov tr:last-child td { border-bottom: 0; }
 .or-prov tbody tr:hover { background: color-mix(in srgb, var(--raise) 60%, transparent); }
@@ -188,7 +162,7 @@
 .or-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .or-tags:empty { display: none; }
 .or-tag {
-  padding: 0.05rem 0.4rem; border: 1px solid var(--line); border-radius: 999px;
+  padding: 0.05rem 0.4rem; border: 1px solid var(--line); border-radius: var(--radius-pill);
   color: color-mix(in srgb, var(--mist) 80%, transparent); font: 0.64rem/1.4 var(--mono); white-space: nowrap;
 }
 .or-tag.quiet { color: var(--mute); }
@@ -199,15 +173,15 @@
 .or-prov.no-speed .or-c-speed, .or-prov.no-wait .or-c-wait { display: none; }
 .or-prov input {
   appearance: none; -webkit-appearance: none; width: 1.05rem; height: 1.05rem; margin: 0; cursor: pointer;
-  border: 1px solid var(--line); border-radius: 5px; background: var(--raise);
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raise);
   transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease;
 }
 .or-prov input:checked { border-color: var(--brass); background: var(--brass); box-shadow: inset 0 0 0 2.5px var(--ink); }
 :where(html:not(.is-chat-root)) .or-prov-name a { color: var(--mist); text-decoration: none; }
 :where(html:not(.is-chat-root)) .or-prov-name a:hover { text-decoration: underline; }
-:where(html:not(.is-chat-root)) .or-sub { color: var(--mute); font-family: var(--mono); font-size: 0.68rem; }
+:where(html:not(.is-chat-root)) .or-sub { color: var(--mute); font-family: var(--mono); font-size: var(--fs-2xs); }
 :where(html:not(.is-chat-root)) .or-drawer-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.or-drawer-hint { color: var(--mute); font-size: 0.78rem; }
+.or-drawer-hint { color: var(--mute); font-size: var(--fs-sm); }
 .or-drawer-hint.bad { color: var(--fault); }
 
 /* A narrower pane drops the context column first. */
@@ -243,7 +217,7 @@
   .or-prov td { padding: 0; border: 0; }
   .or-prov .or-prov-check { grid-row: 1 / span 4; grid-column: 1; padding-top: 0.1rem; }
   .or-prov .or-prov-name { grid-column: 2 / -1; min-width: 0; }
-  .or-prov td.num { grid-column: auto; text-align: left; font-size: 0.78rem; }
+  .or-prov td.num { grid-column: auto; text-align: left; font-size: var(--fs-sm); }
   .or-prov td.num::before { content: attr(data-k); display: block; color: var(--mute); font: 0.62rem/1.3 var(--sans, inherit); }
   .or-prov.no-cache .or-c-cache, .or-prov.no-ctx .or-c-ctx,
   .or-prov.no-speed .or-c-speed, .or-prov.no-wait .or-c-wait { display: none; }
@@ -254,8 +228,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .or-drawer { animation: none; }
-  .or-switch input::after, .or-toggle input::after { transition: none; }
 }
 
-.or-switch b { font-size: 0.82rem; }
-.or-switch small { font-size: 0.72rem; }
+.or-switch b { font-size: var(--fs-md); }
+.or-switch small { font-size: var(--fs-xs); }

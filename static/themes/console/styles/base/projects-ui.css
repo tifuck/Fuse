@@ -23,7 +23,7 @@
   font-family: var(--fp-font);
 }
 :where(html.is-chat-root[data-chat-view="console"]) .fp-dialog[open] { display: flex; animation: fp-in var(--dur-2, 180ms) var(--ease-snap, ease-out); }
-:where(html.is-chat-root[data-chat-view="console"]) .fp-dialog::backdrop { background: color-mix(in srgb, var(--ink) 62%, transparent); }
+:where(html.is-chat-root[data-chat-view="console"]) .fp-dialog::backdrop { background: var(--scrim); }
 html:where(.is-chat-root[data-chat-view="console"])[data-chat-view="console"] body.is-chat .fp-dialog { --fp-font: var(--mono); --fp-radius: 4px; }
 @keyframes fp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 :where(html.is-chat-root[data-chat-view="console"]) .fp-dialog :is(button, input, select, label) { font-family: inherit; }
@@ -44,8 +44,6 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-view="console"] bo
   margin: 0;
   color: var(--mute);
   font: 500 0.66rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .fp-head h2 { margin: 0.15rem 0 0; font: 600 1.05rem/1.25 var(--fp-font); letter-spacing: -0.01em; }
 :where(html.is-chat-root[data-chat-view="console"]) .fp-back[hidden] { display: none; }
@@ -218,8 +216,6 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-view="console"] bo
   padding: 0;
   color: var(--mute);
   font: 500 0.7rem/1.2 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .fp-field-wide { grid-column: 1 / -1; }
 :where(html.is-chat-root[data-chat-view="console"]) .fp-field :is(input, select) { width: 100%; min-width: 0; }

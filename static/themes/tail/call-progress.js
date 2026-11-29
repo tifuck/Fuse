@@ -353,7 +353,7 @@ function consoleAgentNoticeHtml(trace, key) {
     const hidden = Math.max(0, filled.length - show);
     const text = (rows) => `<div class="chat-console-report">${rows.map((line) => `<div>${deps.escapeHtml(line) || " "}</div>`).join("")}</div>`;
     const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open agent">Open<span class="chat-open-target">&nbsp;agent ↗</span></button>`
+      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent ↗</span></button>`
       : "";
     const preview = lines.length
       ? `<div class="chat-console-hang is-expanded${hidden ? " is-event-preview" : ""}"><div class="chat-console-hang-body">${text(filled.slice(0, show))}` +
@@ -455,7 +455,7 @@ function ccAgentsGroupHtml(agents, live) {
       // What a running child is doing goes under its row.
       const status = presentation.running ? (background ? "Running in the background" : ccAgentLastCall(trace.agent_recent) || "Initializing…") : "";
       return (
-        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${presentation.failed ? " is-error" : ""}${presentation.interrupted && !presentation.running ? " is-stopped" : ""}" data-open-agent="${deps.escapeHtml(trace.child_id || "")}">` +
+        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${presentation.failed ? " is-error" : ""}${presentation.interrupted && !presentation.running ? " is-stopped" : ""}"${trace.child_id ? ` data-open-agent="${deps.escapeHtml(trace.child_id)}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
         `<div class="tail-agent-row"><span class="tail-note-call"><span class="tail-note-verb">${deps.escapeHtml(row.type.toLowerCase())}</span>` +
         `<span class="tail-note-subject">${deps.escapeHtml(description || row.type)}</span>${meta ? `<span class="tail-note-meta">${meta}</span>` : ""}</span>` +
         `<span class="tail-note-leader" aria-hidden="true"></span><span class="tail-note-result">${result}</span></div>` +

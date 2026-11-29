@@ -1,6 +1,6 @@
 .chat[data-view="desktop"] .chat-box {
   border-color: var(--console-line);
-  border-radius: 9px;
+  border-radius: var(--dk-fill-r);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
 }
 

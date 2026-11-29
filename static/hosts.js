@@ -195,7 +195,7 @@
       `<span class="hosts-proj-go">New chat →</span>` +
       `</button>` +
       `<button type="button" class="hosts-ibtn" data-edit-project="${host.id}:${p.id}" title="Edit project" aria-label="Edit project ${esc(p.name)}">${ICON.edit}</button>` +
-      `<button type="button" class="hosts-ibtn is-danger" data-del-project="${host.id}:${p.id}" title="Remove project" aria-label="Remove project ${esc(p.name)}">${ICON.x}</button>` +
+      `<button type="button" class="hosts-ibtn is-danger" data-del-project="${host.id}:${p.id}" title="Delete project" aria-label="Delete project ${esc(p.name)}">${ICON.x}</button>` +
       `</li>`
     );
   }
@@ -315,7 +315,7 @@
     parts.push(
       `<section class="hosts-projects" aria-label="Projects on ${esc(host.alias)}">` +
       `<div class="hosts-sub"><h3>Projects <span>${projects.length}</span></h3>` +
-      `<button type="button" class="btn sm ghost" data-add-project="${host.id}">+ Add project</button>` +
+      `<button type="button" class="btn sm ghost" data-add-project="${host.id}">Add project</button>` +
       `</div>` +
       (projects.length
         ? `<ul class="hosts-proj-list">${projects.map((p) => projectRow(host, p)).join("")}</ul>`
@@ -1145,7 +1145,7 @@
         const [hid, pid] = delProj.getAttribute("data-del-project").split(":");
         const host = findHost(hid);
         const p = host && (host.projects || []).find((x) => String(x.id) === String(pid));
-        const label = p ? `"${p.name}"` : "this project";
+        const label = p ? `“${p.name}”` : "this project";
         if (!(await ask(`Delete project ${label} and its chats? The folder on the machine is not touched.`, { confirmLabel: "Delete", danger: true }))) return;
         await api(`/hosts/${hid}/projects/${pid}?sessions=delete`, { method: "DELETE" });
         await reload();

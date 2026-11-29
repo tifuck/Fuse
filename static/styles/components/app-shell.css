@@ -37,7 +37,7 @@ body.is-settings .stage-inner {
   width: 2.25rem;
   height: 2.25rem;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--mist);
   touch-action: manipulation;
 }
@@ -86,7 +86,7 @@ body.is-nav .nav-toggle-close { display: block; }
   margin: 0.28rem 0 0;
   max-width: 54ch;
   color: var(--mute);
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
   overflow-wrap: anywhere;
 }
 .page-actions {
@@ -141,7 +141,7 @@ body.is-auth .stage-inner {
   width: min(22.5rem, 100%);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius);
   padding: 1.75rem 1.75rem 1.5rem;
 }
 .auth-card h2 {

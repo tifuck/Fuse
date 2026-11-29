@@ -38,25 +38,25 @@
 .copy { cursor: pointer; }
 .copy:hover { color: var(--steel); }
 .copy.ok { color: var(--ok); }
-.key { font-size: 0.8rem; }
+.key { font-size: var(--fs-sm); }
 
 .code-chip {
   display: block;
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 0.65rem 0.75rem;
   overflow-wrap: anywhere;
   word-break: break-all;
 }
 .code-block {
   font-family: var(--mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 0.85rem 0.9rem;
   overflow-x: auto;
   white-space: pre;
@@ -74,9 +74,9 @@
 }
 .pill {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   padding: 0.28rem 0.55rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--raise);
   border: 1px solid var(--line);
   color: var(--mist);

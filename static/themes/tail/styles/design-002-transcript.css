@@ -253,7 +253,7 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step.is-running .chat-
 
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step-open { grid-row: 1; border: 0; text-transform: none; font-size: calc(0.75rem * var(--chat-text-scale, 1)); color: var(--cli-secondary); }
 
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step-head:has(:focus-visible) { outline: 1px solid var(--brass); outline-offset: 3px; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step-head:has(:focus-visible) { outline: 2px solid var(--tl-ring); outline-offset: 3px; }
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step-head :focus-visible { outline: none; }
 
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step :is(.chat-step-toggle, .chat-step-static) { background: none; }

@@ -133,7 +133,7 @@
     content: attr(data-label);
     color: var(--mute);
     font-family: var(--mono);
-    font-size: 0.62rem;
+    font-size: var(--fs-2xs);
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
@@ -145,7 +145,7 @@
   :where(html:not(.is-chat-root)) .log tbody tr:not(.probe-row) td:first-child {
     display: block;
     font-weight: 700;
-    font-size: 0.92rem;
+    font-size: var(--fs-base);
     padding-bottom: 0.35rem;
     color: var(--mist);
   }
@@ -168,7 +168,7 @@
   .agent-prompt { grid-template-columns: minmax(0, 1fr); }
   .provider-row { grid-template-columns: minmax(0, 1fr); gap: 0.85rem; }
   .param-row { grid-template-columns: 5.5rem 4rem minmax(0, 1fr); gap: 0.6rem; }
-  .code-frame pre { font-size: 0.68rem; }
+  .code-frame pre { font-size: var(--fs-2xs); }
   .error-grid { grid-template-columns: minmax(0, 1fr); }
   .error-grid > div:nth-child(odd), .error-grid > div:nth-child(even) { padding-left: 0; padding-right: 0; border-left: 0; }
   .docs-callout a { width: 100%; margin-left: 0; }

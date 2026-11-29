@@ -44,14 +44,14 @@
   font-size: 0.82em;
   padding: calc(0.08rem * var(--chat-text-scale, 1)) calc(0.32rem * var(--chat-text-scale, 1));
   background: var(--raise);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 :where(html:not(.is-chat-root)) .chat-code {
   margin: calc(0.75rem * var(--chat-text-scale, 1)) 0;
   overflow: hidden;
   background: #141816;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
 }
 :where(html:not(.is-chat-root)) .chat-code-head {
   display: flex;
@@ -133,7 +133,7 @@
 :where(html:not(.is-chat-root)) .chat-md-details {
   margin: calc(0.7rem * var(--chat-text-scale, 1)) 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 0.35rem 0.7rem 0.55rem;
 }
 :where(html:not(.is-chat-root)) .chat-md-details summary {
@@ -207,7 +207,7 @@
   padding: 0.2rem 0.25rem 0.4rem;
   color: var(--steel);
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: var(--fs-2xs);
 }
 :where(html:not(.is-chat-root)) .chat-sync [data-sync-label] {
   display: inline-flex;

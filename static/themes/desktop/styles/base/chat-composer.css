@@ -103,7 +103,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--dk-pop-shadow);
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop[hidden] { display: none !important; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop button {
@@ -231,7 +231,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--dk-pop-shadow);
   overflow: hidden;
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-slash[hidden],
@@ -302,7 +302,7 @@
   white-space: nowrap;
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-slash-item.is-off {
-  opacity: 0.48;
+  opacity: var(--dk-disabled);
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-slash-item.is-empty {
   color: var(--mute);
@@ -393,14 +393,14 @@
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(6, 7, 6, 0.66);
+  background: color-mix(in srgb, var(--ink) 66%, transparent);
   color: var(--mist);
   line-height: 0;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
   opacity: 0;
   transform: scale(0.92);
   touch-action: manipulation;
-  transition: opacity 120ms ease, transform 120ms ease, background var(--dur-hover) ease;
+  transition: opacity var(--dur-1) ease, transform var(--dur-1) ease, background var(--dur-hover) ease;
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file.is-file .chat-user-file-x {
   top: 50%;
@@ -420,7 +420,7 @@
   opacity: 1;
   transform: none;
 }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file-x:hover { background: rgba(6, 7, 6, 0.88); color: var(--brass); }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file-x:hover { background: color-mix(in srgb, var(--ink) 88%, transparent); color: var(--brass); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file.is-file .chat-user-file-x:hover { background: var(--ink); color: var(--mist); }
 /* Code boxes in the composer (static/chat/composer/blocks.js): prose fields
    and code boxes stand in for #chat-input while the message has a fence. */

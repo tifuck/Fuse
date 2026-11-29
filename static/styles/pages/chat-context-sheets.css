@@ -5,7 +5,7 @@
   z-index: 20;
   border: 0;
   padding: 0;
-  background: rgb(8 10 9 / 55%);
+  background: var(--scrim);
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .chat-sheet-backdrop[hidden] { display: none !important; }
@@ -28,8 +28,8 @@
   padding: 0;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-modal);
   max-height: none;
   animation: none;
 }
@@ -56,7 +56,7 @@
   display: block;
   margin-top: 0.2rem;
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   line-height: 1.4;
 }
 :where(html:not(.is-chat-root)) .chat-menu-close {
@@ -69,7 +69,7 @@
   min-height: 2.25rem;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--chat-secondary, var(--mute));
   line-height: 0;
@@ -78,7 +78,7 @@
 @media (hover: hover) {
   :where(html:not(.is-chat-root)) .chat-menu-close:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 8%, transparent); }
 }
-:where(html:not(.is-chat-root)) .chat-menu-close:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+:where(html:not(.is-chat-root)) .chat-menu-close:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 :where(html:not(.is-chat-root)) .chat-menu-close svg { display: block; }
 :where(html:not(.is-chat-root)) .chat-sheet-body {
   flex: 1;
@@ -98,7 +98,7 @@
 }
 :where(html:not(.is-chat-root)) .chat-sheet .chat-memory-field > span {
   font-family: var(--sans);
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
   letter-spacing: 0;
   text-transform: none;
   color: var(--chat-secondary);
@@ -116,7 +116,7 @@
   margin: 0;
   flex-shrink: 0;
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   line-height: 1.45;
 }
 :where(html:not(.is-chat-root)) .chat-skills-body {
@@ -193,7 +193,7 @@
   :where(html:not(.is-chat-root)) .settings-bar .chat-bar-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 0.88rem;
+    font-size: var(--fs-base);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -201,7 +201,7 @@
   :where(html:not(.is-chat-root)) .settings-tools { margin-bottom: 0.65rem; }
 
   :where(html:not(.is-chat-root)) .settings-scroll { padding: 0.7rem 0.9rem 2.25rem; }
-  :where(html:not(.is-chat-root)) .settings-lead { font-size: 0.82rem; max-width: none; margin-bottom: 0.7rem; }
+  :where(html:not(.is-chat-root)) .settings-lead { font-size: var(--fs-md); max-width: none; margin-bottom: 0.7rem; }
   :where(html:not(.is-chat-root)) .settings-shell .chat-history-backdrop {
     display: none;
     position: absolute;
@@ -210,7 +210,7 @@
     border: 0;
     border-radius: 0;
     padding: 0;
-    background: rgb(0 0 0 / 45%);
+    background: var(--scrim);
     cursor: pointer;
     touch-action: manipulation;
   }
@@ -262,7 +262,7 @@
   :where(html:not(.is-chat-root)) .chat-sheet-head p { font-size: 1rem; }
   :where(html:not(.is-chat-root)) .chat-sheet-head span {
     margin-top: 0.1rem;
-    font-size: 0.72rem;
+    font-size: var(--fs-xs);
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
@@ -312,12 +312,12 @@
   }
   :where(html:not(.is-chat-root)) .chat-sheet textarea:focus,
 :where(html:not(.is-chat-root)) .chat-sheet textarea:focus-visible {
-    outline: 2px solid var(--steel);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 0;
   }
   :where(html:not(.is-chat-root)) .chat-sheet-note {
     overflow-wrap: anywhere;
-    font-size: 0.75rem;
+    font-size: var(--fs-sm);
     line-height: 1.45;
   }
   :where(html:not(.is-chat-root)) .chat-sheet .skills-row {
@@ -326,7 +326,7 @@
   }
   :where(html:not(.is-chat-root)) .chat-sheet .skills-row-actions { grid-column: 2; }
   :where(html:not(.is-chat-root)) .chat-sheet .skills-desc {
-    font-size: 0.8rem;
+    font-size: var(--fs-sm);
     -webkit-line-clamp: 4;
   }
   :where(html:not(.is-chat-root)) .chat-sheet .skills-installed { padding: 0.25rem 1rem 0.4rem; }
@@ -367,10 +367,10 @@
   background: none;
   color: var(--mute);
   font-family: var(--sans);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   line-height: 1;
   padding: 0.5rem 0.75rem;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
 }
@@ -391,7 +391,7 @@
   margin: 0;
   flex-shrink: 0;
   color: var(--mute);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 :where(html:not(.is-chat-root)) .chat-context-eg {
@@ -399,7 +399,7 @@
   margin-top: 0.15rem;
   color: var(--chat-secondary);
   font-family: var(--mono);
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -411,7 +411,7 @@
   flex: 1;
   min-height: 7rem;
 }
-:where(html:not(.is-chat-root)) .chat-context-panel [data-agents-body] { font-family: var(--mono); font-size: 0.8rem; }
+:where(html:not(.is-chat-root)) .chat-context-panel [data-agents-body] { font-family: var(--mono); font-size: var(--fs-sm); }
 :where(html:not(.is-chat-root)) .chat-context-panel .chat-memory-switch { flex-shrink: 0; }
 :where(html:not(.is-chat-root)) .chat-context-panel .chat-memory-switch:has(input:disabled) { opacity: 0.7; }
 :where(html:not(.is-chat-root)) .chat-agents-foot {
@@ -428,8 +428,8 @@
     gap: 0.75rem;
   }
   :where(html:not(.is-chat-root)) .chat-sheet.chat-memory .chat-sheet-body > * + * { margin-top: 0; }
-  :where(html:not(.is-chat-root)) .chat-context-tab { padding: 0.55rem 0.85rem; font-size: 0.9rem; }
-  :where(html:not(.is-chat-root)) .chat-context-desc { font-size: 0.82rem; }
+  :where(html:not(.is-chat-root)) .chat-context-tab { padding: 0.55rem 0.85rem; font-size: var(--fs-base); }
+  :where(html:not(.is-chat-root)) .chat-context-desc { font-size: var(--fs-md); }
   :where(html:not(.is-chat-root)) .chat-context-panel .chat-memory-field textarea { min-height: 9rem; }
 }
 @media (max-width: 800px) {
@@ -454,7 +454,7 @@
   overflow: auto;
   padding: 0.65rem 0.75rem;
   border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--raise) 78%, var(--ink));
   color: var(--chat-tool);
   font-family: var(--mono);
@@ -464,6 +464,6 @@
   overflow-wrap: anywhere;
 }
 :where(html:not(.is-chat-root)) .chat-tool-command { color: var(--chat-tool); }
-:where(html:not(.is-chat-root)) .chat-tool-command + .chat-tool-out { margin-top: 0; border-top: 0; border-radius: 0 0 8px 8px; }
-:where(html:not(.is-chat-root)) .chat-tool-command:has(+ .chat-tool-out) { border-radius: 8px 8px 0 0; }
+:where(html:not(.is-chat-root)) .chat-tool-command + .chat-tool-out { margin-top: 0; border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); }
+:where(html:not(.is-chat-root)) .chat-tool-command:has(+ .chat-tool-out) { border-radius: var(--radius-md) var(--radius-md) 0 0; }
 

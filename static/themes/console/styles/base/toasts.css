@@ -32,7 +32,7 @@
   border: 1px solid var(--line);
   border-left: 3px solid var(--toast-tone);
   border-radius: var(--radius);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
   pointer-events: auto;
   touch-action: pan-y;
@@ -99,7 +99,7 @@
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-toast-act:empty { display: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-toast.is-link .fuse-toast-body { cursor: pointer; }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-toast.is-link:hover { border-color: var(--mute); border-left-color: var(--toast-tone); }
-:where(html.is-chat-root[data-chat-view="console"]) .fuse-toast.is-link .fuse-toast-body:focus-visible { outline: 2px solid var(--focus, var(--mist)); outline-offset: 3px; border-radius: 2px; }
+:where(html.is-chat-root[data-chat-view="console"]) .fuse-toast.is-link .fuse-toast-body:focus-visible { outline: var(--con-ring); outline-offset: 3px; border-radius: 2px; }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-toast-x {
   flex: 0 0 auto;
   display: grid;
@@ -121,7 +121,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--panel);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
   font: inherit;
   font-size: 0.78rem;
@@ -130,7 +130,7 @@
 }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-toasts.is-folded > .fuse-toast:not(:first-child) { display: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-toasts.is-folded > .fuse-toast:first-child {
-  box-shadow: 0 6px 0 -3px var(--panel), 0 6px 0 -2px var(--line), 0 12px 32px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 6px 0 -3px var(--panel), 0 6px 0 -2px var(--line), var(--shadow-pop);
 }
 @keyframes fuse-toast-in {
   from { opacity: 0; transform: translateY(-6px); }

@@ -57,7 +57,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   background: color-mix(in srgb, var(--panel) 96%, var(--ink));
-  box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-pop);
   font-style: normal;
   text-align: left;
   overflow-y: auto;

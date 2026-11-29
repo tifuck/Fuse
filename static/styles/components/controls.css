@@ -1,22 +1,22 @@
 /* —— Type helpers —— */
 .eyebrow {
   font-family: var(--mono);
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--brass);
   margin: 0;
 }
 .lede { max-width: 36ch; color: var(--mute); margin: 0; }
-.aside { font-size: 0.9rem; color: var(--mute); margin: 1rem 0 0; }
+.aside { font-size: var(--fs-base); color: var(--mute); margin: 1rem 0 0; }
 .err, .callout.fault { color: var(--fault); }
 .ok, .callout.ok { color: var(--ok); }
 .callout {
   margin: 0 0 0.85rem;
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
 }
-.empty { color: var(--mute); margin: 0; font-size: 0.9rem; }
-.mono { font-family: var(--mono); font-size: 0.8125rem; }
+.empty { color: var(--mute); margin: 0; font-size: var(--fs-base); }
+.mono { font-family: var(--mono); font-size: var(--fs-sm); }
 .wrap { overflow-wrap: anywhere; word-break: break-all; }
 .nows { white-space: nowrap; }
 
@@ -29,16 +29,17 @@
   height: var(--control);
   padding: 0 0.95rem;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--brass);
-  color: var(--ink);
+  color: var(--on-brass, var(--ink));
   font-weight: 700;
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
 }
-.btn:hover { filter: brightness(1.06); color: var(--ink); }
+.btn:hover { filter: brightness(1.1); color: var(--on-brass, var(--ink)); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
 .btn.ghost {
   background: transparent;
   color: var(--mist);
@@ -47,7 +48,7 @@
   filter: none;
 }
 .btn.ghost:hover {
-  background: var(--raise);
+  background: color-mix(in srgb, var(--mist) 8%, transparent);
   border-color: color-mix(in srgb, var(--mist) 22%, transparent);
   color: var(--mist);
   filter: none;
@@ -66,7 +67,7 @@
 .btn.sm {
   height: 1.9rem;
   padding: 0 0.7rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 .btn:disabled,
 .btn[disabled] {
@@ -97,7 +98,7 @@
 }
 .btn.is-done:disabled { opacity: 1; }
 
-label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.9rem; color: var(--mute); }
+label { display: flex; flex-direction: column; gap: 0.35rem; font-size: var(--fs-base); color: var(--mute); }
 label.check {
   flex-direction: row;
   align-items: center;
@@ -121,9 +122,9 @@ label.pool-switch {
   width: auto;
   margin: 0;
   padding: 0.22rem 0.7rem 0.22rem 0.45rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mist);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
@@ -146,16 +147,23 @@ form.stack .btn { align-self: flex-start; }
 input, select, textarea {
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 0.6rem 0.75rem;
   color: var(--mist);
   width: 100%;
 }
 input::placeholder, textarea::placeholder { color: color-mix(in srgb, var(--mute) 88%, var(--mist)); }
-input:focus, select:focus, textarea:focus {
-  border-color: var(--steel);
-  outline: none;
+input:focus, select:focus, textarea:focus { outline: none; }
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent);
 }
+input:disabled, select:disabled, textarea:disabled,
+input[readonly], textarea[readonly] {
+  background-color: color-mix(in srgb, var(--raise) 45%, var(--panel));
+  color: var(--mute);
+}
+input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
 select {
   appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, var(--mute) 50%),
@@ -172,9 +180,9 @@ textarea { min-height: 8rem; resize: vertical; }
   align-items: center;
   height: 1.35rem;
   padding: 0 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   background: var(--raise);
@@ -208,3 +216,128 @@ textarea { min-height: 8rem; resize: vertical; }
   box-shadow: inset 2px 0 0 var(--fault);
 }
 
+/* —— Shared controls ——
+   One look per kind of control, by grouped selectors; a page's own file adds
+   only what differs. Off /chat, whose themes draw their own. */
+/* Tabs */
+:where(html:not(.is-chat-root)) :is(.skills-tab, .proj-tab) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 1.9rem;
+  padding: 0 0.7rem;
+  border: 0;
+  background: transparent;
+  color: var(--mute);
+  font: var(--fs-sm)/1 var(--mono);
+  cursor: pointer;
+}
+:where(html:not(.is-chat-root)) :is(.skills-tab, .proj-tab) span { opacity: 0.7; font-size: var(--fs-xs); }
+:where(html:not(.is-chat-root)) :is(.skills-tab, .proj-tab):hover { color: var(--mist); background: var(--raise); }
+:where(html:not(.is-chat-root)) :is(.skills-tab, .proj-tab).is-on { color: var(--brass); background: color-mix(in srgb, var(--brass) 12%, transparent); }
+/* Segmented: one choice of a few, the chosen one raised. */
+:where(html:not(.is-chat-root)) :is(.interval, .or-seg) {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+:where(html:not(.is-chat-root)) :is(.interval, .or-seg) button {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--mute);
+  cursor: pointer;
+}
+:where(html:not(.is-chat-root)) :is(.interval, .or-seg) button:hover { color: var(--mist); }
+:where(html:not(.is-chat-root)) :is(.interval, .or-seg) button.on { background: var(--raise); color: var(--mist); }
+/* Switches: a pill over a real checkbox. */
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]) {
+  position: relative;
+  flex: 0 0 auto;
+  width: 2.1rem;
+  height: 1.2rem;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--mute) 28%, var(--ink));
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease;
+}
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"])::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 50%;
+  background: var(--mist);
+  transform: translateY(-50%);
+  transition: transform var(--dur-1) var(--ease-snap);
+}
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):checked { border-color: var(--brass); background: var(--brass); }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):checked::after { background: var(--on-brass, var(--ink)); transform: translate(0.88rem, -50%); }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; box-shadow: none; }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):disabled { opacity: 0.5; cursor: default; }
+/* Icon buttons: one square, quiet until pointed at. */
+.modal-x,
+:where(html:not(.is-chat-root)) :is(.fp-back, .fp-close, .fuse-toast-x, .skills-lib-x, .skills-lib-back, .hosts-ibtn, .proj-more) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--mute);
+  cursor: pointer;
+}
+.modal-x:hover,
+:where(html:not(.is-chat-root)) :is(.fp-back, .fp-close, .fuse-toast-x, .skills-lib-x, .skills-lib-back, .hosts-ibtn, .proj-more):hover { background: var(--raise); color: var(--mist); }
+/* Small outlined buttons that are not .btn: the .btn.ghost.sm metrics. */
+:where(html:not(.is-chat-root)) :is(.pool-share, .or-prov-btn, .skills-chip) {
+  display: inline-flex;
+  align-items: center;
+  height: 1.9rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:where(html:not(.is-chat-root)) :is(button.pool-share, .or-prov-btn, .skills-chip):hover {
+  background: color-mix(in srgb, var(--mist) 8%, transparent);
+  border-color: color-mix(in srgb, var(--mist) 22%, transparent);
+  color: var(--mist);
+}
+:where(html:not(.is-chat-root)) :is(.proj-tab, .skills-tab, .interval button, .hosts-ibtn, .fp-back, .fp-close, .modal-x, .pool-share, .or-seg button):disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+/* Disclosure: one chevron for every folded section, turned down when open. */
+:where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log) > summary { list-style: none; }
+:where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log) > summary::-webkit-details-marker { display: none; }
+:where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log) > summary::before {
+  content: "";
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 0.15rem;
+  border-right: 1.5px solid var(--mute);
+  border-bottom: 1.5px solid var(--mute);
+  transform: rotate(-45deg);
+  transition: transform var(--dur-1) var(--ease-snap);
+}
+:where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log)[open] > summary::before { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) {
+  :where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"])::after,
+  :where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log) > summary::before { transition: none; }
+}

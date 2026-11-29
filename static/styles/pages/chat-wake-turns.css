@@ -11,11 +11,11 @@
   margin: 0;
   padding: 0.28rem 0.8rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--panel);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   transform: translateX(calc(-50% - var(--chat-scroll-gutter, 0px) / 2));
   transition:
     opacity var(--dur-2) var(--ease-snap),
@@ -49,9 +49,9 @@
   min-height: 1.9rem;
   padding: 0.22rem 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--chat-secondary);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   text-align: left;
 }
 :where(html:not(.is-chat-root)) .chat-auto-chip:hover { background: var(--raise); color: var(--mist); }
@@ -82,11 +82,11 @@
   margin: 0.45rem 0 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--raise);
   color: var(--chat-secondary);
   font-family: var(--mono);
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -103,7 +103,7 @@
   align-items: center;
   gap: 0.35rem;
   max-width: 100%;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.01em;
   color: var(--chat-secondary);
 }

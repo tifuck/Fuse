@@ -57,7 +57,7 @@
   min-width: 0.95rem;
   height: 0.95rem;
   padding: 0 0.2rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--brass);
   box-shadow: 0 0 0 2px var(--ink);
   color: var(--ink);
@@ -127,14 +127,14 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--mute);
   font: 0.95rem/1 var(--sans);
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .chat .chat-todo-dismiss:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 8%, transparent); }
-:where(html:not(.is-chat-root)) .chat .chat-todo-dismiss:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+:where(html:not(.is-chat-root)) .chat .chat-todo-dismiss:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 /* The page: full width, it opens up out of the composer. The transcript
    makes room for it in the same frame, so the page does not slide (a sliding
@@ -180,7 +180,7 @@
   column-gap: 0.6rem;
   align-items: start;
   padding: 0.1rem 0.5rem;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   transition: background var(--dur-2) ease;
 }
 :where(html:not(.is-chat-root)) .chat .chat-todo-row.is-in-progress { background: color-mix(in srgb, var(--brass) 9%, transparent); }

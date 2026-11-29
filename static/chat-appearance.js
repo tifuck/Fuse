@@ -485,10 +485,10 @@
   }
 
   // The server links the theme, so a switch saves the cookie and reloads.
-  function setView(next) {
+  async function setView(next) {
     if (!VIEWS.includes(next) || next === chosenView) return;
     if (typeof window.fuseUnsaved === "function" && window.fuseUnsaved()
-      && !window.confirm("Switching the layout reloads the page. Unsaved work on it will be lost.")) return;
+      && !(await window.fuseConfirm("Switching the layout reloads the page. Unsaved work on it will be lost.", { confirmLabel: "Switch layout" }))) return;
     const secure = location.protocol === "https:" ? "; secure" : "";
     document.cookie = `${VIEW_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax${secure}`;
     location.reload();

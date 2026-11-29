@@ -23,7 +23,7 @@
   font-family: var(--fp-font);
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-dialog[open] { display: flex; animation: fp-in var(--dur-2, 180ms) var(--ease-snap, ease-out); }
-:where(html.is-chat-root[data-chat-view="desktop"]) .fp-dialog::backdrop { background: color-mix(in srgb, var(--ink) 62%, transparent); }
+:where(html.is-chat-root[data-chat-view="desktop"]) .fp-dialog::backdrop { background: var(--scrim); }
 @keyframes fp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-dialog :is(button, input, select, label) { font-family: inherit; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-shell { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
@@ -43,8 +43,6 @@
   margin: 0;
   color: var(--mute);
   font: 500 0.66rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-head h2 { margin: 0.15rem 0 0; font: 600 1.05rem/1.25 var(--fp-font); letter-spacing: -0.01em; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-back[hidden] { display: none; }
@@ -217,8 +215,6 @@
   padding: 0;
   color: var(--mute);
   font: 500 0.7rem/1.2 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-field-wide { grid-column: 1 / -1; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fp-field :is(input, select) { width: 100%; min-width: 0; }

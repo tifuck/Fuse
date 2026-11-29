@@ -17,8 +17,8 @@ html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
   --dk-canvas: color-mix(in srgb, var(--ink) 96.5%, var(--mist));
   --dk-side: color-mix(in srgb, var(--ink) 98%, var(--mist));
   --dk-raise: color-mix(in srgb, var(--ink) 90%, var(--mist));
-  --dk-card: color-mix(in srgb, var(--ink) 91%, var(--mist));
-  --dk-card-line: color-mix(in srgb, var(--ink) 85%, var(--mist));
+  --dk-card: color-mix(in srgb, var(--ink) 92%, var(--mist));
+  --dk-card-line: color-mix(in srgb, var(--ink) 86%, var(--mist));
   --dk-sel: color-mix(in srgb, var(--ink) 86%, var(--mist));
   --dk-hover: color-mix(in srgb, var(--mist) 6%, transparent);
   --dk-link: var(--steel);
@@ -29,7 +29,9 @@ html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
   --dk-accent: var(--dk-link);
   --dk-ctl-r: 6px;
   --dk-row-r: 7px;
+  --dk-fill-r: 10px;
   --dk-press: color-mix(in srgb, var(--mist) 10%, transparent);
+  --dk-disabled: 0.45;
   --dk-sheet-shadow: 0 20px 52px rgb(0 0 0 / 0.45);
   --dk-pop-a: 64%;
   --dk-sheet-a: 82%;
@@ -37,6 +39,10 @@ html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
   --dk-pop-edge: color-mix(in srgb, var(--mist) 13%, transparent);
   --dk-pop-rim: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 0 0 0.5px rgb(255 255 255 / 0.03);
   --dk-pop-sheen: linear-gradient(rgb(255 255 255 / 0.045), transparent 56px);
+}
+html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-settings {
+  --dk-pop-shadow: 0 10px 28px rgb(0 0 0 / 0.12);
+  --dk-sheet-shadow: 0 16px 40px rgb(0 0 0 / 0.16);
 }
 html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-chat {
   --dk-card: var(--ink);
@@ -84,7 +90,7 @@ html[data-chat-view="desktop"] body.is-settings {
     align-items: center;
     min-height: 28px;
     padding: 0 8px;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     color: var(--mist);
     background: none;
     font: 0.8125rem/1.3 var(--sans);
@@ -93,8 +99,8 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .app-rail-nav a:hover { background: var(--dk-hover); }
   & .settings-shell .app-rail-nav a.on { background: var(--dk-sel); }
   & .settings-shell .app-rail-nav a:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
-  & .user-dock-menu { border: 1px solid var(--dk-card-line); border-radius: 10px; background: var(--dk-card); box-shadow: var(--dk-pop-shadow); }
-  & .user-dock-menu :is(a, button) { border-radius: 6px; }
+  & .user-dock-menu { border: 1px solid var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); box-shadow: var(--dk-pop-shadow); }
+  & .user-dock-menu :is(a, button) { border-radius: var(--dk-ctl-r); }
 
   /* —— Header = the top bar, with its breadcrumb —— */
   & .settings-bar.chat-bar {
@@ -105,7 +111,7 @@ html[data-chat-view="desktop"] body.is-settings {
   }
   & .settings-bar .chat-bar-title { color: var(--mist); font: 500 0.8125rem/1.2 var(--sans); letter-spacing: 0; }
   & .settings-bar .chat-bar-title::before { content: "Fuse  /  " / ""; color: var(--mute); font-weight: 400; white-space: pre; }
-  & .settings-bar .chat-history-toggle { height: 28px; min-width: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--mute); }
+  & .settings-bar .chat-history-toggle { height: 28px; min-width: 28px; padding: 0; border: 0; border-radius: var(--dk-ctl-r); color: var(--mute); }
   & .settings-bar .chat-history-toggle:hover { background: var(--dk-hover); color: var(--mist); }
   /* Touch: the bar and the rail's head clear the notch; the toggle and the rail's links are full taps. */
   @media (max-width: 800px), (pointer: coarse) {
@@ -140,11 +146,11 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell :is(.panel, .metric-card, .uz-card) {
     background: var(--dk-card);
     border: 1px solid var(--dk-card-line);
-    border-radius: 10px;
+    border-radius: var(--dk-fill-r);
     box-shadow: none;
   }
-  & .settings-shell :is(.skills-main, .art-list, .proj-list, .hosts-empty, .uz-facts-box, .uz-key-create, .param-table, .error-grid, .dl-hero, .dl-list, .dl-alt) { border-color: var(--dk-card-line); border-radius: 10px; background: var(--dk-card); overflow: clip; }
-  & .settings-shell :is(.skills-tab, .skills-find, .proj-search, .catalog-find) { border-color: var(--dk-card-line); border-radius: 7px; }
+  & .settings-shell :is(.skills-main, .art-list, .proj-list, .hosts-empty, .uz-facts-box, .uz-key-create, .param-table, .error-grid, .dl-hero, .dl-list, .dl-alt) { border-color: var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); overflow: clip; }
+  & .settings-shell :is(.skills-find, .proj-search, .catalog-find) { border-color: var(--dk-card-line); border-radius: var(--dk-row-r); }
   & .settings-shell .skills-switch, & .settings-shell .skills-switch::after { border-radius: 999px; }
   & .settings-shell :is(.panel h2, .section-heading h2, .uz-card-head h2) { font: 600 0.875rem/1.4 var(--sans); letter-spacing: 0; }
   & .settings-shell :is(.usage-sub, .uz-sub, .set-head p, .set-label span) { color: var(--mute); font-size: 0.78125rem; line-height: 1.5; }
@@ -161,7 +167,7 @@ html[data-chat-view="desktop"] body.is-settings {
     height: auto;
     min-height: 1.25rem;
     padding: 0.05rem 0.45rem;
-    border-radius: 5px;
+    border-radius: var(--dk-ctl-r);
     font: 500 0.6875rem/1.5 var(--sans);
     letter-spacing: 0;
     text-transform: none;
@@ -169,28 +175,28 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .badge { width: fit-content; justify-self: start; align-self: center; }
 
   /* —— Tabs and segmented controls = a native segmented control —— */
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg),
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs),
   & .settings-jump {
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--dk-card-line);
-    border-radius: 8px;
+    border-radius: var(--dk-row-r);
     background: var(--dk-side);
   }
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button),
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button),
   & .settings-jump a {
     height: 26px;
     padding: 0 0.75rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: none;
     color: var(--mute);
     font: 500 0.78125rem/1 var(--sans);
     box-shadow: none;
   }
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button):hover,
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button):hover,
   & .settings-jump a:hover { color: var(--mist); background: var(--dk-hover); }
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button):is(.on, .is-on, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]),
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button):is(.on, .is-on, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]),
   & .settings-jump a.on {
     color: var(--mist);
     background: var(--dk-sel);
@@ -213,9 +219,9 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .sched-table tbody tr.is-open { background: var(--dk-sel); }
 
   /* —— Code, notes —— */
-  & .settings-shell :is(.code-chip, .code-block, .hosts-fingerprint) { background: var(--dk-side); border: 1px solid var(--dk-card-line); border-radius: 7px; }
-  & .settings-shell .callout { border-radius: 8px; font-size: 0.8125rem; }
-  & .docs-toc a { border-radius: 6px; }
+  & .settings-shell :is(.code-chip, .code-block, .hosts-fingerprint) { background: var(--dk-side); border: 1px solid var(--dk-card-line); border-radius: var(--dk-row-r); }
+  & .settings-shell .callout { border-radius: var(--dk-row-r); font-size: 0.8125rem; }
+  & .docs-toc a { border-radius: var(--dk-ctl-r); }
   & .docs-toc a.on { color: var(--mist); background: var(--dk-sel); }
 
   /* Page-head action groups (Sources): a quiet label, then the choices. */
@@ -256,7 +262,7 @@ html[data-chat-view="desktop"] body.is-settings {
 /* —— Controls and dialogs, on these pages and the dialogs chat shares —— */
 html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
   & :is(.settings-shell, dialog.modal, .fp-dialog) .btn {
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     font-family: var(--sans);
     font-weight: 500;
     letter-spacing: 0;
@@ -273,7 +279,7 @@ html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
   & :is(.settings-shell, dialog.modal) .btn:not(.sm) { height: 32px; padding: 0 0.9rem; font-size: 0.8125rem; }
   & :is(.settings-shell, dialog.modal, .fp-dialog) :is(input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"])), select, textarea) {
     border: 1px solid var(--dk-card-line);
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     background-color: var(--dk-side);
     color: var(--mist);
     font-family: var(--sans);
@@ -288,7 +294,7 @@ html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
     margin-right: 0.6rem;
     padding: 0.3rem 0.7rem;
     border: 1px solid var(--dk-card-line);
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: var(--dk-raise);
     color: var(--mist);
     font: 500 0.78125rem var(--sans);
@@ -325,13 +331,13 @@ html[data-chat-view="desktop"] body:is(.is-settings, .is-chat) {
   & dialog.modal .modal-head .metric-label { margin: 0; color: var(--mute); font: 500 0.75rem/1.3 var(--sans); letter-spacing: 0; text-transform: none; }
   & dialog.modal-confirm .modal-shell > .aside { margin-top: 1.1rem; }
   & dialog.modal .modal-actions { justify-content: flex-end; }
-  & :is(.fp-dialog, .fuse-vault) { border-radius: 10px; }
+  & :is(.fp-dialog, .fuse-vault) { border-radius: var(--dk-fill-r); }
   /* A toast is a popover card; its tone stays on the left rule. */
   & .fuse-toast { border-block-color: var(--dk-card-line); border-right-color: var(--dk-card-line); border-radius: 12px; background: var(--dk-card); box-shadow: var(--dk-pop-shadow); }
   & dialog.modal .skills-find input[type="search"],
   & .fp-dialog .fp-search input { min-height: 0; padding: 0; border: 0; background-color: transparent; box-shadow: none; }
-  & .fp-dialog .fp-search { height: 30px; border-radius: 7px; background: var(--dk-side); }
+  & .fp-dialog .fp-search { height: 30px; border-radius: var(--dk-row-r); background: var(--dk-side); }
   & .fp-dialog .fp-search:focus-within { border-color: var(--dk-link); }
-  & .user-dock-nav a { border-radius: 6px; }
+  & .user-dock-nav a { border-radius: var(--dk-ctl-r); }
   & .user-dock-nav a.on { color: var(--mist); background: var(--dk-sel); }
 }

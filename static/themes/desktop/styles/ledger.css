@@ -160,7 +160,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-box {
     overflow: hidden;
     border: 1px solid var(--dk-card-line, var(--line));
-    border-radius: 10px;
+    border-radius: var(--dk-fill-r);
     background: var(--dk-card, var(--panel));
     color: var(--dk-text, var(--mist));
     font-family: var(--code, var(--mono));

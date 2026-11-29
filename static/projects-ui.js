@@ -193,7 +193,7 @@
               `<li><button type="button" class="fp-card${on ? " is-current" : ""}" data-fp-pick="${esc(key)}"${on ? ' aria-current="true"' : ""} title="${esc(`${p.name} on ${host.alias || "machine"}: ${p.remote_path}`)}">` +
               icon(p, { size: 18 }) +
               `<span class="fp-card-name"><span class="fp-card-title">${esc(p.name)}</span>${p.permission_mode === "read_only" ? '<span class="fp-badge">Read-only</span>' : ""}</span>` +
-              `<span class="fp-card-count">${count ? `${count} ${count === 1 ? "session" : "sessions"}` : "No sessions"}</span>` +
+              `<span class="fp-card-count">${count ? `${count} ${count === 1 ? "chat" : "chats"}` : "No chats"}</span>` +
               `<span class="fp-card-host${offline ? " is-off" : ""}"><span class="fp-card-dot" aria-hidden="true"></span>` +
               `<span class="fp-card-alias">${esc(host.alias || "machine")}${offline ? '<span class="visually-hidden"> (offline)</span>' : ""}</span>` +
               `<span class="fp-card-path">${esc(p.remote_path)}</span></span>` +

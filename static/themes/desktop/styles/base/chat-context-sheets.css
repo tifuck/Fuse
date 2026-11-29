@@ -22,7 +22,7 @@
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  width: min(48rem, calc(100% - 3.5rem));
+  width: min(54rem, calc(100% - 3.5rem));
   height: min(42rem, calc(100% - 4.5rem));
   min-height: 0;
   overflow: hidden;
@@ -31,7 +31,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--dk-sheet-shadow);
   max-height: none;
   animation: none;
 }
@@ -78,7 +78,7 @@
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
 }
 @media (hover: hover) {
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 8%, transparent); }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close:hover { color: var(--mist); background: var(--dk-hover); }
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: -2px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close svg { display: block; }
@@ -210,7 +210,7 @@
     border: 0;
     border-radius: 0;
     padding: 0;
-    background: rgb(0 0 0 / 45%);
+    background: var(--scrim);
     cursor: pointer;
     touch-action: manipulation;
   }

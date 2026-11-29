@@ -79,7 +79,7 @@
   height: 2.3rem;
   padding: 0 0.7rem;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--chat-secondary);
 }
 :where(html:not(.is-chat-root)) .settings-bar .chat-history-toggle:hover { color: var(--brass); background: var(--raise); }
@@ -105,7 +105,7 @@
   margin: 0 0 0.7rem;
   max-width: 62ch;
   color: var(--mute);
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
   line-height: 1.4;
 }
 :where(html:not(.is-chat-root)) .settings-lead:empty,
@@ -120,7 +120,7 @@
   overflow-y: auto;
   padding: 0.2rem 0.55rem 0.85rem;
 }
-:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a { border-radius: 5px; }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a { border-radius: var(--radius-sm); }
 @media (min-width: 801px) {
   :where(html:not(.is-chat-root)) .settings-shell.history-collapsed { grid-template-columns: 0 minmax(0, 1fr); }
   :where(html:not(.is-chat-root)) .settings-shell.history-collapsed .app-rail { display: none; }
@@ -143,10 +143,10 @@
   height: 1.85rem;
   padding: 0 0.7rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mute);
   text-decoration: none;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 :where(html:not(.is-chat-root)) .settings-jump a:hover { color: var(--mist); background: var(--raise); }
 
@@ -160,7 +160,7 @@ body.is-settings .panel.set { padding: 0; }
 :where(html:not(.is-chat-root)) .set { scroll-margin-top: 0.75rem; }
 .set-head { padding: 0.9rem 1.1rem 0.8rem; }
 .set-head h2 { margin: 0; }
-.set-head p { margin: 0.3rem 0 0; max-width: 68ch; color: var(--mute); font-size: 0.82rem; line-height: 1.45; }
+.set-head p { margin: 0.3rem 0 0; max-width: 68ch; color: var(--mute); font-size: var(--fs-md); line-height: 1.45; }
 .set-row {
   display: grid;
   grid-template-columns: minmax(12rem, 19rem) minmax(0, 46rem);
@@ -168,8 +168,8 @@ body.is-settings .panel.set { padding: 0; }
   padding: 0.9rem 1.1rem;
   border-top: 1px solid var(--line);
 }
-.set-label strong { display: block; color: var(--mist); font-size: 0.86rem; font-weight: 500; overflow-wrap: anywhere; }
-.set-label span { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.78rem; line-height: 1.45; overflow-wrap: anywhere; }
+.set-label strong { display: block; color: var(--mist); font-size: var(--fs-md); font-weight: 500; overflow-wrap: anywhere; }
+.set-label span { display: block; margin-top: 0.2rem; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
 .set-control { display: flex; flex-direction: column; align-items: flex-start; gap: 0.55rem; min-width: 0; }
 :where(html:not(.is-chat-root)) .set-control > label:not(.check),
 :where(html:not(.is-chat-root)) .set-control > input,
@@ -178,12 +178,12 @@ body.is-settings .panel.set { padding: 0; }
 .set-control textarea { min-height: 6.5rem; }
 :where(html:not(.is-chat-root)) .set-control > label:has(> input:not([type="checkbox"])) { width: min(100%, 26rem); align-self: flex-start; }
 .set-control .code-chip { margin: 0; overflow-wrap: anywhere; }
-.set-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: var(--mute); font-size: 0.86rem; }
+.set-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: var(--mute); font-size: var(--fs-md); }
 :where(html:not(.is-chat-root)) .set-inline input[type="number"] { width: 6rem; }
 .set-inline select { width: auto; }
 :where(html:not(.is-chat-root)) .set-control .is-off { opacity: 0.5; }
-.set-note { margin: 0 0 0.9rem; color: var(--mute); font-size: 0.84rem; }
-.set-value { margin: 0; color: var(--mist); font-size: 0.88rem; overflow-wrap: anywhere; }
+.set-note { margin: 0 0 0.9rem; color: var(--mute); font-size: var(--fs-md); }
+.set-value { margin: 0; color: var(--mist); font-size: var(--fs-base); overflow-wrap: anywhere; }
 .set-foot {
   display: flex;
   flex-wrap: wrap;
@@ -193,7 +193,7 @@ body.is-settings .panel.set { padding: 0; }
   border-top: 1px solid var(--line);
 }
 :where(html:not(.is-chat-root)) .set-foot .callout { margin: 0; }
-.set-status { margin: 0; color: var(--mute); font-size: 0.8rem; }
+.set-status { margin: 0; color: var(--mute); font-size: var(--fs-sm); }
 .set-status:empty { display: none; }
 :where(html:not(.is-chat-root)) .set-status.is-ok { color: var(--ok); }
 :where(html:not(.is-chat-root)) .set-status.is-fault { color: var(--fault); }
@@ -206,8 +206,8 @@ body.is-settings .panel.set { padding: 0; }
    size whatever it holds: a shown value scrolls inside it. */
 .set-secrets { border-top: 1px solid var(--line); }
 .set-secrets-head { padding: 0.9rem 1.1rem 0.75rem; }
-.set-secrets-head strong { display: block; color: var(--mist); font-size: 0.86rem; font-weight: 500; }
-.set-secrets-head span { display: block; margin-top: 0.2rem; max-width: 68ch; color: var(--mute); font-size: 0.78rem; line-height: 1.45; }
+.set-secrets-head strong { display: block; color: var(--mist); font-size: var(--fs-md); font-weight: 500; }
+.set-secrets-head span { display: block; margin-top: 0.2rem; max-width: 68ch; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; }
 .set-secret {
   display: grid;
   grid-template-columns: minmax(12rem, 19rem) minmax(0, 26rem) minmax(0, 1fr);
@@ -219,7 +219,7 @@ body.is-settings .panel.set { padding: 0; }
 .set-secret-name { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); gap: 0.65rem; align-items: start; min-width: 0; padding-top: 0.45rem; }
 .set-secret-name > input { margin: 0.1rem 0 0; }
 .set-secret-name strong { display: block; color: var(--mist); font: 500 0.82rem/1.3 var(--mono); overflow-wrap: anywhere; }
-.set-secret-name span { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.78rem; line-height: 1.4; }
+.set-secret-name span { display: block; margin-top: 0.2rem; color: var(--mute); font-size: var(--fs-sm); line-height: 1.4; }
 .set-secret-name .set-secret-place { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .set-secret-value { min-width: 0; }
 .set-secret-field { position: relative; }
@@ -232,7 +232,7 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"] {
   margin: 0;
   padding-right: 2.7rem;
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   text-overflow: ellipsis;
 }
 html body.is-settings .settings-shell .set-secret-field input[type="text"]:disabled { padding-right: 0.75rem; color: var(--mute); opacity: 1; }
@@ -249,12 +249,12 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
   cursor: pointer;
 }
 .set-secret-eye:hover, .set-secret-eye[aria-pressed="true"] { color: var(--mist); }
-.set-secret-eye:focus-visible { outline: 2px solid var(--brass); outline-offset: -3px; }
+.set-secret-eye:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
 .set-secret-eye:disabled { opacity: 0.5; cursor: progress; }
 .set-secret-eye svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .set-secret-eye .is-hide, .set-secret-eye[aria-pressed="true"] .is-show { display: none; }
 .set-secret-eye[aria-pressed="true"] .is-hide { display: block; }
-.set-secret-model { margin: 0.35rem 0 0; overflow: hidden; color: var(--mute); font-size: 0.76rem; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
+.set-secret-model { margin: 0.35rem 0 0; overflow: hidden; color: var(--mute); font-size: var(--fs-sm); line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
 .set-secret-name code, .set-secret-model code { padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: inherit; }
 .set-secret-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; min-width: 0; min-height: 2.25rem; }
 /* Three tracks need the page box, not the viewport: beside the rail it is
@@ -278,16 +278,16 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
   grid-row: 1 / span 2;
   padding: 0.3rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mist);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 .set-mem[open] > summary::after { content: "Close"; color: var(--mute); }
 .set-mem > summary:hover::after { border-color: var(--mute); }
 .set-mem > summary span { overflow-wrap: anywhere; }
 :where(html:not(.is-chat-root)) .set-mem[open] > summary strong { color: var(--brass); }
 .set-mem > .set-control { margin-top: 0.75rem; }
-:where(html:not(.is-chat-root)) .set-mem .set-control > label:not(.check) { display: grid; gap: 0.25rem; align-self: stretch; width: auto; max-width: 46rem; color: var(--mute); font-size: 0.8rem; }
+:where(html:not(.is-chat-root)) .set-mem .set-control > label:not(.check) { display: grid; gap: 0.25rem; align-self: stretch; width: auto; max-width: 46rem; color: var(--mute); font-size: var(--fs-sm); }
 .set-mem .set-control select { width: auto; justify-self: start; }
 :where(html:not(.is-chat-root)) .set .table-wrap { margin: 0 1.1rem 1rem; }
 .set-state {
@@ -296,10 +296,10 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
   height: 1.5rem;
   padding: 0 0.55rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mute);
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -316,8 +316,8 @@ body.is-settings .page-head { display: none; }
 :where(html:not(.is-chat-root)) .chat-view-menu {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
 }
 
 
@@ -344,7 +344,7 @@ html[data-chat-console="true"] body.is-settings .set-appearance .ap-range::-moz-
 }
 
 /* Admin › Pools: one row per pool, the two switches as columns. */
-.pool-matrix { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.pool-matrix { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .pool-matrix th, .pool-matrix td { padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
 .pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
 .pool-matrix tbody th { font-weight: 500; color: var(--mist); overflow-wrap: anywhere; }

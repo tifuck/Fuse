@@ -29,7 +29,7 @@ html {
 ::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb);
   border: 0.2rem solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-strong); }
@@ -50,7 +50,7 @@ a:hover { color: var(--mist); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible {
-  outline: 2px solid var(--steel);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 ::selection {
@@ -66,7 +66,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   padding: 0.4rem 0.7rem;
   background: var(--panel);
   color: var(--mist);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .skip:focus { top: 0.75rem; }
 .visually-hidden {
