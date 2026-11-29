@@ -53,20 +53,21 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
                         (user_id, command_id(item_id))).fetchone():
             conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
             return None
-        row = conn.execute("SELECT held, priority FROM chat_queue WHERE thread_id=? AND id=?",
-                           (thread_id, item_id)).fetchone()
-        if row is None and conn.execute("SELECT COUNT(*) FROM chat_queue WHERE thread_id=?",
-                                        (thread_id,)).fetchone()[0] >= PER_THREAD:
+        if not conn.execute("SELECT 1 FROM chat_queue WHERE thread_id=? AND id=?", (thread_id, item_id)).fetchone() \
+                and conn.execute("SELECT COUNT(*) FROM chat_queue WHERE thread_id=?", (thread_id,)).fetchone()[0] >= PER_THREAD:
             raise ChatValidationError("queue is full", 413)
-        held = 0 if release or row is None else int(row["held"])
-        # Send now only raises it; a slower earlier write must not undo that.
-        priority = max(order[0], int(row["priority"])) if row is not None else order[0]
+        # Merged against the row as it is when written, not as read above: a
+        # Stop's hold stays until a release, and Send now's priority is never
+        # lowered by a slower earlier write.
         conn.execute(
-            """INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,?,?)
-               ON CONFLICT(thread_id,id) DO UPDATE SET body=excluded.body,priority=excluded.priority,
-                 held=excluded.held,updated_at=excluded.updated_at""",
-            (thread_id, item_id, user_id, json.dumps(body), priority, order[1], held, db.now()),
+            """INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,0,?)
+               ON CONFLICT(thread_id,id) DO UPDATE SET body=excluded.body,
+                 priority=MAX(chat_queue.priority,excluded.priority),""" + ("held=0," if release else "") + """
+                 updated_at=excluded.updated_at""",
+            (thread_id, item_id, user_id, json.dumps(body), order[0], order[1], db.now()),
         )
+        held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
+                            (thread_id, item_id)).fetchone()["held"]
     return bool(held)
 
 
