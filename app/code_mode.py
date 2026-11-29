@@ -78,6 +78,8 @@ KERNELS = 32
 KERNELS_PER_USER = 16
 EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
+# How long a worker may take to say it is ready.
+START_S = 60
 IDLE_S = 1800
 # A shell command that only reads: a reader first (after any cd), no write.
 _SHELL_READER = re.compile(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)*(?:grep|egrep|fgrep|rg|sed|cat|head|tail|ls|wc|find|awk|nl|"
@@ -639,17 +641,26 @@ class _Kernel:
 
     async def start(self) -> dict | None:
         """None once the worker is ready, else its outcome (sandbox or start failure)."""
-        self.proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", str(WORKER), str(HEAP_MB),
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            env={"FUSE_CODE_UNCONFINED": "1"} if UNCONFINED else {}, cwd="/", limit=MESSAGE_LIMIT,
-        )
-        self._tasks.append(asyncio.ensure_future(self._read_stderr()))
         try:
-            line = await asyncio.wait_for(self.proc.stdout.readline(), 60)
-            first = json.loads(line) if line else {}
-        except (TimeoutError, ValueError, RecursionError):
+            self.proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", str(WORKER), str(HEAP_MB),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                env={"FUSE_CODE_UNCONFINED": "1"} if UNCONFINED else {}, cwd="/", limit=MESSAGE_LIMIT,
+            )
+            self._tasks.append(asyncio.ensure_future(self._read_stderr()))
+            try:
+                line = await asyncio.wait_for(self.proc.stdout.readline(), START_S)
+                first = json.loads(line) if line else {}
+            except (TimeoutError, ValueError, RecursionError):
+                first = {}
+        except Exception:
+            logger.warning("run_code worker could not start", exc_info=True)
             first = {}
+        except BaseException:
+            # Stopped while it started: the chat's next run must not wait on it.
+            self.ready.set_result(False)
+            self.kill("")
+            raise
         if isinstance(first, dict) and first.get("ready"):
             self._tasks.append(asyncio.ensure_future(self._read()))
             self.ready.set_result(True)
@@ -807,7 +818,15 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
         kernel = _pool[key]
         kernel.used = now
         # A second run of the chat while its kernel starts waits for it.
-        if not await asyncio.shield(kernel.ready):
+        try:
+            ready = await asyncio.wait_for(asyncio.shield(kernel.ready), 2 * START_S)
+        except TimeoutError:
+            # Its start never settled: free the chat's slot instead of waiting on it again.
+            if not kernel.ready.done():
+                kernel.ready.set_result(False)
+            kernel.kill("")
+            ready = False
+        if not ready:
             return None, "", {"kind": "worker", "error": (
                 "the code runner did not start. Call run_code again; if it fails again, use the tools directly.")}
         return kernel, "", None
