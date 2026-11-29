@@ -378,6 +378,26 @@ def test_reconcile_closes_fires_whose_runs_ended_without_a_sync(fresh_db):
     assert fire_row(waiting["id"], SLOT)["status"] == "queued"  # still retryable
 
 
+def test_reconcile_closes_a_manual_fire_that_never_started_a_run(fresh_db):
+    uid = quick_user()
+    item, busy = hourly(uid), hourly(uid, name="busy")
+    add_fire(item, "manual:lost", started_at="2030-03-04T06:58:00Z")
+    add_fire(item, "manual:starting", started_at="2030-03-04T06:59:30Z")
+    add_fire(busy, "manual:slow", started_at="2030-03-04T06:58:00Z")
+    add_fire(item, SLOT, "queued", started_at="2030-03-04T06:58:00Z")
+    schedules._inflight_enter(busy["id"])
+    try:
+        with clock("2030-03-04T07:00:00Z"):
+            schedules.reconcile()
+    finally:
+        schedules._inflight_exit(busy["id"])
+    lost = fire_row(item["id"], "manual:lost")
+    assert (lost["status"], lost["error"]) == ("interrupted", "no run started") and lost["finished_at"]
+    assert fire_row(item["id"], "manual:starting")["status"] == "queued"  # inside the cooldown
+    assert fire_row(busy["id"], "manual:slow")["status"] == "queued"  # still firing in this process
+    assert fire_row(item["id"], SLOT)["status"] == "queued"  # a scheduled fire stays retryable
+
+
 # -- edits racing a fire ---------------------------------------------------
 
 def test_a_fire_finishing_after_an_edit_keeps_the_new_cadence(fresh_db):

@@ -23,6 +23,7 @@ PROMPT_MAX = 8_000
 VAR_MAX = 32
 VAR_VALUE_MAX = 200
 NAME_MAX = 80
+CRON_MAX = 200
 EVERY_ALLOWED = frozenset({300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400})
 MIN_CODING_INTERVAL = 900
 MIN_SEARCH_INTERVAL = 300
@@ -414,6 +415,8 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
         else:
             cron_expr = str((raw.get("cron_expr") if "cron_expr" in raw else (existing or {}).get("cron_expr")) or "")
             weekdays, at_local = 0, ""
+            if len(cron_expr) > CRON_MAX:
+                raise ScheduleError("cron_expr is too long")
         cron.parse_cron(cron_expr)
     elif recur_kind == "every":
         every_seconds = _int_field(raw.get("every_seconds") if "every_seconds" in raw else (existing or {}).get("every_seconds") or 0, "every_seconds")
@@ -703,11 +706,12 @@ def reconcile() -> None:
 
     A fire that is 'running' with a live run keeps its status; a fire whose run
     is terminal inherits the run status; a fire whose run row vanished (or was
-    never started) becomes 'interrupted' so no row stays stuck on Running.
+    never started) becomes 'interrupted' so no row stays stuck on Running. A
+    queued manual fire with no run past RETRY_COOLDOWN_S is closed the same way.
     """
     now = db.now()
     fires = db.fetchall(
-        """SELECT f.id AS fid, f.schedule_id, f.user_id, f.status AS fire_status, f.run_id,
+        """SELECT f.id AS fid, f.schedule_id, f.user_id, f.status AS fire_status, f.run_id, f.slot_key, f.started_at,
                   r.status AS run_status, r.updated_at AS run_updated
            FROM schedule_fires f
            LEFT JOIN chat_runs r ON r.id=f.run_id
@@ -722,6 +726,11 @@ def reconcile() -> None:
         elif row["run_id"] and run_status is None:
             status, err, finished = "interrupted", "run lost", now
         elif row["fire_status"] == "running" and not row["run_id"]:
+            status, err, finished = "interrupted", "no run started", now
+        elif ((row["slot_key"] or "").startswith("manual:") and not row["run_id"]
+              and row["schedule_id"] not in _INFLIGHT and _retry_due(row)):
+            # A manual fire is never retried: one whose _fire died before
+            # it started a run would stay queued for good.
             status, err, finished = "interrupted", "no run started", now
         else:
             # queued without a run stays retryable; active runs stay live.

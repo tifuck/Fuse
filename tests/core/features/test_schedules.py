@@ -19,6 +19,7 @@ from ._support import clock, iso_utc, make_host, make_project, make_schedule, st
     ({"every_seconds": 120}, "unsupported"),
     ({"every_seconds": 300, "allow_coding": True}, "frequent"),
     ({"recur_kind": "cron", "cron_expr": "*/5 * * * *", "allow_coding": True}, "frequent"),
+    ({"recur_kind": "cron", "cron_expr": "0 9 * * " + ",".join(["1"] * 150)}, "too long"),
     ({"every_seconds": [300]}, "integer"),
     ({"enabled": "false"}, "true or false"),
     ({"prompt": "   "}, "prompt"),
