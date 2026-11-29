@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from app import agents, chat_store, chat_tx, chats
+from app import agents, chat_children, chat_store, chat_tx, chats
 from app.chat_generation import inbox
 from app.chat_store import SpawnCapError
 from tests.core.agents._support import (
@@ -145,6 +145,26 @@ def test_follow_ups_left_at_the_finish_line_continue_the_same_child(fresh_db):
     report = chat_store.child_writeup(chat_store.get_run(uid, worker["id"]))
     # The first leg's report was never delivered: it leads the final one.
     assert report.index("REPORT ONE") < report.index("TEST ADDED")
+
+
+def test_follow_ups_do_not_continue_a_child_past_the_live_run_caps(fresh_db, monkeypatch):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)
+    set_running(worker["id"])
+    chat_store.save_turn_progress(worker["id"], [{"role": "user", "content": "inspect"},
+                                                 {"role": "assistant", "content": "looked around"}])
+    chat_store.queue_followup(worker["id"], "also add a test")
+    chat_store.finish_run(worker["id"], {"content": "REPORT ONE", "tools": []}, "completed")
+
+    # The live parent alone fills the user's cap: the child stays finished
+    # and the caller reports the follow-up instead.
+    monkeypatch.setattr(chat_children, "LIVE_USER_RUNS", 1)
+    assert chat_store.continue_child_with_followups(worker["id"], chat_store.take_followups(worker["id"])) is False
+    assert chat_store.get_run(uid, worker["id"])["status"] == "completed"
+    monkeypatch.setattr(chat_children, "LIVE_USER_RUNS", 2)
+    assert chat_store.continue_child_with_followups(worker["id"], chat_store.take_followups(worker["id"])) is True
+    assert chat_store.get_run(uid, worker["id"])["status"] == "queued"
 
 
 def test_follow_ups_a_stopped_or_abandoned_child_never_read_are_reported(fresh_db):

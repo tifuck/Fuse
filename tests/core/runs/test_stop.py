@@ -423,3 +423,22 @@ def test_a_stalled_parent_hands_its_foreground_child_a_report_path(fresh_db):
     assert agent.get("wake_sent") is True
     assert len(provider.bodies) == 2
     assert child["id"] in str(provider.bodies[1]["messages"][-1]["content"])
+
+
+def test_a_stream_close_stop_schedules_is_kept_until_it_ends(fresh_db):
+    # The loop keeps only weak references to tasks: an unreferenced close
+    # could be collected before the provider stream is released.
+    async def body():
+        release, closed = asyncio.Event(), []
+
+        class Stream:
+            async def aclose(self):
+                await release.wait()
+                closed.append(True)
+
+        chat_runs._schedule_aclose(Stream())
+        assert len(chat_runs._close_tasks) == 1
+        release.set()
+        await wait_until_async(lambda: closed and not chat_runs._close_tasks)
+
+    run_async(body())

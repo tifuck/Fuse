@@ -503,6 +503,31 @@ test('a queued send that fails after its chat was replaced stays with its own ch
   assert.equal(readQueue('a').length, 1);
 });
 
+test('a Cancel the server has not confirmed holds the queue until a retry lands', async () => {
+  localStorage.clear();
+  baseState({ currentId: 'c' });
+  let failing = true;
+  const deletes = [];
+  const sent = [];
+  const api = async (url, opts) => {
+    if (opts?.method !== 'DELETE') return {};
+    deletes.push(url);
+    if (failing) throw Object.assign(new Error('Request failed (503)'), { status: 503 });
+  };
+  const queue = createQueue(deps({ net: stub({ api }), sync: stub(), send: stub({ completeTurn: async (text) => { sent.push(text); return true; } }) }));
+  assert.equal(queue.enqueueTurn('cancel me', []), true);
+  assert.equal(queue.enqueueTurn('keep me', []), true);
+  queue.removeQueuedTurn(0);
+  await tick();
+  await queue.drainQueue();
+  assert.deepEqual(sent, [], 'a 503 is no confirmation: nothing sends');
+  assert.equal(deletes.length, 2, 'the drain retried the Cancel first');
+  failing = false;
+  await queue.drainQueue();
+  assert.deepEqual(sent, ['keep me']);
+  assert.equal(deletes.length, 3);
+});
+
 function makeSend(api) {
   // The pending bubble is built from theme markup through a <template>.
   global.document = { createElement: () => ({ className: '', setAttribute: noop, append: noop, remove: noop, textContent: '', content: { firstElementChild: { remove: noop } } }) };

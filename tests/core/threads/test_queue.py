@@ -5,9 +5,10 @@ import asyncio
 
 import pytest
 
-from app import chat_queue, chat_runs, chat_store, chats
+from app import chat_queue, chat_runs, chat_store, chats, db
 from app.chats import ChatValidationError
 from tests.core.helpers import fake_provider, make_user, run_async, text_frames
+from tests.core.threads.test_lock_order import _race
 
 from ._support import pk, runs_of, settle
 
@@ -119,3 +120,25 @@ def test_the_queue_is_bounded_and_per_account(fresh_db):
     assert foreign.value.status_code == 404
     item = chat_queue.next_item(uid, numeric)
     assert (item["id"], item["text"]) == ("i0", "x")
+
+
+def test_a_mirror_write_racing_stop_or_send_now_never_undoes_them(fresh_db):
+    uid = make_user()
+    thread, _ = _busy_thread(uid)
+    numeric = pk(uid, thread["id"])
+    chat_queue.put(uid, numeric, {"id": "a", "text": "older", "created": 1})
+    chat_queue.put(uid, numeric, {"id": "b", "text": "typed after stop", "created": 20})
+    # A tab's plain mirror write has read the row when Stop holds it:
+    # its write keeps the hold.
+    mirror = lambda: chat_queue.put(uid, numeric, {"id": "a", "text": "older", "created": 1})
+    _race(mirror, (db, "now"), lambda: chat_queue.hold(uid, numeric, before=10))
+    assert chat_queue.next_item(uid, numeric)["id"] == "b"
+    assert chat_queue.put(uid, numeric, {"id": "a", "text": "older", "created": 1}) is True
+
+    # Send now raises b's priority meanwhile: the stale write keeps it.
+    chat_queue.put(uid, numeric, {"id": "c", "text": "third", "created": 30})
+    stale = lambda: chat_queue.put(uid, numeric, {"id": "b", "text": "typed after stop", "created": 20})
+    _race(stale, (db, "now"),
+          lambda: chat_queue.put(uid, numeric, {"id": "b", "text": "typed after stop", "created": 20, "priority": 5}))
+    chat_queue.put(uid, numeric, {"id": "c", "text": "third", "created": 30, "priority": 4})
+    assert chat_queue.next_item(uid, numeric)["id"] == "b"

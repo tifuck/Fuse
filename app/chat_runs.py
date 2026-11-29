@@ -52,8 +52,10 @@ _unsettled: dict[str, tuple[dict, str, int]] = {}
 UNSETTLED_REAP_ATTEMPTS = 5
 _FINISH_BACKOFF = (0.0, 0.5, 2.0)
 UNREADABLE_RUN_NOTICE = "This run's saved state is unreadable, so it could not start."
-# Strong references to fire-and-forget pushes: the loop keeps only weak ones.
+# Strong references to fire-and-forget pushes and stream closes: the loop
+# keeps only weak ones.
 _push_tasks: set[asyncio.Task] = set()
+_close_tasks: set[asyncio.Task] = set()
 
 
 def _register_cancel_signal(ident: str):
@@ -288,7 +290,9 @@ def _schedule_aclose(iterator):
         except (Exception, asyncio.CancelledError):
             pass
 
-    loop.create_task(_close())
+    task = loop.create_task(_close())
+    _close_tasks.add(task)
+    task.add_done_callback(_close_tasks.discard)
 
 
 def cancel(run_id, jobs=True, stalled=False):
