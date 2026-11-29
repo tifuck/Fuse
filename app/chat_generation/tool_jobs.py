@@ -85,6 +85,8 @@ class ToolJob:
     result_id: str = ""
     # run_job began it. An interrupted call that never started did not run.
     started: bool = False
+    # run_code's file(path).exists(): a read whose picture the model is never shown.
+    probe: bool = False
 
 
 def jobs_from_calls(calls: list[dict], completion_i: int) -> list[ToolJob]:

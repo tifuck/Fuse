@@ -436,11 +436,13 @@ async def run_tools(
                     user_id, thread_id, f"agent:{agent_run}" if subagent else "")
                 bound = session.get("bound_host_id") if session else bound_host_id
                 text, trace = await code_mode.run(
-                    arguments, call=lambda name, args: run_child(job, name, args), paused=lambda: bool(asking),
+                    arguments, call=lambda name, args, probe=False: run_child(job, name, args, probe),
+                    paused=lambda: bool(asking),
                     owner=(user_id, thread_id), kernel=kernel,
                     background=code_background(job, run_coding) if thread_id else None,
                     shells=await asyncio.to_thread(code_mode.shells, user_id, bound),
                     detach_s=code_mode.UNATTENDED_DETACH_S if session and session.get("unattended") else None,
+                    bound=await asyncio.to_thread(_bound_alias, user_id, bound),
                 )
                 if session and trace.get("kind") in ("busy", "unavailable", "worker"):
                     # run_code could not run: a code-only agent may call the tools directly for the rest of the turn.
@@ -478,7 +480,7 @@ async def run_tools(
             latency_ms = int((time.monotonic() - started) * 1000)
             trace = dict(trace)
             image = trace.pop("image", None)
-            if job.name == "read_file" and isinstance(image, dict) and trace.get("status") not in ("error", "interrupted"):
+            if job.name == "read_file" and isinstance(image, dict) and not job.probe and trace.get("status") not in ("error", "interrupted"):
                 data = image.get("data")
                 if (image.get("mime") in ("image/png", "image/jpeg", "image/webp")
                         and isinstance(data, str) and 0 < len(data) <= 4 * ((5 * 1024 * 1024 + 2) // 3)):
@@ -635,12 +637,12 @@ async def run_tools(
         if extra_perm:
             emit(extra_perm)
 
-    async def run_child(parent: ToolJob, name: str, args: dict) -> tuple[str, dict]:
+    async def run_child(parent: ToolJob, name: str, args: dict, probe: bool = False) -> tuple[str, dict]:
         """One run_code call as a job of this round, through run_job."""
         n = child_counts[parent.event_id] = child_counts.get(parent.event_id, 0) + 1
         child = ToolJob(orig_index=parent.orig_index, call_id=parent.call_id, name=name,
                         arguments=json.dumps(args, ensure_ascii=False), event_id=f"{parent.event_id}_c{n}",
-                        parent=parent.event_id)
+                        parent=parent.event_id, probe=probe)
         parents[child.event_id] = parent.event_id
         if name in _HOST_READ_TOOLS:
             child_reads[parent.event_id] = child_reads.get(parent.event_id, 0) + 1
@@ -670,7 +672,7 @@ async def run_tools(
         )
         made = itertools.count(1)
 
-        async def call(name: str, args: dict) -> tuple[str, dict]:
+        async def call(name: str, args: dict, probe: bool = False) -> tuple[str, dict]:
             child = ToolJob(orig_index=job.orig_index, call_id=job.call_id, name=name,
                             arguments=json.dumps(args, ensure_ascii=False), event_id=f"{job.event_id}_b{next(made)}",
                             parent=job.event_id)
@@ -700,7 +702,9 @@ async def run_tools(
                                                "error": "Tool failed."}
             trace = dict(trace)
             # Nothing shows a picture once the turn has gone on.
-            trace.pop("image", None)
+            if trace.pop("image", None) is not None:
+                text = (text or "") + ("\n[Image unavailable: run_code moved to the background, so no picture is shown; "
+                                       "no pixels delivered.]")
             if trace.get("status") in ("error", "interrupted"):
                 child.trace = trace
                 await _record_failure(job=child, trace=trace, diag=diag, user_id=user_id, thread_id=thread_id,

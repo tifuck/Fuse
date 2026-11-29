@@ -741,14 +741,16 @@ def suggest_tool(bad_name: str, arguments: str = "", *, coding: bool = False) ->
 _CODE_ONLY = frozenset({"sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
 
 
-def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None) -> tuple[str, dict]:
-    """Actionable reply for a tool name that does not exist in this context."""
+def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None,
+                       code: bool = True) -> tuple[str, dict]:
+    """Actionable reply for a tool name that does not exist in this context;
+    code is whether the session has code mode on (session["code_mode"])."""
     norm = _norm_tool_name(name)
     base_list = ", ".join(_BASE_TOOL_IDS)
     trace = {"name": name, "status": "error", "kind": "unknown_tool"}
     from . import code_mode
 
-    if coding and name in _CODE_ONLY and code_mode.available():
+    if coding and code and name in _CODE_ONLY and code_mode.available():
         # A run_code helper (a cut note names read_result) called as a tool of its own.
         text = (f"Unknown tool '{name}'. {name} is a function inside run_code's code, not a tool: call it there, "
                 f"e.g. run_code({{code: \"await {name}(...)\", description: \"...\"}}).")
@@ -1075,7 +1077,7 @@ async def execute_tool(
     if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "search_models", "read_transcript"):
         if not coding:
             return unknown_tool_reply(name, arguments, coding=False)
-        from . import agent_catalog
+        from . import agent_catalog, code_mode
 
         try:
             args = json.loads(arguments or "{}")
@@ -1129,6 +1131,12 @@ async def execute_tool(
                     else:
                         dropped.append(item_name)
                 found = kept
+            # A code-only agent makes these calls inside run_code: they are not tools it can load or call.
+            inside = [item["function"]["name"] for item in found
+                      if (session or {}).get("code_only") and item["function"]["name"] in code_mode.CODE_ONLY_HIDDEN]
+            found = [item for item in found if item["function"]["name"] not in inside]
+            inside_note = (f"{', '.join(inside)}: functions inside run_code in this session, not tools of their own; "
+                           "call them from run_code's code.") if inside else ""
             restriction_note = ""
             if dropped:
                 # A silent filter here reads as "the pack has nothing extra":
@@ -1140,9 +1148,12 @@ async def execute_tool(
                     "with run_terminal_command (heredocs, sed -i, redirection); report the proposed "
                     "change to the parent, or ask it to assign the edits to a general-purpose subagent."
                 )
-            if not found and not dropped:
+            if not found and not dropped and not inside:
                 packed = agent_catalog.pack_search_result([], added=[], index_only=True)
                 return packed, {"name": "search_tools", "status": "done", "preview": "index"}
+            if not found and not dropped:
+                packed = json.dumps({"note": inside_note, "loaded": []}, ensure_ascii=False)
+                return packed, {"name": "search_tools", "status": "done", "preview": inside_note[:800]}
             if not found:
                 packed = json.dumps(
                     {"note": restriction_note, "loaded": [], "usage": "This agent type cannot load the requested tools."},
@@ -1160,7 +1171,8 @@ async def execute_tool(
             keep = set(bucket)
             found = [item for item in found if item["function"]["name"] in keep]
             note = " | ".join(part for part in (restriction_note, note) if part)
-            packed = agent_catalog.pack_search_result(found, added=added, note=note)
+            packed = agent_catalog.pack_search_result(found, added=added,
+                                                      note=" | ".join(part for part in (note, inside_note) if part))
             preview = ", ".join(added or [item["function"]["name"] for item in found])
             status = "error" if note and not added else "done"
             rec = {
@@ -1212,7 +1224,7 @@ async def execute_tool(
             return body, rec
         if name == "read_transcript":
             if not agent_catalog.READ_TRANSCRIPT_ENABLED:
-                return unknown_tool_reply(name, arguments, coding=True)
+                return unknown_tool_reply(name, arguments, coding=True, code=(session or {}).get("code_mode") is not False)
             from . import chats as chats_mod
             from . import context_compact as ctxmod
             from . import db
@@ -1522,7 +1534,8 @@ async def execute_tool(
         # A cut run_code result names it, and models call it as a tool of its own: it reads the same kept text.
         return code_mode.read_direct((user_id, thread_id), arguments)
     if name not in TOOL_IDS and name not in ARTIFACT_TOOL_IDS:
-        return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded)
+        return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded,
+                                  code=(session or {}).get("code_mode") is not False)
     try:
         args = json.loads(arguments or "{}")
         if not isinstance(args, dict):
