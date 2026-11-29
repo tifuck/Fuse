@@ -214,7 +214,7 @@ SCHEMAS = {
                 "share (display panel). Create one only when the user asks for an artifact or page, "
                 "explicitly asks for something to look at (a chart, a diagram, a mockup, visual samples or "
                 "options to compare, a dashboard, an interactive tool), or asks to change, rename or pick a new "
-                "backdrop, project logo, folder color, project name or chat title: then always send choices, "
+                "backdrop, project logo, folder color, project name, chat title or assistant look: then always send choices, "
                 "never a list in your reply, which the user cannot apply. Do not create one on your own initiative "
                 "because a visual might be nicer or the answer is long: without such a request the answer goes "
                 "in the reply as markdown, and so do audits, reviews, reports, findings, plans and summaries "
@@ -267,14 +267,16 @@ SCHEMAS = {
                 "Send choices instead of html for these Fuse settings: backdrop "
                 "(the animated picture behind the chat), project_logo (the image shown in place of a project's "
                 "folder icon; a project 'icon' or 'logo' means this), folder_color (the color of a project's folder "
-                "icon), project_name, chat_title (this chat's title). Fuse draws the options inline, each with its "
+                "icon), project_name, chat_title (this chat's title), avatar (the look of the user's assistant: its avatar, "
+                "mascot or character). Fuse draws the options inline, each with its "
                 "own Use this button, and asks the user to confirm before anything changes. Offer only the fields "
                 "the user named or clearly meant ('rename the project' is project_name; 'rename this chat' is "
                 "chat_title; 'a new look for the project' is project_logo and folder_color), never unasked or "
                 "alongside other work, and never anything else (machine, folder, permissions, model). Shape: "
                 "{project (the project's name; omit for this chat's project), backdrop: [{name, scheme, html}], "
                 "project_logo: [{name, svg}], folder_color: [{name, color: '#RRGGBB'}], project_name: [text], "
-                "chat_title: [text]}, 1-4 options per field (2-4 to compare). For a logo or backdrop, load the customize-fuse skill "
+                "chat_title: [text], avatar: [{name, spec}]}, 1-4 options per field (2-4 to compare). For a logo, backdrop or "
+                "assistant look, load the customize-fuse skill "
                 "first: it says what each must look like. "
                 "A design system in the project instructions overrides these defaults. It starts private and only the user can share it. Never put secrets, "
                 "API keys, credentials, or other users' data in it. Encode content as a valid JSON string. "
@@ -295,7 +297,7 @@ SCHEMAS = {
                     "chart": {"type": "object", "description": "A chart for Fuse's kit, instead of html: {type, x, y, data, ...}."},
                     "choices": {
                         "type": "object",
-                        "description": "Options the user applies to Fuse with one click, instead of html: {project, backdrop, project_logo, folder_color, project_name, chat_title}.",
+                        "description": "Options the user applies to Fuse with one click, instead of html: {project, backdrop, project_logo, folder_color, project_name, chat_title, avatar}.",
                     },
                     "display": {
                         "type": "string",

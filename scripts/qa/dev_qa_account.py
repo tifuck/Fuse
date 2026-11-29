@@ -855,6 +855,13 @@ CHOICE_BACKDROPS = [
     {"name": "Deep teal", "scheme": "dark", "html": _backdrop("#06161a", "#0d2a30", "#6ad4c8")},
     {"name": "Paper haze", "scheme": "light", "html": _backdrop("#f6f0e6", "#e9dfcf", "#b45c2e")},
 ]
+CHOICE_LOOKS = [
+    {"name": "Pixel cat", "spec": {"style": "bit", "animal": "cat", "palette": "peach", "accessory": "beanie"}},
+    {"name": "Sticker frog", "spec": {"style": "punk", "animal": "frog", "palette": "natural", "accessory": "crown"}},
+    {"name": "Night owl", "spec": {"style": "cube", "animal": "owl", "palette": "custom", "body": "#3e63dd", "accent": "#ffc53d",
+                                   "motion": "calm"}},
+    {"name": "Terminal ghost", "spec": {"style": "typeset", "animal": "ghost", "palette": "mint"}},
+]
 CHOICES = (
     ("look", "A new look for demo", {"project": "demo", "project_logo": CHOICE_LOGOS, "folder_color": CHOICE_COLORS},
      "Give the demo project a logo, and a folder color to go with it.",
@@ -866,6 +873,9 @@ CHOICES = (
                                                  "chat_title": ["Project look", "Logo and colors for demo", "Demo branding"]},
      "Rename this chat and suggest a better name for the project.",
      "A few names for the project and titles for this chat. Pick one of each, or none."),
+    ("avatar", "New looks for your assistant", {"avatar": CHOICE_LOOKS},
+     "Give my assistant a new look, something pixel-y or a sticker.",
+     "Four looks for your assistant. Pick the one you like."),
 )
 
 

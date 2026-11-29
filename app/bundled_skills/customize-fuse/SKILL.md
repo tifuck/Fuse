@@ -1,19 +1,20 @@
 ---
 name: customize-fuse
-description: Offer changes to how Fuse looks for the user, as one-click options in the chat. Use when the user asks for a backdrop, background or wallpaper; a project's logo or icon, folder color or name; or this chat's title.
+description: Offer changes to how Fuse looks for the user, as one-click options in the chat. Use when the user asks for a backdrop, background or wallpaper; a project's logo or icon, folder color or name; this chat's title; or a new look, avatar, mascot or character for their assistant.
 metadata:
   category: Design
 ---
 
 # Customize Fuse
 
-The user can change five things from a set of options you offer:
+The user can change six things from a set of options you offer:
 
 - `backdrop`: the animated picture behind the chat transcript.
 - `project_logo`: the image shown in place of a project's folder icon. A project "icon" or "logo" means this.
 - `folder_color`: the color of a project's folder icon (shown while it has no logo).
 - `project_name`: the project's name.
 - `chat_title`: this chat's title.
+- `avatar`: the look of the user's assistant (its avatar).
 
 You offer them with `create_artifact` and `choices`. Fuse draws the options inline in your reply. Each option gets its own "Use this" button, and Fuse asks the user to confirm before it changes anything. You never change these settings yourself, and nothing has changed until the user clicks.
 
@@ -25,6 +26,7 @@ You offer them with `create_artifact` and `choices`. Fuse draws the options inli
   - "Rename this chat" means `chat_title`.
   - "A logo", "an icon" or "a new look for the project" means `project_logo`, and also `folder_color` for "a new look".
   - "A wallpaper" or "a background" means `backdrop`.
+  - "A new look", "avatar", "mascot" or "character" for their assistant means `avatar`.
 - Never anything else, such as the machine, folder, permissions or model. These choices cannot change those.
 - When the project is unclear, ask which one. The project fields default to this chat's project. To name another, pass `project` with its exact name.
 
@@ -60,6 +62,32 @@ Each option is `{name, color}`, with a `#RRGGBB` color and a short name. Fuse ma
 
 - A project name is 1-80 characters and a chat title is 1-80 characters. Keep both short and plain, like the user's own words.
 - No quotes around them and no emoji unless asked.
+
+## Assistant look
+
+Each option is `{name, spec}`. `name` is a short label for the option (1-40 characters), and `spec` is the look:
+
+```json
+{"avatar": [
+  {"name": "Mint fox", "spec": {"style": "dot", "animal": "fox", "palette": "mint"}},
+  {"name": "Punk frog", "spec": {"style": "punk", "animal": "frog", "palette": "natural", "accessory": "crown"}},
+  {"name": "Night owl", "spec": {"style": "cube", "animal": "owl", "palette": "custom", "body": "#3e63dd", "accent": "#ffc53d", "motion": "calm"}}
+]}
+```
+
+- `style`: `dot`, `cube`, `bit`, `bitpunk`, `punk`, `ansi`, `typeset`, `unicode`.
+- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `lizard`, `snake`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`.
+- `palette`: `natural` (the animal's own colors), `ink`, `mint`, `peach`, `berry`, `sky`, `lemon`, `lilac`, `cocoa`, `slate`, `snow`, or `custom` with `body` and `accent` as `#rrggbb`. `body` and `accent` go only with `custom`.
+- `accessory`: `none`, `beanie`, `cap`, `crown`, `bow`, `headphones`, `glasses`, `shades`, `scarf`, `flower`, `party`.
+- `motion`: `lively`, `calm`, `still`.
+
+Rules:
+
+- Nothing else is accepted: no SVG, no text, no other keys. An id outside these lists is refused. A key you leave out takes its default (`dot`, `cat`, `natural`, `none`, `lively`).
+- The assistant's name and its states (thinking, working and so on) are not part of a look. Never put a name in `spec`; renaming is done on the assistant's page.
+- Offer 2-4 looks that differ in something you can see: style, animal, palette, accessory or motion. Not four palettes of one animal, unless the user asked for that.
+- Follow what the user said ("a pixel cat", "something calmer") and vary the rest.
+- You cannot see the current look. The page reads it from `GET /assistant/state`; you just propose, and the card marks the option already in use.
 
 ## Backdrops
 

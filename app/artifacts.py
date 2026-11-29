@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import functools
 import html as html_lib
 import json
 import re
@@ -34,7 +35,7 @@ DISPLAYS = ("panel", "inline")
 CHART_TYPES = ("line", "area", "bar", "column", "stacked", "stat", "table", "heatmap")
 CHART_ROWS = 5000
 # What a choices artifact may offer, in the order its card shows them.
-CHOICE_FIELDS = ("backdrop", "project_logo", "folder_color", "project_name", "chat_title")
+CHOICE_FIELDS = ("backdrop", "project_logo", "folder_color", "project_name", "chat_title", "avatar")
 CHOICE_OPTIONS_MAX = 4
 LOGO_SVG_MAX = 16 * 1024
 TOOL_NAMES = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
@@ -148,10 +149,37 @@ body{{margin:0;padding:{pad};background:var(--fuse-bg);color:var(--fuse-text);fo
 #choices{{max-width:{width};margin:0 auto}}
 </style>
 </head><body><div id="choices"></div>
-<script>window.FUSE_CHOICES={spec};</script>
+<script>window.FUSE_CHOICES={spec};</script>{avatar}
 <script>{kit}</script>
 </body></html>"""
 _CHOICES_KIT = Path(__file__).with_name("artifact_choices.js").read_text(encoding="utf-8")
+_AVATAR_IMPORT = re.compile(r"^import \{([^}]*)\} from '\./(\w+)\.js';$", re.M)
+_AVATAR_EXPORT = re.compile(r"^export (const|function) ([A-Za-z_$][\w$]*)", re.M)
+
+
+@functools.cache
+def _avatar_kit() -> str:
+    """The assistant avatar renderer (static/assistant/avatar: models.js,
+    render.js, avatar.css) for choices pages that offer looks. Their CSP loads
+    nothing from Fuse, so the modules are inlined, each wrapped in a function
+    whose exports become a local object; the kit gets render.js's exports as
+    window.FUSE_AVATAR."""
+    from .assistant_avatar import CATALOG
+
+    folder = CATALOG.parent
+    parts = []
+    for name in ("models", "render"):
+        source = (folder / f"{name}.js").read_text(encoding="utf-8")
+        names = [ident for _, ident in _AVATAR_EXPORT.findall(source)]
+        body = _AVATAR_EXPORT.sub(r"\1 \2", _AVATAR_IMPORT.sub(lambda m: f"const {{{m.group(1)}}} = mods.{m.group(2)};", source))
+        if re.search(r"^\s*(?:import|export)\b", body, re.M):
+            raise RuntimeError(f"avatar {name}.js has an import or export the choices page cannot inline")
+        parts.append(f'mods.{name} = (function () {{\n"use strict";\n{body}\nreturn {{ {", ".join(names)} }};\n}})();')
+    script = "window.FUSE_AVATAR = (function () {\nvar mods = {};\n" + "\n".join(parts) + "\nreturn mods.render;\n})();"
+    css = (folder / "avatar.css").read_text(encoding="utf-8")
+    if re.search(r"</(?:script|style)", script + css, re.I):
+        raise RuntimeError("the avatar renderer would close its own tag")
+    return f"<style>{css}</style><script>{script}</script>"
 
 # Inline artifacts sit in the reply: no page background, margin or scrollbar
 # of their own, and the page reports its height so the chat sizes the frame
@@ -374,6 +402,10 @@ def _choice_option(field: str, raw, where: str):
                     "html": backdrops._html(raw.get("html"))}
         except backdrops.BackdropError as exc:
             raise ArtifactError(f"{where}: {exc.detail}") from None
+    if field == "avatar":
+        if set(raw) - {"name", "spec"}:
+            raise ArtifactError(f"{where}: a look is {{name, spec}}")
+        return {"name": _choice_label(raw.get("name"), where), "spec": _avatar_spec(raw.get("spec"), where)}
     if field == "project_logo":
         if set(raw) - {"name", "svg"}:
             raise ArtifactError(f"{where}: a logo is {{name, svg}}")
@@ -392,6 +424,46 @@ def _choice_option(field: str, raw, where: str):
     except hosts.HostError as exc:
         raise ArtifactError(f"{where}: {exc.detail}") from None
     return {"name": _choice_label(raw.get("name"), where), "color": color}
+
+
+_AVATAR_LISTS = {"style": "styles", "animal": "animals", "palette": "palettes", "accessory": "accessories",
+                 "motion": "motions"}
+_AVATAR_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _avatar_spec(raw, where: str) -> dict:
+    """An assistant look (docs/assistant.md › Avatar spec): catalog ids and
+    #rrggbb colors only. A value outside the catalog is refused, not defaulted
+    as the profile's own normalize does, so offered looks stay what they say."""
+    from . import assistant_avatar
+
+    example = '{"style": "dot", "animal": "fox", "palette": "mint"}'
+    if not isinstance(raw, dict):
+        raise ArtifactError(f"{where}: spec must be an avatar spec object, e.g. {example}")
+    unknown = sorted(set(raw) - {*_AVATAR_LISTS, "body", "accent", "v"})
+    if unknown:
+        raise ArtifactError(f"{where}: spec has no {unknown[0]!r}; a look is style, animal, palette (with body and accent "
+                            "for palette 'custom'), accessory and motion, never a name or state")
+    if raw.get("v", 1) != 1:
+        raise ArtifactError(f"{where}: v must be 1")
+    cat = assistant_avatar.catalog()
+    for key, group in _AVATAR_LISTS.items():
+        ids = assistant_avatar._ids(cat.get(group))
+        if key in raw and (not isinstance(raw[key], str) or raw[key] not in ids):
+            raise ArtifactError(f"{where}: {key} must be one of {', '.join(ids)}")
+    for key in ("body", "accent"):
+        if key not in raw:
+            continue
+        if raw.get("palette") != "custom":
+            raise ArtifactError(f"{where}: {key} goes only with palette 'custom'")
+        if not isinstance(raw[key], str) or not _AVATAR_HEX.match(raw[key]):
+            raise ArtifactError(f"{where}: {key} must be a #rrggbb color")
+    spec = assistant_avatar.normalize(raw)
+    try:
+        assistant_avatar.encode(spec)
+    except assistant_avatar.AvatarError as exc:
+        raise ArtifactError(f"{where}: {exc}") from None
+    return spec
 
 
 def _choices_text(text: str, user_id: int | None, thread_id: int | None) -> str:
@@ -1396,6 +1468,10 @@ def render_document(text: str, fmt: str = "html", title: str = "", theme: tuple[
             kit=_CHART_KIT,
         )
     if fmt == "choices":
+        try:
+            looks = "avatar" in json.loads(text)
+        except (ValueError, TypeError, RecursionError):
+            looks = False
         return _CHOICES_SHELL.format(
             title=html_lib.escape(title or "Choices"),
             head=snippet,
@@ -1403,6 +1479,7 @@ def render_document(text: str, fmt: str = "html", title: str = "", theme: tuple[
             pad="0" if inline else "1.5rem 1.25rem",
             width="none" if inline else "60rem",
             spec=text.replace("<", "\\u003c"),
+            avatar=_avatar_kit() if looks else "",
             kit=_CHOICES_KIT,
         )
     if fmt == "markdown":

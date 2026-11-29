@@ -476,6 +476,43 @@ def test_choices_refuse_what_they_cannot_apply(fresh_db):
     assert artifacts.list_for_user(uid) == []
 
 
+def test_avatar_choices_are_catalog_looks_only(fresh_db):
+    uid = quick_user()
+    looks = [{"name": "Night owl", "spec": {"style": "cube", "animal": "owl", "palette": "custom", "body": "#3E63DD"}},
+             {"name": "Fox", "spec": {"animal": "fox"}}]
+    made = artifacts.create(uid, title="Looks", html=json.dumps({"avatar": looks}), fmt="choices")
+    stored = json.loads(html_at(uid, made["identifier"]))["avatar"]
+    assert stored[0] == {"name": "Night owl", "spec": {"v": 1, "style": "cube", "animal": "owl", "palette": "custom",
+                                                        "body": "#3e63dd", "accessory": "none", "motion": "lively"}}
+    assert stored[1]["spec"] == {"v": 1, "style": "dot", "animal": "fox", "palette": "natural", "accessory": "none", "motion": "lively"}
+    look = lambda spec, **extra: {"avatar": [{"name": "x", "spec": spec, **extra}]}  # noqa: E731
+    for spec, problem in (
+        (look({"style": "pixel"}), "style must be one of dot, cube, bit, bitpunk, punk, ansi, typeset, unicode"),
+        (look({"animal": "<svg onload=alert(1)>"}), "animal must be one of cat, fox,"),
+        (look({"accessory": ["crown"]}), "accessory must be one of none,"),
+        (look({"style": "dot", "name": "Pip"}), "spec has no 'name'"),
+        (look({"svg": "<svg/>"}), "spec has no 'svg'"),
+        (look("dot fox"), "spec must be an avatar spec object"),
+        (look({"palette": "mint", "body": "#ffffff"}), "body goes only with palette 'custom'"),
+        (look({"palette": "custom", "accent": "red"}), "accent must be a #rrggbb color"),
+        (look({"v": 2}), "v must be 1"),
+        (look({}, svg="<svg/>"), "a look is {name, spec}"),
+        ({"avatar": [{"spec": {}}]}, "name"),
+        ({"avatar": [{"name": "x", "spec": {}}] * 5}, "1-4 options"),
+    ):
+        with pytest.raises(ArtifactError, match=re.escape(problem)):
+            artifacts.create(uid, title="c", html=json.dumps(spec), fmt="choices")
+
+
+def test_only_pages_offering_looks_carry_the_avatar_renderer():
+    page = artifacts.render_document(artifacts._choices_text(json.dumps({"avatar": [{"name": "x", "spec": {}}]}), None, None),
+                                     "choices")
+    kit = artifacts._avatar_kit()
+    assert kit in page and "window.FUSE_AVATAR" in kit and "@keyframes av-bob" in kit
+    assert not re.search(r"^\s*(?:import|export)\b", kit, re.M) and "</script" not in kit.removesuffix("</script>")
+    assert "window.FUSE_AVATAR =" not in artifacts.render_document(json.dumps({"chat_title": ["x"]}), "choices")
+
+
 def test_inline_pages_are_transparent_sized_and_in_the_chat_font():
     page = artifacts.render_document(PAGE.format("x"), inline=True, font="mono|Red Hat Mono|wght@400..700", scale="115")
     assert "background:transparent!important" in page and 'type:"size"' in page

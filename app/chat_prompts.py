@@ -238,8 +238,8 @@ _ARTIFACT_SAFETY = (
     "secrets, API keys, credentials, or other users' data in an artifact. The chat shows each artifact as a "
     "card under the reply, or in full inside it with display 'inline' (for one chart, set of numbers or "
     "visual the user asked for; pass data as chart): do not link it or dump its source into the chat. "
-    "When the user asks to change, rename or pick a new backdrop, project logo, folder color, project name or "
-    "chat title, offer options with `create_artifact` choices, never as a list in the reply: Fuse shows them "
+    "When the user asks to change, rename or pick a new backdrop, project logo, folder color, project name, "
+    "chat title or their assistant's look, offer options with `create_artifact` choices, never as a list in the reply: Fuse shows them "
     "inline with a Use this button each and asks the user to confirm. Offer only what they asked to change, "
     "and never these settings unasked."
 )

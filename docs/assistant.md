@@ -124,6 +124,32 @@ Budget: render.js + catalog under 60 KB unminified. Render under 2 ms.
 `AvatarError` on non-objects; drops or defaults bad fields),
 `default_for(user_id) -> dict`, `random_name(user_id) -> str`.
 
+### Avatar choices
+
+Any chat agent can offer new looks the way it offers project logos and
+backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
+1-4 options (the customize-fuse skill says when and how).
+
+- **Checked on write** (`app/artifacts.py` `_avatar_spec`): an option is
+  exactly `{name, spec}`; `name` is a 1-40 character label (not the
+  assistant's name). `spec` keys are only `v` (1), `style`, `animal`,
+  `palette`, `body`, `accent`, `accessory`, `motion`; every id must be
+  in `catalog.json` and `body`/`accent` are `#rrggbb` with palette
+  `custom` only. Anything else is refused with the allowed ids, not
+  defaulted. The stored spec is `assistant_avatar.normalize`d.
+- **Preview**: the choices page's CSP loads nothing from Fuse, so for a
+  document with an `avatar` field `render_document` inlines `models.js`,
+  `render.js` (each wrapped in a function, exports as a local object) and
+  `avatar.css` as `window.FUSE_AVATAR`, built once per process. The kit
+  (`app/artifact_choices.js`) draws each option idle with its motion and
+  marks the one equal to the current look as in use.
+- **Apply** (`static/chat/choices.js`, all three views): Use this needs a
+  real click; the chat reloads the options from `GET /a/{id}/choices`,
+  shows the current and the new avatar in Fuse's confirm, then sends the
+  server's copy with `PUT /assistant/avatar`, which emits
+  `assistant.updated`. The current look comes from `GET /assistant/state`,
+  loaded once per chat page.
+
 ## Core (wave 1)
 
 - Table `assistant_profiles`: `user_id` PK FK users, `name` varchar(40),
