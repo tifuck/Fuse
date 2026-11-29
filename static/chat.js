@@ -24,7 +24,7 @@ import { createDictation } from './chat/dictation.js';
 import { createSpeak } from './chat/speak.js';
 import { createHostStats } from './chat/hoststats.js';
 import { createTerminal } from './chat/terminal.js';
-import { bindPool, placePool } from './chat/poolbadge.js';
+import { bindPool, closePool, placePool } from './chat/poolbadge.js';
 import { linkMisleads, parseBlocks, parseInline, stableBoundary } from './chat/markdown.js';
 import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js';
 
@@ -2226,6 +2226,19 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     });
   }
 
+    // One composer popover at a time. Their toggles stop the click, so the
+    // closers below never see it: close the others before it lands.
+    document.addEventListener("click", (event) => {
+    const toggle = event.target.closest?.(".chat-picker-btn, [data-perm-chip], [data-tool-code], [data-chat-context], [data-pool-toggle]");
+    if (!toggle) return;
+    if (!toggle.matches(".chat-picker-btn")) picker.closePicker();
+    if (!toggle.matches("[data-perm-chip]")) perms.setPermsOpen(false);
+    if (!toggle.matches("[data-tool-code]")) panels.setCodeOpen(false);
+    if (!toggle.matches("[data-chat-context]")) context.closeContextPop();
+    if (!toggle.matches("[data-pool-toggle]")) closePool();
+    composer.closeSlash();
+  }, true);
+
     document.addEventListener("click", (event) => {
     const t = event.target;
     if (t.closest && t.closest("[data-chat-send], .chat-send, [data-chat-stash]")) return;
@@ -2372,6 +2385,9 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       if (following && S.root.style.getPropertyValue("--dock-h") !== beforeDock) transcript.restoreThreadScroll(true, savedTop);
     });
     S.dockResizeObserver.observe(S.form);
+    // A control appearing in the row (stash on the first character, a longer
+    // model name) moves the popovers' containing blocks without resizing the dock.
+    S.chatBox?.querySelectorAll("button").forEach((btn) => S.dockResizeObserver.observe(btn));
     // The dictation overlay may float over the composer without resizing it.
     const dictationLid = S.form.querySelector(".dictation");
     if (dictationLid) S.dockResizeObserver.observe(dictationLid);
@@ -2386,6 +2402,12 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         else if (!S.stickToBottom) transcript.syncLatest();
       });
       threadResizeObserver.observe(S.thread);
+      // A terminal opening or a window resize changes the room the field may take.
+      let stageH = 0;
+      new ResizeObserver(() => {
+        const h = Math.round(S.form.getBoundingClientRect().bottom - S.thread.getBoundingClientRect().top);
+        if (h !== stageH) { stageH = h; composer.resizeInput(); }
+      }).observe(S.thread);
       // Anything that makes the transcript taller (a streamed line, a tool row,
       // the status line or the todo section changing size) re-pins the bottom
       // before the browser paints, so a following reader never sees a frame
