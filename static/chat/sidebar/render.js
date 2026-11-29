@@ -22,6 +22,39 @@ function splitPinned(items) {
   };
 }
 
+// A query's distinct words, lowercased, as the server reads it
+// (chat_threads.search_words): a hit holds every one, in any order.
+const SEARCH_WORDS = 8;
+function searchWords(query) {
+  return [...new Set(String(query || "").toLowerCase().split(/\s+/).filter(Boolean))].slice(0, SEARCH_WORDS);
+}
+
+const shownText = (item) => [item.title, item.project_name, item.host_alias].join(" ").toLowerCase();
+const projectText = (item) => [item.name, item.host_alias, item.remote_path].join(" ").toLowerCase();
+
+// The chats a search shows, best first: more of the words in a row's title,
+// project or host, then newest. The server's hits once they answer this query
+// (`active` is the query they answer); until then every known row whose
+// title, project or host holds all the words, plus the last hits that still
+// hold them in what they show, so typing never drops a row the answer keeps.
+function searchMatches(query, { active, hits, rows }) {
+  const words = searchWords(query);
+  let items = hits;
+  if (active !== words.join(" ")) {
+    const seen = new Set();
+    items = [];
+    const take = (item, text) => {
+      if (seen.has(item.id) || !words.every((word) => text.includes(word))) return;
+      seen.add(item.id);
+      items.push(item);
+    };
+    hits.forEach((item) => take(item, shownText(item) + " " + String(item.snippet || "").toLowerCase()));
+    rows.forEach((item) => take(item, shownText(item)));
+  }
+  const score = new Map(items.map((item) => [item, words.filter((word) => shownText(item).includes(word)).length]));
+  return [...items].sort((a, b) => score.get(b) - score.get(a) || String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+
 // Sorts unsent drafts above every dated row.
 const DRAFT_AT = "9999-12-31T00:00:00Z";
 
@@ -185,14 +218,18 @@ export function createRender(ctx) {
     return S.historyTab === "projects" ? S.projects.filter((item) => item.archived) : [];
   }
 
+    function searchHits() {
+    return searchMatches(S.historyQuery, {
+      active: S.searchActiveQuery,
+      hits: [...S.searchThreads, ...S.searchArchived],
+      rows: [...S.threads, ...S.archivedThreads],
+    });
+  }
+
     function filteredHistory() {
+    if (searchWords(S.historyQuery).length) return searchHits();
     const source = S.showArchived ? archivedForTab() : S.threads.filter((item) => item.kind !== "project");
-    const q = S.historyQuery.trim().toLowerCase();
-    if (!q) return [...source].sort(runningFirst);
-    if (S.searchActiveQuery && S.searchActiveQuery.toLowerCase() === q) {
-      return [...S.searchThreads, ...S.searchArchived].sort(runningFirst);
-    }
-    return [...source].sort(runningFirst).filter((item) => (item.title || "").toLowerCase().includes(q));
+    return [...source].sort(runningFirst);
   }
 
     // Rows are data; the theme draws them (ui.historyListHtml).
@@ -345,18 +382,11 @@ export function createRender(ctx) {
       if (count) setText(count, S.showArchived ? "" : String(shelved + archivedProjects().length));
     }
     if (searching) {
-      const q = S.historyQuery.trim().toLowerCase();
-      const nativeHits = S.searchActiveQuery && S.searchActiveQuery.toLowerCase() === q
+      const words = searchWords(S.historyQuery);
+      const nativeHits = S.searchActiveQuery === words.join(" ")
         ? S.searchProjects
-        : S.projects.filter((item) =>
-            (item.name || "").toLowerCase().includes(q) ||
-            (item.host_alias || "").toLowerCase().includes(q) ||
-            (item.remote_path || "").toLowerCase().includes(q)
-          );
-      const chats = (S.searchActiveQuery && S.searchActiveQuery.toLowerCase() === q
-        ? [...S.searchThreads, ...S.searchArchived]
-        : [...filteredHistory(), ...S.threads.filter((item) => item.kind === "project" && (item.title || "").toLowerCase().includes(q))]
-      ).sort(runningFirst);
+        : S.projects.filter((item) => words.every((word) => projectText(item).includes(word)));
+      const chats = searchHits();
       const threadProjectKeys = new Set(
         chats.filter((item) => item.kind === "project").map((item) => projects.projectKey(item.host_id, item.project_id))
       );
@@ -527,7 +557,7 @@ export function createRender(ctx) {
     if (searchRead) searchRead.abort();
     searchRead = null;
     const gen = ++S.searchGen;
-    const q = S.historyQuery.trim();
+    const q = searchWords(S.historyQuery).join(" ");
     if (!q) {
       resetSearchLists();
       renderHistory();
@@ -581,4 +611,4 @@ export function createRender(ctx) {
   };
 }
 
-export { historyIcons, listUnits, longestRun, runningFirst };
+export { historyIcons, listUnits, longestRun, runningFirst, searchMatches };
