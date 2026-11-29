@@ -179,7 +179,7 @@ function consoleFold(trace, presentation, verbose) {
     const status = consoleResultLine(trace, presentation);
     const detail = () => {
       const html = consoleDetailHtml(trace, failed, running);
-      return consoleSameText(html, status) ? "" : html;
+      return consoleLooseSame(html, status) ? "" : html;
     };
     if (running || (failed && !shell)) {
       if (shell) {
@@ -323,32 +323,13 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       : deps.toolBackground(trace) && !trace.backgroundResult ? moved
       : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
       : total ? callsHtml : `Returned ${said}`;
-    const row = (rowKey, branch, head, body, state, tool, title = "") => {
-      const open = Boolean(body) && deps.stepOpenAt(openMap, rowKey);
-      const tip = title ? ` title="${deps.escapeHtml(title)}"` : "";
-      return `<div class="chat-console-codecall is-${state}" data-step="${deps.escapeHtml(rowKey)}"${tool ? ` data-tool="${deps.escapeHtml(tool)}"` : ""}><div class="chat-step-main"><div class="chat-step-head">` +
-        (body ? `<button type="button" class="chat-step-toggle" data-step-toggle aria-expanded="${open}"${tip}>` : `<div class="chat-step-toggle"${tip}>`) +
-        `<span class="chat-console-branch" aria-hidden="true">${branch}</span>${head}${body ? "</button>" : "</div>"}</div>` +
-        (body ? `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner">${body}</div></div>` : "") + `</div></div>`;
-    };
+    const row = (rowKey, branch, head, body, state, tool, title = "") =>
+      consoleTreeRowHtml({ key: rowKey, branch, head, body, state, tool, title, open: Boolean(body) && deps.stepOpenAt(openMap, rowKey) });
     // One line per call: the call, then how it ended; a long command is cut
     // on its line and wraps whole when the row opens.
     // The last row of a level closes the branch (└); the rest continue it (├).
     const tree = (list) => list.map((r, i) => row(r.key, i === list.length - 1 ? "└" : "├", r.head, r.body, r.state, r.tool, r.title)).join("");
-    const callRow = (c) => {
-      const p = deps.toolPresentation(c.trace, live);
-      const exit = deps.shellExitCode(c.trace);
-      const meta = p.running ? "running…" : c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}`
-        : c.trace.name === "read_file" && c.trace.image && !p.failed && !p.interrupted ? deps.toolImageInfo(c.trace) || consoleResultLine(c.trace, p)
-        : consoleResultLine(c.trace, p);
-      const head = `${deps.consoleCallHtml({ ...c.trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${consoleStatusHtml(meta)}</span>` : ""}`;
-      const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
-      // The command opens above its output only when the line shows its
-      // description, or cuts it short.
-      const shown = command && !c.trace.description && !command.includes("\n") && command.length <= 80;
-      const body = (command && !shown ? consoleCommandHtml(c.trace) : "") + consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, p.failed, p.running);
-      return { key: c.key, head, body, state: p.state, tool: c.trace.name, title: command || c.trace.path || "" };
-    };
+    const callRow = (c) => ({ key: c.key, ...consoleTreeCall(c.trace, live) });
     const items = [];
     for (let at = 0; at < calls.length;) {
       // Three or more finished reads in a row are one row; it opens to them.
@@ -386,10 +367,82 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full };
   }
 
+// One row of a tree of calls (run_code's, or a summary line's once opened):
+// its branch, its line, and the body it opens to. A row with no branch
+// glyph of its own takes ├, or └ as its level's last (CSS).
+function consoleTreeRowHtml({ key, branch = "", head, body, state, tool = "", title = "", open = false, tag = "div", attrs = "" }) {
+    const tip = title ? ` title="${deps.escapeHtml(title)}"` : "";
+    return `<${tag} class="chat-console-codecall is-${state}"${key ? ` data-step="${deps.escapeHtml(key)}"` : ""}${tool ? ` data-tool="${deps.escapeHtml(tool)}"` : ""}${attrs}><div class="chat-step-main"><div class="chat-step-head">` +
+      (body ? `<button type="button" class="chat-step-toggle" data-step-toggle aria-expanded="${open}"${tip}>` : `<div class="chat-step-toggle"${tip}>`) +
+      `<span class="chat-console-branch${branch ? "" : " is-auto"}" aria-hidden="true">${branch}</span>${head}${body ? "</button>" : "</div>"}</div>` +
+      (body ? `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner">${body}</div></div>` : "") + `</div></${tag}>`;
+  }
+
+// How a call's dot reads: a non-zero exit Console prints as an error
+// ("Error: Exit code 1") is one, though grep's exit 1 stays finished; a watch
+// that reached its timeout stopped as asked; started background work whose
+// ending a later row reports reads finished.
+function consoleCallState(trace, presentation) {
+    if (deps.ccStartedOnly(trace, presentation)) return "done";
+    if (trace.name === "monitor" && deps.executionState(trace) === "timed_out") return "interrupted";
+    if (presentation.state === "warning" && trace.name === "run_terminal_command" &&
+        deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError) return "error";
+    return presentation.state;
+  }
+
+// A call's truncation note goes under its output, never on its line: the
+// notes a body drew for itself go, and one closes the body.
+function consoleWithTruncNote(trace, html) {
+    const note = consoleTruncationNote(trace).replace(/<[^>]*>/g, "");
+    if (!note) return html;
+    const body = String(html || "").replace(/<span class="chat-tool-truncated[^"]*">[^<]*<\/span>/g, "");
+    return `${body}<div class="chat-console-truncnote">${note}</div>`;
+  }
+
+// A call as a row of a tree: its line with how it ended beside it (the
+// words its own row uses), and the output it opens to. A long command is cut
+// on its line and wraps whole when the row opens.
+function consoleTreeCall(trace, live) {
+    const p = deps.toolPresentation(trace, live);
+    const state = consoleCallState(trace, p);
+    const fold = p.running ? null : consoleFold(trace, p, false);
+    const metaHtml = p.running ? "running…" : fold.statusHtml ?? consoleStatusHtml(fold.status);
+    const meta = p.running ? metaHtml : fold.status;
+    const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
+    const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
+    // The command opens above its output only when the line shows its
+    // description, or cuts it short.
+    const shown = command && !trace.description && !command.includes("\n") && command.length <= 80;
+    const detail = consoleDetailHtml(command ? { ...trace, command: "" } : trace, p.failed, p.running);
+    const output = consoleLooseSame(detail, meta) ? "" : detail;
+    const body = consoleWithTruncNote(trace, (command && !shown ? consoleCommandHtml(trace) : "") + output);
+    return { head, body, state, tool: trace.name, title: command || trace.path || "" };
+  }
+
+// A summary line's call, opened: one row of its tree. A folded row's output
+// is drawn as it opens (tool-rows.js fillLazyBody); part "body" draws it.
+function consoleTreeCallHtml(trace, key, live, open, { lazy = false, part = "" } = {}) {
+    const call = consoleTreeCall(trace, live);
+    if (part === "body") return call.body;
+    const body = call.body && lazy && !open ? `<template data-lazy-body${live ? " data-live" : ""}></template>` : call.body;
+    return consoleTreeRowHtml({ ...call, key, body, open: Boolean(call.body) && open, tag: "li",
+      attrs: ` data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}"` });
+  }
+
+// Text that only repeats a call's line in other words (case, dashes, a
+// shorter form of it) is not drawn again under it.
+function consoleLooseSame(html, text) {
+    const norm = (value) => String(value || "").replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ")
+      .replace(/[–—]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
+    const body = norm(html);
+    const line = norm(text);
+    return !body || (Boolean(line) && !String(html || "").replace(/<[^>]*>/g, "").trim().includes("\n") && line.includes(body));
+  }
+
 function consoleStatusHtml(text) {
     return deps.escapeHtml(text)
       .replace(/^(Read|Wrote|Added|Removed|Found|Listed) (\d[\d,]*)/, "$1 <b>$2</b>")
-      .replace(/^(Received) (\S+(?: [KMG]B)?)/, "$1 <b>$2</b>")
+      .replace(/^(Received) ([\d.,]+)/, "$1 <b>$2</b>")
       .replace(/( across )(\d[\d,]*)/, "$1<b>$2</b>")
       .replace(/(, removed )(\d[\d,]*)/, "$1<b>$2</b>")
       .replace(/^(Wrote <b>[^<]*<\/b> lines? to )(.+)$/, "$1<b>$2</b>");
@@ -658,5 +711,5 @@ function consoleResultLine(trace, presentation) {
     return preview && preview !== "still running" ? deps.shortToolText(preview.replace(/^[a-z]+$/, (word) => word[0].toUpperCase() + word.slice(1)), 80) : "Done";
   }
 
-  return { consoleCommandHtml, consoleCodeFold, consoleLastLine, consoleDiffHtml, consoleFileBody, consoleChangeText, consoleDiffCounts, consoleStdoutHtml, consoleTailHtml, consoleTruncationNote, ccTimeoutNote, consoleSameText, consoleFold, consoleStatusHtml, consoleDetailHtml, agentTraceWorkMs, consoleDurationLabel, consoleResultLine };
+  return { consoleCallState, consoleWithTruncNote, consoleTreeCall, consoleTreeCallHtml, consoleTreeRowHtml, consoleLooseSame, consoleCommandHtml, consoleCodeFold, consoleLastLine, consoleDiffHtml, consoleFileBody, consoleChangeText, consoleDiffCounts, consoleStdoutHtml, consoleTailHtml, consoleTruncationNote, ccTimeoutNote, consoleSameText, consoleFold, consoleStatusHtml, consoleDetailHtml, agentTraceWorkMs, consoleDurationLabel, consoleResultLine };
 }

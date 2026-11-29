@@ -209,45 +209,18 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group > .chat-step-main > .chat-console-bundle { display: none; }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-node,
+/* An opened line keeps its summary on top and its rows hang under it as a
+   tree, one line per call, the way run_code's calls do. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-console-hang {
   display: none !important;
 }
 
-/* The opened line hides its header, as Claude Code does, but its toggle stays
-   focusable (clipped, aria-expanded=true) so activating it never drops focus;
-   keyboard focus brings it back into view. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-step-head:not(:has(:focus-visible)) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main {
-  grid-column: 1;
-}
-
-/* Focused, it comes back on the text column, where it sat folded. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-step-head:has(:focus-visible) {
-  padding-left: calc(var(--console-col) + 0.45rem);
-}
-
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-console-bundle {
   display: block;
-  cursor: pointer;
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group > .chat-step-main > .chat-console-bundle > .chat-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: var(--console-stack);
+  display: block;
   margin: 0;
   padding: 0;
   list-style: none;

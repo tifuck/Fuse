@@ -141,26 +141,18 @@ function syncWorkClocks() {
     });
   }
 
-// A line's own rows: its thoughts, and its calls (a collapsed call's output
-// waits for its open, tool-rows.js).
+// A line's own rows, opened: a tree like run_code's. A thought prints its
+// text under it; a call is its one line and opens to its output (drawn as it
+// opens, tool-rows.js fillLazyBody).
 function ccThoughtRowHtml(item) {
-    return `<li class="chat-step is-console-thought" data-thought="${item.segmentIndex}">` +
-      `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-step-label">Thought for ${deps.escapeHtml(ccThinkClock(item.ms, 0))}</span></div>` +
-      `<div class="chat-console-thought chat-think-markdown">${deps.renderMarkdown(item.text, false)}</div></div></li>`;
+    return `<li class="chat-console-codecall is-thought" data-thought="${item.segmentIndex}"><div class="chat-step-main"><div class="chat-step-head">` +
+      `<div class="chat-step-toggle"><span class="chat-console-branch is-auto" aria-hidden="true"></span><span class="chat-console-dim">Thought for ${deps.escapeHtml(ccThinkClock(item.ms, 0))}</span></div></div>` +
+      `<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner"><div class="chat-console-thought chat-think-markdown">${deps.renderMarkdown(item.text, false)}</div></div></div></div></li>`;
   }
 
-// A line that holds one call opens straight to it: that call starts expanded
-// (until it is folded by hand).
-function ccGroupRowHtml(item, live, openMap, lone = false) {
-    const open = lone ? !(openMap && openMap[item.key] === false) : deps.stepOpenAt(openMap, item.key);
+function ccGroupRowHtml(item, live, openMap) {
     return item.type === "think" ? ccThoughtRowHtml(item)
-      : deps.toolStepHtml(item.entry.trace, item.key, live, open, openMap, { lazy: true });
-  }
-
-function ccLoneCall(items) {
-    const calls = items.filter((item) => item.type === "tool");
-    return calls.length === 1 ? calls[0] : null;
+      : deps.consoleTreeCallHtml(item.entry.trace, item.key, live, deps.stepOpenAt(openMap, item.key), { lazy: true });
   }
 
 // rowsHtml: the line's rows as drawn, "" for its own line alone.
@@ -301,8 +293,7 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
       }
     }
     const hang = (body, cls = "") => `<div class="chat-console-hang${cls}"><span class="chat-console-branch" aria-hidden="true">└</span><div class="chat-console-hang-body">${body}</div></div>`;
-    const lone = ccLoneCall(group.items);
-    const rows = rowsHtml ?? group.items.map((item) => ccGroupRowHtml(item, live, openMap, item === lone)).join("");
+    const rows = rowsHtml ?? group.items.map((item) => ccGroupRowHtml(item, live, openMap)).join("");
     const state = active ? `is-running${errored ? " is-errored" : ""}` : "is-done";
     // A streaming thought: the transcript fills [data-reason-preview] and
     // keeps it pinned to the newest line (thinking-disclosure.js).
@@ -326,7 +317,7 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
       // A failed or interrupted member says so on its own row once the line
       // is opened; the folded line is only its summary.
       (hintHtml ? hang(hintHtml, " is-group-hint") : "") +
-      `<div class="chat-console-bundle"><ol class="chat-timeline">${rows}</ol></div>` +
+      `<div class="chat-console-bundle"><ol class="chat-timeline chat-console-codetree">${rows}</ol></div>` +
       `</div></li>`
     );
   }
@@ -460,7 +451,9 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       const presentation = deps.toolPresentation(trace, live);
       return `${deps.tracesSig([trace])}:${presentation.state}:${deps.ccStartedOnly(trace, presentation) ? 1 : 0}`;
     };
-    const callRow = (item, lone = false) => ({ key: item.key, sig: `${callSig(item.entry.trace)}${lone ? ":lone" : ""}`, html: () => ccGroupRowHtml(item, live, stepOpen, lone) });
+    // A call on its own prints as its full row; one inside a line, as a row of the line's tree.
+    const callRow = (item, nested = false) => ({ key: item.key, sig: `${callSig(item.entry.trace)}${nested ? ":tree" : ""}`,
+      html: () => nested ? ccGroupRowHtml(item, live, stepOpen) : deps.toolStepHtml(item.entry.trace, item.key, live, deps.stepOpenAt(stepOpen, item.key), stepOpen, { lazy: true }) });
     return rows.map((row) => {
       if (row.agents) {
         return { key: `agents-${row.agents[0].key}`, sig: row.agents.map(({ entry }) => callSig(entry.trace)).join(","),
@@ -476,10 +469,9 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       const current = row === lastRow && !row.endedByThought;
       // Console keeps calls off a live line, so only a thought makes it live.
       const active = Boolean(blockLive && current && ((row.liveThought !== undefined)));
-      const lone = ccLoneCall(row.items);
       const items = row.items.map((item) => item.type === "think"
         ? { key: `thought-${item.segmentIndex}`, sig: `${item.ms}:${item.text}`, html: () => ccThoughtRowHtml(item) }
-        : callRow(item, item === lone));
+        : callRow(item, true));
       // A live line also reads the run's phase (ccHeadline); its clocks tick on their own.
       const shellSig = `${active}|${active ? deps.runPhase(msg) : ""}|${Boolean(current && thinking)}|${row.liveThought}|${items.map((item) => item.sig).join(",")}`;
       return {

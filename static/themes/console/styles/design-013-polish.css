@@ -26,8 +26,24 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 /* The machine and the clock beside a call share one grey. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
 
-/* A truncation note on a call's line is a note, in the clock's grey. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-console-trunc { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+/* A truncation note closes the output it is about, in the "… +N lines" grey. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-truncnote { color: color-mix(in srgb, var(--mist) 42%, var(--ink)); line-height: var(--console-row, 1.25rem); overflow-wrap: anywhere; }
+
+/* A tree row with no glyph of its own (a summary line's rows): ├, and └ on
+   its level's last. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-branch.is-auto::before { content: "├"; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:last-child > .chat-step-main > .chat-step-head .chat-console-branch.is-auto::before { content: "└"; }
+
+/* A tree row says how its call ended in the words its own row would; a
+   failure reads red there too. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); }
+
+/* A long result gives way before the call it belongs to. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-call { flex-shrink: 0; max-width: calc(100% - 12ch); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codemeta { flex-shrink: 1000; }
+
+/* A thought in an opened line: its clock in grey, its text under it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-thought .chat-console-thought { font-style: italic; }
 
 /* In run_code's tree the row's gap spaces the clock; its own leading space goes. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-took { white-space: nowrap; }

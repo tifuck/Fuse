@@ -79,14 +79,6 @@ function renderAssistant(msg, live) {
       addEventListener("mousemove", move);
       addEventListener("mouseup", up);
     });
-    function collapseConsoleGroup(group, target) {
-      group.classList.remove("is-console-expanded");
-      group.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", "false"));
-      if (!target.stepOpen) target.stepOpen = {};
-      target.stepOpen[group.dataset.step] = false;
-      consoleGroupOpenKeys(group, target).forEach((key) => { target.stepOpen[key] = false; });
-      deps.saveDisclosures(target);
-    }
     article.addEventListener("click", (event) => {
       const thinkingSize = event.target.closest("[data-think-size]");
       if (thinkingSize) {
@@ -144,16 +136,6 @@ function renderAssistant(msg, live) {
       const folded = !String(window.getSelection() || "").trim() && !event.target.closest("a, button")
         && event.target.closest(".chat-step.is-console-call > .chat-step-main .chat-console-hang:not(.is-expanded)");
       const foldedToggle = folded && folded.closest(".chat-step.is-console-call").querySelector(":scope > .chat-step-main > .chat-step-head [data-step-toggle]");
-      // An opened summary line has no header in Console (as in Claude Code):
-      // a click elsewhere on its printed calls folds it back (not one inside a
-      // call's opened output, which is there to read and select).
-      const openGroup = !foldedToggle && !event.target.closest(".chat-console-hang.is-expanded")
-        && event.target.closest(".chat-step.is-console-group.is-console-expanded");
-      if (openGroup && !event.target.closest("a, button, input, textarea, [data-copy-tool]") && !String(window.getSelection() || "").trim()) {
-        event.preventDefault();
-        collapseConsoleGroup(openGroup, msg);
-        return;
-      }
       const btn = event.target.closest("[data-step-toggle]") || foldedToggle;
       if (!btn || event.target.closest(".chat-step-open")) return;
       if ((event.target.closest("a"))) return;
