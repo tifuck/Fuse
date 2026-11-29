@@ -300,6 +300,29 @@ async def finish(job):
 ```
 
 > The fix keeps the old socket reading until the new one has taken over.
+
+### What changed
+
+- **Socket hand-off.** The old socket keeps reading until the new one is up.
+  - Linux: `agent/linux/session.go:88`
+  - Windows: `agent/windows/session.go:86`
+- **Retry.** A dropped report is sent again on the next connect. See the [connector notes](https://demo.invalid/notes).
+
+> [!WARNING]
+> Connectors older than *1.4* still lose the report.
+
+---
+
+#### Left to check
+
+- [x] Linux connector
+- [ ] Windows connector under load
+
+<details><summary>Reconnect log</summary>
+
+Reconnect at 11:42:07, report resent at 11:42:09.
+
+</details>
 """
 
 EXPLORE_REPORT = ("## Reconnect paths\n\n- `agent/linux/session.go:88` swaps the socket under a lock.\n"
