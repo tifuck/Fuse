@@ -97,6 +97,20 @@ def test_an_unavailable_account_rotates_to_the_next_key_and_stays_out_for_a_day(
     assert response.extensions["fuse_attempts"] == [{"credential_id": None, "status": 403, "usage": {}}]
 
 
+def test_an_error_body_is_scrubbed_before_it_is_kept_or_logged(make_pool, tmp_path, caplog):
+    pool = make_pool("keyA")
+    leaky = UNAVAILABLE.decode()[:-2] + ' Authorization: Bearer abcdefghijkl0123"}'
+
+    with caplog.at_level("WARNING", logger="app.sources.key_pool"):
+        _fail(pool, "keyA", 403, leaky)
+    pool.save_state()
+
+    assert pool.states["keyA"].disabled_reason == DISABLED_UNAVAILABLE
+    assert "abcdefghijkl0123" not in pool.states["keyA"].last_error_body
+    assert "abcdefghijkl0123" not in (tmp_path / "state.json").read_text()
+    assert "account unavailable" in caplog.text and "abcdefghijkl0123" not in caplog.text
+
+
 def test_a_plan_gated_model_rotates_to_a_paid_key(make_pool):
     pool = make_pool("free", "paid")
 
