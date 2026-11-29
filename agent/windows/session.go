@@ -87,17 +87,25 @@ func (s *session) reserveUpdateAdmission() (hold func(), ok bool) {
 	}, true
 }
 
+// agentOS names this build's system in hello and in its binaries' names.
+func agentOS() string {
+	if runtime.GOOS == "darwin" {
+		return "macos"
+	}
+	return "windows"
+}
+
 func archSKU() string {
 	if runtime.GOARCH == "arm64" {
-		return "windows-arm64"
+		return agentOS() + "-arm64"
 	}
-	return "windows-amd64"
+	return agentOS() + "-amd64"
 }
 
 func hostnameUser() (string, string) {
 	host, _ := os.Hostname()
 	if host == "" {
-		host = "windows"
+		host = agentOS()
 	}
 	u := os.Getenv("USERNAME")
 	if u == "" {
@@ -457,7 +465,7 @@ func pairOnce(cfg *agentConfig) error {
 	hello := map[string]any{
 		"v": 1, "t": "hello",
 		"hostname": host, "user": userName,
-		"os": "windows", "arch": archSKU(), "ver": version, "inst": processInst,
+		"os": agentOS(), "arch": archSKU(), "ver": version, "inst": processInst,
 	}
 	if cfg.Code != "" {
 		hello["code"] = cfg.Code
@@ -552,7 +560,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) {
 		hello := map[string]any{
 			"v": 1, "t": "hello",
 			"hostname": host, "user": userName,
-			"os": "windows", "arch": archSKU(), "ver": version, "inst": processInst,
+			"os": agentOS(), "arch": archSKU(), "ver": version, "inst": processInst,
 			// Still open here: the server cancels those it has no session for.
 			"ptys": s.ptys.ids(),
 		}

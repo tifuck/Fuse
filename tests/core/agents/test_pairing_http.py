@@ -22,6 +22,7 @@ def test_an_install_code_is_shown_once_and_stored_only_as_a_hash(fresh_db):
         pairing = hosts.mint_pairing(uid)
     code = pairing["code"]
     assert code.startswith("fuse_") and code in pairing["install"]
+    assert pairing["install_mac"] == f"curl -fsSL https://fuse.test/i/{code}.mac | sh"
     row = db.fetchone("SELECT code, code_hash FROM host_pairings WHERE id=?", (pairing["id"],))
     assert row["code"] == "" and row["code_hash"] == hosts.token_hash(code)
     pending = hosts.list_pending_pairings(uid)
@@ -160,14 +161,25 @@ def test_installers_need_an_https_origin_and_bake_only_valid_codes(client):
         good = client.get("/i/fuse_abcdefgh12")
         assert good.status_code == 200 and 'CODE="${1:-fuse_abcdefgh12}"' in good.text
         assert "fuse_abcdefgh12" in client.get("/i/fuse_abcdefgh12.ps1").text
+        assert 'MAC_ONLY="0"' in good.text
+        mac = client.get("/i/fuse_abcdefgh12.mac")
+        assert mac.status_code == 200 and 'CODE="${1:-fuse_abcdefgh12}"' in mac.text and 'MAC_ONLY="1"' in mac.text
         assert client.get("/i/fuse_bad").status_code == 404
         assert client.get("/i/not_a_code").status_code == 404
     # A trailing newline must not become a multi-line default in the script.
     assert 'CODE="${1:-}"' in agent_http.install_script("fuse_abcdefgh12\n")
 
 
+def test_mac_binaries_are_served_and_listed_in_the_manifest(client, tmp_path):
+    (tmp_path / "fuse-agent-macos-arm64").write_bytes(b"mach-o")
+    with patch.object(agent_http, "DIST", tmp_path):
+        assert client.get("/agent/dist/fuse-agent-macos-arm64").content == b"mach-o"
+        assert client.get("/agent/dist/fuse-agent-macos-arm64.sha256").text.startswith(agent_http._sha256(tmp_path / "fuse-agent-macos-arm64"))
+        assert list(agent_http.manifest_payload()["binaries"]) == ["macos-arm64"]
+
+
 def test_dist_serves_only_known_binary_names(client):
-    for name in ("../config.py", "..%2Fconfig.py", "fuse-agent-linux-amd64.sh", "VERSION"):
+    for name in ("../config.py", "..%2Fconfig.py", "fuse-agent-linux-amd64.sh", "fuse-agent-macos-amd64.exe", "VERSION"):
         assert client.get(f"/agent/dist/{name}").status_code == 404, name
 
 

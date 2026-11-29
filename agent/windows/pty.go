@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +83,25 @@ func ptyClampDim(v, fallback int) int {
 		return fallback
 	}
 	return min(v, 1000)
+}
+
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// ptyDone ends a terminal once its shell has exited: the res follows the
+// last output byte, so the writer gets (bounded) time to send what is queued.
+func (s *session) ptyDone(p *ptySlot, id string, code int, reaped bool) {
+	until := time.Now().Add(10 * time.Second)
+	for !s.ptys.flushed(p) && time.Now().Before(until) {
+		select {
+		case <-p.wake:
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	s.ptys.close(p)
+	s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Exit: code, TerminationConfirmed: reaped, nullExit: !reaped})
 }
 
 // ptySlot is one open terminal, shared under ptyHub.mu. Only the console

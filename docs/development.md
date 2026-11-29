@@ -16,7 +16,7 @@ build: Jinja templates and plain JS/CSS are served as-is.
 | `app/search/` | Fuse-hosted web search: one file per provider under `providers/`. |
 | `app/workspace_ops/` | Workspace tool families used by `app/workspace.py`. |
 | `app/bundled_skills/` | Skills shipped with Fuse, one folder per skill (`SKILL.md` plus its files). |
-| `agent/` | `fuse-agent` connector: C binary (`src/`, `make`) and Windows Go EXE (`windows/`). |
+| `agent/` | `fuse-agent` connector: C binary for Linux (`src/`, `make`) and the Go connector for Windows and macOS (`windows/`; the `_windows.go` and `_darwin.go` files are each system's own, the rest is shared). |
 | `templates/`, `static/` | Pages and assets. Chat UI: runtime in `static/chat.js` + `static/chat/`; each theme (`console`, `tail`, `desktop`) owns all /chat markup and styles in `static/themes/<t>/` + `templates/themes/<t>/`. Vendored code: `static/vendor/`, `static/dict/`. Wallpaper scenes: `static/backdrops/` (`docs/wallpapers.md`). |
 | `scripts/` | Operational scripts (database backup, schema dump/init, tool-failure review, usage rollup rebuild) and the test runners (`test.sh`, `test_sandbox.sh`). |
 | `scripts/qa/` | Dev-only QA harness, never released: the QA browser (`shot.mjs`), harness evals (`evals.py`, `tool_choice.py`), run_code usage counts (`run_code_usage.py`) and the QA login's seeded chats (`dev_qa_account.py`). |
@@ -436,7 +436,7 @@ Install the test tooling: `pip install pytest pytest-xdist pytest-timeout`.
   `FUSE_FIXTURE_DB_SOCKET`). The fixture prints the provisioning SQL when the
   account is missing. `tests/conftest.py` refuses connections to real schemas.
   Tests mock httpx: never hit search providers or pooled models.
-- **Connector:** `make -C agent test`; Windows: `make -C agent/windows test`.
+- **Connector:** `make -C agent test`; Windows and macOS: `make -C agent/windows test`.
 
 ## Schema changes
 
@@ -455,8 +455,11 @@ still needs.
 
 Bump `agent/VERSION`, then `make -C agent dist` builds every SKU into
 `agent/dist`, which Fuse serves: Linux amd64, Linux arm64 (needs
-`gcc-aarch64-linux-gnu` and a static aarch64 OpenSSL via `OPENSSL_ARM64`) and
-Windows (needs Go 1.25+). Agents update when the served version is newer than
-theirs. A Linux build fails if it needs a glibc newer than `GLIBC_FLOOR` in
+`gcc-aarch64-linux-gnu` and a static aarch64 OpenSSL via `OPENSSL_ARM64`),
+Windows and macOS amd64 and arm64 (need Go 1.25+, cross-compiled without cgo;
+the arm64 Mac binary carries the ad-hoc signature Go's linker adds). Agents
+update when the served version is newer than theirs. The macOS connector
+installs as a launchd LaunchAgent (a LaunchDaemon with `sudo`) and updates
+itself like the others. A Linux build fails if it needs a glibc newer than `GLIBC_FLOOR` in
 `agent/Makefile` (2.34: RHEL 9, Ubuntu 22.04, Debian 12) and keeps the last
 good binary.

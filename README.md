@@ -55,7 +55,7 @@ who may use their account.
 <td width="33%" valign="top">
 
 **🖥️ Coding agent**<br>
-Works on your Linux and Windows machines through an outbound-only connector
+Works on your Linux, macOS and Windows machines through an outbound-only connector
 or SSH, and asks before it acts. Bulk work runs as sandboxed JavaScript
 (`run_code`), so only the results reach the model.
 
@@ -130,7 +130,7 @@ it ran on, and nothing runs without a permission prompt.
 
 ### One prompt, many machines
 
-Connect Linux and Windows machines with the `fuse-agent` connector (outbound
+Connect Linux, macOS and Windows machines with the `fuse-agent` connector (outbound
 HTTPS only, no ports to open) or over SSH. One command runs on a whole list of
 hosts at once, with a row per host so a failing box stands out.
 
@@ -146,7 +146,7 @@ main reply is still going.
 
 <img src="docs/screenshots/terminal.png" alt="A terminal docked under the chat running top on qa-box, with live CPU, memory, disk and network figures above it" width="100%">
 
-Open a shell on the chat's machine, Linux or Windows, right under the
+Open a shell on the chat's machine, Linux, macOS or Windows, right under the
 conversation, with live CPU, memory, disk and network figures beside the
 prompt.
 
@@ -288,7 +288,7 @@ It asks its questions first, then runs eight steps:
 5. Generates a self-signed TLS certificate in `certs/` for direct access on
    port 8088.
 6. Builds the `fuse-agent` connector binaries. This needs `gcc` and
-   `libssl-dev`, plus Go 1.25+ for the Windows connector.
+   `libssl-dev`, plus Go 1.25+ for the Windows and macOS connectors.
 7. Installs and starts a `fuse.service` systemd unit.
 8. With a domain, installs Caddy and serves `https://your-domain`. An existing
    Caddy config is never touched: the installer prints the site block to add

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// pinnedDir is a plain folder off Windows (this build only serves the tests).
+// pinnedDir is a plain folder off Windows: the mode bits guard it.
 type pinnedDir struct{ dir string }
 
 func pinDir(dir string) (*pinnedDir, error) { return &pinnedDir{dir: dir}, nil }

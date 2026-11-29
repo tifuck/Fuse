@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -216,17 +215,9 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 			return "", "", 1, err, false, true, false
 		}
 	}
-	var stdout, stderr bytes.Buffer
-	outW := &streamWriter{on: onOut, cap: outCap}
-	errW := &streamWriter{on: onErr, cap: outCap}
-	if onOut == nil {
-		outW.buf = &stdout
-	}
-	if onErr == nil {
-		errW.buf = &stderr
-	}
-	p.out.set(outW)
-	p.err.set(errW)
+	o := newExecOutput(onOut, onErr)
+	p.out.set(o.out)
+	p.err.set(o.err)
 	ps := p.cmd
 	// true when the whole tree is known dead (job terminated); a fallback
 	// kill only reaches powershell, so its descendants may survive.
@@ -267,12 +258,7 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 	// the same limit); a background process (Start-Process, start /b) that
 	// holds the pipe open is cut shortly after the shell exits.
 	limit := started.Add(time.Duration(timeoutMS)*time.Millisecond + 10*time.Second)
-	cut := p.outCopy.finish(250*time.Millisecond, limit)
-	if p.errCopy.finish(250*time.Millisecond, limit) {
-		cut = true
-	}
-	outW.flush()
-	errW.flush()
+	cut := o.finish(p.outCopy, p.errCopy, limit)
 	code := 0
 	if waitErr != nil {
 		if ee, ok := waitErr.(*exec.ExitError); ok {
@@ -281,16 +267,6 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 			code = 1
 		}
 	}
-	if cut {
-		stderr.WriteString("\n[fuse-agent: a background process kept the output open; output may be incomplete]\n")
-	}
-	// Preserve overflow information until sendResFull sets the protocol flag.
-	if outW.n > outCap {
-		stdout.WriteString("\n[fuse-agent: output truncated]\n")
-	}
-	if errW.n > outCap {
-		stderr.WriteString("\n[fuse-agent: output truncated]\n")
-	}
 	confirmed := !killed || treeKilled
-	return stdout.String(), stderr.String(), code, nil, timedOut, confirmed, cut
+	return o.stdout.String(), o.stderr.String(), code, nil, timedOut, confirmed, cut
 }

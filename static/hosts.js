@@ -48,6 +48,7 @@
   const connector = root.querySelector("[data-connector]");
   const connectorError = root.querySelector("[data-connector-error]");
   const installLine = root.querySelector("[data-install-line]");
+  const installMac = root.querySelector("[data-install-mac]");
   const installWindows = root.querySelector("[data-install-windows]");
   const downloadWindows = root.querySelector("[data-download-windows]");
   const connectorWait = root.querySelector("[data-connector-wait]");
@@ -229,7 +230,8 @@
     facts.push({ label: "Access", value: agent ? "connector" : `ssh · ${host.auth_type}` });
     if (host.default_cwd) facts.push({ label: "Default path", value: host.default_cwd, mono: true, trunc: true });
     if (agent && host.agent_os) {
-      const osn = String(host.agent_os).toLowerCase().startsWith("win") ? "Windows" : host.agent_os;
+      const raw = String(host.agent_os).toLowerCase();
+      const osn = raw.startsWith("win") ? "Windows" : raw === "macos" ? "macOS" : host.agent_os;
       facts.push({ label: "OS", value: osn });
     }
     if (agent && host.agent_version) {
@@ -741,7 +743,7 @@
     return Boolean(pairing && (pairing.install || pairing.install_windows));
   }
 
-  // Shell colors for the two install lines (`curl -fsSL <url> | bash`,
+  // Shell colors for the install lines (`curl -fsSL <url> | bash`,
   // `irm <url> | iex`): commands, flags, the URL, the pipe. Anything else,
   // such as the shown-once fallback, stays plain text.
   function paintCommand(el, line) {
@@ -767,6 +769,9 @@
     showErr(connectorError, "");
     if (installLine) {
       paintCommand(installLine, pairing.install || "Install code is shown only once. Cancel and create a new code.");
+    }
+    if (installMac) {
+      paintCommand(installMac, pairing.install_mac || "Install code is shown only once. Cancel and create a new code.");
     }
     if (installWindows) {
       paintCommand(installWindows, pairing.install_windows || "Install code is shown only once. Cancel and create a new code.");
@@ -901,34 +906,21 @@
     btn.addEventListener("click", startConnector);
   });
   if (connector) {
-    const copyBtn = connector.querySelector("[data-copy-install]");
-    if (copyBtn) {
-      copyBtn.addEventListener("click", async () => {
-        const line = (installLine && installLine.textContent) || "";
+    [["[data-copy-install]", installLine], ["[data-copy-mac]", installMac], ["[data-copy-windows]", installWindows]].forEach(([sel, code]) => {
+      const btn = connector.querySelector(sel);
+      if (!btn) return;
+      btn.addEventListener("click", async () => {
+        const line = (code && code.textContent) || "";
         try {
           await navigator.clipboard.writeText(line.trim());
-          copyBtn.classList.add("ok");
-          window.setTimeout(() => copyBtn.classList.remove("ok"), 800);
+          btn.classList.add("ok");
+          window.setTimeout(() => btn.classList.remove("ok"), 800);
         } catch (_) {
-          copyBtn.classList.add("err");
-          window.setTimeout(() => copyBtn.classList.remove("err"), 1200);
+          btn.classList.add("err");
+          window.setTimeout(() => btn.classList.remove("err"), 1200);
         }
       });
-    }
-    const copyWin = connector.querySelector("[data-copy-windows]");
-    if (copyWin) {
-      copyWin.addEventListener("click", async () => {
-        const line = (installWindows && installWindows.textContent) || "";
-        try {
-          await navigator.clipboard.writeText(line.trim());
-          copyWin.classList.add("ok");
-          window.setTimeout(() => copyWin.classList.remove("ok"), 800);
-        } catch (_) {
-          copyWin.classList.add("err");
-          window.setTimeout(() => copyWin.classList.remove("err"), 1200);
-        }
-      });
-    }
+    });
     // Leaving the connector deletes its unused install code.
     async function dropPairing() {
       const id = activePairing && activePairing.id;
