@@ -42,6 +42,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-wp-card:hover .dk-wp-thumb { border-color: var(--dk-mute); }
   & .dk-wp-card:is(.is-active, .is-on, :hover) { color: var(--dk-text); }
   & .dk-wp-card.is-active .dk-wp-thumb { outline: 2px solid var(--dk-text); outline-offset: 2px; }
+  & .dk-wp-card:focus-visible .dk-wp-thumb { outline: 2px solid var(--dk-link); outline-offset: 2px; }
   & .dk-wp-name { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-align: center; overflow-wrap: anywhere; }
   & .dk-wp-check { margin-right: 3px; color: var(--dk-text); }
   @media (hover: none) { & .dk-wp-keys { display: none; } }

@@ -496,7 +496,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-theme="ivory"] .ch
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-sync { font-size: 0.65rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-welcome { font-size: 1.8rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-welcome-note { font-size: 0.88rem; margin-bottom: 1.25rem; }
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-view-backdrop { z-index: 80; background: color-mix(in srgb, var(--ink) 42%, transparent); }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-view-backdrop { z-index: 80; background: var(--scrim); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-view-menu {
     inset: 0;
     top: 0;

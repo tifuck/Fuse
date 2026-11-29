@@ -392,7 +392,7 @@
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(6, 7, 6, 0.66);
+  background: color-mix(in srgb, var(--ink) 66%, transparent);
   color: var(--mist);
   line-height: 0;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
@@ -419,7 +419,7 @@
   opacity: 1;
   transform: none;
 }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-user-file-x:hover { background: rgba(6, 7, 6, 0.88); color: var(--brass); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-user-file-x:hover { background: color-mix(in srgb, var(--ink) 88%, transparent); color: var(--brass); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-user-file.is-file .chat-user-file-x:hover { background: var(--ink); color: var(--mist); }
 /* Code boxes in the composer (static/chat/composer/blocks.js): prose fields
    and code boxes stand in for #chat-input while the message has a fence. */

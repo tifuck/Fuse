@@ -582,7 +582,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     overscroll-behavior: contain;
     border: 1px solid var(--dk-card-line);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--dk-canvas) 55%, #000);
+    background: var(--chat-code-bg);
     color: color-mix(in srgb, var(--dk-text) 88%, var(--dk-mute));
     font: 0.75rem/1.6 var(--code);
     white-space: pre-wrap;
