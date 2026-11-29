@@ -267,6 +267,12 @@ test('a Console or Tail todo row says what the call changed, naming a single tod
     '2/3 done, added “todo 4”, finished “todo 2”, removed “todo 3”', '0/1 done']);
 });
 
+test('a Console tree row keeps an image body, which has no text to repeat its line', async () => {
+  const { consoleLooseSame } = (await import('../../static/themes/console/tool-results.js')).create({});
+  assert.equal(consoleLooseSame('<figure><button><img src="x" alt=""></button></figure>', 'PNG, 1 × 1'), false);
+  assert.equal(consoleLooseSame('<pre>PNG, 1 × 1</pre>', 'PNG, 1 × 1'), true);
+});
+
 test('desktop agents table: what a subagent did, in words; how a finished one ended', async () => {
   const panels = (await import('../../static/themes/desktop/work-panels.js')).create({
     agentLive: (status) => status === 'running', agentDurationSeconds: () => 30, ccAgentLastCall: () => '',
