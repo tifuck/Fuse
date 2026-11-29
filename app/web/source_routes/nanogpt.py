@@ -142,6 +142,8 @@ async def nanogpt_poll(request: Request):
     if not pending or pending.get("kind") != "device":
         return JSONResponse({"error": "No NanoGPT sign-in in progress."}, status_code=400)
     interval = pending.get("interval", 5)
+    if not limiter.allow(f"nanogpt-poll:{user['id']}", 30, 60):
+        return JSONResponse({"pending": True, "error": "Too many checks; slowing down.", "retry_after": 10}, status_code=429)
     try:
         data = await nanogpt_mod.poll_device(str(pending["device_code"]))
     except Exception:

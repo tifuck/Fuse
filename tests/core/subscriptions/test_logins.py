@@ -74,6 +74,27 @@ def test_one_revoke_route_for_every_provider(fresh_db):
     assert _pool_flash.pop(alice)[1:] == ("Kimi account removed.", "kimi")
 
 
+def test_device_polls_are_rate_limited_per_user_and_keep_polling(fresh_db, monkeypatch):
+    from app.security import limiter
+    from app.sources import nanogpt
+
+    uid = user()
+    asked = []
+    monkeypatch.setattr(limiter, "allow", lambda key, limit, window: asked.append(key) or not key.endswith(f"-poll:{uid}"))
+    monkeypatch.setattr(kimi, "poll_device", AsyncMock())
+    monkeypatch.setattr(nanogpt, "poll_device", AsyncMock())
+    logins.put(uid, "kimi", {"device_code": "dc", "user_code": "UC", "interval": 5})
+    logins.put(uid, "nanogpt", {"kind": "device", "device_code": "dc", "interval": 5})
+    with web_client() as web:
+        sign_in(web, uid)
+        for path in ("/sources/kimi/poll", "/sources/nanogpt/poll"):
+            answer = web.post(path)
+            assert answer.status_code == 429 and answer.json()["pending"] is True
+    assert {f"kimi-poll:{uid}", f"nanogpt-poll:{uid}"} <= set(asked)
+    kimi.poll_device.assert_not_awaited()
+    nanogpt.poll_device.assert_not_awaited()
+
+
 def test_generic_sign_in_urls_reach_the_providers_handlers(fresh_db, monkeypatch):
     uid = user()
     monkeypatch.setattr(kimi, "start_device", AsyncMock(return_value={
