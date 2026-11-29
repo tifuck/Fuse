@@ -72,7 +72,7 @@ html:where(.is-chat-root[data-chat-view="console"]).is-chat-root,
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-pop);
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-pop button {
   display: block;

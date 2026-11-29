@@ -203,13 +203,13 @@ html[data-chat-console="true"] body.is-settings .settings-shell :is(.badge, .pil
 }
 
 /* —— Tabs and segmented controls = chat Context tabs —— */
-html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) {
+html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) {
   background: transparent;
   border: 0;
   padding: 0;
   gap: 0.25rem;
 }
-html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button) {
+html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button) {
   height: 1.9rem;
   padding: 0 0.7rem;
   border: 0;
@@ -218,8 +218,8 @@ html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs,
   font: 0.78rem/1 var(--mono);
   box-shadow: none;
 }
-html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button):hover { color: var(--mist); background: var(--raise); }
-html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button):is(.on, .is-on, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]) {
+html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button):hover { color: var(--mist); background: var(--raise); }
+html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button):is(.on, .is-on, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]) {
   color: var(--brass);
   background: color-mix(in srgb, var(--brass) 12%, transparent);
   border: 0;
@@ -252,7 +252,7 @@ html[data-chat-console="true"] body.is-settings .settings-shell .callout { font-
 html[data-chat-console="true"] body:is(.is-settings, .is-chat) dialog.modal {
   background: var(--panel);
   border: 1px solid var(--line);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 50%);
+  box-shadow: var(--shadow-modal);
   font-family: var(--mono);
 }
 html[data-chat-console="true"] body:is(.is-settings, .is-chat) dialog.modal::backdrop { background: var(--scrim); }

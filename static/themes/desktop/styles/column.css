@@ -73,7 +73,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-tur
   box-shadow: var(--dk-shadow, none);
 }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user > .chat-user-files { justify-content: flex-end; gap: 0.4rem; max-width: 100%; margin: 0; }
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user > .chat-user-files > .is-image { order: 0; border: 0; border-radius: 10px; background: none; }
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user > .chat-user-files > .is-image { order: 0; border: 0; border-radius: var(--dk-fill-r); background: none; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user > .chat-user-files > .is-file { order: 2; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user > .chat-user-files:has(> .is-image):has(> .is-file)::before { content: ""; order: 1; flex-basis: 100%; height: 0; margin-top: -0.4rem; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user > .chat-user-files > .is-image img { max-width: min(18rem, 100%); max-height: 14rem; }
@@ -259,7 +259,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md :not(pre) > code {
   padding: 0.1em 0.4em;
   border: 1px solid var(--dk-card-line, var(--line));
-  border-radius: 5px;
+  border-radius: var(--dk-ctl-r);
   background: var(--dk-raise, var(--raise));
   color: var(--dk-text, var(--mist));
   font-size: 0.86em;
@@ -267,7 +267,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md table { border: 0; border-collapse: collapse; font-size: 0.93em; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md :is(th, td) { padding: 0.35rem 0.7rem; border: 0; border-bottom: 1px solid var(--dk-card-line, var(--line)); text-align: left; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md th { color: var(--dk-mute); font-weight: 500; }
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-code { border-color: var(--dk-card-line, var(--line)); border-radius: 10px; background: var(--dk-card, var(--panel)); }
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-code { border-color: var(--dk-card-line, var(--line)); border-radius: var(--dk-fill-r); background: var(--dk-card, var(--panel)); }
 
 /* Call rows read as a quiet sentence: the verb muted, only the object
    bright (paths and commands in code type), diff counts in colour. */
@@ -284,7 +284,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-ste
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-dk-thought .dk-think-first::before { content: "·"; margin: 0 0.5ch 0 -0.1ch; font-style: normal; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-dk-thought.is-console-expanded .dk-think-first { display: none; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-console-call { color: var(--dk-mute, var(--mute)); }
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] :is(.chat-console-out, .chat-console-hang-body > .chat-console-lines) { border-color: var(--dk-card-line, var(--line)); border-radius: 8px; background: var(--dk-card, var(--panel)); }
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] :is(.chat-console-out, .chat-console-hang-body > .chat-console-lines) { border-color: var(--dk-card-line, var(--line)); border-radius: var(--dk-row-r); background: var(--dk-card, var(--panel)); }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-console-nline.is-add { color: var(--dk-add, var(--ok)); }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-console-nline.is-del { color: var(--dk-del, var(--fault)); }
 
@@ -343,7 +343,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-ste
   align-items: center;
   padding: 0 4px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--dk-ctl-r);
   background: none;
   color: var(--dk-link);
   font: 500 0.75rem var(--sans);

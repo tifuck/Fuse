@@ -19,7 +19,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* The one tinted block (an opened call, a thought, an event's text):
      translucent, so it sits the same on the plain canvas and on glass. */
   --dk-fill: color-mix(in srgb, var(--dk-text, var(--mist)) 5%, transparent);
-  --dk-fill-r: 10px;
 }
 @media (max-width: 640px) {
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
@@ -220,7 +219,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
 
   /* The connection notice is a small card, not a boxed label. */
-  & .chat-sync { padding: 4px 8px; border-color: var(--dk-card-line); border-radius: 8px; background: var(--dk-card); font-size: var(--dk-code); }
+  & .chat-sync { padding: 4px 8px; border-color: var(--dk-card-line); border-radius: var(--dk-row-r); background: var(--dk-card); font-size: var(--dk-code); }
   & .chat-sync:not(.is-fault), & .chat-sync:not(.is-fault) [data-sync-label] { color: var(--dk-mute, var(--mute)); }
   & .chat-sync button { color: var(--dk-text); }
 

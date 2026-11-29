@@ -163,7 +163,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     margin-left: -10px;
     padding: 0 10px 0 4px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     background: none;
     color: var(--dk-link);
     font: 500 0.8125rem var(--sans);
@@ -201,7 +201,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     gap: 6px;
     height: 36px;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--dk-fill-r);
     background: none;
     color: var(--dk-mute);
     font: 500 0.84375rem var(--sans);
@@ -218,7 +218,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     bottom: 3px;
     left: 3px;
     width: calc((100% - 6px) / 3);
-    border-radius: 9px;
+    border-radius: var(--dk-fill-r);
     background: var(--dk-card);
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
     transform: translateX(calc(var(--dk-ink, 0) * 100%));
@@ -284,7 +284,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 28px;
     padding: 0 6px 0 4px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: none;
     color: var(--dk-text);
     font: 600 0.8125rem var(--sans);
@@ -299,12 +299,12 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-grp.is-folded .dk-grp-body { grid-template-rows: 0fr; }
   & .dk-grp-in { min-height: 0; overflow: hidden; transition: opacity 200ms ease; }
   & .dk-grp.is-folded .dk-grp-in { opacity: 0; }
-  & .dk-seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--dk-text) 6%, transparent); }
+  & .dk-seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--dk-row-r); background: color-mix(in srgb, var(--dk-text) 6%, transparent); }
   & .dk-seg button {
     height: 24px;
     padding: 0 9px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: none;
     color: var(--dk-mute);
     font: 500 0.75rem var(--sans);
@@ -344,7 +344,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     margin-right: -5px;
     padding: 0 5px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--dk-ctl-r);
     background: none;
     color: inherit;
     font: inherit;
@@ -399,7 +399,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     text-align: left;
     cursor: pointer;
   }
-  & :is(.dk-ar .chat-agents-pick, .dk-jr .chat-jobs-output-link):focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; border-radius: 6px; }
+  & :is(.dk-ar .chat-agents-pick, .dk-jr .chat-jobs-output-link):focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; border-radius: var(--dk-ctl-r); }
   & .dk-ar-st { display: grid; grid-column: 1; place-items: center; height: 18px; }
   & .dk-ar .chat-agents-dot svg { display: block; }
   & .dk-ar:is(.is-done, .is-failed) .chat-agents-dot { width: 12px; height: 12px; background: none; }
@@ -433,7 +433,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     margin-top: calc(var(--dk-row-y) - 2px);
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: none;
     color: var(--dk-mute);
     font: 0.875rem/1 var(--sans);
@@ -480,7 +480,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     text-align: left;
     cursor: pointer;
   }
-  & .dk-jr-ic { position: relative; display: grid; place-items: center; width: 28px; height: 28px; margin-top: 3px; border-radius: 8px; background: color-mix(in srgb, var(--dk-text) 7%, var(--dk-card)); color: var(--dk-text); }
+  & .dk-jr-ic { position: relative; display: grid; place-items: center; width: 28px; height: 28px; margin-top: 3px; border-radius: var(--dk-row-r); background: color-mix(in srgb, var(--dk-text) 7%, var(--dk-card)); color: var(--dk-text); }
   & .dk-jr-ic .chat-agents-dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--dk-card); }
   & .dk-jr.is-queued .chat-agents-dot { background: var(--dk-card); box-shadow: 0 0 0 2px var(--dk-card), inset 0 0 0 1.5px var(--dk-mute); }
   & .dk-jr:is(.is-failed, .is-error, .is-timed_out) .chat-agents-dot { background: var(--dk-del); }
@@ -522,7 +522,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-grp-plan .chat-todo-bar { display: contents; }
   & .dk-grp-plan .chat-todo-head,
   & .dk-grp-plan .chat-todo-bar::after { display: none; }
-  & .dk-grp-plan .chat-todo-dismiss { position: absolute; top: 5px; right: 6px; z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--dk-mute); font: 1rem/1 var(--sans); cursor: pointer; }
+  & .dk-grp-plan .chat-todo-dismiss { position: absolute; top: 5px; right: 6px; z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--dk-ctl-r); background: none; color: var(--dk-mute); font: 1rem/1 var(--sans); cursor: pointer; }
   @media (hover: hover) { & .dk-grp-plan .chat-todo-dismiss:hover { background: var(--dk-hover); color: var(--dk-text); } }
   & .dk-grp-plan:has([data-todo-dismiss]) .dk-pbar { display: none; }
   & .dk-grp-plan .chat-todo-rows { max-height: none !important; margin: 0; padding: 0; overflow: visible; list-style: none; }
@@ -545,7 +545,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-out[hidden] { display: none; }
   & .dk-insp[data-page="output"] .dk-pages { padding: 14px 14px 16px; }
   & .dk-out-head { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: start; }
-  & .dk-out-ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--dk-text) 8%, var(--dk-card)); color: var(--dk-text); }
+  & .dk-out-ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--dk-fill-r); background: color-mix(in srgb, var(--dk-text) 8%, var(--dk-card)); color: var(--dk-text); }
   & .dk-out-copy { min-width: 0; }
   & .dk-out-copy b { display: block; font: 600 0.9375rem/1.3 var(--sans); overflow-wrap: anywhere; }
   & .dk-out-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; color: var(--dk-mute); font: 0.78125rem/1.4 var(--sans); }
@@ -559,7 +559,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 30px;
     padding: 0 12px;
     border: 1px solid var(--dk-card-line);
-    border-radius: 8px;
+    border-radius: var(--dk-row-r);
     background: var(--dk-card);
     color: var(--dk-text);
     font: 500 0.78125rem var(--sans);
@@ -571,7 +571,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-btn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 1px; }
   & .dk-btn.is-danger { border-color: color-mix(in srgb, var(--dk-del) 40%, var(--dk-card-line)); color: var(--dk-del); }
   & .dk-btn[hidden] { display: none; }
-  & .dk-out-cmd { padding: 8px 10px; border: 1px solid var(--dk-card-line); border-radius: 8px; background: var(--dk-card); color: var(--dk-text); font: 0.75rem/1.45 var(--code); overflow-wrap: anywhere; }
+  & .dk-out-cmd { padding: 8px 10px; border: 1px solid var(--dk-card-line); border-radius: var(--dk-row-r); background: var(--dk-card); color: var(--dk-text); font: 0.75rem/1.45 var(--code); overflow-wrap: anywhere; }
   & .dk-out-cmd:empty { display: none; }
   & .dk-out-text {
     flex: 1;
@@ -581,8 +581,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     overflow: auto;
     overscroll-behavior: contain;
     border: 1px solid var(--dk-card-line);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--dk-canvas) 55%, #000);
+    border-radius: var(--dk-fill-r);
+    background: var(--chat-code-bg);
     color: color-mix(in srgb, var(--dk-text) 88%, var(--dk-mute));
     font: 0.75rem/1.6 var(--code);
     white-space: pre-wrap;
@@ -611,10 +611,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     background: var(--dk-side);
   }
   & .dk-art-head .chat-artifact-copy { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
-  & .dk-art-head .chat-artifact-pick { min-width: 0; height: 28px; padding: 0 6px; border-radius: 7px; color: var(--dk-text); font: 600 0.8125rem var(--sans); }
+  & .dk-art-head .chat-artifact-pick { min-width: 0; height: 28px; padding: 0 6px; border-radius: var(--dk-row-r); color: var(--dk-text); font: 600 0.8125rem var(--sans); }
   & .dk-art-head .chat-artifact-tools { display: flex; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; }
   & .dk-art-head .chat-artifact-version { flex: none; max-width: 8rem; margin: 0; }
-  & .dk-art-head .chat-artifact-version select { height: 26px; padding: 0 22px 0 9px; border: 1px solid var(--dk-card-line); border-radius: 7px; background-color: transparent; color: var(--dk-mute); font: 0.78125rem var(--sans); }
+  & .dk-art-head .chat-artifact-version select { height: 26px; padding: 0 22px 0 9px; border: 1px solid var(--dk-card-line); border-radius: var(--dk-row-r); background-color: transparent; color: var(--dk-mute); font: 0.78125rem var(--sans); }
   & .dk-art-modes { margin-right: auto; }
   & .dk-art-chatbtn {
     display: none;
@@ -624,7 +624,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 28px;
     padding: 0 10px 0 8px;
     border: 1px solid var(--dk-card-line);
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     background: var(--dk-card);
     color: var(--dk-text);
     font: 500 0.78125rem var(--sans);
@@ -745,7 +745,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
       height: 50px;
       min-width: 0;
       border: 0;
-      border-radius: 10px;
+      border-radius: var(--dk-fill-r);
       background: none;
       color: var(--dk-mute);
       font: 500 0.71875rem var(--sans);

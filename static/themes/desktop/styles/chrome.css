@@ -75,7 +75,7 @@ html[data-chat-view="desktop"] body.is-chat .ap-switch input[type="checkbox"]::b
   inset: 4px 0;
   box-sizing: border-box;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--dk-fill-r);
   background: color-mix(in srgb, var(--mute) 28%, var(--ink));
 }
 html[data-chat-view="desktop"] body.is-chat .ap-switch input[type="checkbox"]::after { z-index: 1; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--mist); }

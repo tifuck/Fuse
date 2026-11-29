@@ -31,8 +31,8 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-left: 3px solid var(--toast-tone);
-  border-radius: 12px;
-  box-shadow: 0 14px 36px rgb(0 0 0 / 0.4);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
   pointer-events: auto;
   touch-action: pan-y;
@@ -104,11 +104,11 @@
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 1.75rem;
+  height: 1.75rem;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--dk-ctl-r);
   background: none;
   color: var(--mute);
   cursor: pointer;
@@ -121,7 +121,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--panel);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
   font: inherit;
   font-size: 0.78rem;
@@ -130,7 +130,7 @@
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fuse-toasts.is-folded > .fuse-toast:not(:first-child) { display: none; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .fuse-toasts.is-folded > .fuse-toast:first-child {
-  box-shadow: 0 6px 0 -3px var(--panel), 0 6px 0 -2px var(--line), 0 14px 36px rgb(0 0 0 / 0.4);
+  box-shadow: 0 6px 0 -3px var(--panel), 0 6px 0 -2px var(--line), var(--shadow-pop);
 }
 @keyframes fuse-toast-in {
   from { opacity: 0; transform: translateY(-6px); }

@@ -241,10 +241,10 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-icon-btn:hover {
   color: var(--mist);
-  background: var(--raise);
+  background: var(--tl-soft);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-icon-btn:focus-visible {
-  outline: 2px solid var(--steel);
+  outline: 2px solid var(--tl-ring);
   outline-offset: 1px;
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-code-head button {
