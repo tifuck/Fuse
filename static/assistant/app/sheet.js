@@ -23,6 +23,43 @@ function openOnField(name, value) {
     '<span class="as-choice-t"><b>' + esc(o.label) + "</b><small>" + esc(o.line) + '</small></span><i class="as-radio" aria-hidden="true"></i></label>').join("") + "</div>";
 }
 
+function modelName(models, id) {
+  if (!id) return "None chosen";
+  for (const g of models) {
+    const m = g.models.find((x) => x.id === id);
+    if (m) return m.name;
+  }
+  return id;
+}
+
+// The models grouped by provider as radio choices; a filter above a long list.
+function modelField(models, value) {
+  const count = models.reduce((n, g) => n + g.models.length, 0);
+  if (!count) return '<p class="as-empty">No models are available to you.</p>';
+  let html = count > 12 ? '<label class="as-namefield"><span>Filter</span><input data-filter type="search" autocomplete="off" spellcheck="false"></label>' : "";
+  for (const g of models) {
+    if (!g.models.length) continue;
+    html += '<section data-mgroup><h3 class="as-lede">' + esc(g.title) + '</h3><div class="as-choices" role="radiogroup" aria-label="' + esc(g.title) + '">' +
+      g.models.map((m) => '<label class="as-choice" data-find="' + esc((m.name + " " + m.id + " " + g.title).toLowerCase()) + '">' +
+        '<input type="radio" name="model" value="' + esc(m.id) + '"' + (m.id === value ? " checked" : "") + ">" +
+        '<span class="as-choice-t"><b>' + esc(m.name) + "</b>" + (m.name !== m.id ? "<small>" + esc(m.id) + "</small>" : "") +
+        '</span><i class="as-radio" aria-hidden="true"></i></label>').join("") + "</div></section>";
+  }
+  return html;
+}
+
+function filterModels(scope, query) {
+  const q = query.trim().toLowerCase();
+  scope.querySelectorAll("[data-mgroup]").forEach((group) => {
+    let shown = 0;
+    group.querySelectorAll("[data-find]").forEach((choice) => {
+      choice.hidden = Boolean(q) && !choice.dataset.find.includes(q);
+      if (!choice.hidden) shown++;
+    });
+    group.hidden = !shown;
+  });
+}
+
 function lookLine(avatar) {
   const a = normalize(avatar);
   const style = catalog.styles.find((s) => s.id === a.style)?.label || a.style;
@@ -31,7 +68,7 @@ function lookLine(avatar) {
   return style + " " + animal.toLowerCase() + ", " + pal.toLowerCase();
 }
 
-export function openSheet(ctx) {
+export function openSheet(ctx, start = "root") {
   if (document.querySelector(".as-sheet[open]")) return;
   const dlg = document.createElement("dialog");
   dlg.className = "as-sheet";
@@ -65,6 +102,7 @@ export function openSheet(ctx) {
     try {
       const res = await ctx.api(url, { method, body });
       ctx.setProfile(res.profile);
+      if (typeof res.model === "string") ctx.setModel(res.model);
       status("Saved");
     } catch (error) {
       status(error.message || "Not saved", true);
@@ -79,6 +117,7 @@ export function openSheet(ctx) {
       return '<div class="as-sheet-id"><span class="as-av is-md">' + render(p().avatar, "idle", { uid: "sheet-id" }) + "</span><div><b>" + esc(p().name) + "</b><small>" + esc(ASSISTANT_LABEL) + "</small></div></div>" +
         '<nav class="as-srows">' +
         row("look", "Name and look", lookLine(p().avatar)) +
+        row("model", "Model", modelName(ctx.models, ctx.model())) +
         row("reach", "Reach", label(LEVELS, s.level) + ": " + (LEVELS.find((l) => l.id === s.level) || LEVELS[2]).line) +
         row("involve", "Involvement", label(INVOLVEMENTS, s.involvement) + (s.quiet ? ", quiet " + s.quiet.from + " to " + s.quiet.to : ", no quiet hours")) +
         row("features", "Features", on.length ? on.join(", ") : "All off") +
@@ -87,12 +126,13 @@ export function openSheet(ctx) {
         '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>';
     },
     look: () => '<label class="as-namefield"><span>Name</span><input data-name maxlength="40" autocomplete="off" spellcheck="false" value="' + esc(p().name) + '"></label><div data-picker></div>',
+    model: () => '<p class="as-lede">The model ' + esc(p().name) + " thinks and writes its brief with.</p>" + modelField(ctx.models, ctx.model()),
     reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level),
     involve: () => '<p class="as-lede">When ' + esc(p().name) + " brings things to you.</p>" + involvementField(p().settings.involvement) + quietField(p().settings.quiet),
     features: () => featuresField(p().settings.features),
     start: () => '<p class="as-lede">Where the Fuse app opens when you launch it.</p>' + openOnField(p().name, p().settings.open_on || "assistant"),
   };
-  const TITLES = { root: "Settings", look: "Name and look", reach: "Reach", involve: "Involvement", features: "Features", start: "Open Fuse on" };
+  const TITLES = { root: "Settings", look: "Name and look", model: "Model", reach: "Reach", involve: "Involvement", features: "Features", start: "Open Fuse on" };
 
   function show(id) {
     current = id;
@@ -122,6 +162,7 @@ export function openSheet(ctx) {
     }
   });
   page.addEventListener("input", (e) => {
+    if (e.target.matches("[data-filter]")) return filterModels(page, e.target.value);
     if (!e.target.matches("[data-name]")) return;
     clearTimeout(nameTimer);
     const value = e.target.value.trim();
@@ -130,6 +171,7 @@ export function openSheet(ctx) {
   });
   page.addEventListener("change", (e) => {
     if (!e.target.matches("input[type=radio], input[type=checkbox], input[type=time]")) return;
+    if (e.target.name === "model") return patch("/assistant/profile", "PATCH", { model: e.target.value });
     if (e.target.name === "open_on") return patch("/assistant/profile", "PATCH", { settings: { open_on: e.target.value } });
     patch("/assistant/profile", "PATCH", { settings: readSettings(page) });
   });
@@ -184,5 +226,5 @@ export function openSheet(ctx) {
   }
 
   dlg.showModal();
-  show("root");
+  show(pages[start] ? start : "root");
 }

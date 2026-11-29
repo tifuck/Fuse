@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import assistant, assistant_avatar, chat_store, db
+from app import assistant, assistant_avatar, assistant_brain, chat_store, db
 from tests.core.features._support import make_host, make_project
 from tests.core.helpers import quick_user
 
@@ -57,7 +57,19 @@ def test_open_on_defaults_to_the_assistant_and_takes_chat(adb):
     assert assistant.profile(uid)["settings"]["level"] == "read"
 
 
+def test_patch_model_sets_the_assistant_threads_model(adb):
+    uid = quick_user()
+    assert assistant.state(uid)["model"] == ""
+    profile = assistant.update_profile(uid, {"model": "  qa/model-a  "})
+    assert profile == assistant.profile(uid)
+    tid = assistant.ensure_thread(uid)
+    assert db.fetchone("SELECT model FROM chat_threads WHERE id=?", (tid,))["model"] == "qa/model-a"
+    assert assistant_brain.default_model(uid) == "qa/model-a"
+    assert assistant.state(uid)["model"] == "qa/model-a"
+
+
 @pytest.mark.parametrize("raw", [
+    {"model": ""}, {"model": "   "}, {"model": "m" * 201}, {"model": 7}, {"model": None}, {"model": "a\nb"},
     {"name": ""}, {"name": "x" * 41}, {"name": "a\nb"}, {"name": 5},
     {"setup_done": "yes"}, {"colour": "red"},
     {"settings": {"level": "admin"}}, {"settings": {"involvement": "some"}},

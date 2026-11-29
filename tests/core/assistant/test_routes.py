@@ -27,7 +27,7 @@ def test_state_profile_and_avatar_contract(web):
     uid = quick_user()
     sign_in(web, uid)
     state = web.get("/assistant/state").json()
-    assert set(state) == {"profile", "board", "thread"}
+    assert set(state) == {"profile", "board", "thread", "model"}
     assert set(state["profile"]) == {"name", "avatar", "settings", "setup_done", "created_at", "updated_at"}
     assert state["board"] == {"needs": [], "moving": []}
     assert chats.resolve_thread_pk(uid, state["thread"]["id"]) is not None
@@ -38,6 +38,10 @@ def test_state_profile_and_avatar_contract(web):
     assert patched.json()["profile"]["settings"]["involvement"] == "urgent"
     bad = web.patch("/assistant/profile", json={"settings": {"level": "root"}})
     assert bad.status_code == 422
+    chosen = web.patch("/assistant/profile", json={"model": "qa/model-b"})
+    assert chosen.status_code == 200 and chosen.json()["model"] == "qa/model-b"
+    assert web.get("/assistant/state").json()["model"] == "qa/model-b"
+    assert web.patch("/assistant/profile", json={"model": ""}).status_code == 422
 
     cursor = chat_store.cursor(uid)
     put = web.put("/assistant/avatar", json={"style": "cube", "animal": "ghost", "palette": "sunset"})
@@ -60,4 +64,4 @@ def test_page_renders_with_its_config(web):
     page = web.get("/assistant")
     assert page.status_code == 200
     assert 'id="assistant-config"' in page.text
-    assert '"speech":' in page.text
+    assert '"speech":' in page.text and '"models":' in page.text

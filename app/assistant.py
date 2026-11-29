@@ -25,6 +25,7 @@ FEATURES = {"brief": True, "push": True, "answer_asks": False, "memory": True}
 # Set only by POST /assistant/seen (mark_seen), never by a settings PATCH.
 SERVER_KEYS = ("last_seen",)
 PROJECTS_MAX = 500
+MODEL_MAX = 200
 BOARD_MAX = 50
 DETAIL_MAX = 200
 _HHMM = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -118,6 +119,13 @@ def _name(value) -> str:
     return name
 
 
+def _model(value) -> str:
+    model = value.strip() if isinstance(value, str) else ""
+    if not model or len(model) > MODEL_MAX or any(ord(ch) < 32 or ord(ch) == 127 for ch in model):
+        raise AssistantError(f"model must be 1 to {MODEL_MAX} characters")
+    return model
+
+
 def _merge_settings(conn, user_id: int, current: dict, patch) -> dict:
     """current with the fields patch sends, each validated; features merge key by key."""
     if not isinstance(patch, dict) or set(patch) - set(current) or set(patch) & set(SERVER_KEYS):
@@ -164,20 +172,26 @@ def _merge_settings(conn, user_id: int, current: dict, patch) -> dict:
 
 
 def update_profile(user_id, raw) -> dict:
-    """PATCH: name, settings (only the fields sent), setup_done."""
-    if not isinstance(raw, dict) or set(raw) - {"name", "settings", "setup_done"}:
+    """PATCH: name, settings (only the fields sent), setup_done, and model
+    (the assistant thread's chat_threads.model)."""
+    if not isinstance(raw, dict) or set(raw) - {"name", "settings", "setup_done", "model"}:
         raise AssistantError("unsupported profile fields")
     user_id = int(user_id)
     sets = {}
     if "name" in raw:
         sets["name"] = _name(raw["name"])
+    model = _model(raw["model"]) if "model" in raw else None
     if "setup_done" in raw:
         if not isinstance(raw["setup_done"], bool):
             raise AssistantError("setup_done must be true or false")
         sets["setup_done"] = int(raw["setup_done"])
+    thread_id = ensure_thread(user_id) if model is not None else None
     _ensure_row(user_id)
     with chat_tx.transaction() as conn:
         row = _row(conn, user_id, lock=True)
+        if model is not None:
+            conn.execute("UPDATE chat_threads SET model=? WHERE id=? AND user_id=? AND kind=?",
+                         (model, thread_id, user_id, chat_threads.ASSISTANT_KIND))
         if "settings" in raw:
             sets["settings"] = _dumps(_merge_settings(conn, user_id, _settings(row["settings"]), raw["settings"]))
         sets["updated_at"] = db.now()
@@ -355,6 +369,10 @@ def board(user_id) -> dict:
 
 
 def state(user_id) -> dict:
-    """GET /assistant/state: {profile, board, thread: {id: public id}}."""
+    """GET /assistant/state: {profile, board, thread: {id: public id}, model}.
+    model is the one its turns use (assistant_brain.default_model), '' when none."""
+    from . import assistant_brain
+
     pk = ensure_thread(user_id)
-    return {"profile": profile(user_id), "board": board(user_id), "thread": {"id": chat_threads.public_id_for(pk)}}
+    return {"profile": profile(user_id), "board": board(user_id), "thread": {"id": chat_threads.public_id_for(pk)},
+            "model": assistant_brain.default_model(user_id)}

@@ -21,6 +21,8 @@ const BRIEF_WAIT_MS = 15000;
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
 setCsrf(config.csrf);
+// The model the assistant's turns use (GET /assistant/state model); "" until there is one.
+let turnModel = config.model || "";
 
 // The chat this tab came from (static/chat/assistant.js): Chats, Esc on the
 // brief and Ctrl/Cmd+J go back to it.
@@ -334,6 +336,7 @@ function scheduleBoard(ms = 1200) {
       const data = await api("/assistant/state");
       const f = S.boardFlash(app.model.board, data.board);
       app.model = { ...app.model, board: data.board, profile: data.profile };
+      if (typeof data.model === "string") turnModel = data.model;
       if (f) flash(f);
       paint();
     } catch (_) {}
@@ -432,6 +435,11 @@ function toBrief() {
 }
 
 async function send(text) {
+  if (!turnModel) {
+    toast("Pick a model for " + app.model.profile.name + " in Settings");
+    openSheet("model");
+    return;
+  }
   app.said.add(text);
   const entry = { cid: commandId(), text };
   const fold = app.mode === "brief";
@@ -460,7 +468,7 @@ async function deliver(entry) {
     const id = encodeURIComponent(app.model.threadId);
     const res = running()
       ? await api("/chat/threads/" + id + "/steer", { method: "POST", body: { text: entry.text, command_id: entry.cid } })
-      : await api("/chat/threads/" + id + "/turns", { method: "POST", body: { text: entry.text, expected_revision: t.revision, command_id: entry.cid } });
+      : await api("/chat/threads/" + id + "/turns", { method: "POST", body: { text: entry.text, expected_revision: t.revision, command_id: entry.cid, model: turnModel } });
     app.pending = app.pending.filter((p) => p !== entry);
     acceptThread(res.thread);
   } catch (error) {
@@ -615,6 +623,11 @@ document.addEventListener("keydown", (e) => {
 const ctx = {
   api, toast,
   profile: () => app.model.profile,
+  models: config.models || [],
+  model: () => turnModel,
+  setModel(id) {
+    turnModel = id || "";
+  },
   setProfile(profile) {
     if (!profile) return;
     app.model = { ...app.model, profile };
@@ -623,9 +636,9 @@ const ctx = {
   runSetup: () => runSetup(),
 };
 
-function openSheet() {
+function openSheet(start) {
   buzz(6);
-  import("./sheet.js").then((m) => m.openSheet(ctx));
+  import("./sheet.js").then((m) => m.openSheet(ctx, start));
 }
 
 function runSetup() {
