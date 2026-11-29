@@ -23,6 +23,8 @@ BETA = "message-threads-2026-08-12"
 # Anthropic expires a thread 5 minutes after its last stored response; past
 # that a continue is a guaranteed 404, so go straight to a full create.
 IDLE_S = 285
+# Threads kept at once; the oldest go first past this.
+MAX_THREADS = 4096
 # A thread-related refusal on a create (feature off for this org, beta not
 # accepted) turns threads off for that account for a while.
 OFF_S = 3600
@@ -73,8 +75,8 @@ def _fingerprint(payload: dict) -> str:
 
 
 def _reply_key(text: str, tool_ids: list[str]) -> tuple:
-    # Tool calls identify a reply exactly; a text-only reply by its text.
-    return ("tools", tuple(tool_ids)) if tool_ids else ("text", text.strip())
+    # Tool calls identify a reply exactly; a text-only reply by its text's digest.
+    return ("tools", tuple(tool_ids)) if tool_ids else ("text", hashlib.sha256(text.strip().encode()).hexdigest())
 
 
 def _message_key(message: dict) -> tuple | None:
@@ -131,6 +133,8 @@ def record(session_id: str | None, cred_id: int, payload: dict, mode: str | None
     if not session_id or not mode or not message_id or reply.get("stop_reason") in _NO_STORE:
         return
     messages = payload.get("messages") or []
+    _threads.pop(session_id, None)
+    _evict(time.monotonic())
     _threads[session_id] = _State(
         cred_id=cred_id,
         message_id=message_id,
@@ -140,6 +144,15 @@ def record(session_id: str | None, cred_id: int, payload: dict, mode: str | None
         reply=_reply_key(str(reply.get("text") or ""), list(reply.get("tool_ids") or [])),
         at=time.monotonic(),
     )
+
+
+def _evict(now: float) -> None:
+    # Insertion order is age order (record re-inserts), so stale threads lead.
+    while _threads:
+        sid = next(iter(_threads))
+        if now - _threads[sid].at <= IDLE_S and len(_threads) < MAX_THREADS:
+            break
+        del _threads[sid]
 
 
 def _error(raw: str) -> tuple[str, str]:
