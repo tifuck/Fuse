@@ -152,12 +152,12 @@ def test_the_denylist_sees_commands_run_by_other_programs():
 def test_a_denylisted_word_anywhere_asks_a_gated_caller_but_blocks_no_one():
     # A variable can run what no command start shows; so can any program.
     for command in ("cmd=sudo; $cmd id", "c=s\\udo; $c id", "foo-wrapper --run reboot", "man ssh", "grep sudo notes.txt",
-                    "echo reboot", "mkfs.ext4 -n x", "telinit q", "x init 6"):
+                    "echo reboot", "mkfs.ext4 -n x", "telinit q", "x init 6", "/usr/bin/sudo id", "/sbin/reboot"):
         assert workspace.names_denied(command), command
         if command.startswith(("cmd=", "c=", "foo", "man", "grep", "echo")):
             assert workspace.denied(command) is None, command  # gateless callers run it as before
     for command in ("ssh-keygen -l -f key.pub", "cat ~/.ssh/config", "git log --oneline", "cat reboot.txt", "make sudoku",
-                    "ls ./halt-notes", "openssh --version"):
+                    "ls ./halt-notes", "openssh --version", "cat /etc/ssh/sshd_config"):
         assert workspace.names_denied(command) is None, command
     assert workspace.names_denied("Get-Content C:\\logs\\shutdown.log", windows=True) is None
     assert workspace.names_denied("cmd /c shutdown.exe /s", windows=True)

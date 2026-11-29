@@ -177,7 +177,7 @@ _DENY_REMOTE = re.compile(_CMD_START + r"(?:ssh|scp|sftp)(?![\w-])", re.I | re.M
 # one card, never a block.
 _DENY_WORD = re.compile(
     r"(?<![\w.-])(?:sudo|doas|pkexec|su|ssh|scp|sftp|reboot|shutdown|halt|poweroff|telinit|mkfs(?:\.\w+)?)"
-    r"(?:\.exe)?(?!\w|[.-]\w)"
+    r"(?:\.exe)?(?!\w|[.-]\w|/)"
     r"|(?<![\w.-])init\s+[06](?![\w.-])",
     re.I,
 )
