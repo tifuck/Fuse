@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from . import tool_stats
 from .code_worker import ARG_CHARS, CPU_SECONDS, HELPERS, MESSAGE_LIMIT, OFFSET, RESULT_CHARS, SOURCE
 from .config import settings
 from .workspace_ops.instructions import unlabel_host
@@ -1044,8 +1045,12 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, str, dict | 
 class _Run:
     """One run_code call in a kernel: its calls, their order and its outcome."""
 
-    def __init__(self, kernel: _Kernel, *, call, paused, owner: tuple, bound: str = "", only: bool = False):
+    def __init__(self, kernel: _Kernel, *, call, paused, owner: tuple, bound: str = "", only: bool = False,
+                 model: str = ""):
         self.k = kernel
+        # Whose calls these are in the counts (app/tool_stats.py), and since when.
+        self.model = model
+        self.t0 = time.monotonic()
         # The agent is code-only: what it is told when the kernel dies under it (_instead).
         self.only = only
         kernel.count += 1
@@ -1079,7 +1084,14 @@ class _Run:
         self.open.discard(n)
         self.k.send({"reply": n, "body": json.dumps(body)})
 
-    def refuse(self, n: int, error: str) -> None:
+    @property
+    def phase(self) -> str:
+        return "code_bg" if self.detached else "code"
+
+    def refuse(self, n: int, error: str, why: str = "", name: str = "", sig: str = "") -> None:
+        if why:
+            # A helper call refused before it became a tool call: counted apart, by why.
+            tool_stats.count(name, "refused", kind=why, sig=sig, phase=self.phase, model=self.model)
         self.reply(n, {"ok": False, "error": error})
 
     def on_call(self, msg: dict) -> None:
@@ -1094,41 +1106,47 @@ class _Run:
         if probe and not self.over:
             name, raw = "read_file", _probe_args(raw)
         if self.over:
-            self.refuse(n, "Stopped: this run_code call has ended.")
+            self.refuse(n, "Stopped: this run_code call has ended.", "run_ended", name)
         elif self.messages > 2 * MAX_CALLS:
             # A runaway: code that will not stop calling, refusals and all, ends with its kernel.
             self.settle({"ok": False, "error": f"the code made over {2 * MAX_CALLS} tool calls, most of them refused."})
+            tool_stats.note("run_code", "runaway", model=self.model)
             self.k.kill("its code made too many tool calls")
         elif probe and not raw:
-            self.refuse(n, "exists() takes a path: file(path).exists().")
+            self.refuse(n, "exists() takes a path: file(path).exists().", "bad_args", "exists", "takes a path")
         elif name == "read_result":
             # The model's own earlier output, already swapped: no host, no tool job.
             page = _read_kept(self.owner, raw)
+            tool_stats.count("read_result", "ok" if page["ok"] else "error", phase=self.phase, model=self.model)
             self.done.append({"name": "read_result", "subject": "", "status": "done" if page["ok"] else "error"})
             self.reply(n, page)
         elif name == "sleep":
             self._spawn(self._sleep(n, raw), "sleep")
         elif name not in HELPERS:
-            self.refuse(n, f"{name} is not available in run_code (available: {', '.join(PROVIDED)}).")
+            self.refuse(n, f"{name} is not available in run_code (available: {', '.join(PROVIDED)}).", "unknown_helper",
+                        name)
         elif self.detached and name in ("spawn_subagent", "get_subagent_output"):
-            self.refuse(n, f"{name} is not available once run_code moved to the background; call it directly.")
+            self.refuse(n, f"{name} is not available once run_code moved to the background; call it directly.",
+                        "not_in_background", name)
         elif len(raw) > ARG_CHARS:
             self.refuse(n, f"{name}'s arguments are over {ARG_CHARS} characters; split the work (for example, "
-                           "write the file in parts).")
+                           "write the file in parts).", "args_too_big", name)
         else:
             try:
                 call_args = json.loads(raw)
             except (ValueError, RecursionError):
                 call_args = None
             if not isinstance(call_args, dict):
-                self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).")
+                self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
+                            name)
             elif bad := _bad_args(name, call_args):
-                self.refuse(n, bad)
+                # The argument names it used or left out ("has no argument file"), not their values.
+                self.refuse(n, bad, "bad_args", name, tool_stats.signature(bad.split(";")[0].removeprefix(f"{name} ")))
             elif self.started >= MAX_CALLS:
-                self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.")
+                self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.", "over_call_cap", name)
             elif self.received >= RESULT_BUDGET:
                 self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
-                               "you have and continue in another run_code call.")
+                               "you have and continue in another run_code call.", "over_result_budget", name)
             else:
                 self.started += 1
                 after, gate, host = [], [], ""
@@ -1170,6 +1188,7 @@ class _Run:
         cause = next((self.failed[k] for k in gate if k in self.failed), "")
         if cause:
             self.failed[n] = cause
+            tool_stats.count(name, "not_run", phase=self.phase, model=self.model)
             self.refuse(n, f"Not run: {cause} earlier in this run. Calls sent together on a host stop at the first "
                            "failure; send it again if it is still needed.")
             return
@@ -1251,7 +1270,7 @@ class _Run:
 
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
               background: Background | None = None, shells: dict | None = None,
-              detach_s: float | None = None, bound: str = "", only: bool = False) -> tuple[str, dict]:
+              detach_s: float | None = None, bound: str = "", only: bool = False, model: str = "") -> tuple[str, dict]:
     """One run_code call. call(name, args) -> (text, trace) runs a nested tool
     call as a job of this round and returns its finished result; paused() is
     true while a permission prompt waits, which stops the deadline's clock;
@@ -1263,7 +1282,8 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     background (UNATTENDED_DETACH_S); bound is the bound host's alias, so a
     change that names no host keeps its order with that host's alone; only
     says the agent is code-only, so a run that cannot run never sends it to
-    direct tools it does not have (_instead).
+    direct tools it does not have (_instead); model is the chat's, for the
+    counts (app/tool_stats.py).
     An exception the runner lets escape (a checkpoint that keeps failing)
     stops the code and propagates."""
     try:
@@ -1297,7 +1317,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
         note = "\n".join(filter(None, [note, (
             "[Fuse: this run had a REPL of its own (your chats are using all their REPLs on this server), so names "
             "it defines are not kept for your next run_code.]")]))
-    one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only)
+    one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only, model=model)
     wait = _timeout_ms(args.get("timeout")) / 1000
     if detach_s and background is not None and args.get("timeout") is None:
         wait = min(wait, detach_s)
@@ -1503,7 +1523,8 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         else:
             text = console or "(no value: end the code with an expression or `return …`)"
         text = "\n".join([*head, text, *notes, _calls_line(done, stopped)])
-        return text, {**rec, "status": "done", "output": text, "code": code, "outcome": "ok", **stats}
+        return _counted(one, outcome, stopped, note, text,
+                        {**rec, "status": "done", "output": text, "code": code, "outcome": "ok", **stats})
     if outcome.get("kind") in ("memory", "unavailable"):
         kind = outcome["kind"]
         if kind == "memory":
@@ -1538,5 +1559,38 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
     if console:
         lines.append(console)
     text = "\n".join(lines)
-    return text, {**rec, "status": "error", "kind": kind or "code_error", "error": error[:400], "output": text,
-                  "code": code, "outcome": kind or "code_error", **stats}
+    return _counted(one, outcome, stopped, note, text,
+                    {**rec, "status": "error", "kind": kind or "code_error", "error": error[:400], "output": text,
+                     "code": code, "outcome": kind or "code_error", **stats})
+
+
+def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str, trace: dict) -> tuple[str, dict]:
+    """The run's result, after counting what it shows about the code beside its own row (app/tool_stats.py):
+    the slips a model makes (a promise used as text, calls left running, a name that hides a helper, no value),
+    what Fuse did to the run (a restarted REPL, a value cut, a move to the background), and how a run that
+    moved to the background ended."""
+    try:
+        marks = {
+            "kernel_restart": "REPL restarted" in note, "own_repl": "a REPL of its own" in note,
+            "calls_stopped": bool(stopped), "promise_text": bool(outcome.get("promise_text")),
+            "helper_shadowed": bool(outcome.get("kept")), "no_value": bool(outcome.get("ok") and outcome.get("undef")),
+            "value_cut": isinstance(outcome.get("full"), str), "detached": one.detached,
+            "permission_refused": any("refused" in c for c in one.done),
+            "no_calls": bool(outcome.get("ok")) and not one.done and not stopped,
+        }
+        for kind, hit in marks.items():
+            if hit:
+                tool_stats.note("run_code", kind, model=one.model)
+        if trace.get("kind") == "command_failed":
+            # The command sh threw for, as its exit and program: its text may be anything.
+            failed = next((c for c in reversed(one.done) if c.get("exit_code")), None)
+            if failed:
+                trace["sig"] = f"exit {tool_stats.exit_bucket(failed['exit_code'])} {tool_stats.program(failed['subject'])}"
+        if one.detached:
+            # The round counted its row when it moved ("running"); this is how it ended.
+            tool_stats.record("run_code", trace, phase="code_bg", model=one.model, in_chars=len(trace.get("code") or ""),
+                              latency_ms=int((time.monotonic() - one.t0) * 1000))
+    except Exception:
+        # Counting never costs the run its result.
+        logger.debug("run_code stats skipped", exc_info=True)
+    return text, trace

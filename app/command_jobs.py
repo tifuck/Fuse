@@ -873,6 +873,11 @@ async def _persist_later(rec: dict, *, status: str, exit_code: int | None, error
 
 async def _finish(rec: dict, *, status: str, exit_code: int | None, error: str) -> None:
     _apply_finish(rec, status=status, exit_code=exit_code, error=error)
+    if rec.get("background") and rec.get("kind") != "code":
+        # How a background command or monitor ended; a run_code that moved there counts its own end.
+        from . import tool_stats
+
+        tool_stats.job(rec)
     error = rec["error"]
     # In-memory state lands first (render/job_status read it immediately).
     await _persist_terminal(rec, status=status, exit_code=exit_code, error=error)

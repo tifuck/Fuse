@@ -13,7 +13,7 @@ import time
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from . import api, artifacts, chats, context_compact as ctxmod, context_meter, provider_errors
+from . import api, artifacts, chats, context_compact as ctxmod, context_meter, provider_errors, tool_stats
 from .config import settings
 from .chat_generation import inbox, metadata, policy, tool_runner
 from .chat_tools import code_setting, execute_tool, openai_tools, parse_tool_names, with_code_setting
@@ -2020,10 +2020,16 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     length_salvages = 0
                 tool_msgs = _tool_messages(jobs, content=str(summary.get("content") or ""))
                 tool_msgs[0].update(_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess))
+                given = [state[1] if state else 0 for state in (wrap_state, ack_state, code_tip_seen)]
                 wrap_state, ack_state, code_tip_seen = add_step_tip(tool_msgs, jobs, wrap_state, ack_state, code_tip_seen)
+                # Which tips the model needed, per model (app/tool_stats.py): each state counts its tips given.
+                for tip, before, state in zip(("wrap", "ack", "code"), given, (wrap_state, ack_state, code_tip_seen)):
+                    if state and state[1] > before:
+                        tool_stats.note("tips", tip, model=model.strip())
                 if page_state is not None:
                     page_state, paging = page_tip(jobs, page_state)
                     if paging:
+                        tool_stats.note("tips", "page", model=model.strip())
                         add_tip(tool_msgs, paging)
                 transcript = transcript + tool_msgs
                 current_messages = transcript
