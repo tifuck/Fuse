@@ -11,6 +11,7 @@ import { ICONS, deskRow, movingCard, waitingCard } from "./cards.js";
 import { createThread } from "./thread.js";
 import { createComposer } from "./composer.js";
 import { buzz, createToast, fitViewport, holdable, morph, pullable, swipeable } from "./controls.js";
+import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const SNOOZE = "fuse.assistant.snoozed.v1";
 const SETTLED = "fuse.assistant.settled.v1";
@@ -20,6 +21,11 @@ const BRIEF_WAIT_MS = 15000;
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
 setCsrf(config.csrf);
+
+// The chat this tab came from (static/chat/assistant.js): Chats, Esc on the
+// brief and Ctrl/Cmd+J go back to it.
+let back = "";
+try { back = backTarget(sessionStorage.getItem(FROM_KEY)); } catch (_) {}
 
 const store = {
   get(key, fallback) {
@@ -56,7 +62,7 @@ const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<div class="as-main">' +
   '<header class="as-top">' +
-  '<a class="as-ib" href="/chat" aria-label="Chats">' + ICONS.chats + '<span class="as-badge" data-badge hidden></span></a>' +
+  '<a class="as-ib" href="' + esc(back || "/chat") + '" aria-label="Chats">' + ICONS.chats + '<span class="as-badge" data-badge hidden></span></a>' +
   '<button type="button" class="as-who" data-act="brief" aria-label="Back to the brief"><span class="as-av is-sm" data-av="top"></span>' +
   '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></button>' +
   '<span class="as-spacer"></span>' +
@@ -361,7 +367,6 @@ async function handleEvents(events) {
     app.model = out.model;
     for (const fx of out.effects) {
       if (fx === "thread") loadThread();
-      else if (fx === "board") scheduleBoard();
       else if (fx === "brief") {
         const p = event.payload || {};
         app.brief = { ...app.brief, text: p.text ?? null, fingerprint: p.fingerprint, generated_at: new Date().toISOString(), pending: false, loaded: true };
@@ -586,6 +591,11 @@ pullable(el.scroll, el.pull, { enabled: () => app.mode === "thread", onPull: toB
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || document.querySelector("dialog[open]") || document.querySelector(".as-setup")) return;
   const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
+  if (isAssistantKey(e)) {
+    e.preventDefault();
+    location.assign(back || "/chat");
+    return;
+  }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches('[data-act="expand"]')) {
     e.preventDefault();
     e.target.click();
@@ -594,7 +604,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !typing) {
     e.preventDefault();
     composer.focus();
-  } else if (e.key === "Escape" && app.mode === "thread" && !el.input.value.trim()) toBrief();
+  } else if (e.key === "Escape" && !el.input.value.trim()) {
+    if (app.mode === "thread") toBrief();
+    else if (back) location.assign(back);
+  }
 });
 
 // ---- settings and setup ---------------------------------------------------

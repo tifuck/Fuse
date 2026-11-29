@@ -11,6 +11,18 @@ import { ICONS } from "./cards.js";
 
 const label = (list, id) => (list.find((x) => x.id === id) || {}).label || id;
 
+// settings.open_on: where /start (the installed app's start page) lands.
+const openOn = (name) => [
+  { id: "assistant", label: name, line: "The brief: what needs you and what is moving." },
+  { id: "chat", label: "Chats", line: "Your chats and projects." },
+];
+
+function openOnField(name, value) {
+  return '<div class="as-choices" role="radiogroup" aria-label="Open Fuse on">' + openOn(name).map((o) =>
+    '<label class="as-choice"><input type="radio" name="open_on" value="' + o.id + '"' + (o.id === value ? " checked" : "") + ">" +
+    '<span class="as-choice-t"><b>' + esc(o.label) + "</b><small>" + esc(o.line) + '</small></span><i class="as-radio" aria-hidden="true"></i></label>').join("") + "</div>";
+}
+
 function lookLine(avatar) {
   const a = normalize(avatar);
   const style = catalog.styles.find((s) => s.id === a.style)?.label || a.style;
@@ -70,6 +82,7 @@ export function openSheet(ctx) {
         row("reach", "Reach", label(LEVELS, s.level) + ": " + (LEVELS.find((l) => l.id === s.level) || LEVELS[2]).line) +
         row("involve", "Involvement", label(INVOLVEMENTS, s.involvement) + (s.quiet ? ", quiet " + s.quiet.from + " to " + s.quiet.to : ", no quiet hours")) +
         row("features", "Features", on.length ? on.join(", ") : "All off") +
+        row("start", "Open Fuse on", label(openOn(p().name), s.open_on || "assistant")) +
         "</nav>" +
         '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>';
     },
@@ -77,8 +90,9 @@ export function openSheet(ctx) {
     reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level),
     involve: () => '<p class="as-lede">When ' + esc(p().name) + " brings things to you.</p>" + involvementField(p().settings.involvement) + quietField(p().settings.quiet),
     features: () => featuresField(p().settings.features),
+    start: () => '<p class="as-lede">Where the Fuse app opens when you launch it.</p>' + openOnField(p().name, p().settings.open_on || "assistant"),
   };
-  const TITLES = { root: "Settings", look: "Name and look", reach: "Reach", involve: "Involvement", features: "Features" };
+  const TITLES = { root: "Settings", look: "Name and look", reach: "Reach", involve: "Involvement", features: "Features", start: "Open Fuse on" };
 
   function show(id) {
     current = id;
@@ -116,6 +130,7 @@ export function openSheet(ctx) {
   });
   page.addEventListener("change", (e) => {
     if (!e.target.matches("input[type=radio], input[type=checkbox], input[type=time]")) return;
+    if (e.target.name === "open_on") return patch("/assistant/profile", "PATCH", { settings: { open_on: e.target.value } });
     patch("/assistant/profile", "PATCH", { settings: readSettings(page) });
   });
   backBtn.addEventListener("click", () => show("root"));

@@ -7,36 +7,19 @@ import { ICONS } from "./cards.js";
 
 const DRAFT = "fuse.assistant.draft.v1";
 
-// Whether speech to text is on: the page config says so when it knows;
-// else one empty POST asks (404 when off, 400 for the empty body when on).
-// shortcut: the probe goes once the page config carries "speech".
-async function speechOn(config) {
-  if (typeof config.speech === "boolean") return config.speech;
-  const hit = sessionStorage.getItem("fuse.assistant.speech");
-  if (hit) return hit === "1";
-  if (!navigator.mediaDevices || !window.AudioWorkletNode) return false;
-  try {
-    await api("/speech/transcribe", { method: "POST", raw: new Blob([], { type: "audio/wav" }) });
-    return true;
-  } catch (error) {
-    const on = error.status === 400 || error.status === 429;
-    if (error.status) sessionStorage.setItem("fuse.assistant.speech", on ? "1" : "0");
-    return on;
-  }
+// Hold to talk shows where the server has speech to text (the page config's
+// "speech", the chat page's rule) and the browser can record.
+function speechOn(config) {
+  return Boolean(config.speech && navigator.mediaDevices && window.AudioWorkletNode);
 }
 
 export function createComposer({ form, input, go, sugg, config, onSend, onStop, isRunning, toast, placeholder }) {
-  let speech = false;
+  const speech = speechOn(config);
   let rec = null;
   let held = 0;
   let x0 = 0;
   let cancelled = false;
   let chipsHtml = "";
-
-  speechOn(config).then((on) => {
-    speech = on;
-    sync();
-  });
 
   const text = () => input.value.trim();
   function grow() {

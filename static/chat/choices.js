@@ -40,9 +40,10 @@ export function createChoices(ctx) {
   // Frames that said hello, so a change refreshes every card showing it.
   const frames = new Map();
   let busy = false;
-  // The assistant's profile, for the look cards and the confirm's before.
-  // shortcut: loaded once per page and replaced by what a PUT returns, so a
-  // look changed on /assistant meanwhile shows here after a reload.
+  // The assistant's profile, for the look cards and the confirm's before:
+  // loaded once per page, then replaced by what a PUT returns and by every
+  // assistant.updated (static/chat/assistant.js sends it on as
+  // fuse:assistant-profile).
   let assistant = null;
 
   function load(id, version) {
@@ -251,6 +252,11 @@ export function createChoices(ctx) {
       post(source, id, version);
     }
   }
+
+  globalThis.document?.addEventListener("fuse:assistant-profile", (event) => {
+    assistant = Promise.resolve(event.detail);
+    refresh();
+  });
 
   return { onMessage, refresh };
 }

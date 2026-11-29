@@ -27,3 +27,5 @@
 @import url("secrets.css");
 /* The pool account badge beside the model. */
 @import url("pool-badge.css");
+/* The assistant's pinned row and header avatar. */
+@import url("assistant-entry.css");

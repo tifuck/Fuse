@@ -114,5 +114,22 @@ export function create(deps) {
     return out;
   }
 
-  return { historyListHtml, runSpinHtml };
+  // The assistant's entry points (static/chat/assistant.js places them and
+  // keeps data-assistant-entry): a row above New chat and an avatar at the
+  // end of the top bar. view: {name, status, state, needs, href, avatar},
+  // avatar being the avatar's SVG.
+  function assistantRowHtml(view) {
+    const name = esc(view.name);
+    return `<a class="dk-act dk-assistant${view.needs ? " is-needs" : ""}" href="${esc(view.href)}" data-assistant-entry="row" data-state="${esc(view.state)}" title="${name} (Ctrl+J)">` +
+      `<span class="dk-assistant-av" aria-hidden="true">${view.avatar}</span>` +
+      `<span class="dk-assistant-name">${name}</span><span class="dk-assistant-status">${esc(view.status)}</span></a>`;
+  }
+
+  function assistantHeadHtml(view) {
+    const label = esc(`${view.name}: ${view.status}`);
+    return `<a class="dk-ib dk-assistant-head${view.needs ? " is-needs" : ""}" href="${esc(view.href)}" data-assistant-entry="head" data-state="${esc(view.state)}" aria-label="${label}" title="${label} (Ctrl+J)">` +
+      `<span class="dk-assistant-av" aria-hidden="true">${view.avatar}</span></a>`;
+  }
+
+  return { assistantHeadHtml, assistantRowHtml, historyListHtml, runSpinHtml };
 }

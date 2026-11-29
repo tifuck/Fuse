@@ -18,7 +18,7 @@ def test_first_access_makes_the_profile_with_defaults(adb):
     assert profile["settings"] == {
         "level": "read", "involvement": "important",
         "features": {"brief": True, "push": True, "answer_asks": False, "memory": True},
-        "quiet": None, "projects": {}, "last_seen": None,
+        "quiet": None, "projects": {}, "open_on": "assistant", "last_seen": None,
     }
     assert profile["setup_done"] is False
     assert assistant.profile(uid) == profile
@@ -43,6 +43,13 @@ def test_patch_stores_name_settings_and_setup(adb):
     assert event["payload"]["profile"] == profile
 
 
+def test_open_on_defaults_to_the_assistant_and_takes_chat(adb):
+    uid = quick_user()
+    assert assistant.profile(uid)["settings"]["open_on"] == "assistant"
+    assert assistant.update_profile(uid, {"settings": {"open_on": "chat"}})["settings"]["open_on"] == "chat"
+    assert assistant.profile(uid)["settings"]["level"] == "read"
+
+
 @pytest.mark.parametrize("raw", [
     {"name": ""}, {"name": "x" * 41}, {"name": "a\nb"}, {"name": 5},
     {"setup_done": "yes"}, {"colour": "red"},
@@ -50,7 +57,7 @@ def test_patch_stores_name_settings_and_setup(adb):
     {"settings": {"features": {"brief": 1}}}, {"settings": {"features": {"spy": True}}},
     {"settings": {"quiet": {"from": "24:00", "to": "07:00"}}}, {"settings": {"quiet": {"from": "23:00"}}},
     {"settings": {"projects": {"abc": "act"}}}, {"settings": {"projects": {"1": "boss"}}},
-    {"settings": {"theme": "dark"}}, {"settings": []},
+    {"settings": {"theme": "dark"}}, {"settings": []}, {"settings": {"open_on": "tasks"}}, {"settings": {"open_on": None}},
 ])
 def test_patch_refuses_invalid_fields(adb, raw):
     uid = quick_user()

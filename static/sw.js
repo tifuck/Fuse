@@ -1,8 +1,18 @@
-/* Fuse service worker: Web Push for finished chats.
-   A notification is suppressed when a focused window is already showing the
-   finished thread (the user is watching it on this device). */
+/* Fuse service worker: Web Push for finished chats and the assistant.
+   A notification is suppressed when a focused window is already showing
+   what it is about (the thread, or /assistant for the assistant's own). */
 const ICON = "/static/icon-maskable-192.png";
 const BADGE = "/static/icon-192.png";
+// The app's own windows: a click focuses one of them instead of opening another.
+const APP_PATHS = ["/chat", "/assistant"];
+
+function pathOf(url) {
+  try {
+    return new URL(url, self.location.origin).pathname;
+  } catch {
+    return "";
+  }
+}
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -12,11 +22,13 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-async function threadVisible(threadId) {
-  if (!threadId) return false;
+async function alreadyShown(threadId, url) {
+  const assistant = pathOf(url) === "/assistant";
+  if (!threadId && !assistant) return false;
   const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   return all.some((client) => {
     if (client.visibilityState !== "visible" || !client.focused) return false;
+    if (assistant) return pathOf(client.url) === "/assistant";
     try {
       return new URL(client.url).searchParams.get("t") === threadId;
     } catch {
@@ -46,7 +58,7 @@ self.addEventListener("push", (event) => {
   const threadId = typeof data.threadId === "string" ? data.threadId : "";
   event.waitUntil(
     (async () => {
-      if (await threadVisible(threadId)) return;
+      if (await alreadyShown(threadId, url)) return;
       await self.registration.showNotification(title, {
         body,
         icon: ICON,
@@ -64,17 +76,16 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const chat = all.find((client) => {
+      const want = pathOf(target);
+      // A window already on the target's page first, else any app window.
+      const win = all.find((client) => pathOf(client.url) === want && APP_PATHS.includes(want)) ||
+        all.find((client) => APP_PATHS.includes(pathOf(client.url)));
+      if (win) {
+        await win.focus();
+        // /assistant is one page: a window on it is already there.
+        if (want === "/assistant" && pathOf(win.url) === want) return;
         try {
-          return new URL(client.url).pathname === "/chat";
-        } catch {
-          return false;
-        }
-      });
-      if (chat) {
-        await chat.focus();
-        try {
-          await chat.navigate(new URL(target, self.location.origin).href);
+          await win.navigate(new URL(target, self.location.origin).href);
         } catch {}
         return;
       }

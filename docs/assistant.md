@@ -157,11 +157,12 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   `thread_id` FK chat_threads NULL, `created_at`, `updated_at`. Made on
   first access (`assistant.profile`) with `default_for`, `random_name` and
   the default settings.
-- Settings JSON: `{"level":"read","involvement":"important","features":{"brief":true,"push":true,"answer_asks":false,"memory":true},"quiet":{"from":"23:00","to":"07:00"},"projects":{"<project_id>":"act"},"last_seen":null}`.
+- Settings JSON: `{"level":"read","involvement":"important","features":{"brief":true,"push":true,"answer_asks":false,"memory":true},"quiet":{"from":"23:00","to":"07:00"},"projects":{"<project_id>":"act"},"open_on":"assistant","last_seen":null}`.
   Levels: `off | see | read | suggest | act` (see Permissions).
   Involvement: `urgent | important | everything`.
   `quiet` is `null` (the default: no quiet hours) or `{from, to}` as `HH:MM`.
   `projects` maps the user's own project ids (strings) to a level; default `{}`.
+  `open_on` is `assistant` (the default) or `chat`: where `GET /start` lands.
   `last_seen` is the ISO time of the user's last visit, set only by
   `POST /assistant/seen` (a PATCH that sends it is refused).
 - The assistant's thread is a `chat_threads` row with `kind='assistant'`,
@@ -205,8 +206,12 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
   401 when signed out, errors are `{"detail": "..."}` with 422, 404 or 400):
   - `GET /assistant` renders `assistant.html` with `assistant_config`
-    `{profile, board, thread, csrf}` (as `/assistant/state` plus the CSRF
-    token). Page markup is wave 2's.
+    `{profile, board, thread, csrf, speech}` (as `/assistant/state` plus the
+    CSRF token and whether speech to text is on, the chat page's rule).
+    Page markup is wave 2's.
+  - `GET /start` (the web app manifest's `start_url`) redirects (303) a
+    signed-in user to `/assistant`, or to `/chat` when `open_on` is `chat`;
+    signed out, to `/login?next=/start`.
   - `GET /assistant/state` -> `{profile, board, thread}`: `profile` is
     `{name, avatar, settings, setup_done, created_at, updated_at}` (avatar
     the normalized spec, settings the full settings JSON), `board` as
@@ -219,6 +224,37 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     (normalized). Emits `assistant.updated`.
   - Event `assistant.updated`: `{profile}`, no thread.
   - Sending messages uses the existing turn routes on the assistant thread id.
+
+## Entry points (wave 3)
+
+- **Pinned row.** On `/chat`, every view draws a row above the sidebar's
+  lists (before `[data-history-top]`: above the Chats/Projects bar in
+  Console and Tail, above New chat in Desktop) with the avatar, the name and
+  one status line (`2 need you, 3 running`, else `N ready`, else `All
+  clear`), linking to `/assistant`. "Need you" counts the board's needs but
+  unread chats and notices, as the page's tags do.
+- **Header avatar.** The same avatar at the end of the header
+  (`[data-chat-bar]`), ringed amber while something needs the user.
+- Both are the theme's markup (`assistantRowHtml(view)`,
+  `assistantHeadHtml(view)` in `static/themes/<id>/sidebar.js`, styles in
+  `styles/assistant-entry.css`); the runtime (`static/chat/assistant.js`,
+  pure parts in `static/chat/assistant-core.js`) places them, reads
+  `GET /assistant/state` once and follows `assistant.board` and
+  `assistant.updated` on the chat socket. The avatar's state: needs,
+  working while chats run, sleeping in quiet hours, else idle.
+- **Keys.** Ctrl/Cmd+J opens `/assistant` from a chat. The chat page keeps
+  where it was in sessionStorage (`fuse.assistant.from`); on `/assistant`,
+  Ctrl/Cmd+J, Esc on the brief (with an empty composer) and the Chats button
+  go back there (else `/chat`).
+- **Hidden thread.** The `/chat` sidebar drops `thread.updated` events of
+  `kind: "assistant"` (the server keeps sending them: `/assistant` follows
+  its own thread through them).
+- **Front door.** The manifest's `start_url` is `/start` (see Routes); the
+  page's settings sheet has an "Open Fuse on" choice. The service worker
+  treats `/chat` and `/assistant` windows as the app's: a push whose `url`
+  is `/assistant` is not shown while a focused window is on `/assistant`,
+  and a click focuses a window already there (else navigates an app window,
+  else opens one).
 
 ## Permissions
 

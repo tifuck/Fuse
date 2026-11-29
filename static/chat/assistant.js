@@ -1,0 +1,73 @@
+// The assistant's entry points on /chat: a pinned row above the sidebar's
+// lists and an avatar at the end of the header. The runtime places them by
+// the views' hooks ([data-history-top], [data-chat-bar]); the theme draws
+// them (assistantRowHtml, assistantHeadHtml) and keeps data-assistant-entry.
+// GET /assistant/state fills them once; the socket's assistant.board and
+// assistant.updated (sync/stream.js) keep them live. Ctrl/Cmd+J opens the
+// assistant.
+import { ASSISTANT_PATH, FROM_KEY, entryView, isAssistantKey } from './assistant-core.js';
+
+export function createAssistantEntry({ net, ui }) {
+  let profile = null;
+  let board = null;
+  let draw = null;
+  const SLOTS = [
+    { kind: "row", anchor: "[data-history-top]", where: "beforebegin", html: ui.assistantRowHtml },
+    { kind: "head", anchor: "[data-chat-bar]", where: "beforeend", html: ui.assistantHeadHtml },
+  ];
+  const drawn = {};
+
+  function paint() {
+    if (!profile || !board || !draw) return;
+    const view = entryView(profile, board);
+    const sig = JSON.stringify([profile.avatar, view]);
+    for (const slot of SLOTS) {
+      const old = document.querySelector(`[data-assistant-entry="${slot.kind}"]`);
+      if (!slot.html || (old && drawn[slot.kind] === sig)) continue;
+      const anchor = old || document.querySelector(slot.anchor);
+      if (!anchor) continue;
+      const html = slot.html({ ...view, href: ASSISTANT_PATH, avatar: draw(profile.avatar, view.state, { uid: "chat-assistant-" + slot.kind }) });
+      if (old) old.outerHTML = html;
+      else anchor.insertAdjacentHTML(slot.where, html);
+      drawn[slot.kind] = sig;
+    }
+  }
+
+  function leave() {
+    try { sessionStorage.setItem(FROM_KEY, location.pathname + location.search); } catch (_) {}
+  }
+
+  function receive(type, payload) {
+    if (type === "assistant.board" && payload.board) board = payload.board;
+    else if (type === "assistant.updated" && payload.profile) {
+      profile = payload.profile;
+      // The choices cards' copy (choices.js).
+      document.dispatchEvent(new CustomEvent("fuse:assistant-profile", { detail: profile }));
+    } else return;
+    paint();
+  }
+
+  async function start() {
+    document.addEventListener("click", (event) => {
+      if (event.target.closest?.("[data-assistant-entry]")) leave();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.repeat || !isAssistantKey(event)) return;
+      event.preventDefault();
+      leave();
+      location.assign(ASSISTANT_PATH);
+    });
+    try {
+      const [state, avatar] = await Promise.all([net.api("/assistant/state"), import('../assistant/avatar/render.js')]);
+      // An event that landed meanwhile is newer than this read.
+      profile = profile || state.profile;
+      board = board || state.board;
+      draw = avatar.render;
+      paint();
+      // Quiet hours start and end on the clock.
+      setInterval(paint, 60000);
+    } catch (_) {}
+  }
+
+  return { receive, start };
+}

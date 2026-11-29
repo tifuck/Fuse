@@ -116,7 +116,7 @@ test('proposal card: only a complete, signed proposal; settled ones leave the li
   assert.deepEqual(threadNeeds(msgs, { p1: { state: 'dismissed' } }), []);
 });
 
-test('reducer: own run streams, ends with a flash and a re-read; other chats re-read the board until the brain sends it', async () => {
+test('reducer: own run streams, ends with a flash and a re-read; other chats reach the board through assistant.board', async () => {
   const { initialModel, reduce } = await state();
   let model = initialModel({ thread: { id: 'Me123456' }, profile: { name: 'Quill' }, board });
   model.thread = { id: 'Me123456', revision: 3, run: null, messages: [{ id: 'a1', role: 'assistant', content: '', tools: [] }] };
@@ -131,9 +131,9 @@ test('reducer: own run streams, ends with a flash and a re-read; other chats re-
   out = reduce(out.model, { type: 'run.failed', thread_id: 'Me123456', payload: { message_id: 'a1' } });
   assert.deepEqual(out.effects, ['flash:error', 'thread']);
   assert.equal(out.model.thread.run, null);
-  assert.deepEqual(reduce(model, { type: 'run.completed', thread_id: 'Other123', payload: {} }).effects, ['board']);
+  assert.deepEqual(reduce(model, { type: 'run.completed', thread_id: 'Other123', payload: {} }).effects, []);
   out = reduce(model, { type: 'assistant.board', payload: { board: { needs: [], moving: [] } } });
-  assert.equal(out.model.boardLive, true);
+  assert.deepEqual(out.model.board, { needs: [], moving: [] });
   assert.deepEqual(out.effects, ['flash:done']);
   assert.deepEqual(reduce(out.model, { type: 'run.completed', thread_id: 'Other123', payload: {} }).effects, []);
   assert.equal(reduce(model, { type: 'assistant.updated', payload: { profile: { name: 'Pip' } } }).model.profile.name, 'Pip');

@@ -6,9 +6,9 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .. import assistant, assistant_actions, assistant_avatar, assistant_brain
+from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, speech
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
 
@@ -23,8 +23,20 @@ async def assistant_page(request: Request):
     if redir:
         return redir
     data = await asyncio.to_thread(assistant.state, user["id"])
-    config = {**data, "csrf": ensure_csrf(request)}
+    # speech: the chat page's rule (app/web/chat.py), so hold-to-talk shows only where it works.
+    config = {**data, "csrf": ensure_csrf(request), "speech": speech.available()}
     return render(request, "assistant.html", user, assistant_config=config, assistant_label=assistant.ASSISTANT_LABEL)
+
+
+@router.get("/start")
+async def start(request: Request):
+    """The installed app's start_url: the assistant or the chats, by the
+    user's open_on setting."""
+    user, redir = await asyncio.to_thread(require_user, request)
+    if redir:
+        return redir
+    profile = await asyncio.to_thread(assistant.profile, user["id"])
+    return RedirectResponse("/chat" if profile["settings"]["open_on"] == "chat" else "/assistant", status_code=303)
 
 
 @router.get("/assistant/state")

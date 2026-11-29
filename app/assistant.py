@@ -19,6 +19,8 @@ ASSISTANT_LABEL = "Assistant"
 NAME_MAX = 40
 LEVELS = ("off", "see", "read", "suggest", "act")
 INVOLVEMENTS = ("urgent", "important", "everything")
+# Where GET /start (the installed app's start_url) lands.
+OPEN_ON = ("assistant", "chat")
 FEATURES = {"brief": True, "push": True, "answer_asks": False, "memory": True}
 # Set only by POST /assistant/seen (mark_seen), never by a settings PATCH.
 SERVER_KEYS = ("last_seen",)
@@ -40,7 +42,7 @@ class AssistantError(ValueError):
 
 def default_settings() -> dict:
     return {"level": "read", "involvement": "important", "features": dict(FEATURES), "quiet": None, "projects": {},
-            "last_seen": None}
+            "open_on": "assistant", "last_seen": None}
 
 
 def _dumps(value) -> str:
@@ -124,6 +126,10 @@ def _merge_settings(conn, user_id: int, current: dict, patch) -> dict:
         if patch["involvement"] not in INVOLVEMENTS:
             raise AssistantError("involvement must be one of " + ", ".join(INVOLVEMENTS))
         out["involvement"] = patch["involvement"]
+    if "open_on" in patch:
+        if patch["open_on"] not in OPEN_ON:
+            raise AssistantError("open_on must be one of " + ", ".join(OPEN_ON))
+        out["open_on"] = patch["open_on"]
     if "features" in patch:
         features = patch["features"]
         if not isinstance(features, dict) or set(features) - set(FEATURES) or \

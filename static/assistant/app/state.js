@@ -321,7 +321,6 @@ export function initialModel(config) {
     threadId: config.thread && config.thread.id,
     profile: config.profile,
     board: config.board || { needs: [], moving: [] },
-    boardLive: false,
     thread: null,
   };
 }
@@ -329,8 +328,8 @@ export function initialModel(config) {
 const TERMINAL = ["run.completed", "run.cancelled", "run.failed", "run.interrupted"];
 
 // One socket event: {model, effects}. Effects ask main.js to act:
-// "thread" (read the thread again), "board" (read the board again),
-// "flash:<state>", "brief".
+// "thread" (read the thread again), "flash:<state>", "brief". Other chats
+// reach the board through assistant.board alone.
 export function reduce(model, event) {
   const effects = [];
   const p = event.payload || {};
@@ -340,7 +339,7 @@ export function reduce(model, event) {
   else if (type === "assistant.board" && p.board) {
     const flash = boardFlash(model.board, p.board);
     if (flash) effects.push("flash:" + flash);
-    next = { ...model, board: p.board, boardLive: true };
+    next = { ...model, board: p.board };
   } else if (type === "assistant.brief") effects.push("brief");
   else if (event.thread_id && event.thread_id === model.threadId) {
     const thread = model.thread;
@@ -362,10 +361,6 @@ export function reduce(model, event) {
       else if (type !== "run.cancelled") effects.push("flash:error");
       effects.push("thread");
     } else if (type === "thread.updated" && thread && p.revision > thread.revision && !thread.run) effects.push("thread");
-  } else if (!model.boardLive && /^(?:run\.(?:started|completed|cancelled|failed|interrupted)|thread\.updated|notice\.)/.test(type)) {
-    // stub: until the brain emits assistant.board, other chats' changes
-    // re-read the board. Remove with the brain slice.
-    effects.push("board");
   }
   return { model: next, effects };
 }

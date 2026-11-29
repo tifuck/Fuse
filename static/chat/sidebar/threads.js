@@ -53,7 +53,8 @@ function snapshotWork(data) {
 export function createThreads(ctx) {
   const { agents, artifacts, chatApi, composer, context, drawer, hostStats, net, overlays, panels, perms, picker, projects, render, secrets, spinners, sync, traces, transcript, turns, undo } = ctx;
     function upsertLocal(thread) {
-    if (!thread || !thread.id) return;
+    // The assistant's own thread lives on /assistant, never in this list.
+    if (!thread || !thread.id || thread.kind === "assistant") return;
     const bucket = thread.archived ? S.archivedThreads : S.threads;
     const other = thread.archived ? S.threads : S.archivedThreads;
     const idx = bucket.findIndex((item) => item.id === thread.id);

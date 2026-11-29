@@ -12,6 +12,8 @@ def test_routes_refuse_an_anonymous_caller(web):
     assert web.get("/assistant/state").status_code == 401
     assert web.patch("/assistant/profile", json={"name": "x"}).status_code == 401
     assert web.put("/assistant/avatar", json={}).status_code == 401
+    start = web.get("/start", follow_redirects=False)
+    assert start.status_code == 303 and start.headers["location"] == "/login?next=%2Fstart"
 
 
 def test_writes_need_the_csrf_token(web):
@@ -45,8 +47,17 @@ def test_state_profile_and_avatar_contract(web):
     assert [e["type"] for e in chat_store.events_after(uid, cursor)] == ["assistant.updated"]
 
 
+def test_start_opens_where_the_user_chose(web):
+    sign_in(web, quick_user())
+    first = web.get("/start", follow_redirects=False)
+    assert first.status_code == 303 and first.headers["location"] == "/assistant"
+    assert web.patch("/assistant/profile", json={"settings": {"open_on": "chat"}}).status_code == 200
+    assert web.get("/start", follow_redirects=False).headers["location"] == "/chat"
+
+
 def test_page_renders_with_its_config(web):
     sign_in(web, quick_user())
     page = web.get("/assistant")
     assert page.status_code == 200
     assert 'id="assistant-config"' in page.text
+    assert '"speech":' in page.text

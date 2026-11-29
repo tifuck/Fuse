@@ -73,7 +73,7 @@ export function archiveMayHaveChanged() {
 }
 
 export function createStream(ctx) {
-  const { agents, apply, composer, context, net, notices, perms, persist, picker, secrets, sidebar, status, traces, transcript, turns, ui } = ctx;
+  const { agents, apply, assistant, composer, context, net, notices, perms, persist, picker, secrets, sidebar, status, traces, transcript, turns, ui } = ctx;
   // Chats thread events named while the archive list was loading (loadArchive).
   let archiveTouched = null;
   // The newest archive load, and the debounced read of the counts.
@@ -108,6 +108,8 @@ export function createStream(ctx) {
       if (Array.isArray(payload.projects)) sidebar.acceptProjects(payload.projects);
     } else if (event.type === "notice.updated" || event.type === "notice.dismissed") {
       notices.receive(event.type, payload, event.thread_id);
+    } else if (event.type === "assistant.board" || event.type === "assistant.updated") {
+      assistant.receive(event.type, payload);
     } else if (event.type === "favorites.updated") {
       picker.acceptFavorites(payload.models);
     } else if (event.type === "draft.updated") {
