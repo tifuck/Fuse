@@ -618,14 +618,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         else:
             vault_ok = vault_unlocked_for(user["id"])
     from . import code_mode
-    from .agent_catalog import CODE_MODE, sanitize_loaded
+    from .agent_catalog import sanitize_loaded
 
     # The chat's code mode: run_code only (the default), run_code beside the direct tools, or no run_code.
     # Off for the rest of the process once its sandbox could not be set up.
     code_set = code_setting(tools)
-    CODE_MODE = CODE_MODE and code_mode.available() and code_set != "none"
+    CODE_MODE = code_mode.available() and code_set != "none"
     # run_code as the agent's only file and shell tool: the chat's default, for the models and agents set to it.
-    code_only = bool(coding and CODE_MODE and code_set == "only" and code_mode.code_only(
+    # A leg resumed after run_code could not run (code_fallback) keeps the direct tools its turn fell back to.
+    code_only = bool(coding and CODE_MODE and code_set == "only" and not agent.get("code_fallback") and code_mode.code_only(
         str(model or ""), kind or ("general-purpose" if is_child else "main")))
 
     loaded_tools: list[str] = sanitize_loaded(agent.get("loaded_tools") if isinstance(agent.get("loaded_tools"), list) else [])
@@ -801,23 +802,25 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             payload["max_tokens"] = max(1, int(number))
         except (TypeError, ValueError, OverflowError):
             raise HTTPException(400, "Invalid max_tokens") from None
-    candidate_schemas = openai_tools(
-        tools,
-        coding=coding,
-        extra=loaded_tools,
-        allow_spawn=allow_spawn,
-        project_session=project_session,
-        artifacts=artifacts_on,
-        memory=memory_mode,
-    )
-    # Code-only: still loaded, so run_code's calls pass the loaded check, never offered as tools of their own.
-    hidden = (*(code_mode.CODE_ONLY_HIDDEN if code_only else ()), *(() if CODE_MODE else ("run_code",)))
-    if hidden:
-        candidate_schemas = [s for s in candidate_schemas if (s.get("function") or {}).get("name") not in hidden]
-    if code_only:
-        # Its helpers are all a code-only agent has for files and the shell: declared in full.
-        candidate_schemas = [code_mode.SCHEMA_ONLY if (s.get("function") or {}).get("name") == "run_code" else s
-                             for s in candidate_schemas]
+    def offered(only: bool) -> list[dict]:
+        found = openai_tools(
+            tools,
+            coding=coding,
+            extra=loaded_tools,
+            allow_spawn=allow_spawn,
+            project_session=project_session,
+            artifacts=artifacts_on,
+            memory=memory_mode,
+        )
+        # Code-only: still loaded, so run_code's calls pass the loaded check, never offered as tools of their own.
+        hidden = (*(code_mode.CODE_ONLY_HIDDEN if only else ()), *(() if CODE_MODE else ("run_code",)))
+        # Its helpers are all a code-only agent has for files and the shell: declared in full, and only those
+        # an explore or plan subagent may use.
+        run_code = code_mode.schema_for(only, kind or "main")
+        return [run_code if name == "run_code" else s for s in found
+                if (name := (s.get("function") or {}).get("name")) not in hidden]
+
+    candidate_schemas = offered(code_only)
     prompt_context = {"instructions": prefs["instructions"], "profile": prefs["profile"],
                       "thread_context": thread_context}
     schemas = copy.deepcopy(prompt_snapshot.get("tools", candidate_schemas))
@@ -849,7 +852,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     meter_saves: dict = {"snap": None, "task": None}
 
     async def gen():
-        nonlocal completion_limit
+        nonlocal completion_limit, candidate_schemas, schemas
         allowed_urls: set[str] = set(agent.get("allowed_urls") or []) | _user_public_urls(messages)
         total_usage: dict = _add_usage({}, agent.get("usage_before"))
         dropped_tools = False
@@ -909,6 +912,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     "trace_round": trace_next["round"],
                     "command_delivery_ids": list(command_delivery_ids),
                     "prompt_snapshot": prompt_snapshot,
+                    "code_fallback": bool(agent.get("code_fallback")),
                 }
                 snapshot = _provider_snapshot(current_messages, jobs,
                     content=str((summary or {}).get("content") or "") if jobs else "",
@@ -1978,6 +1982,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         yield _sse({"fuse": item})
             if jobs:
                 tools_ran = True
+                if code_only and not session.get("code_only") and not agent.get("code_fallback") and not dropped_tools:
+                    # run_code could not run (tool_runner) and the agent was told to call the tools directly: they
+                    # come back for the rest of the turn, beside run_code while it is available, and a resumed leg
+                    # of it starts the same way (code_fallback). The system prompt stays as it was sent.
+                    agent["code_fallback"] = True
+                    candidate_schemas = offered(False)
+                    schemas = copy.deepcopy(candidate_schemas)
+                    current["tools"] = copy.deepcopy(schemas)
+                    prompt_snapshot["tools"] = copy.deepcopy(schemas)
                 if not truncated_calls:
                     # A clean tool round ends a run of cut-off calls; a later
                     # large write gets its own salvage attempts.

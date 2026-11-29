@@ -93,7 +93,7 @@ def test_results_are_masked_off_the_event_loop(monkeypatch):
 
     def map_for(user_id):
         threads.append(threading.current_thread())
-        return "the map"
+        return secret_guard.SecretMap([])
 
     def mask_value(m, value):
         threads.append(threading.current_thread())

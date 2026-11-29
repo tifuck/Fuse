@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .code_worker import ARG_CHARS, CPU_SECONDS, HELPERS, MESSAGE_LIMIT, OFFSET, SOURCE
+from .code_worker import ARG_CHARS, CPU_SECONDS, HELPERS, MESSAGE_LIMIT, OFFSET, RESULT_CHARS, SOURCE
 from .config import settings
 from .workspace_ops.instructions import unlabel_host
 
@@ -109,9 +109,12 @@ BACKGROUND_CHARS = 6_000
 _INSTALLED = importlib.util.find_spec("py_mini_racer") is not None
 # A result cut for the model is kept whole for a while, so a later run_code
 # can read the rest (read_result) instead of running the code again. Memory
-# only: a restart drops them, and the oldest go first past KEEP_CHARS.
+# only: a restart drops them, and the oldest go first past KEEP_CHARS, or
+# past KEEP_USER_CHARS for one account, so one user's results cannot evict
+# everyone's.
 KEEP_S = 1800
 KEEP_CHARS = 32_000_000
+KEEP_USER_CHARS = 8_000_000
 READ_PAGE = 20_000
 _kept: collections.OrderedDict[str, tuple[float, tuple, str]] = collections.OrderedDict()
 _kept_chars = 0
@@ -125,6 +128,12 @@ def keep(owner: tuple, text: str) -> str:
     ident = "r_" + secrets.token_hex(6)
     _kept[ident] = (_clock() + KEEP_S, owner, text)
     _kept_chars += len(text)
+    mine = [k for k, (_, held, _) in _kept.items() if held[:1] == owner[:1]]
+    total = sum(len(_kept[k][2]) for k in mine)
+    while total > KEEP_USER_CHARS and len(mine) > 1:
+        dropped = len(_kept.pop(mine.pop(0))[2])
+        total -= dropped
+        _kept_chars -= dropped
     while _kept_chars > KEEP_CHARS and len(_kept) > 1:
         _kept_chars -= len(_kept.popitem(last=False)[1][2])
     return ident
@@ -137,12 +146,25 @@ def _forget(now: float) -> None:
         _kept_chars -= len(_kept.popitem(last=False)[1][2])
 
 
+def _page(args: dict) -> tuple[int, int]:
+    """read_result's offset and limit, read the same wherever they are reported:
+    numbers (a fraction rounds down), else ValueError."""
+    def whole(key: str, default: int) -> int:
+        value = args.get(key)
+        if value is None:
+            return default
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(key)
+        return int(value) or default
+
+    return max(0, whole("offset", 0)), max(1, whole("limit", READ_PAGE))
+
+
 def _read_kept(owner: tuple, raw: str) -> dict:
     try:
         args = json.loads(raw)
         ident = str(args.get("id") or "")
-        offset = max(0, int(args.get("offset") or 0))
-        limit = max(1, int(args.get("limit") or READ_PAGE))
+        offset, limit = _page(args)
     except (ValueError, TypeError, AttributeError, RecursionError, OverflowError):
         return {"ok": False, "error": "read_result takes an id and optional {offset, limit} numbers."}
     _forget(_clock())
@@ -179,7 +201,7 @@ def read_direct(owner: tuple, arguments: str) -> tuple[str, dict]:
     if not page["ok"]:
         return page["error"], {"name": "read_result", "status": "error", "kind": "not_found", "error": page["error"]}
     ident, text = str(args["id"]), page["value"]
-    offset = max(0, int(args.get("offset") or 0)) if str(args.get("offset") or "0").isdigit() else 0
+    offset = _page(args)[0]
     total = len(_kept[ident][2].encode("utf-16-le", "surrogatepass")) // 2
     end = offset + len(text.encode("utf-16-le", "surrogatepass")) // 2
     more = (f"\n[Fuse: characters {offset}-{end} of {total}; read_result with {{id: \"{ident}\", offset: {end}}} "
@@ -219,7 +241,8 @@ def code_only(model: str, kind: str) -> bool:
 @dataclasses.dataclass
 class Background:
     """What a run needs to move to the background (tool_runner builds it):
-    call(name, args) -> (text, trace) makes the calls it makes from then on;
+    call(name, args, probe=False) -> (text, trace) makes the calls it makes
+    from then on (probe: an exists() read, whose picture nothing shows);
     launch(description, runner) starts the command job that waits on
     runner() -> (text, ok) and returns the job's id."""
     call: Callable[[str, dict], Awaitable[tuple[str, dict]]]
@@ -384,6 +407,54 @@ def _only_description(text: str) -> str:
 SCHEMA_ONLY = json.loads(json.dumps(SCHEMA))
 SCHEMA_ONLY["function"]["description"] = _only_description(SCHEMA["function"]["description"])
 
+# Explore and plan subagents may not write or spawn (execute_tool refuses it), and plan has no shell: their
+# run_code declares only what they may use. The main agent's SCHEMA and SCHEMA_ONLY stay as they are.
+_NO_WRITE = ("write_file", "search_replace", "edit", "write")
+_NO_SHELL = ("run_terminal_command", "sh", "$")
+_DECLARED = re.compile(r"declare function ([\w$]+)\(")
+
+
+def _role_description(text: str, drop: tuple[str, ...]) -> str:
+    out = []
+    for line in text.split("\n"):
+        m = _DECLARED.match(line)
+        if (m and m.group(1) in drop) or ("$" in drop and line.startswith("interface ShellPromise")):
+            if out and out[-1].startswith("/**"):
+                out.pop()
+            continue
+        if line.startswith("await edit("):
+            continue
+        out.append(line)
+    text = "\n".join(out)
+    swaps = [("web_search, read_url, spawn_subagent and get_subagent_output, as those tools",
+              "web_search and read_url, as those tools"),
+             ("edit(path, old, new, {all?}); write(path, text); ", ""),
+             ("Example (two searches at once, an edit that depends on them, the test run awaited for you):",
+              "Example (two searches at once, then the start of the file they found):"),
+             (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", "})")]
+    if "$" in drop:
+        swaps.append(("$`cmd ${x}`, a command whose ${} values are quoted for the shell (.nothrow(), .text(), .lines(), "
+                      ".cwd(dir), .host(alias), .timeout(ms)); ", ""))
+    for old, new in swaps:
+        text = text.replace(old, new)
+    return text
+
+
+def _role_schema(base: dict, drop: tuple[str, ...]) -> dict:
+    out = json.loads(json.dumps(base))
+    out["function"]["description"] = _role_description(base["function"]["description"], drop)
+    return out
+
+
+_ROLE_SCHEMAS = {(only, kind): _role_schema(SCHEMA_ONLY if only else SCHEMA, drop)
+                 for only in (False, True) for kind, drop in (("explore", _NO_WRITE), ("plan", _NO_WRITE + _NO_SHELL))}
+
+
+def schema_for(code_only: bool, kind: str) -> dict:
+    """run_code's schema for an agent of this kind: declared in full when it is
+    code-only, without the helpers explore and plan subagents may not use."""
+    return _ROLE_SCHEMAS.get((code_only, kind)) or (SCHEMA_ONLY if code_only else SCHEMA)
+
 
 def _timeout_ms(raw) -> int:
     try:
@@ -404,6 +475,47 @@ def subject(args: dict) -> str:
     return text[:80] + ("…" if len(text) > 80 else "")
 
 
+_SEARCHES = re.compile(r"^(?:grep|egrep|fgrep|rg|find|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)")
+
+
+def _unquoted(text: str) -> str:
+    """text with each quoted or escaped character (quotes included) as "_", by
+    bash's rules: what is left is what bash reads as operators."""
+    out, quote, i = [], "", 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = ""
+            elif quote == '"' and c == "\\":
+                i += 1
+                out.append("_")
+            out.append("_")
+        elif c == "\\":
+            i += 1
+            out.append("__")
+        elif c in "'\"":
+            quote = c
+            out.append("_")
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def no_match(command, exit_code) -> bool:
+    """Exit 1 of one pipeline whose last command is a search (grep, rg, find,
+    diff, test, [, git diff or git grep): no match or a difference, not a
+    failure. The same rule as $ and sh in the code (code_worker noMatch):
+    after && or ; an exit 1 may be an earlier command's."""
+    top = _unquoted(str(command))
+    if exit_code != 1 or re.search(r"&&|\|\||[;&\n]", re.sub(r"[0-9]*>&[0-9]+", "", top)):
+        return False
+    parts = [part.strip() for part in top.split("|") if part.strip()]
+    last = re.sub(r"^(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*", "", parts[-1] if parts else "")
+    return bool(_SEARCHES.match(last))
+
+
 def _failure(name: str, trace: dict, args: dict | None = None) -> str:
     """How a call from code failed, as the step gate words it
     (tool_runner._gate_failure); "" when a later change on its host may run."""
@@ -415,7 +527,8 @@ def _failure(name: str, trace: dict, args: dict | None = None) -> str:
     if name != "run_terminal_command":
         return ""
     if type(code) is int and code != 0:
-        return f"exited {code}"
+        # A search that found nothing is no failure, as $ and sh treat it.
+        return "" if no_match((args or {}).get("command"), code) else f"exited {code}"
     from .workspace_ops.common import _as_bool
 
     # Parsed as the tool parses it (tool_runner._gate_failure does the same).
@@ -443,7 +556,11 @@ def _masked(user_id, body: dict) -> dict:
     may come from the database and a result may be 2 MB."""
     from . import secret_guard
 
-    return secret_guard.mask_value(secret_guard.map_for(user_id), body)
+    held = secret_guard.map_for(user_id)
+    if held.broken:
+        # A saved value that cannot be decrypted is missing from the map: its real value would reach the code.
+        raise RuntimeError("protected values could not be read, so a result cannot be masked")
+    return secret_guard.mask_value(held, body)
 
 
 def _unlabel(text: str, trace: dict) -> str:
@@ -513,6 +630,19 @@ def _bad_args(name: str, args: dict) -> str:
         return ""
     what = f"has no argument {', '.join(unknown)}" if unknown else f"needs {', '.join(missing)}"
     return f"{name} {what}; it takes {', '.join(known)}, e.g. {name}({_EXAMPLE_ARGS[name]})."
+
+
+def _probe_args(raw: str) -> str:
+    """exists()'s {path, host?} as read_file's arguments for one line; "" when
+    they are not that."""
+    try:
+        args = json.loads(raw)
+    except (ValueError, RecursionError):
+        return ""
+    if not (isinstance(args, dict) and set(args) <= {"path", "host"} and isinstance(args.get("path"), str)
+            and args["path"].strip() and isinstance(args.get("host", ""), str)):
+        return ""
+    return json.dumps({"path": args["path"], "limit": 1, **({"host": args["host"]} if "host" in args else {})})
 
 
 def _call_error(name: str, args: dict, message: str) -> str:
@@ -634,10 +764,17 @@ class _Kernel:
         self.web = False
         # Its subagent's run ended: it ends once no run of it is going.
         self.closing = False
+        # The one idle check pending for it (_after_run).
+        self.idle: asyncio.TimerHandle | None = None
 
 
     def active(self) -> bool:
         return any(not run.outcome.done() for run in self.runs.values())
+
+    def _ready(self, ok: bool) -> None:
+        # _kernel may have given up on this start already.
+        if not self.ready.done():
+            self.ready.set_result(ok)
 
     async def start(self) -> dict | None:
         """None once the worker is ready, else its outcome (sandbox or start failure)."""
@@ -658,14 +795,14 @@ class _Kernel:
             first = {}
         except BaseException:
             # Stopped while it started: the chat's next run must not wait on it.
-            self.ready.set_result(False)
+            self._ready(False)
             self.kill("")
             raise
         if isinstance(first, dict) and first.get("ready"):
             self._tasks.append(asyncio.ensure_future(self._read()))
-            self.ready.set_result(True)
+            self._ready(True)
             return None
-        self.ready.set_result(False)
+        self._ready(False)
         self.kill("")
         done = first.get("done") if isinstance(first, dict) else None
         return done if isinstance(done, dict) else {"ok": False, "error": "the code runner did not start"}
@@ -751,6 +888,8 @@ class _Kernel:
         """End the process; reason is what the chat's next run is told."""
         self.killed = True
         self.ended = self.ended or reason
+        if self.idle is not None:
+            self.idle.cancel()
         if self.proc is not None and self.proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 self.proc.kill()
@@ -791,7 +930,9 @@ def _after_run(kernel: _Kernel) -> None:
         if _pool.get(kernel.key) is kernel and not kernel.active() and kernel.used + IDLE_S <= _clock():
             kernel.kill(f"it was idle for {IDLE_S // 60} minutes")
 
-    asyncio.get_running_loop().call_later(IDLE_S + 1, check)
+    if kernel.idle is not None:
+        kernel.idle.cancel()
+    kernel.idle = asyncio.get_running_loop().call_later(IDLE_S + 1, check)
 
 
 def release_agent(run_id: str) -> None:
@@ -814,26 +955,26 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
     for kernel in list(_pool.values()):
         if not kernel.active() and kernel.used + IDLE_S <= now:
             kernel.kill(f"it was idle for {IDLE_S // 60} minutes")
-    if key is not None and key in _pool:
-        kernel = _pool[key]
-        kernel.used = now
-        # A second run of the chat while its kernel starts waits for it.
-        try:
-            ready = await asyncio.wait_for(asyncio.shield(kernel.ready), 2 * START_S)
-        except TimeoutError:
-            # Its start never settled: free the chat's slot instead of waiting on it again.
-            if not kernel.ready.done():
-                kernel.ready.set_result(False)
-            kernel.kill("")
-            ready = False
-        if not ready:
-            return None, "", {"kind": "worker", "error": (
-                "the code runner did not start. Call run_code again; if it fails again, use the tools directly.")}
-        return kernel, "", None
     user = key[0] if key is not None else None
     waited = _clock() + SLOT_WAIT_S
     kept = key
     while True:
+        # Checked again after each wait: another run of the chat may have started its kernel meanwhile.
+        if key is not None and key in _pool:
+            kernel = _pool[key]
+            kernel.used = _clock()
+            # A second run of the chat while its kernel starts waits for it.
+            try:
+                ready = await asyncio.wait_for(asyncio.shield(kernel.ready), 2 * START_S)
+            except TimeoutError:
+                # Its start never settled: free the chat's slot instead of waiting on it again.
+                kernel._ready(False)
+                kernel.kill("")
+                ready = False
+            if not ready:
+                return None, "", {"kind": "worker", "error": (
+                    "the code runner did not start. Call run_code again; if it fails again, use the tools directly.")}
+            return kernel, "", None
         mine = [k for k in _pool.values() if k.keeps and k.key[0] == user] if user is not None else []
         full = len(mine) >= KERNELS_PER_USER
         if not full and len(_pool) < KERNELS:
@@ -873,7 +1014,7 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
 class _Run:
     """One run_code call in a kernel: its calls, their order and its outcome."""
 
-    def __init__(self, kernel: _Kernel, *, call, paused, owner: tuple):
+    def __init__(self, kernel: _Kernel, *, call, paused, owner: tuple, bound: str = ""):
         self.k = kernel
         kernel.count += 1
         self.n = kernel.count
@@ -881,6 +1022,8 @@ class _Run:
         self.call = call
         self.paused = paused
         self.owner = owner
+        # The bound host's alias: a call that names no host runs there.
+        self.bound = bound
         self.outcome: asyncio.Future = asyncio.get_running_loop().create_future()
         self.done: list[dict] = []
         self.tasks: set[asyncio.Task] = set()
@@ -914,12 +1057,18 @@ class _Run:
             return
         self.open.add(n)
         self.messages += 1
+        # file(path).exists(): a one-line read that answers true or false (_answer).
+        probe = name == "exists"
+        if probe and not self.over:
+            name, raw = "read_file", _probe_args(raw)
         if self.over:
             self.refuse(n, "Stopped: this run_code call has ended.")
         elif self.messages > 2 * MAX_CALLS:
             # A runaway: code that will not stop calling, refusals and all, ends with its kernel.
             self.settle({"ok": False, "error": f"the code made over {2 * MAX_CALLS} tool calls, most of them refused."})
             self.k.kill("its code made too many tool calls")
+        elif probe and not raw:
+            self.refuse(n, "exists() takes a path: file(path).exists().")
         elif name == "read_result":
             # The model's own earlier output, already swapped: no host, no tool job.
             page = _read_kept(self.owner, raw)
@@ -953,14 +1102,14 @@ class _Run:
                 after, gate, host = [], [], ""
                 if name in MUTATING:
                     host = call_args.get("host")
-                    host = host.strip().lower() if isinstance(host, str) else ""
-                    # No host is the bound host, which a named host may also be.
+                    host = (host.strip().lower() if isinstance(host, str) else "") or self.bound
+                    # No host is the bound host; without its alias, a named host may also be it.
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
                     after = [t for t, _ in same]
                     gate = [k for _, k in same if k in pending]
                 # The caller is the one at the time the code made the call: a call made before
                 # the run moved to the background still runs in the round, with its row.
-                task = self._spawn(self._answer(n, name, call_args, after, gate, self.call),
+                task = self._spawn(self._answer(n, name, call_args, after, gate, self.call, probe),
                                    " ".join(f"{name} {subject(call_args)}".split()))
                 if name in MUTATING:
                     self.mutated.append((task, host, n))
@@ -980,7 +1129,8 @@ class _Run:
         await asyncio.sleep(max(0.0, min(ms, MAX_TIMEOUT_MS)) / 1000)
         self.reply(n, {"ok": True, "value": None})
 
-    async def _answer(self, n: int, name: str, call_args: dict, after: list, gate: list[int], call) -> None:
+    async def _answer(self, n: int, name: str, call_args: dict, after: list, gate: list[int], call,
+                      probe: bool = False) -> None:
         if after:
             await asyncio.gather(*after, return_exceptions=True)
         # Changes the code sent on a host before it saw the earlier ones'
@@ -993,7 +1143,7 @@ class _Run:
             return
         try:
             async with self.children:
-                text, trace = await call(name, call_args)
+                text, trace = await (call(name, call_args, probe=True) if probe else call(name, call_args))
         except Exception as exc:
             # The tool runner settles each call's own failures; what escapes
             # it stops the code before it changes anything more.
@@ -1011,7 +1161,14 @@ class _Run:
             entry["refused"] = reason[:REFUSED_CHARS] + ("…" if len(reason) > REFUSED_CHARS else "")
         self.done.append(entry)
         self.received += len(text or "")
-        if trace.get("status") in ("error", "interrupted"):
+        if probe and trace.get("status") not in ("error", "interrupted"):
+            body = {"ok": True, "value": True}
+        elif probe and re.search(r"no such file|not found|does not exist|cannot find", _unlabel(text, trace), re.I):
+            body = {"ok": True, "value": False}
+        elif probe and re.search(r"directory|binary|nul|utf-?8|not a text", _unlabel(text, trace), re.I):
+            # It is there; it just cannot be read as text.
+            body = {"ok": True, "value": True}
+        elif trace.get("status") in ("error", "interrupted"):
             body = {"ok": False, "error": _call_error(name, call_args, _unlabel(text, trace))}
         else:
             body = {"ok": True, "value": _value(name, text, trace)}
@@ -1061,7 +1218,7 @@ class _Run:
 
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
               background: Background | None = None, shells: dict | None = None,
-              detach_s: float | None = None) -> tuple[str, dict]:
+              detach_s: float | None = None, bound: str = "") -> tuple[str, dict]:
     """One run_code call. call(name, args) -> (text, trace) runs a nested tool
     call as a job of this round and returns its finished result; paused() is
     true while a permission prompt waits, which stops the deadline's clock;
@@ -1070,7 +1227,8 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     the run move to the background (None: it stops at its deadline instead);
     shells maps host aliases to their shell for $`…`; detach_s, when set, is
     how long a run that passed no timeout waits before it moves to the
-    background (UNATTENDED_DETACH_S).
+    background (UNATTENDED_DETACH_S); bound is the bound host's alias, so a
+    change that names no host keeps its order with that host's alone.
     An exception the runner lets escape (a checkpoint that keeps failing)
     stops the code and propagates."""
     try:
@@ -1104,7 +1262,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
         note = "\n".join(filter(None, [note, (
             "[Fuse: this run had a REPL of its own (your chats are using all their REPLs on this server), so names "
             "it defines are not kept for your next run_code.]")]))
-    one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner)
+    one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound)
     wait = _timeout_ms(args.get("timeout")) / 1000
     if detach_s and background is not None and args.get("timeout") is None:
         wait = min(wait, detach_s)
@@ -1172,14 +1330,25 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
         raise
 
     async def finish() -> tuple[str, bool]:
+        aborted = asyncio.ensure_future(one.abort.wait())
         try:
-            outcome, kind = await asyncio.shield(one.outcome)
+            await asyncio.wait({one.outcome, aborted}, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
             await asyncio.shield(one.stop("its background job was stopped"))
             one.k.runs.pop(one.n, None)
             _after_run(one.k)
             raise
-        stopped = await one.wind_down()
+        finally:
+            aborted.cancel()
+        if one.crashed:
+            # A call failed inside Fuse (its result could not be masked, say): the code may have
+            # caught the throw and gone on, so it stops here, as it does in the foreground.
+            logger.error("run_code stopped in the background: a call failed inside Fuse", exc_info=one.crashed[0])
+            stopped = await one.stop("a call failed inside Fuse")
+            outcome, kind = {"ok": False, "error": "a call failed inside Fuse, so the code was stopped."}, "worker"
+        else:
+            stopped = await one.wind_down()
+            outcome, kind = one.outcome.result()
         one.k.runs.pop(one.n, None)
         _after_run(one.k)
         text, trace = _result(code, rec, outcome, kind, one, stopped, note)
@@ -1289,7 +1458,9 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
             text = f"<result>\n{value}\n</result>\n{console}" if console else value
             if isinstance(outcome.get("full"), str) and one.owner:
                 ident = keep(one.owner, outcome["full"])
-                text += (f"\n[Fuse: parts of the value were cut where marked. The whole value: `await read_result(\"{ident}\")` "
+                # full_cut: the worker kept only the first RESULT_CHARS of it.
+                whole = f"The first {RESULT_CHARS:,} characters of the value" if outcome.get("full_cut") else "The whole value"
+                text += (f"\n[Fuse: parts of the value were cut where marked. {whole}: `await read_result(\"{ident}\")` "
                          f"in run_code, or read_result with {{id: \"{ident}\"}} as a call of its own (kept "
                          f"{KEEP_S // 60} minutes); or keep the data in a variable and return a slice of it.]")
         else:
