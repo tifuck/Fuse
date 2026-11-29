@@ -338,7 +338,9 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const callRow = (c) => {
       const p = deps.toolPresentation(c.trace, live);
       const exit = deps.shellExitCode(c.trace);
-      const meta = p.running ? "running…" : c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p);
+      const meta = p.running ? "running…" : c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}`
+        : c.trace.name === "read_file" && c.trace.image && !p.failed && !p.interrupted ? deps.toolImageInfo(c.trace) || consoleResultLine(c.trace, p)
+        : consoleResultLine(c.trace, p);
       const head = `${deps.consoleCallHtml({ ...c.trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${consoleStatusHtml(meta)}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
       // The command opens above its output only when the line shows its
