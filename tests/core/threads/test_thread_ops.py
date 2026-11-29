@@ -303,6 +303,23 @@ def test_list_and_search_report_running_and_escape_wildcards(fresh_db):
     assert [t["title"] for t in hits] == ["100% done"] and "work" in hits[0]["snippet"]
 
 
+def test_search_matches_every_word_in_any_order_titles_first_and_only_what_messages_say(fresh_db):
+    uid = quick_user()
+    chats.create_thread(uid, model="offline", title="Old notes", messages=[{"role": "user", "content": "fix the sidebar search please"}])
+    chats.create_thread(uid, model="offline", title="Sidebar search fix")
+    chats.create_thread(uid, model="offline", title="Sidebar only")
+    chats.create_thread(uid, model="offline", title="Tools", messages=[
+        {"role": "assistant", "content": "done", "tools": [{"name": "web_search", "query": "the sidebar"}]},
+        {"role": "user", "content": "the sidebar result", "auto": True},
+    ])
+    assert "web_search" in db.fetchone("SELECT messages FROM chat_threads WHERE user_id=? AND title='Tools'", (uid,))["messages"]
+
+    assert [t["title"] for t in chats.search_threads(uid, "SEARCH  sidebar")] == ["Sidebar search fix", "Old notes"]
+    assert [t["title"] for t in chats.search_threads(uid, "sidebar")] == ["Sidebar only", "Sidebar search fix", "Old notes"]
+    assert chats.search_threads(uid, "web_search") == [] and chats.search_threads(uid, "query") == []
+    assert chats.search_threads(uid, "search please")[0]["snippet"] == "fix the sidebar search please"
+
+
 def test_search_snippet_keeps_leading_context_without_a_space(fresh_db):
     uid = quick_user()
     thread = chats.create_thread(uid, model="offline", title="Long word")
