@@ -446,10 +446,9 @@ async def run_tools(
                     shells=await asyncio.to_thread(code_mode.shells, user_id, bound),
                     detach_s=code_mode.UNATTENDED_DETACH_S if session and session.get("unattended") else None,
                     bound=await asyncio.to_thread(_bound_alias, user_id, bound),
+                    # Code-only stays code-only when run_code cannot run: the agent retries it or tells the user.
+                    only=bool(session and session.get("code_only")),
                 )
-                if session and trace.get("kind") in ("busy", "unavailable", "worker"):
-                    # run_code could not run: a code-only agent may call the tools directly for the rest of the turn.
-                    session["code_only"] = False
             elif not job.parent and session and session.get("code_only") and job.name in code_mode.CODE_ONLY_HIDDEN:
                 # A code-only agent's file and shell tools exist only inside run_code.
                 text = (f"{job.name} is not a tool of its own in this session: call it inside run_code, e.g. "

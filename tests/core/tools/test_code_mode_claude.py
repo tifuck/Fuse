@@ -194,7 +194,7 @@ def test_a_picture_read_from_code_is_shown_to_the_model(ssh_host):
     assert any(part.get("type") == "image_url" for m in sent if isinstance(m.get("content"), list) for part in m["content"])
 
 
-def test_a_code_only_agent_calls_the_tools_directly_once_run_code_cannot_run(ssh_host, monkeypatch):
+def test_a_code_only_agent_is_told_to_stop_and_still_has_no_direct_tools_once_run_code_cannot_run(ssh_host, monkeypatch):
     make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
     _, thread_id = new_thread(ssh_host.uid)
     ssh_host.fs.write(f"{ssh_host.root}/a.txt", "hello\n")
@@ -205,9 +205,12 @@ def test_a_code_only_agent_calls_the_tools_directly_once_run_code_cannot_run(ssh
         {"code": "await read_file('a.txt')", "description": "Read"})}}
     [ran] = _round(ssh_host, thread_id, code, session)
     assert ran.trace["kind"] == "unavailable"
+    said = tool_jobs._tool_messages([ran])[1]["content"]
+    assert "stop and tell the user" in said and "directly" not in said
     read = {"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "a.txt"})}}
     [job] = _round(ssh_host, thread_id, read, session)
-    assert job.trace["status"] == "done"
+    assert session["code_only"] is True
+    assert job.trace["status"] == "error" and "call it inside run_code" in tool_jobs._tool_messages([job])[1]["content"]
 
 
 def test_files_returned_under_a_key_each_come_back_whole_as_direct_reads_did():

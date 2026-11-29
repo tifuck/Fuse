@@ -222,6 +222,12 @@ def available() -> bool:
 CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command")
 
 
+def _instead(only: bool) -> str:
+    """What an agent does when run_code cannot run: a code-only agent has no
+    direct file or shell tools to fall back on, so it stops and tells the user."""
+    return "stop and tell the user" if only else "use the tools directly"
+
+
 def code_only(model: str, kind: str) -> bool:
     """True when this model's agent of this kind (main, general-purpose,
     explore, plan) gets run_code as its only file and shell tool
@@ -970,10 +976,10 @@ def release_agent(run_id: str) -> None:
             _after_run(kernel)
 
 
-async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
+async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, str, dict | None]:
     """The chat's kernel, started if needed (or, past the account's share, one
     for this run alone): (kernel, why the chat's last one ended or "", None) or
-    (None, "", why not)."""
+    (None, "", why not); only: the agent is code-only (_instead)."""
     global _no_sandbox
     _pool_here()
     now = _clock()
@@ -998,7 +1004,7 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
                 ready = False
             if not ready:
                 return None, "", {"kind": "worker", "error": (
-                    "the code runner did not start. Call run_code again; if it fails again, use the tools directly.")}
+                    f"the code runner did not start. Call run_code again; if it fails again, {_instead(only)}.")}
             return kernel, "", None
         mine = [k for k in _pool.values() if k.keeps and k.key[0] == user] if user is not None else []
         full = len(mine) >= KERNELS_PER_USER
@@ -1017,8 +1023,7 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
             break
         if _clock() >= waited:
             return None, "", {"kind": "busy", "error": (
-                f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or use the tools "
-                "directly.")}
+                f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or {_instead(only)}.")}
         await asyncio.sleep(0.2)
     kernel = _Kernel(kept)
     # Taken before it starts, so a second run of the chat waits for this one.
@@ -1029,9 +1034,9 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
             _no_sandbox = True
             logger.warning("run_code is off until a restart: its worker could not set up its sandbox")
             return None, "", {"kind": "unavailable", "error": (
-                "run_code cannot run on this server (its sandbox could not be set up); use the tools directly.")}
+                f"run_code cannot run on this server (its sandbox could not be set up); {_instead(only)}.")}
         return None, "", {"kind": "worker", "error": (
-            "the code runner did not start. Call run_code again; if it fails again, use the tools directly.")}
+            f"the code runner did not start. Call run_code again; if it fails again, {_instead(only)}.")}
     note = _lost.pop(key, "") if key is not None else ""
     return kernel, note, None
 
@@ -1039,8 +1044,10 @@ async def _kernel(key) -> tuple[_Kernel | None, str, dict | None]:
 class _Run:
     """One run_code call in a kernel: its calls, their order and its outcome."""
 
-    def __init__(self, kernel: _Kernel, *, call, paused, owner: tuple, bound: str = ""):
+    def __init__(self, kernel: _Kernel, *, call, paused, owner: tuple, bound: str = "", only: bool = False):
         self.k = kernel
+        # The agent is code-only: what it is told when the kernel dies under it (_instead).
+        self.only = only
         kernel.count += 1
         self.n = kernel.count
         kernel.runs[self.n] = self
@@ -1244,7 +1251,7 @@ class _Run:
 
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
               background: Background | None = None, shells: dict | None = None,
-              detach_s: float | None = None, bound: str = "") -> tuple[str, dict]:
+              detach_s: float | None = None, bound: str = "", only: bool = False) -> tuple[str, dict]:
     """One run_code call. call(name, args) -> (text, trace) runs a nested tool
     call as a job of this round and returns its finished result; paused() is
     true while a permission prompt waits, which stops the deadline's clock;
@@ -1254,7 +1261,9 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     shells maps host aliases to their shell for $`…`; detach_s, when set, is
     how long a run that passed no timeout waits before it moves to the
     background (UNATTENDED_DETACH_S); bound is the bound host's alias, so a
-    change that names no host keeps its order with that host's alone.
+    change that names no host keeps its order with that host's alone; only
+    says the agent is code-only, so a run that cannot run never sends it to
+    direct tools it does not have (_instead).
     An exception the runner lets escape (a checkpoint that keeps failing)
     stops the code and propagates."""
     try:
@@ -1272,12 +1281,12 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
         return msg, {"name": "run_code", "status": "error", "kind": "invalid_arguments", "error": msg}
     rec = {"name": "run_code", "description": description.strip()[:200]}
     if not available():
-        msg = "run_code is not available on this server; use the tools directly."
+        msg = f"run_code is not available on this server; {_instead(only)}."
         return msg, {**rec, "status": "error", "kind": "unavailable", "error": msg}
     if kernel is None:
         # A run for this call alone ends with the call: it cannot go on in the background.
         background = None
-    k, note, failed = await _kernel(kernel)
+    k, note, failed = await _kernel(kernel, only)
     if k is None:
         text = failed["error"] if failed["kind"] == "busy" else f"Error: {failed['error']}"
         return text, {**rec, "status": "error", "kind": failed["kind"], "error": failed["error"]}
@@ -1288,7 +1297,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
         note = "\n".join(filter(None, [note, (
             "[Fuse: this run had a REPL of its own (your chats are using all their REPLs on this server), so names "
             "it defines are not kept for your next run_code.]")]))
-    one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound)
+    one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only)
     wait = _timeout_ms(args.get("timeout")) / 1000
     if detach_s and background is not None and args.get("timeout") is None:
         wait = min(wait, detach_s)
@@ -1468,8 +1477,8 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         error = {"cpu": f"the code used its {CPU_SECONDS} s CPU limit, most likely in an endless loop.",
                  "memory": (f"the code used its {HEAP_MB} MB of memory. Keep only what you need from each file "
                             "instead of holding them all, or split the work across runs."),
-                 }.get(kind, "the code runner stopped unexpectedly. Call run_code again; if it stops again, use the "
-                             "tools directly.")
+                 }.get(kind, f"the code runner stopped ({getattr(one.k, 'ended', '') or 'unexpectedly'}). Call run_code "
+                             f"again: it starts a fresh one; if it stops again, {_instead(one.only)}.")
         outcome = {"ok": False, "error": error + " The chat's REPL restarted: names from earlier runs are gone."}
     logs = str(outcome.get("logs") or "")
     # Console output comes as a part of its own, and then the value too, so one is never read as the other.

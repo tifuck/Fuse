@@ -1,4 +1,4 @@
-"""run_code fixes on the parent side: secrets, the code-only fallback, the
+"""run_code fixes on the parent side: secrets, code-only when run_code cannot run, the
 kernel pool, search_tools, host order, no-match exits, exists(), background
 aborts, role schemas, kept results and the read_result offset.
 
@@ -84,11 +84,13 @@ def test_a_secret_map_that_could_not_be_read_refuses_the_result_and_stops_the_ru
     assert one.abort.is_set() and one.crashed
 
 
-def test_a_code_only_turn_gets_the_direct_tools_back_once_run_code_cannot_run(ssh_host, monkeypatch):
+def test_a_code_only_turn_stays_code_only_when_run_code_cannot_run(ssh_host, monkeypatch):
     monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
     monkeypatch.setattr(code_mode, "available", lambda: True)
+    told = []
 
-    async def busy(arguments, **_):
+    async def busy(arguments, only=False, **_):
+        told.append(only)
         return "run_code is busy", {"name": "run_code", "status": "error", "kind": "busy", "error": "busy"}
 
     monkeypatch.setattr(code_mode, "run", busy)
@@ -101,19 +103,27 @@ def test_a_code_only_turn_gets_the_direct_tools_back_once_run_code_cannot_run(ss
         return provider.bodies, run
 
     bodies, run = run_async(body())
-    first = {t["function"]["name"] for t in bodies[0]["tools"]}
-    assert "run_code" in first and not first & set(code_mode.CODE_ONLY_HIDDEN)
-    after = {t["function"]["name"]: t for t in bodies[1]["tools"]}
-    assert set(code_mode.CODE_ONLY_HIDDEN) <= set(after)
-    # The hybrid description, without the web helpers this chat (no web search) cannot use.
-    assert after["run_code"] == code_mode.schema_for(False, "main", web=False)
-    # The system prompt is the one already sent.
-    assert bodies[1]["messages"][0] == bodies[0]["messages"][0]
+    # The run was told it is code-only, and the next round offers the same tools: no direct file or shell ones.
+    assert told == [True]
+    assert bodies[1]["tools"] == bodies[0]["tools"]
+    assert not {t["function"]["name"] for t in bodies[1]["tools"]} & set(code_mode.CODE_ONLY_HIDDEN)
     from app import db
 
     req = json.loads(db.fetchone("SELECT request FROM chat_runs WHERE id=?", (run["id"],))["request"])
-    assert req["agent"]["code_fallback"] is True
-    assert {t["function"]["name"] for t in req["prompt_snapshot"]["tools"]} == set(after)
+    assert "code_fallback" not in req["agent"]
+    assert not {t["function"]["name"] for t in req["prompt_snapshot"]["tools"]} & set(code_mode.CODE_ONLY_HIDDEN)
+
+
+def test_a_code_only_run_whose_runner_died_says_why_and_never_points_at_direct_tools():
+    async def go():
+        k = FakeKernel()
+        k.ended = "the server restarted"
+        one = code_mode._Run(k, call=Recorder(), paused=lambda: False, owner=(1, 1), only=True)
+        return code_mode._result("1", {"name": "run_code", "description": "Try"}, None, "worker", one, [], "")
+
+    text, trace = asyncio.run(go())
+    assert trace["kind"] == "worker" and "the code runner stopped (the server restarted)" in text
+    assert "stop and tell the user" in text and "directly" not in text
 
 
 def test_a_kernel_start_that_was_given_up_on_does_not_fail_when_it_settles(monkeypatch):

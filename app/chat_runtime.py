@@ -647,8 +647,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     code_set = code_setting(tools)
     CODE_MODE = code_mode.available() and code_set != "none"
     # run_code as the agent's only file and shell tool: the chat's default, for the models and agents set to it.
-    # A leg resumed after run_code could not run (code_fallback) keeps the direct tools its turn fell back to.
-    code_only = bool(coding and CODE_MODE and code_set == "only" and not agent.get("code_fallback") and code_mode.code_only(
+    code_only = bool(coding and CODE_MODE and code_set == "only" and code_mode.code_only(
         str(model or ""), kind or ("general-purpose" if is_child else "main")))
 
     loaded_tools: list[str] = sanitize_loaded(agent.get("loaded_tools") if isinstance(agent.get("loaded_tools"), list) else [])
@@ -945,7 +944,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     "trace_round": trace_next["round"],
                     "command_delivery_ids": list(command_delivery_ids),
                     "prompt_snapshot": prompt_snapshot,
-                    "code_fallback": bool(agent.get("code_fallback")),
                 }
                 snapshot = _provider_snapshot(current_messages, jobs,
                     content=str((summary or {}).get("content") or "") if jobs else "",
@@ -2016,15 +2014,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         yield _sse({"fuse": item})
             if jobs:
                 tools_ran = True
-                if code_only and not session.get("code_only") and not agent.get("code_fallback") and not dropped_tools:
-                    # run_code could not run (tool_runner) and the agent was told to call the tools directly: they
-                    # come back for the rest of the turn, beside run_code while it is available, and a resumed leg
-                    # of it starts the same way (code_fallback). The system prompt stays as it was sent.
-                    agent["code_fallback"] = True
-                    candidate_schemas = offered(False)
-                    schemas = copy.deepcopy(candidate_schemas)
-                    current["tools"] = copy.deepcopy(schemas)
-                    prompt_snapshot["tools"] = copy.deepcopy(schemas)
                 if not truncated_calls:
                     # A clean tool round ends a run of cut-off calls; a later
                     # large write gets its own salvage attempts.
