@@ -14,6 +14,8 @@ KEY_MAX = 191
 # Drafts and stashed prompts per user: every save is an event and /chat loads
 # them all.
 DRAFTS_MAX = 200
+# Characters across all of them: every /chat/sync carries the whole set.
+DRAFTS_TOTAL_MAX = 1_000_000
 
 
 def list_drafts(user_id: int, conn=None) -> dict:
@@ -34,6 +36,14 @@ def set_draft(user_id: int, key, text, origin="") -> None:
                     and conn.execute("SELECT COUNT(*) AS n FROM chat_drafts WHERE user_id=?",
                                      (user_id,)).fetchone()["n"] >= DRAFTS_MAX:
                 raise ChatValidationError("too many saved drafts (%d): send or clear some first" % DRAFTS_MAX)
+            sizes = conn.execute(
+                """SELECT COALESCE(SUM(LENGTH(text)),0) AS total,
+                          COALESCE(SUM(CASE WHEN draft_key=? THEN LENGTH(text) ELSE 0 END),0) AS mine
+                   FROM chat_drafts WHERE user_id=?""", (key, user_id)).fetchone()
+            # A save that does not grow its draft always lands, so trimming stays possible.
+            if len(text) > sizes["mine"] and sizes["total"] - sizes["mine"] + len(text) > DRAFTS_TOTAL_MAX:
+                raise ChatValidationError("saved drafts are too large (at most %d characters in all): send or clear some first"
+                                          % DRAFTS_TOTAL_MAX, 413)
             conn.execute(
                 """INSERT INTO chat_drafts(user_id,draft_key,text,updated_at) VALUES(?,?,?,?)
                    ON CONFLICT(user_id,draft_key) DO UPDATE SET text=excluded.text,updated_at=excluded.updated_at""",
