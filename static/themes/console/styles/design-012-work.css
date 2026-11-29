@@ -298,3 +298,27 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
    way after every opened body. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-out, .chat-console-lines, .chat-console-codepart, pre) { margin-block: 0; padding-block: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-stdout, .chat-console-nline, .chat-console-codepart > span, pre, code, .chat-console-more) { line-height: var(--console-row, 1.25rem); }
+
+/* A run's code: the full palette Desktop gives code blocks (violet keywords,
+   blue calls, green strings, orange numbers, teal built-ins), with class
+   names, properties, regexes and template parts told apart too. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-out.is-code {
+  --js-kw: #c4a7ff; --js-fn: #82aaff; --js-class: #ffcb6b; --js-str: #a3d977; --js-re: #f07178;
+  --js-num: #f5a97f; --js-bi: #7fd1d9; --js-prop: #b4c2f0; --js-op: #89ddff;
+  & :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag) { color: var(--js-kw); }
+  & .hljs-operator { color: var(--js-op); }
+  & :is(.hljs-title, .hljs-title.function_, .hljs-name) { color: var(--js-fn); }
+  & .hljs-title.class_ { color: var(--js-class); }
+  & :is(.hljs-string, .hljs-symbol, .hljs-attribute, .hljs-code, .hljs-link) { color: var(--js-str); }
+  & .hljs-regexp { color: var(--js-re); }
+  & :is(.hljs-number, .hljs-literal, .hljs-variable.constant_) { color: var(--js-num); }
+  & :is(.hljs-built_in, .hljs-type, .hljs-variable.language_) { color: var(--js-bi); }
+  & :is(.hljs-attr, .hljs-property, .hljs-selector-attr) { color: var(--js-prop); }
+  & :is(.hljs-subst, .hljs-template-variable, .hljs-template-tag) { color: var(--text, var(--mist)); }
+  & :is(.hljs-params, .hljs-punctuation, .hljs-variable) { color: var(--mist); }
+  & :is(.hljs-comment, .hljs-quote) { color: var(--mute); font-style: italic; }
+}
+html[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] .chat-console-out.is-code {
+  --js-kw: #8250df; --js-fn: #0550ae; --js-class: #9a6700; --js-str: #116329; --js-re: #cf222e;
+  --js-num: #953800; --js-bi: #0a7f86; --js-prop: #0a3069; --js-op: #0550ae;
+}
