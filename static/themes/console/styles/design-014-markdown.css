@@ -8,6 +8,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md 
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(p, ul, ol, blockquote, .chat-md-alert, .chat-md-details) { margin: 0 0 0.75em; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md p:has(+ :is(ul, ol)) { margin-bottom: 0.3em; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md > :is(p, ul, ol, blockquote, .chat-md-alert, .chat-md-details):last-child,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(blockquote, li) > :is(p, ul, ol, blockquote, .chat-md-alert, .chat-md-details):last-child { margin-bottom: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(ul, ol) { padding-left: 3ch; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md li { margin: 0.2em 0; padding-left: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md li::marker { color: var(--mute); font-variant-numeric: tabular-nums; }
