@@ -302,7 +302,7 @@
   white-space: nowrap;
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-slash-item.is-off {
-  opacity: 0.48;
+  opacity: var(--tl-disabled);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-slash-item.is-empty {
   color: var(--mute);
@@ -399,7 +399,7 @@
   opacity: 0;
   transform: scale(0.92);
   touch-action: manipulation;
-  transition: opacity 120ms ease, transform 120ms ease, background var(--dur-hover) ease;
+  transition: opacity var(--dur-1) ease, transform var(--dur-1) ease, background var(--dur-hover) ease;
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-user-file.is-file .chat-user-file-x {
   top: 50%;

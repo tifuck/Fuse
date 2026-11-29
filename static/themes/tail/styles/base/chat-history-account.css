@@ -191,7 +191,7 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-:where(html.is-chat-root[data-chat-view="tail"]) .user-dock-caret { flex-shrink: 0; color: var(--mute); transition: transform 140ms ease; }
+:where(html.is-chat-root[data-chat-view="tail"]) .user-dock-caret { flex-shrink: 0; color: var(--mute); transition: transform var(--dur-1) ease; }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock.is-open .user-dock-caret { transform: rotate(180deg); }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-menu {
   position: absolute;

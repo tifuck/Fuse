@@ -332,7 +332,7 @@
   color: var(--brass);
   font: inherit;
   cursor: pointer;
-  transition: color var(--dur-hover) ease, opacity 140ms ease, filter 140ms ease;
+  transition: color var(--dur-hover) ease, opacity var(--dur-1) ease, filter var(--dur-1) ease;
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perm-btn svg { display: block; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perm-btn:hover { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--brass) 55%, transparent)); }
@@ -510,7 +510,7 @@
 /* The code mode menu's options are labels of two words: one line each. */
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes { grid-template-columns: repeat(3, max-content); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes button { padding-inline: 0.55rem; white-space: nowrap; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:disabled { opacity: 0.45; cursor: not-allowed; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:disabled { opacity: var(--dk-disabled); cursor: not-allowed; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: 1px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-hint { margin: 0; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }
 /* Phones: a bottom sheet with the model picker's head, motion and

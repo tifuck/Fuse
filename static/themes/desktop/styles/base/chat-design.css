@@ -607,7 +607,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-backdrop]:not([dat
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-tool-children > .chat-step:is(.is-warning, .is-interrupted) > .chat-step-node { color: var(--brass); }
 /* Keep live reasoning bounded while exposing the newest paragraph. Expanding
    increases reading room without allowing every token to move the composer. */
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-queue-action:disabled { opacity: 0.45; cursor: default; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-queue-action:disabled { opacity: var(--dk-disabled); cursor: default; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-queue-action:focus-visible { outline: 1px solid var(--dk-link, var(--steel)); outline-offset: 2px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-agent-error { padding: 0.75rem 1rem; color: var(--fault); border-bottom: 1px solid var(--line); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-agent-error[hidden] { display: none; }
