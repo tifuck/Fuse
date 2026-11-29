@@ -2,7 +2,8 @@
 
 Unit tests cannot see what a prompt, history or compaction change does to the
 model's behaviour. These tasks can: each one is a short chat sent through the
-real chat runtime as the QA login, on the dev instance's own model, and graded
+real chat runtime as the QA login, on GLM 5.3 Flash (MODEL; --model names
+another, such as the dev instance's local model), and graded
 by plain checks on the final reply. Run them before and after any change to
 the system prompt, tool descriptions, message building, context pruning or
 compaction, and compare.
@@ -12,8 +13,9 @@ compaction, and compare.
     ./venv/bin/python -m scripts.qa.evals --list
 
 Each run makes a chat titled "Eval · <task>" (memory off) and deletes it after.
-Runs are real model calls on the user's GPU server: keep tasks tiny, and do not
-run evals while other agents take --live screenshots. Exit status is non-zero
+Runs are real model calls on the QA login's Z.AI key: keep tasks tiny. With
+--model on the local model they use the user's GPU server: then do not run
+evals while other agents take --live screenshots. Exit status is non-zero
 when any run fails. Tracked on dev with the QA harness, never released.
 """
 from __future__ import annotations
@@ -32,6 +34,8 @@ import httpx
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://127.0.0.1:8088"
 TURN_TIMEOUT_S = 300
+# What the evals run on unless --model says otherwise: a model production serves.
+MODEL = "glm-5.3-flash"
 TERMINAL = {"completed", "failed", "cancelled", "interrupted", "error", "done"}
 
 
@@ -251,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the harness evals on the dev instance.")
     parser.add_argument("tasks", nargs="*", help="task names (default: all)")
     parser.add_argument("--repeat", type=int, default=1, help="runs per task (models are not deterministic)")
-    parser.add_argument("--model", default="", help="model id (default: the QA login's first model)")
+    parser.add_argument("--model", default="", help=f"model id (default: {MODEL}, else the QA login's first model)")
     parser.add_argument("--base", default=BASE)
     parser.add_argument("--list", action="store_true", help="list the tasks")
     args = parser.parse_args(argv)
@@ -263,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"unknown task(s): {', '.join(unknown)} (see --list)")
     dev = Dev(args.base)
-    model = args.model or (dev.models[0] if dev.models else "")
+    model = args.model or (MODEL if MODEL in dev.models else dev.models[0] if dev.models else "")
     if not model:
         raise SystemExit("evals: this login has no model; pass --model")
     print(f"model {model}", flush=True)

@@ -305,8 +305,9 @@ another tip. Calls the gate held back count for none of them. All are orders tha
 name one action; advice and two-way choices changed little when measured.
 Measure any change to this wording with the tool-choice eval before and after
 (`./venv/bin/python -m scripts.qa.tool_choice`, `--app <worktree>` for a
-checkout that is not merged yet): it sends the prompt and schemas to the dev
-model and classifies the calls it answers with, running nothing. Its cases
+checkout that is not merged yet): it sends the prompt and schemas to GLM 5.3
+Flash (the QA login's Z.AI key; `--model` for another, such as the local one)
+and classifies the calls it answers with, running nothing. Its cases
 `chain` (edit, test, commit in the step that edits), `chain-failed` (the step
 after the tests failed and the commit was not run) and `ack-streak`/`-tip`
 (after lone steps whose result was not needed) cover the gate. What real chats

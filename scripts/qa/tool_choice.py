@@ -61,10 +61,12 @@ keep them (measured 2026-11-28, so the runtime has no such note).
 or shell schemas; a run_code of one call then counts as good wherever a direct
 call would. Seeded histories still hold the direct calls they were written with.
 
-Real model calls on the user's GPU server, like the harness evals: one agent
-at a time. Only the llama source is ever called (the pooled accounts in
-fuse_dev belong to another instance). Tracked on dev with the QA harness,
-never released.
+Real model calls, like the harness evals: on GLM 5.3 Flash through the QA
+login's Z.AI key by default (MODEL), a model production serves; --model names
+another, such as the local llama one (the user's GPU server: one agent at a
+time). Only API-key sources are called (SOURCES): the pooled OAuth accounts in
+fuse_dev belong to another instance. Tracked on dev with the QA harness, never
+released.
 """
 from __future__ import annotations
 
@@ -86,6 +88,10 @@ WORK = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace",
 HELPERS = WORK[:7]
 CATALOG = "- qa-box  connector qa@qa-box.invalid  agent  linux bash  roots: /tmp, /srv/app  projects: app (/srv/app)"
 CALL_TIMEOUT_S = 240
+# The model the evals run on unless --model says otherwise, and the sources a model may be on: ones that
+# authenticate with a plain API key, so a call can never refresh (and so disable) a pooled OAuth account.
+MODEL = "glm-5.3-flash"
+SOURCES = ("zai", "llama")
 
 SITE = re.compile(r"\b(" + "|".join(HELPERS) + r"|sh)\s*\(")
 LOOP = re.compile(r"\bfor\s*\(|\bwhile\s*\(|\.map\(|\.forEach\(|Promise\.all")
@@ -609,13 +615,10 @@ async def _run(args, app_root: Path) -> int:
     if not user:
         raise SystemExit("tool_choice: no QA login in this database (scripts/qa/dev_qa_account.py)")
     uid = user["id"]
-    model = args.model
-    if not model:
-        groups = await app["sources"].models_by_source(user_id=uid)
-        model = next((m for g in groups if g["type"] == "llama" for m in g["models"]), "")
-    picked = await app["sources"].pick(model, user_id=uid) if model else None
-    if not picked or picked[0].type_id != "llama":
-        raise SystemExit(f"tool_choice: {model or 'no model'} is not on this instance's llama source; only that source is called")
+    model = args.model or MODEL
+    picked = await app["sources"].pick(model, user_id=uid)
+    if not picked or picked[0].type_id not in SOURCES:
+        raise SystemExit(f"tool_choice: {model} is not a model of this instance's {' or '.join(SOURCES)} source; only those are called")
     src, upstream = picked
 
     async def send(msgs):
@@ -653,7 +656,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Tool-choice eval: run_code snippet or direct call (see the module docstring).")
     parser.add_argument("cases", nargs="*", help="cases to run (default: all)")
     parser.add_argument("--repeat", type=int, default=10, help="samples per case")
-    parser.add_argument("--model", default="", help="model id on the llama source (default: its first)")
+    parser.add_argument("--model", default="", help=f"model id on the Z.AI or llama source (default: {MODEL})")
     parser.add_argument("--app", default="", help="checkout whose prompt, schemas and tips to use (default: this one)")
     parser.add_argument("--show", action="store_true", help="print each step's class and its first call")
     parser.add_argument("--code-only", action="store_true",
