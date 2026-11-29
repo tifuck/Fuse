@@ -150,7 +150,7 @@ html[data-chat-view="desktop"] body.is-settings {
     box-shadow: none;
   }
   & .settings-shell :is(.skills-main, .art-list, .proj-list, .hosts-empty, .uz-facts-box, .uz-key-create, .param-table, .error-grid, .dl-hero, .dl-list, .dl-alt) { border-color: var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); overflow: clip; }
-  & .settings-shell :is(.skills-tab, .skills-find, .proj-search, .catalog-find) { border-color: var(--dk-card-line); border-radius: var(--dk-row-r); }
+  & .settings-shell :is(.skills-find, .proj-search, .catalog-find) { border-color: var(--dk-card-line); border-radius: var(--dk-row-r); }
   & .settings-shell .skills-switch, & .settings-shell .skills-switch::after { border-radius: 999px; }
   & .settings-shell :is(.panel h2, .section-heading h2, .uz-card-head h2) { font: 600 0.875rem/1.4 var(--sans); letter-spacing: 0; }
   & .settings-shell :is(.usage-sub, .uz-sub, .set-head p, .set-label span) { color: var(--mute); font-size: 0.78125rem; line-height: 1.5; }
@@ -175,7 +175,7 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .badge { width: fit-content; justify-self: start; align-self: center; }
 
   /* —— Tabs and segmented controls = a native segmented control —— */
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg),
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs),
   & .settings-jump {
     gap: 2px;
     padding: 2px;
@@ -183,7 +183,7 @@ html[data-chat-view="desktop"] body.is-settings {
     border-radius: var(--dk-row-r);
     background: var(--dk-side);
   }
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button),
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button),
   & .settings-jump a {
     height: 26px;
     padding: 0 0.75rem;
@@ -194,9 +194,9 @@ html[data-chat-view="desktop"] body.is-settings {
     font: 500 0.78125rem/1 var(--sans);
     box-shadow: none;
   }
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button):hover,
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button):hover,
   & .settings-jump a:hover { color: var(--mist); background: var(--dk-hover); }
-  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg) :is(a, button):is(.on, .is-on, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]),
+  & .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button):is(.on, .is-on, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]),
   & .settings-jump a.on {
     color: var(--mist);
     background: var(--dk-sel);
