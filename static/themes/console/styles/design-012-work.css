@@ -117,14 +117,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   font-size: 0.95rem;
 }
 
-/* Phones: taller rows to tap, the lists shorter so the transcript
-   keeps the screen. Clocks keep their column so they line up. A subagent
+/* Phones: the lists shorter so the transcript keeps the screen; rows keep
+   the desktop pitch. Clocks keep their column so they line up. A subagent
    row drops what it is doing (its tooltip has the full line) so the task
    keeps the room. */
 @media (max-width: 800px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work {
-    --work-row: max(var(--console-row), 1.5rem);
-  }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) {
     --work-gap: 0.4rem;
     --work-act: 1.6rem;
