@@ -697,23 +697,36 @@ def save_model_price(
         _reprice_history(provider, model, persisted_price)
 
 
-# Seconds a price save or delete waits for another one of the same model.
+# Seconds a price save or delete waits for another one of the same model, in
+# GET_LOCK calls of at most PRICE_LOCK_SLICE: one longer than the connection's
+# read timeout (120 s) drops the connection instead of returning 0.
 PRICE_LOCK_WAIT = 600
+PRICE_LOCK_SLICE = 60
 
 
 @contextmanager
 def _price_lock(provider: str, model: str):
     """Serialize saves and deletes of one model's price, so two reprice walks
-    never interleave: a named lock on one connection held for the whole walk
-    (the walk's own transactions borrow others)."""
+    never interleave: a named lock held for the whole walk by a connection of
+    its own, outside tx(), so the walk's transactions never nest inside it
+    (with a pool of one they would wait on themselves). Closing it releases
+    the lock."""
+    from .mysql_compat import connect as mysql_connect
+
     name = "MD5(CONCAT_WS(CHAR(0), 'fuse_price', DATABASE(), %s, %s))"
-    with tx() as conn:
-        if conn.native(f"SELECT GET_LOCK({name}, %s)", (provider, model, PRICE_LOCK_WAIT)).fetchone()[0] != 1:
+    conn = mysql_connect(settings.database_url.strip())
+    try:
+        for left in range(PRICE_LOCK_WAIT, 0, -PRICE_LOCK_SLICE):
+            wait = min(left, PRICE_LOCK_SLICE)
+            got = conn.native(f"SELECT GET_LOCK({name}, %s)", (provider, model, wait)).fetchone()[0] == 1
+            conn.commit()
+            if got:
+                break
+        else:
             raise TimeoutError(f"another price change of {provider}/{model} is still repricing")
-        try:
-            yield
-        finally:
-            conn.native(f"SELECT RELEASE_LOCK({name})", (provider, model))
+        yield
+    finally:
+        conn.close()
 
 
 # Events repriced per id window, one transaction each: a popular model's whole
