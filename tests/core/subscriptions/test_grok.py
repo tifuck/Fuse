@@ -161,6 +161,12 @@ def test_catalog_only_grows(fresh_db, monkeypatch):
         assert run(grok.fetch_catalog("at")) == ["grok-4.7", "grok-5", "grok-4.6", "grok-4.5"]
 
 
+@pytest.mark.parametrize("payload", [[{"id": "grok-9"}], 5, {"data": {"id": "grok-9"}}])
+def test_a_malformed_catalog_falls_back_to_the_known_models(fresh_db, monkeypatch, payload):
+    with http(lambda request: httpx.Response(200, json=payload), monkeypatch):
+        assert run(grok.fetch_catalog("at")) == list(grok.GROK_MODELS)
+
+
 # -- client version -------------------------------------------------------
 
 @pytest.fixture

@@ -461,6 +461,11 @@ def _remember_models(names: list[str]) -> list[str]:
     return merged or list(GROK_MODELS)
 
 
+def _catalog_ids(payload) -> list[str]:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    return [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] if isinstance(data, list) else []
+
+
 async def fetch_catalog(token: str) -> list[str]:
     now = time.time()
     if _models_cache and now - _models_cache[0] < 60:
@@ -470,11 +475,11 @@ async def fetch_catalog(token: str) -> list[str]:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(settings.grok_proxy + "/models", headers=_auth_headers(token))
             if r.status_code == 200:
-                names = [m.get("id") for m in r.json().get("data", []) if isinstance(m, dict) and m.get("id")]
+                names = _catalog_ids(r.json())
             if not names:
                 r = await client.get("https://api.x.ai/v1/models", headers={"Authorization": f"Bearer {token}"})
                 if r.status_code == 200:
-                    names = [m.get("id") for m in r.json().get("data", []) if isinstance(m, dict) and m.get("id")]
+                    names = _catalog_ids(r.json())
     except (httpx.HTTPError, json.JSONDecodeError, ValueError):
         names = []
     return _remember_models(names)
