@@ -1,15 +1,10 @@
-/* Reply markdown: terminal-style headings, softer body under bright emphasis,
+/* Reply markdown: spaced headings, softer body under bright emphasis,
    visible inline code, lists aligned to the text column, airier blocks. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md { color: color-mix(in srgb, var(--mist) 86%, var(--ink)); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(strong, b, h1, h2, h3, h4, h5, h6, th) { color: var(--mist); }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(h1, h2, h3, h4, h5, h6) { margin: 1.15em 0 0.45em; font-weight: 700; letter-spacing: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(h1, h2, h3, h4, h5, h6)::before { color: color-mix(in srgb, var(--brass) 75%, var(--ink)); font-style: normal; font-weight: 500; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md h1::before { content: "# "; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md h2::before { content: "## "; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md h3::before { content: "### "; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(h4, h5, h6)::before { content: "#### "; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(p, ul, ol, blockquote, .chat-md-alert, .chat-md-details) { margin: 0 0 0.75em; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md p:has(+ :is(ul, ol)) { margin-bottom: 0.3em; }
