@@ -170,7 +170,7 @@
     const n = Number(p.sessions || 0);
     const what = n ? ` and its ${n === 1 ? "chat" : n + " chats"}` : "";
     const ok = await window.fuseConfirm(
-      `Delete project "${p.name}"${what}? The folder on ${p.host_alias || "the machine"} is not touched. This cannot be undone.`,
+      `Delete project “${p.name}”${what}? The folder on ${p.host_alias || "the machine"} is not touched. This cannot be undone.`,
       { confirmLabel: "Delete", danger: true }
     );
     if (!ok) return;

@@ -57,7 +57,7 @@ export function createWebSetup(ctx) {
         : "Web searches go out through one of your machines. Add one with the Fuse connector to turn web search on.",
       actions: [
         has ? { label: "Set up", run: () => { card = null; open(); } }
-          : { label: "Add a machine", run: () => { card = null; window.location.href = "/hosts"; } },
+          : { label: "Connect a machine", run: () => { card = null; window.location.href = "/hosts"; } },
         { label: "Not now", run: snooze },
       ],
       onDismiss: snooze,

@@ -302,7 +302,7 @@ export function createProjects(ctx) {
         danger: true,
         run: async () => {
           const n = Number(item.sessions || 0);
-          const what = n ? ` and its ${n === 1 ? "session" : n + " sessions"}` : "";
+          const what = n ? ` and its ${n === 1 ? "chat" : n + " chats"}` : "";
           const ok = await undo.askConfirm(
             `Delete project “${item.name || "Project"}”${what}? The folder on ${item.host_alias || "the machine"} is not touched. This cannot be undone.`,
             { confirmLabel: "Delete", danger: true }

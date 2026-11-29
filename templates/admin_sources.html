@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Providers · Fuse{% endblock %}
-{% block page_title %}Providers{% endblock %}
+{% block title %}Sources · Fuse{% endblock %}
+{% block page_title %}Sources{% endblock %}
 {% block page_lead %}<p>Site-wide backends every account can use. User-linked plans are on <a href="/admin/pools">Pools</a>.</p>{% endblock %}
 {% block body %}
 {% if error %}<p class="callout fault" role="alert">{{ error }}</p>{% endif %}
 {% if notice %}<p class="callout ok">{{ notice }}</p>{% endif %}
 <div class="stack-y">
 <nav class="settings-jump" aria-label="On this page">
-  <a href="#providers">All providers</a>
+  <a href="#providers">All sources</a>
   <a href="#llama">Local llama</a>
   <a href="#ollama">Ollama Cloud</a>
   <a href="#openrouter">OpenRouter</a>
@@ -18,7 +18,7 @@
 </nav>
 
 <section class="panel" id="providers">
-  <h2>All providers</h2>
+  <h2>All sources</h2>
   <div class="table-wrap">
     <table class="log">
       <thead><tr><th>Provider</th><th>Takes</th><th class="tight">On</th><th class="tight"></th></tr></thead>

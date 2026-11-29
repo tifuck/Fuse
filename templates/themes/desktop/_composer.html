@@ -17,7 +17,7 @@
     <div class="chat-rewind" data-chat-rewind hidden role="dialog" aria-labelledby="chat-rewind-title">
       <div class="chat-rewind-head">
         <p id="chat-rewind-title">Rewind to a message</p>
-        <button type="button" class="chat-menu-close chat-rewind-close" data-rewind-close aria-label="Close">
+        <button type="button" class="chat-menu-close chat-rewind-close" data-rewind-close aria-label="Close" title="Close (Esc)">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         </button>
       </div>
@@ -47,7 +47,7 @@
         <label class="visually-hidden" for="chat-input">Message</label>
         <div class="chat-compose dk-compose" data-chat-compose>
           <div class="chat-compose-mirror" data-chat-compose-mirror aria-hidden="true"></div>
-          <textarea id="chat-input" data-chat-input data-reload-safe rows="1" placeholder="Type / for commands" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Message"></textarea>
+          <textarea id="chat-input" data-chat-input data-reload-safe rows="1" placeholder="Ask anything or type /" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Message"></textarea>
         </div>
       </div>
       <div class="dk-row2">
@@ -96,8 +96,8 @@
             <span class="dictation-dot" aria-hidden="true"></span>
             <span class="dictation-bars" aria-hidden="true"></span>
             <span class="dictation-time" data-dictation-time>0:00</span>
-            <button type="button" class="dictation-btn" data-dictation-cancel aria-label="Cancel dictation" title="Cancel · Esc">Cancel<kbd aria-hidden="true">Esc</kbd></button>
-            <button type="button" class="dictation-btn is-done" data-dictation-done aria-label="Finish dictation" title="Done · Enter">Done<kbd aria-hidden="true">↵</kbd></button>
+            <button type="button" class="dictation-btn" data-dictation-cancel aria-label="Cancel dictation" title="Cancel (Esc)">Cancel<kbd aria-hidden="true">Esc</kbd></button>
+            <button type="button" class="dictation-btn is-done" data-dictation-done aria-label="Finish dictation" title="Done (Enter)">Done<kbd aria-hidden="true">↵</kbd></button>
           </template>
           {% endif %}
           <button type="submit" class="dk-send chat-send" data-chat-send disabled aria-label="Send">
