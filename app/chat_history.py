@@ -261,9 +261,10 @@ def build(conn, user_id, thread_id, messages, state, *, retained=None, model="",
     user row appended after it. finalize retains them so a Retry, Edit or
     Undo that trims the tail reuses the exact bytes already sent.
     """
-    from . import chats, context_compact as context
+    from . import assistant_memory, chats, context_compact as context
 
     rows = _retained_display(messages)
+    state = assistant_memory.overlay(conn, user_id, thread_id, state, rows)
     inherited = []
     offset = None
     info = {"mode": "full", "recovered_turns": 0, "trace_fallbacks": 0}
@@ -366,6 +367,9 @@ def build(conn, user_id, thread_id, messages, state, *, retained=None, model="",
             if key not in seen:
                 seen.add(key)
                 cutoffs_out.append({"display": cut["display"], "provider": cut["provider"]})
+    info.pop("memory", None)
+    if assistant_memory.overlaid(state):
+        info["memory"] = assistant_memory.overlaid(state)
     return prefix, info
 
 
@@ -377,7 +381,7 @@ def envelope(messages, provider, state, *, info=None, cutoffs=None, prompt_snaps
 
 def finalize(conn, run, request, display, message):
     """Seal and retain a root run; also preserve partial output on cancellation."""
-    from . import chat_store, context_compact as context
+    from . import assistant_memory, chat_store, context_compact as context
 
     if not request.get("history_replay"):
         return  # old in-flight runs are recovered per turn, not trusted as full history
@@ -454,7 +458,7 @@ def finalize(conn, run, request, display, message):
             cutoffs.extend([{"display": position, "provider": boundary}, {"display": position + 1, "provider": boundary + 1}])
     row = conn.execute("SELECT compaction FROM chat_threads WHERE id=? AND user_id=?", (run["thread_id"], run["user_id"])).fetchone()
     if row:
-        state = context.parse_state(row[0])
+        state = assistant_memory.as_built(context.parse_state(row[0]), request.get("history_info"))
         source = chat_images.store(conn, run["thread_id"], run["user_id"], source)
         conn.execute("UPDATE chat_threads SET retained_history=? WHERE id=? AND user_id=?",
             (envelope(display, source, state, info=request.get("history_info"), cutoffs=cutoffs,

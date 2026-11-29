@@ -87,6 +87,40 @@ CREATE TABLE `artifacts` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `assistant_memory` (
+  `thread_id` bigint(20) NOT NULL,
+  `user_id` bigint(20) NOT NULL,
+  `log` mediumtext NOT NULL,
+  `through_id` varchar(200) NOT NULL DEFAULT '',
+  `through_seq` bigint(20) NOT NULL DEFAULT 0,
+  `version` int(11) NOT NULL DEFAULT 0,
+  `updated_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`thread_id`),
+  KEY `assistant_memory_user` (`user_id`),
+  CONSTRAINT `assistant_memory_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `assistant_memory_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `assistant_messages` (
+  `user_id` bigint(20) NOT NULL,
+  `thread_id` bigint(20) NOT NULL,
+  `message_id` varchar(200) NOT NULL,
+  `seq` bigint(20) NOT NULL,
+  `role` varchar(16) NOT NULL,
+  `created_at` varchar(32) NOT NULL,
+  `text` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  PRIMARY KEY (`thread_id`,`seq`),
+  UNIQUE KEY `assistant_messages_message` (`thread_id`,`message_id`),
+  KEY `assistant_messages_user` (`user_id`,`created_at`),
+  FULLTEXT KEY `assistant_messages_text` (`text`),
+  CONSTRAINT `assistant_messages_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `assistant_messages_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `assistant_profiles` (
   `user_id` bigint(20) NOT NULL,
   `name` varchar(40) NOT NULL DEFAULT '',

@@ -1282,6 +1282,7 @@ def finish_run(run_id, message, status):
         message = projected[row["message_id"]]
         thread = chat_tx.lock_thread(conn, row["thread_id"], row["user_id"])
         revision = None
+        trimmed = 0
         messages = chat_schema.stored_messages(thread["messages"]) if thread else None
         if thread and messages is None:
             # The reply stays on the run row; never overwrite the transcript.
@@ -1289,6 +1290,16 @@ def finish_run(run_id, message, status):
             thread = None
         if thread:
             messages = chat_views._project_thread_messages(messages, projected, request)
+            if thread["kind"] == "assistant":
+                # Its endless thread: archive the turn, keep the blob bounded,
+                # fold in the background (docs/assistant.md › Memory).
+                from . import assistant_memory
+
+                messages, trimmed, fold_due = assistant_memory.settle(
+                    conn, row["user_id"], row["thread_id"], messages, trim=status == "completed")
+                if fold_due:
+                    user_id, thread_id = row["user_id"], row["thread_id"]
+                    chat_tx.after_commit(lambda: assistant_memory.schedule_fold(user_id, thread_id))
             revision = thread["revision"] + 1
             merged_tools = _merge_thread_loaded(thread, row)
             conn.execute(
@@ -1299,7 +1310,8 @@ def finish_run(run_id, message, status):
             run = row
             if request.get("history_replay"):
                 run = {**dict(row), "provider_messages": _provider_messages(conn, run_id)}
-            chat_history.finalize(conn, run, request, messages, aggregate_message)
+            final_request = assistant_memory.shift_cutoffs(request, trimmed) if trimmed else request
+            chat_history.finalize(conn, run, final_request, messages, aggregate_message)
         payload = {"run_id": run_id, "message_id": row["message_id"], "message": message, "status": status, "revision": revision}
         if status == "completed":
             # A turn that leaves subagents or background commands working, or
@@ -1314,7 +1326,8 @@ def finish_run(run_id, message, status):
             # event reconciles against an unchanged watermark. A steer's parts
             # are inserted or dropped here (_project_thread_messages), which the
             # run event does not carry: that reconcile must read the thread.
-            chat_tx.thread_event(conn, row["user_id"], row["thread_id"], watermark=bool(agent.get("display_parts")))
+            # A trim dropped rows the page still shows: it must read the thread too.
+            chat_tx.thread_event(conn, row["user_id"], row["thread_id"], watermark=bool(agent.get("display_parts") or trimmed))
 
 
 def _provider_messages(conn, run_id):

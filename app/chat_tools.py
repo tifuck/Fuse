@@ -90,7 +90,7 @@ ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edi
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
 # The personal assistant's own thread only (app/assistant_tools.py), in the order offered.
 ASSISTANT_TOOL_IDS = ("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
-                      "answer_ask", "ask_user")
+                      "answer_ask", "ask_user", "recall_conversation")
 DEFAULT_TOOLS = ["web_search"]
 MAX_RESULTS = 6
 MAX_TOOL_ROUNDS = 4
