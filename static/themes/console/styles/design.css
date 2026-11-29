@@ -19,6 +19,8 @@
 @import url("chrome.css");
 /* Last: the polish over the working area. */
 @import url("design-013-polish.css");
+/* Reply markdown, over the polish. */
+@import url("design-014-markdown.css");
 /* Last: the permission ask and the queue above the composer. */
 @import url("dock.css");
 /* The Protect secrets window. */

@@ -1,0 +1,38 @@
+/* Reply markdown: terminal-style headings, softer body under bright emphasis,
+   visible inline code, lists aligned to the text column, airier blocks. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md { color: color-mix(in srgb, var(--mist) 86%, var(--ink)); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(strong, b, h1, h2, h3, h4, h5, h6, th) { color: var(--mist); }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(h1, h2, h3, h4, h5, h6) { margin: 1.15em 0 0.45em; font-weight: 700; letter-spacing: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(h1, h2, h3, h4, h5, h6)::before { color: color-mix(in srgb, var(--brass) 75%, var(--ink)); font-style: normal; font-weight: 500; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md h1::before { content: "# "; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md h2::before { content: "## "; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md h3::before { content: "### "; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(h4, h5, h6)::before { content: "#### "; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(p, ul, ol, blockquote, .chat-md-alert, .chat-md-details) { margin: 0 0 0.75em; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md p:has(+ :is(ul, ol)) { margin-bottom: 0.3em; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :is(ul, ol) { padding-left: 3ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md li { margin: 0.2em 0; padding-left: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md li::marker { color: var(--mute); font-variant-numeric: tabular-nums; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md li :is(ul, ol) { margin: 0.2em 0 0; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md :not(pre) > code {
+  padding: 0.05em 0.35em;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--mist) 9%, transparent);
+  color: color-mix(in srgb, var(--steel) 80%, var(--mist));
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md a { color: var(--steel); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; text-decoration-color: color-mix(in srgb, var(--steel) 45%, transparent); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md a:hover { text-decoration-color: currentColor; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md blockquote:not(.chat-md-alert) { padding: 0.1em 0 0.1em 1.5ch; border-left: 2px solid color-mix(in srgb, var(--mist) 22%, var(--ink)); color: var(--mute); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md hr + :is(h1, h2, h3, h4, h5, h6) { margin-top: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md hr { margin: 1em 0; border: 0; border-top: 1px dashed color-mix(in srgb, var(--mist) 20%, var(--ink)); }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md-alert { padding: 0.45em 1.5ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md-alert-label { margin-bottom: 0.15em; font-weight: 700; letter-spacing: 0.06em; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md-details { padding: 0.3em 1.5ch; border-radius: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md-details summary { color: var(--mute); font-weight: 500; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md-details summary:hover, html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md-details[open] summary { color: var(--mist); }
