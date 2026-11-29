@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from fastapi import Request
 
 from .. import chats, code_mode, injection_probe
-from ..chat_tools import ARTIFACT_TOOL_IDS
+from ..chat_tools import ARTIFACT_TOOL_IDS, ASSISTANT_TOOL_IDS
 
 from .parsing import _ARG_LIMIT_FILE, _ARG_OVERFLOW
 from .stream import _SENTINEL, HEARTBEAT_S
@@ -741,7 +741,7 @@ async def run_tools(
         if name in ARTIFACT_TOOL_IDS:
             return "artifact"
         if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "search_models", "read_transcript",
-                    "remember", "recall", "forget"):
+                    "remember", "recall", "forget", *ASSISTANT_TOOL_IDS):
             return "meta"
         if name == "spawn_subagent":
             return "spawn"

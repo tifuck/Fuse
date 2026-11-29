@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .. import assistant, assistant_avatar
+from .. import assistant, assistant_actions, assistant_avatar, assistant_brain
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
 
@@ -46,6 +46,35 @@ async def assistant_profile(request: Request):
     except assistant.AssistantError as exc:
         raise HTTPException(exc.status_code, exc.detail) from None
     return JSONResponse({"profile": profile}, headers=_NO_STORE)
+
+
+@router.get("/assistant/brief")
+async def assistant_brief(request: Request):
+    """{text, fingerprint, generated_at, pending}; never waits on the model."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    return JSONResponse(await assistant_brain.brief(user["id"]), headers=_NO_STORE)
+
+
+@router.post("/assistant/seen")
+async def assistant_seen(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    return JSONResponse({"ok": True, "last_seen": await asyncio.to_thread(assistant.mark_seen, user["id"])},
+                        headers=_NO_STORE)
+
+
+@router.post("/assistant/actions")
+async def assistant_action(request: Request):
+    """Confirm a proposal card: {ok: true, result_text} or {ok: false, error}."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    status, body = await assistant_actions.confirm(user["id"], raw)
+    return JSONResponse(body, status_code=status, headers=_NO_STORE)
 
 
 @router.put("/assistant/avatar")

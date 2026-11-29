@@ -937,7 +937,10 @@ def build_system_prompt(
     env_secrets: list[str] | None = None,
     code_mode: bool = False,
     code_only: bool = False,
+    assistant: str = "",
 ) -> str:
+    """assistant: the personal assistant thread's identity and rules
+    (assistant_brain.prompt_section); its thread is never a coding chat."""
     sources = ["User instructions", "profile notes", "this-chat notes"]
     memory_block = "" if subagent else memory_section(memory, memory_index, project=memory_project)
     if memory_block:
@@ -987,6 +990,8 @@ def build_system_prompt(
             _REPLY_STYLE,
             _CODING_REPLY,
         ]
+    elif assistant:
+        parts = [assistant, untrusted, _PRECEDENCE, _REPLY_STYLE]
     else:
         parts = [
             "You are a chat assistant inside Fuse, a private model router dashboard.",

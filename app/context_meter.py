@@ -497,6 +497,8 @@ _TOOL_FAMILY = {
     "remember": "memory",
     "recall": "memory",
     "forget": "memory",
+    **dict.fromkeys(("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
+                     "answer_ask", "ask_user"), "assistant"),
 }
 
 

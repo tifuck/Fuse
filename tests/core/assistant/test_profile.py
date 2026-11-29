@@ -18,7 +18,7 @@ def test_first_access_makes_the_profile_with_defaults(adb):
     assert profile["settings"] == {
         "level": "read", "involvement": "important",
         "features": {"brief": True, "push": True, "answer_asks": False, "memory": True},
-        "quiet": None, "projects": {},
+        "quiet": None, "projects": {}, "last_seen": None,
     }
     assert profile["setup_done"] is False
     assert assistant.profile(uid) == profile

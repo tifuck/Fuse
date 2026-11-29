@@ -20,6 +20,8 @@ NAME_MAX = 40
 LEVELS = ("off", "see", "read", "suggest", "act")
 INVOLVEMENTS = ("urgent", "important", "everything")
 FEATURES = {"brief": True, "push": True, "answer_asks": False, "memory": True}
+# Set only by POST /assistant/seen (mark_seen), never by a settings PATCH.
+SERVER_KEYS = ("last_seen",)
 PROJECTS_MAX = 500
 BOARD_MAX = 50
 DETAIL_MAX = 200
@@ -37,7 +39,8 @@ class AssistantError(ValueError):
 
 
 def default_settings() -> dict:
-    return {"level": "read", "involvement": "important", "features": dict(FEATURES), "quiet": None, "projects": {}}
+    return {"level": "read", "involvement": "important", "features": dict(FEATURES), "quiet": None, "projects": {},
+            "last_seen": None}
 
 
 def _dumps(value) -> str:
@@ -110,7 +113,7 @@ def _name(value) -> str:
 
 def _merge_settings(conn, user_id: int, current: dict, patch) -> dict:
     """current with the fields patch sends, each validated; features merge key by key."""
-    if not isinstance(patch, dict) or set(patch) - set(current):
+    if not isinstance(patch, dict) or set(patch) - set(current) or set(patch) & set(SERVER_KEYS):
         raise AssistantError("unsupported settings fields")
     out = {**current, "features": dict(current["features"])}
     if "level" in patch:
@@ -180,6 +183,19 @@ def set_avatar(user_id, spec) -> dict:
     with chat_tx.transaction() as conn:
         conn.execute("UPDATE assistant_profiles SET avatar=?, updated_at=? WHERE user_id=?", (stored, db.now(), user_id))
         return _publish(conn, user_id)
+
+
+def mark_seen(user_id) -> str:
+    """POST /assistant/seen: record the user's visit in settings.last_seen."""
+    user_id = int(user_id)
+    _ensure_row(user_id)
+    ts = db.now()
+    with db.tx() as conn:
+        row = _row(conn, user_id, lock=True)
+        settings = _settings(row["settings"])
+        settings["last_seen"] = ts
+        conn.execute("UPDATE assistant_profiles SET settings=? WHERE user_id=?", (_dumps(settings), user_id))
+    return ts
 
 
 def _own_thread(conn, user_id: int, thread_id) -> bool:
