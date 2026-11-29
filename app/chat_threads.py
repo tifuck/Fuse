@@ -1161,7 +1161,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         state = ctxmod.invalidate_edited_checkpoints(state, stored_msgs, msgs)
         previous = state.get("meter") or {}
         from . import chat_history
-        replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state)
+        replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state, kind=row["kind"])
         state["meter"] = context_meter.standing_meter(
             chat_history.for_model(replay, new_model), model=new_model,
             override=state.get("window_override") or (

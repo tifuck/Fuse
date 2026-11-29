@@ -44,7 +44,7 @@ def test_suggest_level_returns_a_signed_proposal_and_does_nothing(adb):
     text, trace = run_async(assistant_tools.run_tool(
         "stop_run", {"chat": public}, user_id=uid, session={"assistant": True}))
     card = json.loads(text)["proposal"]
-    assert set(card) == {"id", "action", "summary", "args", "sig"}
+    assert set(card) == {"id", "action", "summary", "args", "exp", "sig"}
     assert card["action"] == "stop_run" and card["args"] == {"chat": public}
     assert trace["output"] == text and user_texts(pk) == []
 
@@ -69,6 +69,9 @@ def test_reading_a_chat_turns_act_calls_into_proposals(adb):
     assert user_texts(pk) == []
     [stored] = [t for m in chats.get_thread(uid, tid)["messages"] for t in m.get("tools") or [] if t["name"] == "send_to_chat"]
     assert json.loads(stored["output"])["proposal"]["args"] == {"chat": public, "text": "Please continue.", "mode": "queue"}
+    # A resumed leg stays tainted even once a compaction folds the read away.
+    run = db.fetchone("SELECT request FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL", (tid,))
+    assert json.loads(run["request"])["agent"]["assistant_tainted"] is True
 
 
 def _card(uid, public, text="hi"):
@@ -91,6 +94,19 @@ def test_a_proposal_runs_once_and_only_as_signed(adb, monkeypatch):
     assert status == 200 and body["ok"] is True and body["result_text"]
     assert run_async(assistant_actions.confirm(uid, card)) == (200, {"ok": False, "error": "already done"})
     assert len(user_texts(pk)) == 1
+
+
+def test_an_expired_proposal_never_runs(adb, monkeypatch):
+    uid = quick_user()
+    set_settings(uid, level="suggest")
+    pk, public = chat(uid)
+    no_runs(monkeypatch)
+    card = _card(uid, public)
+    past = card["exp"] - assistant_actions.PROPOSAL_TTL_S - 1
+    expired = {**card, "exp": past, "sig": assistant_actions.sign(uid, card["id"], card["action"], card["args"], past)}
+    assert run_async(assistant_actions.confirm(uid, expired)) == (200, {"ok": False, "error": "this proposal expired; ask again"})
+    assert run_async(assistant_actions.confirm(uid, {**card, "exp": card["exp"] + 1}))[0] == 400
+    assert user_texts(pk) == []
 
 
 def test_confirm_rechecks_the_level(adb, monkeypatch):

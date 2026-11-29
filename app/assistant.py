@@ -92,7 +92,12 @@ def _ensure_row(user_id: int):
             (user_id, assistant_avatar.random_name(user_id), assistant_avatar.encode(assistant_avatar.default_for(user_id)),
              _dumps(default_settings()), ts, ts),
         )
-        return _row(conn, user_id)
+        row = _row(conn, user_id)
+    from . import assistant_brain
+
+    # Board events start now, not once the no-profile cache lapses.
+    assistant_brain._profiles.pop(user_id, None)
+    return row
 
 
 def profile(user_id) -> dict:
@@ -178,6 +183,11 @@ def update_profile(user_id, raw) -> dict:
         sets["updated_at"] = db.now()
         conn.execute(f"UPDATE assistant_profiles SET {', '.join(f'{col}=?' for col in sets)} WHERE user_id=?",
                      (*sets.values(), user_id))
+        # Its thread is titled with its name.
+        if "name" in sets and row["thread_id"] is not None and conn.execute(
+                "UPDATE chat_threads SET title=? WHERE id=? AND user_id=? AND kind=?",
+                (sets["name"], row["thread_id"], user_id, chat_threads.ASSISTANT_KIND)).rowcount:
+            chat_tx.thread_event(conn, user_id, row["thread_id"], labels_only=True)
         return _publish(conn, user_id)
 
 
@@ -218,16 +228,21 @@ def ensure_thread(user_id) -> int:
     with db.tx() as conn:
         if _own_thread(conn, user_id, row["thread_id"]):
             return int(row["thread_id"])
+    # Made before the profile row is locked, so no transaction waits on a
+    # second pooled connection; a concurrent first use that recorded its
+    # thread first wins and this one is deleted.
+    view = chat_threads.create_thread(user_id, title=row["name"], kind=chat_threads.ASSISTANT_KIND, internal=True)
+    pk = chat_threads.resolve_thread_pk(user_id, view["id"])
     with db.tx() as conn:
-        # The profile row stays locked until the new thread is recorded, so a
-        # second caller waits and finds it instead of making another.
-        row = _row(conn, user_id, lock=True)
-        if _own_thread(conn, user_id, row["thread_id"]):
-            return int(row["thread_id"])
-        view = chat_threads.create_thread(user_id, title=row["name"], kind=chat_threads.ASSISTANT_KIND, internal=True)
-        pk = chat_threads.resolve_thread_pk(user_id, view["id"])
-        conn.execute("UPDATE assistant_profiles SET thread_id=?, updated_at=? WHERE user_id=?", (pk, db.now(), user_id))
-        return pk
+        current = _row(conn, user_id, lock=True)
+        if _own_thread(conn, user_id, current["thread_id"]):
+            kept = int(current["thread_id"])
+        else:
+            conn.execute("UPDATE assistant_profiles SET thread_id=?, updated_at=? WHERE user_id=?", (pk, db.now(), user_id))
+            kept = pk
+    if kept != pk:
+        chat_threads.delete_thread(user_id, pk)
+    return kept
 
 
 def _clip(text) -> str:

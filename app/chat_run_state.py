@@ -331,7 +331,8 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         from . import chat_history
         history_cutoffs = []
         request_messages, history_info = chat_history.build(conn, user_id, thread_id, messages, state, retained=row["retained_history"],
-                                                             cutoffs_out=history_cutoffs)
+                                                             cutoffs_out=history_cutoffs,
+                                                             kind=row["kind"] if "kind" in row.keys() else None)
         # The request is stored and re-read on every progress save: large
         # images go to chat_images once instead of riding along inline.
         request_messages = chat_images.store(conn, thread_id, user_id, request_messages)

@@ -34,6 +34,23 @@ def test_one_thread_per_user_made_on_first_use(adb):
     assert again != tid and db.fetchone("SELECT kind FROM chat_threads WHERE id=?", (again,))["kind"] == "assistant"
 
 
+def test_a_concurrent_first_use_keeps_one_thread(adb, monkeypatch):
+    uid = quick_user()
+    assistant.profile(uid)
+    real = chat_threads.create_thread
+
+    def racing(*args, **kwargs):
+        theirs = real(*args, **kwargs)
+        db.execute("UPDATE assistant_profiles SET thread_id=? WHERE user_id=?",
+                   (chats.resolve_thread_pk(uid, theirs["id"]), uid))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(chat_threads, "create_thread", racing)
+    tid = assistant.ensure_thread(uid)
+    rows = db.fetchall("SELECT id FROM chat_threads WHERE user_id=? AND kind='assistant'", (uid,))
+    assert [row["id"] for row in rows] == [tid]
+
+
 def test_only_internal_callers_make_an_assistant_thread(adb, web):
     uid = quick_user()
     with pytest.raises(chats.ChatValidationError):

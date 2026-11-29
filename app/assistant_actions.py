@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from uuid import uuid4
 
 from . import assistant, assistant_brain, chat_threads, chat_tx, db
@@ -28,6 +29,9 @@ DECISIONS = ("allow", "deny")
 TEXT_MAX = 8000
 SUMMARY_QUOTE = 80
 _LEDGER = "assistant-action:"
+# A card expires well inside the ledger's retention (chat_tx.COMMAND_RECEIPT_DAYS),
+# so an id whose receipt was pruned can never run again.
+PROPOSAL_TTL_S = 7 * 86400
 
 
 class ActionError(ValueError):
@@ -164,7 +168,7 @@ async def execute(user_id: int, action: str, args: dict) -> str:
     uid = int(user_id)
     try:
         if action == "send_to_chat":
-            target = _target(uid, args["chat"])
+            target = await asyncio.to_thread(_target, uid, args["chat"])
             name = (await asyncio.to_thread(assistant.profile, uid))["name"]
             body = origin_line(name) + "\n" + args["text"]
             if args.get("mode") == "steer":
@@ -183,8 +187,9 @@ async def execute(user_id: int, action: str, args: dict) -> str:
         if action == "start_chat":
             from . import chat_titles
 
-            project = db.fetchone("SELECT id, host_id, default_model FROM user_projects WHERE id=? AND user_id=?",
-                                  (int(args["project"]), uid)) if args.get("project") else None
+            project = await asyncio.to_thread(
+                db.fetchone, "SELECT id, host_id, default_model FROM user_projects WHERE id=? AND user_id=?",
+                (int(args["project"]), uid)) if args.get("project") else None
             model = (project["default_model"] if project else "") or await asyncio.to_thread(
                 assistant_brain.default_model, uid)
             if not model:
@@ -200,7 +205,7 @@ async def execute(user_id: int, action: str, args: dict) -> str:
                 chat_titles.notify(pk)
             return f"Started a new chat [{view['id']}]."
         if action in ("stop_run", "resume_run"):
-            target = _target(uid, args["chat"])
+            target = await asyncio.to_thread(_target, uid, args["chat"])
             root = await asyncio.to_thread(chat_run_state.thread_root_run, uid, target["id"], include_request=False)
             if action == "stop_run":
                 if root is None or root["status"] not in chat_tx.ACTIVE:
@@ -214,7 +219,7 @@ async def execute(user_id: int, action: str, args: dict) -> str:
                 await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), run)
             return f"Resumed {target['title']} [{target['public_id']}]."
         if action == "answer_ask":
-            row = _ask_row(uid, args["ask_id"])
+            row = await asyncio.to_thread(_ask_row, uid, args["ask_id"])
             if row is None or permissions.user_only(row):
                 raise ActionError("only the user can answer this ask")
             payload = await asyncio.to_thread(permissions.resolve, uid, int(row["thread_id"]), row["id"],
@@ -244,16 +249,17 @@ def _canonical(args: dict) -> str:
     return json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def sign(user_id: int, ident: str, action: str, args: dict) -> str:
-    message = "\n".join((ident, action, _canonical(args), str(int(user_id))))
+def sign(user_id: int, ident: str, action: str, args: dict, exp: int) -> str:
+    message = "\n".join((ident, action, _canonical(args), str(int(user_id)), str(int(exp))))
     return hmac.new(_key(), message.encode(), hashlib.sha256).hexdigest()
 
 
 def propose(user_id: int, action: str, checked: dict) -> dict:
-    """The card a suggest-level call returns: {id, action, summary, args, sig}."""
+    """The card a suggest-level call returns: {id, action, summary, args, exp, sig}."""
     ident = "ap_" + uuid4().hex
-    return {"id": ident, "action": action, "summary": checked["summary"], "args": checked["args"],
-            "sig": sign(user_id, ident, action, checked["args"])}
+    exp = int(time.time()) + PROPOSAL_TTL_S
+    return {"id": ident, "action": action, "summary": checked["summary"], "args": checked["args"], "exp": exp,
+            "sig": sign(user_id, ident, action, checked["args"], exp)}
 
 
 def _claim(user_id: int, ident: str) -> bool:
@@ -281,11 +287,13 @@ async def confirm(user_id, raw) -> tuple[int, dict]:
     proposal = raw.get("proposal") if isinstance(raw, dict) and isinstance(raw.get("proposal"), dict) else raw
     if not isinstance(proposal, dict):
         return 400, {"ok": False, "error": "invalid proposal"}
-    ident, action, args, sig = (proposal.get(k) for k in ("id", "action", "args", "sig"))
+    ident, action, args, exp, sig = (proposal.get(k) for k in ("id", "action", "args", "exp", "sig"))
     if not (isinstance(ident, str) and ident.startswith("ap_") and len(ident) <= 64 and action in ACTIONS
-            and isinstance(args, dict) and isinstance(sig, str)
-            and hmac.compare_digest(sign(uid, ident, action, args), sig)):
+            and isinstance(args, dict) and type(exp) is int and isinstance(sig, str)
+            and hmac.compare_digest(sign(uid, ident, action, args, exp), sig)):
         return 400, {"ok": False, "error": "invalid proposal"}
+    if exp < time.time():
+        return 200, {"ok": False, "error": "this proposal expired; ask again"}
     settings = (await asyncio.to_thread(assistant.profile, uid))["settings"]
     try:
         checked = await asyncio.to_thread(check, uid, settings, action, args)

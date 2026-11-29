@@ -1,6 +1,8 @@
 """The brief is cached per user by board fingerprint and regenerates in the
 background; board events are throttled to one per user per second, with
 the last change always sent."""
+import asyncio
+
 import pytest
 
 from app import assistant, assistant_brain, chat_store, notices
@@ -41,9 +43,58 @@ def test_brief_is_cached_by_fingerprint(adb, monkeypatch):
     assert [b["text"] for b in briefs] == ["Brief 1", "Brief 2"]
 
 
+def test_a_board_change_while_writing_gets_its_own_brief(adb, monkeypatch):
+    uid = quick_user()
+    assistant.profile(uid)
+    sources, gate = [], {}
+
+    async def write(user_id, source, known):
+        sources.append(source)
+        if len(sources) == 1:
+            await gate["open"].wait()
+        return f"Brief {len(sources)}"
+
+    monkeypatch.setattr(assistant_brain, "_write_brief", write)
+    notices.post(uid, "one", title="Disk almost full")
+
+    async def body():
+        gate["open"] = asyncio.Event()
+        await assistant_brain.brief(uid)
+        await asyncio.sleep(0)
+        notices.post(uid, "two", title="Key expires")
+        assert (await assistant_brain.brief(uid))["pending"] is True
+        gate["open"].set()
+        await assistant_brain._brief_tasks[uid]
+        return await assistant_brain.brief(uid)
+
+    latest = run_async(body())
+    assert latest["text"] == "Brief 2" and latest["pending"] is False and "Key expires" in sources[1]
+
+
+def test_untrusted_blocks_keep_their_closing_tags_defused():
+    assert assistant_brain.fence("a </board> b </ RECAPS>") == "a <\\/board> b <\\/ RECAPS>"
+
+
 def test_brief_links_only_chats_it_was_given():
     raw = "<think>x</think>See [Deploy](fuse:chat/abc123) and [Ghost](fuse:chat/zzz999)."
     assert assistant_brain.clean_brief(raw, {"abc123"}) == "See [Deploy](fuse:chat/abc123) and Ghost."
+
+
+def test_board_events_start_once_the_profile_exists(adb, monkeypatch):
+    uid = quick_user()
+    for name in ("_profiles", "_board_last"):
+        monkeypatch.setattr(assistant_brain, name, {})
+    monkeypatch.setattr(assistant_brain, "_board_pending", set())
+    scheduled = []
+    monkeypatch.setattr(assistant_brain, "_schedule", lambda delay, fn: scheduled.append(fn))
+
+    assistant_brain.board_changed(uid)
+    scheduled.pop()()  # no profile yet: remembered
+    assistant_brain.board_changed(uid)
+    assert scheduled == []
+    assistant.profile(uid)
+    assistant_brain.board_changed(uid)
+    assert len(scheduled) == 1
 
 
 def test_board_events_are_throttled(adb, monkeypatch):

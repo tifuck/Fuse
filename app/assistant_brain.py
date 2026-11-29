@@ -126,6 +126,14 @@ def _project_names(user_id: int, settings: dict) -> dict[str, str]:
     return {str(int(row["id"])): row["name"] for row in rows}
 
 
+_FENCE_CLOSE = re.compile(r"</(?=\s*(?:board|recaps)\b)", re.IGNORECASE)
+
+
+def fence(text: str) -> str:
+    """Chat data for inside a <board> or <recaps> block: its closing tags defused."""
+    return _FENCE_CLOSE.sub(r"<\\/", text)
+
+
 def turn_tainted(messages: list) -> bool:
     """True when this turn already read another chat: a read_chat call after
     the user's latest message (a resumed leg carries the turn so far)."""
@@ -152,7 +160,7 @@ def turn_context(user_id: int, messages: list) -> dict:
     return {
         "prompt": prompt_section(profile, _project_names(user_id, settings)),
         "schemas": assistant_tools.schemas(settings),
-        "digest": digest(visible_board(user_id, settings)) if reaches(top_level(settings), "see") else "",
+        "digest": fence(digest(visible_board(user_id, settings))) if reaches(top_level(settings), "see") else "",
         "tainted": turn_tainted(messages),
         "memory": bool(settings["features"].get("memory")),
     }
@@ -278,6 +286,8 @@ def _emit_board(uid: int) -> None:
 # regenerates); a table would keep it across restarts and workers.
 _briefs: dict[int, dict] = {}
 _brief_tasks: dict[int, asyncio.Task] = {}
+# The brief each user's task should write next: (fingerprint, source, known).
+_brief_wanted: dict[int, tuple[str, str, set[str]]] = {}
 _BRIEF_SYSTEM = (
     "You write the brief a user reads when they open their personal assistant: what changed in their chats since "
     "their last visit and what waits on them. Write 2 to 4 short, specific sentences of plain prose: no greeting, "
@@ -317,8 +327,8 @@ def _brief_source(board: dict, recaps: list[dict], last_seen) -> str:
              for r in recaps]
     return (f"Last visit: {last_seen or 'never'}\n"
             f"Waiting on the user: {len(board['needs'])}. Moving: {len(board['moving'])}.\n"
-            "<board>\n" + ("\n".join(lines) or "(empty)") + "\n</board>\n"
-            "<recaps>\n" + ("\n".join(notes) or "(none)") + "\n</recaps>")
+            "<board>\n" + fence("\n".join(lines) or "(empty)") + "\n</board>\n"
+            "<recaps>\n" + fence("\n".join(notes) or "(none)") + "\n</recaps>")
 
 
 def fingerprint(board: dict, recaps: list[dict]) -> str:
@@ -361,10 +371,23 @@ async def _refresh_brief(user_id: int, fp: str, source: str, known: set[str]) ->
         return
     _briefs[user_id] = {"fingerprint": fp, "text": text, "generated_at": db.now()}
     try:
-        with chat_tx.transaction() as conn:
-            chat_tx.event(conn, user_id, "assistant.brief", None, {"text": text, "fingerprint": fp})
+        await asyncio.to_thread(_brief_event, user_id, text, fp)
     except Exception:
         logger.warning("assistant.brief event for user %s failed", user_id, exc_info=True)
+
+
+def _brief_event(user_id: int, text: str, fp: str) -> None:
+    with chat_tx.transaction() as conn:
+        chat_tx.event(conn, user_id, "assistant.brief", None, {"text": text, "fingerprint": fp})
+
+
+async def _refresh_briefs(user_id: int) -> None:
+    """Write the wanted brief; a board that changed meanwhile gets its own."""
+    while True:
+        fp, source, known = _brief_wanted[user_id]
+        await _refresh_brief(user_id, fp, source, known)
+        if _brief_wanted[user_id][0] == fp:
+            return
 
 
 def _brief_inputs(user_id: int):
@@ -395,9 +418,9 @@ async def brief(user_id) -> dict:
     if cached.get("fingerprint") == fp:
         return {"text": cached.get("text"), "fingerprint": fp, "generated_at": cached.get("generated_at"),
                 "pending": False}
+    _brief_wanted[uid] = (fp, _brief_source(board, recaps, last_seen), known)
     task = _brief_tasks.get(uid)
     if task is None or task.done():
-        _brief_tasks[uid] = asyncio.create_task(
-            _refresh_brief(uid, fp, _brief_source(board, recaps, last_seen), known), name=f"assistant-brief-{uid}")
+        _brief_tasks[uid] = asyncio.create_task(_refresh_briefs(uid), name=f"assistant-brief-{uid}")
     return {"text": cached.get("text"), "fingerprint": cached.get("fingerprint"),
             "generated_at": cached.get("generated_at"), "pending": True}

@@ -43,6 +43,13 @@ def test_patch_stores_name_settings_and_setup(adb):
     assert event["payload"]["profile"] == profile
 
 
+def test_renaming_the_assistant_renames_its_thread(adb):
+    uid = quick_user()
+    tid = assistant.ensure_thread(uid)
+    assistant.update_profile(uid, {"name": "Nova"})
+    assert db.fetchone("SELECT title FROM chat_threads WHERE id=?", (tid,))["title"] == "Nova"
+
+
 def test_open_on_defaults_to_the_assistant_and_takes_chat(adb):
     uid = quick_user()
     assert assistant.profile(uid)["settings"]["open_on"] == "assistant"

@@ -2,6 +2,8 @@
 checks the level again for its own target, a project override decides for
 chats in that project, and its thread's prompt carries the behaviour rules
 and the level."""
+import json
+
 from app import assistant, assistant_brain, assistant_tools, chats, db
 from tests.core.assistant._brain import quiet_board  # noqa: F401
 from tests.core.assistant._brain import chat, no_runs, project_chat, set_settings, user_texts
@@ -52,6 +54,18 @@ def test_a_project_override_decides_for_its_chats(adb, monkeypatch):
     set_settings(uid, projects={str(project): "off"})
     board_text, _ = run_async(assistant_tools.run_tool("list_work", {}, user_id=uid, session=session))
     assert in_public not in board_text
+
+
+def test_ask_user_names_only_chats_within_reach(adb):
+    uid = quick_user()
+    _, public = chat(uid)
+    args = {"question": "Ship it?", "options": ["Yes", "No"], "chat": public}
+    set_settings(uid, level="off")
+    text, trace = run_async(assistant_tools.run_tool("ask_user", args, user_id=uid, session={"assistant": True}))
+    assert trace["status"] == "error" and "no chat" in text
+    set_settings(uid, level="see")
+    text, trace = run_async(assistant_tools.run_tool("ask_user", args, user_id=uid, session={"assistant": True}))
+    assert json.loads(trace["output"])["chat"] == public
 
 
 def test_prompt_section_states_the_rules_involvement_and_level():

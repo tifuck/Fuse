@@ -638,6 +638,8 @@ _NOTE_CHARS = 1_000
 _QUOTE_CHARS = 400
 _NOTE = re.compile(r"^- \d{4}-\d{2}-\d{2}\b")
 _THINKING = re.compile(r"<(think|thinking|reasoning)>.*?</\1>", re.I | re.S)
+_CONVERSATION_CLOSE = re.compile(r"</(?=\s*conversation)", re.I)
+_NOTES_TAG = re.compile(r"</?\s*notes\s*>", re.I)
 
 
 def rolling_rows(log: str, ident: str | None = None) -> list[dict]:
@@ -676,7 +678,7 @@ def _notes(raw: str, day: str) -> str:
             continue
         if day and not _NOTE.match(line):
             line = f"- {day}: {line[2:].strip()}"
-        out.append(_clip_line(line.replace("<notes>", "").replace("</notes>", ""), _NOTE_CHARS))
+        out.append(_clip_line(_NOTES_TAG.sub("", line), _NOTE_CHARS))
     return "\n".join(out)
 
 
@@ -684,7 +686,7 @@ def fallback_notes(rows: list[dict], day: str) -> str:
     """Notes without a model: each user message quoted, clipped."""
     out = []
     for row in rows:
-        text = " ".join(str(row.get("content") or "").split())
+        text = " ".join(_NOTES_TAG.sub("", str(row.get("content") or "")).split())
         if row.get("role") == "user" and text:
             out.append(f'- {str(row.get("at") or "")[:10] or day}: The user said: "{_clip_line(text, _QUOTE_CHARS)}"')
     return "\n".join(out) or f"- {day}: An exchange with no new user message."
@@ -708,7 +710,7 @@ class RollingStrategy:
             at = str(row.get("at") or "")
             day = at[:10] or day
             cap = _FOLD_USER_CHARS if row.get("role") == "user" else _FOLD_REPLY_CHARS
-            text = _clip_line(text, cap).replace("</conversation", "<\\/conversation")
+            text = _CONVERSATION_CLOSE.sub(r"<\\/", _clip_line(text, cap))
             lines.append(f"[{at[:16].replace('T', ' ') or day}] {row.get('role')}: {text}")
         if not lines:
             return log

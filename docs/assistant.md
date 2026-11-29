@@ -279,7 +279,9 @@ Levels, per account with per-project overrides:
   not from the user.
 - Content read from other chats is untrusted data. After reading a
   transcript in a turn, act-level calls in that turn need the user's
-  confirmation (they downgrade to suggest).
+  confirmation (they downgrade to suggest). The run's request records the
+  read, so a resumed leg stays tainted after a mid-turn compaction folded
+  the call away.
 
 ## Behaviour (prompt rules for wave 2)
 
@@ -313,7 +315,8 @@ The assistant is a relay and a steward, not a second user.
 
   ```json
   {"proposal": {"id": "ap_<32 hex>", "action": "send_to_chat", "summary": "Send to “Deploy fix”: “Use the staging DB.”",
-                "args": {"chat": "<public id>", "text": "Use the staging DB.", "mode": "queue"}, "sig": "<64 hex>"}}
+                "args": {"chat": "<public id>", "text": "Use the staging DB.", "mode": "queue"}, "exp": 1765000000,
+                "sig": "<64 hex>"}}
   ```
 
   `action` is `send_to_chat | start_chat | stop_run | resume_run | answer_ask`;
@@ -321,8 +324,11 @@ The assistant is a relay and a steward, not a second user.
   `{chat}`, `{chat}`, `{ask_id, decision}`). The same JSON is the tool's
   trace `output`. `sig` is HMAC-SHA256, keyed from `APP_SECRET`
   (`sha256("fuse.assistant-proposal.v1\0" + secret)`), over the
-  `id`, the `action`, the canonical `args` JSON (sorted keys) and the user
-  id, joined by newlines.
+  `id`, the `action`, the canonical `args` JSON (sorted keys), the user
+  id and `exp`, joined by newlines. `exp` (Unix seconds) is 7 days after the
+  card is made, well inside the ledger's 30-day retention, so an id whose
+  receipt was pruned can never run again; an expired card answers
+  `{"ok": false, "error": "this proposal expired; ask again"}`.
 - **`POST /assistant/actions`** (CSRF like other writes), body: the proposal
   object (or `{"proposal": {...}}`). The server verifies `sig` (400
   `{"ok": false, "error": "invalid proposal"}` on a forged, altered or
@@ -340,7 +346,8 @@ The assistant is a relay and a steward, not a second user.
   "<16 hex>" | null, "generated_at": "<ISO>" | null, "pending": bool}`. When
   the board (or the recaps since `last_seen`) changed, it starts one short
   model call in the background and answers `pending: true` with the old
-  text; `assistant.brief` `{text, fingerprint}` carries the new one. Chats are
+  text; `assistant.brief` `{text, fingerprint}` carries the new one; a board that changes while one is written gets its
+  own call once that one lands. Chats are
   named as `[name](fuse:chat/<public_id>)`. `text` is null with the brief
   feature off or level `off`; an empty board is "Nothing needs you right
   now." without a model call. `POST /assistant/seen` -> `{"ok": true,
@@ -475,8 +482,10 @@ the archive.
 Consistency: for a thread with a memory row, `chat_history.build` replaces
 the compaction state's checkpoints with one `rolling` checkpoint (`id`
 `memory-<version>`, `summary` the log, `through_message_id` the fold point
-while it is still in the blob; when an edit removed it, the log precedes the
-whole blob and the id says so). `project_transcript`, the retained
+while it is still in the blob; when an edit removed it, the newest row still
+in the blob that the log covers (archive seq at or before `through_seq`)
+stands in and the id names it (`memory-<version>@<row id>`); with none, the
+log precedes the whole blob (`memory-<version>-all`)). `project_transcript`, the retained
 envelope's checkpoint id and `invalidate_edited_checkpoints` work unchanged
 on it; an assistant thread's stored `checkpoints` are not used once it has
 memory. `history_info.memory` records the id a turn was built with and
