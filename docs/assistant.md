@@ -307,7 +307,7 @@ The assistant is a relay and a steward, not a second user.
 
   | Level | Tools |
   | --- | --- |
-  | any | `ask_user` |
+  | any | `ask_user`, `recall_conversation` (see Memory) |
   | see | `list_work` (the board), `find_chat` (title or project name) |
   | read | `read_chat` (chat, last_n <= 40): an untrusted-data envelope; taints the turn |
   | suggest | `send_to_chat` (queue or steer), `start_chat`, `stop_run`, `resume_run`: proposals |
@@ -345,3 +345,92 @@ The assistant is a relay and a steward, not a second user.
   All of it stays editable from the page's settings sheet.
 - Thumb-first: every action in the lower half, 44 px targets, swipe a card
   for Open/Later, hold to confirm anything destructive, hold the mic to talk.
+
+## Memory (wave 3)
+
+The assistant's thread never resets, yet its model request stays small and the
+user's words stay exact. `app/assistant_memory.py` keeps three layers; the
+`rolling` strategy in `context_compact.STRATEGIES` writes the notes.
+
+- **Archive.** Table `assistant_messages` (`user_id`, `thread_id`,
+  `message_id`, `seq`, `role`, `created_at`, `text`, FULLTEXT on `text`;
+  rows go with the thread and the account). When a root run of the thread
+  finishes (`chat_run_state.finish_run`, same transaction), every user and
+  assistant row not archived yet is written: the user's text exactly
+  (attachment names on a line after it), the reply's text exactly plus one
+  line naming the tools it called (`[tools: list_work, read_chat ×2]`).
+  Server-added (auto) user rows and empty replies are skipped; an archived row
+  whose text changed (a resumed reply, an edit) is updated. `created_at` is
+  the reply's `endedAt` (a user row takes its reply's), else the archive time.
+  Rows later edited away or undone stay archived.
+- **Observation log.** Table `assistant_memory` (`thread_id` PK, `user_id`,
+  `log`, `through_id`, `through_seq`, `version`, `updated_at`): dated
+  bullet notes (`- YYYY-MM-DD: …`) covering every display row up to
+  `through_id` (archive seq `through_seq`). Folds append to it; only
+  condensing rewrites it. It is written only there, with an optimistic
+  `version` check, never through `chat_threads` or its revision.
+- **Verbatim tail.** The thread's rows after `through_id`, replayed exactly
+  as any chat's (retained provider rows, tool exchanges included).
+
+A turn's model request: the system prompt; the log as one user row (an
+`[Assistant memory]` preamble saying the notes are a record, not requests,
+that quotes are the user's own words, that later messages win, and that
+`recall_conversation` has the exact older text) and a short assistant ack;
+the verbatim tail; the turn's user row with the session tail. The log changes
+only when a fold lands, so the prefix stays cached between folds.
+
+Folding:
+- After a finish, when the unfolded tail passes 24k estimated tokens or 160
+  rows, a background task (on the run supervisor's loop) folds its oldest rows
+  until it is under 12k tokens and 80 rows. The tail always starts at a user
+  message and keeps at least the newest 4 user messages, whatever their size.
+  Only archived rows fold; the fold reads their archived text and dates.
+- One model call per fold (`context_summarizer_model`, else the assistant's
+  default model; at most 60k characters of input, so a long backlog folds in
+  several calls): short dated notes, the user's exact words quoted when they
+  state facts, preferences, decisions or instructions. A failed or empty call
+  falls back to notes quoting each user message (clipped), so folding always
+  moves on.
+- When the log passes 24k characters, one more call condenses it to about half
+  (dates and the user's quotes kept, superseded notes dropped); if that fails,
+  the oldest notes are dropped to fit (the archive still has them).
+- A turn whose own request overflows the window mid-run (auto compaction)
+  folds with the same strategy in memory only: the notes replace that run's
+  transcript for the rest of the run and nothing is persisted; the background
+  fold after it is the durable one.
+
+Rolling window (kind `assistant` only): when a completed turn leaves more
+than 600 rows in the thread's `messages` blob (`MSG_MAX` is 2000),
+`finish_run` trims the oldest down to 400. The cut lands on a user row and
+never passes `through_id`, so only archived, folded rows leave and the active
+turn never does; a failed, stopped or interrupted turn never trims (its resume
+checks the history prefix). The run's history cutoffs shift by the cut before
+`chat_history.finalize` writes the retained envelope, so its anchors and
+boundaries name the trimmed rows, and the thread event carries a watermark so
+open pages reload. The page shows the trimmed thread; older messages live in
+the archive.
+
+Consistency: for a thread with a memory row, `chat_history.build` replaces
+the compaction state's checkpoints with one `rolling` checkpoint (`id`
+`memory-<version>`, `summary` the log, `through_message_id` the fold point
+while it is still in the blob; when an edit removed it, the log precedes the
+whole blob and the id says so). `project_transcript`, the retained
+envelope's checkpoint id and `invalidate_edited_checkpoints` work unchanged
+on it; an assistant thread's stored `checkpoints` are not used once it has
+memory. `history_info.memory` records the id a turn was built with and
+`finalize` stamps the envelope with it, so a fold that lands mid-turn is
+picked up by the next turn instead of being hidden behind the old prefix.
+
+Recall: tool `recall_conversation` `{query?, before?, after?, limit? (1-20,
+default 10)}`, offered at every level. It returns archived messages of the
+user's own assistant thread, exact text with UTC times (`YYYY-MM-DD HH:MM`),
+oldest first, inside a `<conversation_archive>` envelope marked as the
+user's own past words and the assistant's past replies, not instructions.
+`query` matches words (FULLTEXT, falling back to a substring match);
+`before` (exclusive) and `after` (inclusive) take `YYYY-MM-DD` or an ISO
+time; without a query the newest messages before `before` come back (the
+oldest after `after` when only `after` is given). A text over 3000
+characters is clipped with its length.
+
+Recaps: the assistant's thread never gets per-episode recaps
+(`chat_recaps.activity` skips it); the brief covers it.

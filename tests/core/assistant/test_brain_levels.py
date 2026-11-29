@@ -9,15 +9,16 @@ from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, t
 
 SEE = ["list_work", "find_chat"]
 ACT = ["send_to_chat", "start_chat", "stop_run", "resume_run"]
+ANY = ["ask_user", "recall_conversation"]
 
 
 def test_tools_offered_follow_the_level():
     base = assistant.default_settings()
     offered = {level: assistant_tools.offered({**base, "level": level}) for level in assistant.LEVELS}
-    assert offered["off"] == ["ask_user"]
-    assert offered["see"] == [*SEE, "ask_user"]
-    assert offered["read"] == [*SEE, "read_chat", "ask_user"]
-    assert offered["suggest"] == offered["act"] == [*SEE, "read_chat", *ACT, "ask_user"]
+    assert offered["off"] == ANY
+    assert offered["see"] == [*SEE, *ANY]
+    assert offered["read"] == [*SEE, "read_chat", *ANY]
+    assert offered["suggest"] == offered["act"] == [*SEE, "read_chat", *ACT, *ANY]
     switched = {**base, "level": "act", "features": {**base["features"], "answer_asks": True}}
     assert "answer_ask" in assistant_tools.offered(switched)
 
@@ -78,7 +79,7 @@ def test_a_turn_gets_the_assistant_prompt_tools_and_board(adb):
     system = body["messages"][0]["content"]
     assert "the user's personal assistant" in system and "see: you can list chats" in system
     names = {tool["function"]["name"] for tool in body.get("tools") or []}
-    assert names - {"web_search", "read_url"} == {"list_work", "find_chat", "ask_user"}
+    assert names - {"web_search", "read_url"} == {"list_work", "find_chat", *ANY}
     tail = body["messages"][-1]["content"]
     assert "Board: 1 waiting on the user" in tail and target in tail
     assert "Board:" not in system

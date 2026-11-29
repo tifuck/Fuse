@@ -1,15 +1,20 @@
 """Assistant-area fixtures: a fixture avatar catalog (the real one,
 static/assistant/avatar/catalog.json, belongs to the avatar slice) and the
-assistant_profiles table, which the source schema lacks until its migration
-is applied there."""
+assistant tables, which the source schema lacks until their migrations are
+applied there."""
 import pytest
 
 from app import assistant_avatar, db
 from app.config import ROOT
 from scripts import init_db
 
-MIGRATION = ROOT / "scripts" / "sql" / "2026-11-29-assistant.sql"
-_EXISTS = "SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='assistant_profiles'"
+# The table each migration is checked by, its file, and the tables it makes.
+MIGRATIONS = [
+    ("assistant_profiles", ROOT / "scripts" / "sql" / "2026-11-29-assistant.sql", ["assistant_profiles"]),
+    ("assistant_messages", ROOT / "scripts" / "sql" / "2026-11-29-assistant-memory.sql",
+     ["assistant_messages", "assistant_memory"]),
+]
+_EXISTS = "SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=%s"
 
 CATALOG = {
     "v": 1,
@@ -31,17 +36,20 @@ def catalog(monkeypatch):
 
 @pytest.fixture(scope="session")
 def _assistant_table(_core_schema):
-    """Until the migration reaches the source schema, apply it (idempotent) to
-    this worker's schema for the session and remove it afterwards."""
+    """Until the migrations reach the source schema, apply them (idempotent) to
+    this worker's schema for the session and remove them afterwards."""
+    created = []
     with db.tx() as conn:
-        created = not conn.native(_EXISTS).fetchone()
-        if created:
-            for statement in init_db.statements(MIGRATION.read_text(encoding="utf-8")):
-                conn.native(statement)
+        for table, path, tables in MIGRATIONS:
+            if not conn.native(_EXISTS, (table,)).fetchone():
+                created = tables + created
+                for statement in init_db.statements(path.read_text(encoding="utf-8")):
+                    conn.native(statement)
     yield
     if created:
         with db.tx() as conn:
-            conn.native("DROP TABLE IF EXISTS assistant_profiles")
+            for table in created:
+                conn.native(f"DROP TABLE IF EXISTS {table}")
 
 
 @pytest.fixture

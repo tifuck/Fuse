@@ -388,14 +388,19 @@ async def _compact_current(
     calibration: dict | None = None,
     run_id: str | None = None,
     agent: dict | None = None,
+    strategy: str | None = None,
 ) -> tuple[list[dict], dict, str | None]:
     from . import chat_history, chat_store as store
 
     cfg = context_meter.config()
+    strategy = strategy or cfg.strategy
+    # rolling (the assistant's thread) folds into its notes for this run only;
+    # its durable log is written by the fold after the turn (assistant_memory).
+    rolling = strategy == "rolling"
     # Children share the parent's thread row; their compaction must stay in
     # their own run transcript (provider_messages), never mutate the parent
     # thread's compaction state, meter cache, or revision.
-    persist_id = None if is_child else thread_id
+    persist_id = None if is_child or rolling else thread_id
     # Summarize the original transcript. Pruning first would replace tool
     # results with stubs, and the handoff would never see the evidence.
     system = [msg for msg in current_messages if isinstance(msg, dict) and msg.get("role") == "system"]
@@ -419,17 +424,23 @@ async def _compact_current(
     focus = _compact_focus(instructions, is_child=is_child, agent=agent)
     checkpoint = None
     if can_summarize:
-        async def _sum(messages, instructions=""):
-            return await summarize_conversation(
-                request, user, model, [*system, *messages], instructions or focus, tools=tools, limit=snap["limit"],
-                cache_key=f"run:{run_id}" if is_child and run_id else (f"thread:{thread_id}" if thread_id else None),
-            )
+        if rolling:
+            from . import assistant_memory
+
+            async def _sum(system_text, text):
+                return await assistant_memory.write_notes(user["id"], system_text, text, model=model)
+        else:
+            async def _sum(messages, instructions=""):
+                return await summarize_conversation(
+                    request, user, model, [*system, *messages], instructions or focus, tools=tools, limit=snap["limit"],
+                    cache_key=f"run:{run_id}" if is_child and run_id else (f"thread:{thread_id}" if thread_id else None),
+                )
 
         checkpoint = await _touch_run_while(
             run_id,
             ctxmod.build_checkpoint(
                 dropped,
-                strategy=cfg.strategy,
+                strategy=strategy,
                 instructions=focus,
                 trigger=trigger,
                 summarize=_sum,
@@ -444,9 +455,11 @@ async def _compact_current(
         # The child's task arrived as its first user row, which is now in the
         # dropped span; the summary alone would paraphrase scope and report format.
         pinned = ctxmod.pinned_assignment(dropped, kept) if is_child else ""
+        handoff = (ctxmod.rolling_rows(checkpoint["summary"]) if checkpoint.get("strategy") == "rolling"
+                   else ctxmod.continuation(checkpoint["summary"], kept, pinned=pinned))
         rebuilt = [
             *system,
-            *ctxmod.continuation(checkpoint["summary"], kept, pinned=pinned),
+            *handoff,
             *ctxmod.retained_skill_rows(source),
             # Providers reject a request that ends on the ACK (assistant prefill).
             *(kept or [{"role": "user", "content": ctxmod.COMPACT_CONTINUE}]),
@@ -476,7 +489,7 @@ async def _compact_current(
                 task = asyncio.create_task(_persist_checkpoint_later(key, apply, meter=after, run_id=run_id))
                 _CHECKPOINT_TASKS.add(task)
                 task.add_done_callback(_CHECKPOINT_TASKS.discard)
-        return rebuilt, after, checkpoint.get("strategy") or cfg.strategy
+        return rebuilt, after, checkpoint.get("strategy") or strategy
 
     # Not compactable. Never stub tool results that were already sent: that
     # rewrites the cached prefix and loses the evidence, and the next request
@@ -563,6 +576,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     from . import skills as skills_mod
 
     is_child = bool(agent.get("parent_run_id") or depth)
+    # Its endless thread folds into dated notes instead of one handoff (docs/assistant.md › Memory).
+    compact_strategy = "rolling" if assistant_ctx else None
     # Site switch and the account's Settings › Chat defaults toggle.
     artifacts_on = bool(settings.artifacts_enabled) and prefs.get("artifacts", True) is not False and not assistant_ctx
     # Memory is opt-in: the turn's mode comes from the run request (account
@@ -1198,8 +1213,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 calibration=calibration,
                 run_id=run_id,
                 agent=agent,
+                strategy=compact_strategy,
             )
-            real = kind in ("summarize", "truncate")
+            real = kind in ctxmod.COMPACTED_KINDS
             compacted_this_turn = real
             boot["standing"] = True
             if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
@@ -1325,14 +1341,14 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     transcript, request=request, user=user, model=model,
                     type_id=src_type or src_type_guess, trigger="auto", thread_id=thread_id,
                     tools=current.get("tools"), override=preflight["limit"], is_child=is_child,
-                    calibration=calibration, run_id=run_id, agent=agent)
+                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy)
                 if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
-                if kind in ("summarize", "truncate"):
+                if kind in ctxmod.COMPACTED_KINDS:
                     refresh_prompt()
                     last_compact_used = preflight["used"] if preflight["used"] >= int(before_compact_used * 0.95) else None
                     yield _sse(ctxmod.compact_handoff_event(ctxmod.prior_handoff(current_messages)))
-                yield _sse(context_meter.context_event(preflight, phase="compacted" if kind in ("summarize", "truncate") else "update"))
+                yield _sse(context_meter.context_event(preflight, phase="compacted" if kind in ctxmod.COMPACTED_KINDS else "update"))
                 _persist_meter(preflight)
                 await persist_jobs()
             _user = user
@@ -2063,8 +2079,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         calibration=calibration,
                         run_id=run_id,
                         agent=agent,
+                        strategy=compact_strategy,
                     )
-                    real = kind in ("summarize", "truncate")
+                    real = kind in ctxmod.COMPACTED_KINDS
                     compacted_this_turn = real
                     if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                         yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})

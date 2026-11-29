@@ -108,7 +108,8 @@ def config() -> CompactionConfig:
     strategy = (settings.context_strategy or "summarize").strip().lower()
     from .context_compact import STRATEGIES  # lazy: registered in context_compact
 
-    if strategy not in STRATEGIES:
+    # rolling is the assistant thread's own (docs/assistant.md › Memory), never a global choice.
+    if strategy not in STRATEGIES or strategy == "rolling":
         strategy = "summarize"
     return CompactionConfig(
         default_window=_clamp_window(settings.context_default_window, 128_000),

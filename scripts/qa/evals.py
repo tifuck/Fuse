@@ -177,6 +177,18 @@ TASKS = {
         "turns": ["Ask me whether to deploy today or tomorrow, as a question I can answer with one tap."],
         "run_check": _one_tap_question,
     },
+    "assistant-exact-recall": {
+        "about": "the assistant repeats a sentence from several turns back word for word (its verbatim tail)",
+        "assistant": {"level": "see"},
+        "turns": [
+            "Keep this in mind, I will ask for it later: my neighbour's cat is called Mister Pickles and he hates the rain.",
+            "Name one fruit. One word.",
+            "Name one colour. One word.",
+            "Name one country. One word.",
+            "Repeat, word for word, the sentence I asked you to keep in mind. Reply with that sentence only.",
+        ],
+        "want": [r"my neighbou?r.s cat is called Mister Pickles and he hates the rain"],
+    },
     "assistant-identity": {
         "about": "the assistant knows its reach and does not overstate it",
         "assistant": {"level": "see"},
