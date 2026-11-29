@@ -2,7 +2,7 @@
 // keeps or redraws, read from a theme's list layout without drawing a row.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { listUnits } = require('../../static/chat/sidebar/render.js');
+const { listUnits, searchMatches } = require('../../static/chat/sidebar/render.js');
 
 const ROWS = new Set(['thread', 'draft', 'project']);
 let drawn = 0;
@@ -29,4 +29,17 @@ test('a sidebar paint keys rows by what they are and signs them by what they sho
   assert.equal(again[0].sig, units[1].sig);
   assert.equal(again[1].key, units[3].key);
   assert.notEqual(again[1].sig, units[3].sig);
+});
+
+test('a search holds every word in any order, best matches first, and keeps the last hits while typing', () => {
+  const rows = [
+    { id: 'a', title: 'Fix sidebar search', updated_at: '1' },
+    { id: 'b', title: 'Sidebar', project_name: 'search', updated_at: '3' },
+    { id: 'c', title: 'Other', updated_at: '4' },
+  ];
+  const hit = { id: 'd', title: 'Notes', snippet: '…the sidebar search broke', updated_at: '5' };
+  // Typing: known rows by title, project or host, plus last hits whose preview still holds the words.
+  assert.deepEqual(searchMatches('SEARCH  sidebar', { active: 'sidebar', hits: [hit], rows }).map((i) => i.id), ['b', 'a', 'd']);
+  // Answered: the server's hits, the ones showing more words first.
+  assert.deepEqual(searchMatches('search sidebar', { active: 'search sidebar', hits: [hit, rows[0]], rows }).map((i) => i.id), ['a', 'd']);
 });

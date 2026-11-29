@@ -65,11 +65,11 @@ def test_search_answers_both_lists_in_one_pass_within_a_byte_window(fresh_db):
     def titles(lists):
         return [[t["title"] for t in hits] for hits in lists]
 
-    assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["New", "Old", "Titled needle"], ["Shelved"]]
+    assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["Titled needle", "New", "Old"], ["Shelved"]]
     assert [t["title"] for t in chats.search_threads(uid, "needle", archived=True)] == ["Shelved"]
     # Past the byte window only titles match; the newest transcript is always in.
     with patch.object(chat_threads, "_SEARCH_MESSAGE_BYTES", 100):
-        assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["New", "Titled needle"], ["Shelved"]]
+        assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["Titled needle", "New"], ["Shelved"]]
 
 
 def test_the_list_marks_a_chat_with_a_live_background_job_running(fresh_db):
