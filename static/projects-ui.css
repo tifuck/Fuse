@@ -43,8 +43,6 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   margin: 0;
   color: var(--mute);
   font: 500 0.66rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 :where(html:not(.is-chat-root)) .fp-head h2 { margin: 0.15rem 0 0; font: 600 1.05rem/1.25 var(--fp-font); letter-spacing: -0.01em; }
 :where(html:not(.is-chat-root)) .fp-back[hidden] { display: none; }
@@ -203,8 +201,6 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   padding: 0;
   color: var(--mute);
   font: 500 0.7rem/1.2 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 :where(html:not(.is-chat-root)) .fp-field-wide { grid-column: 1 / -1; }
 :where(html:not(.is-chat-root)) .fp-field :is(input, select) { width: 100%; min-width: 0; }

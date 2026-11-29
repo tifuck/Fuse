@@ -303,7 +303,6 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
 }
 .sources-rail { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.85rem 1.75rem; min-width: 0; }
 .sources-add { grid-column: 2; grid-row: 1; }
-.sources-add::before { content: "+"; margin-right: 0.45rem; font-weight: 600; }
 .sources-rail-empty { margin: 0; color: var(--mute); font: 0.74rem/1.4 var(--mono); align-self: center; }
 .sources-rail-set { display: grid; gap: 0.4rem; min-width: 0; }
 .sources-rail-group {
