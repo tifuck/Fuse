@@ -837,6 +837,8 @@ def create(
     html = _check_content(html, fmt, user_id=user_id, thread_id=thread_id)
     ts = db.now()
     with db.tx() as conn:
+        # The user's row lock serializes concurrent creates so the cap holds.
+        conn.execute("SELECT id FROM users WHERE id=?" + db.for_update(conn), (user_id,)).fetchone()
         if _count(conn, user_id) >= MAX_PER_USER:
             raise ArtifactError(f"artifact limit of {MAX_PER_USER} reached; delete old ones on the Artifacts page", 413)
         public_id = _new_public_id(conn)

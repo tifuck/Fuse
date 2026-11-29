@@ -203,6 +203,18 @@ def test_limits_refuse_oversized_placeholder_and_excess_artifacts(fresh_db):
     assert len(artifacts.list_for_user(uid)) == 2
 
 
+def test_concurrent_creates_cannot_pass_the_artifact_cap(fresh_db):
+    from tests.core.threads.test_lock_order import _race
+
+    uid = quick_user()
+    with patch.object(artifacts, "MAX_PER_USER", 1):
+        # The first create pauses after its count, the second must wait for it.
+        with pytest.raises(ArtifactError) as full:
+            _race(lambda: make(uid), (artifacts, "_new_public_id"), lambda: make(uid))
+    assert full.value.status_code == 413
+    assert len(artifacts.list_for_user(uid)) == 1
+
+
 def test_writes_are_rate_limited_per_account(fresh_db):
     uid, other = quick_user(), quick_user("other@core.test")
     with patch.object(artifacts, "WRITES_PER_MIN", 3):
