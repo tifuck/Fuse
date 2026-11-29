@@ -302,9 +302,8 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     }
     const what = [...merged.values()].map(([[verb, one, many], n]) => `${deps.escapeHtml(verb)} <b>${n}</b> ${deps.escapeHtml(n === 1 ? one : many)}`).join(", ");
     const noun = (n) => `${n === 1 ? "call" : "calls"}`;
-    const finished = calls.filter((c) => ["done", "warning"].includes(deps.toolPresentation(c.trace, live).state)).length;
-    // A failed run reads like a finished one, its calls first, with the error
-    // on one line under them.
+    // A failed or stopped run reads like a finished one, its calls first, then
+    // how it ended on the same line.
     const callsHtml = total ? `<span class="chat-console-codecount"><b>${total}</b> ${noun(total)}:</span> ${what}` : "";
     // A run with no calls says what it gave back instead.
     const out = parts.result.trim();
@@ -314,10 +313,11 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const errorLine = String(notRun || trace.error || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
     const moved = `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`;
+    const ended = (cls, text) => `${callsHtml}<span class="chat-console-codeerr${cls}">${callsHtml ? " · " : ""}${text}</span>`;
     const statusHtml = deps.ccStartedOnly(trace, presentation) ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
-      : failed ? `${callsHtml}<span class="chat-console-codeerr">${deps.escapeHtml(/^Error: /.test(errorLine) ? errorLine : `Error: ${errorLine}`)}</span>`
-      : interrupted ? (total ? `Stopped, <b>${finished}</b> of <b>${total}</b> ${noun(total)} finished` : "Stopped")
+      : failed ? ended("", `Failed: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
+      : interrupted ? ended(" is-stopped", "Stopped")
       // A run moved to the background goes on after its turn; its result comes
       // as a delivery of its own, so this row keeps saying where it went.
       : deps.toolBackground(trace) && !trace.backgroundResult ? moved
@@ -365,6 +365,14 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>`,
         `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`, "done")}</div>` : "");
     return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full };
+  }
+
+// A failed run's error, short enough for its row: a syntax error names its
+// line, anything else is its first line, cut.
+function codeErrorShort(text) {
+    const line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
+    const at = line.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
+    return at ? `${at[2]} on line ${at[1]}` : deps.toolText(line.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
   }
 
 // One row of a tree of calls (run_code's, or a summary line's once opened):

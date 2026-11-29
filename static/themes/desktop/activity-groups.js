@@ -478,14 +478,14 @@ function scriptRowHtml(item, live, openMap) {
     const open = deps.stepOpenAt(openMap, key);
     const parts = deps.codeRunParts(trace);
     const total = parts.calls.length ? parts.calls.reduce((n, [, k]) => n + k, 0) : calls.length;
-    const finished = calls.filter((c) => ["done", "warning"].includes(deps.toolPresentation(c.trace, live).state)).length;
     // Steps, as the summary line counts them; a syntax error names its line.
     const steps = `${total} ${total === 1 ? "step" : "steps"}`;
     const notRun = deps.ccNotRun(trace);
     const error = String(notRun.replace(/^Not run: /, "") || trace.error || "failed").split("\n")[0];
     const at = error.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
-    const result = presentation.failed ? (at ? `${at[2]} on line ${at[1]}` : error)
-      : presentation.interrupted ? `${finished} of ${steps} done` : steps;
+    const why = at ? `${at[2]} on line ${at[1]}` : deps.ccClip(error.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
+    const result = presentation.failed ? (total ? `${steps} · ${why}` : why)
+      : presentation.interrupted ? `${steps} · stopped` : steps;
     // No description: the code's first line says what it is, as in Console.
     const name = trace.description || parts.code.split("\n").map((l) => l.trim()).find(Boolean) || "Script";
     // In the order they happened: the code, the calls it made, then what it
