@@ -508,7 +508,8 @@
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button.is-on { color: var(--on-brass, var(--ink)); background: var(--brass); }
 /* The code mode menu's options are labels of two words: one line each. */
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes button { flex: 1 0 auto; padding-inline: 0.6rem; white-space: nowrap; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes { grid-template-columns: repeat(3, max-content); }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes button { padding-inline: 0.55rem; white-space: nowrap; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:disabled { opacity: 0.45; cursor: not-allowed; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: 1px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-hint { margin: 0; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }

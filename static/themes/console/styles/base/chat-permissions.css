@@ -513,7 +513,8 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-perms-modes button:disabled { opacity: var(--con-disabled); cursor: not-allowed; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-perms-modes button:focus-visible { outline: var(--con-ring); outline-offset: var(--con-ring-off); }
 /* The code mode menu's options are labels of two words: one line each. */
-:where(html.is-chat-root[data-chat-view="console"]) .chat-code-menu .chat-perms-modes button { flex: 1 0 auto; padding-inline: 0.6rem; white-space: nowrap; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-code-menu .chat-perms-modes { grid-template-columns: repeat(3, max-content); }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-code-menu .chat-perms-modes button { padding-inline: 0.55rem; white-space: nowrap; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-perms-hint { margin: 0; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }
 /* Phones: a bottom sheet with the model picker's head, motion and
    swipe-to-close, as tall as its few rows (the model list needs the whole
