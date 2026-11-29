@@ -131,12 +131,19 @@ logger = logging.getLogger(__name__)
 # Before the command itself may come assignments (FOO=1 sudo), a ! and
 # wrappers with their options and plain values (env -i, nice -n 5,
 # timeout -s KILL 5, stdbuf -oL); a shell's -c may follow other options.
+# Programs that run a command from their arguments (strace -o log cmd,
+# nsenter -t 1 -m cmd, tmux new -d 'cmd', su -c cmd) may put any words first.
 _CMD_ASSIGN = r"(?:[A-Za-z_]\w*=\S*\s+)*"
 _CMD_WRAP_ARG = r"(?:-\S*|\d\S*|(?-i:[A-Z][A-Z0-9_]*))"
+_CMD_RUNNERS = (
+    r"strace|ltrace|script|tmux|screen|systemd-run|systemd-inhibit|nsenter|unshare|chroot|schroot|setpriv"
+    r"|bwrap|proot|firejail|flock|runuser|su|sg|dbus-launch|dbus-run-session|fakeroot|xvfb-run|valgrind"
+)
 _CMD_START = (
     r"(?:(?:^|[;&|(`{]|\$\()\s*(?:!\s*)?" + _CMD_ASSIGN
     + r"|\b(?:then|do|else|exec|command|builtin|xargs|env|nohup|time|nice|ionice|eval|setsid|busybox"
     r"|timeout|stdbuf|chrt|taskset|watch|unbuffer)(?:\s+" + _CMD_WRAP_ARG + r")*\s+" + _CMD_ASSIGN + r"['\"]?"
+    r"|(?<![\w.-])(?:" + _CMD_RUNNERS + r")(?:\s+[^\s;&|()`]+)*?\s+['\"]?"
     r"|\b(?:(?:ba|z|k|c|da|fi|tc|a)?sh(?:\.exe)?|pwsh|powershell(?:\.exe)?)\s+(?:-\S+\s+)*-[a-z]*c(?:ommand)?\s+['\"]?)"
 )
 _DENY = re.compile(
@@ -164,14 +171,28 @@ _DENY = re.compile(
     re.I | re.M,
 )
 _DENY_REMOTE = re.compile(_CMD_START + r"(?:ssh|scp|sftp)(?![\w-])", re.I | re.M)
+# A gated caller also asks for these words anywhere in a command, where no
+# command start shows that they run: a program can run them from its
+# arguments or a variable can (c=sudo; $c id). A false hit (man ssh) costs
+# one card, never a block.
+_DENY_WORD = re.compile(
+    r"(?<![\w.-])(?:sudo|doas|pkexec|su|ssh|scp|sftp|reboot|shutdown|halt|poweroff|telinit|mkfs(?:\.\w+)?)"
+    r"(?:\.exe)?(?!\w|[.-]\w)"
+    r"|(?<![\w.-])init\s+[06](?![\w.-])",
+    re.I,
+)
 RESERVED = frozenset({"local", "localhost", "127.0.0.1", ""})
 # Glob patterns are shell-quoted, so the only characters refused are those
 # that signal a shell pipeline or a regex/comma list rather than a glob.
 # Real names such as +page.svelte, @scope, "My File.md" are allowed.
 _GLOB_BAD = re.compile(r"[|;<>`$\"\\]")
 _GLOB_BAD_WIN = re.compile(r"[|;<>`$\"]")
+# shutdown.exe at a command start, by its path, or run by Start-Process
+# (saps, start) or cmd /c.
 _DENY_WIN = re.compile(
-    r"(?:Stop-Computer|Restart-Computer|(?:^|[;&|(])\s*shutdown(?:\.exe)?\b|Format-Volume|Clear-Disk)",
+    r"(?:Stop-Computer|Restart-Computer|Format-Volume|Clear-Disk"
+    r"|(?:(?:^|[;&|({])\s*|\b(?:start-process|saps|start)\s+(?:-\w+\s+)*|\bcmd(?:\.exe)?\s+(?:/\w+\s+)*/[ck]\s+)"
+    r"(?:[^\s;&|()'\"`]*[\\/])?shutdown(?:\.exe)?\b)",
     re.I | re.M,
 )
 _exec_times: dict[tuple[int, int], list[float]] = {}
@@ -606,6 +627,16 @@ def denied(command: str, *, windows: bool = False) -> str | None:
     return None
 
 
+def names_denied(command: str, *, windows: bool = False) -> str | None:
+    """A denylisted word anywhere in the command. Only for gated callers, where
+    it raises the ask card like a denylist hit; denied() stays the block."""
+    raw = command or ""
+    for text in (raw, _unquoted(raw, windows)):
+        if _DENY_WORD.search(text):
+            return "it names a privilege, remote or power command (sudo, ssh, reboot, ...)"
+    return None
+
+
 def _rate_ok(user_id: int, host_id: int) -> None:
     now = time.monotonic()
     key = (int(user_id), int(host_id))
@@ -785,6 +816,8 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         if too_long:
             return too_long, _error_rec(name, too_long, host=alias)
         deny_reason = denied(command, windows=windows) or ""
+        if not deny_reason and gate is not None:
+            deny_reason = names_denied(command, windows=windows) or ""
     if deny_reason and gate is None:
         return deny_reason, _error_rec(name, deny_reason, host=alias)
     if env_names:
@@ -2102,8 +2135,8 @@ async def browse(user_id: int, host_id: int, path: str = "") -> dict:
 
     try:
         conn = await ssh_pool.connection(user_id, host_id)
-        prefix = _shell_prefix(needle)
-        result = await conn.run(f"bash -lc {shlex.quote(prefix + ' && pwd && ls -1p')}", check=False, timeout=20)
+        script = _ssh_tool_script(needle, "pwd && ls -1p")
+        result = await conn.run(f"bash -lc {shlex.quote(script)}", check=False, timeout=20)
     except VaultLocked as exc:
         raise WorkspaceError("vault locked") from exc
     except WorkspaceError:
@@ -2113,7 +2146,9 @@ async def browse(user_id: int, host_id: int, path: str = "") -> dict:
         if failure is None:
             raise
         raise WorkspaceError(failure[0]) from exc
-    out = (result.stdout or "").strip()
+    # A login profile may print before the listing; only what follows the
+    # begin marker counts.
+    out = _strip_begin(_as_text(result.stdout)).strip()
     if result.exit_status not in (0, None) or not out:
         raise WorkspaceError("browse failed")
     lines = out.splitlines()
@@ -2379,8 +2414,15 @@ async def _sftp_publish(user_id, host_id, sftp, path: str, content: bytes, *, at
 
 async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None) -> None:
     """Directory not writable, file writable: truncate-and-write the file itself.
-    Only reached for an existing regular file; the version is re-checked first."""
-    if expected is not None and _sftp_version(await sftp.lstat(path)) != expected:
+    Only for an existing regular file, never through a symlink; the version is
+    re-checked first."""
+    try:
+        attrs = await sftp.lstat(path)
+    except Exception as exc:
+        raise _sftp_error(exc, path, "write") from exc
+    if stat.S_ISLNK(getattr(attrs, "permissions", 0) or 0):
+        raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
+    if expected is not None and _sftp_version(attrs) != expected:
         raise _changed_during_edit(path)
     # Truncation happens at open: keep the old bytes to put back if the write
     # then fails (ENOSPC, dropped connection). Unreadable file: no copy. The
@@ -2450,6 +2492,16 @@ async def _sftp_read_window(handle, offset: int, limit: int) -> tuple[bytes, boo
                 # A window that fills exactly at EOF is the whole rest of the file.
                 return bytes(result), len(block) > room or bool(await handle.read(1))
     raise WorkspaceError("read scan exceeds 64 MiB; narrow the file or use grep")
+
+
+def _not_utf8(data: bytes) -> bool:
+    """Not UTF-8 text; a character cut at the end of a read window is not
+    evidence of that."""
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(data)
+    except UnicodeDecodeError:
+        return True
+    return False
 
 
 def _decode_text(data: bytes) -> str:
@@ -2714,7 +2766,10 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
             if not raw and any(word in exc.detail.lower() for word in ("binary", "nul", "utf-8", "utf8")):
                 return await _image_read(user_id, host_id, alias, path, args)
             raise
-        if not raw and ("\x00" in source or file_images.image_magic(source.encode("latin-1", "replace"))):
+        # Text that merely starts like an image ("BMW ...", "GIF89a is ...")
+        # stays text: an image needs binary evidence too.
+        if not raw and ("\x00" in source or (
+                "\ufffd" in source and file_images.image_magic(source.encode("latin-1", "replace")))):
             return await _image_read(user_id, host_id, alias, path, args)
         if not raw and source.startswith(("\ufffd\ufffd\ufffd", r"\xff\xd8\xff", r"\u00ff\u00d8\u00ff")):
             result = await _image_read(user_id, host_id, alias, path, args, probe=True)
@@ -2788,7 +2843,7 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
             if listable:
                 raise WorkspaceError("path is a directory; use list_dir to list it") from exc
             raise _sftp_error(exc, path, "read") from exc
-    if not raw and isinstance(data, bytes) and (file_images.image_magic(data) or b"\x00" in data):
+    if not raw and isinstance(data, bytes) and (b"\x00" in data or (file_images.image_magic(data) and _not_utf8(data))):
         return await _image_read(user_id, host_id, alias, path, args)
     text = _decode_text(data) if isinstance(data, bytes) else str(data)
     lines = text.split("\n")
@@ -3339,6 +3394,8 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
             if not _sftp_missing(exc):
                 raise _sftp_error(exc, path, "write") from exc
             attrs = None
+        if attrs is not None and stat.S_ISLNK(attrs.permissions or 0):
+            raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
         expected = _sftp_version(attrs) if attrs is not None else None
         data = content.encode()
         try:
@@ -3486,6 +3543,8 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
         if not stat.S_ISREG(getattr(attrs, "permissions", 0) or 0):
             if stat.S_ISDIR(getattr(attrs, "permissions", 0) or 0):
                 raise WorkspaceError("target is a directory, not a file")
+            if stat.S_ISLNK(getattr(attrs, "permissions", 0) or 0):
+                raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
         expected = _sftp_version(attrs)
         if getattr(attrs, "size", 0) and attrs.size > _REPLACE_FILE_MAX:
             raise WorkspaceError(_too_large_edit())
@@ -3591,16 +3650,19 @@ async def load_project_agents(user_id, bound_host_id, bound_cwd: str = "", repor
             report["reason"] = "host"
         return _agents_fail(key, now, "host")
     chosen = pick_agents_name(listing_names(listing, listing_rec))
-    if chosen and not windows:
+    if chosen:
         # This read bypasses the permission gate, so an instruction file that
         # is a symlink out of the project (e.g. to ~/.ssh/id_ed25519) is
         # treated as absent rather than loaded into the system prompt.
-        real, real_root = await _realpaths(user_id, host_id, [posixpath.join(root or "~", chosen), root or "~"])
+        join, sep = (ntpath.join, "\\") if windows else (posixpath.join, "/")
+        real, real_root = await _realpaths(user_id, host_id, [join(root or "~", chosen), root or "~"])
         if not real or not real_root:
             if report is not None:
                 report["reason"] = "host"
             return _agents_fail(key, now, "host")
-        if not (real == real_root or real.startswith(real_root.rstrip("/") + "/")):
+        if windows:
+            real, real_root = ntpath.normcase(real), ntpath.normcase(real_root)
+        if not (real == real_root or real.startswith(real_root.rstrip(sep) + sep)):
             chosen = ""
     if not chosen:
         # A successful listing with no instruction file is a confirmed

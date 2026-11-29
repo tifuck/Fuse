@@ -98,6 +98,19 @@ def test_a_hard_linked_file_is_edited_in_place_so_every_name_sees_it(ssh_host):
     assert ssh_host.fs.text(alias) == "mode = prod\n"
 
 
+
+def test_a_symlink_to_a_hard_linked_file_is_never_written_through(ssh_host):
+    path = ssh_host.fs.write(f"{ssh_host.root}/config.ini", "mode = dev\n")
+    ssh_host.fs.link(path, f"{ssh_host.root}/config.copy")
+    ssh_host.fs.symlink(path, f"{ssh_host.root}/config.link")
+
+    for name, args in (("write_file", {"path": "config.link", "content": "mode = prod\n"}),
+                       ("search_replace", {"path": "config.link", "old_string": "dev", "new_string": "prod"})):
+        text, rec = asyncio.run(workspace.execute(
+            name, json.dumps(args), user_id=ssh_host.uid, bound_host_id=ssh_host.host_id, bound_cwd=ssh_host.root))
+        assert rec["status"] == "error" and "regular file" in text, (name, text)
+    assert ssh_host.fs.text(path) == "mode = dev\n"
+
 def test_windows_paths_are_confined_to_the_windows_root(fresh_db, monkeypatch):
     from app import agent_hub
     from tests.core.helpers import quick_user

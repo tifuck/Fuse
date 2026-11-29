@@ -390,3 +390,65 @@ def test_the_fake_host_itself_refuses_unconfined_paths(ssh_host):
     for path in ("relative.txt", "~/x", "/srv/app/../etc/passwd", "//etc/passwd"):
         with pytest.raises(AssertionError, match="FakeFS refuses"):
             ssh_host.fs.check(path)
+
+
+@pytest.mark.parametrize("machine", ["ssh_host", "agent_host"])
+def test_text_that_starts_like_an_image_is_read_as_text(machine, request):
+    h = request.getfixturevalue(machine)
+    put(h, "cars.md", "BMW 3 series\n")
+    put(h, "formats.txt", "GIF89a is a format\n")
+
+    body, rec = call(h, "read_file", path="cars.md")
+    assert rec["status"] == "done" and body.startswith("1: BMW 3 series"), body
+    body, rec = call(h, "read_file", path="formats.txt", offset=1)
+    assert rec["status"] == "done" and body.startswith("1: GIF89a is a format"), body
+
+
+def test_a_chatty_login_profile_does_not_become_the_browsed_folder(ssh_host):
+    from app.workspace_ops import transport
+
+    ssh_host.fs.makedirs(posixpath.join(ssh_host.root, "src"))
+    ssh_host.shell.on("pwd && ls -1p", out=f"Welcome to box\n{transport._SSH_BEGIN}\n{ssh_host.root}\nsrc/\nREADME.md\n")
+
+    view = asyncio.run(workspace.browse(ssh_host.uid, ssh_host.host_id, ssh_host.root))
+
+    assert view["path"] == ssh_host.root
+    assert [(e["name"], e["kind"]) for e in view["entries"]] == [("src", "dir"), ("README.md", "file")]
+
+
+def test_windows_project_instructions_that_link_out_of_the_project_are_not_loaded(fresh_db, monkeypatch):
+    import ntpath
+
+    from tests.core.helpers import quick_user
+
+    uid = quick_user()
+    host_id = make_host(uid, "win", auth_type="agent", agent_os="windows", agent_version="1.9.0")
+    root = "C:\\Proj"
+    asked, reals = [], {}
+
+    async def listing(*a, **kw):
+        return "AGENTS.md\n", {"status": "done"}
+
+    async def realpaths(user_id, hid, paths):
+        asked.append(paths)
+        return [reals.get(p) for p in paths]
+
+    async def read(*a, **kw):
+        return "From host win:\nBe kind.", {"status": "done", "next_offset": None}
+
+    monkeypatch.setattr(workspace, "_list", listing)
+    monkeypatch.setattr(workspace, "_realpaths", realpaths)
+    monkeypatch.setattr(workspace, "_read", read)
+
+    def load():
+        workspace._agents_cache.clear()
+        report = {}
+        return asyncio.run(workspace.load_project_agents(uid, host_id, root, report)), report["reason"]
+
+    reals.update({ntpath.join(root, "AGENTS.md"): "C:\\Users\\me\\.ssh\\id_ed25519", root: "c:\\proj"})
+    assert load() == (("", ""), "missing")
+    assert asked[-1] == ["C:\\Proj\\AGENTS.md", root]
+    reals[ntpath.join(root, "AGENTS.md")] = "C:\\PROJ\\AGENTS.md"  # inside, whatever the case
+    assert load() == (("AGENTS.md", "Be kind."), "loaded")
+    reals[ntpath.join(root, "AGENTS.md")] = None  # unresolved: fail closed
+    assert load()[1] == "host"

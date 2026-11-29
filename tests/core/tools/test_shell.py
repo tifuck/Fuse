@@ -128,6 +128,41 @@ def test_the_denylist_sees_through_quoting_and_covers_power_and_privilege_comman
         assert workspace.denied(command, windows=True) is None, command
 
 
+# Pure strings for the matcher only: programs that run a command from their
+# arguments, which put options and values before it.
+RUNNER_BYPASSES = ("strace -f sudo reboot", "script -qc 'sudo reboot' /dev/null", "tmux new-session -d 'sudo reboot'",
+                   "systemd-run reboot", "nsenter -t 1 -m reboot", "strace -o /dev/null shutdown -h now",
+                   "chroot /mnt sudo id", "flock /tmp/x.lock poweroff", "su -c 'halt'", "unshare -r ssh host",
+                   "bwrap --bind / / --dev /dev reboot", "runuser -u bob -- sudo id", "/usr/bin/strace -e trace=all poweroff")
+WINDOWS_RUNNER_BYPASSES = ("Start-Process shutdown -ArgumentList '/s'", "saps -FilePath shutdown.exe", "cmd /c shutdown /r",
+                           "& 'C:\\Windows\\System32\\shutdown.exe' /s", "Invoke-Command { shutdown /s }")
+
+
+def test_the_denylist_sees_commands_run_by_other_programs():
+    for command in RUNNER_BYPASSES:
+        assert workspace.denied(command), command
+    for command in WINDOWS_RUNNER_BYPASSES:
+        assert workspace.denied(command, windows=True), command
+    for command in ("strace -f ls", "tmux ls", "python script.py", "echo the script reboots", "flock /tmp/x.lock make"):
+        assert workspace.denied(command) is None, command
+    for command in ("Start-Process notepad", "Get-WinEvent -LogName System"):
+        assert workspace.denied(command, windows=True) is None, command
+
+
+def test_a_denylisted_word_anywhere_asks_a_gated_caller_but_blocks_no_one():
+    # A variable can run what no command start shows; so can any program.
+    for command in ("cmd=sudo; $cmd id", "c=s\\udo; $c id", "foo-wrapper --run reboot", "man ssh", "grep sudo notes.txt",
+                    "echo reboot", "mkfs.ext4 -n x", "telinit q", "x init 6"):
+        assert workspace.names_denied(command), command
+        if command.startswith(("cmd=", "c=", "foo", "man", "grep", "echo")):
+            assert workspace.denied(command) is None, command  # gateless callers run it as before
+    for command in ("ssh-keygen -l -f key.pub", "cat ~/.ssh/config", "git log --oneline", "cat reboot.txt", "make sudoku",
+                    "ls ./halt-notes", "openssh --version"):
+        assert workspace.names_denied(command) is None, command
+    assert workspace.names_denied("Get-Content C:\\logs\\shutdown.log", windows=True) is None
+    assert workspace.names_denied("cmd /c shutdown.exe /s", windows=True)
+
+
 def test_denylisted_commands_are_never_sent_to_a_host(ssh_host):
     for command in DESTRUCTIVE:
         text, rec = run_async(tool(ssh_host, "run_terminal_command", command=command))
