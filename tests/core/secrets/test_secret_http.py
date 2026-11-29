@@ -25,7 +25,7 @@ def waiting_chat(uid):
     secret_guard.offer(uid, 1, "box", secret_scan.find(".env", f"OPENAI_API_KEY={OPENAI}\nDB_PASSWORD={PASSWORD}\n"))
     woken = []
     event = SimpleNamespace(set=lambda: woken.append(True))
-    secret_guard._waits[pk] = (uid, event, SimpleNamespace(call_soon_threadsafe=lambda fn: fn()))
+    secret_guard._waits[pk] = [(uid, event, SimpleNamespace(call_soon_threadsafe=lambda fn: fn()))]
     return thread["id"], pk, woken
 
 

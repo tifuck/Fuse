@@ -655,43 +655,54 @@ def decide(user_id: int, protect, *, shown=None, never: bool = False) -> int:
     return done
 
 
-# The turn that waits on an offer: thread id -> (user id, event, its loop).
-_waits: dict[int, tuple] = {}
+# The turns that wait on an offer: thread id -> [(user id, event, its loop)].
+_waits: dict[int, list] = {}
+_waits_lock = threading.Lock()
 
 
 def _wake(user_id: int) -> None:
-    for uid, event, loop in list(_waits.values()):
-        if uid == int(user_id):
+    with _waits_lock:
+        waiters = [w for group in _waits.values() for w in group if w[0] == int(user_id)]
+    for _uid, event, loop in waiters:
+        try:
             loop.call_soon_threadsafe(event.set)  # decisions arrive on worker threads
+        except RuntimeError:  # its loop has closed
+            pass
 
 
 def waiting(user_id: int, thread_id: int) -> bool:
-    hit = _waits.get(int(thread_id or 0))
-    return bool(hit and hit[0] == int(user_id))
+    with _waits_lock:
+        return any(w[0] == int(user_id) for w in _waits.get(int(thread_id or 0), ()))
 
 
 async def wait_for_decision(user_id: int, thread_id: int, timeout: float = _WAIT_S) -> str:
     """Hold a turn until the user settles the open offers: "decided" or "timeout"."""
     event = asyncio.Event()
     key = int(thread_id or 0)
-    _waits[key] = (int(user_id), event, asyncio.get_running_loop())
+    waiter = (int(user_id), event, asyncio.get_running_loop())
+    with _waits_lock:
+        _waits.setdefault(key, []).append(waiter)
     try:
         deadline = asyncio.get_running_loop().time() + timeout
         while await asyncio.to_thread(has_offers, user_id):
             left = deadline - asyncio.get_running_loop().time()
             if left <= 0:
                 return "timeout"
-            event.clear()
             try:
                 # Re-read now and then: a decision from another worker or a
                 # deleted account must not leave the turn waiting.
                 await asyncio.wait_for(event.wait(), min(left, 15.0))
             except asyncio.TimeoutError:
                 pass
+            event.clear()  # before the next read: a decision after it sets it again
         return "decided"
     finally:
-        if _waits.get(key, (None, None, None))[1] is event:
-            _waits.pop(key, None)
+        with _waits_lock:
+            group = _waits.get(key, [])
+            if waiter in group:
+                group.remove(waiter)
+            if not group:
+                _waits.pop(key, None)
 
 
 # -- settings -------------------------------------------------------------------------

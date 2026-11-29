@@ -529,3 +529,23 @@ def test_a_waiting_turn_resumes_when_the_owner_decides(fresh_db):
     secret_guard.set_switches(uid, offer_on=False)
     assert not secret_guard.has_offers(uid)
     assert run_async(secret_guard.wait_for_decision(uid, 42, timeout=0.05)) == "decided"
+
+
+def test_every_turn_waiting_on_a_chat_is_woken_and_a_closed_loop_is_skipped(fresh_db):
+    uid = quick_user()
+    secret_guard.offer(uid, 1, "box", secret_scan.find(".env", f"API_TOKEN={STRIPE}\n"))
+    dead = asyncio.new_event_loop()
+    dead.close()
+    secret_guard._waits[43] = [(uid, SimpleNamespace(set=lambda: None), dead)]  # a turn whose loop is gone
+
+    async def body():
+        waits = [asyncio.ensure_future(secret_guard.wait_for_decision(uid, 42)) for _ in range(2)]
+        await asyncio.sleep(0)  # both are registered before their first read
+        await asyncio.to_thread(secret_guard.decide, uid, [secret_guard.offers(uid)[0]["id"]])
+        return await asyncio.wait_for(asyncio.gather(*waits), 5)
+
+    try:
+        assert run_async(body()) == ["decided", "decided"]
+        assert not secret_guard.waiting(uid, 42)
+    finally:
+        secret_guard._waits.pop(43, None)
