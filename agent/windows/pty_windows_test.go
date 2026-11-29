@@ -45,6 +45,43 @@ func TestPtyEnvBlockSetsTerm(t *testing.T) {
 	}
 }
 
+// abandon frees a reader blocked in ReadFile on a pipe nobody writes to.
+func TestSyncReaderAbandonCancelsRead(t *testing.T) {
+	var r, w windows.Handle
+	if err := windows.CreatePipe(&r, &w, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(w)
+	readers := make(chan *syncReader, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer windows.CloseHandle(r)
+		sr := lockSyncReader()
+		readers <- sr
+		buf := make([]byte, 16)
+		for !sr.stopped() {
+			var n uint32
+			if windows.ReadFile(r, buf, &n, nil) != nil {
+				return
+			}
+			readers <- sr
+		}
+	}()
+	sr := <-readers
+	var n uint32
+	if err := windows.WriteFile(w, []byte{1}, &n, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-readers // the first read returned; the next one blocks
+	sr.abandon(done)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("blocked read was not cancelled")
+	}
+}
+
 // A real shell on a pseudo console: its output arrives on our pipe end and
 // its exit code is reported. Needs Windows 10 1809+.
 func TestConPTYSpawn(t *testing.T) {

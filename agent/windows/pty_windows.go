@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -90,6 +92,53 @@ func ptyEnvBlock() []uint16 {
 
 func ptyCoord(cols, rows int) windows.Coord {
 	return windows.Coord{X: int16(cols), Y: int16(rows)}
+}
+
+var procCancelSynchronousIo = modKernel32.NewProc("CancelSynchronousIo")
+
+// syncReader lets another goroutine end the blocking ReadFile of the
+// goroutine that made it (CancelSynchronousIo on its thread). That goroutine
+// stays locked to its OS thread for good, so the thread ends with it and a
+// late cancel can never hit another goroutine's I/O.
+type syncReader struct {
+	thread windows.Handle
+	stop   atomic.Bool
+}
+
+// lockSyncReader runs on the reading goroutine, before its first read.
+func lockSyncReader() *syncReader {
+	runtime.LockOSThread()
+	th, _ := windows.OpenThread(windows.THREAD_TERMINATE, false, windows.GetCurrentThreadId())
+	return &syncReader{thread: th}
+}
+
+// stopped says the reader should return instead of reading again.
+func (r *syncReader) stopped() bool { return r.stop.Load() }
+
+// abandon ends the reader: it stops before its next read, and a read
+// already blocked is cancelled, again until done closes (a read may start
+// between two cancels). The thread handle is released after.
+func (r *syncReader) abandon(done <-chan struct{}) {
+	r.stop.Store(true)
+	go func() {
+		defer r.release()
+		for {
+			if r.thread != 0 {
+				procCancelSynchronousIo.Call(uintptr(r.thread))
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
+}
+
+func (r *syncReader) release() {
+	if r.thread != 0 {
+		windows.CloseHandle(r.thread)
+	}
 }
 
 // conPTY is a shell on a pseudo console. inW and outR are our ends of the
@@ -252,11 +301,14 @@ func (s *session) ptyOpen(id string, msg map[string]any, cancel <-chan struct{})
 func (s *session) ptyPump(p *ptySlot, c *conPTY, cancel <-chan struct{}) (code uint32, reaped bool) {
 	h := s.ptys
 	readDone := make(chan struct{})
+	readers := make(chan *syncReader, 1)
 	go func() {
 		defer close(readDone)
 		defer windows.CloseHandle(c.outR)
+		r := lockSyncReader()
+		readers <- r
 		buf := make([]byte, ptyFrameMax)
-		for {
+		for !r.stopped() {
 			// Closing: read on and discard until the pipe breaks, or
 			// ClosePseudoConsole blocks on its final frame.
 			want := h.waitRoom(p)
@@ -273,6 +325,7 @@ func (s *session) ptyPump(p *ptySlot, c *conPTY, cancel <-chan struct{}) (code u
 			}
 		}
 	}()
+	reader := <-readers
 	go func() {
 		defer windows.CloseHandle(c.inW)
 		for {
@@ -346,13 +399,19 @@ func (s *session) ptyPump(p *ptySlot, c *conPTY, cancel <-chan struct{}) (code u
 				<-exited
 				windows.CloseHandle(proc)
 			}(exited, c.proc)
+			reader.abandon(readDone)
 			return 0, false
 		}
 	}
 	select {
 	case <-readDone:
+		reader.release()
 	case <-time.After(10 * time.Second):
 		log.Printf("fuse-agent: terminal %s console did not close", p.id)
+		// The reader could wait in ReadFile for good: cancelling it closes
+		// outR, which also breaks the console host's last write, so a hung
+		// ClosePseudoConsole returns and frees the console.
+		reader.abandon(readDone)
 	}
 	windows.GetExitCodeProcess(c.proc, &code)
 	windows.CloseHandle(c.proc)
