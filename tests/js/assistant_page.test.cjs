@@ -1,0 +1,183 @@
+// Assistant page (static/assistant/app/): the pure parts. Brief links and
+// markdown, board cards and requests, the avatar's state, the question and
+// proposal cards, the socket reducer, live patches and the setup flow.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const md = () => import('../../static/assistant/app/md.js');
+const state = () => import('../../static/assistant/app/state.js');
+const live = () => import('../../static/assistant/app/live.js');
+const flow = () => import('../../static/assistant/app/setup-flow.js');
+
+test('brief links: fuse:chat opens a chat, web links a tab, anything else is text', async () => {
+  const { renderMarkdown, linkTarget } = await md();
+  assert.deepEqual(linkTarget('fuse:chat/AbC_12-x'), { kind: 'chat', id: 'AbC_12-x' });
+  assert.equal(linkTarget('fuse:chat/../x'), null);
+  assert.equal(linkTarget('javascript:alert(1)'), null);
+  assert.deepEqual(linkTarget('https://example.com/a'), { kind: 'web', href: 'https://example.com/a' });
+  const html = renderMarkdown('[hako](fuse:chat/Hk12ab) failed. See [x](javascript:alert(1)) <b>no</b>');
+  assert.match(html, /<a class="as-link" href="\/chat\?t=Hk12ab" data-chat="Hk12ab">hako<\/a> failed\./);
+  assert.ok(!html.includes('javascript:'));
+  assert.ok(html.includes('&lt;b&gt;no&lt;/b&gt;'));
+  const web = renderMarkdown('[docs](https://example.com/d)');
+  assert.match(web, /target="_blank" rel="noopener noreferrer"/);
+});
+
+test('markdown renders blocks the replies use', async () => {
+  const { renderMarkdown } = await md();
+  const html = renderMarkdown('# Title\n\n- one\n- [x] two\n\n\x60\x60\x60\ncode <x>\n\x60\x60\x60\n\n| a | b |\n|---|--:|\n| 1 | 2 |');
+  assert.match(html, /<h3>Title<\/h3>/);
+  assert.match(html, /<ul class="is-tight"><li><p>one<\/p><\/li><li><span class="as-task is-done"/);
+  assert.match(html, /<pre><code>code &lt;x&gt;<\/code><\/pre>/);
+  assert.match(html, /<td style="text-align:right">2<\/td>/);
+});
+
+const board = {
+  needs: [
+    { kind: 'ask', public_id: 'Ask12345', title: 'pg-api', detail: 'rm -rf /var/log/old', ref: 'ask1', actions: ['allow', 'deny', 'open'], at: '2026-11-29T10:00:00Z' },
+    { kind: 'failed', public_id: 'Fail1234', title: 'hako', detail: 'Interrupted', ref: 'run9', actions: ['resume', 'open'], at: '2026-11-29T09:00:00Z' },
+    { kind: 'unread', public_id: 'Done1234', title: 'gnome [topbar]', detail: 'Finished', ref: null, actions: ['open'], at: '' },
+    { kind: 'held', public_id: 'Held1234', title: 'q', detail: '1 queued', ref: null, actions: ['send', 'open'], at: '' },
+    { kind: 'notice', public_id: null, title: 'Fuse was updated', detail: '', ref: 3, actions: ['dismiss'], at: '' },
+  ],
+  moving: [{ kind: 'run', public_id: 'Run12345', title: 'bench', detail: 'Working', ref: 'r1', actions: ['stop', 'open'], at: '' }],
+};
+
+test('card actions: destructive allow and stop hold to confirm; held opens; requests use chat routes', async () => {
+  const { cardActions, actionRequest } = await state();
+  const [ask, failed, , held, notice] = board.needs;
+  assert.deepEqual(cardActions(ask).map((a) => [a.id, Boolean(a.hold)]), [['allow', true], ['deny', false]]);
+  assert.equal(cardActions({ ...ask, detail: 'ls -la' })[0].hold, false);
+  assert.deepEqual(cardActions(failed).map((a) => a.id), ['resume']);
+  assert.deepEqual(cardActions(held).map((a) => a.id), ['open']);
+  assert.deepEqual(cardActions(board.moving[0]), [{ id: 'stop', label: 'Stop', hold: true }]);
+  assert.deepEqual(cardActions(board.needs[2]).map((a) => a.id), ['open']);
+  assert.deepEqual(actionRequest(ask, 'allow'), { url: '/chat/threads/Ask12345/permissions/ask1', body: { action: 'allow' } });
+  assert.deepEqual(actionRequest(failed, 'resume'), { url: '/chat/runs/run9/resume', body: null });
+  assert.deepEqual(actionRequest(board.moving[0], 'stop'), { url: '/chat/runs/r1/cancel', body: null });
+  assert.deepEqual(actionRequest(notice, 'dismiss'), { url: '/chat/notices/3/dismiss', body: null });
+  assert.equal(actionRequest(notice, 'allow'), null);
+});
+
+test('board fallback brief names chats as links and escapes titles', async () => {
+  const { briefFallback } = await state();
+  const text = briefFallback(board.needs, board.moving);
+  assert.match(text, /^\[pg-api\]\(fuse:chat\/Ask12345\) is waiting for your OK\./);
+  assert.match(text, /\[hako\]\(fuse:chat\/Fail1234\) failed\./);
+  assert.match(text, /\[gnome \\\[topbar\\\]\]\(fuse:chat\/Done1234\) finished\./);
+  assert.match(text, /\[bench\]\(fuse:chat\/Run12345\) is still working\./);
+  assert.equal(briefFallback([], []), 'All quiet. Nothing needs you right now.');
+});
+
+test('avatar state: flash, thinking, needs, sleeping in quiet hours, working, idle', async () => {
+  const { avatarState, inQuiet, boardFlash } = await state();
+  const at = (h, m = 0) => { const d = new Date(2026, 10, 29, h, m); return d; };
+  const base = { flash: null, thinking: false, waiting: 0, moving: 0, quiet: null, now: at(12) };
+  assert.equal(avatarState(base), 'idle');
+  assert.equal(avatarState({ ...base, moving: 2 }), 'working');
+  assert.equal(avatarState({ ...base, moving: 2, waiting: 1 }), 'needs');
+  assert.equal(avatarState({ ...base, waiting: 1, thinking: true }), 'thinking');
+  assert.equal(avatarState({ ...base, thinking: true, flash: 'done' }), 'done');
+  const quiet = { from: '23:00', to: '07:00' };
+  assert.equal(avatarState({ ...base, quiet, now: at(2), moving: 1 }), 'sleeping');
+  assert.equal(inQuiet(quiet, at(23, 30)), true);
+  assert.equal(inQuiet(quiet, at(7)), false);
+  assert.equal(inQuiet({ from: '09:00', to: '17:00' }, at(12)), true);
+  const failedNow = { needs: [...board.needs, { kind: 'failed', ref: 'x', public_id: 'Zz123456', at: '1' }], moving: board.moving };
+  assert.equal(boardFlash(board, failedNow), 'error');
+  assert.equal(boardFlash(board, { needs: board.needs, moving: [] }), 'done');
+  assert.equal(boardFlash(board, board), null);
+});
+
+test('question card: last unanswered ask_user, from args or a JSON result', async () => {
+  const { askOf, pendingQuestion } = await state();
+  const call = { id: 'c1', name: 'ask_user', args: { question: 'Keep the backup?', options: ['Keep', 'Delete', 7, ''], chat: 'Mc123456' } };
+  assert.deepEqual(askOf(call), { id: 'c1', question: 'Keep the backup?', options: ['Keep', 'Delete'], chat: 'Mc123456' });
+  assert.equal(askOf({ id: 'c2', name: 'ask_user', output: '{"question":"Q?","options":["A","B"],"chat":"bad id!"}' }).chat, null);
+  assert.equal(askOf({ id: 'c3', name: 'web_search', args: { question: 'x' } }), null);
+  const msgs = [
+    { id: 'm1', role: 'user', content: 'hi' },
+    { id: 'm2', role: 'assistant', content: '', tools: [call] },
+  ];
+  assert.equal(pendingQuestion(msgs).messageId, 'm2');
+  assert.equal(pendingQuestion([...msgs, { id: 'm3', role: 'user', content: '[Fuse] wake' }]).id, 'c1');
+  assert.equal(pendingQuestion([...msgs, { id: 'm3', role: 'user', content: 'Keep' }]), null);
+});
+
+test('proposal card: only a complete, signed proposal; settled ones leave the list', async () => {
+  const { proposalOf, threadNeeds } = await state();
+  const p = { id: 'p1', action: 'send_to_chat', summary: 'Tell minecraft to keep it.', args: { chat: 'x' }, sig: 'abc' };
+  assert.deepEqual(proposalOf({ output: JSON.stringify({ proposal: p }) }), p);
+  assert.equal(proposalOf({ output: JSON.stringify({ proposal: { ...p, sig: '' } }) }), null);
+  assert.equal(proposalOf({ output: JSON.stringify({ proposal: { ...p, action: 'rm' } }) }), null);
+  assert.equal(proposalOf({ output: 'not json' }), null);
+  const msgs = [{ id: 'm', role: 'assistant', tools: [{ id: 't', name: 'send_to_chat', output: JSON.stringify({ proposal: p }) }] }];
+  assert.deepEqual(threadNeeds(msgs, {}).map((i) => [i.kind, i.title]), [['proposal', 'Tell minecraft to keep it.']]);
+  assert.deepEqual(threadNeeds(msgs, { p1: { state: 'dismissed' } }), []);
+});
+
+test('reducer: own run streams, ends with a flash and a re-read; other chats re-read the board until the brain sends it', async () => {
+  const { initialModel, reduce } = await state();
+  let model = initialModel({ thread: { id: 'Me123456' }, profile: { name: 'Quill' }, board });
+  model.thread = { id: 'Me123456', revision: 3, run: null, messages: [{ id: 'a1', role: 'assistant', content: '', tools: [] }] };
+  let out = reduce(model, { type: 'run.started', thread_id: 'Me123456', payload: { run_id: 'r', message_id: 'a1' } });
+  assert.deepEqual(out.effects, ['thread']);
+  assert.equal(out.model.thread.run.id, 'r');
+  out = reduce(out.model, { type: 'run.progress', thread_id: 'Me123456', payload: { message_id: 'a1', events: [{ fuse: { event: 'message.patch', content: { from: 0, text: 'Hel' } } }] } });
+  assert.deepEqual(out.effects, []);
+  assert.equal(out.model.thread.messages[0].content, 'Hel');
+  out = reduce(out.model, { type: 'run.progress', thread_id: 'Me123456', payload: { message_id: 'a1', events: [{ fuse: { event: 'message.patch', content: { from: 9, text: 'x' } } }] } });
+  assert.deepEqual(out.effects, ['thread']);
+  out = reduce(out.model, { type: 'run.failed', thread_id: 'Me123456', payload: { message_id: 'a1' } });
+  assert.deepEqual(out.effects, ['flash:error', 'thread']);
+  assert.equal(out.model.thread.run, null);
+  assert.deepEqual(reduce(model, { type: 'run.completed', thread_id: 'Other123', payload: {} }).effects, ['board']);
+  out = reduce(model, { type: 'assistant.board', payload: { board: { needs: [], moving: [] } } });
+  assert.equal(out.model.boardLive, true);
+  assert.deepEqual(out.effects, ['flash:done']);
+  assert.deepEqual(reduce(out.model, { type: 'run.completed', thread_id: 'Other123', payload: {} }).effects, []);
+  assert.equal(reduce(model, { type: 'assistant.updated', payload: { profile: { name: 'Pip' } } }).model.profile.name, 'Pip');
+  assert.deepEqual(reduce(model, { type: 'assistant.brief', payload: { text: 'x' } }).effects, ['brief']);
+});
+
+test('live patches: segments, tools and raw deltas', async () => {
+  const { applyProgress } = await live();
+  const msg = { content: 'ab', segments: [{ type: 'content', text: 'ab' }], tools: [] };
+  assert.equal(applyProgress(msg, { events: [{ fuse: { event: 'message.patch', content: { from: 2, text: 'cd' }, segments: { texts: [{ index: 0, from: 2, text: 'cd' }], append: [{ type: 'tool', id: 't1' }], base: 1 } } }] }), true);
+  assert.equal(msg.content, 'abcd');
+  assert.deepEqual(msg.segments, [{ type: 'content', text: 'abcd' }, { type: 'tool', id: 't1' }]);
+  applyProgress(msg, { events: [{ fuse: { event: 'tool', id: 't1', name: 'ask_user', status: 'running' } }] });
+  applyProgress(msg, { tools: [{ id: 't1', status: 'done', output: 'ok' }] });
+  assert.deepEqual(msg.tools, [{ id: 't1', name: 'ask_user', status: 'done', output: 'ok' }]);
+  applyProgress(msg, { events: [{ choices: [{ delta: { content: '!' } }] }] });
+  assert.equal(msg.content, 'abcd!');
+  assert.equal(applyProgress(msg, { events: [{ fuse: { event: 'message.patch', segments: { from: 9, items: [] } } }] }), false);
+});
+
+test('setup flow: steps save only what changed, done sets setup_done', async () => {
+  const { startFlow, stepPatch, go, stepId, progress, markSaved, shuffleLook, STEPS } = await flow();
+  const profile = { name: 'Quill', avatar: { v: 1, style: 'cube', animal: 'ghost', palette: 'snow', accessory: 'none', motion: 'lively' },
+    settings: { level: 'read', involvement: 'important', quiet: null, features: { brief: true, push: true, answer_asks: false, memory: true } } };
+  let f = startFlow(profile);
+  assert.equal(stepId(f), 'meet');
+  assert.equal(stepPatch('meet', f.draft, f.saved), null);
+  f.draft.name = '  Pip ';
+  assert.deepEqual(stepPatch('meet', f.draft, f.saved), { profile: { name: 'Pip' } });
+  f = markSaved(f, { profile: { name: 'Pip' } });
+  assert.equal(stepPatch('meet', f.draft, f.saved), null);
+  f.draft.avatar.animal = 'frog';
+  assert.deepEqual(stepPatch('look', f.draft, f.saved).avatar.animal, 'frog');
+  f.draft.settings.level = 'suggest';
+  assert.deepEqual(stepPatch('reach', f.draft, f.saved), { profile: { settings: { level: 'suggest' } } });
+  f.draft.settings.quiet = { from: '22:00', to: '07:00' };
+  assert.deepEqual(stepPatch('involve', f.draft, f.saved), { profile: { settings: { quiet: { from: '22:00', to: '07:00' } } } });
+  f.draft.settings.features.answer_asks = true;
+  assert.deepEqual(stepPatch('features', f.draft, f.saved), { profile: { settings: { features: { answer_asks: true } } } });
+  assert.deepEqual(stepPatch('done', f.draft, f.saved), { profile: { setup_done: true } });
+  assert.equal(stepId(go(f, 99)), 'done');
+  assert.equal(go(f, -5).step, 0);
+  assert.equal(progress(go(f, STEPS.length)), 1);
+  const catalog = { ids: { styles: ['dot', 'cube'], animals: ['cat', 'ghost'], palettes: ['mint', 'custom'], accessories: ['none', 'cap'] }, favorites: { styles: ['dot'], animals: ['cat'] } };
+  const look = shuffleLook(catalog, profile.avatar, () => 0.1);
+  assert.deepEqual(look, { v: 1, style: 'dot', animal: 'cat', palette: 'mint', accessory: 'cap', motion: 'lively' });
+});
