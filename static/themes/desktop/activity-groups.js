@@ -484,8 +484,8 @@ function scriptRowHtml(item, live, openMap) {
     const error = String(notRun.replace(/^Not run: /, "") || trace.error || "failed").split("\n")[0];
     const at = error.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
     const why = at ? `${at[2]} on line ${at[1]}` : deps.ccClip(error.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
-    const result = presentation.failed ? (total ? `${steps} · ${why}` : why)
-      : presentation.interrupted ? `${steps} · stopped` : steps;
+    const end = presentation.failed ? `failed: ${why}` : presentation.interrupted ? "stopped" : "";
+    const result = `${presentation.failed && !total ? "" : `<span>${deps.escapeHtml(steps)}</span>`}${end ? `<span class="dk-script-end">${deps.escapeHtml(end)}</span>` : ""}`;
     // No description: the code's first line says what it is, as in Console.
     const name = trace.description || parts.code.split("\n").map((l) => l.trim()).find(Boolean) || "Script";
     // In the order they happened: the code, the calls it made, then what it
@@ -510,7 +510,7 @@ function scriptRowHtml(item, live, openMap) {
     const said = (trace.description ? deps.rowSentence(deps.ccFlat(trace.description), presentation, false, Boolean(notRun)) : null)
       || (notRun ? { lead: "Did not run", rest: name } : null);
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described">${said ? `<span class="chat-tool-action">${deps.escapeHtml(said.lead)}</span>` : ""}<span class="chat-console-val">${deps.escapeHtml(said ? said.rest : name)}</span></span>` +
-      `<span class="chat-console-result-text">${deps.escapeHtml(result)}</span>`;
+      `<span class="chat-console-result-text">${result}</span>`;
     return (
       `<li class="chat-step is-console-call is-dk-script is-${presentation.state}${open ? " is-console-expanded" : ""}" data-tool="run_code" data-state="${presentation.state}" data-step="${deps.escapeHtml(key)}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +

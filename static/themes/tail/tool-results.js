@@ -325,10 +325,10 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const notRun = deps.ccNotRun(trace);
     const errorLine = String(notRun || trace.error || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
-    const ended = (cls, text) => `${total ? callsHtml : ""}<span class="chat-console-codeerr${cls}">${total ? " · " : ""}${text}</span>`;
+    const ended = (cls, text) => `${total ? callsHtml : ""}<span class="chat-console-codeerr${cls}">${text}</span>`;
     const statusHtml = notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
-      : failed ? ended("", `Failed: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
-      : interrupted ? ended(" is-stopped", "Stopped")
+      : failed ? ended("", `failed: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
+      : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes as a delivery of its own.
       : running && deps.toolBackground(trace) && !trace.backgroundResult
         ? `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`
