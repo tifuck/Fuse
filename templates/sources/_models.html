@@ -1,6 +1,10 @@
     <details class="panel provider-models" data-or-scope>
       <summary><b>{{ ml.label }} models</b> <span class="usage-sub" data-ml-summary>{{ ml.on }} of {{ ml.rows|length }} on</span></summary>
-      <section class="or-models or-cols-{{ 'priced' if ml.priced else 'plain' }}" data-or-models data-prefs="/sources/models/{{ ml.provider }}" data-label="{{ ml.label }}">
+      {% if ml.sorts|length > 1 %}
+      {{ routing_section('/sources/models/' ~ ml.provider, ml.label, {'sort': ml.sort}, ml.sorts) }}
+      {% endif %}
+      {% set cols = ('priced' if ml.priced else 'plain') ~ ('-pins' if ml.pins else '') %}
+      <section class="or-models or-cols-{{ cols }}" data-or-models data-prefs="/sources/models/{{ ml.provider }}"{% if ml.pins %} data-endpoint="{{ ml.pins }}"{% endif %} data-label="{{ ml.label }}">
         {% if ml.groups|length > 1 %}
         <div class="or-groups">
           {% for g in ml.groups %}
@@ -17,6 +21,7 @@
             <button type="button" class="on" data-or-view="all" aria-pressed="true">All</button>
             <button type="button" data-or-view="on" aria-pressed="false">On</button>
             <button type="button" data-or-view="off" aria-pressed="false">Off</button>
+            {% if ml.pins %}<button type="button" data-or-view="pinned" aria-pressed="false">Pinned</button>{% endif %}
           </div>
           <div class="or-bulk" role="group" aria-label="Every {{ ml.label }} model">
             <button type="button" class="btn sm ghost" data-ml-all="1">All on</button>
@@ -25,10 +30,10 @@
           <span class="or-count" data-or-count aria-live="polite"></span>
         </div>
         <div class="or-scroll">
-          {% if ml.priced %}<div class="or-head" aria-hidden="true"><span></span><span>Model</span><span>Input /M</span><span>Output /M</span></div>{% endif %}
+          {% if ml.priced or ml.pins %}<div class="or-head" aria-hidden="true"><span></span><span>Model</span>{% if ml.priced %}<span>Input /M</span><span>Output /M</span>{% endif %}{% if ml.pins %}<span>Providers</span>{% endif %}</div>{% endif %}
           <ul class="or-list" data-or-list>
             {% for r in ml.rows %}
-            <li class="or-row{% if r.on %} is-on{% endif %}" data-or-row data-id="{{ r.id }}" data-group="{{ r.group }}">
+            <li class="or-row{% if r.on %} is-on{% endif %}" data-or-row data-id="{{ r.upstream or r.id }}" data-model="{{ r.id }}" data-group="{{ r.group }}"{% if ml.pins %} data-pinned="{{ r.pinned }}"{% endif %}>
               <div class="or-row-main">
                 <label class="or-toggle" title="Show in my model picker">
                   <input type="checkbox" role="switch" data-or-model{% if r.on %} checked{% endif %} aria-label="Enable {{ r.id }}">
@@ -40,6 +45,11 @@
                 {% if ml.priced %}
                 {% if r.input == 0 and r.output == 0 %}<span class="or-row-in or-free">Free</span><span class="or-row-out"></span>{% else %}<span class="or-row-in">{{ usd_m(r.input) }}</span><span class="or-row-out">{{ usd_m(r.output) }}</span>{% endif %}
                 {% endif %}
+                {% if ml.pins %}
+                <button type="button" class="or-prov-btn" data-or-providers aria-expanded="false">
+                  <span data-or-pin-label>{% if r.pinned %}{{ r.pinned }} pinned{% else %}Providers{% endif %}</span>
+                </button>
+                {% endif %}
               </div>
             </li>
             {% endfor %}
@@ -47,5 +57,7 @@
         </div>
         <p class="or-empty" data-or-empty hidden>No models match.</p>
         {% if ml.priced %}<p class="or-foot">{{ ml.label }} bills your key per token: list prices per million tokens.</p>{% endif %}
+        {% if ml.pins %}<p class="or-foot">Open <b>Providers</b> on a model to see who serves it, at what price and speed, and pin the ones you trust.</p>{% endif %}
       </section>
+      {% if ml.pins %}{% include "sources/_provider_drawer.html" %}{% endif %}
     </details>

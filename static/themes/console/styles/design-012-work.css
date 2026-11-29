@@ -195,7 +195,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecount { color: var(--mist); }
 /* A failed script reads like a finished one: its grey count line, then the
-   error on one line of its own (cut short; the Source row holds all of it).
+   error on one line of its own (cut short; the Error row holds all of it).
    Its calls keep their own colours. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-error > .chat-console-hang-body > .chat-console-result-text {
   color: color-mix(in srgb, var(--mist) 58%, var(--ink));

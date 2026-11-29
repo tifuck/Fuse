@@ -27,7 +27,7 @@ from ..chat_tools import ARTIFACT_TOOL_IDS
 
 from .parsing import _ARG_LIMIT_FILE, _ARG_OVERFLOW
 from .stream import _SENTINEL, HEARTBEAT_S
-from .tool_jobs import (MAX_TOOL_CALLS, TOOL_RESULT_CHARS, ToolJob, _keep_calls_tail, _redact_tool_args, _running_event,
+from .tool_jobs import (CODE_RESULT_CHARS, MAX_TOOL_CALLS, ToolJob, _keep_calls_tail, _redact_tool_args, _running_event,
                         jobs_from_calls)
 
 logger = logging.getLogger(__name__)
@@ -544,7 +544,7 @@ async def run_tools(
             job.text, job.trace = text, {**job.trace, **trace, "id": job.event_id,
                                       "duration_ms": trace.get("duration_ms", latency_ms), "call_duration_ms": latency_ms}
             if job.name == "run_code" and not job.parent:
-                if len(text or "") > TOOL_RESULT_CHARS:
+                if len(text or "") > CODE_RESULT_CHARS:
                     # The model gets the head; the whole text stays readable for a while.
                     job.result_id = code_mode.keep((user_id, thread_id), text)
                 from .. import secret_guard

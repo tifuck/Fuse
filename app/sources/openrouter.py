@@ -13,6 +13,7 @@ from ..config import settings
 from ..crypto import encrypt
 from ..proxy import openai_chat
 from . import http_pool
+from ..providers import routing
 from .base import ChatResult
 from .pool_pick import auth_failure_confirmed, forget_error
 
@@ -432,12 +433,12 @@ _providers: tuple[float, dict[str, dict]] | None = None
 # Precision floor -> the quantizations OpenRouter may route to ("fp8" covers
 # mxfp8). Closed models and many hosts publish none ("unknown"), so those
 # stay allowed unless the user also skips them.
-PRECISIONS = {"fp8": ("fp8", "fp16", "bf16", "fp32"), "fp16": ("fp16", "bf16", "fp32")}
+PRECISIONS = routing.PRECISIONS
 
 
 def provider_prefs(user_id: int | None) -> dict:
     """{"data_collection": "deny"|None, "zdr": bool, "min_precision": None|"fp8"|"fp16",
-    "precision_unknown": bool, "models": {upstream: [slugs]}}"""
+    "precision_unknown": bool, "sort": one of routing.SORTS, "models": {upstream: [slugs]}}"""
     owned = user_credential(user_id) if user_id else None
     raw = owned[1].get("provider_prefs") if owned else None
     raw = raw if isinstance(raw, dict) else {}
@@ -452,6 +453,7 @@ def provider_prefs(user_id: int | None) -> dict:
         "zdr": raw.get("zdr") is True,
         "min_precision": raw.get("min_precision") if raw.get("min_precision") in PRECISIONS else None,
         "precision_unknown": raw.get("precision_unknown") is not False,
+        "sort": routing.clean_sort(raw.get("sort")),
         "models": clean,
     }
 
@@ -481,16 +483,18 @@ def set_precision(user_id: int, *, floor: str | None, allow_unknown: bool) -> bo
     return _save_provider_prefs(user_id, prefs)
 
 
+def set_sort(user_id: int, sort: str) -> bool:
+    """The provider order: a routing.SORTS value ("" is OpenRouter's balanced default)."""
+    prefs = provider_prefs(user_id)
+    prefs["sort"] = routing.clean_sort(sort)
+    return _save_provider_prefs(user_id, prefs)
+
+
 def precision_ok(quantization: str, prefs: dict | None) -> bool:
     """Whether the floor lets a provider serving this quantization ("" when
     it publishes none) take requests."""
-    floor = (prefs or {}).get("min_precision")
-    if floor not in PRECISIONS:
-        return True
-    q = (quantization or "unknown").lower()
-    if q == "unknown":
-        return (prefs or {}).get("precision_unknown", True)
-    return q.removeprefix("mx") in PRECISIONS[floor]
+    prefs = prefs or {}
+    return routing.precision_ok(quantization, prefs.get("min_precision"), prefs.get("precision_unknown", True))
 
 
 def set_model_providers(user_id: int, upstream: str, slugs: list[str]) -> bool:
@@ -506,7 +510,7 @@ def set_model_providers(user_id: int, upstream: str, slugs: list[str]) -> bool:
     return _save_provider_prefs(user_id, prefs)
 
 
-def _provider_routing(prefs: dict | None, upstream: str) -> dict:
+def _provider_routing(prefs: dict | None, upstream: str, order: list[str] | None = None) -> dict:
     if not prefs:
         return {}
     out: dict = {}
@@ -517,10 +521,39 @@ def _provider_routing(prefs: dict | None, upstream: str) -> dict:
         out["data_collection"] = "deny"
     if prefs.get("zdr"):
         out["zdr"] = True
-    floor = prefs.get("min_precision")
-    if floor in PRECISIONS:
-        out["quantizations"] = list(PRECISIONS[floor]) + (["unknown"] if prefs.get("precision_unknown", True) else [])
+    allowed = routing.quantizations(prefs.get("min_precision"), prefs.get("precision_unknown", True))
+    if allowed:
+        out["quantizations"] = allowed
+    sort = prefs.get("sort")
+    if sort in ("price", "throughput", "latency"):
+        out["sort"] = sort
+    elif sort == "quality" and order:
+        out["order"] = list(order)
     return out
+
+
+def quality_order(rows: list[dict], prefs: dict, upstream: str) -> list[str]:
+    """Endpoint tags, best first: the allowed endpoints of this model ranked
+    by routing.ranked(..., "quality"). Pinned providers narrow the list."""
+    pins = set((prefs.get("models") or {}).get(upstream) or [])
+    endpoints = [
+        {**v, "name": row["name"], "tag": v.get("tag") or row["slug"]}
+        for row in rows
+        if not pins or row["slug"] in pins
+        for v in row["variants"]
+        if precision_ok(v["quantization"], prefs)
+    ]
+    tags = [e["tag"] for e in routing.ranked(endpoints, "quality")]
+    return list(dict.fromkeys(tags))[: routing.ORDER_MAX]
+
+
+async def _order_for(upstream: str, prefs: dict) -> list[str] | None:
+    """The explicit order "quality" sends; None when the endpoints are not
+    at hand within a short wait (OpenRouter's default routing then serves)."""
+    if prefs.get("sort") != "quality":
+        return None
+    rows = await routing.bounded(fetch_model_endpoints(upstream))
+    return quality_order(rows, prefs, upstream) if rows else None
 
 
 async def fetch_providers() -> dict[str, dict]:
@@ -556,6 +589,14 @@ def _per_million(value) -> float | None:
     return round(rate * 1_000_000, 4)
 
 
+def _p50(value) -> float | None:
+    """A last-30-minutes stat: a number, or percentiles of which p50 is used."""
+    if isinstance(value, dict):
+        value = value.get("p50")
+    stat = _as_float(value)
+    return round(stat, 2) if stat is not None and stat >= 0 else None
+
+
 def _parse_endpoints(items, directory: dict[str, dict]) -> list[dict]:
     """One row per routable provider slug; the cheapest endpoint leads."""
     by_slug: dict[str, dict] = {}
@@ -578,6 +619,8 @@ def _parse_endpoints(items, directory: dict[str, dict]) -> list[dict]:
             "cache_read": _per_million(pricing.get("input_cache_read")),
             "uptime": _as_float(item.get("uptime_last_30m")),
             "up": item.get("status") in (0, None),
+            "throughput": _p50(item.get("throughput_last_30m")),
+            "latency": _p50(item.get("latency_last_30m")),
         }
         row = by_slug.setdefault(
             slug,
@@ -599,6 +642,10 @@ def _parse_endpoints(items, directory: dict[str, dict]) -> list[dict]:
         row["up"] = any(v["up"] for v in row["variants"])
         uptimes = [v["uptime"] for v in row["variants"] if v["uptime"] is not None]
         row["uptime"] = round(max(uptimes), 1) if uptimes else None
+        speeds = [v["throughput"] for v in row["variants"] if v["throughput"] is not None]
+        waits = [v["latency"] for v in row["variants"] if v["latency"] is not None]
+        row["throughput"] = max(speeds) if speeds else None
+        row["latency"] = min(waits) if waits else None
     rows.sort(key=lambda r: (r["input"] is None, (r["input"] or 0) + (r["output"] or 0), r["name"].lower()))
     return rows
 
@@ -917,7 +964,8 @@ def denied_reason(model: str, user_id: int | None, catalog: dict | None = None) 
 
 
 def _chat_payload(
-    body: dict, upstream: str, *, free: bool, session_id: str | None = None, prefs: dict | None = None
+    body: dict, upstream: str, *, free: bool, session_id: str | None = None, prefs: dict | None = None,
+    order: list[str] | None = None,
 ) -> dict:
     payload = dict(body)
     payload["model"] = upstream
@@ -951,7 +999,12 @@ def _chat_payload(
         payload.setdefault("cache_control", {"type": "ephemeral", "ttl": "1h"})
     caller_provider = payload.get("provider")
     provider = dict(caller_provider) if isinstance(caller_provider, dict) else {}
-    for key, value in _provider_routing(prefs, upstream).items():
+    ours = _provider_routing(prefs, upstream, order)
+    if "sort" in provider or "order" in provider:
+        # The caller already chose how to rank providers; one ranking only.
+        ours.pop("sort", None)
+        ours.pop("order", None)
+    for key, value in ours.items():
         provider.setdefault(key, value)
     if free:
         max_price = dict(provider.get("max_price")) if isinstance(provider.get("max_price"), dict) else {}
@@ -997,8 +1050,9 @@ class OpenRouterSource:
                 model=upstream,
             )
         cred, extra, key, _via = picked
+        prefs = provider_prefs(user_id)
         payload = _chat_payload(
-            body, upstream, free=free, session_id=session_id, prefs=provider_prefs(user_id)
+            body, upstream, free=free, session_id=session_id, prefs=prefs, order=await _order_for(upstream, prefs)
         )
         reasoning = payload.get("reasoning")
         if rec and (rec.get("reasoning") or {}).get("mandatory") and isinstance(reasoning, dict) and reasoning.get("effort") == "none":

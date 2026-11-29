@@ -1,12 +1,11 @@
 /* Model lists, routing and provider pins on Sources: OpenRouter's and
    NanoGPT's panels and every provider's list (sources/_models.html). */
-.or-group { border: 0; margin: 0; padding: 0; min-width: 0; }
-.or-group legend { padding: 0; margin-bottom: 0.15rem; color: var(--mute); font-size: 0.78rem; }
 .or-switch { display: flex; flex-direction: row; align-items: flex-start; gap: 0.75rem; padding: 0.5rem 0; cursor: pointer; }
 .or-switch > span { display: grid; gap: 0.12rem; min-width: 0; }
 .or-switch b { font-weight: 500; font-size: 0.9rem; color: var(--mist); }
 .or-switch small { color: var(--mute); font-size: 0.78rem; line-height: 1.35; }
 .or-switch code { font-size: 0.72rem; }
+.or-switch[hidden] { display: none; }
 .or-switch:has(input:disabled) { cursor: default; }
 .or-switch input:disabled + span { opacity: 0.55; }
 .or-switch input, .or-toggle input {
@@ -24,7 +23,7 @@
 .or-switch input:checked, .or-toggle input:checked { border-color: var(--brass); background: var(--brass); }
 .or-switch input:checked::after, .or-toggle input:checked::after { background: var(--ink); transform: translate(0.88rem, -50%); }
 .or-switch input:focus-visible, .or-toggle input:focus-visible,
-.or-prov-btn:focus-visible, .or-seg button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.or-prov-btn:focus-visible, .or-seg button:focus-visible, .or-choice:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .or-switch input:disabled, .or-toggle input:disabled { opacity: 0.5; cursor: default; }
 
 /* The key: who it is, then three readings side by side. */
@@ -43,13 +42,41 @@
 .or-section-title { margin: 0; color: var(--mist); font: 600 0.95rem/1.3 var(--mono); }
 .or-section-title span { margin-left: 0.5rem; color: var(--mute); font-size: 0.72rem; font-weight: 400; }
 
-/* Routing: switches and the precision floor in columns that wrap. */
-.or-routing { display: grid; gap: 0.5rem; padding: 1rem 1.15rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.or-routing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.4rem 2rem; }
-.or-floor { display: grid; justify-items: start; gap: 0.4rem; padding: 0.5rem 0; }
-.or-floor-label { color: var(--mist); font-size: 0.9rem; font-weight: 500; }
-.or-floor small { color: var(--mute); font-size: 0.78rem; line-height: 1.35; }
-.or-floor code { font-size: 0.72rem; }
+/* Routing: the rule in one sentence, then one row per setting (what it
+   means on the left, the choices on the right; stacked when narrow). */
+.or-routing { display: grid; padding: 0 1.15rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.or-routing-head { display: grid; gap: 0.35rem; padding: 1rem 0 0.9rem; }
+.or-rule {
+  margin: 0; padding-left: 0.7rem; border-left: 2px solid var(--brass);
+  color: var(--mist); font-size: 0.95rem; line-height: 1.45; max-width: 68ch;
+}
+.or-rule:empty { display: none; }
+.or-routing-note { margin: 0 0 0.9rem; color: var(--mute); font-size: 0.8rem; line-height: 1.45; max-width: 72ch; }
+.or-set {
+  display: grid; grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr); gap: 0.6rem 1.5rem;
+  padding: 0.9rem 0; border-top: 1px solid var(--line);
+}
+.or-set-text { display: grid; align-content: start; gap: 0.2rem; }
+.or-set-text b { color: var(--mist); font-size: 0.88rem; font-weight: 500; }
+.or-set-text small { color: var(--mute); font-size: 0.75rem; line-height: 1.4; }
+.or-set-text code { font-size: 0.7rem; }
+.or-set-ctl { display: grid; gap: 0.25rem; min-width: 0; }
+.or-set-ctl > .or-switch:first-child { padding-top: 0; }
+.or-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.4rem), 1fr)); gap: 0.4rem; }
+.or-choices-3 { max-width: 30rem; }
+.or-choice {
+  display: grid; align-content: start; gap: 0.15rem; min-height: 3.4rem; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--mute);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: border-color var(--dur-hover) ease, background-color var(--dur-hover) ease;
+}
+.or-choice b { color: var(--mist); font-size: 0.84rem; font-weight: 500; }
+.or-choice small { font-size: 0.72rem; line-height: 1.3; }
+.or-choice:hover { border-color: color-mix(in srgb, var(--mist) 30%, transparent); }
+.or-choice.on { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, transparent); }
+.or-choice.on b { color: var(--brass); }
+.or-choice:disabled { cursor: default; }
+.provider-models > .or-routing { margin-bottom: 0.9rem; }
 
 .or-models { display: grid; gap: 0.7rem; min-width: 0; }
 .or-models-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.4rem 1rem; }
@@ -84,6 +111,8 @@
 .or-models.or-cols-noprov { --or-cols: 2.4rem minmax(0, 1fr) 4.5rem 5.25rem 5.25rem; }
 .or-models.or-cols-priced { --or-cols: 2.4rem minmax(0, 1fr) 5.25rem 5.25rem; }
 .or-models.or-cols-plain { --or-cols: 2.4rem minmax(0, 1fr); }
+.or-models.or-cols-plain-pins { --or-cols: 2.4rem minmax(0, 1fr) 7.75rem; }
+.or-models.or-cols-priced-pins { --or-cols: 2.4rem minmax(0, 1fr) 5.25rem 5.25rem 7.75rem; }
 .or-scroll {
   max-height: min(70vh, 46rem); overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
@@ -138,8 +167,10 @@
   animation: or-open var(--dur-2) var(--ease-glide);
 }
 @keyframes or-open { from { opacity: 0; transform: translateY(-4px); } }
+.or-drawer-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.2rem 1rem; }
 .or-drawer-note { margin: 0; color: var(--mute); font-size: 0.82rem; }
 .or-drawer-title { margin: 0; color: var(--mist); font-size: 0.88rem; font-weight: 500; }
+.or-drawer-order { margin: 0; color: var(--mute); font-size: 0.76rem; }
 :where(html:not(.is-chat-root)) .or-drawer-note.bad { color: var(--fault); }
 .or-prov-scroll { overflow-x: auto; }
 .or-prov { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -152,8 +183,20 @@
 .or-prov tr.is-below td:not(:first-child) { opacity: 0.5; }
 :where(html:not(.is-chat-root)) .or-prov .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(html:not(.is-chat-root)) .or-prov th.num { font-family: inherit; }
-.or-prov-quant { font-family: var(--mono); font-size: 0.72rem; color: var(--mute); white-space: nowrap; }
-.or-prov tr.is-below .or-prov-quant { color: var(--fault); }
+.or-prov-check { width: 1.6rem; }
+.or-prov-name { display: grid; gap: 0.25rem; min-width: 9rem; }
+.or-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.or-tags:empty { display: none; }
+.or-tag {
+  padding: 0.05rem 0.4rem; border: 1px solid var(--line); border-radius: 999px;
+  color: color-mix(in srgb, var(--mist) 80%, transparent); font: 0.64rem/1.4 var(--mono); white-space: nowrap;
+}
+.or-tag.quiet { color: var(--mute); }
+.or-tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.or-tag.bad { color: var(--fault); border-color: color-mix(in srgb, var(--fault) 40%, transparent); }
+.or-tag.or-first { color: var(--ink); border-color: var(--brass); background: var(--brass); }
+.or-prov.no-cache .or-c-cache, .or-prov.no-ctx .or-c-ctx,
+.or-prov.no-speed .or-c-speed, .or-prov.no-wait .or-c-wait { display: none; }
 .or-prov input {
   appearance: none; -webkit-appearance: none; width: 1.05rem; height: 1.05rem; margin: 0; cursor: pointer;
   border: 1px solid var(--line); border-radius: 5px; background: var(--raise);
@@ -173,6 +216,7 @@
   .or-models.or-cols-noprov { --or-cols: 2.4rem minmax(0, 1fr) 4.75rem 4.75rem; }
   .or-row-ctx, .or-head .or-h-ctx { display: none; }
   .or-drawer { margin-left: 0.85rem; }
+  .or-set { grid-template-columns: minmax(0, 1fr); }
 }
 /* A phone: the name takes the first line; prices and Providers share the second. */
 @container pools (max-width: 34rem) {
@@ -184,9 +228,26 @@
   .or-row-in:not(.or-free)::before { content: "in "; color: var(--mute); }
   .or-row-out:not(:empty)::before { content: "out "; color: var(--mute); }
   .or-prov-btn { grid-column: 5; grid-row: 2; min-height: 2.25rem; }
-  .or-drawer { margin: 0 0.4rem 0.5rem; }
-  .or-prov th:nth-child(6), .or-prov td:nth-child(6),
-  .or-prov th:nth-child(7), .or-prov td:nth-child(7) { display: none; }
+  .or-drawer { margin: 0 0.4rem 0.5rem; padding: 0.7rem; }
+  /* Choices as a list: name on the left, what it does on the right. */
+  .or-choices { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
+  .or-choices-3 { max-width: none; }
+  .or-choice { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; min-height: 2.75rem; align-content: center; padding: 0.55rem 0.75rem; }
+  .or-choice b { flex: 0 0 auto; }
+  .or-choice small { text-align: right; }
+  /* Providers as cards: check and name on top, the stats in a 3-up grid. */
+  .or-prov thead { display: none; }
+  .or-prov, .or-prov tbody { display: block; }
+  .or-prov tr { display: grid; grid-template-columns: 1.6rem repeat(3, minmax(0, 1fr)); gap: 0.35rem 0.6rem; padding: 0.6rem 0.25rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .or-prov tr:last-child { border-bottom: 0; }
+  .or-prov td { padding: 0; border: 0; }
+  .or-prov .or-prov-check { grid-row: 1 / span 4; grid-column: 1; padding-top: 0.1rem; }
+  .or-prov .or-prov-name { grid-column: 2 / -1; min-width: 0; }
+  .or-prov td.num { grid-column: auto; text-align: left; font-size: 0.78rem; }
+  .or-prov td.num::before { content: attr(data-k); display: block; color: var(--mute); font: 0.62rem/1.3 var(--sans, inherit); }
+  .or-prov.no-cache .or-c-cache, .or-prov.no-ctx .or-c-ctx,
+  .or-prov.no-speed .or-c-speed, .or-prov.no-wait .or-c-wait { display: none; }
+  .or-drawer-actions .btn { min-height: 2.5rem; }
   .or-count { margin-left: 0; }
   :where(html:not(.is-chat-root)) .or-row-name { white-space: normal; overflow-wrap: anywhere; }
   .or-row-id { white-space: normal; overflow-wrap: anywhere; }
@@ -196,7 +257,5 @@
   .or-switch input::after, .or-toggle input::after { transition: none; }
 }
 
-/* Group labels read as small mono captions, like the rest of the page. */
-.or-group legend { font: 0.62rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
 .or-switch b { font-size: 0.82rem; }
 .or-switch small { font-size: 0.72rem; }

@@ -1,0 +1,22 @@
+{# The provider ledger a model row opens (OpenRouter, NanoGPT, Experiential
+   Labs): drawn by openDrawer in static/app.js from <endpoint>/providers. #}
+<template data-or-drawer-tpl>
+  <div class="or-drawer" data-or-drawer>
+    <div class="or-drawer-head">
+      <p class="or-drawer-title" data-or-drawer-title></p>
+      <p class="or-drawer-order" data-or-drawer-order></p>
+    </div>
+    <p class="or-drawer-note" data-or-drawer-note>Loading providers…</p>
+    <div class="or-prov-scroll">
+      <table class="or-prov" hidden>
+        <thead><tr><th scope="col"><span class="visually-hidden">Allow</span></th><th scope="col">Provider</th><th scope="col" class="num">Input $/M</th><th scope="col" class="num">Output $/M</th><th scope="col" class="num or-c-cache">Cache $/M</th><th scope="col" class="num or-c-ctx">Context</th><th scope="col" class="num or-c-speed">Speed</th><th scope="col" class="num or-c-wait">First token</th><th scope="col" class="num">Uptime</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="or-drawer-actions" hidden>
+      <button type="button" class="btn sm" data-or-save>Save</button>
+      <button type="button" class="btn sm ghost" data-or-any>Use any provider</button>
+      <span class="or-drawer-hint" data-or-hint aria-live="polite"></span>
+    </div>
+  </div>
+</template>

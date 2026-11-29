@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from . import chats
 from .chat_schema import MSG_MAX
+from .code_mode import PART_CHARS, VALUE_CHARS
 
 _ROLES = {"user", "assistant"}
 _MSG_MAX = MSG_MAX  # a request may replay the whole transcript
@@ -320,12 +321,18 @@ _CODE_COST = (
     "what the next decision could plausibly need (the files a search will point to, the likely next checks), and "
     "come back when the next step depends on what this one shows.\n"
 )
+# What a value shows and what stays: a model that is told to return little pages
+# through what it kept, one slice a step (production, 2026-11-28).
 _CODE_KEEP = (
-    "- Keep what you read: names a snippet defines at its top level stay for later run_code calls in this chat, and "
-    "so does a value whether you return it or not, until the REPL restarts (the next result says so). Return what "
-    "you want to read now (findings with path:line, not whole files) and keep the rest in variables to slice or "
-    "search later instead of reading it again; `preview(out, 2000)` shows the start of a long output without taking "
-    "all of it into your context.\n"
+    f"- What comes back: a value shows up to {PART_CHARS:,} characters of each string or key and {VALUE_CHARS:,} in "
+    "all; more is cut head and tail, with a marker naming the characters that are missing. To read files whole, "
+    "return them under a key each in one snippet (`({a: await read_file(\"a.py\"), b: await read_file(\"b.py\")})`), "
+    "not a piece a step; when a few facts will do, return the matching lines with path:line.\n"
+    "- Keep what you read: names a snippet defines at its top level stay for later run_code calls in this chat, "
+    "until the REPL restarts (the next result says so), so keep big data in a variable instead of reading it "
+    "again. A snippet that makes no call is still a round trip: when you go back to data you hold, ask everything "
+    "you still need of it in one snippet, a key per question. `preview(out, 2000)` shows the start of a long output "
+    "without taking all of it into your context.\n"
 )
 _CODE_HOW = (
     "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"

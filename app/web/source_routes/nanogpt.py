@@ -16,7 +16,7 @@ from ...config import settings
 from ...security import limiter
 from ...sources import invalidate_model_cache
 from ...sources import nanogpt as nanogpt_mod
-from ...providers import logins
+from ...providers import logins, routing
 from ..deps import _pool_flash, logger, require_user
 from .sign_in import revoke
 
@@ -216,19 +216,36 @@ def _by_id() -> dict:
 
 @router.post("/sources/nanogpt/settings")
 async def nanogpt_settings(request: Request):
-    """free_models is the subscription-models switch (the shared list UI's name)."""
+    """free_models is the subscription-models switch (the shared list UI's name);
+    sort, min_precision and precision_unknown steer pay-as-you-go requests."""
     user, body, err = await _owner_json(request)
     if err:
         return err
     sub = body.get("free_models")
     paid_all = body.get("paid_all")
+    sort, floor, unknown = body.get("sort"), body.get("min_precision"), body.get("precision_unknown")
+    if sort is not None and sort not in routing.SORTS:
+        return JSONResponse({"error": "Unknown provider order."}, status_code=400)
+    if floor is not None and floor != "" and floor not in routing.PRECISIONS:
+        return JSONResponse({"error": "Unknown precision."}, status_code=400)
+    if isinstance(sort, str) or isinstance(floor, str) or isinstance(unknown, bool):
+        nanogpt_mod.set_routing(
+            user["id"],
+            sort=sort if isinstance(sort, str) else None,
+            floor=(floor or None) if isinstance(floor, str) else False,
+            allow_unknown=unknown if isinstance(unknown, bool) else None,
+        )
     prefs = nanogpt_mod.set_model_switches(
         user["id"],
         subscription=sub if isinstance(sub, bool) else None,
         paid_all=paid_all if isinstance(paid_all, bool) else None,
     )
-    invalidate_model_cache("nanogpt")
-    return JSONResponse({"free_models": prefs["subscription"], "paid_all": prefs["paid_all"]})
+    if isinstance(sub, bool) or isinstance(paid_all, bool):
+        invalidate_model_cache("nanogpt")
+    steer = prefs["routing"]
+    return JSONResponse({"free_models": prefs["subscription"], "paid_all": prefs["paid_all"],
+                         "sort": steer["sort"], "min_precision": steer["min_precision"] or "",
+                         "precision_unknown": steer["precision_unknown"]})
 
 
 @router.get("/sources/nanogpt/providers")
@@ -244,8 +261,13 @@ async def nanogpt_model_providers(request: Request, model: str = ""):
     rows = await nanogpt_mod.fetch_model_providers(model)
     if rows is None:
         return JSONResponse({"error": "NanoGPT is not reachable right now."}, status_code=503)
-    selected = nanogpt_mod.model_prefs(user["id"])["providers"].get(model) or []
-    return JSONResponse({"providers": rows, "selected": selected})
+    prefs = nanogpt_mod.model_prefs(user["id"])
+    steer = prefs["routing"]
+    rows = [{**row, "below_floor": not routing.precision_ok(row["quantization"], steer["min_precision"],
+                                                             steer["precision_unknown"])} for row in rows]
+    rows = sorted(routing.ranked(rows, steer["sort"]), key=lambda row: row["below_floor"])
+    return JSONResponse({"providers": rows, "selected": prefs["providers"].get(model) or [], "sort": steer["sort"],
+                         "min_precision": steer["min_precision"] or ""})
 
 
 @router.post("/sources/nanogpt/providers")

@@ -141,9 +141,25 @@ window.fuseAnnounce = function fuseAnnounce(text, assertive) {
 // Model lists on Sources, one per provider: each row turns one model on or
 // off for this user, a group switch or All on/off sets every model of the
 // group (rows stay editable after), all through data-prefs
-// (/sources/models/<provider>). OpenRouter and NanoGPT add provider pins, and
-// OpenRouter its routing (privacy switches, precision floor), under their own
-// data-endpoint.
+// (/sources/models/<provider>). A list with data-endpoint (OpenRouter,
+// NanoGPT, Experiential Labs) opens a provider drawer per row; a scope with
+// [data-or-settings] has provider routing (order, precision floor, privacy)
+// saved to that URL.
+const ORDER_TEXT = {
+  "": (who) => `${who} weighs price, speed and uptime`,
+  price: () => "Cheapest provider first",
+  throughput: () => "Fastest provider first",
+  latency: () => "Quickest-to-start provider first",
+  quality: () => "Highest precision first, then cheapest",
+};
+const ORDER_NOTE = {
+  "": (who) => `Listed by price; ${who} weighs price, speed and uptime per request.`,
+  price: () => "In the order your requests try them: cheapest first.",
+  throughput: () => "In the order your requests try them: fastest first.",
+  latency: () => "In the order your requests try them: quickest to start first.",
+  quality: () => "In the order your requests try them: highest precision, healthy, then cheapest.",
+};
+
 document.querySelectorAll("[data-or-models]").forEach(function modelListSettings(root) {
   const scope = root.closest("[data-or-scope]") || root;
   const base = root.dataset.endpoint || "/sources/openrouter";
@@ -196,7 +212,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       row.hidden = !match;
       if (match) shown += 1;
     });
-    count.textContent = `${on} enabled · ${shown} shown`;
+    count.textContent = shown === rows.length ? `${on} of ${rows.length} on` : `${on} of ${rows.length} on, ${shown} shown`;
     if (summary) summary.textContent = `${on} of ${rows.length} on`;
     empty.hidden = shown > 0;
   }
@@ -206,9 +222,18 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     row.classList.toggle("is-on", on);
   }
 
-  // Routing (OpenRouter): account settings, not model choices. Switches send
-  // their state; the precision buttons send their value ("" is any).
-  if (settings) {
+  function closeOpenDrawers() {
+    rows.forEach((row) => { if (row.classList.contains("is-open")) closeDrawer(row); });
+  }
+
+  // Routing: account settings, not model choices. Switches send their
+  // state; the choice buttons send their value ("" is the provider's default).
+  if (settings && !settings.dataset.orBound) {
+    settings.dataset.orBound = "1";
+    const url = settings.dataset.orSettings;
+    const who = settings.dataset.label || label;
+    const rule = settings.querySelector("[data-or-rule]");
+    const unknownRow = settings.querySelector("[data-or-unknown]");
     const controls = () => Array.from(settings.querySelectorAll("[data-or-setting]"));
     const read = () => {
       const state = {};
@@ -218,6 +243,16 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       });
       return state;
     };
+    const describe = (state) => {
+      const parts = [(ORDER_TEXT[state.sort || ""] || ORDER_TEXT[""])(who) + "."];
+      if (state.min_precision) {
+        const floor = state.min_precision === "fp16" ? "Only 16-bit weights" : "Only FP8 or better";
+        parts.push(floor + (state.precision_unknown ? ", or unpublished." : "."));
+      }
+      if (state.zdr) parts.push("Zero data retention only.");
+      else if (state.data_collection_deny) parts.push("Skips providers that may keep prompts.");
+      return parts.join(" ");
+    };
     const show = (state) => {
       controls().forEach((el) => {
         const key = el.dataset.orSetting;
@@ -225,21 +260,23 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
         if (el.type === "checkbox") {
           el.checked = Boolean(state[key]);
         } else {
-          const on = state[key] === el.value;
+          const on = (state[key] || "") === el.value;
           el.classList.toggle("on", on);
           el.setAttribute("aria-pressed", on ? "true" : "false");
         }
       });
-      const unknown = settings.querySelector('[data-or-setting="precision_unknown"]');
-      if (unknown) unknown.disabled = !state.min_precision;
+      if (unknownRow) unknownRow.hidden = !state.min_precision;
+      if (rule) rule.textContent = describe(state);
     };
     let saved = read();
+    show(saved);
     async function save(key, want) {
       show({ ...saved, [key]: want });
       controls().forEach((el) => { el.disabled = true; });
       try {
-        saved = { ...saved, ...(await send("POST", base + "/settings", { [key]: want })) };
-        say("Saved");
+        saved = { ...saved, ...(await send("POST", url, { [key]: want })) };
+        say("Routing saved");
+        if (key === "sort" || key === "min_precision" || key === "precision_unknown") closeOpenDrawers();
       } catch (err) {
         say(err.message, true);
       } finally {
@@ -345,11 +382,13 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     row.classList.add("is-open");
     row.querySelector("[data-or-providers]").setAttribute("aria-expanded", "true");
     const title = drawer.querySelector("[data-or-drawer-title]");
+    const order = drawer.querySelector("[data-or-drawer-order]");
     const note = drawer.querySelector("[data-or-drawer-note]");
     const table = drawer.querySelector("table");
     const body = table.querySelector("tbody");
     const actions = drawer.querySelector(".or-drawer-actions");
     const hint = drawer.querySelector("[data-or-hint]");
+    title.textContent = "Providers for " + row.querySelector(".or-row-name").textContent;
     let data;
     try {
       data = await send("GET", base + "/providers?model=" + encodeURIComponent(row.dataset.id));
@@ -360,53 +399,55 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     }
     if (!row.contains(drawer)) return;
     const providers = data.providers || [];
-    title.textContent = `Providers for ${row.querySelector(".or-row-name").textContent}`;
     if (!providers.length) {
-      note.textContent = `${label} lists no providers for this model right now.`;
+      note.textContent = `${label} lists no providers you can choose for this model.`;
       return;
     }
+    const ranked = "sort" in data;
+    order.textContent = ranked ? (ORDER_NOTE[data.sort || ""] || ORDER_NOTE[""])(label) : "Cheapest first.";
     const chosen = new Set(data.selected || []);
     const stale = [...chosen].filter((slug) => !providers.some((p) => p.slug === slug));
     const below = new Set(providers.filter((p) => p.below_floor).map((p) => p.slug));
     note.textContent = chosen.size
-      ? `Requests for this model only go to the checked providers. ${label} still balances between them.`
+      ? "Requests for this model go only to the checked providers."
       : "Any provider can serve this model. Check providers to allow only those.";
-    if (below.size) note.textContent += ` Dimmed providers serve below your precision floor, so ${label} skips them.`;
     if (stale.length) note.textContent += ` No longer listed: ${stale.join(", ")}.`;
+    const has = (key) => providers.some((p) => p[key] !== null && p[key] !== undefined && p[key] !== "");
+    table.classList.toggle("no-cache", !has("cache_read"));
+    table.classList.toggle("no-ctx", !has("context"));
+    table.classList.toggle("no-speed", !has("throughput"));
+    table.classList.toggle("no-wait", !has("latency"));
     providers.forEach((p) => {
       const tr = document.createElement("tr");
+      tr.dataset.slug = p.slug;
       if (!p.up) tr.classList.add("down");
       if (p.below_floor) tr.classList.add("is-below");
-      // Provider fields come from OpenRouter: build with text nodes only.
-      const cell = (text, cls) => {
+      // Provider fields come from the provider's API: build with text nodes only.
+      const cell = (text, cls, key) => {
         const td = document.createElement("td");
         if (cls) td.className = cls;
+        if (key) td.dataset.k = key;
         if (text !== undefined) td.textContent = text;
         tr.appendChild(td);
         return td;
       };
-      const tag = (parent, text, cls) => {
+      const tag = (parent, text, cls, tip) => {
         const s = document.createElement("span");
-        s.className = cls;
+        s.className = "or-tag" + (cls ? " " + cls : "");
         s.textContent = text;
-        parent.append(" ", s);
+        if (tip) s.title = tip;
+        parent.appendChild(s);
       };
       const box = document.createElement("input");
       box.type = "checkbox";
+      box.value = p.slug;
+      box.checked = chosen.has(p.slug);
       box.setAttribute("aria-label", "Allow " + p.name);
-      cell().appendChild(box);
+      cell(undefined, "or-prov-check").appendChild(box);
       const nameTd = cell(undefined, "or-prov-name");
       const nameCell = document.createElement("span");
+      nameCell.className = "or-prov-label";
       nameTd.appendChild(nameCell);
-      if ((p.variants || []).length > 1) tag(nameTd, p.variants.length + " endpoints", "or-sub");
-      const quants = p.quantizations && p.quantizations.length ? p.quantizations : p.quantization ? [p.quantization] : [];
-      const quant = cell(quants.join(" · ").toUpperCase() || "—", "or-prov-quant");
-      if (p.below_floor) quant.title = "Below your precision floor";
-      cell(money(p.input), "num");
-      cell(money(p.output), "num");
-      cell(money(p.cache_read), "num");
-      cell(tokens(p.context), "num");
-      cell(p.uptime === null ? "—" : p.uptime + "%", "num");
       if (p.privacy_url && /^https:\/\//.test(p.privacy_url)) {
         const a = document.createElement("a");
         a.href = p.privacy_url;
@@ -418,8 +459,24 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       } else {
         nameCell.textContent = p.name;
       }
-      box.value = p.slug;
-      box.checked = chosen.has(p.slug);
+      const tags = document.createElement("span");
+      tags.className = "or-tags";
+      nameTd.appendChild(tags);
+      const quants = p.quantizations && p.quantizations.length ? p.quantizations : p.quantization ? [p.quantization] : [];
+      if (quants.length) tag(tags, quants.join(" / ").toUpperCase(), p.below_floor ? "bad" : "", p.below_floor ? "Below your precision floor: skipped" : "Precision this provider serves");
+      else if ("min_precision" in data) tag(tags, "Precision unpublished", p.below_floor ? "bad" : "quiet");
+      if ((p.variants || []).length > 1) tag(tags, p.variants.length + " endpoints", "quiet");
+      if (p.verified === "failed") tag(tags, "Failed model check", "bad", "NanoGPT's tokenizer check suggests this provider serves a different model");
+      else if (p.verified === "passed") tag(tags, "Verified", "ok", "Passed NanoGPT's tokenizer check");
+      if (!p.up) tag(tags, "Down", "bad");
+      const num = (v) => v !== null && v !== undefined;
+      cell(money(p.input), "num", "In");
+      cell(money(p.output), "num", "Out");
+      cell(money(p.cache_read), "num or-c-cache", "Cache");
+      cell(tokens(p.context), "num or-c-ctx", "Context");
+      cell(num(p.throughput) ? Math.round(p.throughput) + " tok/s" : "—", "num or-c-speed", "Speed");
+      cell(num(p.latency) ? p.latency + " s" : "—", "num or-c-wait", "First token");
+      cell(num(p.uptime) ? p.uptime + "%" : "—", "num", "Uptime");
       tr.addEventListener("click", (event) => {
         if (event.target === box || event.target.closest("a")) return;
         box.checked = !box.checked;
@@ -430,14 +487,28 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     function checked() {
       return Array.from(body.querySelectorAll("input:checked")).map((el) => el.value);
     }
+    // Under a ranked order, the provider a request tries first: the first
+    // row that is up, clears the floor and is among the checked ones.
+    function markFirst(picked) {
+      body.querySelectorAll(".or-first").forEach((el) => el.remove());
+      if (!data.sort) return;
+      const first = Array.from(body.rows).find((tr) =>
+        !tr.classList.contains("down") && !tr.classList.contains("is-below") && (!picked.length || picked.includes(tr.dataset.slug)));
+      if (!first) return;
+      const s = document.createElement("span");
+      s.className = "or-tag or-first";
+      s.textContent = "Tried first";
+      first.querySelector(".or-tags").prepend(s);
+    }
     function sync() {
       const picked = checked();
       const n = picked.length;
       const low = picked.filter((slug) => below.has(slug)).length;
-      hint.textContent = n ? `Only ${n} provider${n === 1 ? "" : "s"} will be used.` : "No providers checked: any provider can serve it.";
-      if (low === n && n) hint.textContent += " All of them are below your precision floor, so requests for this model find no provider.";
+      hint.textContent = n ? `Only ${n} provider${n === 1 ? "" : "s"} will be used.` : "None checked: any provider can serve it.";
+      if (low === n && n) hint.textContent += " All of them are below your precision floor, so this model would find no provider.";
       else if (low) hint.textContent += ` ${low} of them ${low === 1 ? "is" : "are"} below your precision floor and will be skipped.`;
       hint.classList.toggle("bad", n > 0 && low === n);
+      markFirst(picked);
     }
     body.addEventListener("change", sync);
     table.hidden = false;
@@ -450,6 +521,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
         const res = await send("POST", base + "/providers", { model: row.dataset.id, providers: slugs });
         setPinned(row, (res.selected || []).length);
         closeDrawer(row);
+        row.querySelector("[data-or-providers]").focus();
         say(res.selected && res.selected.length ? "Providers pinned" : "Using any provider");
         refresh();
       } catch (err) {

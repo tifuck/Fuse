@@ -1,7 +1,10 @@
 """Which models each user shows and may call, per provider.
 
 One row per user and provider in user_model_prefs, JSON:
-  {"groups": {"<group>": bool}, "models": {"<public model id>": bool}}
+  {"groups": {"<group>": bool}, "models": {"<public model id>": bool},
+   "routing": {"sort": "<sort>"}}
+routing is the provider order of a provider that takes one per request and
+keeps no other per-user store for it (Hugging Face's :cheapest/:fastest).
 A model's state is its own override if it has one, else its group's default
 (the spec's model_groups; providers without groups have one, "all", on).
 Turning a group on or off sets that group's default and clears the overrides
@@ -47,15 +50,17 @@ def _clean(raw) -> dict:
     data = data if isinstance(data, dict) else {}
     group_raw = data.get("groups") if isinstance(data.get("groups"), dict) else {}
     model_raw = data.get("models") if isinstance(data.get("models"), dict) else {}
+    steer = data.get("routing") if isinstance(data.get("routing"), dict) else {}
     return {
         "groups": {str(k): v for k, v in group_raw.items() if isinstance(v, bool)},
         "models": {str(k): v for k, v in model_raw.items() if isinstance(v, bool)},
+        "routing": {"sort": steer["sort"]} if isinstance(steer.get("sort"), str) and steer["sort"] else {},
     }
 
 
 def load(user_id: int | None, provider: str) -> dict:
     if not user_id:
-        return {"groups": {}, "models": {}}
+        return {"groups": {}, "models": {}, "routing": {}}
     row = db.fetchone_memo("SELECT prefs FROM user_model_prefs WHERE user_id=? AND provider=?", (int(user_id), provider))
     return _clean(row["prefs"] if row else None)
 
@@ -101,8 +106,9 @@ def _save(user_id: int, provider: str, change) -> dict:
         change(prefs)
         if len(prefs["models"]) > MAX_OVERRIDES:
             raise ValueError(f"at most {MAX_OVERRIDES} models can be set one by one")
+        stored = {k: v for k, v in prefs.items() if v or k != "routing"}
         conn.execute("UPDATE user_model_prefs SET prefs=? WHERE user_id=? AND provider=?",
-                     (json.dumps(prefs, separators=(",", ":")), uid, provider))
+                     (json.dumps(stored, separators=(",", ":")), uid, provider))
     return prefs
 
 
@@ -127,6 +133,22 @@ def set_group(user_id: int, provider: str, group: str, on: bool) -> dict:
         prefs["models"] = {m: v for m, v in prefs["models"].items() if group_of(provider, m) != group}
 
     return _save(user_id, provider, change)
+
+
+def sorts(provider: str) -> tuple[str, ...]:
+    """Provider orders this provider takes per request ("" is its default);
+    just ("",) when it takes none."""
+    spec = registry.get(provider)
+    preset = spec.keyed if spec else None
+    return ("",) + tuple(sort for sort, _suffix in getattr(preset, "sorts", ()))
+
+
+def set_sort(user_id: int, provider: str, sort: str) -> str:
+    """The provider order ("" restores the provider's default); returns it."""
+    def change(prefs):
+        prefs["routing"] = {"sort": sort} if sort else {}
+
+    return _save(user_id, provider, change)["routing"].get("sort", "")
 
 
 def set_all(user_id: int, provider: str, on: bool) -> dict:

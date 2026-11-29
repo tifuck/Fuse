@@ -192,9 +192,13 @@ diff or test as no match, not a failure. A background command
 comes back as text: a string as it is; a plain object holding
 multi-line text as `key: <JSON>` lines and a `--- key ---` block per such
 text; anything else as JSON (Error, Map, Set and BigInt get a readable form,
-in `console.log` too). A value over `VALUE_CHARS` is cut head and tail where
-marked, each text of an object getting a fair share, and the whole is kept for
-`read_result`. A run still going at its deadline, or started with
+in `console.log` too). Each part of a value (a string, or each multi-line text
+of a returned object) shows up to `PART_CHARS` (50,000, one direct read of a
+file) and the value `VALUE_CHARS` (150,000) in all; more is cut head and tail,
+parts over the whole sharing it fairly, with a marker that names the missing
+characters and the slice that gets them, and the whole is kept for
+`read_result`. A code-only agent reads its files through this: with 20,000 for
+the whole value, reading two source files took four steps. A run still going at its deadline, or started with
 `background: true`, moves to the background (`code_mode._detach`): the calls
 already made finish in the round, the later ones run through
 `tool_runner.code_background` without rows and with an unattended permission
@@ -206,8 +210,9 @@ deadline holds back the step's later host changes, as a command moved to the
 background does. Inside a snippet, changes on one host run in order,
 and one the code sent while an earlier one still had no reply does not run
 when that earlier one failed (`Not run: …`, as for direct calls in a step); a
-call sent after the code saw the earlier result always runs. A result over 24,000
-characters reaches the model cut, with an id; `code_mode.keep` holds the whole
+call sent after the code saw the earlier result always runs. A result over
+`tool_jobs.CODE_RESULT_CHARS` (the value, its console output and notes)
+reaches the model cut, with an id; `code_mode.keep` holds the whole
 text in memory for 30 minutes, per user and chat, and a later
 run reads the rest with `read_result(id, {offset, limit})`; a model that calls
 `read_result({id, offset, limit})` as a tool of its own gets the same page and
@@ -293,12 +298,16 @@ grep, sed, cat and the like, no write), the count starting over after each
 tip, `CODE_TIPS` = 5 a turn; a step of several calls or a run_code of several
 ends the row. A step gets one tip at most (`add_step_tip`): the wrap tip, then the
 acknowledgement tip, then the run_code tip, which waits for a later step when
-it loses. Calls the gate held back count for none of them. All are orders that
+it loses. Apart from them, `page_tip` follows the second run_code step in a row
+that made no tool call (it only looked at more of data an earlier run kept: a
+round trip each), then each one after, `PAGE_TIPS` = 5 a turn; it never meets
+another tip. Calls the gate held back count for none of them. All are orders that
 name one action; advice and two-way choices changed little when measured.
 Measure any change to this wording with the tool-choice eval before and after
 (`./venv/bin/python -m scripts.qa.tool_choice`, `--app <worktree>` for a
-checkout that is not merged yet): it sends the prompt and schemas to the dev
-model and classifies the calls it answers with, running nothing. Its cases
+checkout that is not merged yet): it sends the prompt and schemas to GLM 5.3
+Flash (the QA login's Z.AI key; `--model` for another, such as the local one)
+and classifies the calls it answers with, running nothing. Its cases
 `chain` (edit, test, commit in the step that edits), `chain-failed` (the step
 after the tests failed and the commit was not run) and `ack-streak`/`-tip`
 (after lone steps whose result was not needed) cover the gate. What real chats

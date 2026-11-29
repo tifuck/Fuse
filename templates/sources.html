@@ -208,6 +208,70 @@
   {%- if v is none %}—{% else %}${{ '%g'|format(v) }}{% endif -%}
 {%- endmacro %}
 
+{# Provider routing (OpenRouter, NanoGPT, Hugging Face): the order providers
+   are tried in and, where the provider takes one, a precision floor. Each
+   choice posts {setting: value} to the section's data-or-settings URL
+   (modelListSettings in static/app.js), which also writes data-or-rule. #}
+{% macro order_choices(current, allowed) %}
+<div class="or-choices" role="group" aria-label="Provider order">
+  {%- for value, name, hint in [
+    ('', 'Balanced', 'Price, speed and uptime together'),
+    ('price', 'Cheapest', 'Lowest price first'),
+    ('throughput', 'Fastest', 'Most tokens per second first'),
+    ('latency', 'Quickest start', 'Shortest wait for the first token'),
+    ('quality', 'Best quality', 'Highest precision first, then price'),
+  ] if value in allowed %}
+  <button type="button" class="or-choice{% if current == value %} on{% endif %}" data-or-setting="sort" value="{{ value }}" aria-pressed="{{ 'true' if current == value else 'false' }}"><b>{{ name }}</b><small>{{ hint }}</small></button>
+  {%- endfor %}
+</div>
+{% endmacro %}
+
+{% macro routing_section(endpoint, label, state, sorts, precision=False, privacy=False, note='') %}
+<section class="or-routing" data-or-settings="{{ endpoint }}" data-label="{{ label }}" aria-label="{{ label }} provider routing">
+  <div class="or-routing-head">
+    <h3 class="or-section-title">Provider routing</h3>
+    <p class="or-rule" data-or-rule aria-live="polite"></p>
+  </div>
+  {% if note %}<p class="or-routing-note">{{ note }}</p>{% endif %}
+  <div class="or-set">
+    <div class="or-set-text"><b>Order</b><small>Which provider gets each request first. The rest stay as fallbacks.</small></div>
+    {{ order_choices(state.sort or '', sorts) }}
+  </div>
+  {% if precision %}
+  {% set floor = state.min_precision or '' %}
+  <div class="or-set">
+    <div class="or-set-text"><b>Minimum precision</b><small>Lower-precision hosts are cheaper and may answer worse. Sends <code>quantizations</code>.</small></div>
+    <div class="or-set-ctl">
+      <div class="or-choices or-choices-3" role="group" aria-label="Minimum precision">
+        {%- for value, name, hint in [('', 'Any', 'Every provider'), ('fp8', 'FP8 and up', 'Skips 4- and 6-bit hosts'), ('fp16', '16-bit only', 'Full-precision weights')] %}
+        <button type="button" class="or-choice{% if floor == value %} on{% endif %}" data-or-setting="min_precision" value="{{ value }}" aria-pressed="{{ 'true' if floor == value else 'false' }}"><b>{{ name }}</b><small>{{ hint }}</small></button>
+        {%- endfor %}
+      </div>
+      <label class="or-switch" data-or-unknown{% if not floor %} hidden{% endif %}>
+        <input type="checkbox" role="switch" data-or-setting="precision_unknown"{% if state.precision_unknown %} checked{% endif %}>
+        <span><b>Also allow providers that don't publish it</b><small>Claude, GPT, Gemini and many hosts publish none. Turned off, those models may find no provider.</small></span>
+      </label>
+    </div>
+  </div>
+  {% endif %}
+  {% if privacy %}
+  <div class="or-set">
+    <div class="or-set-text"><b>Privacy</b><small>Fewer providers qualify, so some models may find none.</small></div>
+    <div class="or-set-ctl">
+      <label class="or-switch">
+        <input type="checkbox" role="switch" data-or-setting="data_collection_deny"{% if state.data_collection == 'deny' %} checked{% endif %}>
+        <span><b>Skip providers that may keep prompts</b><small>Sends <code>data_collection: deny</code>.</small></span>
+      </label>
+      <label class="or-switch">
+        <input type="checkbox" role="switch" data-or-setting="zdr"{% if state.zdr %} checked{% endif %}>
+        <span><b>Zero data retention only</b><small>Sends <code>zdr: true</code>. Stricter still.</small></span>
+      </label>
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endmacro %}
+
 {% macro source_table(accounts, kind, revoke_path, confirm, empty, ui=None) %}
 {% if accounts %}
 <div class="source-table-scroll">

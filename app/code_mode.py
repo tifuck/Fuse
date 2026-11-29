@@ -56,9 +56,14 @@ ERROR_CHARS = 2_000
 # Text the helpers may hand one run (each result is also piped to the
 # worker): 16 whole 2 MB files, or hundreds of ordinary ones.
 RESULT_BUDGET = 32_000_000
-# What the code's value may take of a result (tool_jobs.TOOL_RESULT_CHARS is
-# 24,000): longer parts are cut head and tail, the whole kept for read_result.
-VALUE_CHARS = 20_000
+# What a run's value shows the model: each part (a string, or each multi-line
+# text of a returned object) up to PART_CHARS, what one direct read of a file
+# shows, and VALUE_CHARS in all, three such reads. More is cut head and tail
+# where marked, the whole kept for read_result. A code-only agent reads its
+# files through this: at 20,000 for the whole value (until 2026-11-28), reading
+# two source files took four steps, each "No calls" run fetching another slice.
+PART_CHARS = 50_000
+VALUE_CHARS = 150_000
 # Calls that change something keep their order per host, like direct calls
 # in one step: one at a time on a host, side by side across hosts.
 MUTATING = ("write_file", "search_replace", "run_terminal_command")
@@ -267,7 +272,8 @@ SCHEMA = {
             "too. Limits: 500 calls, 5 minutes (timeout, in ms, up to 10; 30 s in an unattended chat), then it moves "
             "to the background (background: true starts it there): its result comes later as a command result. A "
             "returned value over "
-            f"{VALUE_CHARS:,} characters is cut, so return findings, not file bodies.\n"
+            f"{VALUE_CHARS:,} characters is cut, and each string or key of it over {PART_CHARS:,}: to read files whole, "
+            "return them under a key each in one snippet; otherwise return findings.\n"
             "Example (two searches at once, an edit that depends on them, the test run awaited for you):\n"
             "const [defs, calls] = await Promise.all([\n"
             "  grep({pattern: \"def parse_date\", path: \"src\", output_mode: \"files_with_matches\"}),\n"
@@ -1085,7 +1091,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
 
 async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Background | None,
               start_there: bool, shells: dict, note: str) -> tuple[str, dict]:
-    one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "shells": shells})
+    one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells})
     if start_there and background is not None:
         return await _detach(one, code, rec, background, note, 0)
     loop = asyncio.get_running_loop()

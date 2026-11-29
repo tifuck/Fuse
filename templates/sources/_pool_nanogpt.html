@@ -10,6 +10,9 @@
       {% if nanogpt_models %}
       {% set cols = 'full' if nanogpt_owner else 'noprov' %}
       <div class="or-manage" data-or-scope>
+      {% if nanogpt_owner %}
+      {{ routing_section('/sources/nanogpt/settings', 'NanoGPT', nanogpt_routing, ['', 'price', 'throughput', 'latency', 'quality'], precision=True, note='Applies to pay-as-you-go requests only. Models in your plan keep NanoGPT’s own routing so the plan still covers them, and steered requests carry NanoGPT’s provider-selection fee.') }}
+      {% endif %}
       <section class="or-models or-cols-{{ cols }}" data-or-models data-endpoint="/sources/nanogpt" data-prefs="/sources/models/nanogpt" data-label="NanoGPT" aria-labelledby="nano-models-title">
         <div class="or-models-head">
           <h3 class="or-section-title" id="nano-models-title">Models <span>your picker only</span></h3>
@@ -71,22 +74,6 @@
         <p class="or-empty" data-or-empty hidden>No models match.</p>
         <p class="or-foot">Prices are NanoGPT's pay-as-you-go list price per million tokens. <b>In plan</b> models cost nothing extra while the subscription has room, so their price shows dimmed. Pinning providers makes a model pay-as-you-go at the provider's price plus NanoGPT's selection fee, even when the plan covers it.</p>
       </section>
-      <template data-or-drawer-tpl>
-        <div class="or-drawer" data-or-drawer>
-          <p class="or-drawer-title" data-or-drawer-title></p>
-          <p class="or-drawer-note" data-or-drawer-note>Loading providers…</p>
-          <div class="or-prov-scroll">
-            <table class="or-prov" hidden>
-              <thead><tr><th scope="col"><span class="visually-hidden">Allow</span></th><th scope="col">Provider</th><th scope="col">Precision</th><th scope="col" class="num">Input $/M</th><th scope="col" class="num">Output $/M</th><th scope="col" class="num">Cache $/M</th><th scope="col" class="num">Context</th><th scope="col" class="num">Uptime</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <div class="or-drawer-actions" hidden>
-            <button type="button" class="btn sm" data-or-save>Save</button>
-            <button type="button" class="btn sm ghost" data-or-any>Use any provider</button>
-            <span class="or-drawer-hint" data-or-hint></span>
-          </div>
-        </div>
-      </template>
+      {% include "sources/_provider_drawer.html" %}
       </div>
       {% endif %}

@@ -31,7 +31,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
-from ..providers import creds
+from ..providers import creds, routing
 from .. import accounts, db, file_images
 from ..config import settings
 from ..crypto import DecryptionError, encrypt
@@ -236,6 +236,7 @@ def model_prefs(user_id: int | None) -> dict:
         item = pool_policy.user_prefs(int(user_id)).get("nanogpt")
         raw = item.get("models") if isinstance(item, dict) and isinstance(item.get("models"), dict) else {}
     pins = raw.get("providers") if isinstance(raw.get("providers"), dict) else {}
+    steer = raw.get("routing") if isinstance(raw.get("routing"), dict) else {}
     prefs = mprefs.load(user_id, "nanogpt")
     return {
         "subscription": mprefs.group_on("nanogpt", "subscription", prefs),
@@ -247,10 +248,36 @@ def model_prefs(user_id: int | None) -> dict:
             for mid, slugs in pins.items()
             if isinstance(slugs, list) and slugs
         },
+        # Provider order and precision floor: applied only to requests that
+        # bill pay-as-you-go anyway (chat_payload), never to plan-covered ones.
+        "routing": {
+            "sort": routing.clean_sort(steer.get("sort")),
+            "min_precision": routing.clean_floor(steer.get("min_precision")),
+            "precision_unknown": steer.get("precision_unknown") is not False,
+        },
     }
 
 
 def _save_pins(user_id: int, pins: dict) -> None:
+    _save_models_field(user_id, "providers", pins)
+
+
+def set_routing(user_id: int, *, sort: str | None = None, floor: str | None | bool = False,
+                allow_unknown: bool | None = None) -> dict:
+    """Change any of the provider order, the precision floor (None: any) and
+    whether unpublished precision passes it; floor=False leaves it."""
+    steer = dict(model_prefs(user_id)["routing"])
+    if sort is not None:
+        steer["sort"] = routing.clean_sort(sort)
+    if floor is not False:
+        steer["min_precision"] = routing.clean_floor(floor)
+    if allow_unknown is not None:
+        steer["precision_unknown"] = bool(allow_unknown)
+    _save_models_field(user_id, "routing", steer)
+    return steer
+
+
+def _save_models_field(user_id: int, field: str, value) -> None:
     uid = int(user_id)
     with db.tx() as conn:
         row = conn.execute("SELECT pool_prefs FROM users WHERE id=? FOR UPDATE", (uid,)).fetchone()
@@ -261,7 +288,7 @@ def _save_pins(user_id: int, pins: dict) -> None:
         data = data if isinstance(data, dict) else {}
         item = dict(data.get("nanogpt")) if isinstance(data.get("nanogpt"), dict) else {}
         models = dict(item.get("models")) if isinstance(item.get("models"), dict) else {}
-        models["providers"] = pins
+        models[field] = value
         item["models"] = models
         data["nanogpt"] = item
         conn.execute("UPDATE users SET pool_prefs=? WHERE id=?", (json.dumps(data), uid))
@@ -743,6 +770,9 @@ async def fetch_model_providers(upstream: str) -> list[dict] | None:
             uptime = p.get("uptime") if isinstance(p.get("uptime"), dict) else {}
             pct = _as_float(uptime.get("uptimePct"))
             privacy = str(p.get("privacyPolicyUrl") or "")
+            verification = p.get("verification") if isinstance(p.get("verification"), dict) else {}
+            tokenizer = verification.get("tokenizer") if isinstance(verification.get("tokenizer"), dict) else {}
+            tps, ttft = _as_float(p.get("tps")), _as_float(p.get("ttftMs"))
             rows.append(
                 {
                     "slug": p["provider"][:64],
@@ -755,6 +785,10 @@ async def fetch_model_providers(upstream: str) -> list[dict] | None:
                     "up": p.get("available") is not False,
                     "quantization": str(p.get("quantization") or "")[:16],
                     "privacy_url": privacy[:300] if privacy.startswith("https://") else "",
+                    "throughput": round(tps, 1) if tps is not None and tps >= 0 else None,
+                    "latency": round(ttft / 1000, 2) if ttft is not None and ttft >= 0 else None,
+                    # NanoGPT's tokenizer check: "failed" usually means a different model.
+                    "verified": tokenizer.get("status") if tokenizer.get("status") in ("passed", "failed") else "",
                     "variants": [],
                 }
             )
@@ -784,7 +818,8 @@ def auto_caches(upstream: str, rec: dict) -> bool:
     return upstream.startswith("anthropic/") and not rec.get("subscription")
 
 
-def chat_payload(body: dict, upstream: str, rec: dict, *, owner: bool, prefs: dict | None = None, covered: bool = False) -> dict:
+def chat_payload(body: dict, upstream: str, rec: dict, *, owner: bool, prefs: dict | None = None, covered: bool = False,
+                 order: list[str] | None = None) -> dict:
     """`covered`: the model is subscription-included and the key's plan is
     active. Explicit cache controls (the body helper or inline cache_control
     markers, which clients like OpenCode add) bill such a request
@@ -824,10 +859,41 @@ def chat_payload(body: dict, upstream: str, rec: dict, *, owner: bool, prefs: di
         # Claude caches only with explicit markers. Explicit caching is
         # pay-as-you-go, which paid Claude models are anyway.
         payload["prompt_caching"] = {"enabled": True, "ttl": "1h"}
-    pins = ((prefs or {}).get("providers") or {}).get(upstream)
-    if pins and "provider" not in payload:
-        payload["provider"] = {"only": list(pins), "allow_fallbacks": True}
+    if "provider" not in payload:
+        provider = _provider_routing(prefs, upstream, covered=covered, order=order)
+        if provider:
+            payload["provider"] = provider
     return payload
+
+
+def _provider_routing(prefs: dict | None, upstream: str, *, covered: bool, order: list[str] | None = None) -> dict:
+    """Pins always (the user chose to pay for them); the order and precision
+    floor only on a request that is pay-as-you-go anyway, since any provider
+    control takes a request off the plan."""
+    out: dict = {}
+    pins = ((prefs or {}).get("providers") or {}).get(upstream)
+    if pins:
+        out.update(only=list(pins), allow_fallbacks=True)
+    steer = (prefs or {}).get("routing") or {}
+    if covered:
+        return out
+    allowed = routing.quantizations(steer.get("min_precision"), steer.get("precision_unknown", True))
+    if allowed:
+        out["quantizations"] = allowed
+    if steer.get("sort") in ("price", "throughput", "latency"):
+        out["sort"] = steer["sort"]
+    elif steer.get("sort") == "quality" and order:
+        out["order"] = list(order)
+    return out
+
+
+def quality_order(rows: list[dict], prefs: dict, upstream: str) -> list[str]:
+    """Provider ids, best first, among the pinned ones (if any) that clear the floor."""
+    steer = prefs.get("routing") or {}
+    pins = set((prefs.get("providers") or {}).get(upstream) or [])
+    allowed = [r for r in rows if (not pins or r["slug"] in pins)
+               and routing.precision_ok(r["quantization"], steer.get("min_precision"), steer.get("precision_unknown", True))]
+    return [r["slug"] for r in routing.ranked(allowed, "quality")][: routing.ORDER_MAX]
 
 
 async def png_gifs(messages):
@@ -915,6 +981,10 @@ class NanoGPTSource:
 
             body = {**body, "messages": await png_gifs(body.get("messages"))}
             prefs = model_prefs(uid)
+            order = None
+            if prefs["routing"]["sort"] == "quality":
+                found = await routing.bounded(fetch_model_providers(upstream))
+                order = quality_order(found, prefs, upstream) if found else None
             tried: set[int] = set()
             attempts: list[dict] = []
             # A refusal, not an outage: a 503 here read as transient and was retried.
@@ -957,7 +1027,7 @@ class NanoGPTSource:
             await asyncio.to_thread(note_pool_invoke, cid)
             owner = pool_policy.donated_by(cred) == uid
             covered = rec["subscription"] and billing_has_subscription(_billing(extra))
-            payload = chat_payload(body, upstream, rec, owner=owner, prefs=prefs, covered=covered)
+            payload = chat_payload(body, upstream, rec, owner=owner, prefs=prefs, covered=covered, order=order)
             request_ids: list[str] = []
 
             def capture(response, request_ids=request_ids):

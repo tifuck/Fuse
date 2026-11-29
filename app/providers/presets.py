@@ -68,6 +68,9 @@ class KeyedPreset:
     # The account balance route (a path under the base URL), read with the
     # key for the chat's usage badge; keyed.parse_balance reads its reply.
     balance: str = ""
+    # Provider orders a user may pick (model_prefs.set_sort), as (sort, model
+    # id suffix): a router that picks the upstream host by a suffix.
+    sorts: tuple[tuple[str, str], ...] = ()
 
     @property
     def public_prefix(self) -> str:
@@ -135,6 +138,7 @@ PRESETS: tuple[KeyedPreset, ...] = (
     KeyedPreset("moonshot", "Moonshot AI", base_url="https://api.moonshot.ai/v1", vendor="kimi", balance="/users/me/balance",
                 key_url="https://platform.moonshot.ai/console/api-keys"),
     KeyedPreset("huggingface", "Hugging Face", base_url="https://router.huggingface.co/v1", group="aggregator",
+                sorts=(("price", ":cheapest"), ("throughput", ":fastest")),
                 key_url="https://huggingface.co/settings/tokens"),
     KeyedPreset("venice", "Venice AI", base_url="https://api.venice.ai/api/v1", hide=r"embed|tts|image|upscale",
                 key_url="https://venice.ai/settings/api"),

@@ -17,7 +17,8 @@ router = APIRouter()
 @router.post("/sources/models/{provider}")
 async def model_choice(request: Request, provider: str):
     """One of {"model", "on"} (one model), {"group", "on"} (a group: every
-    model in it, overrides cleared) or {"all": bool}. Answers with the state
+    model in it, overrides cleared), {"all": bool} or {"sort": str} (the
+    provider order, where the provider takes one). Answers with the state
     the list should show."""
     user, redir = await asyncio.to_thread(require_user, request)
     if redir:
@@ -34,6 +35,10 @@ async def model_choice(request: Request, provider: str):
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
     uid = user["id"]
     try:
+        if "sort" in body:
+            if body["sort"] not in model_prefs.sorts(provider):
+                return JSONResponse({"error": "Unknown provider order."}, status_code=400)
+            return JSONResponse({"sort": model_prefs.set_sort(uid, provider, body["sort"])})
         if isinstance(body.get("all"), bool):
             prefs = model_prefs.set_all(uid, provider, body["all"])
             return JSONResponse({"groups": prefs["groups"]})

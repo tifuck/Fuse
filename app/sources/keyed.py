@@ -18,7 +18,7 @@ import httpx
 
 from .. import accounts, db
 from ..crypto import encrypt
-from ..providers import creds, registry
+from ..providers import creds, model_prefs, registry
 from ..proxy import UsageStream
 from . import http_pool
 from .base import ChatResult, map_effort
@@ -297,7 +297,13 @@ class KeyedSource(OpenAICompatSource):
         payload = prepare(self.preset, body)
         if self.preset.protocol == "anthropic_messages":
             return await self._anthropic(payload)
-        return await super().chat(payload, session_id=session_id)
+        model = str(payload.get("model") or "")
+        suffix = dict(self.preset.sorts).get(model_prefs.load(user_id, self.type_id)["routing"].get("sort"))
+        if not suffix or ":" in model:
+            return await super().chat(payload, session_id=session_id)
+        result = await super().chat({**payload, "model": model + suffix}, session_id=session_id)
+        result.model = model  # usage and pricing stay on the plain id
+        return result
 
     async def _anthropic(self, body: dict) -> ChatResult:
         from ..providers.protocols import anthropic_messages

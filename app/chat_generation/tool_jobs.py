@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from ..chat_prompts import _text_of
 from ..chat_schema import TOOL_OUTPUT_MAX
 from ..chat_tools import ARTIFACT_TOOL_IDS
-from ..code_mode import KEEP_S, MUTATING, shell_reads, subject
+from ..code_mode import KEEP_S, MUTATING, PART_CHARS, VALUE_CHARS, shell_reads, subject
 
 from .parsing import _native_reasoning
 
@@ -31,6 +31,9 @@ CODING_UNLIMITED = 10**9
 
 
 TOOL_RESULT_CHARS = 24_000
+# A run_code result: its value (code_mode.VALUE_CHARS), its console output
+# (code_worker.LOG_CHARS) and the notes around them reach the model whole.
+CODE_RESULT_CHARS = VALUE_CHARS + 16_000
 # Above skills.SKILL_BODY_CHARS plus the load header, so a full skill body
 # reaches the model uncut (skills._clip_body marks its own truncation).
 SKILL_RESULT_CHARS = 32_000
@@ -454,6 +457,33 @@ def ack_tip(jobs: list[ToolJob], state: tuple | None = None, room: bool = True) 
         "order and stop at the first failure.")
 
 
+# A run_code call that made no tool call only looked at more of what an earlier
+# run kept: a round trip for data the model already holds. Production
+# (2026-11-28, code-only agents) showed rows of them, one question a step.
+# PAGE_TIP_AFTER such steps in a row get a tip, and so does each one after it,
+# PAGE_TIPS times a turn at most. It never meets another tip: the wrap tip needs
+# a run that made one call, the others a step that is not a run_code.
+PAGE_TIP_AFTER = 2
+PAGE_TIPS = 5
+
+
+def page_tip(jobs: list[ToolJob], state: tuple[int, int] = (0, 0)) -> tuple[tuple[int, int], str]:
+    """One step's jobs and the turn's (no-call run_code steps in a row, tips given) so far: that pair after this
+    step, and the tip the step earns or ""."""
+    streak, given = state
+    top = [j for j in jobs if not j.parent]
+    made = any(j.parent and j.trace.get("kind") != "not_run" for j in jobs)
+    lone = (len(top) == 1 and top[0].name == "run_code" and top[0].trace.get("status") == "done" and not made
+            and not top[0].trace.get("background"))
+    streak = streak + 1 if lone else 0
+    if not lone or streak < PAGE_TIP_AFTER or given >= PAGE_TIPS:
+        return (streak, given), ""
+    return (streak, given + 1), (
+        f"[Fuse] Your last {streak} run_code calls made no tool calls: each was a round trip to look at more of data "
+        "you already hold. Put every lookup you still need into your next snippet and return them together, a key "
+        f"each (a value shows up to {PART_CHARS:,} characters a key, {VALUE_CHARS:,} in all), then decide.")
+
+
 def add_step_tip(tool_msgs: list[dict], jobs: list[ToolJob], wrap_state: tuple | None, ack_state: tuple | None,
                  code_seen: collections.Counter | None) -> tuple:
     """At most one tip on a step's results: the wrap tip, then the acknowledgement tip, then the run_code tip,
@@ -487,13 +517,13 @@ _CALLS_TAIL = re.compile(r"\n\[Fuse: (?:\d+ calls?|no tool calls)[^\n]*\](?:\n\[
 def _code_clip(text: str, result_id: str = "") -> str:
     """A run_code result over the limit: the head, then what was cut and how
     to get the rest without running the code again."""
-    if len(text) <= TOOL_RESULT_CHARS:
+    if len(text) <= CODE_RESULT_CHARS:
         return text
     # The closing "[Fuse: N calls ...]" lines survive the cut, so a long run
     # never reads as one that made no calls.
     tail = _CALLS_TAIL.search(text)
     calls = tail.group(0) if tail else ""
-    cut = TOOL_RESULT_CHARS - 400 - len(calls)
+    cut = CODE_RESULT_CHARS - 400 - len(calls)
     # read_result counts UTF-16 units, as the code's .length does.
     offset = len(text[:cut].encode("utf-16-le", "surrogatepass")) // 2
     rest = (f" Read the rest with `await read_result(\"{result_id}\", {{offset: {offset}}})` in run_code, or "

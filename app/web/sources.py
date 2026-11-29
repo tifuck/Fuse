@@ -28,6 +28,7 @@ from .source_routes import (
     nanogpt,
     refuseless,
     openrouter,
+    explabs,
     admin_pages,
     admin_actions,
     keys,
@@ -101,6 +102,7 @@ router.include_router(cursor.router)
 router.include_router(nanogpt.router)
 router.include_router(refuseless.router)
 router.include_router(openrouter.router)
+router.include_router(explabs.router)
 router.include_router(admin_pages.router)
 router.include_router(admin_actions.router)
 router.include_router(keys.router)
