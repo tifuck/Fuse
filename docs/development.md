@@ -252,7 +252,10 @@ the loaded check, but are not offered: the prompt's Code mode section takes its
 code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
 helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
 tool-choice eval), a direct call to one is answered with
-the run_code form, and the wrap and run_code tips are off. Both forms of the
+the run_code form, and the wrap and run_code tips are off. It stays code-only
+when run_code cannot run (busy, a dead or unstarted runner, no sandbox): the
+error tells it to call run_code again or stop and tell the user
+(`code_mode._instead`), never to use direct tools. Both forms of the
 section state what a step costs (`_CODE_COST`: a round trip, while calls inside
 a snippet are nearly free) and that values stay in the REPL (`_CODE_KEEP`).
 `scripts/qa/tool_choice.py --code-only` measures that form.

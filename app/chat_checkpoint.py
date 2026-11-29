@@ -1034,9 +1034,6 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
                 agent["fetch_attempts"] = max(0, int(extra["fetch_attempts"]))
             except (TypeError, ValueError):
                 pass
-        if extra.get("code_fallback"):
-            # run_code could not run this turn: a resume keeps the direct tools (chat_runtime).
-            agent["code_fallback"] = True
         if extra.get("trace_round") is not None:
             try:
                 # Monotonic: a resume must never hand out a trace id again.
