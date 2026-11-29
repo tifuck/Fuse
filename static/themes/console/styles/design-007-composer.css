@@ -98,7 +98,7 @@ html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view
   grid-row: 3;
   margin-top: 0.15rem;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { margin-left: 0.3rem; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { margin-left: 0.1rem; }
 
 /* One row needs ~40rem (10rem of text, the plan meter, the model chip and
    six tools). A column narrowed by the artifact pane or the sidebar on a wide
@@ -259,7 +259,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
   /* Its 0.45rem left margin balances the tool's padding past the model's rule,
      so the free space falls evenly on both sides of the centred model. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { max-width: none; margin-left: 0.45rem; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { margin-left: 0.15rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { margin-left: 0; }
+  /* Narrower tools than the row is tall leave the model its full short name.
+     The stash goes: a phone has no Ctrl+S, and its button crowded the row. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-context, .chat-mic-btn, .chat-send) { width: 2rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn { display: none; }
 
   /* The model: its provider mark and its short name (the picker's data-short;
      the full name stays the label), centred in the space it has. Too little
@@ -271,7 +275,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short] { font-size: 0; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short]::before {
     content: attr(data-short); content: attr(data-short) / "";
-    display: block; height: 1.2em; overflow: hidden; font-size: 0.75rem; line-height: 1.2; text-align: left; white-space: normal;
+    display: block; height: 1.2em; overflow: hidden; font-size: 0.75rem; line-height: 1.2; text-align: right; white-space: normal;
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn .provider-logo { display: block; flex: none; width: 1rem; height: 1rem; opacity: 0.7; }
 }
