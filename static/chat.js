@@ -2366,6 +2366,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       // Open popovers sit on the composer's top edge; follow it as the text grows.
       if (S.pickerOpen) picker.placePicker();
       if (S.permsOpen) perms.placePermsMenu();
+      if (S.codeOpen) panels.placeCodeMenu();
       if (S.contextPop && !S.contextPop.hidden) composer.placeComposerPop(S.contextPop, S.contextBtn, 30 * 16);
       placePool();
       if (following && S.root.style.getPropertyValue("--dock-h") !== beforeDock) transcript.restoreThreadScroll(true, savedTop);
