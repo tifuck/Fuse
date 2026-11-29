@@ -1135,7 +1135,7 @@ def catalog_for_prompt(user_id: int, *, clip: bool = True, bound_host_id=None, b
         if host.get("auth_type") == "agent":
             ident = f"connector {host.get('username') or ''}@{host.get('hostname') or host['alias']}".strip()
             osn = (host.get("agent_os") or "").strip().lower()
-            shell = "  windows powershell" if osn.startswith("win") else ("  linux bash" if osn == "linux" else "")
+            shell = "  windows powershell" if osn.startswith("win") else (f"  {osn} bash" if osn in ("linux", "macos") else "")
             lines.append(f"- {host['alias']}  {ident}  agent{shell}{extra}  projects: {projects}")
         else:
             lines.append(
@@ -1291,20 +1291,24 @@ def host_by_alias(user_id: int, alias: str):
     )
 
 
-def install_line(code: str, origin: str = "") -> str:
+def _install_line(code: str, origin: str, line: str) -> str:
     base = (origin or public_origin()).rstrip("/")
     token = (code or "").strip()
     if not base or not _CODE_RE.match(token):
         return ""
-    return f"curl -fsSL {base}/i/{token} | bash"
+    return line.format(base=base, token=token)
+
+
+def install_line(code: str, origin: str = "") -> str:
+    return _install_line(code, origin, "curl -fsSL {base}/i/{token} | bash")
+
+
+def install_mac_line(code: str, origin: str = "") -> str:
+    return _install_line(code, origin, "curl -fsSL {base}/i/{token}.mac | sh")
 
 
 def install_windows_line(code: str, origin: str = "") -> str:
-    base = (origin or public_origin()).rstrip("/")
-    token = (code or "").strip()
-    if not base or not _CODE_RE.match(token):
-        return ""
-    return f"irm {base}/i/{token}.ps1 | iex"
+    return _install_line(code, origin, "irm {base}/i/{token}.ps1 | iex")
 
 
 def download_windows_url(origin: str = "") -> str:
@@ -1324,6 +1328,7 @@ def _pairing_view(row, origin: str = "") -> dict:
         "created_at": row["created_at"],
         "code": "",
         "install": "",
+        "install_mac": "",
         "install_windows": "",
         "download_windows": "",
     }
@@ -1406,6 +1411,7 @@ def mint_pairing(user_id: int, alias_hint: str = "") -> dict:
             view["code"] = code
             origin = public_origin()
             view["install"] = install_line(code, origin)
+            view["install_mac"] = install_mac_line(code, origin)
             view["install_windows"] = install_windows_line(code, origin)
             view["download_windows"] = download_windows_url(origin)
             break

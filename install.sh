@@ -32,7 +32,7 @@ Sets up Fuse end to end in this directory:
   - MariaDB: as root with no DATABASE_URL yet, a local server, database and
     user (installs mariadb-server if missing); then Fuse's tables are created
   - Self-signed TLS certificate in certs/ (existing certs are kept)
-  - fuse-agent connector binaries in agent/dist/ (needs gcc + libssl-dev; Go for Windows)
+  - fuse-agent connector binaries in agent/dist/ (needs gcc + libssl-dev; Go for Windows and macOS)
   - Optional systemd service (asks; root gets a system unit,
     non-root gets a user unit with lingering enabled)
   - Optional domain (asks): sets PUBLIC_BASE_URL, which the Machines page uses
@@ -455,10 +455,10 @@ if make -s -C agent >/dev/null 2>&1; then
 else
   warn "could not build the Linux connector (needs make, gcc, libssl-dev); machines can still be added over SSH"
 fi
-if command -v go >/dev/null 2>&1 && make -s -C agent windows >/dev/null 2>&1; then
-  echo "built the Windows connectors in agent/dist/"
+if command -v go >/dev/null 2>&1 && make -s -C agent windows macos >/dev/null 2>&1; then
+  echo "built the Windows and macOS connectors in agent/dist/"
 else
-  echo "Go 1.25+ not found: skipping the Windows connector (make -C agent windows)"
+  echo "Go 1.25+ not found: skipping the Windows and macOS connectors (make -C agent windows macos)"
 fi
 
 say "Step 7/8: Service"

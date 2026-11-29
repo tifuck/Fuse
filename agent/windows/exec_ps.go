@@ -49,6 +49,46 @@ func (w *streamWriter) flush() {
 	}
 }
 
+// execOutput collects one command's stdout and stderr (or streams them to
+// onOut/onErr), for every system's runExec.
+type execOutput struct {
+	stdout, stderr bytes.Buffer
+	out, err       *streamWriter
+}
+
+func newExecOutput(onOut, onErr func([]byte)) *execOutput {
+	o := &execOutput{out: &streamWriter{on: onOut, cap: outCap}, err: &streamWriter{on: onErr, cap: outCap}}
+	if onOut == nil {
+		o.out.buf = &o.stdout
+	}
+	if onErr == nil {
+		o.err.buf = &o.stderr
+	}
+	return o
+}
+
+// finish joins both copies once the shell has exited, then notes output a
+// background process held open or the cap cut. True when output was cut.
+func (o *execOutput) finish(outCopy, errCopy *pipeCopy, limit time.Time) bool {
+	cut := outCopy.finish(250*time.Millisecond, limit)
+	if errCopy.finish(250*time.Millisecond, limit) {
+		cut = true
+	}
+	o.out.flush()
+	o.err.flush()
+	if cut {
+		o.stderr.WriteString("\n[fuse-agent: a background process kept the output open; output may be incomplete]\n")
+	}
+	// Preserve overflow information until sendResFull sets the protocol flag.
+	if o.out.n > outCap {
+		o.stdout.WriteString("\n[fuse-agent: output truncated]\n")
+	}
+	if o.err.n > outCap {
+		o.stderr.WriteString("\n[fuse-agent: output truncated]\n")
+	}
+	return cut
+}
+
 // pipeCopy copies a child's output pipe to w on its own goroutine (not
 // exec's: its WaitDelay cut a copy that was only waiting for room in our
 // result queue, and the output's tail was lost).

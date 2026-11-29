@@ -75,6 +75,9 @@ _HOST_READ_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob"})
 # run of hundreds of reads cannot fill the message's trace list.
 _CHILD_READ_OUTPUT_MAX = 1_000
 _CHILD_READ_ROWS = 40
+# run_code's calls of these ask workspace for raw results: read_file whole text without line numbers, grep and
+# glob a higher ceiling of results (the code filters them; only its value reaches the model).
+_RAW_FOR_CODE = frozenset({"read_file", "grep", "glob"})
 
 
 def _host_key(arguments: str) -> str:
@@ -474,8 +477,7 @@ async def run_tools(
                     on_started=on_started,
                     on_output=on_output,
                     gate=perm_gate,
-                    # run_code's reads hand the code raw text, not numbered lines.
-                    **({"raw": True} if job.parent and job.name == "read_file" else {}),
+                    **({"raw": True} if job.parent and job.name in _RAW_FOR_CODE else {}),
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
             trace = dict(trace)
@@ -694,7 +696,7 @@ async def run_tools(
                     session=session,
                     enabled=session.get("enabled_tools") if session else None,
                     gate=gate,
-                    **({"raw": True} if name == "read_file" else {}),
+                    **({"raw": True} if name in _RAW_FOR_CODE else {}),
                 )
             except Exception:
                 logger.exception("Background run_code call %s failed", name)

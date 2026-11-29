@@ -242,11 +242,6 @@ func startConPTY(path string, args []string, dir string, cols, rows int) (*conPT
 	return c, nil
 }
 
-func isDir(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
-
 // ptyOpen runs the pty_open op from spawn to its res: pty_ok once the shell
 // runs, then the res with its exit code when it exits or is cancelled.
 func (s *session) ptyOpen(id string, msg map[string]any, cancel <-chan struct{}) {
@@ -282,17 +277,7 @@ func (s *session) ptyOpen(id string, msg map[string]any, cancel <-chan struct{})
 	}
 	s.ptys.setOK(p, map[string]any{"v": 1, "t": "pty_ok", "id": id, "shell": path, "pid": c.pid})
 	code, reaped := s.ptyPump(p, c, cancel)
-	// The res follows the last output byte: give the writer (bounded) time
-	// to send what is queued.
-	until := time.Now().Add(10 * time.Second)
-	for !s.ptys.flushed(p) && time.Now().Before(until) {
-		select {
-		case <-p.wake:
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-	s.ptys.close(p)
-	s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Exit: int(code), TerminationConfirmed: reaped, nullExit: !reaped})
+	s.ptyDone(p, id, int(code), reaped)
 }
 
 // ptyPump moves bytes until the shell has exited and its output is taken,

@@ -22,6 +22,9 @@ _CONNECTOR_CLIP = "[fuse-agent: output truncated]"
 # Model-visible budget for grep/glob/list output. Stays under the runtime's
 # per-result clip (chat_runtime.TOOL_RESULT_CHARS) so footers always survive.
 _SEARCH_OUT_CHARS = 20_000
+# run_code's searches (workspace._grep, _glob code=True): its code filters them, and this stays under the
+# connector's transport budget (agent_hub.RESULT_CHARS).
+_CODE_SEARCH_OUT_CHARS = 200_000
 
 
 _SEARCH_LINE_CHARS = 500
@@ -311,17 +314,17 @@ def _glob_order_arg(args: dict) -> str:
 
 def _glob_result(
     out: str, *, root: str = "", windows: bool = False, notes: list[str] | None = None, order: str = "path",
-    probed: bool = False,
+    probed: bool = False, limit: int = _GLOB_MAX_PATHS, budget: int = _SEARCH_OUT_CHARS,
 ) -> str:
     rows, _hidden, more = _format_search_lines(
-        out, root=root, windows=windows, grep=False, hide_secrets=False, cap_lines=_GLOB_MAX_PATHS, probed=probed,
+        out, root=root, windows=windows, grep=False, hide_secrets=False, cap_lines=limit, probed=probed,
     )
-    rows = rows[:_GLOB_MAX_PATHS]
+    rows = rows[:limit]
     if order == "path":
         rows = sorted(rows)
     notes = list(notes or [])
     if more and not any("timed out" in n for n in notes):
         which = "most recently modified" if order == "modified" else "first"
-        notes.insert(0, f"(showing the {which} {_GLOB_MAX_PATHS} paths; narrow the pattern or path)")
-    text, _ = _pack_search_rows(rows, notes)
+        notes.insert(0, f"(showing the {which} {limit} paths; narrow the pattern or path)")
+    text, _ = _pack_search_rows(rows, notes, budget=budget)
     return text

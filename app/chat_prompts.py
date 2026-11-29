@@ -342,7 +342,8 @@ _CODE_HOW = (
     "you, while one used inline (in a string, a template or another call's arguments) needs `await`. The code is "
     "JavaScript whatever the project is written in: run the project's own tools (pytest, cargo, go test, npm) with "
     "`sh` or `$`. Inside a plain backtick string `${x}` is JavaScript: write shell commands and edit text that contains `${` "
-    "or backticks as '…' or \"…\" strings; in $`…` each `${}` value is quoted as one shell argument. Line numbers "
+    "or backticks as '…' or \"…\" strings; in $`…` each `${}` value is quoted as one shell argument. `host` takes one "
+    "alias in code: for several hosts, make one call per host under `Promise.all`. Line numbers "
     "come from grep, or are the index + 1 after splitting a file's text. read_file on a picture (png, jpg, webp, gif) "
     "shows it to you with the snippet's result. Example (one search, every file it names "
     "read at once and kept, only the matching lines returned):\n"
@@ -421,16 +422,19 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
     )
 
 
+def _code_helpers(web: bool, spawn: bool) -> str:
+    """The helpers a main or general-purpose agent's code can call; web and spawn only where this agent has them."""
+    names = ["read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
+             *(["web_search", "read_url"] if web else []), *(["spawn_subagent"] if spawn else [])]
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
 _CODE_ARGS = (
-    "read_file, list_dir, grep, glob, write_file, search_replace, run_terminal_command, web_search, read_url and "
-    "spawn_subagent",
     "one command, one read, one grep",
     "finding where something is defined or used (grep, read the matches, return the lines); the same edit in "
     "several files (grep for them, then search_replace each); comparing or counting across many files; running "
     "tests or a build and returning only the failures.",
 )
-_CODE_MODE = _code_mode(*_CODE_ARGS)
-_CODE_ONLY = _code_mode(*_CODE_ARGS, only=True)
 _FILE_TOOLS_OVER_SHELL = (
     "- Use `list_dir`, `grep`, `glob`, `read_file`, `search_replace`, and `write_file` — not shell with "
     "ls/find/rg/grep/cat/sed — for listing, searching, reading, and editing files. They cost fewer "
@@ -851,7 +855,10 @@ def _only_code(rule: str, code_only: bool) -> str:
 
 
 def _loaded_line(names: list[str], read_only: bool = False, code: bool = False, code_only: bool = False) -> str:
-    use = "Call them directly or inside `run_code` (see Code mode)" if code else "Call them directly"
+    # Of the loaded tools only the file and shell ones are functions in run_code too (code_mode HELPERS), and a
+    # code-only agent has those hidden as tools.
+    use = "Call them directly" + ("; the file and shell ones also inside `run_code` (see Code mode)"
+                                   if code and not code_only else "")
     no_search = "; they need no `search_tools` call." if code else " without `search_tools`."
     if code_only and not names:
         return "File and shell calls go through `run_code` (see Code mode); `search_tools` loads other packs."
@@ -1004,7 +1011,7 @@ def build_system_prompt(
     if coding and not read_only:
         parts.append("How to work:\n" + (_ACT_CHILD if subagent else _ACT_MAIN) + "\n" + _TASK_METHOD)
         if code_mode:
-            parts.append(_CODE_ONLY if code_only else _CODE_MODE)
+            parts.append(_code_mode(_code_helpers("web_search" in tools, spawn_tools), *_CODE_ARGS, only=code_only))
             parts.append("Tools:\n" + _only_code(_FILE_TOOLS_IN_CODE, code_only) + "\n" + _BATCH_CODE + _LOCATE_CODE
                          + "\n" + _EDITS)
         else:

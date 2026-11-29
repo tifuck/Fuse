@@ -22,11 +22,13 @@ VERSION_FILE = ROOT / "agent" / "VERSION"
 BINARIES = {
     "linux-amd64": "fuse-agent-linux-amd64",
     "linux-arm64": "fuse-agent-linux-arm64",
+    "macos-amd64": "fuse-agent-macos-amd64",
+    "macos-arm64": "fuse-agent-macos-arm64",
     "windows-amd64": "fuse-agent-windows-amd64.exe",
     "windows-arm64": "fuse-agent-windows-arm64.exe",
 }
 _SAFE_BIN = re.compile(
-    r"^fuse-agent-(linux-(amd64|arm64)|windows-(amd64|arm64)\.exe)(\.sha256)?$"
+    r"^fuse-agent-((linux|macos)-(amd64|arm64)|windows-(amd64|arm64)\.exe)(\.sha256)?$"
 )
 
 
@@ -82,7 +84,8 @@ def manifest_payload() -> dict:
     return {"version": agent_version(), "binaries": binaries}
 
 
-def install_script(code: str = "") -> str:
+def install_script(code: str = "", mac_only: bool = False) -> str:
+    """The Linux and macOS installer; mac_only refuses any other system."""
     origin = _origin()
     # fullmatch: `$` alone would accept a trailing newline and bake a broken
     # (multi-line) default into the script.
@@ -109,14 +112,25 @@ if [ -z "$CODE" ]; then
   exit 1
 fi
 command -v curl >/dev/null 2>&1 || {{ echo "fuse-agent: curl is required" >&2; exit 1; }}
-if [ "$(uname -s)" != "Linux" ]; then
-  echo "fuse-agent: this installer is for Linux; connect this $(uname -s) machine with SSH instead" >&2
+OS=$(uname -s)
+case "$OS" in
+  Linux) PLAT=linux ;;
+  Darwin) PLAT=macos ;;
+  *) echo "fuse-agent: this installer is for Linux and macOS; connect this $OS machine with SSH instead" >&2; exit 1 ;;
+esac
+MAC_ONLY="{1 if mac_only else 0}"
+if [ "$MAC_ONLY" = 1 ] && [ "$PLAT" != macos ]; then
+  echo "fuse-agent: this is the macOS install line; copy the line for $OS from the Machines page" >&2
   exit 1
 fi
 ARCH=$(uname -m)
+# A Rosetta shell reports x86_64 on Apple silicon.
+if [ "$PLAT" = macos ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+  ARCH=arm64
+fi
 case "$ARCH" in
-  x86_64|amd64) SKU=linux-amd64 ;;
-  aarch64|arm64) SKU=linux-arm64 ;;
+  x86_64|amd64) SKU=$PLAT-amd64 ;;
+  aarch64|arm64) SKU=$PLAT-arm64 ;;
   *) echo "fuse-agent: unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 NAME="fuse-agent-$SKU"
@@ -265,14 +279,12 @@ async def install_with_code(code: str, request: Request):
     _require_origin()
     if not limiter.allow(f"agent-install:{client_ip(request)}", 30, 60):
         raise HTTPException(429, "Too many requests")
-    raw = code or ""
-    ps1 = False
-    if raw.endswith(".ps1"):
-        ps1 = True
-        raw = raw[:-4]
+    raw, kind = code or "", ""
+    if raw.endswith((".ps1", ".mac")):
+        raw, kind = raw[:-4], raw[-3:]
     if not _CODE_RE.fullmatch(raw):
         raise HTTPException(404, "not found")
-    body = install_ps1(raw) if ps1 else install_script(raw)
+    body = install_ps1(raw) if kind == "ps1" else install_script(raw, mac_only=kind == "mac")
     return PlainTextResponse(body, media_type="text/plain; charset=utf-8")
 
 

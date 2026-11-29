@@ -67,6 +67,9 @@ from .workspace_ops.previews import (
     _whole_lines,
 )
 from .workspace_ops.search_cmds import (
+    _CODE_GLOB_MAX_PATHS,
+    _CODE_GREP_MAX_MATCHES,
+    _GLOB_MAX_PATHS,
     _GREP_DEFAULT_MATCHES,
     _GREP_MAX_CONTEXT,
     _GREP_MAX_MATCHES,
@@ -84,6 +87,7 @@ from .workspace_ops.search_cmds import (
     _tree_cmd_posix,
 )
 from .workspace_ops.search_render import (
+    _CODE_SEARCH_OUT_CHARS,
     _SEARCH_OUT_CHARS,
     _clip_note,
     _filter_grep_include,
@@ -879,9 +883,9 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         elif name == "list_dir":
             text, rec = await _list(user_id, host_id, alias, args, root, windows=windows)
         elif name == "grep":
-            text, rec = await _grep(user_id, host_id, alias, args, root, windows=windows)
+            text, rec = await _grep(user_id, host_id, alias, args, root, windows=windows, code=raw)
         elif name == "glob":
-            text, rec = await _glob(user_id, host_id, alias, args, root, windows=windows)
+            text, rec = await _glob(user_id, host_id, alias, args, root, windows=windows, code=raw)
         elif name == "write_file":
             text, rec = await _write(user_id, host_id, alias, args, root, windows=windows)
         elif name == "search_replace":
@@ -3116,14 +3120,16 @@ async def _tool_exec(user_id, host_id, cmd: str, cwd: str, seconds: int) -> dict
     }
 
 
-async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False):
+async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, code: bool = False):
+    """code: a grep run_code made, which may ask for more matches (its code filters them)."""
     pattern = str(args.get("pattern") or "")
     if not pattern:
         raise WorkspaceError("invalid pattern")
     if len(pattern) > _GREP_MAX_PATTERN:
         raise WorkspaceError(f"pattern exceeds {_GREP_MAX_PATTERN} characters; split the search")
     include = _grep_include_arg(args)
-    max_matches = _grep_max_matches(args)
+    ceiling = _CODE_GREP_MAX_MATCHES if code else _GREP_MAX_MATCHES
+    max_matches = _grep_max_matches(args, ceiling)
     ignore_case = _as_bool(args.get("case_insensitive"))
     no_ignore = _as_bool(args.get("no_ignore"))
     mode = _grep_mode_arg(args)
@@ -3187,13 +3193,13 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False):
         )
     if more and not any("timed out" in n for n in notes):
         unit = "files" if mode != "content" else "matches"
-        notes.insert(0, f"(showing the first {max_matches} {unit}; pass max_matches up to {_GREP_MAX_MATCHES} or narrow path/include)")
+        notes.insert(0, f"(showing the first {max_matches} {unit}; pass max_matches up to {ceiling} or narrow path/include)")
     if not rows and include and not no_ignore and not windows:
         notes.append(
             f"(include {include} is relative to path; .gitignored files are skipped — pass no_ignore:true "
             "to search them, or set path to one file to search just that file)"
         )
-    body, _ = _pack_search_rows(rows, notes)
+    body, _ = _pack_search_rows(rows, notes, budget=_CODE_SEARCH_OUT_CHARS if code else _SEARCH_OUT_CHARS)
     preview = "\n".join(body.splitlines()[:20])[:800]
     empty = "(no matches)" if mode != "files_with_matches" else "(no matching files)"
     return _label(alias, body or empty), {
@@ -3211,11 +3217,13 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False):
 _GLOB_AGENT_TIMEOUT = 14
 
 
-async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False):
+async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False, code: bool = False):
+    """code: a glob run_code made, which gets more paths (its code filters them)."""
     pattern = _confine_glob(str(args.get("pattern") or ""), root, windows=windows)
     path = _confine(str(args.get("path") or "."), root, windows=windows)
     no_ignore = _as_bool(args.get("no_ignore"))
     order = _glob_order_arg(args)
+    limit = _CODE_GLOB_MAX_PATHS if code else _GLOB_MAX_PATHS
     notes: list[str] = []
     if _is_agent(user_id, host_id) and windows:
         pattern = _scope_glob(pattern, path, _search_target(path, root, windows=True)[1], windows=True)
@@ -3245,7 +3253,7 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False):
         pattern = _scope_glob(pattern, path, target)
         cmd = _glob_search_cmd(
             pattern, target, no_ignore=no_ignore, timeout_s=_GREP_TIMEOUT, order=order,
-            skip_base=_search_skip_name(path),
+            skip_base=_search_skip_name(path), limit=limit,
         )
         data = await _tool_exec(user_id, host_id, cmd, cwd, _GREP_TIMEOUT)
         notes.extend(_search_status(data, "glob"))
@@ -3255,7 +3263,8 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False):
             notes.append(_clip_note("glob"))
         strip_root = ""
         probed = True
-    text = _glob_result(out, root=strip_root, windows=windows, notes=notes, order=order, probed=probed)
+    text = _glob_result(out, root=strip_root, windows=windows, notes=notes, order=order, probed=probed, limit=limit,
+                        budget=_CODE_SEARCH_OUT_CHARS if code else _SEARCH_OUT_CHARS)
     return _label(alias, text or "(no matches)"), {
         "name": "glob",
         "status": "done",
