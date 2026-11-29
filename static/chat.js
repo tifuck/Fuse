@@ -263,7 +263,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     agents: { closeAgentView: (...args) => agents.closeAgentView(...args) },
     artifacts: { setArtifactOpen: (...args) => artifacts.setArtifactOpen(...args) },
     context: { closeContextPop: (...args) => context.closeContextPop(...args) },
-    panels: { closeLightbox: (...args) => panels.closeLightbox(...args), closeViewMenuDom: (...args) => panels.closeViewMenuDom(...args), setMemoryOpen: (...args) => panels.setMemoryOpen(...args), setSkillsOpen: (...args) => panels.setSkillsOpen(...args), setViewMenuOpen: (...args) => panels.setViewMenuOpen(...args) },
+    panels: { closeLightbox: (...args) => panels.closeLightbox(...args), closeViewMenuDom: (...args) => panels.closeViewMenuDom(...args), setCodeOpen: (...args) => panels.setCodeOpen(...args), setMemoryOpen: (...args) => panels.setMemoryOpen(...args), setSkillsOpen: (...args) => panels.setSkillsOpen(...args), setViewMenuOpen: (...args) => panels.setViewMenuOpen(...args) },
     perms: { setPermsOpen: (...args) => perms.setPermsOpen(...args) },
     picker: { closePicker: (...args) => picker.closePicker(...args) },
     sidebar: { setHistoryOpen: (...args) => sidebar.setHistoryOpen(...args), setSearchOpen: (...args) => sidebar.setSearchOpen(...args) },
@@ -303,12 +303,12 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   const panels = createPanels({
     agents: { renderAgentView: (...args) => agents.renderAgentView(...args), setAgentsOpen: (...args) => agents.setAgentsOpen(...args) },
     artifacts: { setArtifactOpen: (...args) => artifacts.setArtifactOpen(...args) },
-    composer: { pinVisualViewport: (...args) => composer.pinVisualViewport(...args) },
+    composer: { persist: (...args) => composer.persist(...args), pinVisualViewport: (...args) => composer.pinVisualViewport(...args), placeComposerPop: (...args) => composer.placeComposerPop(...args) },
     net,
     overlays,
     perms: { setPermsOpen: (...args) => perms.setPermsOpen(...args) },
     picker,
-    sidebar: { setHistoryOpen: (...args) => sidebar.setHistoryOpen(...args), threadById: (...args) => sidebar.threadById(...args) },
+    sidebar: { sessionProject: (...args) => sidebar.sessionProject(...args), setHistoryOpen: (...args) => sidebar.setHistoryOpen(...args), threadById: (...args) => sidebar.threadById(...args) },
     sync: { acceptContext: (...args) => sync.acceptContext(...args), showFailure: (...args) => sync.showFailure(...args), syncStatus: (...args) => sync.syncStatus(...args) },
     transcript: { paint: (...args) => transcript.paint(...args) },
   });
@@ -1091,7 +1091,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.threadContext = "";
     S.threadMemoryOff = false;
     S.searchOn = true;
-    S.codeOn = true;
+    S.codeMode = "only";
     S.pendingAttachments = S.draftFiles.get(null) || [];
     composer.renderAttachList();
     sync.setThreadUrl(null, { stay: stayOnList });
@@ -1396,11 +1396,14 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (S.codeChip) {
     S.codeChip.addEventListener("click", (event) => {
       event.preventDefault();
-      if (!net.requireLive()) return;
-      S.codeOn = !S.codeOn;
-      composer.persist();
-      panels.syncMemoryUi();
+      event.stopPropagation();
+      panels.setCodeOpen(!S.codeOpen);
     });
+    document.addEventListener("click", (event) => {
+      if (S.codeOpen && !event.target.closest("[data-tool-code], .chat-code-menu")) panels.setCodeOpen(false);
+    });
+    window.addEventListener("resize", () => { if (S.codeOpen) panels.placeCodeMenu(); });
+    S.pickerSheetQuery.addEventListener("change", () => panels.codeSheetChanged());
   }
 
     if (S.stashBtn) {

@@ -403,7 +403,11 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
         "arguments as the tools. Only what the snippet returns comes back to you. Each call is still "
         "permission-checked and shown to the user.\n"
         + _CODE_COST
-        + "- Choosing, for each step:\n"
+        + "- Use run_code for most steps: it is faster and cheaper than direct calls whenever a step makes more than "
+        "one call or needs only part of a result, which is most steps, and most of all in a large codebase, where "
+        "finding and reading what matters takes many searches and files. The direct tools are there for the few steps "
+        "a lone call fits.\n"
+        "- Choosing, for each step:\n"
         "  - Reads, searches or commands you can already name (the files a result named, a search and the files it "
         "will point to, the likely next checks): one snippet, even when you will read the results before deciding "
         "what comes next.\n"

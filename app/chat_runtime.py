@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from . import api, artifacts, chats, context_compact as ctxmod, context_meter, provider_errors
 from .config import settings
 from .chat_generation import inbox, metadata, policy, tool_runner
-from .chat_tools import CODE_OFF, execute_tool, openai_tools, parse_tool_names
+from .chat_tools import code_setting, execute_tool, openai_tools, parse_tool_names, with_code_setting
 from .proxy import UPSTREAM_STREAM_ERRORS, merge_usage, usage_from_obj
 from .sources import POOL_TYPES, pool_badge
 
@@ -565,6 +565,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         memory_mode = "off"
     memory_project = thread.get("project_id") if thread else None
     fresh_leg = not agent.get("resumed") and not agent.get("followup_continuation")
+    if is_child and thread and fresh_leg:
+        # The chat's code mode now, not the one its parent's turn started with: a switch made while the parent
+        # works reaches the subagents it starts after. A resumed leg keeps the tools its prompt was built with.
+        tools = with_code_setting(tools, parse_tool_names(thread.get("tools")))
 
     def _prompt_reads():
         proj = (hosts_mod.resolve_project_id(user["id"], thread.get("project_id"))
@@ -615,10 +619,12 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     from . import code_mode
     from .agent_catalog import CODE_MODE, sanitize_loaded
 
-    # Off for the rest of the process once its sandbox could not be set up, and in a chat switched off.
-    CODE_MODE = CODE_MODE and code_mode.available() and CODE_OFF not in tools
-    # run_code as the agent's only file and shell tool, for the models and agents set to it.
-    code_only = bool(coding and CODE_MODE and code_mode.code_only(
+    # The chat's code mode: run_code only (the default), run_code beside the direct tools, or no run_code.
+    # Off for the rest of the process once its sandbox could not be set up.
+    code_set = code_setting(tools)
+    CODE_MODE = CODE_MODE and code_mode.available() and code_set != "none"
+    # run_code as the agent's only file and shell tool: the chat's default, for the models and agents set to it.
+    code_only = bool(coding and CODE_MODE and code_set == "only" and code_mode.code_only(
         str(model or ""), kind or ("general-purpose" if is_child else "main")))
 
     loaded_tools: list[str] = sanitize_loaded(agent.get("loaded_tools") if isinstance(agent.get("loaded_tools"), list) else [])

@@ -168,8 +168,8 @@ body.is-settings .panel.set { padding: 0; }
   padding: 0.9rem 1.1rem;
   border-top: 1px solid var(--line);
 }
-.set-label strong { display: block; color: var(--mist); font-size: 0.86rem; font-weight: 500; }
-.set-label span { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.78rem; line-height: 1.45; }
+.set-label strong { display: block; color: var(--mist); font-size: 0.86rem; font-weight: 500; overflow-wrap: anywhere; }
+.set-label span { display: block; margin-top: 0.2rem; color: var(--mute); font-size: 0.78rem; line-height: 1.45; overflow-wrap: anywhere; }
 .set-control { display: flex; flex-direction: column; align-items: flex-start; gap: 0.55rem; min-width: 0; }
 :where(html:not(.is-chat-root)) .set-control > label:not(.check),
 :where(html:not(.is-chat-root)) .set-control > input,

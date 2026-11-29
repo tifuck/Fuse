@@ -582,13 +582,14 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-send.is-stop::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
   /* The permission mode is quiet text naming the mode (the runtime writes it); Bypass alone reads in the body colour. */
   & .dk-perm { position: static; display: flex; min-width: 0; }
-  & .dk-tb[data-perm-chip] { min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--dk-mute); font: 0.75rem var(--sans); }
+  & .dk-tb:is([data-perm-chip], [data-tool-code]) { min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--dk-mute); font: 0.75rem var(--sans); }
+  & .dk-tb[data-tool-code][hidden] { display: none; }
   & .dk-tb[data-perm-chip] svg { display: none; }
   & .dk-tb[data-perm-chip].is-bypass { color: var(--dk-text); }
-  & .dk-tb[data-perm-chip]:is([aria-expanded="true"]) { background: var(--dk-hover); color: var(--dk-text); }
-  @media (hover: hover) { & .dk-tb[data-perm-chip]:hover { background: var(--dk-hover); color: var(--dk-text); } }
+  & .dk-tb:is([data-perm-chip], [data-tool-code]):is([aria-expanded="true"]) { background: var(--dk-hover); color: var(--dk-text); }
+  @media (hover: hover) { & .dk-tb:is([data-perm-chip], [data-tool-code]):hover { background: var(--dk-hover); color: var(--dk-text); } }
   /* Popovers rise from the card top inside the column: perms from the card's left edge, context from its right. */
-  & .dk-perm .chat-perms-menu:not(.is-sheet) { left: 0 !important; right: auto !important; }
+  & :is(.dk-perm .chat-perms-menu, .dk-group-l > .chat-code-menu):not(.is-sheet) { left: 0 !important; right: auto !important; }
   & .dk-model { position: relative; flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; }
   & .dk-model .chat-picker-btn {
     display: inline-flex;
@@ -661,7 +662,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-row2 [data-chat-mic] { right: calc(44px - var(--dk-card-out)); }
     & .dk-group-r { margin-right: -8px; }
     & :is(.dk-tb.is-icon, .dk-ring) { width: 36px; height: 36px; }
-    & :is(.dk-tb[data-perm-chip], .dk-model .chat-picker-btn) { height: 36px; }
+    & :is(.dk-tb[data-perm-chip], .dk-tb[data-tool-code], .dk-model .chat-picker-btn) { height: 36px; }
     & .dk-send { width: 32px; height: 32px; }
     & .chat-perm-act { min-height: 36px; }
     & .chat-context-alert button { min-height: 36px; }

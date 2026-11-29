@@ -11,6 +11,16 @@ let agentsBodyFor = "";
 
 export function createPanels(ctx) {
   const { agents, artifacts, composer, net, overlays, perms, picker, sidebar, sync, transcript } = ctx;
+
+  // A chat's code mode (chat_tools.code_setting): run_code alone, beside the
+  // direct tools, or the direct tools alone. Stored with the chat's tools.
+  const CODE_MODES = [
+    { id: "only", label: "Code only", hint: "Every file and shell call goes through run_code, batched into fewer, faster steps. Best for most tasks." },
+    { id: "mixed", label: "Code + tools", hint: "run_code and the regular file and shell tools. The agent is steered to run_code for most steps." },
+    { id: "none", label: "Tools only", hint: "The regular file and shell tools, one call at a time, without run_code. Slower in large codebases." },
+  ];
+  const CODE_NOTE = "Applies from the next message, and to subagents started after the change.";
+  let codeMenuEl = null;
     function setContextTab(name) {
     S.contextTab = S.contextTabButtons.some((btn) => btn.getAttribute("data-context-tab") === name) ? name : "instructions";
     S.contextTabButtons.forEach((btn) => {
@@ -22,9 +32,137 @@ export function createPanels(ctx) {
     });
   }
 
-    // Code mode is on unless the chat lists code_off (chat_tools.CODE_OFF).
     function enabledTools() {
-    return [...(S.searchOn ? ["web_search"] : []), ...(S.codeOn ? [] : ["code_off"])];
+    return [...(S.searchOn ? ["web_search"] : []), ...({ mixed: ["code_mixed"], none: ["code_none"] }[S.codeMode] || [])];
+  }
+
+    // Code only unless the chat's tools say otherwise.
+    function codeModeOf(tools) {
+    return !Array.isArray(tools) ? "only" : tools.includes("code_none") ? "none" : tools.includes("code_mixed") ? "mixed" : "only";
+  }
+
+    function syncCodeChip() {
+    const chip = S.codeChip;
+    if (!chip) return;
+    // Only a coding agent has run_code, and only where the server can run it.
+    chip.hidden = !(S.config.code_mode && (S.config.coding || sidebar.sessionProject()));
+    const spec = CODE_MODES.find((m) => m.id === S.codeMode) || CODE_MODES[0];
+    chip.classList.toggle("is-on", spec.id !== "none");
+    chip.classList.toggle("is-mixed", spec.id === "mixed");
+    chip.classList.toggle("is-none", spec.id === "none");
+    chip.setAttribute("aria-expanded", S.codeOpen ? "true" : "false");
+    chip.setAttribute("aria-label", "Code mode: " + spec.label);
+    chip.title = "Code mode: " + spec.label;
+    const label = chip.querySelector("[data-code-chip-label]");
+    if (label && label.textContent !== spec.label) label.textContent = spec.label;
+  }
+
+    // The code mode menu: the permission menu's mode control on its own.
+    function renderCodeMenu() {
+    if (!S.codeChip) return;
+    if (codeMenuEl) codeMenuEl.remove();
+    const menu = document.createElement("div");
+    menu.className = "chat-perms-menu chat-code-menu" + (S.pickerSheetQuery.matches ? " is-sheet" : "");
+    menu.setAttribute("role", "dialog");
+    menu.setAttribute("aria-label", "Code mode");
+    menu.tabIndex = -1;
+    menu.hidden = true;
+    menu.innerHTML =
+      '<div class="chat-picker-head"><p>Code mode</p><button type="button" class="chat-menu-close" data-code-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
+      '<div class="chat-perms-foot"><div class="chat-perms-mode"><div class="chat-perms-modes" data-code-modes role="radiogroup" aria-label="Code mode" aria-describedby="chat-code-hint">' +
+      CODE_MODES.map((m) => `<button type="button" role="radio" aria-checked="false" data-code-mode="${m.id}">${m.label}</button>`).join("") +
+      '</div></div><p class="chat-perms-hint" id="chat-code-hint" data-code-hint></p></div>';
+    menu.addEventListener("click", (event) => event.stopPropagation());
+    menu.querySelector("[data-code-close]").addEventListener("click", () => setCodeOpen(false));
+    menu.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setCodeOpen(false);
+      S.codeChip.focus();
+    });
+    const modes = menu.querySelector("[data-code-modes]");
+    modes.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-code-mode]");
+      if (btn) setCodeMode(btn.getAttribute("data-code-mode"));
+    });
+    // Radio pattern: arrows move to and pick the next mode.
+    modes.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const all = [...modes.querySelectorAll("[data-code-mode]")];
+      const next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
+      next.focus();
+      next.click();
+    });
+    overlays.attachSheetSwipe(menu, ".chat-picker-head", () => menu.classList.contains("is-sheet"), () => setCodeOpen(false));
+    // Phones get the full-width sheet, portaled to the chat root (composer ancestors would contain it).
+    if (S.pickerSheetQuery.matches) S.root.appendChild(menu);
+    else S.codeChip.parentElement.appendChild(menu);
+    codeMenuEl = menu;
+    paintCodeMenu();
+  }
+
+    function paintCodeMenu() {
+    if (!codeMenuEl) return;
+    codeMenuEl.querySelectorAll("[data-code-mode]").forEach((btn) => {
+      const on = btn.getAttribute("data-code-mode") === S.codeMode;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+    });
+    const spec = CODE_MODES.find((m) => m.id === S.codeMode) || CODE_MODES[0];
+    codeMenuEl.querySelector("[data-code-hint]").textContent = spec.hint + " " + CODE_NOTE;
+  }
+
+    function placeCodeMenu() {
+    composer.placeComposerPop(codeMenuEl, S.codeChip, 30 * 16, true);
+  }
+
+    function setCodeOpen(open) {
+    const next = Boolean(open);
+    if (!S.codeChip || next === Boolean(S.codeOpen)) return;
+    S.codeOpen = next;
+    if (next) {
+      picker.closePicker();
+      perms.setPermsOpen(false);
+      overlays.overlayPush("code");
+      if (!codeMenuEl) renderCodeMenu();
+      else codeMenuEl.classList.toggle("is-sheet", S.pickerSheetQuery.matches);
+      codeMenuEl.hidden = false;
+      paintCodeMenu();
+      placeCodeMenu();
+      (codeMenuEl.querySelector("[data-code-mode].is-on") || codeMenuEl).focus({ preventScroll: true });
+    } else {
+      overlays.armOverlayGhost(codeMenuEl?.querySelector("[data-code-close]"));
+      overlays.overlayDrop("code");
+      if (codeMenuEl) codeMenuEl.hidden = true;
+      returnFocus(codeMenuEl, S.codeChip);
+    }
+    syncCodeChip();
+  }
+
+    // The phone sheet and the popover live in different parents: rebuild on a switch.
+    function codeSheetChanged() {
+    if (codeMenuEl) {
+      codeMenuEl.remove();
+      codeMenuEl = null;
+    }
+    if (!S.codeOpen) return;
+    renderCodeMenu();
+    codeMenuEl.hidden = false;
+    placeCodeMenu();
+  }
+
+    function setCodeMode(mode) {
+    if (!CODE_MODES.some((m) => m.id === mode)) return;
+    if (mode === S.codeMode) return;
+    if (!net.requireLive()) return;
+    S.codeMode = mode;
+    composer.persist();
+    paintCodeMenu();
+    syncCodeChip();
   }
 
     function hasMemory() {
@@ -60,14 +198,8 @@ export function createPanels(ctx) {
       S.searchChip.title = !ready ? "Web search is off: pick a machine for it in Settings › Web search"
         : S.searchOn ? "Web search is on" : "Web search is off";
     }
-    if (S.codeChip) {
-      // Only a coding agent has run_code, and only where the server can run it.
-      S.codeChip.hidden = !(S.config.code_mode && (S.config.coding || sidebar.sessionProject()));
-      S.codeChip.classList.toggle("is-on", S.codeOn);
-      S.codeChip.setAttribute("aria-pressed", S.codeOn ? "true" : "false");
-      S.codeChip.title = S.codeOn ? "Code mode is on: the agent can batch tool calls in run_code"
-        : "Code mode is off: the agent calls its tools directly";
-    }
+    syncCodeChip();
+    paintCodeMenu();
   }
 
     // The AGENTS.md tab: shown for a reachable project, edits kept until
@@ -438,7 +570,12 @@ export function createPanels(ctx) {
   return {
     closeLightbox,
     closeViewMenuDom,
+    codeModeOf,
+    codeSheetChanged,
     enabledTools,
+    placeCodeMenu,
+    setCodeOpen,
+    get codeMenuEl() { return codeMenuEl; },
     openLightbox,
     queueMemorySave,
     refreshProjectAgents,

@@ -70,8 +70,22 @@ def _remember_project_session(session: dict | None, promoted, user_id: int) -> N
 
 
 TOOL_IDS = ("web_search", "read_url")
-# A chat's off switch for run_code, kept with its tools as web search is: on unless the chat lists this.
-CODE_OFF = "code_off"
+# A chat's code mode, kept with its tools as web search is: neither of these is code only (run_code alone,
+# code_mode.code_only), CODE_MIXED is run_code beside the direct file and shell tools, CODE_NONE the direct
+# tools alone. Subagents take the chat's setting when they start (with_code_setting).
+CODE_MIXED = "code_mixed"
+CODE_NONE = "code_none"
+CODE_SETTINGS = (CODE_MIXED, CODE_NONE)
+
+
+def code_setting(tools) -> str:
+    """A chat's code mode from its tools: "only", "mixed" or "none"."""
+    return "none" if CODE_NONE in tools else "mixed" if CODE_MIXED in tools else "only"
+
+
+def with_code_setting(tools: list[str], chat_tools: list[str]) -> list[str]:
+    """tools with the code mode chat_tools (the chat's own, now) holds."""
+    return [n for n in tools if n not in CODE_SETTINGS] + [n for n in chat_tools if n in CODE_SETTINGS]
 ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
 DEFAULT_TOOLS = ["web_search"]
@@ -420,9 +434,15 @@ AVAILABLE = [
         "default": True,
     },
     {
-        "id": CODE_OFF,
-        "name": "Code mode off",
-        "description": "This chat's coding agent calls its tools directly, without run_code.",
+        "id": CODE_MIXED,
+        "name": "Code + tools",
+        "description": "This chat's coding agents have run_code and the direct file and shell tools.",
+        "default": False,
+    },
+    {
+        "id": CODE_NONE,
+        "name": "Tools only",
+        "description": "This chat's coding agents call the direct file and shell tools, without run_code.",
         "default": False,
     },
 ]
@@ -435,8 +455,10 @@ def parse_tool_names(raw) -> list[str]:
         return []
     out: list[str] = []
     for item in raw:
-        if isinstance(item, str) and (item in TOOL_IDS or item == CODE_OFF) and item not in out:
+        if isinstance(item, str) and (item in TOOL_IDS or item in CODE_SETTINGS) and item not in out:
             out.append(item)
+    if CODE_NONE in out and CODE_MIXED in out:
+        out.remove(CODE_MIXED)
     if "read_url" in out and "web_search" not in out:
         out.insert(0, "web_search")
     return out
