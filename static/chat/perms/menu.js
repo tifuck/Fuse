@@ -23,6 +23,18 @@ const PERMS_MODES = [
   { id: "bypass", label: "Bypass", hint: "No prompts. Read-only projects still apply." },
 ];
 
+// Auto's description names who judges: the local model (nothing leaves the
+// network) or Jev through the user's OpenRouter key.
+function autoJudgeText(judge) {
+  if (judge && judge.kind === "local") {
+    return `The local judge (${judge.model || "local model"}) reviews each call on this network and allows routine ones. Dangerous commands and secrets still ask.`;
+  }
+  if (judge && judge.kind === "jev") {
+    return "Jev (TypeSafe, through OpenRouter with your key) reviews each call and allows routine ones. Dangerous commands and secrets still ask.";
+  }
+  return PERMS_MODES[1].hint;
+}
+
 const PERMS_TAGS = { temp: "temp", work: "workspace", session: "this chat", host: "always" };
 
 function permHostList() {
@@ -85,6 +97,7 @@ export function createMenu(ctx) {
     const permHost = S.root.querySelector("[data-perm-host]");
 
     let autoAvailable = Boolean(S.config.auto);
+    S.autoJudge = S.config.auto_judge || null;
 
     function permMode() {
     return S.threadBypass ? "bypass" : (S.threadAuto ? "auto" : "ask");
@@ -229,7 +242,7 @@ export function createMenu(ctx) {
     const hint = permsMenuEl.querySelector("[data-perms-hint]");
     if (hint) {
       const spec = PERMS_MODES.find((m) => m.id === mode) || PERMS_MODES[0];
-      hint.textContent = spec.hint + (autoAvailable ? "" : " Auto needs the local permission judge or an OpenRouter key on Sources.");
+      hint.textContent = (mode === "auto" ? autoJudgeText(S.autoJudge) : spec.hint) + (autoAvailable ? "" : " Auto needs the local permission judge or an OpenRouter key on Sources.");
     }
   }
 
@@ -272,6 +285,7 @@ export function createMenu(ctx) {
       S.threadBypass = Boolean(threadPermData.bypass);
       S.threadAuto = Boolean(threadPermData.auto);
       autoAvailable = Boolean(threadPermData.auto_available);
+      if ("auto_judge" in threadPermData) S.autoJudge = threadPermData.auto_judge || null;
       if (threadPermData.auto_available === false) S.threadAuto = false;
       queue.seedPendingPermCards(threadPermData);
       queue.syncPermChip();

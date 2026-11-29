@@ -253,6 +253,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-console-call.is-error .chat-step-label > .dk-row-ico { color: var(--call-fail); }
   & .chat-console-bundle .chat-step.is-console-call.is-interrupted > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-ico { color: var(--dk-warn); }
   & .chat-console-bundle .chat-step.is-console-call.is-interrupted > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--dk-warn); }
+  /* A script that failed or stopped keeps its step count quiet; only how it ended takes the colour. */
+  & .chat-console-bundle .chat-step.is-dk-script:is(.is-error, .is-interrupted) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--dk-mute, var(--mute)); }
+  & .chat-console-bundle .chat-step.is-dk-script .dk-script-end { color: var(--call-fail); }
+  & .chat-console-bundle .chat-step.is-dk-script.is-interrupted .dk-script-end { color: var(--dk-warn); }
+  & .chat-console-bundle .dk-script-end:not(:first-child) { margin-left: 0.6em; }
   /* The sentence takes the free space, so the result and chevron keep the
      right edge whatever is hidden (a phone hides most results). */
   & .chat-console-bundle .chat-step.is-console-call .chat-step-label > .chat-console-call { margin-right: auto; }

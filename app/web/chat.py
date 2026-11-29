@@ -82,6 +82,7 @@ async def chat_page(request: Request):
                 # The per-chat code mode switch shows only where run_code can run.
                 "code_mode": code_mode.available(),
                 "auto": jev.user_can_auto(user["id"]),
+                "auto_judge": jev.active_judge(user["id"]),
                 "speech": speech.available(),
                 "tts": tts.available(),
                 "web": web,

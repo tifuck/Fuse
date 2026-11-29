@@ -299,6 +299,14 @@ function consoleCommandHtml(trace) {
     return `<div class="chat-console-cmd">${lines}</div>`;
   }
 
+// A failed run's error, short enough for its row: a syntax error names its
+// line, anything else is its first line, cut.
+function codeErrorShort(text) {
+    const line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
+    const at = line.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
+    return at ? `${at[2]} on line ${at[1]}` : deps.toolText(line.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
+  }
+
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
@@ -311,16 +319,16 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     }
     const what = [...merged.values()].map(([[verb, one, many], n]) => `${deps.escapeHtml(verb)} <b>${n}</b> ${deps.escapeHtml(n === 1 ? one : many)}`).join(", ");
     const noun = (n) => `${n === 1 ? "call" : "calls"}`;
-    const finished = calls.filter((c) => ["done", "warning"].includes(deps.toolPresentation(c.trace, live).state)).length;
-    // A failed run reads like a finished one, its calls first, with the error
-    // on one line under them.
+    // A failed or stopped run reads like a finished one, its calls first, then
+    // how it ended on the same line.
     const callsHtml = total ? `<span class="chat-console-codecount"><b>${total}</b> ${noun(total)}:</span> ${what}` : `<span class="chat-console-codecount">No calls ran</span>`;
     const notRun = deps.ccNotRun(trace);
     const errorLine = String(notRun || trace.error || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
+    const ended = (cls, text) => `${total ? callsHtml : ""}<span class="chat-console-codeerr${cls}">${text}</span>`;
     const statusHtml = notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
-      : failed ? `${callsHtml} <span class="chat-console-codeerr">${deps.escapeHtml(/^Error: /.test(errorLine) ? errorLine : `Error: ${errorLine}`)}</span>`
-      : interrupted ? `Stopped, <b>${finished}</b> of <b>${total}</b> ${noun(total)} finished`
+      : failed ? ended("", `failed: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
+      : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes as a delivery of its own.
       : running && deps.toolBackground(trace) && !trace.backgroundResult
         ? `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`
