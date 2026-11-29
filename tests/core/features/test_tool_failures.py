@@ -95,7 +95,7 @@ def test_filters_summary_and_fingerprints_group_one_failure_once(fresh_db):
     assert [(p["tool_name"], p["n"], p["models"]) for p in prints][0] == ("read_url", 4, 2)
     assert len(prints) == 3
     pack = tool_failures.analysis_pack(limit=10, hours=24)
-    assert set(pack) >= {"guide", "summary", "fingerprints", "recent"}
+    assert set(pack) >= {"guide", "summary", "rates", "fingerprints", "recent"}
 
 
 def test_old_rows_are_pruned_to_the_retention_window(fresh_db):

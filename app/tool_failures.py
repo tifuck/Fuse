@@ -346,7 +346,10 @@ GUIDE = (
     "upstream_model identify the route. For unknown_tool rows, trace.suggestion (when present) "
     "is the real tool Fuse proposed back to the model, and error contains the exact corrective "
     "reply — repeated failures where suggestion is set mean the model ignored the correction. "
-    "Group by fingerprint to find common failures."
+    "Group by fingerprint to find common failures. rates counts every call, successes too "
+    "(app/tool_stats.py: per tool, model and phase, no content): failure_rate is error / (ok + error); "
+    "interrupted (a stop) and not_run (held back by the step gate) are counted apart, and phase 'code' "
+    "is the calls run_code snippets made."
 )
 
 
@@ -358,10 +361,13 @@ def analysis_pack(
     tool: str = "",
     model: str = "",
 ) -> dict:
+    from . import tool_stats
+
     return {
         "guide": GUIDE,
         "generated_at": db.now(),
         "summary": summary(hours=hours),
+        "rates": tool_stats.summary(hours=hours),
         "fingerprints": fingerprints(hours=hours),
         "recent": recent(limit=limit, kind=kind, tool=tool, model=model),
     }

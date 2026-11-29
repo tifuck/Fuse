@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 from fastapi import Request
 
-from .. import chats, code_mode, injection_probe
+from .. import chats, code_mode, injection_probe, tool_stats
 from ..chat_tools import ARTIFACT_TOOL_IDS, ASSISTANT_TOOL_IDS
 
 from .parsing import _ARG_LIMIT_FILE, _ARG_OVERFLOW
@@ -280,6 +280,7 @@ async def run_tools(
         "bound_cwd": bound_cwd,
     }
     diag = diag or {}
+    stats_model = str(diag.get("model") or "")
     jobs = _split_host_lists(jobs_from_calls(calls, completion_i), user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
@@ -330,6 +331,14 @@ async def run_tools(
                 emit({"event": "heartbeat"})
 
     async def run_job(job: ToolJob, phase: str):
+        started = time.monotonic()
+        try:
+            await _run_job(job, phase)
+        finally:
+            tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", model=stats_model,
+                              latency_ms=int((time.monotonic() - started) * 1000))
+
+    async def _run_job(job: ToolJob, phase: str):
         started = time.monotonic()
         job.started = not cancel.is_set()
         if cancel.is_set():
@@ -702,6 +711,8 @@ async def run_tools(
                 text, trace = "Tool failed.", {"name": name, "status": "error", "kind": "internal_exception",
                                                "error": "Tool failed."}
             trace = dict(trace)
+            latency_ms = int((time.monotonic() - started) * 1000)
+            tool_stats.record(name, trace, phase="code_bg", model=stats_model, latency_ms=latency_ms)
             # Nothing shows a picture once the turn has gone on.
             if trace.pop("image", None) is not None:
                 text = (text or "") + ("\n[Image unavailable: run_code moved to the background, so no picture is shown; "
@@ -709,7 +720,7 @@ async def run_tools(
             if trace.get("status") in ("error", "interrupted"):
                 child.trace = trace
                 await _record_failure(job=child, trace=trace, diag=diag, user_id=user_id, thread_id=thread_id,
-                                      phase="code", latency_ms=int((time.monotonic() - started) * 1000))
+                                      phase="code", latency_ms=latency_ms)
             return text, trace
 
         async def launch(description: str, finish) -> str:
@@ -767,6 +778,7 @@ async def run_tools(
                         "id": j.event_id,
                     }
                     j.done = True
+                    tool_stats.record(j.name, j.trace, model=stats_model)
                     await _record_failure(
                         job=j,
                         trace=j.trace,
@@ -833,6 +845,7 @@ async def run_tools(
                          if k in ("host", "path", "command", "cwd", "description", "code")}
                 j.trace = {"name": j.name, **shown, "status": "error", "kind": "not_run", "error": j.text, "id": j.event_id}
                 j.done = True
+                tool_stats.record(j.name, j.trace, phase="code" if j.parent else "", model=stats_model)
                 await persist_now()
                 emit({"event": "tool", **j.trace})
 

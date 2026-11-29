@@ -377,6 +377,10 @@ async def lifespan(app: FastAPI):
         # After the runs drain: flush any publications still queued so their
         # waiters resolve and terminal events are not lost mid-shutdown.
         await chat_store.stop_publisher()
+        # And the last tool calls' counts (app/tool_stats.py).
+        from . import tool_stats
+
+        await asyncio.to_thread(tool_stats.flush)
         try:
             from . import ssh_pool, vault, agent_hub, terminal
             await terminal.drain()

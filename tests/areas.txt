@@ -139,6 +139,7 @@ app/artifacts.py                 features
 app/push.py                      features
 app/hosts.py                     features
 app/tool_failures.py             features
+app/tool_stats.py                features
 app/speech.py                    features
 app/changelog.py                 features
 app/backdrops.py                 features
