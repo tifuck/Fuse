@@ -149,9 +149,17 @@ def _read_kept(owner: tuple, raw: str) -> dict:
         return {"ok": False, "error": f"no kept result {ident}: results are kept for {KEEP_S // 60} minutes in this "
                                         "chat and lost when the server restarts. Run the code again with a narrower "
                                         "result (only if repeating its calls is safe)."}
-    # Offset and limit count UTF-16 units, as the code's page.length does.
-    units = entry[2][:offset + limit].encode("utf-16-le", "surrogatepass")[2 * offset:2 * (offset + limit)]
-    return {"ok": True, "value": units.decode("utf-16-le", "surrogatepass")}
+    # Offset and limit count UTF-16 units, as the code's page.length does. A page never splits a
+    # surrogate pair: one its end would cut is left whole for the next page (or taken whole when it
+    # is all the page holds), and a start inside one shows its second half as U+FFFD (one unit).
+    units = entry[2][:offset + limit].encode("utf-16-le", "surrogatepass")
+    end = min(offset + limit, len(units) // 2)
+    if end > offset and 0xD800 <= int.from_bytes(units[2 * end - 2:2 * end], "little") < 0xDC00:
+        end = end - 1 if end - 1 > offset else end + 1
+    page = units[2 * offset:2 * end].decode("utf-16-le", "surrogatepass")
+    if page and "\udc00" <= page[0] <= "\udfff":
+        page = "\ufffd" + page[1:]
+    return {"ok": True, "value": page}
 
 
 def read_direct(owner: tuple, arguments: str) -> tuple[str, dict]:

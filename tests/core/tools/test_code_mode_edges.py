@@ -492,6 +492,24 @@ return r;""", Runner(), owner=owner)
     assert text.endswith("[Fuse: 7 calls: read_result×7]")
 
 
+def test_read_result_pages_never_split_an_emoji_and_their_offsets_read_on_whole(kept):
+    owner = (1, 1)
+    text = "a\U0001F600b\U0001F600\U0001F600c"
+    ident = code_mode.keep(owner, text)
+    for limit in (1, 2, 3):
+        got, offset = "", 0
+        while offset is not None:
+            out, _ = code_mode.read_direct(owner, json.dumps({"id": ident, "offset": offset, "limit": limit}))
+            page = out.split("\n[Fuse: characters ")[0]
+            assert not any("\ud800" <= ch <= "\udfff" for ch in page), (limit, offset, page)
+            got += page
+            more = re.search(r"offset: (\d+)\}", out)
+            offset = int(more.group(1)) if more else None
+        assert got == text, limit
+    # An offset inside a pair (the code's own .length arithmetic) shows its second half as one unit.
+    assert code_mode._read_kept(owner, json.dumps({"id": ident, "offset": 2, "limit": 2}))["value"] == "\ufffdb"
+
+
 def test_a_kept_result_is_readable_only_by_its_own_user_and_chat(kept):
     ident = code_mode.keep((5, 50), "secret-ish text")
     missing = code_mode._read_kept((5, 50), json.dumps({"id": "r_000000000000"}))["error"]
