@@ -360,7 +360,8 @@ def _skill_md_paths(files: dict[str, bytes]) -> list[str]:
 
 def slice_skill_root(files: dict[str, bytes], root_md: str) -> dict[str, bytes]:
     """The files under root_md's folder, relative to it. A subfolder with its
-    own SKILL.md is another skill (a repo-root skill beside skills/x/) and stays out."""
+    own SKILL.md is another skill (a repo-root skill beside skills/x/) and stays
+    out, as do hidden folders and files (.github/, .vscode/)."""
     parent = str(Path(root_md).parent).replace("\\", "/")
     prefix = "" if parent in (".", "") else parent.rstrip("/") + "/"
     nested = [p[len(prefix) : -len("SKILL.md")] for p in _skill_md_paths(files) if p != root_md and p.startswith(prefix)]
@@ -370,7 +371,7 @@ def slice_skill_root(files: dict[str, bytes], root_md: str) -> dict[str, bytes]:
             sliced["SKILL.md"] = blob
         elif path.startswith(prefix):
             rel = path[len(prefix) :]
-            if rel and not any(rel.startswith(other) for other in nested):
+            if rel and not rel.startswith(".") and "/." not in rel and not any(rel.startswith(other) for other in nested):
                 sliced[rel] = blob
     if "SKILL.md" not in sliced:
         raise SkillError("SKILL.md is required")

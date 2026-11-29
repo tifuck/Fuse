@@ -88,7 +88,8 @@ def test_a_repo_root_skill_keeps_its_subfolders_but_not_other_skills(github):
     github.on(ZIPBALL, httpx.Response(200, content=zipped({
         "o-r-1a2b3c/SKILL.md": md("wanted"), "o-r-1a2b3c/notes.md": b"n", "o-r-1a2b3c/scripts/run.py": b"print()",
         "o-r-1a2b3c/references/guide.md": b"g", "o-r-1a2b3c/skills/other/SKILL.md": md("other"),
-        "o-r-1a2b3c/skills/other/x.md": b"x",
+        "o-r-1a2b3c/skills/other/x.md": b"x", "o-r-1a2b3c/.github/workflows/ci.yml": b"on: push",
+        "o-r-1a2b3c/scripts/.cache/x.json": b"{}",
     })))
     files = run(fetch_github_skill("o/r", "wanted", user_id=1))
     assert sorted(files) == ["SKILL.md", "notes.md", "references/guide.md", "scripts/run.py"]
