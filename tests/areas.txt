@@ -109,6 +109,11 @@ app/opencode.py                  providers
 app/providers/*                  providers
 app/sources/*                    providers
 
+# personal assistant (before the app/web/* catch-all)
+app/assistant*.py                assistant
+app/web/assistant.py             assistant
+static/assistant/*               assistant
+
 # interactive terminals (before the app/web/* catch-all)
 app/terminal.py                  terminal
 app/web/terminal.py              terminal

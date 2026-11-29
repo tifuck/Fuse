@@ -55,7 +55,7 @@ def normalize(spec) -> dict:
                 presets[0] if presets else "custom")
         elif key in ("body", "accent"):
             color = value.lower() if isinstance(value, str) else ""
-            if _COLOR.match(color):
+            if _COLOR.fullmatch(color):
                 out[key] = color
         else:
             out[key] = value if isinstance(value, str) and value in _ids(cat.get(_LISTS[key])) else _DEFAULTS[key]
