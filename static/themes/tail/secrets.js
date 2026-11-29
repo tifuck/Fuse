@@ -76,10 +76,10 @@ function secretsWindowHtml(rows) {
       : "";
     const why = rows.length
       ? "Web searches and page reads go out through the machines you tick, not from this server, and sites see that machine's public IP. Machines that share an IP only back each other up, so one per network is enough."
-      : "Web searches and page reads go out through one of your machines, not from this server. Add a machine with the Fuse connector, then pick it here.";
+      : "Web searches and page reads go out through one of your machines, not from this server. Connect a machine with the Fuse connector, then pick it here.";
     const primary = rows.length
       ? '<button type="button" class="btn" data-websetup-save></button>'
-      : '<a class="btn" href="/hosts" data-websetup-add>Add a machine</a>';
+      : '<a class="btn" href="/hosts" data-websetup-add>Connect a machine</a>';
     return `<dialog class="modal chat-secrets is-web" role="dialog" aria-modal="true" aria-labelledby="chat-websetup-title" data-websetup-window>
       <header class="chat-secrets-head">
         <h2 id="chat-websetup-title">${rows.length ? "Set up web search" : "Web search needs a machine"}</h2>

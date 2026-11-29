@@ -902,7 +902,7 @@ export function create(deps) {
     }
     show(q("[data-theme-insp-back]"), page === "output" && how !== "sheet");
     const running = counts.agentsLive + counts.jobsLive;
-    const label = running ? `${running} running` : counts.plan ? `Plan ${counts.plan.done}/${counts.plan.total}` : "";
+    const label = running ? `${running} running` : counts.plan ? `Todos ${counts.plan.done}/${counts.plan.total}` : "";
     setText(q("[data-theme-live-label]"), label);
     setText(q("[data-theme-live-count]"), running ? `${running} running` : "");
     const toggle = q("[data-theme-inspector]");

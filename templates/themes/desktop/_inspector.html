@@ -20,7 +20,7 @@
     </div>
     <div class="dk-ptabs" role="tablist" aria-label="Activity pages" data-theme-tabs>
       <button type="button" role="tab" id="dk-tab-activity" aria-controls="dk-page-activity" aria-selected="true" data-theme-tab="activity">Activity<span class="dk-ptab-n" data-theme-tab-n="activity"></span></button>
-      <button type="button" role="tab" id="dk-tab-plan" aria-controls="dk-page-plan" aria-selected="false" tabindex="-1" data-theme-tab="plan">Plan<span class="dk-ptab-n" data-theme-tab-n="plan"></span></button>
+      <button type="button" role="tab" id="dk-tab-plan" aria-controls="dk-page-plan" aria-selected="false" tabindex="-1" data-theme-tab="plan">Todos<span class="dk-ptab-n" data-theme-tab-n="plan"></span></button>
       <button type="button" role="tab" id="dk-tab-output" aria-controls="dk-page-output" aria-selected="false" tabindex="-1" data-theme-tab="output">Output</button>
       <i class="dk-ptab-ink" aria-hidden="true"></i>
     </div>
@@ -64,21 +64,21 @@
         <p class="dk-insp-empty" data-theme-insp-empty>Nothing running.</p>
       </section>
       <section class="dk-page" id="dk-page-plan" role="tabpanel" aria-labelledby="dk-tab-plan" data-theme-page="plan">
-        <section class="dk-grp dk-grp-plan" data-theme-grp="plan" aria-label="Plan" hidden>
+        <section class="dk-grp dk-grp-plan" data-theme-grp="plan" aria-label="Todos" hidden>
           <header class="dk-grp-head">
             <button type="button" class="dk-fold" data-theme-fold="plan" aria-expanded="true">
               <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <b>Plan</b>
+              <b>Todos</b>
             </button>
             <span class="dk-grp-sub" data-theme-plan-count></span>
             <span class="dk-pbar" aria-hidden="true"><i data-theme-plan-bar></i></span>
           </header>
           <div class="dk-grp-body"><div class="dk-grp-in">
-            <div class="chat-live-todos" data-live-todos hidden role="region" aria-label="Plan" tabindex="-1"></div>
-            <div class="chat-agent-live-todos" data-agent-live-todos hidden role="region" aria-label="Subagent plan"></div>
+            <div class="chat-live-todos" data-live-todos hidden role="region" aria-label="Todos" tabindex="-1"></div>
+            <div class="chat-agent-live-todos" data-agent-live-todos hidden role="region" aria-label="Subagent todos"></div>
           </div></div>
         </section>
-        <p class="dk-insp-empty" data-theme-plan-empty>No plan in this chat.</p>
+        <p class="dk-insp-empty" data-theme-plan-empty>No todos in this chat.</p>
       </section>
       <section class="dk-page dk-page-output" id="dk-page-output" role="tabpanel" aria-labelledby="dk-tab-output" data-theme-page="output">
         <div class="dk-out-picks" data-theme-out-picks></div>

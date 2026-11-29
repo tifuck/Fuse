@@ -112,7 +112,7 @@
       });
     });
     form.querySelector("[data-memory-delete]").addEventListener("click", async () => {
-      if (!window.confirm("Delete this memory? Chats will no longer see it.")) return;
+      if (!(await window.fuseConfirm("Delete this memory? Chats will no longer see it.", { confirmLabel: "Delete", danger: true }))) return;
       try {
         await api(`/settings/memories/${id}`, "DELETE");
         row.remove();
@@ -143,9 +143,10 @@
         add.reset();
       });
     });
-    secrets.querySelector("[data-secrets-reset]")?.addEventListener("click", (event) => {
-      if (!window.confirm("Forget every saved value? Chats that hold a stand-in will no longer get the real value for it.")) return;
-      act(event.target, () => api("/settings/secrets", "DELETE"));
+    secrets.querySelector("[data-secrets-reset]")?.addEventListener("click", async (event) => {
+      const button = event.target;
+      if (!(await window.fuseConfirm("Reset secret protection? Every saved value is forgotten, and chats that hold a stand-in will no longer get the real value.", { confirmLabel: "Reset", danger: true }))) return;
+      act(button, () => api("/settings/secrets", "DELETE"));
     });
     secrets.querySelectorAll("[data-secret-id]").forEach((row) => {
       const id = Number(row.getAttribute("data-secret-id"));
@@ -177,9 +178,9 @@
           show.disabled = false;
         }
       });
-      row.querySelector("[data-secret-delete]").addEventListener("click", (event) => {
+      row.querySelector("[data-secret-delete]").addEventListener("click", async (event) => {
         const forget = event.target.getAttribute("data-secret-delete") === "forget";
-        if (forget && !window.confirm("Delete this value? Chats that hold its stand-in will no longer get the real value.")) return;
+        if (forget && !(await window.fuseConfirm("Delete this value? Chats that hold its stand-in will no longer get the real value.", { confirmLabel: "Delete", danger: true }))) return;
         act(out, () => api(`/settings/secrets/${id}`, "DELETE"));
       });
     });

@@ -349,7 +349,7 @@ function consoleAgentNoticeHtml(trace, key) {
     const branch = `<span class="chat-console-branch" aria-hidden="true">└</span>`;
     const text = (rows) => `<div class="chat-console-report">${rows.map((line) => `<div>${deps.escapeHtml(line) || " "}</div>`).join("")}</div>`;
     const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open agent">Open<span class="chat-open-target">&nbsp;agent ↗</span></button>`
+      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent ↗</span></button>`
       : "";
     const headText = `<span class="chat-console-notice-text">${deps.escapeHtml(head)}</span>`;
     const preview = lines.length
@@ -394,7 +394,7 @@ function dkReportRowHtml(trace) {
       : dkReportPreview(trace.summary);
     const state = tone === "stopped" ? "Stopped" : tone === "failed" ? "Failed" : "";
     const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}">Open</button>` : "";
+      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent ${deps.escapeHtml(name)}">Open</button>` : "";
     return (
       `<li class="dk-report is-${tone}"><span class="dk-ledger-dot" aria-hidden="true"></span>` +
       `<div class="dk-report-text"><span class="dk-report-name">${deps.escapeHtml(name)}</span>${sub ? `<span class="dk-report-sub">${sub}</span>` : ""}</div>` +
@@ -514,7 +514,7 @@ function ccAgentsGroupHtml(agents, live, openMap) {
       const sub = !presentation.running ? "" :
         `<div class="chat-console-agent-sub"><span class="chat-console-branch${last ? " is-blank" : ""}" aria-hidden="true">│</span><span class="chat-console-dim"><span aria-hidden="true">└ </span>${deps.escapeHtml(status)}</span></div>`;
       return (
-        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${presentation.failed ? " is-error" : ""}" data-open-agent="${deps.escapeHtml(trace.child_id || "")}" role="button" tabindex="0">` +
+        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${presentation.failed ? " is-error" : ""}" data-open-agent="${deps.escapeHtml(trace.child_id || "")}"${trace.child_id ? ' role="button" tabindex="0" title="Open subagent"' : ""}>` +
         `<div class="chat-console-agent-line"><span class="chat-console-branch" aria-hidden="true">${last ? "└─" : "├─"}</span>` +
         `<span class="chat-console-agent-name${presentation.running ? " is-dim" : ""}">${label}${stats}</span></div>${sub}</li>`
       );
