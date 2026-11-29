@@ -94,7 +94,7 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn {
   height: 30px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--dk-row-r);
   background: none;
   color: var(--dk-mute);
   font: inherit;

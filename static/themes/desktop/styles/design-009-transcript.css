@@ -393,7 +393,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-err
   padding: 0.6rem 0.85rem;
   border: 1px solid color-mix(in srgb, var(--fault) 32%, var(--line));
   border-left-width: 3px;
-  border-radius: 8px;
+  border-radius: var(--dk-row-r);
   background: color-mix(in srgb, var(--fault) 5%, transparent);
   color: var(--fault);
   font: var(--console-type)/var(--console-leading) var(--mono);
@@ -407,7 +407,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-age
   padding: 0.6rem 0.85rem;
   border: 1px solid color-mix(in srgb, var(--fault) 32%, var(--line));
   border-left-width: 3px;
-  border-radius: 8px;
+  border-radius: var(--dk-row-r);
   background: color-mix(in srgb, var(--fault) 5%, transparent);
   color: var(--fault);
   font: var(--console-type)/var(--console-leading) var(--mono);
@@ -450,7 +450,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-err
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-error-continue {
   padding: 0.3rem 0.8rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--dk-row-r);
   background: transparent;
   color: var(--mist);
   font: inherit;

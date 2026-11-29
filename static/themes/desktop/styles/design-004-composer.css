@@ -97,7 +97,7 @@ html[data-chat-view="desktop"] body.is-chat > dialog.fp-dialog .fp-head h2 { col
 html[data-chat-view="desktop"] body.is-chat > .chat-view-menu .chat-view-sheet-sub { color: var(--mute); font: 0.78125rem/1.4 var(--sans); }
 html[data-chat-view="desktop"] body.is-chat > dialog.fp-dialog .fp-kicker { display: none; }
 html[data-chat-view="desktop"] body.is-chat > .chat-view-menu .chat-view-sheet-close,
-html[data-chat-view="desktop"] body.is-chat > dialog.fp-dialog :is(.fp-close, .fp-back) { display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; padding: 0; border-radius: 8px; }
+html[data-chat-view="desktop"] body.is-chat > dialog.fp-dialog :is(.fp-close, .fp-back) { display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; padding: 0; border-radius: var(--dk-row-r); }
 @media (max-width: 800px) {
   html[data-chat-view="desktop"] body.is-chat > :is(.chat-view-menu, dialog.fp-dialog) { border: 0; border-radius: 0; box-shadow: none; }
 }

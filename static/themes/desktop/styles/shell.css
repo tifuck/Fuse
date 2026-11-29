@@ -89,7 +89,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     min-width: 0;
     min-height: 0;
     padding: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     color: var(--dk-mute);
   }
   & .dk-ib:is(.chat-history-collapse, .chat-history-toggle) { min-width: 0; min-height: 0; }
@@ -157,14 +157,14 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     background: none;
   }
   & .dk-side-head .chat-history-collapse { order: -1; }
-  & .dk-tabs { position: relative; display: flex; gap: 2px; margin: 0 auto 0 4px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--dk-text) 6%, transparent); }
+  & .dk-tabs { position: relative; display: flex; gap: 2px; margin: 0 auto 0 4px; padding: 2px; border-radius: var(--dk-row-r); background: color-mix(in srgb, var(--dk-text) 6%, transparent); }
   /* The selected tab's fill is one pill that slides between the two tabs. */
   & .dk-tabs::before {
     content: "";
     position: absolute;
     inset: 2px auto 2px 2px;
     width: calc(50% - 3px);
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: color-mix(in srgb, var(--dk-text) 14%, transparent);
     transition: translate var(--dur-2) var(--ease-glide);
   }
@@ -176,7 +176,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     width: 28px;
     height: 24px;
     padding: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     color: var(--dk-mute);
     transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
   }
@@ -195,7 +195,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     width: 100%;
     height: 28px;
     padding: 0 8px;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     color: var(--dk-text);
     font: 0.8125rem var(--sans);
     text-align: left;
@@ -210,7 +210,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 30px;
     margin-top: 2px;
     padding: 0 3px 0 8px;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     background: var(--dk-raise);
     color: var(--dk-mute);
   }
@@ -230,7 +230,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 28px;
     padding: 0 20px 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: var(--dk-side);
     color: color-mix(in srgb, var(--dk-text) 80%, var(--dk-mute));
     font: 0.78125rem var(--sans);
@@ -263,7 +263,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     align-items: center;
     flex: none;
     height: 28px;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     color: color-mix(in srgb, var(--dk-text) 82%, var(--dk-mute));
     transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, scale var(--dur-1) var(--ease-snap);
   }
@@ -273,7 +273,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-row:has(> .dk-open:active) { background: color-mix(in srgb, var(--dk-text) 8%, var(--dk-sel)); scale: 0.985; }
   & .dk-row.is-unread { color: var(--dk-text); font-weight: 500; }
   & .dk-row.is-dragging { opacity: 0.7; background: var(--dk-sel); }
-  & .dk-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding: 0 8px; border-radius: 7px; font: 0.8125rem var(--sans); text-align: left; white-space: nowrap; }
+  & .dk-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding: 0 8px; border-radius: var(--dk-row-r); font: 0.8125rem var(--sans); text-align: left; white-space: nowrap; }
   /* The title takes the slack: the project name sits at the row's end. */
   & .dk-name { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
   & .dk-name em { color: var(--dk-link); font-style: normal; }
@@ -300,7 +300,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     width: 24px;
     height: 24px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: var(--dk-ctl-r);
     background: none;
     color: var(--dk-mute);
     font-size: 0.8125rem;
@@ -312,7 +312,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-row:is(:hover, :focus-within, .is-menu) .dk-more { opacity: 1; --dur-hover: 0s; }
   & .dk-row:is(:hover, :focus-within, .is-menu) .dk-open { padding-right: 30px; }
   @media (hover: hover) { & .dk-more:hover { background: var(--dk-hover); color: var(--dk-text); } }
-  & .dk-row .rename { width: 100%; height: 26px; padding: 0 7px; border: 1px solid var(--dk-link); border-radius: 7px; background: var(--dk-side); color: var(--dk-text); font: 0.84375rem var(--sans); }
+  & .dk-row .rename { width: 100%; height: 26px; padding: 0 7px; border: 1px solid var(--dk-link); border-radius: var(--dk-row-r); background: var(--dk-side); color: var(--dk-text); font: 0.84375rem var(--sans); }
   & .dk-empty { margin: 6px 8px; color: var(--dk-mute); font-size: 0.78125rem; }
   & .dk-loading { display: grid; gap: 6px; padding: 8px; }
   & .dk-loading span { height: 10px; border-radius: 3px; background: var(--dk-raise); }
@@ -321,7 +321,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* The account menu anchors to the whole footer and opens upward. No z-index:
      a flex item keeps base's 24 even when static and floats over a sheet's backdrop. */
   & .dk-foot-row .user-dock { position: static; z-index: auto; flex: 1; min-width: 0; }
-  & .dk-archived { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 8px; border-radius: 7px; color: var(--dk-mute); font-size: 0.8125rem; text-align: left; }
+  & .dk-archived { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 8px; border-radius: var(--dk-row-r); color: var(--dk-mute); font-size: 0.8125rem; text-align: left; }
   @media (hover: hover) { & .dk-archived:hover { background: var(--dk-hover); color: var(--dk-text); } }
   & .dk-archived[hidden] { display: none; }
   & .dk-archived svg { flex: none; }
@@ -336,7 +336,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     min-height: 0;
     padding: 0 6px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     background: none;
     color: var(--dk-text);
     font: 0.8125rem var(--sans);
@@ -396,7 +396,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 28px;
     padding: 0 8px 0 6px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--dk-ctl-r);
     background: var(--dk-sel);
     color: var(--dk-text);
     font: 500 0.8125rem var(--sans);
@@ -415,7 +415,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-chip-icon svg, & .dk-chip-icon img { width: 12px; height: 12px; }
   & .dk-crumb-sep { color: var(--dk-mute); }
   & .dk-title { flex: 1 1 auto; min-width: 6rem; margin: 0; color: var(--dk-text); font: 500 0.84375rem/1.2 var(--sans); letter-spacing: 0; }
-  & .dk-title-btn { display: flex; align-items: center; gap: 5px; max-width: 100%; height: 28px; padding: 0 6px; border-radius: 6px; color: var(--dk-text); }
+  & .dk-title-btn { display: flex; align-items: center; gap: 5px; max-width: 100%; height: 28px; padding: 0 6px; border-radius: var(--dk-ctl-r); color: var(--dk-text); }
   & .dk-title-btn:is([aria-expanded="true"]) { background: var(--dk-hover); }
   @media (hover: hover) { & .dk-title-btn:hover { background: var(--dk-hover); } }
   & .dk-title-btn svg { flex: none; color: var(--dk-mute); }
@@ -451,7 +451,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
   & .dk-menu[hidden] { display: none; }
   & .dk-view { display: contents; }
-  & .dk-mi { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; color: var(--dk-text); font: 0.8125rem var(--sans); text-align: left; text-decoration: none; white-space: nowrap; }
+  & .dk-mi { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--dk-row-r); color: var(--dk-text); font: 0.8125rem var(--sans); text-align: left; text-decoration: none; white-space: nowrap; }
   @media (hover: hover) { & .dk-mi:hover { background: var(--dk-hover); } }
   & .dk-mi[hidden] { display: none; }
   & .dk-mi kbd { margin-left: auto; color: var(--dk-mute); font: 0.6875rem var(--mono); }
@@ -561,7 +561,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-group-l { flex: 0 1 auto; }
   & .dk-group-r { flex: 1 1 auto; justify-content: flex-end; }
   & :is(.dk-group-l, .dk-group-r) > * { order: 0; grid-area: auto; align-self: center; margin: 0; }
-  & .dk-tb { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 7px; color: var(--dk-mute); font-size: 0.78125rem; white-space: nowrap; }
+  & .dk-tb { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: var(--dk-row-r); color: var(--dk-mute); font-size: 0.78125rem; white-space: nowrap; }
   & .dk-tb.is-icon { justify-content: center; width: 28px; padding: 0; }
   & .dk-send {
     display: grid;
@@ -583,7 +583,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-send.is-stop::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
   /* The permission mode is quiet text naming the mode (the runtime writes it); Bypass alone reads in the body colour. */
   & .dk-perm { position: static; display: flex; min-width: 0; }
-  & .dk-tb:is([data-perm-chip], [data-tool-code]) { min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--dk-mute); font: 0.75rem var(--sans); }
+  & .dk-tb:is([data-perm-chip], [data-tool-code]) { min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: var(--dk-row-r); background: none; color: var(--dk-mute); font: 0.75rem var(--sans); }
   & .dk-tb[data-tool-code][hidden] { display: none; }
   & .dk-tb[data-perm-chip] svg { display: none; }
   & .dk-tb[data-perm-chip].is-bypass { color: var(--dk-text); }
@@ -601,7 +601,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 28px;
     padding: 0 8px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--dk-row-r);
     background: none;
     color: var(--dk-mute);
     font: 500 0.75rem var(--sans);
@@ -631,7 +631,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-ring-wrap { position: static; display: flex; flex: none; }
   & .dk-ring-wrap[hidden] { display: none; }
   & .dk-ring-wrap .chat-context-pop:not(.is-sheet) { left: auto !important; right: 0 !important; }
-  & .dk-ring { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--dk-mute); cursor: pointer; }
+  & .dk-ring { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--dk-row-r); background: none; color: var(--dk-mute); cursor: pointer; }
   & .dk-ring:is([aria-expanded="true"]) { background: var(--dk-hover); }
   @media (hover: hover) { & .dk-ring:hover { background: var(--dk-hover); } }
   & .dk-ring:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
@@ -641,16 +641,16 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Above the card at its width: queue, permission requests, the slash menu and the context alert. */
   & :is(.chat-queue, .chat-perm-queue, .chat-slash, .chat-context-alert) { box-sizing: border-box; width: 100%; max-width: var(--chat-col); margin-inline: auto; }
   /* The label over the list, not Console's side rail. */
-  & .chat-queue { --queue-bg: var(--dk-card); display: block; margin-block: 0 6px; padding: 6px 10px; border: 1px solid var(--dk-card-line); border-radius: 10px; background: var(--dk-card); }
+  & .chat-queue { --queue-bg: var(--dk-card); display: block; margin-block: 0 6px; padding: 6px 10px; border: 1px solid var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); }
   & .chat-queue-kicker { position: static; display: block; margin: 0 0 2px; padding: 0; contain: none; color: var(--dk-mute); font: 500 0.75rem var(--sans); writing-mode: horizontal-tb; transform: none; text-transform: none; }
   & .chat-queue-kicker::before, & .chat-queue-kicker::after { display: none; }
   & .chat-context-alert-dismiss { min-height: 28px; padding: 0 8px; }
   & .chat-perm-card { border-radius: 12px; background: var(--dk-card); font-family: var(--sans); }
-  & :is(.chat-perm-card-cmd, .chat-perm-card-grant) { border-radius: 8px; }
-  & .chat-perm-act { min-height: 28px; border-radius: 8px; font: 500 0.78125rem var(--sans); }
-  & .chat-perm-always .is-allow { border-radius: 8px 0 0 8px; }
-  & .chat-perm-always .is-allow:only-child { border-radius: 8px; }
-  & .chat-perm-act.is-split { border-radius: 0 8px 8px 0; }
+  & :is(.chat-perm-card-cmd, .chat-perm-card-grant) { border-radius: var(--dk-row-r); }
+  & .chat-perm-act { min-height: 28px; border-radius: var(--dk-row-r); font: 500 0.78125rem var(--sans); }
+  & .chat-perm-always .is-allow { border-radius: var(--dk-row-r) 0 0 var(--dk-row-r); }
+  & .chat-perm-always .is-allow:only-child { border-radius: var(--dk-row-r); }
+  & .chat-perm-act.is-split { border-radius: 0 var(--dk-row-r) var(--dk-row-r) 0; }
   @media (max-width: 800px), (pointer: coarse) {
     & { --dk-band-h: 44px; }
     /* A taller card, so the larger touch buttons keep an even gap inside it:
@@ -815,7 +815,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-live-dock .dk-fe-ln b { color: var(--dk-text); font-weight: 400; }
   & .chat-live-dock .dk-fe-out .chat-console-lines { margin: 0; font: inherit; }
   & .chat-live-dock .dk-fe-out .chat-tool-image { margin: 2px 0 4px; }
-  & .chat-live-dock .dk-fe-out .chat-tool-image img { display: block; width: auto; max-width: 100%; max-height: 80px; border-radius: 6px; }
+  & .chat-live-dock .dk-fe-out .chat-tool-image img { display: block; width: auto; max-width: 100%; max-height: 80px; border-radius: var(--dk-ctl-r); }
   & .chat-live-dock .dk-think .dk-fe-out { color: var(--dk-mute); font: var(--dk-meta)/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (prefers-reduced-motion: reduce) {
     & .chat-live-dock :is(.dk-pane, .dk-fe-head, .dk-fe-out) { transition: none; }
@@ -827,7 +827,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
 
   /* ---- Prompt library: a short list ---- */
   & .chat-library-tiles { display: flex; flex-direction: column; gap: 1px; width: min(100%, 28rem); margin: 0 auto; }
-  & .chat-library-tile { position: static; display: flex; flex-direction: row; align-items: center; gap: 8px; height: 32px; min-height: 0; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--dk-mute); font: 0.84375rem var(--sans); text-align: left; }
+  & .chat-library-tile { position: static; display: flex; flex-direction: row; align-items: center; gap: 8px; height: 32px; min-height: 0; padding: 0 10px; border: 0; border-radius: var(--dk-row-r); background: none; color: var(--dk-mute); font: 0.84375rem var(--sans); text-align: left; }
   @media (hover: hover) { & .chat-library-tile:hover { background: var(--dk-hover); color: var(--dk-text); } }
   & .chat-library-tile > * { position: static; margin: 0; }
   & .chat-library-tile svg { flex: none; width: 15px; height: 15px; color: var(--dk-dim); }
@@ -851,17 +851,17 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & :is(.chat-picker-menu, .chat-perms-menu).is-sheet { border-color: var(--dk-card-line); background: var(--dk-card); color: var(--dk-text); }
   & :is(.chat-sheet-head p, .chat-picker-head p, .chat-context-pop-kicker) { margin: 0; color: var(--dk-text); font: 600 0.875rem/1.3 var(--sans); letter-spacing: 0; text-transform: none; }
   & :is(.chat-sheet-head span, .chat-context-desc) { color: var(--dk-mute); font: 0.78125rem var(--sans); }
-  & .chat-menu-close { display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--dk-mute); }
+  & .chat-menu-close { display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--dk-row-r); background: none; color: var(--dk-mute); }
   @media (hover: hover) { & .chat-menu-close:hover { background: var(--dk-hover); color: var(--dk-text); } }
-  & .chat-context-tab { min-height: 28px; border-radius: 6px; font: 500 0.78125rem var(--sans); }
-  & .chat-memory-field textarea { border-radius: 8px; font: 0.84375rem/1.5 var(--sans); }
+  & .chat-context-tab { min-height: 28px; border-radius: var(--dk-ctl-r); font: 500 0.78125rem var(--sans); }
+  & .chat-memory-field textarea { border-radius: var(--dk-row-r); font: 0.84375rem/1.5 var(--sans); }
   & .chat-context-pop.is-warn .chat-context-pop-pct { color: var(--dk-warn); }
   & .chat-context-pop-foot .btn { min-height: 28px; }
   /* Slash menu: the card's width; unavailable commands stay readable, the key carries the state. */
   & .chat-slash-kicker { color: var(--dk-mute); font: 500 0.75rem var(--sans); letter-spacing: 0; text-transform: none; }
   /* Labels inside the composer's popovers keep their own sentence case. */
   & :is(.chat-context-pop, .chat-slash, .chat-picker-menu, .chat-perms-menu, .chat-queue) :is(.chat-context-pop-kicker, .chat-slash-kicker, .chat-picker-thinking-label, .chat-perms-mode-label, .chat-queue-kicker):is(p, span) { text-transform: none; }
-  & .chat-slash-item { min-height: 32px; border-radius: 8px; box-shadow: none; font-family: var(--sans); }
+  & .chat-slash-item { min-height: 32px; border-radius: var(--dk-row-r); box-shadow: none; font-family: var(--sans); }
   & .chat-slash-item:is(.is-active) { background: var(--dk-sel); box-shadow: none; }
   @media (hover: hover) { & .chat-slash-item:hover { background: var(--dk-sel); box-shadow: none; } }
   & .chat-slash-item kbd { color: var(--dk-text); font: 500 0.78125rem var(--mono); }
@@ -871,10 +871,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Model picker: the star owns a column, the rows are 32px (44px in the sheet). */
   & .chat-picker-group > p,
   & .chat-picker-thinking-label { color: var(--dk-mute); font: 500 0.6875rem/1.2 var(--sans); letter-spacing: 0; text-transform: none; }
-  & .chat-picker-row { display: grid; grid-template-columns: var(--star-col) minmax(0, 1fr); border-radius: 8px; }
+  & .chat-picker-row { display: grid; grid-template-columns: var(--star-col) minmax(0, 1fr); border-radius: var(--dk-row-r); }
   & .chat-picker-row:has(> [role="option"]:is(.is-active)) { background: var(--dk-hover); }
   @media (hover: hover) { & .chat-picker-row:has(> [role="option"]:hover) { background: var(--dk-hover); } }
-  & .chat-picker-row > [role="option"] { grid-area: 1 / 2; min-height: 32px; padding: 4px 10px 4px 0; border-radius: 0 8px 8px 0; background: none; box-shadow: none; color: var(--dk-text); font: 0.8125rem/1.25 var(--sans); }
+  & .chat-picker-row > [role="option"] { grid-area: 1 / 2; min-height: 32px; padding: 4px 10px 4px 0; border-radius: 0 var(--dk-row-r) var(--dk-row-r) 0; background: none; box-shadow: none; color: var(--dk-text); font: 0.8125rem/1.25 var(--sans); }
   & .chat-picker-row > [role="option"]:is(:hover, .is-active) { background: none; box-shadow: none; }
   & .chat-picker-row > [role="option"].is-selected > span { color: var(--dk-text); font-weight: 600; }
   & .chat-picker-row > .chat-picker-star { position: static; grid-area: 1 / 1; width: auto; min-height: 0; }
@@ -893,7 +893,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-picker-efforts-slider::-moz-range-thumb { border-radius: 50%; border-color: var(--dk-card); background: var(--dk-text); box-shadow: none; }
   & .chat-picker-efforts-slider:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 4px; }
   & .chat-picker-menu.is-sheet .chat-picker-efforts-slider { height: 44px; }
-  & :is(.chat-perms-row, .chat-perms-x, .chat-perms-modes, .chat-perms-modes button) { border-radius: 8px; font-family: var(--sans); }
+  & :is(.chat-perms-row, .chat-perms-x, .chat-perms-modes, .chat-perms-modes button) { border-radius: var(--dk-row-r); font-family: var(--sans); }
   & .chat-perms-modes button { min-height: 28px; }
   & .chat-perms-row { min-height: 32px; }
   @media (max-width: 480px) {
@@ -1173,7 +1173,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-host-stats { --hs-hi: var(--dk-text); position: relative; display: flex; flex: none; align-items: center; }
   & :is(.chat-host-stats[hidden], .chat-host-stats.is-squeezed, .chat-host-stats .is-dropped, .chat-host-stats [hidden]) { display: none; }
   & .hs-toggle {
-    display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: none;
+    display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--dk-ctl-r); background: none;
     color: var(--dk-mute); font: 500 0.75rem/1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
   }
   /* Hover only where there is one: a tap leaves :hover stuck on touch screens. */
@@ -1200,7 +1200,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-host-stats:not(.is-stale) .hs-pop-head span::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dk-add); }
   /* Tiles: label, a big number, a meter (CPU: its sparkline), one muted detail. */
   & .hs-pop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; }
-  & .hs-tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 9px 10px 10px; border-radius: 9px; background: color-mix(in srgb, var(--dk-text) 5%, transparent); }
+  & .hs-tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 9px 10px 10px; border-radius: var(--dk-fill-r); background: color-mix(in srgb, var(--dk-text) 5%, transparent); }
   & .hs-tile:nth-child(odd):has(+ .is-wide), & .hs-tile.is-wide { grid-column: 1 / -1; }
   & .hs-tile dt { color: var(--dk-mute); font-size: 0.92em; }
   & .hs-tile dd { min-width: 0; margin: 0; }
@@ -1218,7 +1218,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Phones: the strip above the input, values in the bar's slots. */
   & .dk-stats-strip:not(:has(> .chat-host-stats:not([hidden]))) { display: none; }
   & .dk-stats-strip .chat-host-stats { justify-content: center; height: 20px; margin: 0 0 6px; transition: opacity var(--dur-2, 200ms) ease, translate var(--dur-2, 200ms) ease; }
-  & .dk-stats-strip .hs-toggle { gap: 14px; height: 32px; margin-block: -6px; padding: 0 10px; border-radius: 8px; }
+  & .dk-stats-strip .hs-toggle { gap: 14px; height: 32px; margin-block: -6px; padding: 0 10px; border-radius: var(--dk-row-r); }
   & .dk-stats-strip .hs-pop { left: 0; right: 0; translate: none; width: auto; font-size: 0.875rem; }
   /* Read back, the chat would run through the strip: it steps aside. */
   &.dk-reading .dk-stats-strip .chat-host-stats { visibility: hidden; opacity: 0; translate: 0 4px; transition: opacity var(--dur-2, 200ms) ease, translate var(--dur-2, 200ms) ease, visibility 0s var(--dur-2, 200ms); }
