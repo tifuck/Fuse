@@ -1,7 +1,638 @@
-import { render } from "../avatar/render.js";
+// The assistant page (docs/assistant.md › Page): the brief that folds into
+// the assistant thread, the waiting cards, the desk on wide screens, and the
+// live socket that keeps them current. Setup and the settings sheet load on
+// demand (setup.js, sheet.js).
+import { render as avatarSvg } from "../avatar/render.js";
+import * as S from "./state.js";
+import { api, commandId, setCsrf } from "./net.js";
+import { createStream } from "./stream.js";
+import { esc, renderMarkdown } from "./md.js";
+import { ICONS, deskRow, movingCard, waitingCard } from "./cards.js";
+import { createThread } from "./thread.js";
+import { createComposer } from "./composer.js";
+import { buzz, createToast, fitViewport, holdable, morph, pullable, swipeable } from "./controls.js";
 
-// Shell: the page (docs/assistant.md › Page) replaces this.
-const root = document.querySelector("[data-assistant]");
+const SNOOZE = "fuse.assistant.snoozed.v1";
+const SETTLED = "fuse.assistant.settled.v1";
+const VIEW = "fuse.assistant.view.v1";
+const LATER_MS = 2 * 3600 * 1000;
+const BRIEF_WAIT_MS = 15000;
+
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
-root.innerHTML = '<div class="assistant-shell"><span class="assistant-avatar">' + render(config.profile.avatar, "idle", { uid: "shell" }) + "</span><b></b></div>";
-root.querySelector("b").textContent = config.profile.name;
+setCsrf(config.csrf);
+
+const store = {
+  get(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  },
+};
+
+const app = {
+  model: S.initialModel(config),
+  brief: { text: null, pending: true, loaded: false, since: Date.now() },
+  mode: sessionStorage.getItem(VIEW) === "thread" ? "thread" : "brief",
+  snoozed: prune(store.get(SNOOZE, {})),
+  settled: store.get(SETTLED, {}),
+  flash: null,
+  briefMarks: [],
+  pending: [],
+  status: "connecting",
+  removed: new Map(),
+  items: new Map(),
+  said: new Set(),
+};
+
+function prune(map) {
+  const now = Date.now();
+  return Object.fromEntries(Object.entries(map || {}).filter(([, until]) => until > now));
+}
+
+// ---- shell ----------------------------------------------------------------
+
+const mount = document.querySelector("[data-assistant]");
+mount.innerHTML = '<div class="as" data-mode="brief">' +
+  '<div class="as-main">' +
+  '<header class="as-top">' +
+  '<a class="as-ib" href="/chat" aria-label="Chats">' + ICONS.chats + '<span class="as-badge" data-badge hidden></span></a>' +
+  '<button type="button" class="as-who" data-act="brief" aria-label="Back to the brief"><span class="as-av is-sm" data-av="top"></span>' +
+  '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></button>' +
+  '<span class="as-spacer"></span>' +
+  '<button type="button" class="as-ib" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.more + "</button>" +
+  "</header>" +
+  '<div class="as-pull" data-pull aria-hidden="true"><span>' + ICONS.back + "<b>Pull for the brief</b></span></div>" +
+  '<div class="as-scroll" data-scroll><div class="as-col">' +
+  '<section class="as-brief" data-brief aria-label="Brief">' +
+  '<div class="as-hero"><button type="button" class="as-av is-lg" data-av="hero" data-act="menu" aria-haspopup="dialog"></button>' +
+  '<div class="as-hero-t"><h1 class="as-greet" data-greet></h1><p class="as-since" data-since></p></div></div>' +
+  '<div class="as-btext as-md" data-btext aria-live="polite"></div>' +
+  '<div class="as-sect" data-wsect><h2>Waiting on you</h2><span class="as-count" data-wcount></span></div>' +
+  '<div class="as-wait" data-wait></div>' +
+  '<div class="as-sect is-moving" data-msect><h2>Moving along</h2></div>' +
+  '<div class="as-moving" data-moving></div>' +
+  '<button type="button" class="as-resume" data-act="thread" data-resume hidden><span>Continue the conversation</span>' + ICONS.next + "</button>" +
+  "</section>" +
+  '<section class="as-thread" data-thread role="log" aria-label="Conversation"></section>' +
+  "</div></div>" +
+  '<div class="as-dock"><div class="as-toast" data-toast role="status" aria-live="polite"></div><div class="as-col">' +
+  '<div class="as-sugg" data-sugg></div>' +
+  '<form class="as-comp" data-form data-reload-safe autocomplete="off">' +
+  '<label class="as-field"><span class="visually-hidden">Message</span><textarea data-input rows="1" enterkeyhint="send"></textarea></label>' +
+  '<button type="submit" class="as-go" data-go></button></form>' +
+  "</div></div>" +
+  "</div>" +
+  '<aside class="as-desk" data-desk aria-label="Desk"></aside>' +
+  "</div>";
+
+const root = mount.firstElementChild;
+const $ = (sel) => root.querySelector(sel);
+const el = {
+  scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"), badge: $("[data-badge]"),
+  greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), wait: $("[data-wait]"), wcount: $("[data-wcount]"),
+  wsect: $("[data-wsect]"), msect: $("[data-msect]"), moving: $("[data-moving]"), resume: $("[data-resume]"), thread: $("[data-thread]"),
+  sugg: $("[data-sugg]"), form: $("[data-form]"), input: $("[data-input]"), go: $("[data-go]"), desk: $("[data-desk]"),
+  heroAv: $('[data-av="hero"]'), topAv: $('[data-av="top"]'), field: $(".as-field"),
+};
+const toast = createToast($("[data-toast]"));
+const wide = matchMedia("(min-width: 960px)");
+
+const thread = createThread(el.thread, {
+  register: (key, value) => app.items.set(key, value),
+  chatTitle: (id) => {
+    const all = [...app.model.board.needs, ...app.model.board.moving];
+    const hit = id && all.find((i) => i.public_id === id);
+    return hit ? S.itemTitle(hit) : "";
+  },
+});
+
+const placeholder = () => {
+  const name = app.model.profile.name;
+  if (S.pendingQuestion(messages())) return "Reply to " + name + "\u2026";
+  return app.mode === "thread" ? "Message " + name : "Ask " + name + " anything\u2026";
+};
+
+const composer = createComposer({
+  form: el.form, input: el.input, go: el.go, sugg: el.sugg, config, toast, placeholder,
+  onSend: (text) => send(text),
+  onStop: () => stopReply(),
+  isRunning: () => running(),
+});
+
+// ---- derived --------------------------------------------------------------
+
+function messages() {
+  return (app.model.thread && app.model.thread.messages) || [];
+}
+
+function running() {
+  const run = app.model.thread && app.model.thread.run;
+  return Boolean(run && ["queued", "running"].includes(run.status));
+}
+
+function hidden(key) {
+  const at = app.removed.get(key);
+  return at && Date.now() - at < 20000;
+}
+
+function lists() {
+  const now = Date.now();
+  const needs = [...S.threadNeeds(messages(), app.settled), ...S.visibleNeeds(app.model.board.needs, app.snoozed, now)]
+    .filter((i) => !hidden(S.itemKey(i)));
+  const moving = (app.model.board.moving || []).filter((i) => !hidden(S.itemKey(i)));
+  return { needs, moving };
+}
+
+function avatarState(needs, moving) {
+  return S.avatarState({
+    flash: app.flash, thinking: running(), waiting: needs.filter((i) => i.kind !== "unread" && i.kind !== "notice").length,
+    moving: moving.length, quiet: app.model.profile.settings && app.model.profile.settings.quiet, now: new Date(),
+  });
+}
+
+function briefMarkdown(needs, moving) {
+  const b = app.brief;
+  if (b.text) return b.text;
+  return S.briefFallback(needs.filter((i) => i.kind !== "question" && i.kind !== "proposal").concat(needs.filter((i) => i.kind === "question" || i.kind === "proposal")), moving);
+}
+
+function briefWaiting() {
+  const b = app.brief;
+  return !b.text && (!b.loaded || (b.pending && Date.now() - b.since < BRIEF_WAIT_MS));
+}
+
+// ---- paint ----------------------------------------------------------------
+
+function paintAvatars(state) {
+  const spec = app.model.profile.avatar;
+  const sig = JSON.stringify(spec) + state;
+  root.querySelectorAll("[data-av]").forEach((slot) => {
+    if (slot.dataset.sig === sig) return;
+    slot.dataset.sig = sig;
+    slot.innerHTML = avatarSvg(spec, state, { uid: "as-" + slot.dataset.av });
+    slot.dataset.state = state;
+  });
+}
+
+function tagsHtml(needs, moving) {
+  const c = S.tagCounts(needs, moving);
+  let out = "";
+  if (c.waiting) out += '<span class="as-tag"><i class="as-dot is-wait"></i>' + c.waiting + " waiting</span>";
+  if (c.running) out += '<span class="as-tag"><i class="as-dot is-run"></i>' + c.running + " running</span>";
+  if (c.ready && !c.waiting) out += '<span class="as-tag"><i class="as-dot is-ok"></i>' + c.ready + " ready</span>";
+  if (app.status === "offline" || app.status === "reconnecting") out += '<span class="as-tag is-off">' + (app.status === "offline" ? "Offline" : "Reconnecting") + "</span>";
+  if (!out) out = '<span class="as-tag is-quiet">All clear</span>';
+  return out;
+}
+
+const drawn = new WeakMap();
+function setHtml(node, html) {
+  if (drawn.get(node) === html) return false;
+  node.innerHTML = html;
+  drawn.set(node, html);
+  return true;
+}
+
+function wire(scope) {
+  scope.querySelectorAll(".as-row:not(.is-compact) .as-card:not([data-wired])").forEach((card) => {
+    card.dataset.wired = "";
+    swipeable(card);
+  });
+  scope.querySelectorAll("[data-hold]:not([data-wired])").forEach((btn) => {
+    btn.dataset.wired = "";
+    holdable(btn, {
+      onDone: () => act(btn.dataset.act, btn.dataset.key, btn),
+      onTap: () => toast("Hold to " + (btn.dataset.act === "confirm" ? "confirm" : btn.dataset.act)),
+    });
+  });
+}
+
+function paintDesk(needs, moving, now) {
+  const level = S.LEVELS.find((l) => l.id === (app.model.profile.settings || {}).level) || S.LEVELS[2];
+  const groups = S.deskGroups(needs, moving, { thread: app.mode === "thread" });
+  let html = '<div class="as-desk-head"><button type="button" class="as-av is-md" data-av="desk" data-act="menu" aria-label="Settings" aria-haspopup="dialog"></button>' +
+    '<div><b>' + esc(app.model.profile.name) + "</b><small>" + esc(level.label + ": " + level.line) + "</small></div></div>";
+  if (!groups.length) html += '<p class="as-desk-empty">' + (app.mode === "thread" ? "Nothing waits on you and nothing is running." : "Nothing is running right now.") + "</p>";
+  for (const g of groups) {
+    html += '<section class="as-dg" data-group="' + g.id + '"><h3>' + esc(g.label) + "<span>" + g.items.length + "</span></h3>";
+    html += g.needs ? '<div class="as-dg-cards">' + g.items.map((i) => waitingCard(i, { now, compact: true, settled: app.settled })).join("") + "</div>"
+      : g.items.map((i) => deskRow(i, now)).join("");
+    html += "</section>";
+  }
+  html += '<button type="button" class="as-desk-set" data-act="menu">Reach, involvement and features' + ICONS.next + "</button>";
+  // The avatar slot keeps its drawing across repaints.
+  const av = el.desk.querySelector('[data-av="desk"]');
+  if (setHtml(el.desk, html)) {
+    if (av) el.desk.querySelector('[data-av="desk"]').replaceWith(av);
+    wire(el.desk);
+  }
+}
+
+function paintNow() {
+  const now = new Date();
+  const { needs, moving } = lists();
+  app.items = new Map();
+  for (const i of [...needs, ...moving]) app.items.set(S.itemKey(i), { item: i });
+  root.dataset.mode = app.mode;
+  root.classList.toggle("is-running", running());
+  el.name.textContent = app.model.profile.name;
+  el.heroAv.setAttribute("aria-label", "Settings for " + app.model.profile.name);
+  const c = S.tagCounts(needs, moving);
+  el.badge.hidden = !c.waiting;
+  el.badge.textContent = c.waiting > 9 ? "9+" : String(c.waiting);
+  setHtml(el.tags, tagsHtml(needs, moving));
+
+  el.greet.textContent = S.greeting(now);
+  const b = app.brief;
+  el.since.textContent = app.status === "offline" ? "Offline. This is what I knew last." : b.text && b.pending ? "Updating\u2026" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : briefWaiting() ? "Catching up\u2026" : "Live from your chats";
+  setHtml(el.btext, briefWaiting()
+    ? '<p class="as-skel" aria-label="Writing your brief"><span></span><span></span><span></span></p>'
+    : renderMarkdown(briefMarkdown(needs, moving)));
+
+  el.wcount.textContent = needs.length ? String(needs.length) : "";
+  if (setHtml(el.wait, needs.length ? needs.map((i) => waitingCard(i, { now, settled: app.settled })).join("")
+    : '<p class="as-empty">' + ICONS.check + "<span>Nothing needs you. I will tell you when something does.</span></p>")) wire(el.wait);
+  el.msect.hidden = !moving.length;
+  if (setHtml(el.moving, moving.map((i) => movingCard(i, now)).join(""))) wire(el.moving);
+  el.resume.hidden = !messages().some(S.isUserTurn);
+
+  paintDesk(needs, moving, now);
+  paintAvatars(avatarState(needs, moving));
+  thread.paint(app);
+  composer.chips(S.suggestions(needs, moving).filter((s) => !app.said.has(s)).slice(0, app.mode === "thread" ? 3 : 4));
+  composer.setPlaceholder();
+  composer.sync();
+}
+
+let frame = 0;
+function paint() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    paintNow();
+  });
+}
+
+function flash(state, ms = 1800) {
+  app.flash = state;
+  paint();
+  clearTimeout(flash.timer);
+  flash.timer = setTimeout(() => {
+    app.flash = null;
+    paint();
+  }, ms);
+}
+
+// ---- data -----------------------------------------------------------------
+
+let threadLoad = null;
+let threadAgain = false;
+function loadThread() {
+  if (threadLoad) {
+    threadAgain = true;
+    return threadLoad;
+  }
+  threadLoad = api("/chat/threads/" + encodeURIComponent(app.model.threadId))
+    .then(acceptThread)
+    .catch((error) => console.warn("assistant thread", error))
+    .finally(() => {
+      threadLoad = null;
+      if (threadAgain) {
+        threadAgain = false;
+        loadThread();
+      }
+    });
+  return threadLoad;
+}
+
+let streamStarted = false;
+function acceptThread(t) {
+  if (!t || !Array.isArray(t.messages)) return;
+  app.model = { ...app.model, thread: t };
+  if (!streamStarted) {
+    streamStarted = true;
+    stream.start(t.event_cursor);
+  } else if (t.run && ["queued", "running"].includes(t.run.status) && Number(t.event_cursor) < stream.cursor) {
+    // The live reply is durable only to its stamped cursor: replay from there.
+    stream.start(t.event_cursor);
+  }
+  paint();
+}
+
+let boardTimer = 0;
+function scheduleBoard(ms = 1200) {
+  clearTimeout(boardTimer);
+  boardTimer = setTimeout(async () => {
+    try {
+      const data = await api("/assistant/state");
+      const f = S.boardFlash(app.model.board, data.board);
+      app.model = { ...app.model, board: data.board, profile: data.profile };
+      if (f) flash(f);
+      paint();
+    } catch (_) {}
+  }, ms);
+}
+
+async function loadBrief() {
+  try {
+    const data = await api("/assistant/brief");
+    app.brief = { ...data, loaded: true, since: Date.now() };
+    if (data.pending && !data.text) setTimeout(paint, BRIEF_WAIT_MS + 50);
+  } catch (_) {
+    // stub: until the brain serves GET /assistant/brief, the board writes it.
+    app.brief = { text: null, pending: false, loaded: true, since: Date.now() };
+  }
+  paint();
+  markSeen();
+}
+
+let seenFor = null;
+function markSeen() {
+  const fp = app.brief.fingerprint;
+  if (!fp || seenFor === fp || app.mode !== "brief" || document.visibilityState !== "visible") return;
+  seenFor = fp;
+  setTimeout(() => api("/assistant/seen", { method: "POST", body: { fingerprint: fp } }).catch(() => {}), 1500);
+}
+
+async function handleEvents(events) {
+  for (const event of events) {
+    const out = S.reduce(app.model, event);
+    app.model = out.model;
+    for (const fx of out.effects) {
+      if (fx === "thread") loadThread();
+      else if (fx === "board") scheduleBoard();
+      else if (fx === "brief") {
+        const p = event.payload || {};
+        app.brief = { ...app.brief, text: p.text ?? null, fingerprint: p.fingerprint, generated_at: new Date().toISOString(), pending: false, loaded: true };
+        markSeen();
+      } else if (fx.startsWith("flash:")) flash(fx.slice(6));
+    }
+  }
+  paint();
+}
+
+const stream = createStream({
+  thread: app.model.threadId,
+  onEvents: handleEvents,
+  onResync: async () => {
+    streamStarted = false;
+    scheduleBoard(0);
+    await loadThread();
+  },
+  onStatus: (s) => {
+    const was = app.status;
+    app.status = s;
+    if (s === "live" && was !== "live" && was !== "connecting") scheduleBoard(0);
+    paint();
+  },
+});
+
+// ---- brief and thread -----------------------------------------------------
+
+function waitTarget() {
+  if (wide.matches) return el.desk.querySelector('[data-group="asks"]') || el.desk.querySelector(".as-dg") || null;
+  return el.tags;
+}
+
+function enterThread() {
+  const { needs, moving } = lists();
+  const msgs = messages();
+  app.briefMarks.push({ after: msgs.length ? msgs[msgs.length - 1].id : null, at: new Date(), html: renderMarkdown(briefMarkdown(needs, moving)) });
+  app.mode = "thread";
+  sessionStorage.setItem(VIEW, "thread");
+}
+
+function toThread() {
+  if (app.mode === "thread") return Promise.resolve();
+  return morph(root, [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [el.wait, "as-wait"]], () => {
+    enterThread();
+    paintNow();
+    el.scroll.scrollTop = el.scroll.scrollHeight;
+    return [[el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [waitTarget(), "as-wait"]];
+  });
+}
+
+function toBrief() {
+  if (app.mode === "brief") return;
+  buzz(6);
+  morph(root, [[el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [waitTarget(), "as-wait"]], () => {
+    app.mode = "brief";
+    sessionStorage.setItem(VIEW, "brief");
+    paintNow();
+    el.scroll.scrollTop = 0;
+    return [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [el.wait, "as-wait"]];
+  });
+  markSeen();
+}
+
+async function send(text) {
+  app.said.add(text);
+  const entry = { cid: commandId(), text };
+  const fold = app.mode === "brief";
+  const before = fold ? [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [el.wait, "as-wait"], [el.field, "as-me"]] : [[el.field, "as-me"]];
+  buzz(8);
+  await morph(root, before, () => {
+    if (fold) enterThread();
+    app.pending.push(entry);
+    composer.clear();
+    paintNow();
+    el.scroll.scrollTop = el.scroll.scrollHeight;
+    const after = [[thread.lastMe(), "as-me"]];
+    if (fold) after.push([el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [waitTarget(), "as-wait"]);
+    return after;
+  });
+  deliver(entry);
+}
+
+async function deliver(entry) {
+  entry.failed = "";
+  paint();
+  try {
+    if (!app.model.thread) await loadThread();
+    const t = app.model.thread;
+    if (!t) throw new Error("The conversation did not load.");
+    const id = encodeURIComponent(app.model.threadId);
+    const res = running()
+      ? await api("/chat/threads/" + id + "/steer", { method: "POST", body: { text: entry.text, command_id: entry.cid } })
+      : await api("/chat/threads/" + id + "/turns", { method: "POST", body: { text: entry.text, expected_revision: t.revision, command_id: entry.cid } });
+    app.pending = app.pending.filter((p) => p !== entry);
+    acceptThread(res.thread);
+  } catch (error) {
+    if (error.status === 409 && !entry.retried) {
+      entry.retried = true;
+      await loadThread();
+      return deliver(entry);
+    }
+    entry.failed = error.status === 0 ? "Not sent: you are offline." : "Not sent: " + (error.message || "error");
+    paint();
+  }
+}
+
+async function stopReply() {
+  const run = app.model.thread && app.model.thread.run;
+  if (!run) return;
+  buzz(10);
+  try {
+    await api("/chat/runs/" + encodeURIComponent(run.id) + "/cancel?scope=self", { method: "POST" });
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+// ---- actions --------------------------------------------------------------
+
+function rowsFor(key) {
+  return [...root.querySelectorAll('.as-row[data-key="' + CSS.escape(key) + '"]')];
+}
+
+function collapse(key) {
+  const rows = rowsFor(key);
+  for (const row of rows) {
+    row.style.height = row.offsetHeight + "px";
+    void row.offsetHeight;
+    row.classList.add("is-gone");
+  }
+  setTimeout(() => {
+    app.removed.set(key, Date.now());
+    paint();
+  }, rows.length ? 300 : 0);
+}
+
+async function act(action, key, btn) {
+  const entry = key && app.items.get(key);
+  if (action === "later" && entry) {
+    app.snoozed[key] = Date.now() + LATER_MS;
+    store.set(SNOOZE, app.snoozed);
+    buzz(8);
+    collapse(key);
+    toast("Back in 2 hours", { label: "Undo", run: () => {
+      delete app.snoozed[key];
+      app.removed.delete(key);
+      store.set(SNOOZE, app.snoozed);
+      paint();
+    } });
+    return;
+  }
+  if (action === "answer") return send(btn.dataset.say);
+  if (action === "reply") return composer.focus();
+  if (action === "confirm" || action === "dismiss-proposal") {
+    const p = entry && (entry.proposal || (entry.item && entry.item.proposal));
+    if (p) return action === "confirm" ? confirmProposal(p) : settle(p.id, { state: "dismissed" });
+    return;
+  }
+  const item = entry && entry.item;
+  const req = item && S.actionRequest(item, action);
+  if (!req) return;
+  const scope = btn && (btn.closest(".as-card, .as-mv, .as-dr") || btn);
+  scope.classList.add("is-busy");
+  try {
+    await api(req.url, { method: "POST", body: req.body });
+    buzz(14);
+    toast(S.ACTION_DONE[action] + ": " + S.clip(S.itemTitle(item), 32));
+    if (action === "resume") flash("working", 1600);
+    collapse(key);
+    if (action === "stop" || action === "resume") scheduleBoard(1500);
+    else scheduleBoard(2500);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    scope.classList.remove("is-busy");
+  }
+}
+
+function settle(id, value) {
+  if (value) app.settled[id] = value;
+  else delete app.settled[id];
+  const keep = Object.fromEntries(Object.entries(app.settled).filter(([, v]) => v.state === "done" || v.state === "dismissed").slice(-200));
+  store.set(SETTLED, keep);
+  paint();
+}
+
+async function confirmProposal(p) {
+  settle(p.id, { state: "busy" });
+  try {
+    const res = await api("/assistant/actions", { method: "POST", body: { proposal: p } });
+    if (res && res.ok) {
+      buzz(14);
+      flash("done");
+      settle(p.id, { state: "done", text: res.result_text || "Done" });
+    } else if (res && res.error === "already done") settle(p.id, { state: "done", text: "Already done" });
+    else settle(p.id, { state: "failed", text: (res && res.error) || "That did not work." });
+  } catch (error) {
+    settle(p.id, { state: "failed", text: error.status === 404 ? "Confirming is not available yet." : error.message });
+  }
+}
+
+root.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-act]");
+  if (!t || t.hasAttribute("data-hold")) return;
+  const a = t.dataset.act;
+  if (a === "open") return;
+  if (a === "brief") return toBrief();
+  if (a === "thread") return toThread();
+  if (a === "menu") return openSheet();
+  if (a === "expand") return t.setAttribute("aria-expanded", String(t.classList.toggle("is-open")));
+  if (a === "earlier") return thread.earlier(app);
+  if (a === "retry") {
+    const entry = app.pending.find((p) => p.cid === t.dataset.cid);
+    return entry && deliver(entry);
+  }
+  act(a, t.dataset.key, t);
+});
+
+pullable(el.scroll, el.pull, { enabled: () => app.mode === "thread", onPull: toBrief });
+
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || document.querySelector("dialog[open]") || document.querySelector(".as-setup")) return;
+  const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches('[data-act="expand"]')) {
+    e.preventDefault();
+    e.target.click();
+    return;
+  }
+  if (e.key === "/" && !typing) {
+    e.preventDefault();
+    composer.focus();
+  } else if (e.key === "Escape" && app.mode === "thread" && !el.input.value.trim()) toBrief();
+});
+
+// ---- settings and setup ---------------------------------------------------
+
+const ctx = {
+  api, toast,
+  profile: () => app.model.profile,
+  setProfile(profile) {
+    if (!profile) return;
+    app.model = { ...app.model, profile };
+    paint();
+  },
+  runSetup: () => runSetup(),
+};
+
+function openSheet() {
+  buzz(6);
+  import("./sheet.js").then((m) => m.openSheet(ctx));
+}
+
+function runSetup() {
+  return import("./setup.js").then((m) => m.runSetup(ctx));
+}
+
+// A debugging aid: --eval in the QA browser feeds made-up events through it.
+window.fuseAssistant = { app, receive: handleEvents, paint };
+
+fitViewport(root);
+paintNow();
+if (app.mode === "thread") el.scroll.scrollTop = el.scroll.scrollHeight;
+loadThread();
+loadBrief();
+if (!app.model.profile.setup_done) runSetup();
+setInterval(paint, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    paint();
+    markSeen();
+  }
+});
+wide.addEventListener("change", paint);
