@@ -69,7 +69,7 @@ export function createPanels(ctx) {
     menu.hidden = true;
     menu.innerHTML =
       '<div class="chat-picker-head"><p>Code mode</p><button type="button" class="chat-menu-close" data-code-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
-      '<div class="chat-perms-foot"><div class="chat-perms-mode"><p class="chat-perms-mode-label" aria-hidden="true">Code</p><div class="chat-perms-modes" data-code-modes role="radiogroup" aria-label="Code mode" aria-describedby="chat-code-hint">' +
+      '<div class="chat-perms-foot"><div class="chat-perms-mode"><div class="chat-perms-modes" data-code-modes role="radiogroup" aria-label="Code mode" aria-describedby="chat-code-hint">' +
       CODE_MODES.map((m) => `<button type="button" role="radio" aria-checked="false" data-code-mode="${m.id}">${m.label}</button>`).join("") +
       '</div></div><p class="chat-perms-hint" id="chat-code-hint" data-code-hint></p></div>';
     menu.addEventListener("click", (event) => event.stopPropagation());
