@@ -40,8 +40,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 /* A report the main agent never got reads as a fault. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-wake.is-dropped { color: var(--fault); }
 
-/* A thought reads at the narration's measure; its headings and bold stand out. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-inline-size: 80ch; }
+/* A thought's headings and bold stand out. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought :is(strong, b, h1, h2, h3, h4, h5, h6) { font-weight: 700; }
 
 /* A list row keeps its name; its details give way first on a narrow screen. */
