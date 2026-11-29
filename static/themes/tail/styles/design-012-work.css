@@ -189,10 +189,13 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-c
 /* A failed script reads like a finished one: its grey count line, then the
    error on one line of its own (cut short; the Source row holds all of it).
    Its calls keep their own colours. */
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-error > .chat-console-hang-body > .chat-console-result-text {
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-error > .chat-console-hang-body > .chat-console-result-text,
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-call.is-interrupted[data-tool="run_code"] > .chat-step-main .chat-console-hang > .chat-console-hang-body > .chat-console-result-text {
   color: color-mix(in srgb, var(--mist) 58%, var(--ink));
 }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codeerr { display: block; overflow: hidden; color: var(--fault); text-overflow: ellipsis; white-space: nowrap; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codeerr { color: var(--fault); }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codeerr:not(:first-child) { margin-left: 2ch; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codeerr.is-stopped { color: var(--status-live); }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-hang.is-error .chat-console-codetree :is(.chat-console-out:not(.is-error), .chat-console-nbody) { color: var(--mist); }
 /* A shell row is one line: its description, or its command cut short; the
    whole command opens under it. */
