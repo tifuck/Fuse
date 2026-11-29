@@ -133,6 +133,24 @@ def local_config() -> dict | None:
     return site_services.live(TYPE, tested=True)
 
 
+def active_judge(user_id: int | None) -> dict | None:
+    """Who judges this user's Auto asks, for the permission menu: the local
+    judge once its Test passed, else Jev when the user has an OpenRouter key."""
+    if not user_id:
+        return None
+    try:
+        local = local_config()
+        if local is not None:
+            return {"kind": "local", "model": str(local.get("model") or "")}
+        from .sources import openrouter as openrouter_mod
+
+        if openrouter_mod.user_has_openrouter(int(user_id)):
+            return {"kind": "jev", "model": MODEL}
+    except Exception:
+        logger.warning("Judge lookup failed", exc_info=True)
+    return None
+
+
 def user_can_auto(user_id: int | None) -> bool:
     if not user_id:
         return False

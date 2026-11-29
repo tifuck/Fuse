@@ -1199,17 +1199,18 @@ def panel_for(user_id: int, thread_id: int) -> dict:
             "grants": [],
         })
     auto = auto_enabled(user_id, thread_id)
-    available = False
+    judge = None
     try:
         from . import jev
 
-        available = jev.user_can_auto(user_id)
+        judge = jev.active_judge(user_id)
     except Exception:
-        available = False
+        judge = None
     return {
         "bypass": bypass_enabled(user_id, thread_id),
         "auto": auto,
-        "auto_available": available,
+        "auto_available": judge is not None,
+        "auto_judge": judge,
         "thread_host_id": summary.get("thread_host_id"),
         "hosts": hosts,
         "pending": pending_asks(user_id, thread_id),

@@ -87,6 +87,13 @@ def test_a_tested_local_judge_beats_jev_for_users_with_a_key(user, wire):
     assert {r["question"] for r in wire.local[:2]} == set(jev.PROMPTS)
 
 
+def test_the_menu_names_the_judge_in_use(user, wire):
+    assert jev.active_judge(user.uid) == {"kind": "jev", "model": jev.MODEL}
+    assert jev.active_judge(quick_user("nokey@core.test")) is None
+    set_up_judge()
+    assert jev.active_judge(user.uid) == {"kind": "local", "model": "qwen3-4b"}
+
+
 def test_an_untested_or_disabled_local_judge_leaves_auto_on_jev(user, wire):
     for tested, enabled in ((False, True), (True, False)):
         set_up_judge(tested=tested, enabled=enabled)

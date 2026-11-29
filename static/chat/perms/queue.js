@@ -1,6 +1,12 @@
 // Permission request queue: cards, countdowns, decisions.
 import { S } from '../state.js';
 
+function autoChipTitle(judge) {
+  if (judge && judge.kind === "local") return `Auto: local judge (${judge.model || "local model"}) allows routine calls`;
+  if (judge && judge.kind === "jev") return "Auto: Jev via OpenRouter allows routine calls";
+  return "Auto: a reviewer model allows routine calls";
+}
+
 let permTick = 0;
 // The ask shown when several wait: the others are reached with its arrows.
 let permFront = "";
@@ -204,7 +210,7 @@ export function createQueue(ctx) {
     S.permChip.setAttribute("aria-expanded", S.permsOpen ? "true" : "false");
     const title = mode === "bypass"
       ? "Bypass: no permission prompts"
-      : (mode === "auto" ? "Auto: a reviewer model allows routine calls" : "Ask: permission prompts on");
+      : (mode === "auto" ? autoChipTitle(S.autoJudge) : "Ask: permission prompts on");
     S.permChip.setAttribute("title", title);
     const label = mode === "bypass" ? "Bypass" : (mode === "auto" ? "Auto" : "Ask");
     if (permChipLabel) permChipLabel.textContent = label;
