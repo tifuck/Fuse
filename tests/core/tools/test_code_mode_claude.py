@@ -130,24 +130,25 @@ def test_an_unattended_run_without_a_timeout_moves_to_the_background_early():
     assert trace["background"] and "after 1 s" in text and ok and result.startswith("late")
 
 
-def test_a_chat_switched_off_gets_no_run_code_and_a_call_to_it_is_refused(ssh_host):
+def test_a_chat_switched_off_keeps_run_code_beside_the_direct_tools(ssh_host, monkeypatch):
     from app import chats, hosts
 
+    monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
     hosts.set_settings(ssh_host.uid, agent_coding=True)
     project = make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
     thread = chats.create_thread(ssh_host.uid, model="offline", tools=[chat_tools.CODE_OFF], kind="project",
                                  host_id=ssh_host.host_id, project_id=project)
-    call = tool_call_frames([("call-1", "run_code", {"code": "1", "description": "Try it"})])
 
     async def body():
-        with fake_provider(call, text_frames("ok")) as provider:
+        with fake_provider(text_frames("ok")) as provider:
             await run_turn(ssh_host.uid, "look around", thread=thread)
-        return provider.bodies
+        return provider.bodies[0]
 
-    first, second = run_async(body())
-    assert "run_code" not in {t["function"]["name"] for t in first["tools"]}
-    assert "run_code" not in first["messages"][0]["content"]
-    assert "run_code is off in this chat" in json.dumps(second["messages"])
+    sent = run_async(body())
+    names = {t["function"]["name"] for t in sent["tools"]}
+    assert "run_code" in names and set(code_mode.CODE_ONLY_HIDDEN) <= names
+    system = sent["messages"][0]["content"]
+    assert "Use run_code for most steps" in system and "is your only file and shell tool" not in system
 
 
 def _round(h, thread_id, call, session):

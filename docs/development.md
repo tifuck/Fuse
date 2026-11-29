@@ -223,11 +223,12 @@ running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
 nothing: the call answers kind `unavailable` and run_code is off until a
 restart (no longer listed, the prompt without code mode, later calls answered
 `unavailable`). `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
-A chat can switch it off for itself: the composer's code button (Desktop: More ›
-Code mode) keeps `code_off` in the chat's tools, as web search keeps
-`web_search`, and the turn then has no run_code schema, a prompt without code
-mode, and a call to it answered `unavailable`: such a chat's agents get the
-direct tools. Subagents inherit the switch with the request's tools. Tests run
+A chat can switch code-only off for itself: the composer's code button
+(Desktop: More › Code mode) keeps `code_off` in the chat's tools, as web search
+keeps `web_search`, and the turn's agents then have run_code beside the direct
+file and shell tools, with the hybrid Code mode section (`_CODE_MODE`), which
+steers most steps to run_code and leaves the direct tools for a lone call.
+Subagents inherit the switch with the request's tools. Tests run
 with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
 
 Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the

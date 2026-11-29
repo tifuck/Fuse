@@ -65,8 +65,8 @@ export function createPanels(ctx) {
       S.codeChip.hidden = !(S.config.code_mode && (S.config.coding || sidebar.sessionProject()));
       S.codeChip.classList.toggle("is-on", S.codeOn);
       S.codeChip.setAttribute("aria-pressed", S.codeOn ? "true" : "false");
-      S.codeChip.title = S.codeOn ? "Code mode is on: the agent can batch tool calls in run_code"
-        : "Code mode is off: the agent calls its tools directly";
+      S.codeChip.title = S.codeOn ? "Code mode is on: the agent works through run_code only"
+        : "Code mode is off: the agent may also call its tools directly, beside run_code";
     }
   }
 

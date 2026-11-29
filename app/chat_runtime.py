@@ -615,10 +615,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     from . import code_mode
     from .agent_catalog import CODE_MODE, sanitize_loaded
 
-    # Off for the rest of the process once its sandbox could not be set up, and in a chat switched off.
-    CODE_MODE = CODE_MODE and code_mode.available() and CODE_OFF not in tools
-    # run_code as the agent's only file and shell tool, for the models and agents set to it.
-    code_only = bool(coding and CODE_MODE and code_mode.code_only(
+    # Off for the rest of the process once its sandbox could not be set up.
+    CODE_MODE = CODE_MODE and code_mode.available()
+    # run_code as the agent's only file and shell tool, for the models and agents set to it, unless the chat
+    # switched code mode off: then run_code stays, beside the direct tools.
+    code_only = bool(coding and CODE_MODE and CODE_OFF not in tools and code_mode.code_only(
         str(model or ""), kind or ("general-purpose" if is_child else "main")))
 
     loaded_tools: list[str] = sanitize_loaded(agent.get("loaded_tools") if isinstance(agent.get("loaded_tools"), list) else [])

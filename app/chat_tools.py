@@ -70,7 +70,8 @@ def _remember_project_session(session: dict | None, promoted, user_id: int) -> N
 
 
 TOOL_IDS = ("web_search", "read_url")
-# A chat's off switch for run_code, kept with its tools as web search is: on unless the chat lists this.
+# A chat's switch out of code-only (code_mode.code_only), kept with its tools as web search is: with it the
+# agent has run_code and the direct file and shell tools; without it, run_code alone.
 CODE_OFF = "code_off"
 ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
@@ -422,7 +423,7 @@ AVAILABLE = [
     {
         "id": CODE_OFF,
         "name": "Code mode off",
-        "description": "This chat's coding agent calls its tools directly, without run_code.",
+        "description": "This chat's coding agent may also call its file and shell tools directly, beside run_code.",
         "default": False,
     },
 ]
