@@ -1,0 +1,102 @@
+// Assistant avatar (static/assistant/avatar/): catalog ids shared with
+// Python, normalize rules, and that every style x animal x state renders a
+// small, inert SVG.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const avatar = () => import('../../static/assistant/avatar/render.js');
+const models = () => import('../../static/assistant/avatar/models.js');
+const catalogJson = () => JSON.parse(fs.readFileSync(path.join(__dirname, '../../static/assistant/avatar/catalog.json'), 'utf8'));
+
+test('catalog.json is the same set of ids as the JS catalog', async () => {
+  const { catalog } = await avatar();
+  const { FAVORITES, NAMES } = await models();
+  const json = catalogJson();
+  assert.deepEqual(Object.keys(json), ['v', 'styles', 'animals', 'palettes', 'accessories', 'motions', 'favorites', 'names']);
+  assert.equal(json.v, 1);
+  assert.deepEqual(json.styles, ['dot', 'cube', 'bit', 'bitpunk', 'punk', 'ansi', 'typeset', 'unicode']);
+  for (const key of ['styles', 'animals', 'palettes', 'accessories', 'motions']) assert.deepEqual(json[key], catalog.ids[key], key);
+  assert.deepEqual(json.motions, ['lively', 'calm', 'still']);
+  assert.equal(json.accessories[0], 'none');
+  assert.ok(json.palettes.includes('custom'));
+  assert.ok(json.animals.length >= 30);
+  assert.deepEqual(json.favorites, FAVORITES);
+  assert.deepEqual(json.names, NAMES);
+  assert.ok(json.names.length >= 30 && json.names.every((n) => typeof n === 'string' && n.length <= 12));
+  for (const a of json.favorites.animals) assert.ok(json.animals.includes(a), a);
+  for (const s of json.favorites.styles) assert.ok(json.styles.includes(s), s);
+  assert.deepEqual(catalog.palettes.map((p) => p.id), json.palettes);
+  assert.ok(catalog.palettes.every((p) => p.label) && catalog.animals.every((a) => a.label));
+});
+
+test('every animal grid is rectangular with 2x2 eye holes', async () => {
+  const { ANIMALS } = await models();
+  for (const [id, a] of Object.entries(ANIMALS)) {
+    const w = a.g[0].length;
+    assert.ok(a.g.every((row) => row.length === w), id);
+    const [l, r, y] = a.e;
+    for (const c of [l, l + 1, r, r + 1]) for (const row of [y, y + 1]) assert.equal(a.g[row][c], '.', id + ' eye ' + c + ',' + row);
+    assert.ok(a.t.length && a.u.length && a.c.length >= 3, id);
+  }
+});
+
+test('normalize fills defaults and drops anything not in the catalog', async () => {
+  const { normalize } = await avatar();
+  const { palettes } = catalogJson();
+  const defaults = { v: 1, style: 'dot', animal: 'cat', palette: palettes[0], accessory: 'none', motion: 'lively' };
+  for (const bad of [null, undefined, 'cat', 7, true, [], ['dot']]) assert.deepEqual(normalize(bad), defaults, String(bad));
+  assert.deepEqual(normalize({}), defaults);
+  assert.deepEqual(normalize({ v: 9, style: 'bit', animal: 'frog', palette: 'mint', accessory: 'crown', motion: 'calm', name: 'x', svg: '<svg/>' }),
+    { v: 1, style: 'bit', animal: 'frog', palette: 'mint', accessory: 'crown', motion: 'calm' });
+  assert.deepEqual(normalize({ style: 'BIT', animal: 'dragon', palette: 3, accessory: 'toString', motion: '__proto__' }), defaults);
+  assert.deepEqual(normalize({ palette: 'mint', body: '#aabbcc', accent: '#112233' }), { ...defaults, palette: 'mint' });
+  assert.deepEqual(normalize({ palette: 'custom', body: '#AABBCC', accent: '#11223z' }), { ...defaults, palette: 'custom', body: '#aabbcc' });
+  for (const body of ['#abc', 'aabbcc', '#aabbcc ', ' #aabbcc', '#aabbccdd', 'red', 'url(#x)', 7, null])
+    assert.equal(normalize({ palette: 'custom', body }).body, undefined, String(body));
+  assert.ok(JSON.stringify(normalize({ palette: 'custom', body: '#ffffff', accent: '#000000', accessory: 'headphones', animal: 'axolotl', style: 'bitpunk', motion: 'still' })).length < 300);
+});
+
+const inert = (svg) => !/<script|\son[a-z]+\s*=|href\s*=|url\((?!#)|javascript:/i.test(svg);
+
+test('every style x animal x state renders a small, inert svg', async () => {
+  const { render, catalog, STATES } = await avatar();
+  let max = 0;
+  for (const style of catalog.ids.styles) for (const animal of catalog.ids.animals) for (const state of STATES) {
+    const svg = render({ style, animal }, state, { uid: 't' });
+    assert.match(svg, /^<svg [^>]*viewBox="0 0 120 120"[^>]*>[\s\S]+<\/svg>$/, style + ' ' + animal + ' ' + state);
+    assert.ok(svg.includes('av-' + style) && svg.includes('st-' + state), style + ' ' + animal + ' ' + state);
+    assert.ok(inert(svg), style + ' ' + animal + ' ' + state);
+    max = Math.max(max, svg.length);
+  }
+  assert.ok(max < 12000, 'largest render ' + max);
+});
+
+test('every accessory, palette and motion renders in every style', async () => {
+  const { render, catalog } = await avatar();
+  for (const style of catalog.ids.styles) for (const animal of ['cat', 'penguin', 'ghost', 'whale', 'lizard']) {
+    for (const accessory of catalog.ids.accessories) {
+      const svg = render({ style, animal, accessory }, 'needs');
+      assert.ok(inert(svg) && svg.length < 12000, style + ' ' + animal + ' ' + accessory);
+    }
+    for (const palette of catalog.ids.palettes) {
+      const svg = render({ style, animal, palette, body: '#336699', accent: '#ffcc00' }, 'idle');
+      assert.ok(inert(svg), style + ' ' + palette);
+    }
+  }
+  assert.match(render({ motion: 'calm' }, 'idle'), /class="av av-dot st-idle mo-calm"/);
+  assert.match(render({ style: 'bit', palette: 'custom', body: '#336699' }, 'idle'), /#336699/);
+  assert.doesNotMatch(render({ style: 'bit', palette: 'mint', body: '#336699' }, 'idle'), /#336699/);
+});
+
+test('render ids come from opts.uid, sanitized, and bad input falls back', async () => {
+  const { render } = await avatar();
+  const a = render({ style: 'punk' }, 'idle', { uid: 'one' }), b = render({ style: 'punk' }, 'idle', { uid: 'two' });
+  assert.match(a, /id="pkone"/);
+  assert.match(a, /url\(#pkone\)/);
+  assert.match(b, /id="pktwo"/);
+  assert.match(render({ style: 'punk' }, 'idle', { uid: '"><script>' }), /id="pkscript"/);
+  assert.notEqual(render({ style: 'punk' }, 'idle'), render({ style: 'punk' }, 'idle'));
+  assert.match(render('nope', 'dancing', { uid: 1 }), /class="av av-dot st-idle mo-lively"/);
+});
