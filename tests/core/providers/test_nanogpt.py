@@ -102,6 +102,32 @@ def test_the_owner_runs_paid_models_on_their_own_key_with_their_extras(nano, ups
     assert "prompt_caching" not in sub and sub["max_tokens"] == 1000
 
 
+def test_the_owners_order_and_floor_steer_only_pay_as_you_go_requests(nano, upstream):
+    src, sid, (a, _b, _c) = nano
+    _link(sid, a, "sk-nano-aaaaaaaaaaaa", allows_balance=True)
+    nanogpt.set_routing(a, sort="price", floor="fp8", allow_unknown=False)
+    upstream.on("POST", "/v1/chat/completions", httpx.Response(200, json=completion()))
+
+    _chat(src, a, PAID)
+    _chat(src, a, SUB)  # the plan covers it: any provider control would bill it
+    nanogpt.set_routing(a, sort="quality")
+    rows = [{"provider": "low", "quantization": "fp4", "pricing": {"inputPer1kTokens": 0.0001, "outputPer1kTokens": 0.0001}},
+            {"provider": "fake", "quantization": "bf16", "verification": {"tokenizer": {"status": "failed"}},
+             "pricing": {"inputPer1kTokens": 0.0001, "outputPer1kTokens": 0.0001}},
+            {"provider": "good", "quantization": "fp8", "tps": 50, "ttftMs": 800,
+             "pricing": {"inputPer1kTokens": 0.001, "outputPer1kTokens": 0.002}}]
+    upstream.on("GET", "/providers", httpx.Response(200, json={"providers": rows}))
+    _chat(src, a, PAID)
+
+    price, covered, quality = (body.get("provider") for body in upstream.sent("/chat/completions"))
+    assert price == {"quantizations": ["fp8", "fp16", "bf16", "fp32"], "sort": "price"}
+    assert covered is None
+    # A failed model check ranks last; 4-bit is below the floor.
+    assert quality["order"] == ["good", "fake"] and "sort" not in quality
+    found = asyncio.run(nanogpt.fetch_model_providers(PAID))
+    assert (found[2]["throughput"], found[2]["latency"], found[1]["verified"]) == (50.0, 0.8, "failed")
+
+
 def test_a_failed_stale_or_unavailable_reading_stops_lending(nano, upstream):
     src, sid, (a, b, c) = nano
     kb = _link(sid, b, "sk-nano-bbbbbbbbbbbb", allows_balance=False)

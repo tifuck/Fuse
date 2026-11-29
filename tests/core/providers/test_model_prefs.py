@@ -54,7 +54,7 @@ def test_a_choice_matching_its_group_stores_nothing(fresh_db):
     uid = quick_user()
     model_prefs.set_model(uid, "deepseek", "deepseek/x", False)
     model_prefs.set_model(uid, "deepseek", "deepseek/x", True)
-    assert model_prefs.load(uid, "deepseek") == {"groups": {}, "models": {}}
+    assert model_prefs.load(uid, "deepseek") == {"groups": {}, "models": {}, "routing": {}}
 
 
 def test_turned_off_models_leave_the_listing_and_are_refused_by_name(fresh_db, upstream):
@@ -105,9 +105,9 @@ def test_older_switches_move_over_once(fresh_db):
                                        "providers": {"p": ["x"]}}}}), c))
 
     assert model_prefs.migrate_legacy() == 2
-    assert model_prefs.load(a, "openrouter") == {"groups": {"free": False, "paid": False}, "models": {PAID: True}}
-    assert model_prefs.load(b, "openrouter") == {"groups": {}, "models": {}}
-    assert model_prefs.load(c, "nanogpt") == {"groups": {"subscription": False}, "models": {"nanogpt/p": True}}
+    assert model_prefs.load(a, "openrouter") == {"groups": {"free": False, "paid": False}, "models": {PAID: True}, "routing": {}}
+    assert model_prefs.load(b, "openrouter") == {"groups": {}, "models": {}, "routing": {}}
+    assert model_prefs.load(c, "nanogpt") == {"groups": {"subscription": False}, "models": {"nanogpt/p": True}, "routing": {}}
     assert nanogpt.model_prefs(c)["providers"] == {"p": ["x"]}  # pins stay where they were
     assert pool_policy.user_pref(c, "nanogpt")["share"] == "private"
     # A later change is the user's: running again does not overwrite it.

@@ -57,6 +57,26 @@ def test_a_personal_key_serves_only_its_owner_and_comes_before_site_keys(deepsee
     assert _bearers(upstream, "deepseek")[1:] == ["Bearer sk-site-shared-1", "Bearer sk-alice-personal"]
 
 
+def test_a_router_takes_the_users_provider_order_as_a_model_suffix(fresh_db, upstream):
+    from app.providers import model_prefs
+
+    sid = keyed.ensure_source("huggingface")
+    alice = quick_user("alice@core.test")
+    key(sid, "hf_alice_personal", owner=alice)
+    upstream.on("POST", "router.huggingface.co/v1/chat/completions", httpx.Response(200, json=completion()))
+
+    assert model_prefs.sorts("huggingface") == ("", "price", "throughput") and model_prefs.sorts("deepseek") == ("",)
+    _chat(sid, alice, {"model": "org/model"})
+    model_prefs.set_group(alice, "huggingface", "all", True)
+    assert model_prefs.set_sort(alice, "huggingface", "price") == "price"
+    assert model_prefs.load(alice, "huggingface")["groups"] == {"all": True}  # other choices stay
+    result = _chat(sid, alice, {"model": "org/model"})
+    _chat(sid, alice, {"model": "org/model:novita"})  # a provider the caller named is left alone
+
+    assert [b["model"] for b in upstream.sent("router.huggingface.co")] == ["org/model", "org/model:cheapest", "org/model:novita"]
+    assert result.model == "org/model"
+
+
 def test_site_access_admins_opens_site_keys_to_admins_only(deepseek):
     sid, alice, _bob = deepseek
     admin = quick_user("admin@core.test", admin=True)

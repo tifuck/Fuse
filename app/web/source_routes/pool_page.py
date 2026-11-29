@@ -629,6 +629,7 @@ def user_sources(request: Request):
         nanogpt_owner=nanogpt_owner,
         nanogpt_models=_nanogpt_model_rows(user["id"]) if nanogpt_owner or nanogpt_access["ok"] else [],
         nanogpt_groups=directory.group_switches("nanogpt", user["id"]),
+        nanogpt_routing=nanogpt_mod.model_prefs(user["id"])["routing"] if nanogpt_owner else {},
         openrouter_groups=directory.group_switches("openrouter", user["id"]),
         model_lists=model_lists,
         nanogpt_prefs=nanogpt_mod.model_prefs(user["id"]),

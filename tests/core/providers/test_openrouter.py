@@ -180,6 +180,61 @@ def test_sources_saves_the_floor_and_marks_the_providers_it_skips(setup, upstrea
     assert openrouter.provider_prefs(alice)["min_precision"] == "fp8"
 
 
+def test_the_provider_order_sends_a_native_sort_or_the_best_quality_order(setup, upstream):
+    sid, (_k, alice, _b) = setup
+    _link(sid, alice, "sk-or-alice-key")
+    asyncio.run(openrouter.fetch_catalog())
+    price = lambda p, c: {"prompt": p, "completion": c}
+    endpoints = [
+        {"provider_name": "Cheap", "tag": "cheap/fp4", "quantization": "fp4", "pricing": price("0.0000001", "0.0000002")},
+        {"provider_name": "Full", "tag": "full", "quantization": "bf16", "pricing": price("0.000002", "0.000004")},
+        {"provider_name": "Eight", "tag": "eight/fp8", "quantization": "fp8", "pricing": price("0.000001", "0.000002")},
+        {"provider_name": "Shaky", "tag": "shaky", "quantization": "fp16", "pricing": price("0.0000005", "0.000001"),
+         "uptime_last_30m": 60},
+    ]
+    upstream.routes.insert(0, ("GET", "/endpoints", [httpx.Response(200, json={"data": {"endpoints": endpoints}})]))
+    upstream.on("GET", "openrouter.ai/api/v1/providers", httpx.Response(200, json={"data": []}))
+    upstream.on("POST", "/chat/completions", httpx.Response(200, json=completion()))
+
+    openrouter.set_sort(alice, "price")
+    _chat(sid, alice, {"model": GLM})
+    _chat(sid, alice, {"model": GLM, "provider": {"order": ["mine"]}})  # the caller's own ranking wins
+    openrouter.set_sort(alice, "quality")
+    _chat(sid, alice, {"model": GLM})
+    openrouter.set_precision(alice, floor="fp8", allow_unknown=True)
+    openrouter.set_model_providers(alice, "z-ai/glm-5.3", ["eight", "cheap"])
+    _chat(sid, alice, {"model": GLM})
+
+    cheapest, callers, quality, pinned = (body["provider"] for body in upstream.sent("/chat/completions"))
+    assert cheapest["sort"] == "price" and "order" not in cheapest
+    assert callers["order"] == ["mine"] and "sort" not in callers
+    # Healthy hosts by precision, then price; a host failing 40% of requests last.
+    assert quality["order"] == ["full", "eight/fp8", "cheap/fp4", "shaky"] and "sort" not in quality
+    assert pinned["order"] == ["eight/fp8"] and pinned["only"] == ["eight", "cheap"]
+
+
+def test_sources_saves_the_order_and_lists_providers_in_it(setup, upstream):
+    from app.config import ROOT
+    from tests.core.auth._support import sign_in, web_client
+
+    sid, (_k, alice, _b) = setup
+    _link(sid, alice, "sk-or-alice-key")
+    asyncio.run(openrouter.fetch_catalog())
+    endpoints = [{"provider_name": name, "tag": name.lower(), "quantization": "fp8",
+                  "pricing": {"prompt": p, "completion": p}, "throughput_last_30m": {"p50": tps}}
+                 for name, p, tps in (("Slow", "0.000001", 20), ("Quick", "0.000003", 90))]
+    upstream.routes.insert(0, ("GET", "/endpoints", [httpx.Response(200, json={"data": {"endpoints": endpoints}})]))
+    upstream.on("GET", "openrouter.ai/api/v1/providers", httpx.Response(200, json={"data": []}))
+    (ROOT / "data" / "desktop-releases").mkdir(parents=True, exist_ok=True)
+    with web_client() as client:
+        sign_in(client, alice)
+        assert client.post("/sources/openrouter/settings", json={"sort": "vibes"}).status_code == 400
+        assert client.post("/sources/openrouter/settings", json={"sort": "throughput"}).json()["sort"] == "throughput"
+        drawer = client.get("/sources/openrouter/providers", params={"model": "z-ai/glm-5.3"}).json()
+    assert drawer["sort"] == "throughput"
+    assert [(p["slug"], p["throughput"]) for p in drawer["providers"]] == [("quick", 90.0), ("slow", 20.0)]
+
+
 def test_a_mandatory_reasoning_model_drops_a_stale_none_effort(setup, upstream):
     sid, (_k, alice, _b) = setup
     _link(sid, alice, "sk-or-alice-key")

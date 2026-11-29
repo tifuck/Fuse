@@ -255,9 +255,11 @@ async def _add_user_key(source_id: int, raw: str, user_id: int, *, label: str = 
     existing = user_credential(user_id, source_id)
     if existing:
         cred_id = existing["id"]
+        pins = _pins(existing)  # a replaced key keeps the user's provider pins
+        extra = {"role": "user", **({"provider_pins": pins} if pins else {})}
         db.execute(
             "UPDATE credentials SET label=?, secret=?, extra=? WHERE id=? AND donated_by=? AND disabled=0",
-            (name, encrypt(key), encrypt(json.dumps({"role": "user"})), cred_id, user_id),
+            (name, encrypt(key), encrypt(json.dumps(extra)), cred_id, user_id),
         )
     else:
         cred_id = accounts.add_credential(source_id, name, key, extra={"role": "user"}, donated_by=user_id)

@@ -8,6 +8,7 @@ import asyncio
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from ... import accounts, db
+from ...providers import routing
 from ...security import limiter
 from ...sources import invalidate_model_cache
 from ...sources import openrouter as openrouter_mod
@@ -186,9 +187,13 @@ async def openrouter_settings(request: Request):
     if err:
         return err
     uid = user["id"]
-    floor, unknown = body.get("min_precision"), body.get("precision_unknown")
+    floor, unknown, sort = body.get("min_precision"), body.get("precision_unknown"), body.get("sort")
     if isinstance(floor, str) and floor and floor not in openrouter_mod.PRECISIONS:
         return JSONResponse({"error": "Unknown precision."}, status_code=400)
+    if sort is not None and sort not in routing.SORTS:
+        return JSONResponse({"error": "Unknown provider order."}, status_code=400)
+    if isinstance(sort, str):
+        openrouter_mod.set_sort(uid, sort)
     if isinstance(body.get("free_models"), bool):
         openrouter_mod.set_free_models(uid, body["free_models"])
     if isinstance(body.get("paid_all"), bool):
@@ -222,6 +227,7 @@ async def openrouter_settings(request: Request):
             "zdr": prefs["zdr"],
             "min_precision": prefs["min_precision"] or "",
             "precision_unknown": prefs["precision_unknown"],
+            "sort": prefs["sort"],
         }
     )
 
@@ -245,8 +251,10 @@ async def openrouter_model_providers(request: Request, model: str = ""):
         {**row, "below_floor": not any(openrouter_mod.precision_ok(v["quantization"], prefs) for v in row["variants"])}
         for row in rows
     ]
+    # In the order the user's provider order tries them; skipped ones last.
+    rows = sorted(routing.ranked(rows, prefs["sort"]), key=lambda row: row["below_floor"])
     return JSONResponse({"providers": rows, "selected": prefs["models"].get(model) or [],
-                         "min_precision": prefs["min_precision"] or ""})
+                         "min_precision": prefs["min_precision"] or "", "sort": prefs["sort"]})
 
 
 @router.post("/sources/openrouter/providers")

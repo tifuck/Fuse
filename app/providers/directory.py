@@ -12,6 +12,8 @@ from .access import Access
 
 # Providers whose panel draws its own model list (with prices and provider pins).
 OWN_LIST = frozenset({"openrouter", "nanogpt"})
+# Generic lists whose rows open a provider drawer: provider -> its routes' base URL.
+PINS = {"explabs": "/sources/explabs"}
 
 GROUPS = (("subscription", "Subscriptions"), ("api_key", "API keys"), ("aggregator", "Aggregators"), ("local", "Local"))
 
@@ -45,6 +47,16 @@ def group_switches(provider: str, user_id: int) -> list[dict]:
     prefs = model_prefs.load(user_id, provider)
     return [{"id": g, "label": label, "on": model_prefs.group_on(provider, g, prefs)}
             for g, label, _default in model_prefs.groups(provider)]
+
+
+def _explabs_pins(user_id: int, rows: list[dict]) -> None:
+    """Each row's upstream id and how many providers it is pinned to."""
+    from ..sources import explabs
+
+    counts = explabs.pinned_counts(user_id)
+    for row in rows:
+        row["upstream"] = explabs.upstream_id(row["id"])
+        row["pinned"] = counts.get(row["upstream"], 0)
 
 
 def _usd(value) -> float | None:
@@ -84,10 +96,16 @@ def model_lists(user_id: int, panes: list[dict]) -> dict[str, list[dict]]:
                 continue
             spec = registry.get(pid)
             rows = model_prefs.rows(pid, user_id, names[pid])
+            pins = PINS.get(pid, "")
+            if pins:
+                _explabs_pins(user_id, rows)
             out.setdefault(pane_id, []).append({
                 "provider": pid, "label": spec.label, "rows": rows, "on": sum(1 for r in rows if r["on"]),
                 "groups": group_switches(pid, user_id) if spec.model_groups else [],
                 "priced": pid == "refuseless" and _refuseless_prices(rows),
+                "pins": pins,
+                "sorts": model_prefs.sorts(pid),
+                "sort": model_prefs.load(user_id, pid)["routing"].get("sort", ""),
             })
     return out
 
