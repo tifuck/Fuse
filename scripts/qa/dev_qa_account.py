@@ -640,7 +640,7 @@ RETRY_DIFF = "@@ -2,3 +2,3 @@\n   \"timeout_ms\": 30000,\n-  \"retries\": 3,\n+ 
 
 def code_thread() -> list[dict]:
     """run_code rows: a run with each kind of call under it, a bulk run of
-    40 reads, a run whose code failed, one stopped by a failed sh command,
+    40 reads, one that made no calls, a run whose code failed, one stopped by a failed sh command,
     one saved before description was required, one the user stopped
     mid-way, one that read the web, a run_code helper called as a tool, and
     one that moved to the background and woke the chat with its result."""
@@ -664,6 +664,10 @@ def code_thread() -> list[dict]:
                        output="\n".join(f"app/module_{i:02d}.py" for i in range(40)))]
     bulk_calls += [tool("read_file", parent=bulk["id"], path=f"{PROJECT}/app/module_{i:02d}.py",
                         output=f"# module {i}\n# TODO: tidy\nVALUE = {i}") for i in range(40)]
+    tally = tool("run_code", description="Group the TODO counts by folder", duration_ms=40,
+                 output="app/api: 9\napp/core: 6\napp/cli: 2\n[Fuse: no tool calls]",
+                 code='const by = {};\nfor (const [p, n] of counts) by[p.split("/").slice(0, 2).join("/")] = (by[p.split("/").slice(0, 2).join("/")] || 0) + n;\n'
+                      'Object.entries(by).map(([k, v]) => `${k}: ${v}`).join("\\n")')
     failed = tool("run_code", status="error", kind="code_error", description="Parse every config",
                   error="line 1: SyntaxError: missing ) after argument list",
                   output="Error: line 1: SyntaxError: missing ) after argument list\nNo tool calls finished before the error.",
@@ -732,7 +736,7 @@ def code_thread() -> list[dict]:
         user("Lower the retry count on any service whose worst-case wait is over a minute, then run the checks."),
         reply("Scanning the service configs in one pass.\n\n", run, *calls,
               "One service was over a minute (`services/a.json`, 30 s × 4 tries); its retries are now 1 and the checks pass.\n\n",
-              failed, sh_failed, *sh_calls, bulk, *bulk_calls, "There are 17 TODOs across the 40 modules.\n\n", bare, *bare_calls,
+              failed, sh_failed, *sh_calls, bulk, *bulk_calls, tally, "There are 17 TODOs across the 40 modules.\n\n", bare, *bare_calls,
               "Two files are uncommitted.", minutes_ago=5, elapsed_s=41),
         user("Bump the version to 2.4.0 and build it."),
         reply("Bumping the version and building in one pass.\n\n", stopped, *stopped_calls, minutes_ago=3, elapsed_s=12,
