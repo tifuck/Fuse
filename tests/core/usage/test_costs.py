@@ -7,7 +7,10 @@ of its events. Rates are micros per million tokens: 1_000_000 is $1/M.
 """
 import threading
 
-from app import accounts, db, stats
+import pytest
+
+from app import accounts, db, mysql_compat, stats
+from app.config import settings
 from tests.core.features._support import waiting_on
 from tests.core.helpers import wait_until
 from tests.core.usage._support import api_key, cost_sums, rollup_drift, source, user
@@ -303,6 +306,52 @@ def test_usage_is_recorded_while_a_price_change_reprices_history(fresh_db):
         "SELECT estimated_cost_micros FROM usage_events WHERE total_tokens>0 ORDER BY id")]
     assert costs == [2000, 4000, 1000]
     assert rollup_drift() == {}
+
+
+def test_a_price_change_on_a_single_connection_does_not_wait_on_itself(fresh_db, monkeypatch):
+    # DATABASE_POOL_SIZE=1 (some scripts): db.tx() shares one connection under
+    # db._lock; the price lock once held it for the whole walk.
+    uid = user()
+    source_id, cred = _pool_credential(uid)
+    _record(uid, source_id, cred, prompt_tokens=1000)
+    single = mysql_compat.connect(settings.database_url)
+    saved = db._conn
+    # A fresh module lock: a regression stays stuck on it, not on the real one.
+    monkeypatch.setattr(db, "_lock", threading.Lock())
+    db._conn = single
+    try:
+        worker, out = _in_thread(db.save_model_price, "zai", "glm-x", INPUT, None, OUTPUT, None)
+        worker.join(10)
+        assert out["done"].is_set() and "error" not in out
+    finally:
+        db._conn = saved
+        single.close()
+    assert [int(r["estimated_cost_micros"]) for r in db.fetchall(
+        "SELECT estimated_cost_micros FROM usage_events WHERE total_tokens>0")] == [1000]
+    assert rollup_drift() == {}
+
+
+def test_a_long_price_lock_wait_runs_in_slices_under_the_read_timeout(fresh_db, monkeypatch):
+    # Two one-second slices (GET_LOCK takes whole seconds): about 2 s.
+    holder = mysql_compat.connect(settings.database_url)
+    holder.native("SELECT GET_LOCK(MD5(CONCAT_WS(CHAR(0), 'fuse_price', DATABASE(), %s, %s)), 0)", ("zai", "glm-x"))
+    waits = []
+    real = mysql_compat.Conn.native
+
+    def native(self, sql, args=()):
+        if "GET_LOCK(" in sql:
+            waits.append(args[-1])
+        return real(self, sql, args)
+
+    monkeypatch.setattr(mysql_compat.Conn, "native", native)
+    monkeypatch.setattr(db, "PRICE_LOCK_WAIT", 2)
+    monkeypatch.setattr(db, "PRICE_LOCK_SLICE", 1)
+    try:
+        with pytest.raises(TimeoutError):
+            db.delete_model_price("zai", "glm-x")
+    finally:
+        holder.close()
+    assert waits == [1, 1]
 
 
 def test_credential_coverage_counters_follow_every_event_write(fresh_db):
