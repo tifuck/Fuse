@@ -130,25 +130,42 @@ def test_an_unattended_run_without_a_timeout_moves_to_the_background_early():
     assert trace["background"] and "after 1 s" in text and ok and result.startswith("late")
 
 
-def test_a_chat_switched_off_keeps_run_code_beside_the_direct_tools(ssh_host, monkeypatch):
-    from app import chats, hosts
+def _first_request(h, tools, project):
+    from app import chats
+
+    thread = chats.create_thread(h.uid, model="offline", tools=tools, kind="project", host_id=h.host_id,
+                                 project_id=project)
+
+    async def body():
+        with fake_provider(text_frames("ok")) as provider:
+            await run_turn(h.uid, "look around", thread=thread)
+        return provider.bodies[0]
+
+    sent = run_async(body())
+    return {t["function"]["name"] for t in sent["tools"]}, sent["messages"][0]["content"]
+
+
+def test_the_three_code_modes_offer_run_code_alone_beside_the_tools_or_not_at_all(ssh_host, monkeypatch):
+    from app import hosts
 
     monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
     hosts.set_settings(ssh_host.uid, agent_coding=True)
     project = make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
-    thread = chats.create_thread(ssh_host.uid, model="offline", tools=[chat_tools.CODE_OFF], kind="project",
-                                 host_id=ssh_host.host_id, project_id=project)
-
-    async def body():
-        with fake_provider(text_frames("ok")) as provider:
-            await run_turn(ssh_host.uid, "look around", thread=thread)
-        return provider.bodies[0]
-
-    sent = run_async(body())
-    names = {t["function"]["name"] for t in sent["tools"]}
-    assert "run_code" in names and set(code_mode.CODE_ONLY_HIDDEN) <= names
-    system = sent["messages"][0]["content"]
+    direct = set(code_mode.CODE_ONLY_HIDDEN)
+    names, system = _first_request(ssh_host, [], project)
+    assert "run_code" in names and not names & direct and "is your only file and shell tool" in system
+    names, system = _first_request(ssh_host, [chat_tools.CODE_MIXED], project)
+    assert "run_code" in names and direct <= names
     assert "Use run_code for most steps" in system and "is your only file and shell tool" not in system
+    names, system = _first_request(ssh_host, [chat_tools.CODE_NONE], project)
+    assert "run_code" not in names and direct <= names and "run_code" not in system
+
+
+def test_a_subagent_takes_the_chats_code_mode_of_now_over_its_parents_turn():
+    assert chat_tools.code_setting(chat_tools.parse_tool_names(["code_mixed", "code_none"])) == "none"
+    assert chat_tools.code_setting(["web_search"]) == "only"
+    assert chat_tools.with_code_setting(["web_search", "code_mixed"], ["code_none"]) == ["web_search", "code_none"]
+    assert chat_tools.with_code_setting(["code_none"], ["web_search"]) == []
 
 
 def _round(h, thread_id, call, session):

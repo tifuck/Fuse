@@ -355,10 +355,10 @@ def test_one_users_spawn_cannot_target_another_users_run_or_host(fresh_db):
     assert _child_count(uid, parent["thread_id"]) == 0
 
 
-def test_a_child_keeps_the_chats_code_mode_switch(fresh_db):
-    # A chat that turned code mode off runs its subagents without it too: they take the parent's tools.
+def test_a_child_keeps_the_chats_code_mode(fresh_db):
+    # A chat set to tools only runs its subagents that way too: they take the parent's tools.
     uid = coding_user()
-    thread = chats.create_thread(uid, model="offline", tools=["code_off"])
+    thread = chats.create_thread(uid, model="offline", tools=["code_none"])
     parent = chat_store.start_turn(uid, thread["id"], "Hello", thread["revision"], None)["run"]
     kid = child(uid, thread, parent)
-    assert "code_off" in chat_store.get_run(uid, kid["id"])["request"]["tools"]
+    assert "code_none" in chat_store.get_run(uid, kid["id"])["request"]["tools"]

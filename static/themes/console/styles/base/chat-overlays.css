@@ -121,6 +121,10 @@
 /* Off is struck through, not just dimmer: the state cannot rest on colour. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn .chat-search-off { display: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn[aria-pressed="false"] .chat-search-off { display: inline; }
+/* Code mode: only (lit), code + tools (lit, with a dot for the tools), tools only (struck through). */
+:where(html.is-chat-root[data-chat-view="console"]) .chat-code-btn .chat-code-mix { display: none; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-code-btn.is-mixed .chat-code-mix { display: inline; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-code-btn.is-none .chat-search-off { display: inline; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-search-btn.is-on {
   color: var(--brass);
   opacity: 1;

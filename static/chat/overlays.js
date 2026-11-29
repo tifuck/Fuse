@@ -117,6 +117,7 @@ export function createOverlays(ctx) {
     } else if (kind === "memory") panels.setMemoryOpen(false);
     else if (kind === "skills") panels.setSkillsOpen(false);
     else if (kind === "perms") perms.setPermsOpen(false);
+    else if (kind === "code") panels.setCodeOpen(false);
     else if (kind === "artifact") artifacts.setArtifactOpen(false);
     else if (kind === "picker") picker.closePicker();
     else if (kind === "history") sidebar.setHistoryOpen(false);
