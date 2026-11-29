@@ -8,10 +8,14 @@ in one event loop, as a chat's turns do in the server.
 """
 import asyncio
 import collections
+import errno
 import json
+
+import pytest
 
 from app import chat_tools, code_mode, command_jobs
 from app.chat_generation import tool_runner
+from tests.core.helpers import wait_until_async
 from tests.core.tools.test_code_mode import Runner, value_of
 
 
@@ -388,3 +392,65 @@ def test_calls_a_run_makes_in_the_background_cannot_ask_for_permission(ssh_host,
     assert jobs[0].trace["background"] and job["kind"] == "code" and job["exit_code"] == 0 and "fin" in job["out"]
     # The first read ran in the round, gated as usual; the second after the move, unattended.
     assert seen == [("read_file", False), ("read_file", True)]
+
+
+NOT_STARTED = "Error: the code runner did not start. Call run_code again; if it fails again, use the tools directly."
+
+
+def _start(kernel=("u", 1, "")):
+    return code_mode.run(json.dumps({"code": "1", "description": "T"}), call=Runner(), kernel=kernel)
+
+
+def test_a_kernel_whose_worker_cannot_be_spawned_frees_its_slot_and_the_next_run_does_not_wait(monkeypatch):
+    async def spawn(*args, **kwargs):
+        raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+
+    monkeypatch.setattr(code_mode.asyncio, "create_subprocess_exec", spawn)
+
+    async def go():
+        out = []
+        for _ in range(2):
+            text, trace = await asyncio.wait_for(_start(), 5)
+            out.append((text, trace["kind"], ("u", 1, "") in code_mode._pool))
+        return out
+
+    assert asyncio.run(go()) == [(NOT_STARTED, "worker", False)] * 2
+
+
+def test_a_run_stopped_while_its_kernel_starts_frees_the_slot_and_a_run_waiting_on_it_ends(monkeypatch):
+    class Stream:
+        async def readline(self):
+            await asyncio.Event().wait()
+
+        async def read(self, n):
+            return b""
+
+    class Proc:
+        # No pid: nothing here may ever signal a real process.
+        returncode = None
+        stdout = stderr = Stream()
+
+        def kill(self):
+            self.returncode = -9
+
+    procs = []
+
+    async def spawn(*args, **kwargs):
+        procs.append(Proc())
+        return procs[-1]
+
+    monkeypatch.setattr(code_mode.asyncio, "create_subprocess_exec", spawn)
+
+    async def go():
+        first = asyncio.ensure_future(_start())
+        await wait_until_async(lambda: procs)
+        second = asyncio.ensure_future(_start())
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        text, _ = await asyncio.wait_for(second, 5)
+        return text, ("u", 1, "") in code_mode._pool
+
+    assert asyncio.run(go()) == (NOT_STARTED, False)
+    assert len(procs) == 1 and procs[0].returncode == -9
