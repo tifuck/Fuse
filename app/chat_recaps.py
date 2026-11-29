@@ -91,7 +91,7 @@ def _ids(conn, where: str, args) -> list[int]:
 def activity(conn, user_id: int, thread_id: int):
     """Called in the same transaction as start/resume/edit, before publication."""
     conn.execute("UPDATE chat_threads SET recap_epoch=recap_epoch+1 WHERE id=? AND user_id=?", (thread_id, user_id))
-    row = conn.execute("SELECT recap_epoch,recap_start_id FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
+    row = conn.execute("SELECT recap_epoch,recap_start_id,kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
     if row is None:
         return
     live = "state IN ('pending','generating','ready')"
@@ -99,6 +99,8 @@ def activity(conn, user_id: int, thread_id: int):
         conn.execute(f"UPDATE chat_recaps SET state='stale',lease_token='' WHERE id=? AND {live}", (recap_id,))
     if not row["recap_start_id"]:
         return  # Legacy histories are never automatically backfilled.
+    if row["kind"] == "assistant":
+        return  # The assistant's own thread: the brief covers it, no recap call per episode.
     owner = conn.execute("SELECT chat_recaps FROM users WHERE id=?", (user_id,)).fetchone()
     conn.execute("""INSERT INTO chat_recaps(user_id,thread_id,epoch,episode_id,state,next_at,updated_at)
                     VALUES(?,?,?,?,?,?,?)""",

@@ -562,6 +562,8 @@ export function createDesktopTheme(runtime) {
     formatConsoleLiveStatus: theme.formatConsoleLiveStatus,
     groupTraces: theme.groupTraces,
     historyListHtml: theme.historyListHtml,
+    assistantHeadHtml: theme.assistantHeadHtml,
+    assistantRowHtml: theme.assistantRowHtml,
     jobDetailHtml: theme.jobDetailHtml,
     jobRowHtml: theme.jobRowHtml,
     markerTurnHtml: theme.markerTurnHtml,

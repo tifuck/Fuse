@@ -1,0 +1,366 @@
+// The assistant page's model without the DOM: the board as cards and groups,
+// the avatar's state, the brief's fallback text, the assistant thread's
+// question and proposal cards, and the reducer for socket events.
+import { applyProgress } from "./live.js";
+import { CHAT_ID, mdText } from "./md.js";
+
+// How each board kind reads on a card, and the colour of its dot.
+export const KINDS = {
+  ask: { label: "needs your OK", tone: "wait" },
+  question: { label: "asks you", tone: "wait" },
+  proposal: { label: "wants your OK", tone: "wait" },
+  failed: { label: "failed", tone: "err" },
+  schedule: { label: "schedule failed", tone: "err" },
+  unread: { label: "finished", tone: "ok" },
+  held: { label: "on hold", tone: "wait" },
+  notice: { label: "notice", tone: "info" },
+  run: { label: "working", tone: "run" },
+  agents: { label: "subagents", tone: "run" },
+  command: { label: "background", tone: "run" },
+};
+
+// The desk's groups, in order. Needs groups show on the desk only while the
+// thread is open (the brief lists them itself).
+export const DESK_GROUPS = [
+  { id: "asks", label: "Waiting on you", needs: true, kinds: ["question", "proposal", "ask", "held"] },
+  { id: "failed", label: "Failed", needs: true, kinds: ["failed", "schedule"] },
+  { id: "ready", label: "Ready for you", needs: true, kinds: ["unread"] },
+  { id: "notices", label: "Notices", needs: true, kinds: ["notice"] },
+  { id: "running", label: "Running", needs: false, kinds: ["run", "agents"] },
+  { id: "background", label: "In the background", needs: false, kinds: ["command"] },
+];
+
+export const LEVELS = [
+  { id: "off", label: "Off", line: "Stays in its own thread. Sees nothing else." },
+  { id: "see", label: "See", line: "Knows which chats exist, their status and recaps." },
+  { id: "read", label: "Read", line: "Also reads transcripts to brief you and answer questions." },
+  { id: "suggest", label: "Suggest", line: "Also drafts messages and actions. You confirm each one." },
+  { id: "act", label: "Act", line: "Also sends messages and starts, stops or resumes runs for you." },
+];
+
+export const INVOLVEMENTS = [
+  { id: "urgent", label: "Only urgent", line: "Blocking or destructive decisions only." },
+  { id: "important", label: "Important", line: "Decisions that block work, cost money, touch security or are hard to undo." },
+  { id: "everything", label: "Everything", line: "Every question your chats ask." },
+];
+
+export const FEATURES = [
+  { id: "brief", label: "Brief", line: "A short written summary when you open this page." },
+  { id: "push", label: "Notifications", line: "A push when something needs you." },
+  { id: "answer_asks", label: "Answer permission asks", line: "Lets it allow or deny tool asks for you.", warn: "It can approve commands on your machines. Never secrets or denylisted commands." },
+  { id: "memory", label: "Memory", line: "Remembers what you told it across days." },
+];
+
+export const PROPOSAL_ACTIONS = ["send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask"];
+
+const DESTRUCTIVE = /\b(?:rm|rmdir|del|delete|drop|truncate|kill|pkill|killall|shutdown|reboot|poweroff|mkfs|dd|wipe|destroy|purge|uninstall|format)\b|reset\s+--hard|push\s+(?:-f|--force)|clean\s+-\w*f/i;
+
+export function itemKey(item) {
+  return [item.kind, item.ref ?? "", item.public_id ?? "", item.at ?? ""].join(":");
+}
+
+export function itemTitle(item) {
+  return String(item.title || (item.project && item.project.name) || "Untitled").trim();
+}
+
+// The one-tap buttons on a waiting card. Open and Later live in the swipe
+// tray (and the hover buttons); a card with nothing else gets Open.
+export function cardActions(item) {
+  const out = [];
+  const actions = Array.isArray(item.actions) ? item.actions : [];
+  if (item.kind === "held") {
+    // shortcut: no route lists a chat's held queue items, so Send opens the
+    // chat, whose queue has Send now. Upgrade when core adds a release route.
+    if (actions.includes("open")) out.push({ id: "open", label: "Open to send", tone: "pri" });
+    return out;
+  }
+  for (const a of actions) {
+    if (a === "allow") out.push({ id: "allow", label: "Allow", tone: "pri", hold: DESTRUCTIVE.test(item.detail || "") });
+    else if (a === "deny") out.push({ id: "deny", label: "Deny" });
+    else if (a === "resume") out.push({ id: "resume", label: "Resume", tone: "pri" });
+    else if (a === "dismiss") out.push({ id: "dismiss", label: "Dismiss" });
+    else if (a === "stop") out.push({ id: "stop", label: "Stop", hold: true });
+  }
+  if (!out.length && actions.includes("open")) out.push({ id: "open", label: "Open", tone: "pri" });
+  return out;
+}
+
+// The request a card action makes, through the chat's own routes.
+export function actionRequest(item, action) {
+  const enc = encodeURIComponent;
+  if ((action === "allow" || action === "deny") && item.public_id && item.ref) {
+    return { url: "/chat/threads/" + enc(item.public_id) + "/permissions/" + enc(item.ref), body: { action } };
+  }
+  if (action === "resume" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/resume", body: null };
+  if (action === "stop" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/cancel", body: null };
+  if (action === "dismiss" && item.ref != null) return { url: "/chat/notices/" + enc(item.ref) + "/dismiss", body: null };
+  return null;
+}
+
+// What a done action says, in the toast.
+export const ACTION_DONE = { allow: "Allowed", deny: "Denied", resume: "Resuming", stop: "Stopping", dismiss: "Dismissed" };
+
+export function visibleNeeds(needs, snoozed, now) {
+  return (needs || []).filter((item) => !(snoozed[itemKey(item)] > now));
+}
+
+export function inQuiet(quiet, date) {
+  if (!quiet || !quiet.from || !quiet.to) return false;
+  const min = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const m = date.getHours() * 60 + date.getMinutes();
+  const from = min(quiet.from);
+  const to = min(quiet.to);
+  if (from === to) return false;
+  return from < to ? m >= from && m < to : m >= from || m < to;
+}
+
+// idle | thinking | working | needs | done | error | sleeping.
+export function avatarState({ flash, thinking, waiting, moving, quiet, now }) {
+  if (flash) return flash;
+  if (thinking) return "thinking";
+  if (waiting > 0) return "needs";
+  if (inQuiet(quiet, now)) return "sleeping";
+  if (moving > 0) return "working";
+  return "idle";
+}
+
+// The flash a board change earns: error when a failure appeared, done when
+// work in motion finished without one.
+export function boardFlash(prev, next) {
+  if (!prev || !next) return null;
+  const keys = (list) => new Set((list || []).map(itemKey));
+  const before = keys(prev.needs);
+  if ((next.needs || []).some((i) => (i.kind === "failed" || i.kind === "schedule") && !before.has(itemKey(i)))) return "error";
+  const now = new Set((next.moving || []).map((i) => i.kind + ":" + (i.ref ?? i.public_id)));
+  if ((prev.moving || []).some((i) => i.kind === "run" && !now.has(i.kind + ":" + (i.ref ?? i.public_id)))) return "done";
+  return null;
+}
+
+export function tagCounts(needs, moving) {
+  return {
+    waiting: needs.filter((i) => i.kind !== "unread" && i.kind !== "notice").length,
+    ready: needs.filter((i) => i.kind === "unread").length,
+    running: moving.filter((i) => i.kind === "run" || i.kind === "agents").length,
+  };
+}
+
+export function deskGroups(needs, moving, { thread }) {
+  return DESK_GROUPS.filter((g) => thread || !g.needs).map((g) => ({
+    ...g,
+    items: (g.needs ? needs : moving).filter((i) => g.kinds.includes(i.kind)),
+  })).filter((g) => g.items.length);
+}
+
+export function greeting(date) {
+  const h = date.getHours();
+  if (h < 5) return "Still up?";
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+export function relTime(iso, now) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const s = Math.max(0, (now.getTime() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  if (s < 172800) return "yesterday";
+  return Math.floor(s / 86400) + " days ago";
+}
+
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+function chatLink(item) {
+  const title = mdText(itemTitle(item)) || "A chat";
+  return item.public_id && CHAT_ID.test(item.public_id) ? "[" + title + "](fuse:chat/" + item.public_id + ")" : title;
+}
+
+function names(items, max = 2) {
+  const shown = items.slice(0, max).map(chatLink);
+  const rest = items.length - shown.length;
+  if (rest > 0) return shown.join(", ") + " and " + plural(rest, "other", "others");
+  return shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1] : shown[0];
+}
+
+// The brief written from the board alone, while no brief text exists
+// (the brief feature is off, or none was written yet). Markdown.
+export function briefFallback(needs, moving) {
+  const of = (list, ...kinds) => list.filter((i) => kinds.includes(i.kind));
+  const out = [];
+  const asks = of(needs, "ask");
+  if (asks.length) out.push(asks.length === 1 ? chatLink(asks[0]) + " is waiting for your OK." : plural(asks.length, "chat is", "chats are") + " waiting for your OK.");
+  const qs = of(needs, "question");
+  if (qs.length) out.push("I have a question for you.");
+  const ps = of(needs, "proposal");
+  if (ps.length) out.push(ps.length === 1 ? "One thing of mine waits for your confirmation." : ps.length + " things of mine wait for your confirmation.");
+  const failed = of(needs, "failed", "schedule");
+  if (failed.length) out.push(names(failed) + (failed.length === 1 ? " failed." : " failed."));
+  const held = of(needs, "held");
+  if (held.length) out.push(names(held) + (held.length === 1 ? " has" : " have") + " messages on hold.");
+  const done = of(needs, "unread");
+  if (done.length) out.push(names(done, 3) + " finished.");
+  const runs = of(moving, "run", "agents");
+  if (runs.length) out.push(runs.length <= 2 ? names(runs) + (runs.length === 1 ? " is" : " are") + " still working." : plural(runs.length, "chat is", "chats are") + " working.");
+  const notes = of(needs, "notice");
+  if (notes.length && out.length < 4) out.push(notes.length === 1 ? mdText(itemTitle(notes[0])) + "." : plural(notes.length, "notice", "notices") + " for you.");
+  if (!out.length) return "All quiet. Nothing needs you right now.";
+  return out.join(" ");
+}
+
+// Suggestion chips. A chip ending in an ellipsis fills the composer instead
+// of sending.
+export function suggestions(needs, moving) {
+  const out = [];
+  if (needs.length) out.push(needs.length > 1 ? "What should I do first?" : "Tell me more about this");
+  const failed = needs.find((i) => i.kind === "failed" || i.kind === "schedule");
+  if (failed) out.push("Why did " + clip(itemTitle(failed), 22) + " fail?");
+  if (moving.length) out.push("How is the work going?");
+  out.push(needs.length || moving.length ? "Catch me up" : "What happened today?");
+  out.push("Start a chat to…");
+  return [...new Set(out)].slice(0, 4);
+}
+
+export function clip(text, n) {
+  const s = String(text || "");
+  return s.length > n ? s.slice(0, n - 1).trimEnd() + "\u2026" : s;
+}
+
+function parseJson(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value !== "string" || !value.trim().startsWith("{")) return null;
+  try {
+    const out = JSON.parse(value);
+    return out && typeof out === "object" ? out : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// An ask_user call as a question card: {id, question, options, chat}, or
+// null. Its arguments come from the trace's args (or the fields themselves),
+// else from a JSON tool result that repeats them.
+export function askOf(trace) {
+  if (!trace || trace.name !== "ask_user") return null;
+  let src = parseJson(trace.args) || parseJson(trace.arguments) || (trace.question ? trace : null);
+  if (!src) {
+    const out = parseJson(trace.output);
+    src = out && (out.question ? out : parseJson(out.asked));
+  }
+  if (!src || typeof src.question !== "string" || !src.question.trim()) return null;
+  const options = Array.isArray(src.options)
+    ? src.options.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim().slice(0, 40)).slice(0, 4)
+    : [];
+  const chat = typeof src.chat === "string" && CHAT_ID.test(src.chat) ? src.chat : null;
+  return { id: String(trace.id || ""), question: src.question.trim().slice(0, 200), options, chat };
+}
+
+// A tool result that is a proposal: {id, action, summary, args, sig}, or null.
+export function proposalOf(trace) {
+  const out = parseJson(trace && trace.output);
+  const p = out && out.proposal;
+  if (!p || typeof p !== "object") return null;
+  if (typeof p.id !== "string" || !p.id || typeof p.sig !== "string" || !p.sig) return null;
+  if (!PROPOSAL_ACTIONS.includes(p.action) || typeof p.summary !== "string") return null;
+  return p;
+}
+
+// A user row that is the person speaking, not Fuse's own wake or nudge.
+export function isUserTurn(msg) {
+  return msg && msg.role === "user" && !String(msg.content || "").trimStart().startsWith("[Fuse");
+}
+
+// The last ask_user call the user has not answered yet (no user turn after
+// it), with the message that holds it.
+export function pendingQuestion(messages) {
+  for (let i = (messages || []).length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (isUserTurn(m)) return null;
+    if (m.role !== "assistant") continue;
+    const tools = m.tools || [];
+    for (let j = tools.length - 1; j >= 0; j -= 1) {
+      const ask = askOf(tools[j]);
+      if (ask) return { ...ask, messageId: m.id };
+    }
+  }
+  return null;
+}
+
+// Proposals since the user last spoke that are not settled here yet.
+export function openProposals(messages, settled) {
+  const out = [];
+  for (let i = (messages || []).length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (isUserTurn(m)) break;
+    if (m.role !== "assistant") continue;
+    for (const t of m.tools || []) {
+      const p = proposalOf(t);
+      if (p && !(settled && settled[p.id])) out.unshift(p);
+    }
+  }
+  return out;
+}
+
+// The thread's own cards for the waiting list: the open question and
+// proposals, ahead of the board's items.
+export function threadNeeds(messages, settled) {
+  const out = [];
+  const q = pendingQuestion(messages);
+  if (q) out.push({ kind: "question", ref: q.id, public_id: q.chat, title: q.question, detail: "", at: "", actions: [], question: q });
+  for (const p of openProposals(messages, settled)) {
+    out.push({ kind: "proposal", ref: p.id, public_id: null, title: p.summary, detail: "", at: "", actions: [], proposal: p });
+  }
+  return out;
+}
+
+// The model the socket events change. thread is the assistant thread's
+// snapshot ({id, revision, messages, run}).
+export function initialModel(config) {
+  return {
+    threadId: config.thread && config.thread.id,
+    profile: config.profile,
+    board: config.board || { needs: [], moving: [] },
+    thread: null,
+  };
+}
+
+const TERMINAL = ["run.completed", "run.cancelled", "run.failed", "run.interrupted"];
+
+// One socket event: {model, effects}. Effects ask main.js to act:
+// "thread" (read the thread again), "flash:<state>", "brief". Other chats
+// reach the board through assistant.board alone.
+export function reduce(model, event) {
+  const effects = [];
+  const p = event.payload || {};
+  const type = event.type;
+  let next = model;
+  if (type === "assistant.updated" && p.profile) next = { ...model, profile: p.profile };
+  else if (type === "assistant.board" && p.board) {
+    const flash = boardFlash(model.board, p.board);
+    if (flash) effects.push("flash:" + flash);
+    next = { ...model, board: p.board };
+  } else if (type === "assistant.brief") effects.push("brief");
+  else if (event.thread_id && event.thread_id === model.threadId) {
+    const thread = model.thread;
+    if (type === "run.started") {
+      next = { ...model, thread: thread && { ...thread, run: { id: p.run_id, message_id: p.message_id, status: "running" } } };
+      effects.push("thread");
+    } else if (type === "run.progress") {
+      const msg = thread && (thread.messages || []).find((m) => m.id === p.message_id);
+      if (!msg || !applyProgress(msg, p)) effects.push("thread");
+      else {
+        if (thread.run && thread.run.status === "queued") thread.run.status = "running";
+        next = { ...model, thread: { ...thread } };
+      }
+    } else if (TERMINAL.includes(type)) {
+      const msg = thread && (thread.messages || []).find((m) => m.id === p.message_id);
+      if (msg && p.message) Object.assign(msg, p.message);
+      next = { ...model, thread: thread && { ...thread, run: null } };
+      if (type === "run.completed") effects.push("flash:done");
+      else if (type !== "run.cancelled") effects.push("flash:error");
+      effects.push("thread");
+    } else if (type === "thread.updated" && thread && p.revision > thread.revision && !thread.run) effects.push("thread");
+  }
+  return { model: next, effects };
+}

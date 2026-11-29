@@ -88,6 +88,9 @@ def with_code_setting(tools: list[str], chat_tools: list[str]) -> list[str]:
     return [n for n in tools if n not in CODE_SETTINGS] + [n for n in chat_tools if n in CODE_SETTINGS]
 ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
+# The personal assistant's own thread only (app/assistant_tools.py), in the order offered.
+ASSISTANT_TOOL_IDS = ("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
+                      "answer_ask", "ask_user", "recall_conversation")
 DEFAULT_TOOLS = ["web_search"]
 MAX_RESULTS = 6
 MAX_TOOL_ROUNDS = 4
@@ -211,7 +214,7 @@ SCHEMAS = {
                 "share (display panel). Create one only when the user asks for an artifact or page, "
                 "explicitly asks for something to look at (a chart, a diagram, a mockup, visual samples or "
                 "options to compare, a dashboard, an interactive tool), or asks to change, rename or pick a new "
-                "backdrop, project logo, folder color, project name or chat title: then always send choices, "
+                "backdrop, project logo, folder color, project name, chat title or assistant look: then always send choices, "
                 "never a list in your reply, which the user cannot apply. Do not create one on your own initiative "
                 "because a visual might be nicer or the answer is long: without such a request the answer goes "
                 "in the reply as markdown, and so do audits, reviews, reports, findings, plans and summaries "
@@ -264,14 +267,16 @@ SCHEMAS = {
                 "Send choices instead of html for these Fuse settings: backdrop "
                 "(the animated picture behind the chat), project_logo (the image shown in place of a project's "
                 "folder icon; a project 'icon' or 'logo' means this), folder_color (the color of a project's folder "
-                "icon), project_name, chat_title (this chat's title). Fuse draws the options inline, each with its "
+                "icon), project_name, chat_title (this chat's title), avatar (the look of the user's assistant: its avatar, "
+                "mascot or character). Fuse draws the options inline, each with its "
                 "own Use this button, and asks the user to confirm before anything changes. Offer only the fields "
                 "the user named or clearly meant ('rename the project' is project_name; 'rename this chat' is "
                 "chat_title; 'a new look for the project' is project_logo and folder_color), never unasked or "
                 "alongside other work, and never anything else (machine, folder, permissions, model). Shape: "
                 "{project (the project's name; omit for this chat's project), backdrop: [{name, scheme, html}], "
                 "project_logo: [{name, svg}], folder_color: [{name, color: '#RRGGBB'}], project_name: [text], "
-                "chat_title: [text]}, 1-4 options per field (2-4 to compare). For a logo or backdrop, load the customize-fuse skill "
+                "chat_title: [text], avatar: [{name, spec}]}, 1-4 options per field (2-4 to compare). For a logo, backdrop or "
+                "assistant look, load the customize-fuse skill "
                 "first: it says what each must look like. "
                 "A design system in the project instructions overrides these defaults. It starts private and only the user can share it. Never put secrets, "
                 "API keys, credentials, or other users' data in it. Encode content as a valid JSON string. "
@@ -292,7 +297,7 @@ SCHEMAS = {
                     "chart": {"type": "object", "description": "A chart for Fuse's kit, instead of html: {type, x, y, data, ...}."},
                     "choices": {
                         "type": "object",
-                        "description": "Options the user applies to Fuse with one click, instead of html: {project, backdrop, project_logo, folder_color, project_name, chat_title}.",
+                        "description": "Options the user applies to Fuse with one click, instead of html: {project, backdrop, project_logo, folder_color, project_name, chat_title, avatar}.",
                     },
                     "display": {
                         "type": "string",
@@ -473,9 +478,12 @@ def openai_tools(
     project_session: bool = False,
     artifacts: bool = True,
     memory: str = "off",
+    assistant: list[dict] | None = None,
 ) -> list[dict]:
     schemas = _openai_tools(names, coding=coding, extra=extra, allow_spawn=allow_spawn,
                             project_session=project_session, artifacts=artifacts)
+    # The assistant thread's tools, already gated by its level (assistant_tools.schemas).
+    schemas.extend(assistant or ())
     if memory != "off":
         from . import memory as memory_mod
 
@@ -741,14 +749,16 @@ def suggest_tool(bad_name: str, arguments: str = "", *, coding: bool = False) ->
 _CODE_ONLY = frozenset({"sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
 
 
-def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None) -> tuple[str, dict]:
-    """Actionable reply for a tool name that does not exist in this context."""
+def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None,
+                       code: bool = True) -> tuple[str, dict]:
+    """Actionable reply for a tool name that does not exist in this context;
+    code is whether the session has code mode on (session["code_mode"])."""
     norm = _norm_tool_name(name)
     base_list = ", ".join(_BASE_TOOL_IDS)
     trace = {"name": name, "status": "error", "kind": "unknown_tool"}
     from . import code_mode
 
-    if coding and name in _CODE_ONLY and code_mode.available():
+    if coding and code and name in _CODE_ONLY and code_mode.available():
         # A run_code helper (a cut note names read_result) called as a tool of its own.
         text = (f"Unknown tool '{name}'. {name} is a function inside run_code's code, not a tool: call it there, "
                 f"e.g. run_code({{code: \"await {name}(...)\", description: \"...\"}}).")
@@ -1069,13 +1079,17 @@ async def execute_tool(
         from .async_work import durable_call
 
         return await durable_call(memory_mod.run_tool, name, args, user_id=user_id, session=session or {}, thread_id=thread_id)
+    if name in ASSISTANT_TOOL_IDS and (session or {}).get("assistant"):
+        from . import assistant_tools
+
+        return await assistant_tools.run_tool(name, args, user_id=user_id, session=session)
     # Artifacts are core chat tools: they are advertised unconditionally and
     # are not part of the per-turn enabled_tools toggle (parse_tool_names only
     # admits search ids), so they must not be gated on it.
     if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "search_models", "read_transcript"):
         if not coding:
             return unknown_tool_reply(name, arguments, coding=False)
-        from . import agent_catalog
+        from . import agent_catalog, code_mode
 
         try:
             args = json.loads(arguments or "{}")
@@ -1129,6 +1143,12 @@ async def execute_tool(
                     else:
                         dropped.append(item_name)
                 found = kept
+            # A code-only agent makes these calls inside run_code: they are not tools it can load or call.
+            inside = [item["function"]["name"] for item in found
+                      if (session or {}).get("code_only") and item["function"]["name"] in code_mode.CODE_ONLY_HIDDEN]
+            found = [item for item in found if item["function"]["name"] not in inside]
+            inside_note = (f"{', '.join(inside)}: functions inside run_code in this session, not tools of their own; "
+                           "call them from run_code's code.") if inside else ""
             restriction_note = ""
             if dropped:
                 # A silent filter here reads as "the pack has nothing extra":
@@ -1140,9 +1160,12 @@ async def execute_tool(
                     "with run_terminal_command (heredocs, sed -i, redirection); report the proposed "
                     "change to the parent, or ask it to assign the edits to a general-purpose subagent."
                 )
-            if not found and not dropped:
+            if not found and not dropped and not inside:
                 packed = agent_catalog.pack_search_result([], added=[], index_only=True)
                 return packed, {"name": "search_tools", "status": "done", "preview": "index"}
+            if not found and not dropped:
+                packed = json.dumps({"note": inside_note, "loaded": []}, ensure_ascii=False)
+                return packed, {"name": "search_tools", "status": "done", "preview": inside_note[:800]}
             if not found:
                 packed = json.dumps(
                     {"note": restriction_note, "loaded": [], "usage": "This agent type cannot load the requested tools."},
@@ -1160,7 +1183,8 @@ async def execute_tool(
             keep = set(bucket)
             found = [item for item in found if item["function"]["name"] in keep]
             note = " | ".join(part for part in (restriction_note, note) if part)
-            packed = agent_catalog.pack_search_result(found, added=added, note=note)
+            packed = agent_catalog.pack_search_result(found, added=added,
+                                                      note=" | ".join(part for part in (note, inside_note) if part))
             preview = ", ".join(added or [item["function"]["name"] for item in found])
             status = "error" if note and not added else "done"
             rec = {
@@ -1212,7 +1236,7 @@ async def execute_tool(
             return body, rec
         if name == "read_transcript":
             if not agent_catalog.READ_TRANSCRIPT_ENABLED:
-                return unknown_tool_reply(name, arguments, coding=True)
+                return unknown_tool_reply(name, arguments, coding=True, code=(session or {}).get("code_mode") is not False)
             from . import chats as chats_mod
             from . import context_compact as ctxmod
             from . import db
@@ -1522,7 +1546,8 @@ async def execute_tool(
         # A cut run_code result names it, and models call it as a tool of its own: it reads the same kept text.
         return code_mode.read_direct((user_id, thread_id), arguments)
     if name not in TOOL_IDS and name not in ARTIFACT_TOOL_IDS:
-        return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded)
+        return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded,
+                                  code=(session or {}).get("code_mode") is not False)
     try:
         args = json.loads(arguments or "{}")
         if not isinstance(args, dict):

@@ -5,7 +5,9 @@
 //
 // Spec: {project: {id, host_id, name}, chat, backdrop: [{name, scheme, html}],
 //   project_logo: [{name, svg}], folder_color: [{name, color}],
-//   project_name: [text], chat_title: [text]}
+//   project_name: [text], chat_title: [text], avatar: [{name, spec}]}
+// Avatar options draw with the assistant's own renderer, which the shell
+// inlines as window.FUSE_AVATAR only on pages that offer looks.
 // A button only says which option was clicked ({type: "choose", field,
 // index}); the chat (static/chat/choices.js) loads the options from the
 // server, confirms and applies. The chat answers "choices-hello" and every
@@ -24,6 +26,7 @@
     ["folder_color", "Folder color"],
     ["project_name", "Project name"],
     ["chat_title", "Chat title"],
+    ["avatar", "Assistant look"],
   ].filter(function (f) { return Array.isArray(spec[f[0]]) && spec[f[0]].length; });
   var FOLDER_BACK = "M1.75 4.25C1.75 3.56 2.31 3 3 3h3.1c.33 0 .64.13.88.37L8.1 4.5H13c.69 0 1.25.56 1.25 1.25v6.5c0 .69-.56 1.25-1.25 1.25H3c-.69 0-1.25-.56-1.25-1.25z";
   var FOLDER_FRONT = "M1.75 6.75c0-.55.45-1 1-1h10.5c.55 0 1 .45 1 1v5.5c0 .69-.56 1.25-1.25 1.25H3c-.69 0-1.25-.56-1.25-1.25z";
@@ -43,6 +46,8 @@
     desktop: "--cx-r:8px;--cx-card-r:10px;--cx-card:color-mix(in srgb,var(--fuse-text) 5%,transparent);--cx-card-line:transparent;--cx-pri:var(--fuse-text);--cx-on-pri:var(--fuse-bg);--cx-pri-w:500;--cx-ghost:var(--fuse-line)",
   }[view] || "--cx-r:8px;--cx-card-r:8px;--cx-card:var(--fuse-surface);--cx-card-line:var(--fuse-line);--cx-pri:var(--fuse-accent);--cx-on-pri:var(--fuse-on-accent);--cx-pri-w:600;--cx-ghost:var(--fuse-line)";
 
+  var AVATAR = window.FUSE_AVATAR || null;
+
   var style = document.createElement("style");
   style.textContent =
     ":root{" + shape + "}" +
@@ -58,6 +63,7 @@
     ".cx-opt.is-on{box-shadow:inset 0 0 0 1px var(--fuse-accent)}" +
     ".cx-stage{display:grid;place-items:center;gap:10px;padding:16px 10px 12px}" +
     ".cx-big{width:48px;height:48px}" +
+    ".cx-av{display:grid;place-items:center;color:var(--fuse-text)}.cx-av svg{width:80px;height:80px}.cx-head .cx-av svg{width:20px;height:20px}" +
     ".cx-mock{display:flex;align-items:center;gap:6px;max-width:100%;color:var(--fuse-muted);font-size:calc(12px * var(--fuse-scale,1))}" +
     ".cx-mock img,.cx-mock svg{width:16px;height:16px;flex:none}" +
     ".cx-mock span,.cx-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
@@ -136,7 +142,7 @@
   function blocked(field) {
     if (!state) return "";
     if (state.unavailable) return "These choices can only be used from the chat they were offered in.";
-    if (field !== "backdrop" && field !== "chat_title" && state.project && state.project.missing) return "This project is no longer in your projects.";
+    if (field !== "backdrop" && field !== "chat_title" && field !== "avatar" && state.project && state.project.missing) return "This project is no longer in your projects.";
     if (field === "chat_title" && state.chat && state.chat.missing) return "This chat is no longer in your chats.";
     return "";
   }
@@ -148,6 +154,7 @@
     if (field === "folder_color") return !p.logo && String(p.color || "").toUpperCase() === option.color;
     if (field === "project_name") return p.name === option;
     if (field === "chat_title") return Boolean(state.chat) && state.chat.title === option;
+    if (field === "avatar") return Boolean(AVATAR && state.assistant) && sameLook(state.assistant.avatar, option.spec);
     return false;
   }
 
@@ -246,6 +253,41 @@
       stage.appendChild(mock(folder(option.color)));
       var button = action("folder_color", i, option, option.name + " as the folder color");
       grid.appendChild(tile(stage, option.name, option.color, button, button.tagName !== "BUTTON"));
+    });
+    section.appendChild(grid);
+  }
+
+  function sameLook(a, b) {
+    return JSON.stringify(AVATAR.normalize(a)) === JSON.stringify(AVATAR.normalize(b));
+  }
+
+  // An avatar drawn by the real renderer, idle and moving as its motion says.
+  // The renderer reads only catalog ids and #rrggbb colors from the spec.
+  function avatar(look, uid) {
+    var box = el("span", "cx-av");
+    if (AVATAR) box.innerHTML = AVATAR.render(look, "idle", { uid: uid });
+    return box;
+  }
+
+  function lookLabel(look) {
+    var s = AVATAR ? AVATAR.normalize(look) : {};
+    var label = function (list, id) {
+      var item = AVATAR && (AVATAR.catalog[list] || []).find(function (entry) { return entry.id === id; });
+      return item ? item.label : id || "";
+    };
+    return [label("styles", s.style), label("animals", s.animal)].join(" \u00b7 ");
+  }
+
+  function looks(section) {
+    var mine = state && state.assistant;
+    var who = (mine && mine.name) || "your assistant";
+    section.appendChild(head("Look for " + who, "Shown wherever your assistant appears, on every device.", mine ? avatar(mine.avatar, "now") : null));
+    var grid = el("div", "cx-grid");
+    spec.avatar.forEach(function (option, i) {
+      var stage = el("div", "cx-stage");
+      stage.appendChild(avatar(option.spec, "o" + i));
+      var button = action("avatar", i, option, option.name + " as " + who + "'s look");
+      grid.appendChild(tile(stage, option.name, lookLabel(option.spec), button, button.tagName !== "BUTTON"));
     });
     section.appendChild(grid);
   }
@@ -358,6 +400,7 @@
     if (field === "backdrop") backdrops(section);
     else if (field === "project_logo") logos(section);
     else if (field === "folder_color") colors(section);
+    else if (field === "avatar") looks(section);
     else if (field === "project_name") texts(section, field, "Name for " + project().name, "Shown wherever the project is listed.", "project name");
     else if (field === "chat_title") texts(section, field, "Title for " + (state && state.chat && !state.chat.current ? "\u201c" + (state.chat.title || "that chat") + "\u201d" : "this chat"),
       state && state.chat && state.chat.title ? "Now \u201c" + state.chat.title + "\u201d." : "", "chat title");

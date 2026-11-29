@@ -339,6 +339,8 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
                        (user_id, type, thread_id, dumps(payload if payload is not None else {}), db.now())).lastrowid
     conn.execute("INSERT INTO chat_event_cursors(user_id,cursor) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET cursor=excluded.cursor",
                   (user_id, eid))
+    if type in _BOARD_EVENTS:
+        _board_changed(user_id)
     if getattr(_writes, "users", None) is not None:
         _writes.users.add(user_id)
         threads = getattr(_writes, "threads", None)
@@ -350,6 +352,22 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
         if cursors is not None and eid > cursors.get(int(user_id), 0):
             cursors[int(user_id)] = eid
     return eid
+
+
+# Writes that change the personal assistant's board (app/assistant_brain.py
+# sends 'assistant.board', throttled, once they commit).
+_BOARD_EVENTS = frozenset({"run.started", "run.completed", "run.failed", "run.cancelled", "run.interrupted",
+                           "notice.updated", "notice.dismissed"})
+
+
+def _board_changed(user_id) -> None:
+    from . import assistant_brain
+
+    pending = getattr(_writes, "after", None)
+    if pending is not None:
+        pending.append(lambda: assistant_brain.board_changed(user_id))
+    else:
+        assistant_brain.board_changed(user_id)
 
 
 def cursor(user_id):

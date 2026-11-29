@@ -436,6 +436,8 @@ function consoleLooseSame(html, text) {
       .replace(/[–—]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
     const body = norm(html);
     const line = norm(text);
+    // An image has no text, but is not empty.
+    if (/<img\b/i.test(String(html || ""))) return false;
     return !body || (Boolean(line) && !String(html || "").replace(/<[^>]*>/g, "").trim().includes("\n") && line.includes(body));
   }
 

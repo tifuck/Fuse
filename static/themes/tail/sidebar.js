@@ -137,5 +137,22 @@ export function create(deps) {
     return byMachine(blocks).map((block) => (ROWS.has(block.type) ? drawRow(block, () => blockHtml(block)) : blockHtml(block))).join("");
   }
 
-  return { historyListHtml, runSpinHtml };
+  // The assistant's entry points (static/chat/assistant.js places them and
+  // keeps data-assistant-entry): a row above the Chats/Projects bar and an
+  // avatar at the end of the header. view: {name, status, state, needs, href,
+  // avatar}, avatar being the avatar's SVG.
+  function assistantRowHtml(view) {
+    const name = esc(view.name);
+    return `<a class="chat-assistant-row${view.needs ? " is-needs" : ""}" href="${esc(view.href)}" data-assistant-entry="row" data-state="${esc(view.state)}" title="${name} (Ctrl+J)">` +
+      `<span class="chat-assistant-av" aria-hidden="true">${view.avatar}</span>` +
+      `<span class="chat-assistant-copy"><span class="chat-assistant-name">${name}</span><span class="chat-assistant-status">${esc(view.status)}</span></span></a>`;
+  }
+
+  function assistantHeadHtml(view) {
+    const label = esc(`${view.name}: ${view.status}`);
+    return `<a class="chat-assistant-head${view.needs ? " is-needs" : ""}" href="${esc(view.href)}" data-assistant-entry="head" data-state="${esc(view.state)}" aria-label="${label}" title="${label} (Ctrl+J)">` +
+      `<span class="chat-assistant-av" aria-hidden="true">${view.avatar}</span></a>`;
+  }
+
+  return { assistantHeadHtml, assistantRowHtml, historyListHtml, runSpinHtml };
 }

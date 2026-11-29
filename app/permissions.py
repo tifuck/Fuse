@@ -46,6 +46,10 @@ ASK_MAX_S = 600
 # shown on the card above the command, as in Claude Code's "Bash command"
 # dialog. Asks live a minute, so it is kept here instead of in the table.
 _ASK_DESCRIPTIONS: dict[str, str] = {}
+# Pending asks only the user may answer, never their assistant: a denylist hit
+# or a command carrying a protected value. Kept while the ask waits; a
+# restart cancels every pending ask (recover), so nothing outlives the set.
+_USER_ONLY_ASKS: set[str] = set()
 _ASK_DESCRIPTIONS_MAX = 512
 # One run_terminal_command host list asks once per host (workspace.HOST_LIST_MAX).
 MAX_PENDING_PER_THREAD = 32
@@ -1235,6 +1239,12 @@ def _public_payload(row) -> dict:
     }
 
 
+def user_only(row) -> bool:
+    """May only the user answer this ask (never their assistant)? A secret-named
+    target, an environment secret, a protected value or a denylist hit."""
+    return bool(row["secret"]) or row["kind"] == "env" or row["id"] in _USER_ONLY_ASKS
+
+
 def _get_ask(user_id: int, ask_id: str):
     return db.fetchone("SELECT * FROM chat_permission_asks WHERE id=? AND user_id=?", (str(ask_id), int(user_id)))
 
@@ -1503,17 +1513,25 @@ def _auto_deny_ask(ask_id: str) -> bool:
         return bool(cur.rowcount)
 
 
-async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None) -> str:
+async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only: bool = False) -> str:
     """Raise the card and wait. auto_judge (async () -> bool) runs once if Auto
     is switched on while the card waits; None when Jev already ruled or the
-    call can never be auto-approved."""
+    call can never be auto-approved. user_only: the user's assistant may never
+    answer it (user_only())."""
     ask_id = "pa_" + uuid4().hex[:16]
     from datetime import datetime, timedelta, timezone
 
     expires_iso = (datetime.now(timezone.utc) + timedelta(seconds=ASK_TIMEOUT_S)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if user_only:
+        # Before the row exists, so no assistant ever sees it answerable.
+        _USER_ONLY_ASKS.add(ask_id)
     # Admitted write: drain the INSERT even when the caller is cancelled.
     if not await durable_call(_insert_ask, gate, ask_id, expires_iso, payload):
+        _USER_ONLY_ASKS.discard(ask_id)
         return "deny_busy"
+    from . import assistant_brain
+
+    assistant_brain.board_changed(gate.user_id)
     if payload.get("description"):
         while len(_ASK_DESCRIPTIONS) >= _ASK_DESCRIPTIONS_MAX:
             _ASK_DESCRIPTIONS.pop(next(iter(_ASK_DESCRIPTIONS)))
@@ -1590,6 +1608,8 @@ async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None) -> str:
             gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id, "status": "cancelled"})
         raise
     finally:
+        _USER_ONLY_ASKS.discard(ask_id)
+        assistant_brain.board_changed(gate.user_id)
         with _ask_waiters_lock:
             group = _ask_waiters.get(gate.thread_id)
             if group is not None:
@@ -2166,7 +2186,7 @@ async def review(*, tool: str, args: dict, user_id: int,
     # every poll, so flipping Auto on mid-wait sends the ask to Jev once.
     if gate.unattended:
         return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended", why), kind="permission_denied")
-    action = await _ask_and_wait(gate, payload, auto_judge)
+    action = await _ask_and_wait(gate, payload, auto_judge, user_only=bool(deny_reason or protected))
     if action in ("allow", "allow_session", "allow_host"):
         return ReviewResult(allowed=True, root_override=relax, resolved=resolved, ask_id="")
     if action == "cancelled":

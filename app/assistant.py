@@ -1,0 +1,345 @@
+"""The personal assistant's core (docs/assistant.md › Core): one profile and
+one hidden thread per user, and the board of what needs the user.
+
+The profile row is made on first access with a random avatar and name
+(app/assistant_avatar.py) and default settings. The thread is a chat_threads
+row of kind 'assistant', made on first use: the normal turn, run and event
+machinery serves it, while listings, search, archive counts and retention
+leave it out (app/chat_threads.py LISTED_SQL, app/retention.py). Every
+profile change publishes 'assistant.updated' on the chat event stream.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from . import assistant_avatar, chat_threads, chat_tx, db
+
+ASSISTANT_LABEL = "Assistant"
+NAME_MAX = 40
+LEVELS = ("off", "see", "read", "suggest", "act")
+INVOLVEMENTS = ("urgent", "important", "everything")
+# Where GET /start (the installed app's start_url) lands.
+OPEN_ON = ("assistant", "chat")
+FEATURES = {"brief": True, "push": True, "answer_asks": False, "memory": True}
+# Set only by POST /assistant/seen (mark_seen), never by a settings PATCH.
+SERVER_KEYS = ("last_seen",)
+PROJECTS_MAX = 500
+BOARD_MAX = 50
+DETAIL_MAX = 200
+_HHMM = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+_COLS = "user_id, name, avatar, settings, setup_done, thread_id, created_at, updated_at"
+# Board order: asks, failures, questions, unread, the rest.
+_RANK = {"ask": 0, "failed": 1, "schedule": 1, "question": 2, "unread": 3, "held": 4, "notice": 4}
+
+
+class AssistantError(ValueError):
+    def __init__(self, detail: str, status_code: int = 422):
+        super().__init__(detail)
+        self.detail = detail
+        self.status_code = status_code
+
+
+def default_settings() -> dict:
+    return {"level": "read", "involvement": "important", "features": dict(FEATURES), "quiet": None, "projects": {},
+            "open_on": "assistant", "last_seen": None}
+
+
+def _dumps(value) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _settings(raw) -> dict:
+    """Stored settings over the defaults: a key added later reads as its default."""
+    try:
+        stored = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    out = default_settings()
+    if isinstance(stored, dict):
+        out.update({key: value for key, value in stored.items() if key in out and key != "features"})
+        if isinstance(stored.get("features"), dict):
+            out["features"].update({key: value for key, value in stored["features"].items() if key in FEATURES})
+    return out
+
+
+def _view(row) -> dict:
+    return {
+        "name": row["name"],
+        "avatar": json.loads(row["avatar"] or "{}"),
+        "settings": _settings(row["settings"]),
+        "setup_done": bool(row["setup_done"]),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _row(conn, user_id: int, *, lock=False):
+    return conn.execute(f"SELECT {_COLS} FROM assistant_profiles WHERE user_id=?" + (db.for_update(conn) if lock else ""),
+                        (user_id,)).fetchone()
+
+
+def _ensure_row(user_id: int):
+    with db.tx() as conn:
+        row = _row(conn, user_id)
+    if row is not None:
+        return row
+    ts = db.now()
+    with db.tx() as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO assistant_profiles(user_id, name, avatar, settings, setup_done, created_at, updated_at)
+               VALUES(?,?,?,?,0,?,?)""",
+            (user_id, assistant_avatar.random_name(user_id), assistant_avatar.encode(assistant_avatar.default_for(user_id)),
+             _dumps(default_settings()), ts, ts),
+        )
+        return _row(conn, user_id)
+
+
+def profile(user_id) -> dict:
+    """The user's assistant profile, made on first access."""
+    return _view(_ensure_row(int(user_id)))
+
+
+def _publish(conn, user_id: int) -> dict:
+    view = _view(_row(conn, user_id))
+    chat_tx.event(conn, user_id, "assistant.updated", None, {"profile": view})
+    return view
+
+
+def _name(value) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > NAME_MAX or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise AssistantError(f"name must be 1 to {NAME_MAX} characters")
+    return name
+
+
+def _merge_settings(conn, user_id: int, current: dict, patch) -> dict:
+    """current with the fields patch sends, each validated; features merge key by key."""
+    if not isinstance(patch, dict) or set(patch) - set(current) or set(patch) & set(SERVER_KEYS):
+        raise AssistantError("unsupported settings fields")
+    out = {**current, "features": dict(current["features"])}
+    if "level" in patch:
+        if patch["level"] not in LEVELS:
+            raise AssistantError("level must be one of " + ", ".join(LEVELS))
+        out["level"] = patch["level"]
+    if "involvement" in patch:
+        if patch["involvement"] not in INVOLVEMENTS:
+            raise AssistantError("involvement must be one of " + ", ".join(INVOLVEMENTS))
+        out["involvement"] = patch["involvement"]
+    if "open_on" in patch:
+        if patch["open_on"] not in OPEN_ON:
+            raise AssistantError("open_on must be one of " + ", ".join(OPEN_ON))
+        out["open_on"] = patch["open_on"]
+    if "features" in patch:
+        features = patch["features"]
+        if not isinstance(features, dict) or set(features) - set(FEATURES) or \
+                not all(isinstance(value, bool) for value in features.values()):
+            raise AssistantError("features must map " + ", ".join(FEATURES) + " to true or false")
+        out["features"].update(features)
+    if "quiet" in patch:
+        quiet = patch["quiet"]
+        if quiet is not None and not (isinstance(quiet, dict) and set(quiet) == {"from", "to"}
+                                      and all(isinstance(v, str) and _HHMM.match(v) for v in quiet.values())):
+            raise AssistantError("quiet must be null or {from, to} as HH:MM")
+        out["quiet"] = None if quiet is None else {"from": quiet["from"], "to": quiet["to"]}
+    if "projects" in patch:
+        projects = patch["projects"]
+        if not isinstance(projects, dict) or len(projects) > PROJECTS_MAX or not all(
+                isinstance(key, str) and key.isascii() and key.isdigit() and len(key) <= 18 and int(key) > 0
+                and value in LEVELS for key, value in projects.items()):
+            raise AssistantError("projects must map project ids to a level")
+        ids = sorted({int(key) for key in projects})
+        owned = {int(row["id"]) for row in conn.execute(
+            f"SELECT id FROM user_projects WHERE user_id=? AND id IN ({','.join('?' * len(ids))})",
+            (user_id, *ids)).fetchall()} if ids else set()
+        if set(ids) - owned:
+            raise AssistantError("project not found", 404)
+        out["projects"] = {str(int(key)): value for key, value in projects.items()}
+    return out
+
+
+def update_profile(user_id, raw) -> dict:
+    """PATCH: name, settings (only the fields sent), setup_done."""
+    if not isinstance(raw, dict) or set(raw) - {"name", "settings", "setup_done"}:
+        raise AssistantError("unsupported profile fields")
+    user_id = int(user_id)
+    sets = {}
+    if "name" in raw:
+        sets["name"] = _name(raw["name"])
+    if "setup_done" in raw:
+        if not isinstance(raw["setup_done"], bool):
+            raise AssistantError("setup_done must be true or false")
+        sets["setup_done"] = int(raw["setup_done"])
+    _ensure_row(user_id)
+    with chat_tx.transaction() as conn:
+        row = _row(conn, user_id, lock=True)
+        if "settings" in raw:
+            sets["settings"] = _dumps(_merge_settings(conn, user_id, _settings(row["settings"]), raw["settings"]))
+        sets["updated_at"] = db.now()
+        conn.execute(f"UPDATE assistant_profiles SET {', '.join(f'{col}=?' for col in sets)} WHERE user_id=?",
+                     (*sets.values(), user_id))
+        return _publish(conn, user_id)
+
+
+def set_avatar(user_id, spec) -> dict:
+    """PUT: the avatar spec, normalized (assistant_avatar.AvatarError on a non-object)."""
+    user_id = int(user_id)
+    stored = assistant_avatar.encode(assistant_avatar.normalize(spec))
+    _ensure_row(user_id)
+    with chat_tx.transaction() as conn:
+        conn.execute("UPDATE assistant_profiles SET avatar=?, updated_at=? WHERE user_id=?", (stored, db.now(), user_id))
+        return _publish(conn, user_id)
+
+
+def mark_seen(user_id) -> str:
+    """POST /assistant/seen: record the user's visit in settings.last_seen."""
+    user_id = int(user_id)
+    _ensure_row(user_id)
+    ts = db.now()
+    with db.tx() as conn:
+        row = _row(conn, user_id, lock=True)
+        settings = _settings(row["settings"])
+        settings["last_seen"] = ts
+        conn.execute("UPDATE assistant_profiles SET settings=? WHERE user_id=?", (_dumps(settings), user_id))
+    return ts
+
+
+def _own_thread(conn, user_id: int, thread_id) -> bool:
+    return thread_id is not None and conn.execute(
+        "SELECT 1 FROM chat_threads WHERE id=? AND user_id=? AND kind=?",
+        (thread_id, user_id, chat_threads.ASSISTANT_KIND)).fetchone() is not None
+
+
+def ensure_thread(user_id) -> int:
+    """The assistant's thread (chat_threads.id), made on first use and again
+    after the user deleted it."""
+    user_id = int(user_id)
+    row = _ensure_row(user_id)
+    with db.tx() as conn:
+        if _own_thread(conn, user_id, row["thread_id"]):
+            return int(row["thread_id"])
+    with db.tx() as conn:
+        # The profile row stays locked until the new thread is recorded, so a
+        # second caller waits and finds it instead of making another.
+        row = _row(conn, user_id, lock=True)
+        if _own_thread(conn, user_id, row["thread_id"]):
+            return int(row["thread_id"])
+        view = chat_threads.create_thread(user_id, title=row["name"], kind=chat_threads.ASSISTANT_KIND, internal=True)
+        pk = chat_threads.resolve_thread_pk(user_id, view["id"])
+        conn.execute("UPDATE assistant_profiles SET thread_id=?, updated_at=? WHERE user_id=?", (pk, db.now(), user_id))
+        return pk
+
+
+def _clip(text) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= DETAIL_MAX else text[:DETAIL_MAX - 1] + "\u2026"
+
+
+def board(user_id) -> dict:
+    """{needs, moving}: what waits on the user and the work in motion, across
+    every thread but the assistant's own, from one read transaction. Each item
+    is {kind, thread_id, public_id, project, title, detail, at, actions, ref}."""
+    uid = int(user_id)
+    now = db.now()
+    with db.tx() as conn:
+        conn.execute("BEGIN")
+        own = conn.execute("SELECT thread_id FROM assistant_profiles WHERE user_id=?", (uid,)).fetchone()
+        own = int(own["thread_id"]) if own and own["thread_id"] is not None else 0
+        asks = conn.execute(
+            """SELECT id, thread_id, tool, host, command, path, created_at FROM chat_permission_asks
+               WHERE user_id=? AND status='pending' AND expires_at>?""", (uid, now)).fetchall()
+        # The latest root run of an open chat, when it failed or was cut off.
+        failed = conn.execute(
+            f"""SELECT r.id, r.thread_id, r.status, r.updated_at FROM chat_runs r
+                JOIN chat_threads t ON t.id=r.thread_id AND t.archived=0
+                WHERE r.user_id=? AND r.status IN ('failed','interrupted') AND r.parent_run_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
+                                  AND n.created_at > r.created_at)
+                ORDER BY r.updated_at DESC LIMIT {BOARD_MAX}""", (uid,)).fetchall()
+        held = conn.execute(
+            """SELECT thread_id, COUNT(*) AS n, MAX(updated_at) AS at FROM chat_queue
+               WHERE held=1 AND user_id=? GROUP BY thread_id""", (uid,)).fetchall()
+        schedules = conn.execute(
+            """SELECT public_id, name, thread_id, last_status, last_error, last_fire_at, updated_at FROM chat_schedules
+               WHERE user_id=? AND enabled=1 AND last_status IN ('failed','vault_locked')""", (uid,)).fetchall()
+        notes = conn.execute(
+            """SELECT id, title, body, thread_id, updated_at FROM user_notices
+               WHERE user_id=? AND dismissed_at IS NULL""", (uid,)).fetchall()
+        unread = conn.execute(
+            f"""SELECT id, updated_at FROM chat_threads t WHERE user_id=? AND archived=0 AND unread=1
+                AND {chat_threads.LISTED_SQL} ORDER BY updated_at DESC LIMIT {BOARD_MAX}""", (uid,)).fetchall()
+        runs = conn.execute(
+            """SELECT id, thread_id, status, parent_run_id, created_at FROM chat_runs
+               WHERE user_id=? AND status IN ('queued','running')""", (uid,)).fetchall()
+        jobs = conn.execute(
+            """SELECT id, thread_id, description, SUBSTRING(command, 1, 400) AS command, created_at FROM command_jobs
+               WHERE user_id=? AND background=1 AND status IN ('running','cancelling')""", (uid,)).fetchall()
+        ids = sorted({int(r["thread_id"]) for rows in (asks, failed, held, schedules, notes, runs, jobs) for r in rows
+                      if r["thread_id"] is not None} | {int(r["id"]) for r in unread})
+        threads = {int(r["id"]): r for r in conn.execute(
+            f"""SELECT t.id, t.public_id, t.title, t.project_id, p.name AS project_name FROM chat_threads t
+                LEFT JOIN user_projects p ON p.id=t.project_id
+                WHERE t.user_id=? AND t.id IN ({','.join('?' * len(ids))})""", (uid, *ids)).fetchall()} if ids else {}
+
+    def item(kind, thread_id, title, detail, at, actions, ref=None, *, needs_thread=True):
+        thread = threads.get(int(thread_id)) if thread_id is not None and int(thread_id) != own else None
+        if thread is None and (needs_thread or (thread_id is not None and int(thread_id) == own)):
+            return None
+        project = None
+        if thread is not None and thread["project_id"] is not None and thread["project_name"] is not None:
+            project = {"id": int(thread["project_id"]), "name": thread["project_name"]}
+        return {
+            "kind": kind,
+            "thread_id": int(thread["id"]) if thread else None,
+            "public_id": thread["public_id"] if thread else None,
+            "project": project,
+            "title": title or ((thread["title"] or "New chat") if thread else ""),
+            "detail": _clip(detail),
+            "at": at or "",
+            "actions": actions if thread or "open" not in actions else [a for a in actions if a != "open"],
+            "ref": ref,
+        }
+
+    needs = [
+        *(item("ask", r["thread_id"], "", r["command"] or r["path"] or r["tool"], r["created_at"],
+               ["allow", "deny", "open"], r["id"]) for r in asks),
+        *(item("failed", r["thread_id"], "", "Interrupted" if r["status"] == "interrupted" else "Failed",
+               r["updated_at"], ["resume", "open"] if r["status"] == "interrupted" else ["open"], r["id"]) for r in failed),
+        *(item("schedule", r["thread_id"], r["name"],
+               "Unlock your machines to run it" if r["last_status"] == "vault_locked" else r["last_error"] or "Last run failed",
+               r["last_fire_at"] or r["updated_at"], ["open"], r["public_id"], needs_thread=False) for r in schedules),
+        *(item("unread", r["id"], "", "Finished", r["updated_at"], ["open"]) for r in unread),
+        *(item("held", r["thread_id"], "", f"{r['n']} queued message{'s' if r['n'] != 1 else ''} on hold", r["at"],
+               ["send", "open"]) for r in held),
+        *(item("notice", r["thread_id"], r["title"], r["body"], r["updated_at"], ["dismiss", "open"], int(r["id"]),
+               needs_thread=False) for r in notes),
+    ]
+    needs = [i for i in needs if i is not None]
+    needs.sort(key=lambda i: i["at"], reverse=True)
+    needs.sort(key=lambda i: _RANK[i["kind"]])
+
+    roots = {int(r["thread_id"]): r for r in runs if r["parent_run_id"] is None}
+    children: dict[int, int] = {}
+    for r in runs:
+        if r["parent_run_id"] is not None:
+            children[int(r["thread_id"])] = children.get(int(r["thread_id"]), 0) + 1
+    moving = []
+    for tid, r in roots.items():
+        n = children.get(tid, 0)
+        detail = ("Queued" if r["status"] == "queued" else "Working") + (f", {n} subagent{'s' if n != 1 else ''}" if n else "")
+        moving.append(item("run", tid, "", detail, r["created_at"], ["stop", "open"], r["id"]))
+    for tid, n in children.items():
+        if tid not in roots:
+            first = min(r["created_at"] for r in runs if r["parent_run_id"] is not None and int(r["thread_id"]) == tid)
+            moving.append(item("agents", tid, "", f"{n} subagent{'s' if n != 1 else ''} working", first, ["open"]))
+    moving += [item("command", r["thread_id"], "", r["description"] or r["command"], r["created_at"], ["open"], r["id"],
+                    needs_thread=False) for r in jobs]
+    moving = [i for i in moving if i is not None]
+    moving.sort(key=lambda i: i["at"], reverse=True)
+    return {"needs": needs[:BOARD_MAX], "moving": moving[:BOARD_MAX]}
+
+
+def state(user_id) -> dict:
+    """GET /assistant/state: {profile, board, thread: {id: public id}}."""
+    pk = ensure_thread(user_id)
+    return {"profile": profile(user_id), "board": board(user_id), "thread": {"id": chat_threads.public_id_for(pk)}}

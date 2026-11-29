@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ assistant_config.profile.name }} · Fuse{% endblock %}
+{% block head_extra %}
+{#- The palette the user picked for their chat view, applied before first paint
+    (chat-appearance.js reads the theme list; chat-design-shared.css holds the palettes). -#}
+<script type="application/json" id="fuse-chat-themes">{{ chat_themes() | tojson }}</script>
+<script src="{{ asset('chat-appearance.js') }}"></script>
+<link rel="stylesheet" href="{{ asset('chat-design-shared.css') }}">
+<link rel="stylesheet" href="{{ asset('assistant/avatar/avatar.css') }}">
+<link rel="stylesheet" href="{{ asset('assistant/app/assistant.css') }}">
+<script type="module" src="{{ asset('assistant/app/main.js') }}"></script>
+{% endblock %}
+{% block body %}
+{#- The page draws itself from static/assistant/app/ (docs/assistant.md › Page). -#}
+<div class="assistant" data-assistant></div>
+<script type="application/json" id="assistant-config">{{ assistant_config | tojson }}</script>
+{% endblock %}

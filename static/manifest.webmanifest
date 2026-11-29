@@ -3,7 +3,7 @@
   "short_name": "Fuse",
   "id": "/",
   "scope": "/",
-  "start_url": "/chat",
+  "start_url": "/start",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#000000",
