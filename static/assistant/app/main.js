@@ -664,16 +664,13 @@ function runSetup() {
 // A debugging aid: --eval in the QA browser feeds made-up events through it.
 window.fuseAssistant = { app, receive: handleEvents, paint };
 
-// The view transition from a chat (static/assistant/page-transition.css):
-// only from and to the chat pages; the page arrives without it otherwise.
-const chatPath = (url) => {
-  try { return Boolean(backTarget(new URL(url).pathname)); } catch (_) { return false; }
-};
-window.addEventListener("pagereveal", (e) => {
-  if (e.viewTransition && !chatPath(window.navigation?.activation?.from?.url)) e.viewTransition.skipTransition();
-});
+// The view transition to a chat (static/assistant/page-transition.css): only
+// chat pages opt in besides this one, and the page that is left decides, as
+// the chat page does for the way here (static/chat/assistant.js).
 window.addEventListener("pageswap", (e) => {
-  if (e.viewTransition && !chatPath(e.activation?.entry?.url)) e.viewTransition.skipTransition();
+  let to = "";
+  try { to = new URL(e.activation?.entry?.url).pathname; } catch (_) {}
+  if (e.viewTransition && !backTarget(to)) e.viewTransition.skipTransition();
 });
 
 fitViewport(root);

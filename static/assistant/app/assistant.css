@@ -202,7 +202,7 @@ button.as-av { cursor: pointer; border-radius: 16px; }
 .as-skel span {
   display: block;
   height: 18px;
-  border-radius: 9px;
+  border-radius: var(--a-r-xs);
   background: linear-gradient(90deg, var(--a-raise) 0%, color-mix(in srgb, var(--a-raise) 55%, var(--a-text) 8%) 50%, var(--a-raise) 100%) 0 0 / 300% 100%;
   animation: as-shimmer 1.6s linear infinite;
 }
@@ -929,7 +929,10 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-srow svg { color: var(--a-muted); }
 .as-sheet .as-choice, .as-sheet .as-toggle, .as-sheet .as-quiet label, .as-sheet .as-tile, .as-sheet .as-namefield input, .as-sheet .as-custom label { background: var(--a-bg); }
 .as-sheet .as-namefield { max-width: none; }
-.as-sheet [data-mgroup] { display: flex; flex-direction: column; gap: 8px; }
+.as-sheet [data-mgroup] { display: flex; flex-direction: column; gap: 6px; }
+.as-sheet [data-mgroup] .as-choices { gap: 4px; }
+.as-sheet [data-mgroup] .as-choice { min-height: 44px; padding: 7px 12px; }
+.as-sheet [data-mgroup] .as-choice-t small { font-size: 12px; }
 .as-sheet [data-mgroup] + [data-mgroup] { margin-top: 6px; }
 .as-sheet [data-mgroup] > h3 { margin: 4px 2px 0; color: var(--a-muted); font-size: 12.5px; font-weight: 600; }
 .as-namefield input[type="search"] { font-weight: 400; font-size: 15px; }
