@@ -21,12 +21,18 @@ struct tls {
     unsigned char pb[512];
     size_t pb_len;
     size_t pb_off;
+    int bg; /* opened by tls_connect_bg */
 };
 
 int parse_url(const char *raw, struct url *u);
 void url_host_header(const struct url *u, char *out, size_t cap);
 int url_join_path(struct url *u, const char *suffix);
 int tls_connect(struct tls *t, const struct url *u);
+/* tls_connect for a thread other than the session loop (the self-update
+ * fetch): its waits poll the socket alone, never the session's wake and stop
+ * pipes, and give up once the agent is stopping. tls_write_all and
+ * tls_read_some on it do the same. */
+int tls_connect_bg(struct tls *t, const struct url *u);
 void tls_close(struct tls *t);
 
 /* The http op's pinned one-shot connection, for worker threads: connect to

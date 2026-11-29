@@ -9,7 +9,7 @@
 #include "agent.h"
 #include "reconnect.h"
 
-extern int g_stop_main;    /* main-thread only; set via stop pipe */
+extern int g_stop_main;    /* written by the main thread only, via stop pipe; others read it atomically */
 extern int g_wake_reason;  /* main-thread only; latest wake reason */
 extern pthread_mutex_t g_conn_mu;
 extern int g_live_fd;

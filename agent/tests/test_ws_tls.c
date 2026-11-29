@@ -5,9 +5,13 @@
  * nothing (so the client refuses TLS) when none of them yields a cert.
  * A frame larger than the socket buffers finishes on a slow but steady
  * reader (the stall deadline restarts per record) and fails on a stalled
- * one. Built with IO_TIMEOUT_MS=300. */
+ * one. A background connection (tls_connect_bg, the self-update fetch)
+ * leaves the session loop's wake pipe alone and gives up on a stop before
+ * its timeout. Built with IO_TIMEOUT_MS=300. */
 #include "../src/agent.h"
+#include "../src/lifecycle.h"
 #include "../src/net.h"
+#include "../src/reconnect.h"
 #include <assert.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -124,6 +128,55 @@ static void check_slow_write(SSL_CTX *sctx, SSL_CTX *cctx, void *(*srv)(void *),
     close(sv[1]);
 }
 
+/* Handshakes, then sends "hi" once the client is waiting. */
+static void *late_server(void *arg) {
+    SSL *s = arg;
+    assert(SSL_accept(s) == 1);
+    nanosleep(&(struct timespec){0, 20 * 1000000L}, NULL);
+    assert(SSL_write(s, "hi", 2) == 2);
+    return NULL;
+}
+
+/* One read on a background connection to srv; returns tls_read_some's result. */
+static int bg_read(SSL_CTX *sctx, SSL_CTX *cctx, void *(*srv)(void *), char *buf, size_t cap) {
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    SSL *ss = SSL_new(sctx);
+    SSL_set_fd(ss, sv[1]);
+    pthread_t th;
+    assert(pthread_create(&th, NULL, srv, ss) == 0);
+    struct tls t;
+    memset(&t, 0, sizeof(t));
+    t.fd = sv[0];
+    t.bg = 1;
+    t.ssl = SSL_new(cctx);
+    SSL_set_fd(t.ssl, sv[0]);
+    assert(SSL_connect(t.ssl) == 1);
+    fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL) | O_NONBLOCK);
+    int k = tls_read_some(&t, buf, cap);
+    pthread_join(th, NULL);
+    SSL_free(t.ssl);
+    SSL_free(ss);
+    close(sv[0]);
+    close(sv[1]);
+    return k;
+}
+
+static void check_bg_wait(SSL_CTX *sctx, SSL_CTX *cctx) {
+    init_signal_pipes();
+    char b = 1, buf[8];
+    assert(write(g_wake_wr, &b, 1) == 1);
+    assert(bg_read(sctx, cctx, late_server, buf, sizeof(buf)) == 2 && memcmp(buf, "hi", 2) == 0);
+    b = 0;
+    assert(g_wake_reason == 0 && read(g_wake_rd, &b, 1) == 1 && b == 1);
+
+    g_stop_main = 1;
+    int64_t start = now_mono_ms();
+    assert(bg_read(sctx, cctx, stalled_server, buf, sizeof(buf)) == -1);
+    assert(now_mono_ms() - start < IO_TIMEOUT_MS);
+    g_stop_main = 0;
+}
+
 static int store_count(SSL_CTX *ctx) {
     return sk_X509_OBJECT_num(X509_STORE_get0_objects(SSL_CTX_get_cert_store(ctx)));
 }
@@ -203,6 +256,7 @@ int main(void) {
     pthread_join(th, NULL);
     check_slow_write(sctx, cctx, slow_server, 0);
     check_slow_write(sctx, cctx, stalled_server, -1);
+    check_bg_wait(sctx, cctx);
     puts("test_ws_tls: OK");
     return 0;
 }
