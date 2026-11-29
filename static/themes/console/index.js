@@ -164,6 +164,7 @@ export function createConsoleTheme(runtime) {
   }));
   Object.assign(theme, createToolResults({
     get ccStartedOnly() { return theme.ccStartedOnly; },
+    get ccExitMeaning() { return theme.ccExitMeaning; },
     get ccNotRun() { return theme.ccNotRun; },
     get providerErrorLine() { return theme.providerErrorLine; },
     get agentListRows() { return theme.agentListRows; },
@@ -239,7 +240,9 @@ export function createConsoleTheme(runtime) {
     get ccTokens() { return theme.ccTokens; },
     get cleanToolOutput() { return theme.cleanToolOutput; },
     get consoleCallHtml() { return theme.consoleCallHtml; },
+    get consoleCallState() { return theme.consoleCallState; },
     get consoleCodeFold() { return theme.consoleCodeFold; },
+    get consoleTreeCallHtml() { return theme.consoleTreeCallHtml; },
     get consoleDetailHtml() { return theme.consoleDetailHtml; },
     get consoleDiffHtml() { return theme.consoleDiffHtml; },
     get consoleCommandHtml() { return theme.consoleCommandHtml; },
@@ -372,6 +375,7 @@ export function createConsoleTheme(runtime) {
   }));
   Object.assign(theme, createActivityGroups({
     get ccStartedOnly() { return theme.ccStartedOnly; },
+    get consoleTreeCallHtml() { return theme.consoleTreeCallHtml; },
     get activeRun() { return runtime.activeRun; },
     get agentLive() { return runtime.agentLive; },
     get agentsRows() { return runtime.agentsRows; },

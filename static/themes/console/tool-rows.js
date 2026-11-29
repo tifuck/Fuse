@@ -175,8 +175,8 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
     {
       const verbose = Boolean(opts.verbose);
       const fold = trace.name === "run_code" ? deps.consoleCodeFold(trace, presentation, opts.calls || [], live, openMap, index) : deps.consoleFold(trace, presentation, verbose);
-      // A truncation notice rides the call's own line, never a row of its
-      // own; run_code's calls keep theirs in its tree.
+      // A truncation notice closes the call's output (or, with none to open,
+      // sits under its line); run_code's calls keep theirs in its tree.
       const ownNote = trace.name === "run_code" ? "" : deps.consoleTruncationNote(trace).replace(/<[^>]*>/g, "");
       const noNote = (html) => ownNote ? String(html || "").replace(/<span class="chat-tool-truncated[^"]*">[^<]*<\/span>/g, "") : html;
       // An opened summary line prints a call the way an expanded row reads.
@@ -187,10 +187,12 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const command = trace.name === "run_terminal_command" && !verbose ? deps.consoleCommandHtml(trace) : "";
       // A running command's output so far is its preview; opened, it follows the command.
       if (command) inner = command + (inner || (running ? preview : ""));
+      const noteLine = ownNote ? `<div class="chat-console-truncnote">${deps.escapeHtml(ownNote)}</div>` : "";
+      if (inner && noteLine) inner += noteLine;
       if (opts.part === "body") return inner;
       const expandable = !verbose && Boolean(fold.full || command);
       const head = deps.toolHeadHtml({
-        ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (ownNote ? `<span class="chat-console-dim chat-console-trunc"> (${ownNote})</span>` : ""), title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
+        ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose), title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
@@ -208,7 +210,8 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // the call has nothing else to say yet. A fold that already printed the
       // deadline (the command line under a described shell) is left as it is.
       const timeout = (running) && !verbose && !/\btimeout: [^)]*/.test(`${status} ${preview}`) ? deps.ccTimeoutNote(trace) : "";
-      const showHang = Boolean(status || preview || inner || timeout);
+      const loneNote = inner ? "" : noteLine;
+      const showHang = Boolean(status || preview || inner || timeout || loneNote);
       // A fold with only its hidden body prints one line: the branch glyph
       // and the hang's margins wait for the open.
       const bodyOnly = !status && !preview && !timeout;
@@ -216,10 +219,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // gets the red dot too; exit 1 from grep and friends stays finished.
       // A watch that reached its timeout ended as asked: a stop, not a failure.
       // Started background work whose ending a later row reports reads neutral.
-      const dotState = deps.ccStartedOnly(trace, presentation) ? "done"
-        : trace.name === "monitor" && deps.executionState(trace) === "timed_out" ? "interrupted"
-        : (presentation.state === "warning") && trace.name === "run_terminal_command" &&
-        deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError ? "error" : presentation.state;
+      const dotState = deps.consoleCallState(trace, presentation);
       return (
         `<li class="chat-step is-console-call is-${kind} is-${dotState}${hangOpen || verbose ? " is-console-expanded" : ""}${verbose ? " is-console-verbose" : ""}" style="--console-hang: ${deps.consoleVerb(trace.name, trace).length + 1}ch" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}" data-tool="${deps.escapeHtml(trace.name)}" data-state="${presentation.state}" data-step="${deps.escapeHtml(index)}">` +
         `<span class="chat-step-node" aria-hidden="true">${icon}</span>` +
@@ -232,6 +232,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<div class="chat-console-hang-body">` +
             (status || timeout ? `<span class="chat-console-result-text${openStatus ? " is-folded-only" : ""}">${fold.statusHtml ?? deps.consoleStatusHtml(status)}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
             (command ? "" : openLine) +
+            loneNote +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
             (inner ? `<div class="chat-console-full">${body}</div>` : "") +
             (command ? openLine : "") +
@@ -258,7 +259,10 @@ function fillLazyBody(li) {
     const index = tools.findIndex((trace, i) => trace && deps.toolKey(trace, i) === li.dataset.step);
     if (index < 0) return;
     const body = document.createElement("template");
-    body.innerHTML = toolStepHtml(tools[index], li.dataset.step, "live" in slot.dataset, true, msg.stepOpen, { part: "body" });
+    // A summary line's opened call is a row of its tree (tool-results.js).
+    body.innerHTML = li.classList.contains("chat-console-codecall")
+      ? deps.consoleTreeCallHtml(tools[index], li.dataset.step, "live" in slot.dataset, true, { part: "body" })
+      : toolStepHtml(tools[index], li.dataset.step, "live" in slot.dataset, true, msg.stepOpen, { part: "body" });
     slot.replaceWith(body.content);
   }
 

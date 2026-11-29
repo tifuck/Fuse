@@ -235,7 +235,8 @@ function structuredToolHtml(trace, output) {
     const objects = () => (text.match(/\{[^{}]*\}/g) || []).map((raw) => { try { return JSON.parse(raw); } catch (_) { return null; } }).filter(Boolean);
     if (name === "spawn_subagent" || name === "get_subagent_output") {
       const result = text.match(/<task_result>([\s\S]*?)(?:<\/task_result>|$)/);
-      if (!result) return null;
+      // A report handed over bare is the agent's markdown too.
+      if (!result) return /^[[{<]/.test(text) ? null : `<div class="chat-tool-md chat-md">${deps.renderMarkdown(text, false, [])}</div>`;
       const body = result[1].trim();
       if (!body || /^The task is working in the background\./.test(body)) return `<p class="chat-tool-note">Running in the background.</p>`;
       return `<div class="chat-tool-md chat-md">${deps.renderMarkdown(body, false, [])}</div>`;
@@ -316,12 +317,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     if ((running) && name === "run_terminal_command" && pending) {
       return `<span class="chat-console-call is-live">${deps.escapeHtml(/^cancelling$/i.test(presentation.statusLabel) ? "Stopping" : presentation.statusLabel)}</span>${hostHtml}${clock}`;
     }
-    const verb = deps.consoleVerb(name, trace);
-    if (["todo_write", "list_subagents"].includes(name) || (name === "scratch" && !scratchAction(trace))) {
-      // A bare call keeps the shared tail too: one clock and one host badge
-      // per call, like every other row.
-      return `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>${hostHtml}${clock}`;
-    }
+    let verb = deps.consoleVerb(name, trace);
     let inner = "";
     // A described command reads as what it does; the command itself shows
     // when the row opens (consoleCommandHtml).
@@ -358,7 +354,14 @@ function consoleCallHtml(trace, presentation, full = false) {
     } else if (name === "kill_subagent") {
       inner = consoleArgText(agentDescriptionFor(trace) || trace.child_id || "subagent", 90);
     } else if (name === "scratch") {
-      inner = consoleArgText(scratchAction(trace), 90);
+      inner = consoleArgText(scratchAction(trace) || "List slots", 90);
+    } else if (name === "todo_write") {
+      // What the list is on now: the task in progress, else its size.
+      const todos = Array.isArray(trace.todos) ? trace.todos : [];
+      const doing = todos.find((item) => item && item.status === "in_progress");
+      inner = doing ? consoleArgText(doing.content || doing.text || "", 90) : todos.length ? `${todos.length} ${todos.length === 1 ? "todo" : "todos"}` : "Clear the list";
+    } else if (name === "list_subagents") {
+      inner = "Check on subagents";
     } else if (["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(name)) {
       inner = consoleArgText(trace.title || "artifact", 80);
     } else if (name === "read_transcript") {
@@ -375,6 +378,14 @@ function consoleCallHtml(trace, presentation, full = false) {
       inner = consoleArgText([trace.preview || "skill", trace.path].filter(Boolean).join(" / "), 90);
     } else {
       inner = consoleArgText(toolSubject(trace), 90);
+    }
+    // Every line is Verb(what it does): a tool no view knows reads as
+    // Tool(its name), a known one with nothing to name as its own words.
+    if (verb === "Tool") {
+      inner = consoleArgText(String(name || "unknown"), 60);
+      verb = "Tool";
+    } else if (!inner) {
+      inner = String(name || "").replaceAll("_", " ");
     }
     const call = inner
       ? `<span class="chat-console-call${described ? " is-described" : ""}"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span><span class="chat-console-paren">(</span><span class="chat-console-val">${path && !described ? deps.escapeHtml(inner).replace(/\//g, "/<wbr>") : deps.escapeHtml(inner)}</span><span class="chat-console-paren">)</span></span>`
