@@ -122,7 +122,7 @@ static int http_get_file(const char *base, const char *path, int fd, size_t max_
     struct url u;
     if (parse_url(base, &u) != 0 || url_join_path(&u, path) != 0) return -1;
     struct tls t;
-    if (tls_connect(&t, &u) != 0) return -1;
+    if (tls_connect_bg(&t, &u) != 0) return -1;
     char req[800], host[300];
     url_host_header(&u, host, sizeof(host));
     int n = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", u.path, host);

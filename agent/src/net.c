@@ -153,16 +153,39 @@ static int wait_fd(int fd, int events, int timeout_ms) {
     }
 }
 
-static int wait_ssl(struct tls *t, int ssl_err, int timeout_ms) {
-    int events = (ssl_err == SSL_ERROR_WANT_WRITE) ? POLLOUT : POLLIN;
-    return wait_fd(t->fd, events, timeout_ms);
+static int stop_seen(void) { return __atomic_load_n(&g_stop_main, __ATOMIC_RELAXED); }
+
+/* Background-thread wait (the self-update fetch): the socket alone. The
+ * wake and stop pipes have one reader, the session loop: polling them here
+ * stole its wake bytes. A stop is seen through g_stop_main instead, read
+ * every 250 ms. */
+static int wait_sock(int fd, int events, int timeout_ms) {
+    int64_t deadline = now_mono_ms() + timeout_ms;
+    for (;;) {
+        if (stop_seen()) return -2;
+        int64_t left = deadline - now_mono_ms();
+        if (left <= 0) return 0;
+        struct pollfd p = {fd, (short)events, 0};
+        int pr = poll(&p, 1, left < 250 ? (int)left : 250);
+        if (pr < 0 && errno != EINTR) return -1;
+        if (pr > 0) return (p.revents & events) ? 1 : -1;
+    }
 }
 
-static int connect_timeout(int fd, const struct sockaddr *sa, socklen_t len, int timeout_ms) {
+static int wait_io(int fd, int events, int timeout_ms, int bg) {
+    return bg ? wait_sock(fd, events, timeout_ms) : wait_fd(fd, events, timeout_ms);
+}
+
+static int wait_ssl(struct tls *t, int ssl_err, int timeout_ms) {
+    int events = (ssl_err == SSL_ERROR_WANT_WRITE) ? POLLOUT : POLLIN;
+    return wait_io(t->fd, events, timeout_ms, t->bg);
+}
+
+static int connect_timeout(int fd, const struct sockaddr *sa, socklen_t len, int timeout_ms, int bg) {
     int rc = connect(fd, sa, len);
     if (rc == 0) return 0;
     if (errno != EINPROGRESS) return -1;
-    int w = wait_fd(fd, POLLOUT, timeout_ms);
+    int w = wait_io(fd, POLLOUT, timeout_ms, bg);
     if (w <= 0) return -1;
     int err = 0;
     socklen_t elen = sizeof(err);
@@ -216,9 +239,10 @@ static pthread_mutex_t s_sess_mu = PTHREAD_MUTEX_INITIALIZER;
 static SSL_SESSION *s_sess;
 static char s_sess_key[sizeof(((struct tls *)0)->sess_key)];
 
-int tls_connect(struct tls *t, const struct url *u) {
+static int tls_open(struct tls *t, const struct url *u, int bg) {
     memset(t, 0, sizeof(*t));
     t->fd = -1;
+    t->bg = bg;
     pthread_once(&s_ctx_once, ctx_init);
     if (!s_ctx) return -1;
     snprintf(t->sess_key, sizeof(t->sess_key), "%s:%d", u->host, u->port);
@@ -240,7 +264,7 @@ int tls_connect(struct tls *t, const struct url *u) {
             if (fd < 0) continue;
             set_nonblock(fd, 1);
             tune_sock(fd);
-            if (connect_timeout(fd, rp->ai_addr, rp->ai_addrlen, timeout_ms) == 0) break;
+            if (connect_timeout(fd, rp->ai_addr, rp->ai_addrlen, timeout_ms, bg) == 0) break;
             close(fd);
             fd = -1;
         }
@@ -271,7 +295,7 @@ int tls_connect(struct tls *t, const struct url *u) {
         }
         int64_t left = deadline - now_mono_ms();
         int events = (err == SSL_ERROR_WANT_WRITE) ? POLLOUT : POLLIN;
-        if (left <= 0 || wait_fd(fd, events, (int)left) <= 0) {
+        if (left <= 0 || wait_io(fd, events, (int)left, bg) <= 0) {
             SSL_free(ssl);
             close(fd);
             return -1;
@@ -281,6 +305,10 @@ int tls_connect(struct tls *t, const struct url *u) {
     t->ssl = ssl;
     return 0;
 }
+
+int tls_connect(struct tls *t, const struct url *u) { return tls_open(t, u, 0); }
+
+int tls_connect_bg(struct tls *t, const struct url *u) { return tls_open(t, u, 1); }
 
 /* Worker-thread wait for the http op: the socket alone, never the wake or
  * stop pipes. Their single reader is the session loop, and a reconnect wake
@@ -420,7 +448,7 @@ int tls_write_all(struct tls *t, const void *buf, size_t n) {
     int64_t start = now_mono_ms();
     int64_t deadline = start + IO_TIMEOUT_MS;
     while (n) {
-        if (g_wake_reason || g_stop_main) return -1;
+        if (t->bg ? stop_seen() : (g_wake_reason || g_stop_main)) return -1;
         int k = SSL_write(t->ssl, p, (int)(n < 16384 ? n : 16384));
         if (k > 0) {
             p += k;

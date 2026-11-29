@@ -24,7 +24,7 @@
  * a nonblocking stop write would then hit EAGAIN and be lost forever. Stop
  * is level-triggered on dedicated, unsaturable stop pipes that only on_sig
  * writes; record_main_stop() drains one while setting the sticky flag. */
-int g_stop_main = 0;    /* main-thread only; set via stop pipe */
+int g_stop_main = 0;    /* written by the main thread only, via stop pipe; others read it atomically */
 
 int g_wake_reason = 0;  /* main-thread only; latest wake reason */
 
@@ -99,7 +99,7 @@ void record_main_stop(void) {
         while (read(g_main_stop_rd, buf, sizeof(buf)) > 0) {
         }
     }
-    g_stop_main = 1;
+    __atomic_store_n(&g_stop_main, 1, __ATOMIC_RELAXED);
 }
 
 /* Atomically consume-and-clear the pending wake reason (main thread only,
