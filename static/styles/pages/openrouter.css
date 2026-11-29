@@ -62,7 +62,8 @@
 .or-set-text code { font-size: 0.7rem; }
 .or-set-ctl { display: grid; gap: 0.25rem; min-width: 0; }
 .or-set-ctl > .or-switch:first-child { padding-top: 0; }
-.or-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.6rem), 1fr)); gap: 0.4rem; }
+.or-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.4rem), 1fr)); gap: 0.4rem; }
+.or-choices-3 { max-width: 30rem; }
 .or-choice {
   display: grid; align-content: start; gap: 0.15rem; min-height: 3.4rem; padding: 0.5rem 0.7rem;
   border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--mute);
@@ -228,16 +229,21 @@
   .or-row-out:not(:empty)::before { content: "out "; color: var(--mute); }
   .or-prov-btn { grid-column: 5; grid-row: 2; min-height: 2.25rem; }
   .or-drawer { margin: 0 0.4rem 0.5rem; padding: 0.7rem; }
+  /* Choices as a list: name on the left, what it does on the right. */
+  .or-choices { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
+  .or-choices-3 { max-width: none; }
+  .or-choice { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; min-height: 2.75rem; align-content: center; padding: 0.55rem 0.75rem; }
+  .or-choice b { flex: 0 0 auto; }
+  .or-choice small { text-align: right; }
   /* Providers as cards: check and name on top, the stats in a 3-up grid. */
   .or-prov thead { display: none; }
   .or-prov, .or-prov tbody { display: block; }
   .or-prov tr { display: grid; grid-template-columns: 1.6rem repeat(3, minmax(0, 1fr)); gap: 0.35rem 0.6rem; padding: 0.6rem 0.25rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
   .or-prov tr:last-child { border-bottom: 0; }
   .or-prov td { padding: 0; border: 0; }
-  .or-prov .or-prov-check { grid-row: 1; grid-column: 1; padding-top: 0.1rem; }
+  .or-prov .or-prov-check { grid-row: 1 / span 4; grid-column: 1; padding-top: 0.1rem; }
   .or-prov .or-prov-name { grid-column: 2 / -1; min-width: 0; }
   .or-prov td.num { grid-column: auto; text-align: left; font-size: 0.78rem; }
-  .or-prov td.num:nth-child(3) { grid-column: 2; }
   .or-prov td.num::before { content: attr(data-k); display: block; color: var(--mute); font: 0.62rem/1.3 var(--sans, inherit); }
   .or-prov.no-cache .or-c-cache, .or-prov.no-ctx .or-c-ctx,
   .or-prov.no-speed .or-c-speed, .or-prov.no-wait .or-c-wait { display: none; }

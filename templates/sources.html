@@ -215,7 +215,7 @@
 {% macro order_choices(current, allowed) %}
 <div class="or-choices" role="group" aria-label="Provider order">
   {%- for value, name, hint in [
-    ('', 'Balanced', 'Price, speed and uptime weighed together'),
+    ('', 'Balanced', 'Price, speed and uptime together'),
     ('price', 'Cheapest', 'Lowest price first'),
     ('throughput', 'Fastest', 'Most tokens per second first'),
     ('latency', 'Quickest start', 'Shortest wait for the first token'),
