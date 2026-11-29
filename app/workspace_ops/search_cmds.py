@@ -15,12 +15,15 @@ from .common import WorkspaceError, _int_arg, _quote_host_path
 
 _GREP_DEFAULT_MATCHES = 50
 _GREP_MAX_MATCHES = 200
+# A grep run_code makes (workspace._grep code=True): its code filters the result.
+_CODE_GREP_MAX_MATCHES = 1000
 _GREP_MAX_PATTERN = 2000
 _GREP_TIMEOUT = 20  # enforced on the host by coreutils timeout when present
 _GREP_WALK_MAX_FILESIZE = "1M"  # unfiltered directory walks only
 
 
 _GLOB_MAX_PATHS = 400
+_CODE_GLOB_MAX_PATHS = 3000
 
 
 _SEARCH_MAX_COLUMNS = 1000
@@ -194,9 +197,9 @@ def _include_ere(pattern: str) -> str:
     return "(^|/)" + body + "$"
 
 
-def _grep_max_matches(args: dict) -> int:
+def _grep_max_matches(args: dict, ceiling: int = _GREP_MAX_MATCHES) -> int:
     if args.get("max_matches") not in (None, ""):
-        return _int_arg(args, "max_matches", _GREP_DEFAULT_MATCHES, 1, _GREP_MAX_MATCHES)
+        return _int_arg(args, "max_matches", _GREP_DEFAULT_MATCHES, 1, ceiling)
     return _GREP_DEFAULT_MATCHES
 
 
@@ -302,7 +305,8 @@ def _grep_search_cmd(
     sorts by path so the first N results are the same on every call. The
     grep fallback prefers PCRE (-P) so \\d, \\s, \\b and (?i) mean the same
     thing they do in rg."""
-    n = max(1, min(int(max_matches or _GREP_DEFAULT_MATCHES), _GREP_MAX_MATCHES))
+    # The caller bounds it (_grep_max_matches); a grep run_code makes may pass _GREP_MAX_MATCHES.
+    n = max(1, min(int(max_matches or _GREP_DEFAULT_MATCHES), _CODE_GREP_MAX_MATCHES))
     context = max(0, min(int(context or 0), _GREP_MAX_CONTEXT))
     cap = _grep_line_cap(mode, n, context)
     base = _search_skip_name(path) if skip_base is None else skip_base
@@ -362,6 +366,7 @@ def _glob_search_cmd(
     timeout_s: int | None = None,
     order: str = "path",
     skip_base: str | None = None,
+    limit: int = _GLOB_MAX_PATHS,
 ) -> str:
     """Files under a directory matching one glob, relative to that
     directory. A pattern without / matches file names at any depth (an rg
@@ -390,8 +395,8 @@ def _glob_search_cmd(
         + _remote_timeout_prefix(timeout_s)
         + f"TGT={_quote_host_path(path)}; "
         + 'if [ -d "$TGT" ]; then cd -- "$TGT" || exit 2; TGT=.; fi; '
-        + f"if command -v rg >/dev/null 2>&1; then {rg} | head -n {_GLOB_MAX_PATHS + 1}; "
-        f'elif [ -d "$TGT" ]; then {fallback} | head -n {_GLOB_MAX_PATHS + 1}; '
+        + f"if command -v rg >/dev/null 2>&1; then {rg} | head -n {limit + 1}; "
+        f'elif [ -d "$TGT" ]; then {fallback} | head -n {limit + 1}; '
         f'elif [ -e "$TGT" ]; then printf \'%s\\n\' "$TGT"; '
         + _MISSING_TARGET_SH
     )

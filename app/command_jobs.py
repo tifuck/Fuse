@@ -328,7 +328,7 @@ def _start_rec(
         "output_incomplete": False,
         "termination_confirmed": None,
         "duration_ms": None,
-        "notify": False,
+        "notify": kind in _NOTIFIED,
         "started": time.monotonic(),
         "last_out": 0.0,
         "kind": kind,
@@ -347,7 +347,6 @@ def _start_rec(
         # task; _supervise drains it in its finally so a terminal state is
         # never observed before its queued events are durable.
         rec["_write_queue"] = asyncio.Queue()
-        rec["notify"] = True
     loop = asyncio.get_running_loop()
     rec["future"] = loop.create_future()
     # Set once the terminal state is in memory, before it is saved: a
@@ -357,6 +356,11 @@ def _start_rec(
     rec["task"].add_done_callback(lambda task: _cancelled_before_start(rec, task))
     _live[job_id] = rec
     return rec
+
+
+# Kinds whose result reaches the model on its own from launch: a monitor's events, and a
+# run_code moved to the background (app/code_mode.py _detach promises its result).
+_NOTIFIED = ("monitor", "code")
 
 
 def _set_monitor_notify(job_id: str) -> None:
@@ -409,7 +413,7 @@ def launch(
         now=now, kind=kind, source=source, url=url, pattern=pattern, max_events=max_events,
         description=description,
     )
-    if kind == "monitor":
+    if kind in _NOTIFIED:
         _set_monitor_notify(job_id)
     return _start_rec(
         runner=runner, job_id=job_id, user_id=user_id, host_id=host_id, host=host,
@@ -457,7 +461,7 @@ async def launch_async(**kwargs) -> dict:
             url=kwargs.get("url", ""), pattern=kwargs.get("pattern", ""), max_events=max_events,
             description=kwargs.get("description", ""),
         )
-        if kind == "monitor":
+        if kind in _NOTIFIED:
             await durable_call(_set_monitor_notify, job_id)
     except BaseException:
         if inserted:

@@ -105,7 +105,8 @@ def test_a_code_only_turn_gets_the_direct_tools_back_once_run_code_cannot_run(ss
     assert "run_code" in first and not first & set(code_mode.CODE_ONLY_HIDDEN)
     after = {t["function"]["name"]: t for t in bodies[1]["tools"]}
     assert set(code_mode.CODE_ONLY_HIDDEN) <= set(after)
-    assert after["run_code"] == code_mode.SCHEMA
+    # The hybrid description, without the web helpers this chat (no web search) cannot use.
+    assert after["run_code"] == code_mode.schema_for(False, "main", web=False)
     # The system prompt is the one already sent.
     assert bodies[1]["messages"][0] == bodies[0]["messages"][0]
     from app import db

@@ -361,9 +361,12 @@ def test_read_result_called_as_a_tool_reads_the_kept_text_and_says_where_the_res
 
 
 def test_calls_a_run_makes_in_the_background_cannot_ask_for_permission(ssh_host, monkeypatch):
+    from app import chat_runs, db
     from tests.core.tools.test_code_mode_runner import _Connected
 
     monkeypatch.setattr(code_mode, "available", lambda: True)
+    wakes = []
+    monkeypatch.setattr(chat_runs, "schedule_wake", lambda uid, tid: wakes.append((uid, tid)))
     seen = []
 
     async def execute(name, arguments, **kw):
@@ -390,6 +393,9 @@ def test_calls_a_run_makes_in_the_background_cannot_ask_for_permission(ssh_host,
     assert jobs[0].trace["background"] and job["kind"] == "code" and job["exit_code"] == 0 and "fin" in job["out"]
     # The first read ran in the round, gated as usual; the second after the move, unattended.
     assert seen == [("read_file", False), ("read_file", True)]
+    # Its result reaches the model on its own, as a background command's does.
+    assert db.fetchone("SELECT notify FROM command_jobs WHERE id=?", (job["id"],))["notify"] == 1
+    assert wakes == [(ssh_host.uid, 1)]
 
 
 NOT_STARTED = "Error: the code runner did not start. Call run_code again; if it fails again, use the tools directly."
