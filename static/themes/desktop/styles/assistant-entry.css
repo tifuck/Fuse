@@ -3,6 +3,7 @@
    the avatar, the name and what waits, and the avatar at the end of the top
    bar, ringed in the theme's amber while something needs the user. */
 @import url("../../../assistant/avatar/avatar.css");
+@import url("../../../assistant/page-transition.css");
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-assistant { flex: none; margin: 0 0 1px; }
   & .dk-assistant-av { display: grid; flex: none; place-items: center; width: 18px; height: 18px; }

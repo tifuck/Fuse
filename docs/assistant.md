@@ -428,6 +428,19 @@ The assistant is a relay and a steward, not a second user.
   and saves a pick at once with `PATCH /assistant/profile {model}`.
 - Thumb-first: every action in the lower half, 44 px targets, swipe a card
   for Open/Later, hold to confirm anything destructive, hold the mic to talk.
+- Drawn in the user's chat view. `assistant.css` holds the layout and reads
+  the view's font and palette; its size and shape tokens (`--a-r-*`,
+  `--a-fs`, `--a-ctl`, `--a-bar-h`, …) default to Desktop's, and each
+  view's `static/themes/<id>/styles/assistant-page.css` retunes them and
+  adds its own touches: Console square and flat with prompt bands and
+  bulleted replies, Tail raised prompt bars and a status bar under the
+  prompt, Desktop the "Chats / name" breadcrumb. The top bar is the chat's
+  height, so the two line up.
+- From a chat and back: a cross-document view transition
+  (`static/assistant/page-transition.css`, opted into by both pages and
+  skipped for any other navigation) keeps the top bar in place and flies the
+  header avatar into the brief. `main.js` is render-blocking with its
+  module graph preloaded, so the page's first frame is drawn whole.
 
 ## Memory (wave 3)
 

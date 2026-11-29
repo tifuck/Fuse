@@ -3,12 +3,22 @@
 {% block head_extra %}
 {#- The palette the user picked for their chat view, applied before first paint
     (chat-appearance.js reads the theme list; chat-design-shared.css holds the palettes). -#}
+{%- set view = chat_view_for(request) %}
 <script type="application/json" id="fuse-chat-themes">{{ chat_themes() | tojson }}</script>
 <script src="{{ asset('chat-appearance.js') }}"></script>
 <link rel="stylesheet" href="{{ asset('chat-design-shared.css') }}">
 <link rel="stylesheet" href="{{ asset('assistant/avatar/avatar.css') }}">
 <link rel="stylesheet" href="{{ asset('assistant/app/assistant.css') }}">
-<script type="module" src="{{ asset('assistant/app/main.js') }}"></script>
+{#- The chat view's take on the page (static/themes/<id>/styles/assistant-page.css). -#}
+<link rel="stylesheet" href="{{ asset('themes/' ~ view ~ '/styles/assistant-page.css') }}">
+<link rel="stylesheet" href="{{ asset('assistant/page-transition.css') }}">
+{#- The module graph in one round trip, and no first frame before main.js has
+    drawn the page: it arrives whole (and the view transition from a chat
+    captures it drawn). -#}
+{%- for mod in ['assistant/avatar/render.js', 'assistant/avatar/models.js', 'assistant/app/state.js', 'assistant/app/net.js', 'assistant/app/stream.js', 'assistant/app/md.js', 'assistant/app/cards.js', 'assistant/app/thread.js', 'assistant/app/composer.js', 'assistant/app/controls.js', 'assistant/app/live.js', 'assistant/label.js', 'chat/assistant-core.js', 'chat/markdown.js'] %}
+<link rel="modulepreload" href="{{ asset(mod) }}">
+{%- endfor %}
+<script type="module" src="{{ asset('assistant/app/main.js') }}" blocking="render"></script>
 {% endblock %}
 {% block body %}
 {#- The page draws itself from static/assistant/app/ (docs/assistant.md › Page). -#}

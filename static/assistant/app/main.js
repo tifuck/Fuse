@@ -64,7 +64,7 @@ const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<div class="as-main">' +
   '<header class="as-top">' +
-  '<a class="as-ib" href="' + esc(back || "/chat") + '" aria-label="Chats">' + ICONS.chats + '<span class="as-badge" data-badge hidden></span></a>' +
+  '<a class="as-ib as-chats" href="' + esc(back || "/chat") + '" aria-label="Chats">' + ICONS.chats + '<span class="as-crumb">Chats</span></a>' +
   '<button type="button" class="as-who" data-act="brief" aria-label="Back to the brief"><span class="as-av is-sm" data-av="top"></span>' +
   '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></button>' +
   '<span class="as-spacer"></span>' +
@@ -89,6 +89,7 @@ mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<form class="as-comp" data-form data-reload-safe autocomplete="off">' +
   '<label class="as-field"><span class="visually-hidden">Message</span><textarea data-input rows="1" enterkeyhint="send"></textarea></label>' +
   '<button type="submit" class="as-go" data-go></button></form>' +
+  '<div class="as-status" data-status></div>' +
   "</div></div>" +
   "</div>" +
   '<aside class="as-desk" data-desk aria-label="Desk"></aside>' +
@@ -97,11 +98,11 @@ mount.innerHTML = '<div class="as" data-mode="brief">' +
 const root = mount.firstElementChild;
 const $ = (sel) => root.querySelector(sel);
 const el = {
-  scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"), badge: $("[data-badge]"),
+  scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"),
   greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), wait: $("[data-wait]"), wcount: $("[data-wcount]"),
   wsect: $("[data-wsect]"), msect: $("[data-msect]"), moving: $("[data-moving]"), resume: $("[data-resume]"), thread: $("[data-thread]"),
   sugg: $("[data-sugg]"), form: $("[data-form]"), input: $("[data-input]"), go: $("[data-go]"), desk: $("[data-desk]"),
-  heroAv: $('[data-av="hero"]'), topAv: $('[data-av="top"]'), field: $(".as-field"),
+  heroAv: $('[data-av="hero"]'), topAv: $('[data-av="top"]'), field: $(".as-field"), status: $("[data-status]"),
 };
 const toast = createToast($("[data-toast]"));
 const wide = matchMedia("(min-width: 960px)");
@@ -129,6 +130,14 @@ const composer = createComposer({
 });
 
 // ---- derived --------------------------------------------------------------
+
+function modelName(id) {
+  for (const group of config.models || []) {
+    const hit = (group.models || []).find((m) => m.id === id);
+    if (hit) return hit.name;
+  }
+  return id;
+}
 
 function messages() {
   return (app.model.thread && app.model.thread.messages) || [];
@@ -246,17 +255,24 @@ function paintNow() {
   root.classList.toggle("is-running", running());
   el.name.textContent = app.model.profile.name;
   el.heroAv.setAttribute("aria-label", "Settings for " + app.model.profile.name);
-  const c = S.tagCounts(needs, moving);
-  el.badge.hidden = !c.waiting;
-  el.badge.textContent = c.waiting > 9 ? "9+" : String(c.waiting);
   setHtml(el.tags, tagsHtml(needs, moving));
+  // Tail draws the same counts in a status bar under the prompt (its
+  // assistant-page.css); the other views hide it.
+  setHtml(el.status, '<span class="as-st-name">' + esc(app.model.profile.name) + "</span>" + tagsHtml(needs, moving) + (turnModel ? '<span class="as-st-model">' + esc(modelName(turnModel)) + "</span>" : ""));
 
   el.greet.textContent = S.greeting(now);
   const b = app.brief;
   el.since.textContent = app.status === "offline" ? "Offline. This is what I knew last." : b.text && b.pending ? "Updating\u2026" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : briefWaiting() ? "Catching up\u2026" : "Live from your chats";
-  setHtml(el.btext, briefWaiting()
+  const skel = briefWaiting();
+  if (setHtml(el.btext, skel
     ? '<p class="as-skel" aria-label="Writing your brief"><span></span><span></span><span></span></p>'
-    : renderMarkdown(briefMarkdown(needs, moving)));
+    : renderMarkdown(briefMarkdown(needs, moving))) && !skel && el.btext.dataset.skel) {
+    // The written brief replaces the skeleton: let it settle in, not pop.
+    el.btext.classList.remove("is-in");
+    void el.btext.offsetWidth;
+    el.btext.classList.add("is-in");
+  }
+  el.btext.dataset.skel = skel ? "1" : "";
 
   el.wcount.textContent = needs.length ? String(needs.length) : "";
   if (setHtml(el.wait, needs.length ? needs.map((i) => waitingCard(i, { now, settled: app.settled })).join("")
@@ -647,6 +663,18 @@ function runSetup() {
 
 // A debugging aid: --eval in the QA browser feeds made-up events through it.
 window.fuseAssistant = { app, receive: handleEvents, paint };
+
+// The view transition from a chat (static/assistant/page-transition.css):
+// only from and to the chat pages; the page arrives without it otherwise.
+const chatPath = (url) => {
+  try { return Boolean(backTarget(new URL(url).pathname)); } catch (_) { return false; }
+};
+window.addEventListener("pagereveal", (e) => {
+  if (e.viewTransition && !chatPath(window.navigation?.activation?.from?.url)) e.viewTransition.skipTransition();
+});
+window.addEventListener("pageswap", (e) => {
+  if (e.viewTransition && !chatPath(e.activation?.entry?.url)) e.viewTransition.skipTransition();
+});
 
 fitViewport(root);
 paintNow();

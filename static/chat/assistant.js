@@ -48,6 +48,12 @@ export function createAssistantEntry({ net, ui }) {
   }
 
   async function start() {
+    // The cross-document view transition (static/assistant/page-transition.css)
+    // is only for the way to the assistant; any other navigation goes plainly.
+    window.addEventListener("pageswap", (event) => {
+      const to = event.activation?.entry?.url;
+      if (event.viewTransition && !(to && new URL(to).pathname === ASSISTANT_PATH)) event.viewTransition.skipTransition();
+    });
     document.addEventListener("click", (event) => {
       if (event.target.closest?.("[data-assistant-entry]")) leave();
     });
