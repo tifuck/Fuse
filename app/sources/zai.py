@@ -17,7 +17,7 @@ from .base import ChatResult
 from .grok import apply_usage_guard, is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, lift_cooldown, note_failure, pick_account, release, reserve
 from . import http_pool, pool_policy, pool_refresh
-from .pool_session import bind, drop_cache_routing_fields, lookup
+from .pool_session import bind, drop_cache_routing_fields
 
 USAGE_TTL = 300
 HOLD_HOURS = 24
@@ -600,9 +600,8 @@ class ZaiSource:
             last = ChatResult(status=503, body={"error": "No Z.AI accounts in the pool"})
             model = body.get("model") or ZAI_MODELS[0]
             prepared = _chat_payload(body)
-            prefer_id = await asyncio.to_thread(lookup, "zai", session_id)
-            hint_id = await asyncio.to_thread(lookup, "zai", affinity_id) if prefer_id is None and affinity_id else None
-            primary_id = await asyncio.to_thread(pool_policy.primary_account, user_id, "zai")
+            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+                pool_refresh.pins, "zai", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:

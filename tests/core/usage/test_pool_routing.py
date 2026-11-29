@@ -140,6 +140,22 @@ def test_a_subagent_starts_on_its_parents_account_then_keeps_its_own_pin(pools):
     assert pool.chat(user_id=caller, session_id=child, affinity_id=parent).credential_id == warm
 
 
+@pytest.mark.parametrize("kind", ["zai", "mimo"])
+def test_a_subagents_request_keeps_the_users_pending_switch_of_its_parent(pools, kind):
+    donor, caller = user("donor@core.test"), user("caller@core.test")
+    old = pool_account(kind, donor, {"api_key": "key"})
+    picked = pool_account(kind, donor, {"api_key": "key"})
+    parent, child = _session("thread:9", caller), _session("run:child", caller)
+    pool_session.bind(kind, parent, old)
+    pool_session.bind(kind, parent, picked, chosen=True)  # the user moves the conversation
+    pool = pools(kind)
+
+    assert pool.chat(user_id=caller, session_id=child, affinity_id=parent).credential_id == picked
+    assert pool_session.chosen(kind, parent) == picked
+    pool_session.bind(kind, parent, old)  # the parent's request that was in flight ends
+    assert pool_session.lookup(kind, parent) == picked
+
+
 def test_an_owner_keeps_using_an_account_held_for_their_off_site_use(pools):
     alice, donor = user("alice@core.test"), user("donor@core.test")
     mine = pool_account("grok", alice, grok_extra(10))
