@@ -270,9 +270,13 @@ export async function main(argv, setup = {}) {
   const listeners = new Set();
   const pageErrors = [];
   const blocked = [];
-  const send = (method, params = {}) => new Promise((done, fail) => {
+  // A renderer that hangs or dies never answers: every call gets a deadline.
+  const send = (method, params = {}, ms = 60000) => new Promise((done, fail) => {
+    if (ws.readyState !== 1) return fail(new Error(`${method}: the DevTools socket is closed`));
     const id = ++nextId;
-    waiting.set(id, { done, fail, method });
+    const timer = setTimeout(() => { waiting.delete(id); fail(new Error(`${method}: no answer in ${ms / 1000}s`)); }, ms);
+    const settle = (fn) => (value) => { clearTimeout(timer); fn(value); };
+    waiting.set(id, { done: settle(done), fail: settle(fail), method });
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   const once = (method, ms = 20000) => new Promise((done, fail) => {
@@ -561,6 +565,10 @@ export async function main(argv, setup = {}) {
     });
     ws = new WebSocket(wsUrl);
     await new Promise((done, fail) => { ws.onopen = done; ws.onerror = () => fail(new Error('DevTools socket failed')); });
+    ws.onclose = ws.onerror = () => {
+      for (const { fail, method } of waiting.values()) fail(new Error(`${method}: the DevTools socket closed`));
+      waiting.clear();
+    };
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data);
       if (msg.id && waiting.has(msg.id)) {

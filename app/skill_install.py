@@ -359,23 +359,20 @@ def _skill_md_paths(files: dict[str, bytes]) -> list[str]:
 
 
 def slice_skill_root(files: dict[str, bytes], root_md: str) -> dict[str, bytes]:
+    """The files under root_md's folder, relative to it. A subfolder with its
+    own SKILL.md is another skill (a repo-root skill beside skills/x/) and stays
+    out, as do hidden folders and files (.github/, .vscode/)."""
     parent = str(Path(root_md).parent).replace("\\", "/")
+    prefix = "" if parent in (".", "") else parent.rstrip("/") + "/"
+    nested = [p[len(prefix) : -len("SKILL.md")] for p in _skill_md_paths(files) if p != root_md and p.startswith(prefix)]
     sliced: dict[str, bytes] = {}
-    if parent in (".", ""):
-        for path, blob in files.items():
-            if path == root_md:
-                sliced["SKILL.md"] = blob
-            elif "/" not in path:
-                sliced[path] = blob
-    else:
-        prefix = parent.rstrip("/") + "/"
-        for path, blob in files.items():
-            if path == root_md:
-                sliced["SKILL.md"] = blob
-            elif path.startswith(prefix):
-                rel = path[len(prefix) :]
-                if rel:
-                    sliced[rel] = blob
+    for path, blob in files.items():
+        if path == root_md:
+            sliced["SKILL.md"] = blob
+        elif path.startswith(prefix):
+            rel = path[len(prefix) :]
+            if rel and not rel.startswith(".") and "/." not in rel and not any(rel.startswith(other) for other in nested):
+                sliced[rel] = blob
     if "SKILL.md" not in sliced:
         raise SkillError("SKILL.md is required")
     return sliced
@@ -389,7 +386,8 @@ def _decode_md(blob: bytes) -> str:
 
 
 def filter_skill_files(files: dict[str, bytes]) -> dict[str, bytes]:
-    """Keep allowlisted files under the skill root. SKILL.md is required."""
+    """Keep allowlisted files under the skill root. SKILL.md is required; a
+    skill over the file or size limits is refused rather than installed in part."""
     out: dict[str, bytes] = {}
     for rel, blob in files.items():
         try:
@@ -404,17 +402,9 @@ def filter_skill_files(files: dict[str, bytes]) -> dict[str, bytes]:
     if "SKILL.md" not in out:
         raise SkillError("SKILL.md is required")
     if len(out) > MAX_FILES:
-        keep = {"SKILL.md": out["SKILL.md"]}
-        for path in sorted(out):
-            if path == "SKILL.md":
-                continue
-            keep[path] = out[path]
-            if len(keep) >= MAX_FILES:
-                break
-        out = keep
-    total = sum(len(b) for b in out.values())
-    if total > MAX_UNCOMPRESSED:
-        out = {"SKILL.md": out["SKILL.md"]}
+        raise SkillError(f"too many files: a skill holds at most {MAX_FILES}")
+    if sum(len(b) for b in out.values()) > MAX_UNCOMPRESSED:
+        raise SkillError(f"skill too large: at most {MAX_UNCOMPRESSED // (1024 * 1024)} MB in all")
     return out
 
 

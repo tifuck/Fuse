@@ -31,7 +31,7 @@ from .base import ChatResult
 from . import devin_proto as proto
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
 from . import http_pool, pool_policy, pool_refresh
-from .pool_session import bind, drop_cache_routing_fields, lookup
+from .pool_session import bind, drop_cache_routing_fields
 
 from .devin_catalog import (
     DEVIN_MODELS,
@@ -603,9 +603,8 @@ class DevinSource:
                     body={"error": {"message": _sku_unavailable_message(requested, effort)}},
                     model=model,
                 )
-            prefer_id = await asyncio.to_thread(lookup, "devin", session_id)
-            hint_id = await asyncio.to_thread(lookup, "devin", affinity_id) if prefer_id is None and affinity_id else None
-            primary_id = await asyncio.to_thread(pool_policy.primary_account, user_id, "devin")
+            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+                pool_refresh.pins, "devin", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:

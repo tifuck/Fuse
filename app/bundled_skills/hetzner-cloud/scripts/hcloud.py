@@ -31,6 +31,8 @@ MANAGED_KEY = "managed-by"
 MANAGED_VAL = "fuse"
 EXPIRES_KEY = "fuse-expires"
 DEFAULT_TTL = "2h"
+DEFAULT_SETUP_TIMEOUT = 3600
+LAUNCH_TIMEOUT = 60
 JOBS = "$HOME/.fuse-jobs"
 
 
@@ -254,14 +256,29 @@ def expiry_labels(labels, ttl):
 
 
 def reap(dry_run):
+    """Delete expired managed servers; returns those deleted (or due, on a dry run).
+    A protected server or a failed delete is reported and skipped, so the caller goes on."""
     now = time.time()
     servers = get_all(f"/servers?label_selector={MANAGED_KEY}%3D{MANAGED_VAL},{EXPIRES_KEY}", "servers")
-    expired = [s for s in servers if (exp := expires_at(s)) is not None and exp <= now]
-    if not dry_run:
-        for s in expired:
-            delete_server(s)
+    reaped = []
+    for s in servers:
+        exp = expires_at(s)
+        if exp is None or exp > now:
+            continue
+        if s.get("protection", {}).get("delete"):
+            print(f"warning: expired server {s['name']} ({s['id']}) has delete protection on; not reaped",
+                  file=sys.stderr)
+            continue
+        if not dry_run:
+            try:
+                delete_server(s)
+            except SystemExit:
+                print(f"warning: could not reap expired server {s['name']} ({s['id']}); see the error above",
+                      file=sys.stderr)
+                continue
             print(f"reaped expired server {s['name']} ({s['id']})", file=sys.stderr)
-    return expired
+        reaped.append(s)
+    return reaped
 
 
 def money(x):
@@ -380,16 +397,18 @@ def cmd_quote(a):
 
 
 def cmd_create(a):
+    labels = expiry_labels({MANAGED_KEY: MANAGED_VAL}, a.ttl)
+    for kv in a.label or []:
+        k, _, v = kv.partition("=")
+        if k in (MANAGED_KEY, EXPIRES_KEY):
+            die(f"--label {k} is reserved for this tool (it decides when the server is reaped); use --ttl")
+        labels[k] = v
     q = quote(a.type, a.location, not a.no_ipv4)
     if not a.yes:
         emit(q, a.json)
         print("\nnot created: re-run with --yes after the user approves this price", file=sys.stderr)
         sys.exit(2)
     reap(dry_run=False)
-    labels = expiry_labels({MANAGED_KEY: MANAGED_VAL}, a.ttl)
-    for kv in a.label or []:
-        k, _, v = kv.partition("=")
-        labels[k] = v
     keys = [] if a.no_agent_key else [ensure_agent_key()]
     if a.ssh_key:
         all_keys = {k["name"]: k["id"] for k in get_all("/ssh_keys", "ssh_keys")}
@@ -422,7 +441,8 @@ def cmd_create(a):
         out["ssh"] = " ".join(shlex.quote(x) for x in ssh_argv(s))
         if a.setup and out["ssh_ready"]:
             print("running setup hook...", file=sys.stderr)
-            rc, _ = remote(s, "exec 1>&2\ncloud-init status --wait >/dev/null 2>&1 || true\n" + Path(a.setup).read_text())
+            rc, _ = remote(s, "exec 1>&2\ncloud-init status --wait >/dev/null 2>&1 || true\n" + Path(a.setup).read_text(),
+                           timeout=a.setup_timeout)
             out["setup_exit"] = rc
     emit(out, a.json)
     if out.get("setup_exit"):
@@ -454,7 +474,7 @@ def cmd_run(a):
     launch = (f"set -e; mkdir -p {d}; cat > {d}/cmd <<'FUSE_EOF_{job}'\n{script}\nFUSE_EOF_{job}\n"
               f"cd \"$HOME\"; setsid nohup bash -c 'bash {d}/cmd > {d}/log 2>&1; echo $? > {d}/exit' "
               f">/dev/null 2>&1 < /dev/null & echo $! > {d}/pid; echo {job}")
-    rc, outp = remote(s, launch, capture=True)
+    rc, outp = remote(s, launch, timeout=LAUNCH_TIMEOUT, capture=True)
     if rc:
         die(f"failed to start job (exit {rc})")
     emit({"job": outp.decode().strip(), "server": s["name"],
@@ -660,6 +680,8 @@ def main():
     p.add_argument("--ssh-key", action="append", help="name or id; repeatable")
     p.add_argument("--ttl", default=DEFAULT_TTL, help=f"auto-delete after, e.g. 90m 4h 2d, or none (default {DEFAULT_TTL})")
     p.add_argument("--setup", metavar="FILE", help="bash script to run once SSH and cloud-init are ready")
+    p.add_argument("--setup-timeout", type=int, default=DEFAULT_SETUP_TIMEOUT,
+                   help=f"seconds before the setup hook is stopped (exit 124, default {DEFAULT_SETUP_TIMEOUT})")
     p.add_argument("--label", action="append", help="key=value; repeatable")
     p.add_argument("--user-data", help="cloud-init file")
     p.add_argument("--no-ipv4", action="store_true")

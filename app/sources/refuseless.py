@@ -27,7 +27,7 @@ from ..proxy import UsageStream, openai_chat
 from . import http_pool, pool_policy, pool_refresh
 from .base import EFFORTS, ChatResult, map_effort
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
-from .pool_session import bind, drop_cache_routing_fields, lookup
+from .pool_session import bind, drop_cache_routing_fields
 
 BASE_URL = "https://api.refuseless.com/v1"
 PUBLIC_PREFIX = "refuseless/"
@@ -557,9 +557,8 @@ class RefuselessSource:
                 body={"error": {"message": "No Refuseless key can serve this request for you. Link your own key on Sources.", "type": "permission_error"}},
                 model=upstream,
             )
-            prefer_id = await asyncio.to_thread(lookup, "refuseless", session_id)
-            hint_id = await asyncio.to_thread(lookup, "refuseless", affinity_id) if prefer_id is None and affinity_id else None
-            primary_id = await asyncio.to_thread(pool_policy.primary_account, uid, "refuseless")
+            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+                pool_refresh.pins, "refuseless", session_id, affinity_id, uid)
         failover = Failover()
         why: list = []
         while True:

@@ -193,7 +193,7 @@ class KeyState:
         if status:
             self.last_status = int(status)
         if body:
-            self.last_error_body = body[:200]
+            self.last_error_body = scrub_secrets(body)[:200]
         if model:
             self.last_model = model[:80]
         if error_type:
@@ -828,7 +828,7 @@ class KeyPool:
             # rotation for ~24h (re-applied on each recurrence, so persistently
             # flagged accounts stay out) — auto re-enables when it expires.
             logger.warning(
-                "account unavailable key=%s body=%s", key_state.masked(), body_text[:200]
+                "account unavailable key=%s body=%s", key_state.masked(), scrub_secrets(body_text)[:200]
             )
             cooldown = self.account_unavailable
             capped = self._retry_after_capped(retry_after)
@@ -982,24 +982,6 @@ class KeyPool:
             "total_errors": total_err,
             "pool_error_rate": round(total_err / max(1, total_req), 4),
         }
-
-    def get_key_details(self) -> list[dict]:
-        return [
-            {
-                "key": s.key[:16] + "...",
-                "state": s.state,
-                "disabled_reason": s.disabled_reason,
-                "total_requests": s.total_requests,
-                "total_errors": s.total_errors,
-                "error_rate": round(s.error_rate() * 100, 2),
-                "available_in": round(s.available_in(), 2),
-                "rest_remaining": round(s.rest_remaining(), 2),
-                "last_error": s.last_error_type,
-                "consecutive_errors": s.consecutive_errors,
-                "consecutive_auth_errors": s.consecutive_auth_errors,
-            }
-            for s in self.states.values()
-        ]
 
 
 # ---------------------------------------------------------------------------

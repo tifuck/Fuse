@@ -14,6 +14,9 @@ const heldMemory = new Map();
 // the queue. Writes in flight (by item id), and Cancels not confirmed yet.
 const mirroring = new Map();
 const unsyncedDeletes = new Map();
+// Their retry timers, and the drain options of a drain held until they land.
+const deleteRetries = new Map();
+let drainHeld = null;
 
 export function createQueue(ctx) {
   const { composer, net, panels, picker, send, sync, traces, transcript, ui } = ctx;
@@ -42,12 +45,29 @@ export function createQueue(ctx) {
     return Promise.allSettled([...mirroring.values()]);
   }
 
-    function unmirror(origin, id) {
+    // Until the server confirms a Cancel it may still send the item, so a
+    // failed one is retried: only success, 404 (the chat is gone) or 409
+    // settles it, never a 5xx, 429 or lost connection.
+    function unmirror(origin, id, attempt = 0) {
     const key = origin + "\n" + id;
     unsyncedDeletes.set(key, [origin, id]);
-    const done = () => unsyncedDeletes.delete(key);
+    window.clearTimeout(deleteRetries.get(key));
+    deleteRetries.delete(key);
+    const done = () => {
+      unsyncedDeletes.delete(key);
+      if ([...unsyncedDeletes.values()].some(([thread]) => thread === S.currentId)) return;
+      picker.releaseHint("queue-delete");
+      if (drainHeld) {
+        const opts = drainHeld;
+        drainHeld = null;
+        drainQueue(opts);
+      }
+    };
     return net.api("/chat/threads/" + encodeURIComponent(origin) + "/queue/" + encodeURIComponent(id), { method: "DELETE" })
-      .then(done, (error) => { if (error.status) done(); });
+      .then(done, (error) => {
+        if (error.status === 404 || error.status === 409) return done();
+        if (unsyncedDeletes.has(key)) deleteRetries.set(key, window.setTimeout(() => unmirror(origin, id, attempt + 1), Math.min(30000, 1000 * 2 ** attempt)));
+      });
   }
 
     // The server refused to start a held item: show it as held, with Send now.
@@ -294,6 +314,14 @@ export function createQueue(ctx) {
     try {
       // A Cancel the server never saw would still send: confirm it first.
       if (unsyncedDeletes.size) await Promise.allSettled([...unsyncedDeletes.values()].map(([thread, id]) => unmirror(thread, id)));
+      if ([...unsyncedDeletes.values()].some(([thread]) => thread === origin)) {
+        // Still unconfirmed: hold the queue until unmirror's retry lands.
+        inFlight.delete(item.id);
+        drainHeld = opts || {};
+        sync.showFailure("Queue paused", new Error("A cancelled message is not confirmed by the server yet. The queue waits and retries."), "queue-delete");
+        renderQueue();
+        return;
+      }
       const ok = await send.completeTurn(item.text, item.attachments || [], { queueId: item.id, queueBody: queueBody(item, { release: Boolean(item.immediate) }), follow: opts?.follow !== false });
       inFlight.delete(item.id);
       if (ok) {

@@ -56,6 +56,8 @@ async def kimi_poll(request: Request):
     pending = logins.get(user["id"], "kimi", clamp=True)
     if not pending:
         return JSONResponse({"error": "No Kimi sign-in in progress."}, status_code=400)
+    if not limiter.allow(f"kimi-poll:{user['id']}", 30, 60):
+        return JSONResponse({"pending": True, "error": "Too many checks; slowing down.", "retry_after": 10}, status_code=429)
     region = str(pending.get("_region") or "global")
     device_id = str(pending.get("_device_id") or "")
     try:
