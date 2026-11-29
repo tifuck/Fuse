@@ -1,0 +1,3 @@
+.assistant-shell{display:flex;align-items:center;gap:12px;padding:24px}
+.assistant-avatar{width:96px;height:96px;display:block}
+.assistant-avatar svg{width:100%;height:100%}

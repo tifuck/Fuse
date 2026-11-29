@@ -3,11 +3,12 @@
 {% set is_chat = user and path.startswith('/chat') %}
 {% set is_artifact = path.startswith('/a/') %}
 {% set is_preview = path.startswith('/preview') %}
-{% set is_settings = user and not is_chat and not is_artifact and not is_preview %}
+{% set is_assistant = user and (path == '/assistant' or path.startswith('/assistant/')) %}
+{% set is_settings = user and not is_chat and not is_assistant and not is_artifact and not is_preview %}
 {% set is_desktop_app = 'FuseDesktop/' in request.headers.get('user-agent', '') %}
 {#- Chat and the settings pages draw with the theme the fuse_chat_view cookie picks. -#}
 {% set chat_view = chat_view_for(request) if is_chat or is_settings else chat_themes()[0].id %}
-<html lang="en"{% if is_chat %} class="is-chat-root"{% elif is_settings %} class="is-settings-root"{% endif %}{% if is_chat or is_settings %}{% if chat_view == 'console' %} data-chat-console="true"{% endif %} data-chat-view="{{ chat_view }}"{% endif %}{% if is_desktop_app %} data-desktop-app="true"{% endif %}>
+<html lang="en"{% if is_chat %} class="is-chat-root"{% elif is_settings %} class="is-settings-root"{% elif is_assistant %} class="is-assistant-root"{% endif %}{% if is_chat or is_settings %}{% if chat_view == 'console' %} data-chat-console="true"{% endif %} data-chat-view="{{ chat_view }}"{% endif %}{% if is_desktop_app %} data-desktop-app="true"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -78,7 +79,7 @@
   <script type="speculationrules">{"prefetch": [{"where": {"selector_matches": ".app-rail-nav a[href], .user-dock-nav a[href], a.chat-brand[href]"}, "eagerness": "moderate"}]}</script>
   {% endif %}
 </head>
-<body class="{% if is_artifact %}is-artifact-page{% elif user %}is-app{% else %}is-auth{% endif %}{% if is_chat %} is-chat{% endif %}{% if is_settings %} is-settings{% endif %}">
+<body class="{% if is_artifact %}is-artifact-page{% elif user %}is-app{% else %}is-auth{% endif %}{% if is_chat %} is-chat{% endif %}{% if is_settings %} is-settings{% endif %}{% if is_assistant %} is-assistant{% endif %}">
   {% if user and not is_artifact %}
   <a class="skip" href="#content">Skip to content</a>
   {% endif %}

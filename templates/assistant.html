@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ assistant_config.profile.name }} · Fuse{% endblock %}
-{% block page_title %}{{ assistant_config.profile.name }}{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="{{ asset('assistant/avatar/avatar.css') }}">
+<link rel="stylesheet" href="{{ asset('assistant/app/assistant.css') }}">
+<script type="module" src="{{ asset('assistant/app/main.js') }}"></script>
+{% endblock %}
 {% block body %}
-{#- Placeholder until the assistant page (wave 2) replaces it. -#}
-<section class="panel">
-  <h2>{{ assistant_label }}</h2>
-  <pre>{{ assistant_config | tojson(indent=2) }}</pre>
-</section>
+{#- The page draws itself from static/assistant/app/ (docs/assistant.md › Page). -#}
+<div class="assistant" data-assistant></div>
 <script type="application/json" id="assistant-config">{{ assistant_config | tojson }}</script>
 {% endblock %}
