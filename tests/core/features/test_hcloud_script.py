@@ -1,5 +1,7 @@
 """The bundled hetzner-cloud skill's script: a root password never reaches the
-output, and a hand-edited expiry label does not break reap, create or list.
+output, a hand-edited expiry label or one undeletable server does not break
+reap, create or list, the reaper's labels cannot be overridden, and remote
+calls that could hang are bounded.
 Its API calls are fakes; nothing reaches Hetzner or runs ssh."""
 import importlib.util
 import json
@@ -20,8 +22,8 @@ def hcloud(tmp_path, monkeypatch):
     return mod
 
 
-def server(sid, expires):
-    return {"id": sid, "name": f"s{sid}", "status": "running", "server_type": {"name": "cx22"},
+def server(sid, expires, protected=False):
+    return {"protection": {"delete": protected}, "id": sid, "name": f"s{sid}", "status": "running", "server_type": {"name": "cx22"},
             "location": {"name": "fsn1"}, "public_net": {"ipv4": {"ip": "203.0.113.9"}, "ipv6": None},
             "created": "2026-11-25T00:00:00Z", "labels": {"managed-by": "fuse", "fuse-expires": expires}}
 
@@ -35,6 +37,64 @@ def test_a_non_numeric_expiry_is_skipped_with_a_warning(hcloud, monkeypatch, cap
     assert deleted == [1]
     assert "non-numeric" in capsys.readouterr().err
     assert hcloud.server_row(servers[1])["expires"] == "-"
+
+
+def test_a_protected_or_undeletable_server_is_skipped_and_list_still_runs(hcloud, monkeypatch, capsys):
+    servers = [server(1, "1", protected=True), server(2, "1"), server(3, "1")]
+    deleted = []
+
+    def delete_server(s):
+        if s["id"] == 2:
+            hcloud.die("DELETE /servers/2 -> HTTP 423 locked")
+        deleted.append(s["id"])
+
+    monkeypatch.setattr(hcloud, "get_all", lambda path, key: servers)
+    monkeypatch.setattr(hcloud, "delete_server", delete_server)
+    assert [s["id"] for s in hcloud.reap(dry_run=False)] == [3]
+    assert deleted == [3]
+    err = capsys.readouterr().err
+    assert "s1 (1) has delete protection" in err and "could not reap expired server s2 (2)" in err
+
+    hcloud.cmd_list(SimpleNamespace(all=False, json=True))
+    assert [row["id"] for row in json.loads(capsys.readouterr().out)] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("label", ["managed-by=me", "fuse-expires=99999999999"])
+def test_create_refuses_a_label_the_reaper_owns(hcloud, monkeypatch, capsys, label):
+    calls = []
+    monkeypatch.setattr(hcloud, "api", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(hcloud, "quote", lambda *a: calls.append(a))
+    args = SimpleNamespace(type="cx22", location="fsn1", no_ipv4=False, yes=True, ttl="2h", label=["team=x", label])
+    with pytest.raises(SystemExit):
+        hcloud.cmd_create(args)
+    assert calls == [] and "is reserved" in capsys.readouterr().err
+
+
+def test_setup_and_background_launch_are_bounded(hcloud, monkeypatch, tmp_path):
+    created = server(7, "99999999999")
+    timeouts = []
+
+    def remote(s, script, timeout=None, capture=False):
+        timeouts.append(timeout)
+        return 0, b"job-1\n"
+
+    monkeypatch.setattr(hcloud, "remote", remote)
+    monkeypatch.setattr(hcloud, "api", lambda method, path, body=None, token=None:
+                        {"action": {}, "server": {"id": 7}} if method == "POST" else {"server": created})
+    monkeypatch.setattr(hcloud, "wait", lambda action: None)
+    monkeypatch.setattr(hcloud, "reap", lambda dry_run: [])
+    monkeypatch.setattr(hcloud, "quote", lambda *a: {"hourly_net": "0.01", "currency": "EUR"})
+    monkeypatch.setattr(hcloud, "ensure_agent_key", lambda: 1)
+    monkeypatch.setattr(hcloud, "wait_ssh", lambda s: True)
+    monkeypatch.setattr(hcloud, "ssh_argv", lambda s: ["ssh", "root@203.0.113.9"])
+    monkeypatch.setattr(hcloud, "find_server", lambda ref: created)
+    setup = tmp_path / "setup.sh"
+    setup.write_text("true\n")
+    hcloud.cmd_create(SimpleNamespace(type="cx22", location="fsn1", no_ipv4=False, no_ipv6=False, yes=True, ttl="2h",
+                                      label=None, no_agent_key=False, ssh_key=None, name="box", image="ubuntu-24.04",
+                                      user_data=None, setup=str(setup), setup_timeout=600, json=True))
+    hcloud.cmd_run(SimpleNamespace(server="box", script=None, command=["--", "make"], bg=True, timeout=None, json=True))
+    assert timeouts == [600, hcloud.LAUNCH_TIMEOUT]
 
 
 def test_create_writes_the_root_password_to_a_private_file_not_the_output(hcloud, monkeypatch, capsys):

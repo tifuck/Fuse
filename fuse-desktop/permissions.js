@@ -15,6 +15,8 @@ function originOf(url) {
 
 function allowPermission(permission, details, appOrigin) {
   details = details || {};
+  if (details.isMainFrame === false) return false;
+  if (originOf(details.requestingUrl || details.requestingOrigin) !== appOrigin) return false;
   if (permission === "openExternal") {
     try {
       return EXTERNAL_PROTOCOLS.has(new URL(details.externalURL).protocol);
@@ -22,8 +24,7 @@ function allowPermission(permission, details, appOrigin) {
       return false;
     }
   }
-  if (!SITE_PERMISSIONS.has(permission) || details.isMainFrame === false) return false;
-  if (originOf(details.requestingUrl || details.requestingOrigin) !== appOrigin) return false;
+  if (!SITE_PERMISSIONS.has(permission)) return false;
   // Dictation needs the microphone; nothing on the site uses the camera.
   const media = details.mediaTypes || (details.mediaType ? [details.mediaType] : []);
   return permission !== "media" || !media.includes("video");

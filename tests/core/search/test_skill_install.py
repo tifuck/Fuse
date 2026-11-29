@@ -75,12 +75,24 @@ def test_a_zipball_redirect_is_followed_to_codeload_and_the_named_skill_is_taken
 
 
 def test_the_zipball_repo_hash_prefix_is_stripped(github):
-    # Unstripped, the root skill's folder would be o-r-1a2b3c/ and take docs/ too.
+    # Unstripped, skills/wanted/ matches no layout and the shallower copy of the name wins.
     github.on(ZIPBALL, httpx.Response(200, content=zipped({
-        "o-r-1a2b3c/SKILL.md": md("wanted"), "o-r-1a2b3c/notes.md": b"n", "o-r-1a2b3c/docs/guide.md": b"g",
+        "o-r-1a2b3c/old/SKILL.md": md("wanted"), "o-r-1a2b3c/old/stale.md": b"s",
+        "o-r-1a2b3c/skills/wanted/SKILL.md": md("wanted"), "o-r-1a2b3c/skills/wanted/notes.md": b"n",
     })))
     files = run(fetch_github_skill("o/r", "wanted", user_id=1))
     assert sorted(files) == ["SKILL.md", "notes.md"] and name_of(files) == "wanted"
+
+
+def test_a_repo_root_skill_keeps_its_subfolders_but_not_other_skills(github):
+    github.on(ZIPBALL, httpx.Response(200, content=zipped({
+        "o-r-1a2b3c/SKILL.md": md("wanted"), "o-r-1a2b3c/notes.md": b"n", "o-r-1a2b3c/scripts/run.py": b"print()",
+        "o-r-1a2b3c/references/guide.md": b"g", "o-r-1a2b3c/skills/other/SKILL.md": md("other"),
+        "o-r-1a2b3c/skills/other/x.md": b"x", "o-r-1a2b3c/.github/workflows/ci.yml": b"on: push",
+        "o-r-1a2b3c/scripts/.cache/x.json": b"{}",
+    })))
+    files = run(fetch_github_skill("o/r", "wanted", user_id=1))
+    assert sorted(files) == ["SKILL.md", "notes.md", "references/guide.md", "scripts/run.py"]
 
 
 def test_one_user_cannot_spend_the_whole_github_budget(github, monkeypatch):
@@ -169,6 +181,20 @@ def test_a_repo_root_skill_never_stands_in_for_another_skill_id():
 
 
 # -- archive limits ----------------------------------------------------------------
+
+def test_an_upload_with_skill_md_at_the_root_keeps_its_scripts():
+    slug, files = skill_install.parse_upload("demo.zip", zipped({"SKILL.md": md("demo"), "scripts/run.sh": b"echo"}))
+    assert slug == "demo" and sorted(files) == ["SKILL.md", "scripts/run.sh"]
+
+
+@pytest.mark.parametrize("extra, error", [
+    ({f"refs/f{i}.md": b"x" for i in range(skill_install.MAX_FILES)}, "too many files"),
+    ({f"refs/f{i}.md": b"x" * 200_000 for i in range(6)}, "skill too large"),
+])
+def test_a_skill_over_the_limits_is_refused_not_installed_in_part(extra, error):
+    with pytest.raises(SkillError, match=error):
+        extract_skill_files({"skills/demo/SKILL.md": md("demo"), **{f"skills/demo/{p}": b for p, b in extra.items()}},
+                            skill_id="demo")
 
 def understated(name, data):
     """A zip whose central directory declares a 1-byte entry."""
