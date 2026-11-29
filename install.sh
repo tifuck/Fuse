@@ -455,10 +455,10 @@ if make -s -C agent >/dev/null 2>&1; then
 else
   warn "could not build the Linux connector (needs make, gcc, libssl-dev); machines can still be added over SSH"
 fi
-if command -v go >/dev/null 2>&1 && make -s -C agent windows macos >/dev/null 2>&1; then
+if command -v go >/dev/null 2>&1 && make -s -C agent windows >/dev/null 2>&1; then
   echo "built the Windows and macOS connectors in agent/dist/"
 else
-  echo "Go 1.25+ not found: skipping the Windows and macOS connectors (make -C agent windows macos)"
+  echo "Go 1.25+ not found: skipping the Windows and macOS connectors (make -C agent windows)"
 fi
 
 say "Step 7/8: Service"
