@@ -3,6 +3,12 @@
 /* Footer: usage + duration. */
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-foot { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 0.35rem 0.55rem; min-height: 2.25rem; margin-top: 0.2rem; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-foot[hidden] { display: none; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-speak { display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--mute); cursor: pointer; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-speak[hidden] { display: none; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-speak:hover, :where(html.is-chat-root[data-chat-view="tail"]) .chat-speak[aria-pressed="true"] { color: inherit; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-speak.is-loading { animation: chat-speak-wait 1s ease-in-out infinite alternate; }
+@keyframes chat-speak-wait { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { :where(html.is-chat-root[data-chat-view="tail"]) .chat-speak.is-loading { animation: none; opacity: 0.6; } }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-foot-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.01em; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-think-body {
   margin: 0.1rem 0 0.35rem;

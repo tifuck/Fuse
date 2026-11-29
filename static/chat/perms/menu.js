@@ -84,7 +84,7 @@ export function createMenu(ctx) {
   const { composer, net, overlays, picker, queue, sync } = ctx;
     const permHost = S.root.querySelector("[data-perm-host]");
 
-    let autoAvailable = Boolean(S.config.openrouter);
+    let autoAvailable = Boolean(S.config.auto);
 
     function permMode() {
     return S.threadBypass ? "bypass" : (S.threadAuto ? "auto" : "ask");
@@ -224,12 +224,12 @@ export function createMenu(ctx) {
       btn.setAttribute("aria-checked", on ? "true" : "false");
       btn.tabIndex = on ? 0 : -1;
       btn.disabled = id === "auto" && !autoAvailable && !on;
-      btn.title = btn.disabled ? "Add an OpenRouter key on Sources to enable Auto." : "";
+      btn.title = btn.disabled ? "Auto needs the local permission judge or an OpenRouter key on Sources." : "";
     });
     const hint = permsMenuEl.querySelector("[data-perms-hint]");
     if (hint) {
       const spec = PERMS_MODES.find((m) => m.id === mode) || PERMS_MODES[0];
-      hint.textContent = spec.hint + (autoAvailable ? "" : " Auto needs an OpenRouter key on Sources.");
+      hint.textContent = spec.hint + (autoAvailable ? "" : " Auto needs the local permission judge or an OpenRouter key on Sources.");
     }
   }
 

@@ -33,7 +33,8 @@ function renderAssistant(msg, live) {
       '<ul class="chat-notice" data-notice role="status" aria-label="Fuse status" hidden></ul>' +
       '<p class="chat-error" data-err hidden></p>' +
       '<div class="chat-error-actions" data-err-actions hidden><button type="button" class="chat-error-continue" data-continue>Continue</button></div>' +
-      '<div class="chat-foot" data-foot hidden><span class="chat-foot-meta" data-meta></span></div>' +
+      '<div class="chat-foot" data-foot hidden><span class="chat-foot-meta" data-meta></span>' +
+      '<button type="button" class="chat-speak" data-speak hidden aria-label="Read aloud" aria-pressed="false" title="Read aloud"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.8 6.2h2.2l3-2.6v8.8l-3-2.6H2.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M10.5 5.6a3.2 3.2 0 0 1 0 4.8M12.3 3.9a5.6 5.6 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button></div>' +
       "</div>";
     article.addEventListener("click", (event) => {
       const summaryBtn = event.target.closest("[data-activity-summary]");

@@ -246,7 +246,8 @@ function replyParts(article) {
     const find = (name) => article.querySelector(`[${name}]`);
     return { flow: find("data-flow"), err: find("data-err"), foot: find("data-foot"), meta: find("data-meta"), notice: find("data-notice"),
       citations: find("data-citations"), sourceGrid: find("data-source-grid"), sourceCount: find("data-source-count"),
-      inline: find("data-artifact-inline-list"), cards: find("data-artifact-cards"), errActions: find("data-err-actions") };
+      inline: find("data-artifact-inline-list"), cards: find("data-artifact-cards"), errActions: find("data-err-actions"),
+      speak: find("data-speak") };
   }
 
 // A live thought is marked clipped once it outgrows its window. Its size is
@@ -755,6 +756,9 @@ function updateAssistant(article, msg, live) {
     } else if (!foot.hidden) {
       foot.hidden = true;
     }
+    // Read aloud shows only where the site's text to speech passed its Test.
+    const speakable = Boolean(window.FuseChatSpeak) && !live && hasOutput && Boolean(String(msg.content || "").trim());
+    if (own.speak && own.speak.hidden === speakable) own.speak.hidden = !speakable;
   }
 
   return { activityEntriesHtml, activityBlockHtml, visibleAssistantError, updateAssistant };

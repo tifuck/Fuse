@@ -64,8 +64,15 @@ complete and pins routing with a golden table.
   (`spec.revoke_upstream` ends the grant upstream where the provider has a call).
 - Probes never run completions on pooled subscriptions: they check quota
   and/or catalog only.
-- Permission auto-approve (`app/jev.py`) asks OpenRouter's decisions API and
-  is available only to users with their own OpenRouter key. It fails closed.
+- Permission auto-approve (`app/jev.py`) asks the local permission judge
+  (/admin/sources#judge, a small model on this network: two yes/no questions,
+  dangerous and exposes secrets, read from the answer token's logprobs) once
+  its admin Test passed, for every user; nothing it judges leaves the network.
+  Without it, only users with their own OpenRouter key get Auto, through
+  OpenRouter's decisions API (TypeSafe Jev). It fails closed.
+- Text to speech (`app/tts.py`, /admin/sources#tts) and the judge are
+  `app/site_services.py` rows like speech to text; both stay off until a Test
+  passes with the saved settings, and a save clears that.
 
 ### Adding a provider
 

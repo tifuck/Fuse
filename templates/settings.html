@@ -242,7 +242,7 @@
   </div>
   {% set perm_modes = [("ask", "Ask"), ("auto", "Auto"), ("bypass", "Bypass")] %}
   <div class="set-row">
-    <div class="set-label"><strong>Default permissions</strong><span>The mode a new chat starts in. A project can set its own in its settings. Auto needs an OpenRouter key.</span></div>
+    <div class="set-label"><strong>Default permissions</strong><span>The mode a new chat starts in. A project can set its own in its settings. Auto needs the local permission judge or an OpenRouter key.</span></div>
     <div class="set-control">
       {% for field, label in [("default_chat_permissions", "New chats"), ("default_project_permissions", "New project sessions")] %}
       <div class="set-inline">

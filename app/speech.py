@@ -10,19 +10,18 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 import time
 import wave
 
 import httpx
 
-from . import accounts, db
+from . import site_services
 from .config import settings
-from .crypto import encrypt
 from .sources import http_pool
 from .sources.openai_compat import _v1
 
 TYPE = "speech"
+NAME = "Speech to text"
 # One request's audio. The browser cuts longer dictation at pauses.
 MAX_SECONDS = 30
 ASR_TASK = "automatic-speech-recognition"
@@ -33,43 +32,22 @@ class SpeechError(Exception):
 
 
 def _row():
-    return db.fetchone("SELECT * FROM sources WHERE type=?", (TYPE,))
+    return site_services.row(TYPE)
 
 
-def _cfg(row) -> dict:
-    try:
-        cfg = json.loads((row or {}).get("config") or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return cfg if isinstance(cfg, dict) else {}
-
-
-def _key(source_id: int) -> str:
-    cred = db.fetchone("SELECT secret FROM credentials WHERE source_id=? AND disabled=0", (source_id,))
-    return accounts.cred_secret(cred) if cred else ""
+_cfg = site_services.cfg
+_key = site_services.key
 
 
 def ensure_source() -> int:
-    row = _row()
-    if row:
-        return row["id"]
-    with db.tx() as conn:
-        conn.execute(
-            "INSERT INTO sources (type, name, enabled, config, created_at) VALUES (?,?,?,?,?)",
-            (TYPE, "Speech to text", 0, "{}", db.now()),
-        )
-        return db.last_id(conn)
+    return site_services.ensure(TYPE, NAME)
 
 
 def _config() -> dict | None:
     """The live backend, or None while speech is off or not set up."""
     if not settings.speech_enabled:
         return None
-    row = _row()
-    cfg = _cfg(row)
-    if not row or not row["enabled"] or not cfg.get("base_url") or not cfg.get("model"):
-        return None
-    return {**cfg, "key": _key(row["id"])}
+    return site_services.live(TYPE, tested=False)
 
 
 def available() -> bool:
@@ -77,35 +55,11 @@ def available() -> bool:
 
 
 def admin_view() -> dict:
-    sid = ensure_source()
-    row = db.fetchone("SELECT * FROM sources WHERE id=?", (sid,))
-    return {
-        "id": sid,
-        "enabled": bool(row["enabled"]),
-        "cfg": _cfg(row),
-        "key_set": bool(db.fetchone("SELECT id FROM credentials WHERE source_id=?", (sid,))),
-    }
+    return site_services.admin_view(TYPE, NAME)
 
 
 def save(*, base_url: str, model: str, api_key: str, verify: bool, enabled: bool) -> None:
-    sid = ensure_source()
-    cfg = {"base_url": base_url, "model": model, "verify": 1 if verify else 0}
-    with db.tx() as conn:
-        conn.execute("UPDATE sources SET config=?, enabled=? WHERE id=?", (json.dumps(cfg), 1 if enabled else 0, sid))
-        if api_key:
-            kept = conn.execute("SELECT id FROM credentials WHERE source_id=? ORDER BY id LIMIT 1", (sid,)).fetchone()
-            if kept:
-                conn.execute("DELETE FROM credentials WHERE source_id=? AND id<>?", (sid, kept["id"]))
-                conn.execute(
-                    "UPDATE credentials SET label=?, secret=?, extra=?, disabled=0 WHERE id=?",
-                    ("speech", encrypt(api_key), encrypt("{}"), kept["id"]),
-                )
-            else:
-                conn.execute(
-                    """INSERT INTO credentials (source_id, label, secret, extra, week_start, donated_by, created_at)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (sid, "speech", encrypt(api_key), encrypt("{}"), db.iso_week_start(), None, db.now()),
-                )
+    site_services.save(TYPE, NAME, base_url=base_url, model=model, api_key=api_key, verify=verify, enabled=enabled)
 
 
 def check_wav(body: bytes) -> None:
@@ -163,8 +117,7 @@ async def transcribe(audio: bytes) -> str:
     return await _post(cfg, cfg["key"], audio)
 
 
-def _check(name: str, ok: bool, detail: str) -> dict:
-    return {"name": name, "ok": ok, "detail": detail[:240], "skip": False}
+_check = site_services.check
 
 
 async def probe() -> dict:

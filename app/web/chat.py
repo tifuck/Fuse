@@ -7,11 +7,11 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from .. import artifacts, changelog, code_mode, speech, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, model_caps, permissions as permissions_mod, skills, vault, context_meter
+from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, model_caps, permissions as permissions_mod, skills, vault, context_meter
 from ..config import settings
 from ..search import egress
 from ..security import limiter
-from ..sources import openrouter as openrouter_mod, pool_badge
+from ..sources import pool_badge
 from .deps import (
     _chat_auth,
     _chat_validation_error,
@@ -81,8 +81,9 @@ async def chat_page(request: Request):
                 "coding": bool(agent_settings.get("agent_coding")),
                 # The per-chat code mode switch shows only where run_code can run.
                 "code_mode": code_mode.available(),
-                "openrouter": bool(openrouter_mod.user_has_openrouter(user["id"])),
+                "auto": jev.user_can_auto(user["id"]),
                 "speech": speech.available(),
+                "tts": tts.available(),
                 "web": web,
                 # Until web search is set up, its card asks a while after the
                 # page opens, worded by whether there is a machine to pick.

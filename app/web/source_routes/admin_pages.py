@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
-from ... import db, speech, stats
+from ... import db, jev, speech, stats, tts
 from ...config import settings
 from ...sources import TYPES
 from ...sources import chatgpt as chatgpt_mod
@@ -175,6 +175,8 @@ def _admin_sources_ctx(error: str | None = None, notice: str | None = None, olla
         "extras": extras,
         "extra_counts": extra_counts,
         "speech": speech.admin_view() if settings.speech_enabled else None,
+        "tts": tts.admin_view(),
+        "judge": jev.admin_view(),
         "error": error,
         "notice": notice,
         "types": TYPES,

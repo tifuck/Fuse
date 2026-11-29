@@ -824,7 +824,7 @@ def update_thread(
         from . import jev
 
         if not jev.user_can_auto(user_id):
-            raise ChatValidationError("auto-approve needs an OpenRouter key on /sources", 409)
+            raise ChatValidationError("auto-approve needs the local permission judge or an OpenRouter key on /sources", 409)
 
     # Before the transaction: the bytes come from another connection.
     messages = chat_images.restore_messages(user_id, messages)

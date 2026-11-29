@@ -664,12 +664,6 @@ export function create(deps) {
   }
 
   // Reply actions under a finished turn: copy, fork, pin, read aloud.
-  let speaking = null;
-  function stopSpeaking() {
-    speaking?.setAttribute("aria-pressed", "false");
-    speaking = null;
-  }
-
   async function turnAction(btn) {
     const kind = btn.dataset.themeTurnAct;
     const turn = btn.closest(".chat-turn");
@@ -685,16 +679,8 @@ export function create(deps) {
       }
     } else if (kind === "fork" || kind === "pin") {
       act(kind);
-    } else if (kind === "speak" && "speechSynthesis" in window) {
-      const again = speaking === btn;
-      speechSynthesis.cancel();
-      stopSpeaking();
-      if (again || !text) return;
-      const say = new SpeechSynthesisUtterance(text);
-      say.onend = say.onerror = () => { if (speaking === btn) stopSpeaking(); };
-      speaking = btn;
-      btn.setAttribute("aria-pressed", "true");
-      speechSynthesis.speak(say);
+    } else if (kind === "speak") {
+      window.FuseChatSpeak?.toggle(btn, text);
     }
   }
 

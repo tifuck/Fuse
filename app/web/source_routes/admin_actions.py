@@ -7,7 +7,7 @@ import asyncio
 import json
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from ... import accounts, db, speech
+from ... import accounts, db, jev, speech, tts
 from ...crypto import encrypt
 from ...providers import registry
 from ...security import allowed_base_url, limiter
@@ -351,6 +351,10 @@ async def admin_source_test(request: Request, source_id: int):
         return JSONResponse({"ok": False, "error": "Unknown source", "checks": []}, status_code=404)
     if row.get("type") == speech.TYPE:
         result = await speech.probe()
+    elif row.get("type") == tts.TYPE:
+        result = await tts.probe()
+    elif row.get("type") == jev.TYPE:
+        result = await jev.probe()
     else:
         result = await probe_source(source_id)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
