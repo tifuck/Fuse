@@ -824,7 +824,7 @@ def update_thread(
         from . import jev
 
         if not jev.user_can_auto(user_id):
-            raise ChatValidationError("auto-approve needs an OpenRouter key on /sources", 409)
+            raise ChatValidationError("auto-approve needs the local permission judge or an OpenRouter key on /sources", 409)
 
     # Before the transaction: the bytes come from another connection.
     messages = chat_images.restore_messages(user_id, messages)
@@ -1161,7 +1161,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         state = ctxmod.invalidate_edited_checkpoints(state, stored_msgs, msgs)
         previous = state.get("meter") or {}
         from . import chat_history
-        replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state)
+        replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state, kind=row["kind"])
         state["meter"] = context_meter.standing_meter(
             chat_history.for_model(replay, new_model), model=new_model,
             override=state.get("window_override") or (

@@ -5,9 +5,9 @@ import logging
 
 import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from .. import speech
+from .. import jev, speech, tts
 from ..config import settings
 from ..security import allowed_base_url, limiter
 from .deps import _chat_auth, _notices, render, require_admin
@@ -68,15 +68,95 @@ def admin_speech_save(
 
     url, name, key = base_url.strip(), model.strip()[:200], api_key.strip()
     on = enabled in ("1", "on", "true")
-    error = None
-    if url and not allowed_base_url(url, allow_private=True):
-        error = "Base URL must be http(s) and not a metadata host."
-    elif len(key) > 4096 or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in key):
-        error = "API key must be at most 4096 valid characters."
-    elif on and not (url and name):
-        error = "Set a base URL and a model before turning speech to text on."
+    error = _form_error(url, name, key, on, "speech to text")
     if error:
         return render(request, "admin_sources.html", user, **_admin_sources_ctx(error=error), status_code=400)
     speech.save(base_url=url, model=name, api_key=key, verify=insecure not in ("1", "on", "true"), enabled=on)
     _notices[user["id"]] = "Speech to text saved."
     return RedirectResponse("/admin/sources#speech", status_code=303)
+
+
+def _form_error(url: str, name: str, key: str, on: bool, what: str) -> str | None:
+    if url and not allowed_base_url(url, allow_private=True):
+        return "Base URL must be http(s) and not a metadata host."
+    if len(key) > 4096 or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in key):
+        return "API key must be at most 4096 valid characters."
+    if on and not (url and name):
+        return f"Set a base URL and a model before turning {what} on."
+    return None
+
+
+@router.post("/speech/speak")
+async def speech_speak(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not await asyncio.to_thread(tts.available):
+        return _fail("Text to speech is off.", 404)
+    if not limiter.allow(f"tts:{user['id']}", 30, 60):
+        return _fail("Too many read-aloud requests. Wait a moment.", 429)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _fail("Send JSON with the text to read.", 400)
+    text = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(text, str) or not text.strip() or len(text) > 200_000:
+        return _fail("Send the text to read.", 400)
+    try:
+        audio, kind = await tts.synthesize(text)
+    except tts.SpeechError as exc:
+        logger.warning("Text to speech failed: %s", exc)
+        return _fail("The speech server could not read that.", 502)
+    except httpx.HTTPError as exc:
+        logger.warning("Text to speech failed: %s", str(exc) or type(exc).__name__)
+        return _fail("The speech server did not answer.", 502)
+    return Response(audio, media_type=kind, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/admin/tts")
+def admin_tts_save(
+    request: Request,
+    base_url: str = Form(""),
+    api_key: str = Form(""),
+    model: str = Form(""),
+    voice: str = Form(""),
+    enabled: str = Form("0"),
+    insecure: str = Form("0"),
+):
+    user, redir = require_admin(request)
+    if redir:
+        return redir
+    from .source_routes.admin_pages import _admin_sources_ctx
+
+    url, name, key, said = base_url.strip(), model.strip()[:200], api_key.strip(), voice.strip()[:80]
+    on = enabled in ("1", "on", "true")
+    error = _form_error(url, name, key, on, "text to speech")
+    if error:
+        return render(request, "admin_sources.html", user, **_admin_sources_ctx(error=error), status_code=400)
+    tts.save(base_url=url, model=name, voice=said, api_key=key, verify=insecure not in ("1", "on", "true"), enabled=on)
+    _notices[user["id"]] = "Text to speech saved. Run Test to turn Read aloud on."
+    return RedirectResponse("/admin/sources#tts", status_code=303)
+
+
+@router.post("/admin/judge")
+def admin_judge_save(
+    request: Request,
+    base_url: str = Form(""),
+    api_key: str = Form(""),
+    model: str = Form(""),
+    enabled: str = Form("0"),
+    insecure: str = Form("0"),
+):
+    user, redir = require_admin(request)
+    if redir:
+        return redir
+    from .source_routes.admin_pages import _admin_sources_ctx
+
+    url, name, key = base_url.strip(), model.strip()[:200], api_key.strip()
+    on = enabled in ("1", "on", "true")
+    error = _form_error(url, name, key, on, "the permission judge")
+    if error:
+        return render(request, "admin_sources.html", user, **_admin_sources_ctx(error=error), status_code=400)
+    jev.save(base_url=url, model=name, api_key=key, verify=insecure not in ("1", "on", "true"), enabled=on)
+    _notices[user["id"]] = "Permission judge saved. Run Test to put Auto mode on it."
+    return RedirectResponse("/admin/sources#judge", status_code=303)

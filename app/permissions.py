@@ -10,9 +10,10 @@ it asks, and Allow always grants that one file, never its directory.
 Unattended runs (scheduled/auto) never ask: gated actions deny with an
 explanatory error. Bypass is live per-thread state
 read at gate time, so toggling it applies instantly to running subagents.
-Auto-approve (Jev) sits next to bypass, also read live: every call that would
-ask, shell commands included, goes to Jev first when the user has an
-OpenRouter key, and only a dangerous or unanswered verdict shows the card.
+Auto-approve (app/jev.py) sits next to bypass, also read live: every call
+that would ask, shell commands included, goes to the judge first (the local
+one once its admin Test passed, else Jev for a user with an OpenRouter key),
+and only a dangerous or unanswered verdict shows the card.
 Denylist hits and commands carrying a protected value (secret_guard) never go
 to Jev: they wait for the user. Turning Auto on while a card waits sends that
 ask to Jev too.

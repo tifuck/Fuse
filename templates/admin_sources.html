@@ -15,6 +15,8 @@
   <a href="#keyed">API-key providers</a>
   <a href="#compat">OpenAI-compatible</a>
   {% if speech %}<a href="#speech">Speech to text</a>{% endif %}
+  <a href="#tts">Text to speech</a>
+  <a href="#judge">Permission judge</a>
 </nav>
 
 <section class="panel" id="providers">
@@ -119,6 +121,81 @@
   </form>
 </section>
 {% endif %}
+
+<section class="panel" id="tts">
+  <div class="account-head">
+    <div>
+      <p class="eyebrow">Read aloud</p>
+      <h2>Text to speech</h2>
+    </div>
+    <div class="head-actions">
+      {% if tts.enabled and tts.cfg.get('tested') %}<span class="badge on">On</span>{% elif tts.enabled %}<span class="badge off">Not tested</span>{% else %}<span class="badge off">Off</span>{% endif %}
+      <button type="button" class="btn ghost sm probe" data-source="{{ tts.id }}">Test</button>
+    </div>
+  </div>
+  <div class="probe-out hidden" id="probe-{{ tts.id }}"></div>
+  <p class="aside">One OpenAI-compatible <code>/v1/audio/speech</code> server for every account, such as <a href="https://speaches.ai/">Speaches</a> with Kokoro. Replies get a Read aloud button once this is enabled and its Test passes; saving turns it off until the next Test. Code blocks, tables, links and long paths are skipped or shortened before reading.</p>
+  <form method="post" action="/admin/tts" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Base URL
+      <input name="base_url" value="{{ tts.cfg.get('base_url', '') }}" placeholder="https://tts.example.com:8000/v1">
+    </label>
+    <label>API key
+      <input name="api_key" type="password" autocomplete="off" placeholder="{% if tts.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+    </label>
+    <label>Model
+      <input name="model" value="{{ tts.cfg.get('model', '') }}" placeholder="speaches-ai/Kokoro-82M-v1.0-ONNX">
+    </label>
+    <label>Voice
+      <input name="voice" value="{{ tts.cfg.get('voice', '') }}" placeholder="af_heart">
+    </label>
+    <label class="check">
+      <input type="checkbox" name="insecure" value="1"{% if tts.cfg and not tts.cfg.get('verify', 1) %} checked{% endif %}>
+      Skip TLS verify (self-signed / curl -k)
+    </label>
+    <label class="check">
+      <input type="checkbox" name="enabled" value="1"{% if tts.enabled %} checked{% endif %}>
+      Enabled — show Read aloud on replies for every user once tested
+    </label>
+    <button type="submit" class="btn">Save text to speech</button>
+  </form>
+</section>
+
+<section class="panel" id="judge">
+  <div class="account-head">
+    <div>
+      <p class="eyebrow">Auto mode</p>
+      <h2>Permission judge</h2>
+    </div>
+    <div class="head-actions">
+      {% if judge.enabled and judge.cfg.get('tested') %}<span class="badge on">On</span>{% elif judge.enabled %}<span class="badge off">Not tested</span>{% else %}<span class="badge off">Off</span>{% endif %}
+      <button type="button" class="btn ghost sm probe" data-source="{{ judge.id }}">Test</button>
+    </div>
+  </div>
+  <div class="probe-out hidden" id="probe-{{ judge.id }}"></div>
+  <p class="aside">A small model on an OpenAI-compatible <code>/v1/chat/completions</code> server on this network that returns logprobs, such as llama.cpp with Qwen3-4B-Instruct. Once enabled and its Test passes, it decides Auto mode's asks for every user, in place of Jev over OpenRouter, so commands and paths never leave the network. Saving turns it off until the next Test.</p>
+  <form method="post" action="/admin/judge" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Base URL
+      <input name="base_url" value="{{ judge.cfg.get('base_url', '') }}" placeholder="https://judge.example.com:11437/v1">
+    </label>
+    <label>API key
+      <input name="api_key" type="password" autocomplete="off" placeholder="{% if judge.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+    </label>
+    <label>Model
+      <input name="model" value="{{ judge.cfg.get('model', '') }}" placeholder="qwen3-4b-instruct-2507">
+    </label>
+    <label class="check">
+      <input type="checkbox" name="insecure" value="1"{% if judge.cfg and not judge.cfg.get('verify', 1) %} checked{% endif %}>
+      Skip TLS verify (self-signed / curl -k)
+    </label>
+    <label class="check">
+      <input type="checkbox" name="enabled" value="1"{% if judge.enabled %} checked{% endif %}>
+      Enabled — judge Auto mode for every user once tested
+    </label>
+    <button type="submit" class="btn">Save permission judge</button>
+  </form>
+</section>
 
 <section class="panel" id="ollama">
   <div class="account-head">

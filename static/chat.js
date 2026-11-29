@@ -21,6 +21,7 @@ import { createComposer } from './chat/composer.js';
 import { createTurns } from './chat/turns.js';
 import { createBoot } from './chat/boot.js';
 import { createDictation } from './chat/dictation.js';
+import { createSpeak } from './chat/speak.js';
 import { createHostStats } from './chat/hoststats.js';
 import { createTerminal } from './chat/terminal.js';
 import { bindPool, placePool } from './chat/poolbadge.js';
@@ -462,6 +463,16 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   });
 
   const dictation = S.config.speech ? createDictation({ picker }) : null;
+  // Read aloud, for every view: Desktop's reply action calls it, Console and
+  // Tail draw a [data-speak] button in the reply's foot.
+  const speak = S.config.tts ? createSpeak({ picker }) : null;
+  if (speak) {
+    window.FuseChatSpeak = speak;
+    S.root.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-speak]");
+      if (btn) speak.toggle(btn, btn.closest("article")?._message?.content || "");
+    });
+  }
 
   assistantEntry.start();
 

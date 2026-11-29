@@ -252,19 +252,20 @@ def _projected(rows, state):
     return projected, (0 if projected == rows else None)
 
 
-def build(conn, user_id, thread_id, messages, state, *, retained=None, model="", cutoffs_out=None):
+def build(conn, user_id, thread_id, messages, state, *, retained=None, model="", cutoffs_out=None, kind=None):
     """Return canonical replay rows and provenance for exactly these display rows.
 
     cutoffs_out, when given, receives the exact display/provider boundaries
     (a display row index and the provider rows sent before it) that this
     replay vouches for: inherited ones within the reused prefix plus one per
     user row appended after it. finalize retains them so a Retry, Edit or
-    Undo that trims the tail reuses the exact bytes already sent.
+    Undo that trims the tail reuses the exact bytes already sent. kind: the
+    thread's kind, when the caller has it.
     """
     from . import assistant_memory, chats, context_compact as context
 
     rows = _retained_display(messages)
-    state = assistant_memory.overlay(conn, user_id, thread_id, state, rows)
+    state = assistant_memory.overlay(conn, user_id, thread_id, state, rows, kind=kind)
     inherited = []
     offset = None
     info = {"mode": "full", "recovered_turns": 0, "trace_fallbacks": 0}

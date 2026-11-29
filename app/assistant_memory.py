@@ -123,6 +123,21 @@ def _index(messages: list[dict], ident) -> int | None:
     return next((i for i, msg in enumerate(messages) if ident and msg.get("id") == ident), None)
 
 
+def fold_index(conn, thread_id, messages: list[dict], memory) -> int | None:
+    """Index of the newest row the log covers: its fold point, else (an edit
+    removed that row) the newest row archived at or before through_seq, else
+    None."""
+    if memory is None:
+        return None
+    found = _index(messages, memory["through_id"])
+    if found is not None or not memory["through_seq"]:
+        return found
+    seqs = _by_id(conn, thread_id, [msg["id"] for msg in messages if msg.get("id")], "seq")
+    covered = [i for i, msg in enumerate(messages)
+               if msg.get("id") in seqs and seqs[msg["id"]]["seq"] <= memory["through_seq"]]
+    return covered[-1] if covered else None
+
+
 def trim_cut(messages: list[dict], through: int | None) -> int:
     """How many head rows a completed turn may drop: down to TRIM_TO once past
     TRIM_AT, at a user row, never past the fold point (so only folded,
@@ -157,9 +172,9 @@ def settle(conn, user_id, thread_id, messages: list[dict], *, trim: bool) -> tup
     (thread row locked): archive its rows, trim the blob when trim (completed
     turns only), and say whether a fold is due. Returns (messages, rows cut,
     fold due)."""
-    memory = conn.execute("SELECT through_id FROM assistant_memory WHERE thread_id=? AND user_id=?",
+    memory = conn.execute("SELECT through_id,through_seq FROM assistant_memory WHERE thread_id=? AND user_id=?",
                           (thread_id, user_id)).fetchone()
-    through = _index(messages, memory["through_id"]) if memory else None
+    through = fold_index(conn, thread_id, messages, memory)
     unfolded = messages[through + 1:] if through is not None else messages
     _archive(conn, user_id, thread_id, unfolded)
     cut = trim_cut(messages, through) if trim else 0
@@ -175,25 +190,31 @@ def shift_cutoffs(request: dict, cut: int) -> dict:
 
 # --- the log in the model request ---
 
-def overlay(conn, user_id, thread_id, state: dict, messages: list[dict]) -> dict:
+def overlay(conn, user_id, thread_id, state: dict, messages: list[dict], kind=None) -> dict:
     """The compaction state an assistant thread with memory projects from: its
-    log as the one checkpoint (chat_history.build)."""
-    if thread_id is None:
+    log as the one checkpoint (chat_history.build). kind: the thread's, when
+    the caller has it (saves a read on every other chat's turn)."""
+    if thread_id is None or kind not in (None, "assistant"):
         return state
-    thread = conn.execute("SELECT kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
-    if thread is None or thread["kind"] != "assistant":
-        return state
-    memory = conn.execute("SELECT log,through_id,version FROM assistant_memory WHERE thread_id=? AND user_id=?",
+    if kind is None:
+        thread = conn.execute("SELECT kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
+        if thread is None or thread["kind"] != "assistant":
+            return state
+    memory = conn.execute("SELECT log,through_id,through_seq,version FROM assistant_memory WHERE thread_id=? AND user_id=?",
                           (thread_id, user_id)).fetchone()
     if memory is None or not (memory["log"] or "").strip():
         return state
     checkpoint = {"id": f"memory-{memory['version']}", "summary": memory["log"], "strategy": "rolling",
                   "trigger": "auto", "provider": False}
-    if _index(messages, memory["through_id"]) is not None:
-        checkpoint["through_message_id"] = memory["through_id"]
-    else:
-        # The fold point was edited away: the log precedes the whole blob.
+    through = fold_index(conn, thread_id, messages, memory)
+    if through is None:
+        # Nothing the log covers is left: it precedes the whole blob.
         checkpoint["id"] += "-all"
+    else:
+        checkpoint["through_message_id"] = messages[through]["id"]
+        if messages[through]["id"] != memory["through_id"]:
+            # The fold point was edited away: the newest covered row stands in.
+            checkpoint["id"] += "@" + messages[through]["id"]
     return {**state, "checkpoints": [checkpoint]}
 
 
@@ -226,9 +247,9 @@ def _plan(user_id, thread_id) -> dict | None:
     messages = chats.parse_messages(thread["messages"])
     memory = db.fetchone("SELECT log,through_id,through_seq,version FROM assistant_memory WHERE thread_id=? AND user_id=?",
                          (thread_id, user_id))
-    log, through_id, through_seq, version = ((memory["log"], memory["through_id"], memory["through_seq"], memory["version"])
-                                             if memory else ("", "", 0, 0))
-    through = _index(messages, through_id)
+    log, through_seq, version = (memory["log"], memory["through_seq"], memory["version"]) if memory else ("", 0, 0)
+    with db.tx() as conn:
+        through = fold_index(conn, thread_id, messages, memory)
     rows = messages[through + 1:] if through is not None else messages
     if not _over(rows, TAIL_TOKENS_HIGH, TAIL_ROWS_HIGH):
         return None

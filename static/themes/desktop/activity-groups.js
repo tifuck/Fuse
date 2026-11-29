@@ -42,7 +42,7 @@ function agoText(at) {
     return when.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
 function turnActionsHtml(msg, latest) {
-    const shown = TURN_ACTIONS.filter(([kind]) => kind === "copy" || (kind === "speak" ? "speechSynthesis" in window
+    const shown = TURN_ACTIONS.filter(([kind]) => kind === "copy" || (kind === "speak" ? Boolean(window.FuseChatSpeak)
       : !msg.noActions && (kind !== "fork" || latest)));
     const buttons = shown.map(([kind, label, icon]) =>
       `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${label}" title="${label}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${icon}</svg></button>`).join("");
