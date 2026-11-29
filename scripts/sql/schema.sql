@@ -883,12 +883,14 @@ CREATE TABLE `tool_stats_hourly` (
   `model` varchar(255) NOT NULL,
   `status` varchar(16) NOT NULL,
   `kind` varchar(32) NOT NULL,
+  `sig` varchar(128) NOT NULL DEFAULT '',
   `calls` bigint(20) NOT NULL DEFAULT 0,
   `total_ms` bigint(20) NOT NULL DEFAULT 0,
   `max_ms` bigint(20) NOT NULL DEFAULT 0,
+  `in_chars` bigint(20) NOT NULL DEFAULT 0,
   `out_chars` bigint(20) NOT NULL DEFAULT 0,
   `truncated` bigint(20) NOT NULL DEFAULT 0,
-  PRIMARY KEY (`hour`,`tool`,`phase`,`model`,`status`,`kind`),
+  PRIMARY KEY (`hour`,`tool`,`phase`,`model`,`status`,`kind`,`sig`),
   KEY `tool_stats_hourly_tool` (`tool`,`hour`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;

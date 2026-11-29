@@ -336,7 +336,7 @@ async def run_tools(
             await _run_job(job, phase)
         finally:
             tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", model=stats_model,
-                              latency_ms=int((time.monotonic() - started) * 1000))
+                              latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""))
 
     async def _run_job(job: ToolJob, phase: str):
         started = time.monotonic()
@@ -457,6 +457,7 @@ async def run_tools(
                     bound=await asyncio.to_thread(_bound_alias, user_id, bound),
                     # Code-only stays code-only when run_code cannot run: the agent retries it or tells the user.
                     only=bool(session and session.get("code_only")),
+                    model=stats_model,
                 )
             elif not job.parent and session and session.get("code_only") and job.name in code_mode.CODE_ONLY_HIDDEN:
                 # A code-only agent's file and shell tools exist only inside run_code.
@@ -712,7 +713,8 @@ async def run_tools(
                                                "error": "Tool failed."}
             trace = dict(trace)
             latency_ms = int((time.monotonic() - started) * 1000)
-            tool_stats.record(name, trace, phase="code_bg", model=stats_model, latency_ms=latency_ms)
+            tool_stats.record(name, trace, phase="code_bg", model=stats_model, latency_ms=latency_ms,
+                              in_chars=len(child.arguments))
             # Nothing shows a picture once the turn has gone on.
             if trace.pop("image", None) is not None:
                 text = (text or "") + ("\n[Image unavailable: run_code moved to the background, so no picture is shown; "
@@ -778,7 +780,7 @@ async def run_tools(
                         "id": j.event_id,
                     }
                     j.done = True
-                    tool_stats.record(j.name, j.trace, model=stats_model)
+                    tool_stats.record(j.name, j.trace, model=stats_model, in_chars=len(j.arguments or ""))
                     await _record_failure(
                         job=j,
                         trace=j.trace,
@@ -845,7 +847,8 @@ async def run_tools(
                          if k in ("host", "path", "command", "cwd", "description", "code")}
                 j.trace = {"name": j.name, **shown, "status": "error", "kind": "not_run", "error": j.text, "id": j.event_id}
                 j.done = True
-                tool_stats.record(j.name, j.trace, phase="code" if j.parent else "", model=stats_model)
+                tool_stats.record(j.name, j.trace, phase="code" if j.parent else "", model=stats_model,
+                                  in_chars=len(j.arguments or ""))
                 await persist_now()
                 emit({"event": "tool", **j.trace})
 

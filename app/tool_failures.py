@@ -347,9 +347,18 @@ GUIDE = (
     "is the real tool Fuse proposed back to the model, and error contains the exact corrective "
     "reply — repeated failures where suggestion is set mean the model ignored the correction. "
     "Group by fingerprint to find common failures. rates counts every call, successes too "
-    "(app/tool_stats.py: per tool, model and phase, no content): failure_rate is error / (ok + error); "
-    "interrupted (a stop) and not_run (held back by the step gate) are counted apart, and phase 'code' "
-    "is the calls run_code snippets made."
+    "(app/tool_stats.py, no content): by_tool, by_model and by_phase ('direct', 'code' = calls run_code "
+    "snippets made, 'code_bg' = calls made after a snippet moved to the background) with failure_rate = "
+    "error / (ok + error + exit) and exit_rate = exit / the same (exit: a command that ran and exited non-zero, "
+    "kind its exit code's bucket, 127 = command not found); refused = helper calls run_code refused before they "
+    "ran (kind: unknown_helper, bad_args, args_too_big, ...); not_run = held back after an earlier failure; "
+    "jobs = how background commands and monitors ended; issues = the commonest non-ok outcomes with a scrubbed "
+    "signature (an error's first line without quoted text, paths, numbers or ids; for exits and sh failures "
+    "the program) and the models that hit them; notes = what run_code counted beside calls (promise_text = a "
+    "call's result used without await, calls_stopped = calls not awaited, helper_shadowed, no_value, value_cut, "
+    "kernel_restart, detached, ...) and tips.* = the harness tips models needed (wrap = run_code passing one "
+    "call through, page = run_code steps with no call, ack = lone steps whose result was not needed, code = "
+    "single direct calls that a snippet should batch)."
 )
 
 
