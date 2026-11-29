@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, speech
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
+from .models import _models_page_families
 
 router = APIRouter()
 
@@ -23,8 +24,13 @@ async def assistant_page(request: Request):
     if redir:
         return redir
     data = await asyncio.to_thread(assistant.state, user["id"])
+    available, _locked = await _models_page_families(user)
+    # models: what the settings sheet offers, from the same source as /chat's picker.
+    models = [{"type": group["type"], "title": group["title"],
+               "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in group["models"]]}
+              for group in available]
     # speech: the chat page's rule (app/web/chat.py), so hold-to-talk shows only where it works.
-    config = {**data, "csrf": ensure_csrf(request), "speech": speech.available()}
+    config = {**data, "models": models, "csrf": ensure_csrf(request), "speech": speech.available()}
     return render(request, "assistant.html", user, assistant_config=config, assistant_label=assistant.ASSISTANT_LABEL)
 
 
@@ -57,7 +63,8 @@ async def assistant_profile(request: Request):
         profile = await asyncio.to_thread(assistant.update_profile, user["id"], raw)
     except assistant.AssistantError as exc:
         raise HTTPException(exc.status_code, exc.detail) from None
-    return JSONResponse({"profile": profile}, headers=_NO_STORE)
+    model = await asyncio.to_thread(assistant_brain.default_model, user["id"])
+    return JSONResponse({"profile": profile, "model": model}, headers=_NO_STORE)
 
 
 @router.get("/assistant/brief")

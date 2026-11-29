@@ -206,20 +206,28 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
   401 when signed out, errors are `{"detail": "..."}` with 422, 404 or 400):
   - `GET /assistant` renders `assistant.html` with `assistant_config`
-    `{profile, board, thread, csrf, speech}` (as `/assistant/state` plus the
-    CSRF token and whether speech to text is on, the chat page's rule).
+    `{profile, board, thread, model, models, csrf, speech}` (as
+    `/assistant/state` plus the models the user can pick, the CSRF token and
+    whether speech to text is on, the chat page's rule). `models` is
+    `[{type, title, models: [{id, name}]}]`, one group per provider, from the
+    same source as `/chat`'s picker (`_models_page_families`).
     Page markup is wave 2's.
   - `GET /start` (the web app manifest's `start_url`) redirects (303) a
     signed-in user to `/assistant`, or to `/chat` when `open_on` is `chat`;
     signed out, to `/login?next=/start`.
-  - `GET /assistant/state` -> `{profile, board, thread}`: `profile` is
+  - `GET /assistant/state` -> `{profile, board, thread, model}`: `profile` is
     `{name, avatar, settings, setup_done, created_at, updated_at}` (avatar
     the normalized spec, settings the full settings JSON), `board` as
-    above, `thread` `{id}` with the thread's public id.
-  - `PATCH /assistant/profile` with any of `{name, settings, setup_done}`
-    -> `{profile}`. `name` is trimmed, 1 to 40 characters; `settings`
-    replaces only the keys sent, `features` merges key by key, `projects`
-    replaces the whole map. Emits `assistant.updated`.
+    above, `thread` `{id}` with the thread's public id, `model` the model
+    the assistant uses (`assistant_brain.default_model`: its thread's model,
+    else the user's latest chat's; `""` when there is none).
+  - `PATCH /assistant/profile` with any of `{name, settings, setup_done, model}`
+    -> `{profile, model}` (`model` as in `/assistant/state`). `name` is
+    trimmed, 1 to 40 characters; `settings` replaces only the keys sent,
+    `features` merges key by key, `projects` replaces the whole map;
+    `model` is trimmed, 1 to 200 characters, and is written to the
+    assistant thread's `chat_threads.model` (the thread is made first if
+    needed). Emits `assistant.updated`.
   - `PUT /assistant/avatar` with the spec as the body -> `{profile}`
     (normalized). Emits `assistant.updated`.
   - Event `assistant.updated`: `{profile}`, no thread.
@@ -412,8 +420,27 @@ The assistant is a relay and a steward, not a second user.
   5. Features: brief, notifications, answer permission asks (off), memory.
   6. Done: lands on the brief.
   All of it stays editable from the page's settings sheet.
+- **Model.** Every turn the page starts sends `model` (the config's or
+  state's `model`; a steer does not, it joins the running turn). With no
+  model at all the page sends nothing: it says "Pick a model for <name> in
+  Settings" and opens the settings sheet on its Model page. That page lists
+  `models` by provider as radio choices (with a filter above more than 12)
+  and saves a pick at once with `PATCH /assistant/profile {model}`.
 - Thumb-first: every action in the lower half, 44 px targets, swipe a card
   for Open/Later, hold to confirm anything destructive, hold the mic to talk.
+- Drawn in the user's chat view. `assistant.css` holds the layout and reads
+  the view's font and palette; its size and shape tokens (`--a-r-*`,
+  `--a-fs`, `--a-ctl`, `--a-bar-h`, …) default to Desktop's, and each
+  view's `static/themes/<id>/styles/assistant-page.css` retunes them and
+  adds its own touches: Console square and flat with prompt bands and
+  bulleted replies, Tail raised prompt bars and a status bar under the
+  prompt, Desktop the "Chats / name" breadcrumb. The top bar is the chat's
+  height, so the two line up.
+- From a chat and back: a cross-document view transition
+  (`static/assistant/page-transition.css`, opted into by both pages and
+  skipped for any other navigation) keeps the top bar in place and flies the
+  header avatar into the brief. `main.js` is render-blocking with its
+  module graph preloaded, so the page's first frame is drawn whole.
 
 ## Memory (wave 3)
 

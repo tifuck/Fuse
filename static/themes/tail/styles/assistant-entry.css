@@ -3,6 +3,7 @@
    Chats/Projects bar and the avatar at the end of the header. Amber is the
    avatar's own "needs" colour (docs/assistant.md › States). */
 @import url("../../../assistant/avatar/avatar.css");
+@import url("../../../assistant/page-transition.css");
 :where(html.is-chat-root[data-chat-view="tail"]) .chat {
   --assistant-needs: #ffb347;
   & .chat-assistant-row {

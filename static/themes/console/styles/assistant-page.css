@@ -1,0 +1,109 @@
+/* The assistant page (/assistant) in Console: the page's layout
+   (static/assistant/app/assistant.css) drawn like the Console chat. One mono
+   face, square corners, hairlines and no shadows; the user's lines are grey
+   bands behind a prompt mark, the replies bulleted lines; the composer is a
+   prompt line under a rule across the page. */
+html.is-assistant-root[data-chat-view="console"] {
+  --a-r-xs: 0;
+  --a-r-s: 0;
+  --a-r-m: 0;
+  --a-r-l: 0;
+  --a-r-pill: 0;
+  --a-fs: 13px;
+  --a-ctl: 28px;
+  --a-hero-av: 56px;
+  --a-col: 880px;
+  --a-shadow: none;
+  --a-band: color-mix(in srgb, var(--mist) 14%, var(--ink));
+  --a-me-bg: var(--a-band);
+  --a-r-bubble: 0;
+  --a-surface: color-mix(in srgb, var(--mist) 5%, var(--ink));
+  @media (pointer: coarse) { --a-ctl: 44px; }
+
+  & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
+  & .as-top { padding-left: calc(var(--safe-left) + 12px); padding-right: calc(var(--safe-right) + 16px); }
+  & .as-who-t b { font-weight: 400; }
+  & .as-tag { padding: 0; background: none; font-size: 12px; }
+  & .as-tag + .as-tag::before { content: "\00b7"; margin-right: 6px; color: var(--a-line); }
+
+  /* The page reads from the left edge, as the transcript does. */
+  & .as-col { margin: 0; }
+  & .as-scroll { padding-top: 22px; padding-left: max(24px, var(--safe-left)); }
+  & .as-greet { font-size: 20px; letter-spacing: 0; }
+  & .as-since { font-size: 12px; }
+  & .as-since::before { content: "\273b\00a0"; color: var(--a-accent); }
+  & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
+  & .as-md a.as-link, & .as-btext a { background: none; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--a-accent) 70%, transparent); text-underline-offset: 3px; }
+  & .as-sect h2 { color: var(--a-muted); font-size: 12px; font-weight: 500; }
+  & .as-count { min-width: 0; padding: 0; background: none; color: var(--a-wait); font-size: 12px; }
+  & .as-count::before { content: "["; color: var(--a-muted); }
+  & .as-count::after { content: "]"; color: var(--a-muted); }
+  & .as-empty { border-style: solid; border-color: transparent; border-left: 2px solid var(--a-ok); background: var(--a-surface); font-size: 13px; }
+
+  /* Cards: a band with a rule in the item's colour, like a call row. */
+  & .as-card, & .as-qcard { border: 0; border-left: 2px solid var(--a-line); background: var(--a-surface); }
+  & .as-card:is(.is-ask, .is-held, .is-question, .is-proposal), & .as-qcard:not(.is-answered) { border-left-color: var(--a-wait); }
+  & .as-card:is(.is-failed, .is-schedule) { border-left-color: var(--a-err); }
+  & .as-card.is-unread { border-left-color: var(--a-ok); }
+  & .as-dot { border-radius: 0; width: 6px; height: 6px; }
+  & .as-ct { font-size: 13px; }
+  & .as-ct.is-big, & .as-qtext { font-size: 14px; }
+  & .as-cd, & .as-answer { font-size: 12.5px; }
+  & .as-cmd { background: var(--chat-code-bg, var(--a-bg)); border-left: 1px solid var(--a-line); }
+  & .as-act { padding: 0 10px; background: transparent; font-size: 12.5px; font-weight: 500; }
+  & .as-act.is-pri { border-color: var(--a-accent); background: var(--a-accent); }
+  & .as-act.is-ghost { border-color: transparent; }
+  & .as-mv { background: var(--a-surface); }
+  & .as-bar, & .as-bar i { border-radius: 0; height: 2px; }
+
+  /* The thread: grey prompt bands for the user, bulleted replies. */
+  & .as-thread { gap: 10px; }
+  & .as-msg.is-me { align-items: stretch; }
+  & .as-b.is-me { position: relative; max-width: none; padding: 5px 12px 5px 28px; font-size: 12.5px; line-height: 1.5; }
+  & .as-b.is-me::before { content: ">"; position: absolute; left: 12px; color: var(--a-muted); }
+  & .as-b:not(.is-me, .is-brief, .is-typing) { position: relative; padding-left: 18px; }
+  & .as-b:not(.is-me, .is-brief, .is-typing)::before { content: "\25cf"; position: absolute; left: 2px; top: 0.1em; color: var(--a-text); font-size: 9px; line-height: 2.2; }
+  & .as-b.is-typing { padding-left: 18px; }
+  & .as-b.is-typing span { border-radius: 0; width: 6px; height: 6px; }
+  & .as-b.is-brief { padding: 2px 0 2px 14px; border: 0; border-left: 1px solid var(--a-line); }
+  & .as-blabel::before { content: "\273b\00a0"; color: var(--a-accent); }
+  & .as-receipt { padding-left: 18px; font-size: 12.5px; position: relative; }
+  & .as-receipt i { position: absolute; left: 2px; top: 0.5em; width: 6px; height: 6px; border-radius: 0; }
+  & .as-receipt:not(.is-err, .is-live) i { display: none; }
+  & .as-receipt.is-me { padding-left: 0; }
+  & .as-qcard { width: min(100%, 560px); margin-left: 18px; }
+  & .as-more { font-size: 12.5px; }
+
+  /* The composer: chips over a rule, then the prompt line, edge to edge. */
+  & .as-dock { padding: 0; border-top: 1px solid var(--a-line); background: var(--a-bg); }
+  & .as-dock .as-col { max-width: none; }
+  & .as-sugg { margin: 0; padding: 8px max(12px, var(--safe-right)) 0 max(12px, var(--safe-left)); }
+  & .as-chip { min-height: 24px; padding: 0 8px; background: transparent; color: var(--a-muted); font-size: 12px; }
+  & .as-chip::before { content: "> "; color: var(--a-accent); }
+  @media (hover: hover) { & .as-chip:hover { color: var(--a-text); background: var(--a-surface); } }
+  & .as-comp { min-height: 39px; align-items: center; padding: 0 max(12px, var(--safe-right)) calc(var(--safe-bottom)) max(16px, var(--safe-left)); border: 0; background: transparent; }
+  & .as-comp:focus-within { border-color: transparent; }
+  & .as-field::before { content: ">"; margin-right: 12px; color: var(--a-accent); font-weight: 600; }
+  & .as-field textarea { font-size: 13px; padding: 9px 0; }
+  & .as-go { width: 28px; height: 28px; background: transparent; color: var(--a-accent); }
+  & .as-go:disabled { color: var(--a-muted); }
+  & .as-go[data-mode="stop"] { border: 1px solid var(--a-line); }
+  & .as-toast { font-size: 12.5px; }
+
+  & .as-desk { background: var(--a-bg); border-left-color: var(--a-line); }
+  & .as-desk-head b { font-size: 13px; }
+  & .as-desk-head small, & .as-dr-t small { font-size: 12px; }
+  & .as-dg h3 { font-size: 12px; font-weight: 500; }
+  & .as-dr-t b { font-weight: 500; font-size: 12.5px; }
+  & .as-row.is-compact .as-card { background: var(--a-surface); }
+
+  /* Settings and setup: square, flat, the same hairlines. */
+  & .as-sheet-in { border-left: 1px solid var(--a-line); }
+  & .as-sheet-head h2, & .as-sheet-id b { letter-spacing: 0; }
+  & .as-step h2 { font-size: 22px; letter-spacing: 0; }
+  & .as-lede { font-size: 13.5px; }
+  & .as-switch, & .as-switch::after { border-radius: 0; }
+  & .as-radio { border-radius: 0; }
+  & .as-tabs button[aria-selected="true"] { box-shadow: none; }
+  & .as-pull span { box-shadow: none; border: 1px solid var(--a-line); }
+}

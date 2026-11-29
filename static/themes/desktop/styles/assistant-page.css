@@ -1,0 +1,12 @@
+/* The assistant page (/assistant) in Desktop. The page's own look
+   (static/assistant/app/assistant.css) is Desktop's: rounded panels, the
+   reading face, the user's lines in bubbles. This adds the window's
+   breadcrumb ("Chats / name") and the tinted top bar of the chat. */
+html.is-assistant-root[data-chat-view="desktop"] {
+  --a-top-bg: color-mix(in srgb, var(--panel) 30%, var(--ink));
+  & .as-chats { width: auto; gap: 8px; padding: 0 6px; color: var(--a-muted); font-size: 13px; }
+  & .as-crumb { display: inline; }
+  & .as-chats::after { content: "/"; color: color-mix(in srgb, var(--a-muted) 55%, transparent); }
+  @media (max-width: 599px) { & .as-crumb, & .as-chats::after { display: none; } }
+  @media (hover: hover) { & .as-chats:hover { color: var(--a-text); } }
+}

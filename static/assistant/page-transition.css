@@ -1,0 +1,31 @@
+/* The move between a chat and the assistant (docs/assistant.md › Entry
+   points): a cross-document view transition both pages opt into, loaded by
+   the assistant page and by every chat view's assistant-entry.css. The pages
+   skip it for any other navigation (static/chat/assistant.js and
+   static/assistant/app/main.js, pageswap: the page left decides). The top bar holds
+   its place, the avatar flies between the chat's header and the brief, and
+   the rest crossfades with a small rise. */
+@view-transition {
+  navigation: auto;
+  types: fuse-assistant;
+}
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+}
+
+html:active-view-transition-type(fuse-assistant) :is([data-chat-bar], .as-top) { view-transition-name: fuse-bar; }
+html:active-view-transition-type(fuse-assistant) :is(
+  [data-assistant-entry="head"] > [aria-hidden],
+  .as[data-mode="brief"] [data-av="hero"],
+  .as[data-mode="thread"] [data-av="top"]
+) { view-transition-name: fuse-assistant-av; }
+
+html:active-view-transition-type(fuse-assistant)::view-transition-old(root) { animation: fuse-as-out 0.16s ease-in both; }
+html:active-view-transition-type(fuse-assistant)::view-transition-new(root) { animation: fuse-as-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) 0.06s both; }
+html:active-view-transition-type(fuse-assistant)::view-transition-group(fuse-bar) { animation-duration: 0.28s; }
+html:active-view-transition-type(fuse-assistant)::view-transition-group(fuse-assistant-av) {
+  animation-duration: 0.44s;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes fuse-as-out { to { opacity: 0; } }
+@keyframes fuse-as-in { from { opacity: 0; transform: translateY(8px); } }
