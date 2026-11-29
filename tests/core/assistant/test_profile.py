@@ -1,0 +1,81 @@
+"""The assistant profile is made on first access, and PATCH /assistant/profile
+and PUT /assistant/avatar validate what they store and announce it."""
+import json
+
+import pytest
+
+from app import assistant, assistant_avatar, chat_store, db
+from tests.core.features._support import make_host, make_project
+from tests.core.helpers import quick_user
+
+
+def test_first_access_makes_the_profile_with_defaults(adb):
+    uid = quick_user()
+    assert db.fetchone("SELECT 1 FROM assistant_profiles WHERE user_id=?", (uid,)) is None
+    profile = assistant.profile(uid)
+    assert profile["name"] == assistant_avatar.random_name(uid)
+    assert profile["avatar"] == assistant_avatar.default_for(uid)
+    assert profile["settings"] == {
+        "level": "read", "involvement": "important",
+        "features": {"brief": True, "push": True, "answer_asks": False, "memory": True},
+        "quiet": None, "projects": {},
+    }
+    assert profile["setup_done"] is False
+    assert assistant.profile(uid) == profile
+
+
+def test_patch_stores_name_settings_and_setup(adb):
+    uid = quick_user()
+    project = make_project(uid, make_host(uid))
+    cursor = chat_store.cursor(uid)
+    profile = assistant.update_profile(uid, {
+        "name": "  Mochi  ", "setup_done": True,
+        "settings": {"level": "act", "features": {"answer_asks": True}, "quiet": {"from": "22:30", "to": "06:00"},
+                     "projects": {str(project): "see"}},
+    })
+    assert profile["name"] == "Mochi" and profile["setup_done"] is True
+    assert profile["settings"]["level"] == "act" and profile["settings"]["involvement"] == "important"
+    assert profile["settings"]["features"] == {"brief": True, "push": True, "answer_asks": True, "memory": True}
+    assert profile["settings"]["quiet"] == {"from": "22:30", "to": "06:00"}
+    assert profile["settings"]["projects"] == {str(project): "see"}
+    assert assistant.profile(uid) == profile
+    [event] = [e for e in chat_store.events_after(uid, cursor) if e["type"] == "assistant.updated"]
+    assert event["payload"]["profile"] == profile
+
+
+@pytest.mark.parametrize("raw", [
+    {"name": ""}, {"name": "x" * 41}, {"name": "a\nb"}, {"name": 5},
+    {"setup_done": "yes"}, {"colour": "red"},
+    {"settings": {"level": "admin"}}, {"settings": {"involvement": "some"}},
+    {"settings": {"features": {"brief": 1}}}, {"settings": {"features": {"spy": True}}},
+    {"settings": {"quiet": {"from": "24:00", "to": "07:00"}}}, {"settings": {"quiet": {"from": "23:00"}}},
+    {"settings": {"projects": {"abc": "act"}}}, {"settings": {"projects": {"1": "boss"}}},
+    {"settings": {"theme": "dark"}}, {"settings": []},
+])
+def test_patch_refuses_invalid_fields(adb, raw):
+    uid = quick_user()
+    before = assistant.profile(uid)
+    with pytest.raises(assistant.AssistantError) as err:
+        assistant.update_profile(uid, raw)
+    assert err.value.status_code == 422
+    assert assistant.profile(uid) == before
+
+
+def test_patch_refuses_another_users_project(adb):
+    uid, other = quick_user("a@core.test"), quick_user("b@core.test")
+    theirs = make_project(other, make_host(other))
+    with pytest.raises(assistant.AssistantError) as err:
+        assistant.update_profile(uid, {"settings": {"projects": {str(theirs): "act"}}})
+    assert err.value.status_code == 404
+
+
+def test_avatar_is_normalized_stored_compact_and_announced(adb):
+    uid = quick_user()
+    cursor = chat_store.cursor(uid)
+    profile = assistant.set_avatar(uid, {"style": "bit", "animal": "frog", "palette": "custom", "body": "#AABBCC",
+                                         "accent": "nope", "extra": 1})
+    assert profile["avatar"] == {"v": 1, "style": "bit", "animal": "frog", "palette": "custom", "body": "#aabbcc",
+                                 "accessory": "none", "motion": "lively"}
+    stored = db.fetchone("SELECT avatar FROM assistant_profiles WHERE user_id=?", (uid,))["avatar"]
+    assert json.loads(stored) == profile["avatar"] and " " not in stored
+    assert [e["type"] for e in chat_store.events_after(uid, cursor)] == ["assistant.updated"]

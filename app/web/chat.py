@@ -117,7 +117,7 @@ async def chat_sync_snapshot(request: Request):
         return err
 
     def _snapshot():
-        from ..chat_threads import archived_counts
+        from ..chat_threads import LISTED_SQL, archived_counts
 
         changelog.announce(user["id"])
         with db.tx() as conn:
@@ -128,7 +128,7 @@ async def chat_sync_snapshot(request: Request):
                    LEFT JOIN user_hosts h ON h.id=t.host_id
                    LEFT JOIN user_projects p ON p.id=t.project_id
                    LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-                   WHERE t.user_id=? AND t.archived=0 ORDER BY t.updated_at DESC, t.id DESC""",
+                   WHERE t.user_id=? AND t.archived=0 AND {LISTED_SQL} ORDER BY t.updated_at DESC, t.id DESC""",
                 (user["id"],),
             ).fetchall()
             account = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()

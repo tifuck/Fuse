@@ -128,28 +128,68 @@ Budget: render.js + catalog under 60 KB unminified. Render under 2 ms.
 
 - Table `assistant_profiles`: `user_id` PK FK users, `name` varchar(40),
   `avatar` varchar(400) JSON, `settings` text JSON, `setup_done` tinyint,
-  `thread_id` FK chat_threads NULL, `created_at`, `updated_at`.
+  `thread_id` FK chat_threads NULL, `created_at`, `updated_at`. Made on
+  first access (`assistant.profile`) with `default_for`, `random_name` and
+  the default settings.
 - Settings JSON: `{"level":"read","involvement":"important","features":{"brief":true,"push":true,"answer_asks":false,"memory":true},"quiet":{"from":"23:00","to":"07:00"},"projects":{"<project_id>":"act"}}`.
   Levels: `off | see | read | suggest | act` (see Permissions).
   Involvement: `urgent | important | everything`.
+  `quiet` is `null` (the default: no quiet hours) or `{from, to}` as `HH:MM`.
+  `projects` maps the user's own project ids (strings) to a level; default `{}`.
 - The assistant's thread is a `chat_threads` row with `kind='assistant'`,
-  one per user, created on first use. It never appears in thread lists, sync
-  snapshots, search or archives, and retention never archives, deletes or
-  purges it. It uses the normal turn/run machinery and the event socket.
-- Board: `board(user_id)` returns, in one pass of cheap indexed queries, the
-  items that need the user and the work in motion:
+  one per user, created on first use (`assistant.ensure_thread`, again after
+  the user deletes it), titled with the assistant's name (never auto-titled).
+  It never appears in thread lists, sync snapshots, search or archive counts;
+  it cannot be archived, moved into a project or promoted, and a fork of it
+  is a plain chat. Retention never archives, deletes or purges it. It uses
+  the normal turn/run machinery and the event socket; its `thread.updated`
+  events carry `kind: "assistant"`.
+- Board: `board(user_id)` returns `{needs, moving}` from one read
+  transaction of cheap indexed queries, over every thread but the
+  assistant's own:
   - needs: pending permission asks (`status='pending' AND expires_at>now`),
-    failed or interrupted latest root runs, held queue items, failed enabled
-    schedules, open notices, finished-and-unread threads.
-  - moving: active root runs, live subagents, background commands.
-  - each item: `{kind, thread_id, public_id, project, title, detail, at, actions}`.
-  Ordered: asks, failures, questions, unread, the rest. Capped (50).
-- Routes (`app/web/assistant.py`, CSRF like the rest):
+    failed or interrupted latest root runs of open chats, held queue items
+    (one item per chat), failed enabled schedules, open notices,
+    finished-and-unread open chats.
+  - moving: active root runs (with their live subagent count), live
+    subagents whose root finished, background commands.
+  - each item: `{kind, thread_id, public_id, project, title, detail, at, actions, ref}`.
+    `thread_id` is `chat_threads.id` (for the brain), `public_id` the
+    chat's public id (for the page; both null when no chat), `project`
+    `{id, name}` or null, `at` an ISO time, `ref` the id the actions
+    act on:
+
+    | kind | ref | actions |
+    | --- | --- | --- |
+    | ask | ask id | allow, deny, open |
+    | failed | run id | resume, open (interrupted); open (failed) |
+    | schedule | schedule public id | open |
+    | unread | null | open |
+    | held | null | send, open |
+    | notice | notice id | dismiss, open |
+    | run | root run id | stop, open |
+    | agents | null | open |
+    | command | job id | open |
+
+    `open` is left out when the item has no chat.
+  Ordered: asks, failures (runs, schedules), questions (reserved for the
+  brain), unread, the rest; newest first within each. Each list capped (50).
+- Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
+  401 when signed out, errors are `{"detail": "..."}` with 422, 404 or 400):
   - `GET /assistant` renders `assistant.html` with `assistant_config`
-    (profile, thread public id, board, csrf). Page markup is wave 2's.
-  - `GET /assistant/state` -> `{profile, board, thread}`.
-  - `PATCH /assistant/profile` -> name, settings, setup_done (validated).
-  - `PUT /assistant/avatar` -> avatar spec (normalized), emits `assistant.updated`.
+    `{profile, board, thread, csrf}` (as `/assistant/state` plus the CSRF
+    token). Page markup is wave 2's.
+  - `GET /assistant/state` -> `{profile, board, thread}`: `profile` is
+    `{name, avatar, settings, setup_done, created_at, updated_at}` (avatar
+    the normalized spec, settings the full settings JSON), `board` as
+    above, `thread` `{id}` with the thread's public id.
+  - `PATCH /assistant/profile` with any of `{name, settings, setup_done}`
+    -> `{profile}`. `name` is trimmed, 1 to 40 characters; `settings`
+    replaces only the keys sent, `features` merges key by key, `projects`
+    replaces the whole map. Emits `assistant.updated`.
+  - `PUT /assistant/avatar` with the spec as the body -> `{profile}`
+    (normalized). Emits `assistant.updated`.
+  - Event `assistant.updated`: `{profile}`, no thread.
   - Sending messages uses the existing turn routes on the assistant thread id.
 
 ## Permissions

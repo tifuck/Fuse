@@ -87,6 +87,23 @@ CREATE TABLE `artifacts` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `assistant_profiles` (
+  `user_id` bigint(20) NOT NULL,
+  `name` varchar(40) NOT NULL DEFAULT '',
+  `avatar` varchar(400) NOT NULL DEFAULT '{}',
+  `settings` text NOT NULL DEFAULT '{}',
+  `setup_done` tinyint(1) NOT NULL DEFAULT 0,
+  `thread_id` bigint(20) DEFAULT NULL,
+  `created_at` varchar(32) NOT NULL,
+  `updated_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`user_id`),
+  KEY `assistant_profiles_thread` (`thread_id`),
+  CONSTRAINT `assistant_profiles_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `assistant_profiles_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_commands` (
   `user_id` bigint(20) NOT NULL,
   `command_id` varchar(128) NOT NULL,

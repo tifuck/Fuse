@@ -1,0 +1,52 @@
+"""The /assistant routes: signed-in only, CSRF on writes, and the JSON
+contract the page and the brain build on."""
+from app import chat_store, chats
+from tests.core.auth._support import anonymous, sign_in
+from tests.core.helpers import quick_user
+
+
+def test_routes_refuse_an_anonymous_caller(web):
+    anonymous(web)
+    page = web.get("/assistant", follow_redirects=False)
+    assert page.status_code == 303 and page.headers["location"].startswith("/login")
+    assert web.get("/assistant/state").status_code == 401
+    assert web.patch("/assistant/profile", json={"name": "x"}).status_code == 401
+    assert web.put("/assistant/avatar", json={}).status_code == 401
+
+
+def test_writes_need_the_csrf_token(web):
+    sign_in(web, quick_user())
+    web.headers["x-csrf-token"] = "wrong"
+    assert web.patch("/assistant/profile", json={"name": "Pip"}).status_code == 403
+    assert web.put("/assistant/avatar", json={"style": "bit"}).status_code == 403
+
+
+def test_state_profile_and_avatar_contract(web):
+    uid = quick_user()
+    sign_in(web, uid)
+    state = web.get("/assistant/state").json()
+    assert set(state) == {"profile", "board", "thread"}
+    assert set(state["profile"]) == {"name", "avatar", "settings", "setup_done", "created_at", "updated_at"}
+    assert state["board"] == {"needs": [], "moving": []}
+    assert chats.resolve_thread_pk(uid, state["thread"]["id"]) is not None
+
+    patched = web.patch("/assistant/profile", json={"name": "Juniper", "settings": {"involvement": "urgent"}})
+    assert patched.status_code == 200
+    assert patched.json()["profile"]["name"] == "Juniper"
+    assert patched.json()["profile"]["settings"]["involvement"] == "urgent"
+    bad = web.patch("/assistant/profile", json={"settings": {"level": "root"}})
+    assert bad.status_code == 422
+
+    cursor = chat_store.cursor(uid)
+    put = web.put("/assistant/avatar", json={"style": "cube", "animal": "ghost", "palette": "sunset"})
+    assert put.status_code == 200
+    assert put.json()["profile"]["avatar"]["style"] == "cube"
+    assert web.put("/assistant/avatar", json=["cube"]).status_code == 400
+    assert [e["type"] for e in chat_store.events_after(uid, cursor)] == ["assistant.updated"]
+
+
+def test_page_renders_with_its_config(web):
+    sign_in(web, quick_user())
+    page = web.get("/assistant")
+    assert page.status_code == 200
+    assert 'id="assistant-config"' in page.text

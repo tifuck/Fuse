@@ -1,0 +1,61 @@
+"""The assistant's page and API (docs/assistant.md › Core). The page itself is
+wave 2's; these routes hand it and the brain the profile, the board and the
+assistant's thread, whose turns go through the normal /chat/threads routes."""
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from .. import assistant, assistant_avatar
+from ..security import ensure_csrf
+from .deps import _chat_auth, _json_object, render, require_user
+
+router = APIRouter()
+
+_NO_STORE = {"Cache-Control": "no-store"}
+
+
+@router.get("/assistant", response_class=HTMLResponse)
+async def assistant_page(request: Request):
+    user, redir = await asyncio.to_thread(require_user, request)
+    if redir:
+        return redir
+    data = await asyncio.to_thread(assistant.state, user["id"])
+    config = {**data, "csrf": ensure_csrf(request)}
+    return render(request, "assistant.html", user, assistant_config=config, assistant_label=assistant.ASSISTANT_LABEL)
+
+
+@router.get("/assistant/state")
+async def assistant_state(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    return JSONResponse(await asyncio.to_thread(assistant.state, user["id"]), headers=_NO_STORE)
+
+
+@router.patch("/assistant/profile")
+async def assistant_profile(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    try:
+        profile = await asyncio.to_thread(assistant.update_profile, user["id"], raw)
+    except assistant.AssistantError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return JSONResponse({"profile": profile}, headers=_NO_STORE)
+
+
+@router.put("/assistant/avatar")
+async def assistant_avatar_put(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    try:
+        profile = await asyncio.to_thread(assistant.set_avatar, user["id"], raw)
+    except assistant_avatar.AvatarError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return JSONResponse({"profile": profile}, headers=_NO_STORE)
