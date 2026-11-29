@@ -4,7 +4,7 @@ function toolImage(trace) {
     const image = trace?.name === "read_file" && trace.image;
     if (!image || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(image.mime)) return null;
     const safe = { mime: image.mime };
-    if (typeof image.preview_url === "string" && /^\/chat\/runs\/[A-Za-z0-9_-]{1,80}\/images\/ts_\d+_\d+$/.test(image.preview_url)) {
+    if (typeof image.preview_url === "string" && /^\/chat\/runs\/[A-Za-z0-9_-]{1,80}\/images\/ts_\d+_\d+(?:_[bc]?\d+)*$/.test(image.preview_url)) {
       safe.preview_url = image.preview_url;
     } else if (typeof image.data === "string" && image.data.length && image.data.length % 4 === 0 &&
         !/[^A-Za-z0-9+/=]/.test(image.data) && /^[^=]*={0,2}$/.test(image.data)) {
