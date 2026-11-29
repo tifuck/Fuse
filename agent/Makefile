@@ -38,7 +38,7 @@ BIN := dist/fuse-agent-$(SKU)
 ARM64_CC ?= aarch64-linux-gnu-gcc
 OPENSSL_ARM64 ?= /tmp/opencode/ssl-arm64
 
-.PHONY: all dist clean test windows macos linux-arm64
+.PHONY: all dist clean test windows linux-arm64
 
 all: $(BIN)
 
@@ -49,7 +49,7 @@ $(BIN): $(SRC) $(HDRS) VERSION
 	chmod 755 $@.tmp
 	mv -f $@.tmp $@
 
-dist: all linux-arm64 windows macos
+dist: all linux-arm64 windows
 
 linux-arm64:
 	mkdir -p dist
@@ -60,11 +60,10 @@ linux-arm64:
 	chmod 755 dist/fuse-agent-linux-arm64.tmp
 	mv -f dist/fuse-agent-linux-arm64.tmp dist/fuse-agent-linux-arm64
 
+# Every Go connector, Windows and macOS: production's updater builds this
+# target, so a new Go SKU belongs in windows/Makefile's dist.
 windows:
-	$(MAKE) -C windows windows
-
-macos:
-	$(MAKE) -C windows macos
+	$(MAKE) -C windows dist
 
 tests/test_expand_home: tests/test_expand_home.c
 	$(CC) $(CFLAGS) -o $@ $<
