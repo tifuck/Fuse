@@ -489,7 +489,11 @@ def stored_messages(raw) -> list[dict] | None:
 UNREADABLE_TRANSCRIPT = "this chat's stored transcript is unreadable; it was left unchanged"
 
 
-def parse_messages(raw, *, strict: bool = False) -> list[dict]:
+def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
+    """auto_ids: for messages a client sent, the ids of the rows the server
+    itself wrote as automatic turns. Only those get an automatic turn's
+    larger content cap. None trusts every row (server-built turns and stored
+    transcripts)."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -544,7 +548,9 @@ def parse_messages(raw, *, strict: bool = False) -> list[dict]:
             if strict:
                 raise ChatValidationError(f"messages[{index}] has an invalid role or content")
             continue
-        content_limit = ASSISTANT_CONTENT_MAX if role == "assistant" else AUTO_CONTENT_MAX if item.get("auto") is True else CONTENT_MAX
+        server_auto = item.get("auto") is True and (
+            auto_ids is None or isinstance(item.get("id"), str) and item["id"] in auto_ids)
+        content_limit = ASSISTANT_CONTENT_MAX if role == "assistant" else AUTO_CONTENT_MAX if server_auto else CONTENT_MAX
         if strict:
             content = _text(content, f"messages[{index}].content", content_limit)
             if role == "user" and not content.strip() and not attachments:

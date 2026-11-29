@@ -706,7 +706,7 @@ def create_thread(
     messages = chat_images.restore_messages(user_id, messages)
     request = ["create", model, messages, title, context, tools, expected_revision, kind, host_id, project_id, schedule_id,
                bypass_permissions, auto_permissions, *([memory_off] if memory_off is not None else [])]
-    msgs = parse_messages(messages or [], strict=True)
+    msgs = parse_messages(messages or [], strict=True, auto_ids=set())
     title = _clean_title(_text(title, "title", TITLE_MAX), strict=True)
     model = _text(model, "model", 200)
     context = clip_context(context, strict=True)
@@ -1047,13 +1047,14 @@ def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
     attachments; traces the server holds keep the server's bytes.
     """
     incoming = messages
+    auto_ids = {msg["id"] for msg in stored if msg.get("auto")}
     if isinstance(incoming, str):
         try:
             incoming = json.loads(incoming)
         except (TypeError, ValueError):
-            return parse_messages(messages, strict=True)
+            return parse_messages(messages, strict=True, auto_ids=auto_ids)
     if not isinstance(incoming, list):
-        return parse_messages(incoming, strict=True)
+        return parse_messages(incoming, strict=True, auto_ids=auto_ids)
     held = _held_rows(conn, row, stored, incoming)
     raw = []
     for item in incoming:
@@ -1062,7 +1063,7 @@ def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
             # Before the strict parse: a permission segment must find its record.
             item = {**item, "permissions": json.loads(json.dumps(server["permissions"]))}
         raw.append(item)
-    msgs = parse_messages(raw, strict=True)
+    msgs = parse_messages(raw, strict=True, auto_ids=auto_ids)
     for msg in msgs:
         server = held.get(msg["id"])
         if not server or server.get("role") != msg["role"] or not msg.get("tools"):
