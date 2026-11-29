@@ -194,6 +194,17 @@ def test_bypass_admits_everything_and_turning_it_on_answers_a_waiting_card(chat)
     assert asks(chat, "run_terminal_command", command="rm -rf build")
 
 
+def test_bypass_turned_on_after_a_denial_does_not_undo_it(chat):
+    def deny_then_bypass(event):
+        permissions.resolve(chat.uid, chat.tid, event["id"], "deny")
+        permissions.set_bypass(chat.uid, chat.tid, True)
+
+    verdict, _ = review(chat, "read_file", path="/etc/hosts", answer=deny_then_bypass)
+
+    assert not verdict.allowed
+    assert [(r["status"], r["decision"]) for r in ask_rows(chat)] == [("denied", "deny")]
+
+
 # -- secrets ---------------------------------------------------------------
 
 def test_secret_files_ask_only_outside_the_roots_and_grant_just_that_file(chat):
@@ -301,6 +312,21 @@ def test_a_command_reaching_outside_offers_a_directory_grant_that_then_covers_it
     assert asks(chat, "run_terminal_command", command="cat /var/log/other.log")
 
 
+def test_always_allowing_a_reading_command_never_grants_writes_there(chat):
+    verdict, user = review(chat, "run_terminal_command", command="cat /var/log/app/today.log", answer="allow_session")
+
+    assert verdict.allowed and user.asks[0]["grant_kind"] == "dir"
+    assert [(g["kind"], g["value"]) for g in grant_rows(chat)] == [("dir_read", "/var/log/app")]
+    assert not asks(chat, "read_file", path="/var/log/app/old.log")
+    assert asks(chat, "write_file", path="/var/log/app/today.log", content="x")
+    assert asks(chat, "run_terminal_command", command="rm /var/log/app/today.log")
+    assert asks(chat, "run_terminal_command", command="cat /var/log/app/a > /var/log/app/b")
+    # A card that showed a change grants the place for changes, as before.
+    review(chat, "run_terminal_command", command="rm /opt/x/old.log", answer="allow_session")
+    assert ("dir", "/opt/x") in [(g["kind"], g["value"]) for g in grant_rows(chat)]
+    assert not asks(chat, "write_file", path="/opt/x/new.log", content="x")
+
+
 def test_a_cd_moves_where_later_relative_paths_point(chat):
     assert permissions.extract_shell_paths("cd; cat .git-credentials", ROOT, False) == [("~/.git-credentials", False)]
     assert ("~/.git-credentials", False) in permissions.extract_shell_paths("cd ~; cat .git-credentials", ROOT, False)
@@ -392,7 +418,8 @@ def test_a_grant_from_a_read_covers_reads_only(chat):
     assert not asks(chat, "grep", path="/etc/nginx", pattern="x")
     assert asks(chat, "write_file", path="/etc/sudoers.d/x", content="x")
     assert asks(chat, "search_replace", path="/etc/hosts", old_string="a", new_string="b")
-    assert asks(chat, "run_terminal_command", command="cat /etc/hosts")
+    assert not asks(chat, "run_terminal_command", command="cat /etc/hosts")  # a plain reader, like read_file
+    assert asks(chat, "run_terminal_command", command="touch /etc/hosts")
     # A grant from before read-only grants existed keeps covering everything.
     permissions.add_grant(chat.uid, chat.tid, chat.host, "dir", "/srv/old")
     assert not asks(chat, "write_file", path="/srv/old/x", content="x")
@@ -401,7 +428,7 @@ def test_a_grant_from_a_read_covers_reads_only(chat):
 def test_allow_always_never_grants_a_filesystem_root(chat):
     _, user = review(chat, "read_file", path="/notes.txt", answer="allow_session")
     assert (user.asks[0]["grant_kind"], user.asks[0]["grant_value"]) == ("file", "/notes.txt")
-    _, user = review(chat, "run_terminal_command", command="cat /notes.txt", answer="allow")
+    _, user = review(chat, "run_terminal_command", command="touch /notes.txt", answer="allow")
     assert user.asks[0]["grant_value"] == "/notes.txt"
     _, user = review(chat, "list_dir", path="/", answer="allow_host")
     assert user.asks[0]["grant_kind"] == ""

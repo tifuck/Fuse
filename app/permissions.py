@@ -70,8 +70,19 @@ _DIR_TOOLS = frozenset({"list_dir", "grep", "glob"})
 _FILE_TOOLS = frozenset({"read_file", "write_file", "search_replace"})
 _WRITE_TOOLS = frozenset({"write_file", "search_replace"})
 # Allow-always on one of these stores a read-only grant (kind dir_read or
-# file_read): it never covers a write or a shell command in that place.
+# file_read): it never covers a write or a shell command in that place,
+# except a plain reader (_shell_reads_only).
 _READ_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob"})
+_SHELL_TOOLS = ("run_terminal_command", "monitor")
+# Programs that only read what they name, whatever their options. Allow-always
+# on a card for one of them stores a read-only grant too: a grant shown for
+# `cat` must not later cover `rm` or a write_file in that place.
+_SHELL_READER = re.compile(
+    r"(?i)\s*(?:[^\s;&|()'\"`]*[/\\])?"
+    r"(?:cat|head|tail|ls|wc|stat|grep|egrep|fgrep|du|diff|cmp|readlink|realpath|nl|od|cksum|b2sum|md5sum|sha\d*sum"
+    r"|get-content|gc|type|get-childitem|gci|dir|get-item|gi|select-string|sls|test-path|get-filehash)"
+    r"(?:\.exe)?(?=\s|$)"
+)
 # spawn_subagent's cwd becomes the child's working root, so it is reviewed
 # like a directory the parent itself wants to enter.
 _GATED_TOOLS = _DIR_TOOLS | _FILE_TOOLS | {"run_terminal_command", "monitor", "spawn_subagent"}
@@ -280,6 +291,12 @@ _DESTRUCTIVE_SHELL = re.compile(
     r"|\b(?:wipefs|shred|truncate)\b"
     r")"
 )
+
+
+def _shell_reads_only(command: str) -> bool:
+    """One reader (_SHELL_READER) and no output redirect but to /dev/null."""
+    text = re.sub(r"\d*>>?\s*/dev/null(?=\s|$)", " ", _FD_DUP.sub(" ", str(command or "")))
+    return bool(_SHELL_READER.match(text)) and not _COMPOUND_SHELL.search(text) and ">" not in text
 
 
 def _destructive_command(command: str) -> bool:
@@ -1261,7 +1278,8 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
             row = conn.execute("SELECT * FROM chat_permission_asks WHERE id=?", (ask_id,)).fetchone()
             return _public_payload(row)
         kind = row["grant_kind"]
-        if kind in ("dir", "file") and row["tool"] in _READ_TOOLS:
+        if kind in ("dir", "file") and (row["tool"] in _READ_TOOLS or (
+                row["tool"] in _SHELL_TOOLS and _shell_reads_only(row["command"] or ""))):
             kind += "_read"
         if kind in ("dir", "file", "dir_read", "file_read") and _fs_root(row["grant_value"]):
             kind = ""
@@ -1526,7 +1544,8 @@ async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None) -> str:
             # DB reads stay off the event loop: a slow or exhausted pool must
             # never stall every running agent behind one permission ask.
             bypass, auto, row = await asyncio.to_thread(_poll_ask, gate.user_id, gate.thread_id, ask_id)
-            if bypass:
+            # Bypass answers a waiting card only: an answer already given stands.
+            if bypass and (row is None or row["status"] == "pending"):
                 await durable_call(_finish_ask, ask_id, "allowed")
                 gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id,
                               "status": "allowed", "decision": "allow"})
@@ -2076,7 +2095,8 @@ async def review(*, tool: str, args: dict, user_id: int,
     covered = False
     if paths_resolved and grant_value and not (perm_kind == "shell" and (restricted_shell or secret or compound)):
         grants = await asyncio.to_thread(_grant_rows, gate.user_id, gate.thread_id, host_id)
-        covered = all(_rows_cover(grants, kind, value, windows, tool in _READ_TOOLS) for kind, value in needed)
+        reads = tool in _READ_TOOLS or (perm_kind == "shell" and _shell_reads_only(command))
+        covered = all(_rows_cover(grants, kind, value, windows, reads) for kind, value in needed)
     if covered:
         return ReviewResult(allowed=True, root_override=relax, resolved=resolved)
 
