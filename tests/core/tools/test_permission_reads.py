@@ -118,10 +118,13 @@ def test_home_and_absolute_grants_cover_only_their_own_spelling(chat):
     assert asks(chat, "run_terminal_command", command="cat ~/notes-x/a.txt")
     assert asks(chat, "run_terminal_command", command="cat /notes/a.txt")  # not the home's notes
     assert asks(chat, "read_file", path="~/data/abs/x")
-    # A read-only grant covers reads, never a write or a command.
+    # A read-only grant covers reads, a plain reader included, never a write
+    # or any other command.
     assert not asks(chat, "read_file", path="/data/ro/x")
+    assert not asks(chat, "run_terminal_command", command="cat /data/ro/x")
     assert asks(chat, "write_file", path="/data/ro/x", content="x")
-    assert asks(chat, "run_terminal_command", command="cat /data/ro/x")
+    assert asks(chat, "run_terminal_command", command="rm /data/ro/x")
+    assert asks(chat, "run_terminal_command", command="python3 /data/ro/x")
     for kind, value, reads, covered in (("dir", "~/notes/deep", False, True), ("dir", "/notes", False, False),
                                         ("dir", "/data/abs/x", False, True), ("dir", "/data/ro/x", True, True),
                                         ("dir", "/data/ro/x", False, False)):

@@ -42,6 +42,18 @@ def test_a_secret_file_in_the_project_reads_without_a_card(ssh_host):
     assert rec["status"] == "done" and "API_KEY=dev" in body and user.asks == []
 
 
+def test_a_command_naming_a_denylisted_word_needs_the_users_own_allow(ssh_host):
+    ssh_host.shell.on("man ssh", out="SSH(1)\n")
+
+    text, rec, user = gated(ssh_host, "run_terminal_command", command="man ssh", auto=True, answer="deny")
+    assert rec["status"] == "error" and rec["kind"] == "permission_denied"
+    assert any("privilege, remote or power command" in reason for reason in user.asks[0]["reasons"])
+    assert ssh_host.shell.asked == []
+
+    body, rec, _ = gated(ssh_host, "run_terminal_command", command="man ssh", answer="allow")
+    assert rec["status"] == "done" and "SSH(1)" in body
+
+
 def test_a_symlink_inside_the_root_is_judged_by_its_real_target(ssh_host):
     ssh_host.fs.write("/srv/private.txt", "private words\n")
     ssh_host.fs.symlink("/srv/private.txt", f"{ssh_host.root}/link.txt")
