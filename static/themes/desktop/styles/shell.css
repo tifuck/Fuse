@@ -589,7 +589,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-tb:is([data-perm-chip], [data-tool-code]):is([aria-expanded="true"]) { background: var(--dk-hover); color: var(--dk-text); }
   @media (hover: hover) { & .dk-tb:is([data-perm-chip], [data-tool-code]):hover { background: var(--dk-hover); color: var(--dk-text); } }
   /* Popovers rise from the card top inside the column: perms from the card's left edge, context from its right. */
-  & .dk-perm .chat-perms-menu:not(.is-sheet) { left: 0 !important; right: auto !important; }
+  & :is(.dk-perm .chat-perms-menu, .dk-group-l > .chat-code-menu):not(.is-sheet) { left: 0 !important; right: auto !important; }
   & .dk-model { position: relative; flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; }
   & .dk-model .chat-picker-btn {
     display: inline-flex;
