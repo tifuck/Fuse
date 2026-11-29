@@ -5,6 +5,8 @@ html[data-chat-view="tail"] body.is-chat {
   --tl-fs: calc(0.8125rem * var(--chat-text-scale, 1));
   --tl-row: 1.75rem;
   --tl-ac: var(--brass);
+  --tl-ring: var(--tl-ac);
+  --tl-disabled: 0.45;
   --tl-line2: color-mix(in srgb, var(--mist) 24%, transparent);
   --tl-soft: color-mix(in srgb, var(--mist) 6%, transparent);
   --tl-on: color-mix(in srgb, var(--mist) 11%, transparent);
@@ -14,15 +16,13 @@ html[data-chat-view="tail"] body.is-chat {
   --tl-fs-sm: 0.75rem;
   --tl-fs-xs: 0.6875rem;
   --tl-on-ac: var(--on-brass, var(--ink));
-  --tl-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  --tl-shadow: var(--shadow-pop);
 }
 @media (max-width: 800px), (pointer: coarse) {
   html[data-chat-view="tail"] body.is-chat { --tl-row: 2.25rem; }
 }
 
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
-  --tl-on: color-mix(in srgb, var(--mist) 11%, transparent);
-  --tl-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
 
   /* ---- the top bar ---- */
   & .chat-bar { gap: 0.25rem !important; padding-inline: 0.5rem !important; }
@@ -563,7 +563,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .tail-bar-more { display: none; }
     & .tail-more-toggle[aria-expanded="true"] + .tail-bar-more {
       display: flex; flex-direction: column; position: absolute; z-index: 40; top: calc(100% + 0.35rem); right: 0; min-width: 12rem; padding: 0.25rem;
-      border: 1px solid var(--line); border-radius: var(--tl-r); background: var(--panel); box-shadow: var(--tl-shadow, 0 12px 32px rgba(0, 0, 0, 0.32));
+      border: 1px solid var(--line); border-radius: var(--tl-r); background: var(--panel); box-shadow: var(--tl-shadow);
     }
     & .tail-bar-more :is(.chat-view, .chat-bar-manage) { display: contents; }
     & .tail-bar-more .chat-bar-btn { display: flex !important; align-items: center; justify-content: flex-start; gap: 0.6rem; width: 100% !important; height: 2.5rem !important; padding: 0 0.6rem !important; color: var(--mist); }

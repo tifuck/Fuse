@@ -81,7 +81,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-too
 html:is( [data-chat-view="desktop"]) .chat-view-menu { --ap-ui: var(--sans); }
 
 /* Same head, ground and edge as the Context and Skills sheets. */
-html:is( [data-chat-view="desktop"]) .chat-view-menu { background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 64px rgb(0 0 0 / 50%); }
+html:is( [data-chat-view="desktop"]) .chat-view-menu { background: var(--panel); border: 1px solid var(--line); box-shadow: var(--dk-sheet-shadow); }
 html:is( [data-chat-view="desktop"]) .chat-view-menu .chat-view-sheet-head { min-height: 3.25rem; padding: 0.7rem 0.85rem 0.7rem 1.15rem; }
 html:is( [data-chat-view="desktop"]) .chat-view-menu .chat-view-sheet-heading { min-width: 0; }
 html:is( [data-chat-view="desktop"]) .chat-view-menu .chat-view-sheet-title { font: 600 1rem/1.5 var(--ap-ui); letter-spacing: -0.02em; }

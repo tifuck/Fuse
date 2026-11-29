@@ -71,7 +71,7 @@ html:where(.is-chat-root[data-chat-view="desktop"]).is-chat-root,
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--dk-pop-shadow);
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button {
   display: block;
@@ -83,7 +83,7 @@ html:where(.is-chat-root[data-chat-view="desktop"]).is-chat-root,
   text-align: left;
   font-size: 0.85rem;
 }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button:hover { background: var(--raise); }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button:hover { background: var(--dk-hover); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button.danger { color: var(--fault); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button.danger:hover { background: color-mix(in srgb, var(--fault) 12%, transparent); }
 /* Menus open with a short fade and scale from their anchor corner. */

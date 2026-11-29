@@ -163,7 +163,7 @@
   background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--mist) 14%, var(--line));
   border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-modal);
   font-family: var(--mono);
   outline: none;
   overflow: hidden;

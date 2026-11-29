@@ -445,7 +445,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     border: 1px solid var(--dk-card-line);
     border-radius: 12px;
     background: var(--dk-card);
-    box-shadow: 0 14px 36px rgb(0 0 0 / 0.4);
+    box-shadow: var(--dk-pop-shadow);
     transform-origin: top right;
     animation: chat-pop-in var(--dur-1) var(--ease-snap);
   }

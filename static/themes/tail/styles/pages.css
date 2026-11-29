@@ -254,7 +254,7 @@ html[data-chat-view="tail"] body.is-settings .settings-shell .callout { font-siz
 html[data-chat-view="tail"] body:is(.is-settings, .is-chat) dialog.modal {
   background: var(--panel);
   border: 1px solid var(--line);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 50%);
+  box-shadow: var(--shadow-modal);
   font-family: var(--mono);
 }
 html[data-chat-view="tail"] body:is(.is-settings, .is-chat) dialog.modal::backdrop { background: var(--scrim); }

@@ -53,7 +53,7 @@
   transition-timing-function: var(--ease-snap);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat :is(.chat-send, .chat-attach-btn, .chat-search-btn, .chat-bar-btn, .chat-history-toggle, .chat-history-collapse, .chat-new, .chat-history-iconbtn, .chat-menu-close):not(:disabled):active { scale: 0.92; transition-duration: 60ms; }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-tab:not([aria-selected="true"]):active { background: color-mix(in srgb, var(--mist) 6%, transparent); scale: 0.97; transition-duration: 60ms; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-tab:not([aria-selected="true"]):active { background: var(--tl-soft); scale: 0.97; transition-duration: 60ms; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-row > [role="option"]:active { background: color-mix(in srgb, var(--mist) 10%, transparent); transition-duration: 0ms; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-foot:active,
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-btn:active { background: color-mix(in srgb, var(--mist) 10%, transparent); transition-duration: 0ms; }
@@ -167,7 +167,7 @@
   transition: background-color var(--dur-hover) ease;
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-btn:hover,
-:where(html.is-chat-root[data-chat-view="tail"]) .user-dock.is-open .user-dock-btn { background: color-mix(in srgb, var(--mist) 6%, transparent); }
+:where(html.is-chat-root[data-chat-view="tail"]) .user-dock.is-open .user-dock-btn { background: var(--tl-soft); }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-avatar {
   display: grid;
   place-items: center;
@@ -206,7 +206,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
+  box-shadow: var(--shadow-pop);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-menu[hidden] { display: none; }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-who {
@@ -259,7 +259,7 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-build { flex-shrink: 0; padding: 0 0.625rem; color: var(--mute); font: 0.625rem/1.4 var(--mono); white-space: nowrap; }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-out button { width: 100%; border: 0; background: none; color: var(--fault); cursor: pointer; text-align: left; }
-:where(html.is-chat-root[data-chat-view="tail"]) :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button):hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 6%, transparent); }
+:where(html.is-chat-root[data-chat-view="tail"]) :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button):hover { color: var(--mist); background: var(--tl-soft); }
 :where(html.is-chat-root[data-chat-view="tail"]) :is(.app-rail-nav a, .user-dock-nav a).on { color: var(--mist); background: color-mix(in srgb, var(--mist) 9%, transparent); }
 @media (max-width: 800px) {
   :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-close { display: grid; }

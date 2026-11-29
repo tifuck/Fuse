@@ -51,7 +51,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-pop);
   z-index: 8;
   overflow: hidden;
   font-family: var(--sans);
@@ -162,7 +162,7 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-row > [role="option"]:hover,
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-row > [role="option"].is-active {
-  background: color-mix(in srgb, var(--mist) 7%, transparent);
+  background: var(--tl-soft);
   color: var(--mist);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-row > [role="option"].is-selected { color: var(--mist); }

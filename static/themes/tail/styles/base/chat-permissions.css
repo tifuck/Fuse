@@ -351,7 +351,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-pop);
   z-index: 8;
   overflow: hidden;
   font-family: var(--sans);
@@ -406,7 +406,7 @@
   color: color-mix(in srgb, var(--mist) 88%, var(--mute));
 }
 @media (hover: hover) {
-  :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-row:hover { background: color-mix(in srgb, var(--mist) 7%, transparent); color: var(--mist); }
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-row:hover { background: var(--tl-soft); color: var(--mist); }
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-icon { display: grid; place-items: center; color: var(--mute); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-icon svg { width: 0.9rem; height: 0.9rem; }
@@ -452,7 +452,7 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-x svg { display: block; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-x:hover { color: var(--fault); background: color-mix(in srgb, var(--fault) 12%, transparent); }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-x:focus-visible { outline: 2px solid var(--steel); outline-offset: -2px; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-x:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: -2px; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-x.is-fixed { cursor: default; opacity: 0.4; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-x.is-fixed:hover { color: var(--mute); background: transparent; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-empty {
@@ -503,7 +503,7 @@
 @media (hover: hover) {
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button:hover:not(:disabled, .is-on) {
     color: var(--mist);
-    background: color-mix(in srgb, var(--mist) 6%, transparent);
+    background: var(--tl-soft);
   }
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button.is-on { color: var(--on-brass, var(--ink)); background: var(--brass); }
@@ -511,7 +511,7 @@
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-code-menu .chat-perms-modes { grid-template-columns: repeat(3, max-content); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-code-menu .chat-perms-modes button { padding-inline: 0.55rem; white-space: nowrap; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button:disabled { opacity: 0.45; cursor: not-allowed; }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button:focus-visible { outline: 2px solid var(--steel); outline-offset: 1px; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: 1px; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-hint { margin: 0; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }
 /* Phones: a bottom sheet with the model picker's head, motion and
    swipe-to-close, as tall as its few rows (the model list needs the whole

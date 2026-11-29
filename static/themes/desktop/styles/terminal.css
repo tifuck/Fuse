@@ -57,7 +57,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .term-screen .xterm { height: 100%; }
   /* xterm paints its viewport once; the palette follows the theme live. */
   & .term-screen .xterm-viewport { background-color: var(--term-bg) !important; }
-  & .term-note { position: absolute; z-index: 4; left: 12px; right: 12px; bottom: 14px; width: fit-content; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: calc(100% - 24px); padding: 6px 6px 6px 12px; border: 1px solid var(--dk-card-line); border-radius: 6px; background: var(--dk-card); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); }
+  & .term-note { position: absolute; z-index: 4; left: 12px; right: 12px; bottom: 14px; width: fit-content; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: calc(100% - 24px); padding: 6px 6px 6px 12px; border: 1px solid var(--dk-card-line); border-radius: 6px; background: var(--dk-card); box-shadow: var(--dk-pop-shadow); }
   & .term-note[hidden] { display: none; }
   & .term-note-text { margin: 0; color: var(--dk-text); }
   & .term-note[data-state="lost"] .term-note-text { color: var(--status-live); }

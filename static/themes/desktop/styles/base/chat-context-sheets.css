@@ -31,7 +31,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--dk-sheet-shadow);
   max-height: none;
   animation: none;
 }
@@ -78,7 +78,7 @@
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
 }
 @media (hover: hover) {
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 8%, transparent); }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close:hover { color: var(--mist); background: var(--dk-hover); }
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: -2px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-menu-close svg { display: block; }
