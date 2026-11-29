@@ -1,0 +1,308 @@
+"""What the assistant does in the user's other chats, as the user, and the
+signed proposals the user confirms (docs/assistant.md › Cards).
+
+check() validates an action and finds the level for its target (the target's
+project override, else the account's); execute() does it through the same
+functions the chat page uses. At level suggest, or after the turn read another
+chat, the tools hand back propose()'s card instead, and POST /assistant/actions
+(confirm) verifies the card's signature, checks the level and the target again,
+and executes it once.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+from uuid import uuid4
+
+from . import assistant, assistant_brain, chat_threads, chat_tx, db
+from .config import settings as app_settings
+
+logger = logging.getLogger(__name__)
+
+ACTIONS = ("send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask")
+MODES = ("queue", "steer")
+DECISIONS = ("allow", "deny")
+TEXT_MAX = 8000
+SUMMARY_QUOTE = 80
+_LEDGER = "assistant-action:"
+
+
+class ActionError(ValueError):
+    pass
+
+
+def origin_line(name: str) -> str:
+    """The server-added first line of every message the assistant sends."""
+    return f"From {name}, your assistant:"
+
+
+def _quote(text: str) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= SUMMARY_QUOTE else text[:SUMMARY_QUOTE - 1] + "\u2026"
+
+
+def _target(user_id: int, chat) -> dict:
+    """One of the user's chats by public id; never the assistant's own."""
+    if not isinstance(chat, str) or not chat.strip() or len(chat) > 64:
+        raise ActionError("chat must be a chat's public id (from list_work or find_chat)")
+    row = db.fetchone(
+        """SELECT t.id, t.public_id, t.title, t.project_id, t.kind FROM chat_threads t
+           WHERE t.user_id=? AND t.public_id=?""", (int(user_id), chat.strip()))
+    if row is None or row["kind"] == chat_threads.ASSISTANT_KIND:
+        raise ActionError(f"no chat {chat.strip()!r}; find it with find_chat or list_work")
+    return {"id": int(row["id"]), "public_id": row["public_id"], "title": row["title"] or "New chat",
+            "project_id": int(row["project_id"]) if row["project_id"] is not None else None}
+
+
+def _text(value) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ActionError("text is required")
+    if len(value) > TEXT_MAX:
+        raise ActionError(f"text is {len(value)} characters; the limit is {TEXT_MAX}")
+    return value.strip()
+
+
+def _ask_row(user_id: int, ask_id):
+    if not isinstance(ask_id, str) or not ask_id.strip():
+        raise ActionError("ask_id is required (the ref of an ask on the board)")
+    return db.fetchone(
+        """SELECT id, thread_id, status, kind, secret, tool, command, path, expires_at FROM chat_permission_asks
+           WHERE id=? AND user_id=?""", (ask_id.strip(), int(user_id)))
+
+
+def check(user_id: int, settings: dict, action: str, args) -> dict:
+    """{args, level, summary, where} for one action, or ActionError. args comes
+    back normalized: what a proposal signs and execute() takes."""
+    from . import permissions
+
+    if action not in ACTIONS:
+        raise ActionError("unknown action")
+    if not isinstance(args, dict):
+        raise ActionError("args must be an object")
+    if action == "start_chat":
+        text = _text(args.get("text"))
+        project = args.get("project")
+        out = {"text": text}
+        where, project_id = "chats outside projects", None
+        if project not in (None, ""):
+            row = db.fetchone("SELECT id, name FROM user_projects WHERE id=? AND user_id=?",
+                              (int(project) if str(project).isdigit() else 0, int(user_id)))
+            if row is None:
+                raise ActionError(f"no project {project!r}")
+            project_id, where = int(row["id"]), f"project {row['name']}"
+            out["project"] = str(project_id)
+        summary = f"Start a new chat{' in ' + where if project_id else ''}: \u201c{_quote(text)}\u201d"
+    elif action == "answer_ask":
+        if not settings["features"].get("answer_asks"):
+            raise ActionError("answering permission asks is off in the assistant's settings")
+        decision = args.get("decision")
+        if decision not in DECISIONS:
+            raise ActionError("decision must be allow or deny")
+        row = _ask_row(user_id, args.get("ask_id"))
+        if row is None or row["status"] != "pending" or permissions.ask_expired(row["expires_at"]):
+            raise ActionError("that permission ask is no longer pending")
+        if permissions.user_only(row):
+            raise ActionError("only the user can answer this ask: it involves a secret, a protected value or a "
+                              "blocked command")
+        thread = db.fetchone("SELECT public_id, title, project_id, kind FROM chat_threads WHERE id=? AND user_id=?",
+                             (row["thread_id"], int(user_id)))
+        if thread is None or thread["kind"] == chat_threads.ASSISTANT_KIND:
+            raise ActionError("that permission ask is no longer pending")
+        project_id = thread["project_id"]
+        where = f"\u201c{thread['title'] or 'New chat'}\u201d"
+        out = {"ask_id": row["id"], "decision": decision}
+        what = _quote(row["command"] or row["path"] or row["tool"])
+        summary = f"{'Allow once' if decision == 'allow' else 'Deny'}: {what} in {where}"
+    else:
+        target = _target(user_id, args.get("chat"))
+        project_id, where = target["project_id"], f"\u201c{target['title']}\u201d"
+        out = {"chat": target["public_id"]}
+        if action == "send_to_chat":
+            mode = args.get("mode") or "queue"
+            if mode not in MODES:
+                raise ActionError("mode must be queue or steer")
+            out.update(text=_text(args.get("text")), mode=mode)
+            summary = f"Send to {where}: \u201c{_quote(out['text'])}\u201d"
+        elif action == "stop_run":
+            summary = f"Stop the run in {where}"
+        else:
+            summary = f"Resume the interrupted run in {where}"
+    level = assistant_brain.level_for(settings, project_id)
+    if not assistant_brain.reaches(level, "suggest"):
+        raise ActionError(f"the assistant's reach for {where} is {level}; this needs suggest or act")
+    return {"args": out, "level": level, "summary": summary if summary.endswith("\u201d") else summary + "."}
+
+
+async def _owner(user_id: int) -> dict:
+    from . import accounts
+
+    owner = await asyncio.to_thread(accounts.get_user, user_id)
+    if owner is None:
+        raise ActionError("account not found")
+    return dict(owner)
+
+
+async def _queue(user_id: int, target: dict, body: str) -> str:
+    from . import chat_runs
+
+    sent, held = await chat_runs.queue_message(user_id, target["id"], {"id": "as-" + uuid4().hex, "text": body})
+    if sent:
+        return f"Sent to {target['title']} [{target['public_id']}]; its turn started."
+    if held:
+        return f"Queued in {target['title']} [{target['public_id']}], but its queue is on hold until the user sends it."
+    return f"Queued in {target['title']} [{target['public_id']}]; it starts when the current turn ends."
+
+
+async def execute(user_id: int, action: str, args: dict) -> str:
+    """Do a checked action as the user; returns a short result for the model
+    and the page. ActionError when it cannot be done."""
+    from . import chat_recovery, chat_run_state, chat_runs, chats, permissions
+
+    uid = int(user_id)
+    try:
+        if action == "send_to_chat":
+            target = _target(uid, args["chat"])
+            name = (await asyncio.to_thread(assistant.profile, uid))["name"]
+            body = origin_line(name) + "\n" + args["text"]
+            if args.get("mode") == "steer":
+                try:
+                    result = await asyncio.to_thread(chat_run_state.steer_turn, uid, target["id"], body,
+                                                     "as-steer-" + uuid4().hex)
+                except chats.ChatValidationError as exc:
+                    if exc.status_code != 409:
+                        raise
+                    return await _queue(uid, target, body)
+                active = result["thread"].get("run")
+                if active and active["status"] == "queued":
+                    await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), active)
+                return f"Delivered into the running turn of {target['title']} [{target['public_id']}]."
+            return await _queue(uid, target, body)
+        if action == "start_chat":
+            from . import chat_titles
+
+            project = db.fetchone("SELECT id, host_id, default_model FROM user_projects WHERE id=? AND user_id=?",
+                                  (int(args["project"]), uid)) if args.get("project") else None
+            model = (project["default_model"] if project else "") or await asyncio.to_thread(
+                assistant_brain.default_model, uid)
+            if not model:
+                raise ActionError("no model to start the chat with; the user has not used one yet")
+            kind = {"kind": "project", "host_id": project["host_id"], "project_id": project["id"]} if project else {}
+            view = await asyncio.to_thread(chat_threads.create_thread, uid, model=model, **kind)
+            pk = await asyncio.to_thread(chat_threads.resolve_thread_pk, uid, view["id"])
+            name = (await asyncio.to_thread(assistant.profile, uid))["name"]
+            result = await asyncio.to_thread(chat_run_state.start_turn, uid, pk, origin_line(name) + "\n" + args["text"],
+                                             None, None, auto_title=True)
+            if result.get("run"):
+                await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), result["run"])
+                chat_titles.notify(pk)
+            return f"Started a new chat [{view['id']}]."
+        if action in ("stop_run", "resume_run"):
+            target = _target(uid, args["chat"])
+            root = await asyncio.to_thread(chat_run_state.thread_root_run, uid, target["id"], include_request=False)
+            if action == "stop_run":
+                if root is None or root["status"] not in chat_tx.ACTIVE:
+                    return f"Nothing is running in {target['title']} [{target['public_id']}]."
+                await chat_runs.cancel_wait(uid, root["id"], tree=True, by_user=True)
+                return f"Stopped the run in {target['title']} [{target['public_id']}]."
+            if root is None or root["status"] not in ("interrupted", "cancelled"):
+                raise ActionError(f"{target['title']} has no interrupted or stopped run to resume")
+            run = await asyncio.to_thread(chat_recovery.resume_run, uid, root["id"])
+            if run and run["status"] == "queued":
+                await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), run)
+            return f"Resumed {target['title']} [{target['public_id']}]."
+        if action == "answer_ask":
+            row = _ask_row(uid, args["ask_id"])
+            if row is None or permissions.user_only(row):
+                raise ActionError("only the user can answer this ask")
+            payload = await asyncio.to_thread(permissions.resolve, uid, int(row["thread_id"]), row["id"],
+                                              args["decision"])
+            logger.info("Assistant answered permission ask %s for user %s: %s (now %s)",
+                        row["id"], uid, args["decision"], payload["status"])
+            if payload["status"] not in ("allowed", "denied") or payload["decision"] != args["decision"]:
+                return f"That ask was already {payload['status']}."
+            return ("Allowed once" if args["decision"] == "allow" else "Denied") + \
+                f": {row['command'] or row['path'] or row['tool']}."
+    except chats.ChatValidationError as exc:
+        raise ActionError(str(exc.detail)) from None
+    except (LookupError, ValueError) as exc:
+        if isinstance(exc, ActionError):
+            raise
+        raise ActionError(str(exc)) from None
+    raise ActionError("unknown action")
+
+
+# --- proposals ---
+
+def _key() -> bytes:
+    return hashlib.sha256(b"fuse.assistant-proposal.v1\0" + app_settings.app_secret.encode()).digest()
+
+
+def _canonical(args: dict) -> str:
+    return json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def sign(user_id: int, ident: str, action: str, args: dict) -> str:
+    message = "\n".join((ident, action, _canonical(args), str(int(user_id))))
+    return hmac.new(_key(), message.encode(), hashlib.sha256).hexdigest()
+
+
+def propose(user_id: int, action: str, checked: dict) -> dict:
+    """The card a suggest-level call returns: {id, action, summary, args, sig}."""
+    ident = "ap_" + uuid4().hex
+    return {"id": ident, "action": action, "summary": checked["summary"], "args": checked["args"],
+            "sig": sign(user_id, ident, action, checked["args"])}
+
+
+def _claim(user_id: int, ident: str) -> bool:
+    """Record the proposal as executed; False when it already was."""
+    from . import chats
+
+    try:
+        with chat_tx.transaction() as conn:
+            fingerprint, previous = chat_tx.command(conn, user_id, _LEDGER + ident, ["assistant-action", ident])
+            if previous is not None:
+                return False
+            chat_tx.remember(conn, user_id, _LEDGER + ident, fingerprint, {"executed": True})
+    except chats.ChatValidationError:
+        return False  # the same proposal is being confirmed right now
+    return True
+
+
+def _unclaim(user_id: int, ident: str) -> None:
+    db.execute("DELETE FROM chat_commands WHERE user_id=? AND command_id=?", (int(user_id), _LEDGER + ident))
+
+
+async def confirm(user_id, raw) -> tuple[int, dict]:
+    """POST /assistant/actions: (status, {ok, result_text} or {ok, error})."""
+    uid = int(user_id)
+    proposal = raw.get("proposal") if isinstance(raw, dict) and isinstance(raw.get("proposal"), dict) else raw
+    if not isinstance(proposal, dict):
+        return 400, {"ok": False, "error": "invalid proposal"}
+    ident, action, args, sig = (proposal.get(k) for k in ("id", "action", "args", "sig"))
+    if not (isinstance(ident, str) and ident.startswith("ap_") and len(ident) <= 64 and action in ACTIONS
+            and isinstance(args, dict) and isinstance(sig, str)
+            and hmac.compare_digest(sign(uid, ident, action, args), sig)):
+        return 400, {"ok": False, "error": "invalid proposal"}
+    settings = (await asyncio.to_thread(assistant.profile, uid))["settings"]
+    try:
+        checked = await asyncio.to_thread(check, uid, settings, action, args)
+    except ActionError as exc:
+        if await asyncio.to_thread(db.fetchone, "SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
+                                   (uid, _LEDGER + ident)):
+            return 200, {"ok": False, "error": "already done"}
+        return 200, {"ok": False, "error": str(exc)}
+    if not await asyncio.to_thread(_claim, uid, ident):
+        return 200, {"ok": False, "error": "already done"}
+    try:
+        text = await execute(uid, action, checked["args"])
+    except ActionError as exc:
+        await asyncio.to_thread(_unclaim, uid, ident)
+        return 200, {"ok": False, "error": str(exc)}
+    except Exception:
+        await asyncio.to_thread(_unclaim, uid, ident)
+        logger.exception("Assistant action %s failed for user %s", action, uid)
+        return 200, {"ok": False, "error": "the action failed"}
+    return 200, {"ok": True, "result_text": text}

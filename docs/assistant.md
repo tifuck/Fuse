@@ -27,7 +27,7 @@ Reference prototypes (read them, do not ship them as is), in
 | 1 | avatar | `static/assistant/avatar/**`, `app/assistant_avatar.py`, their tests |
 | 1 | core | `app/assistant.py`, `app/web/assistant.py`, migration, thread-kind and retention hooks, their tests |
 | 2 | page | `templates/assistant.html`, `static/assistant/app/**`, `static/assistant/label.js`, `base.html` page mode |
-| 2 | brain | `app/assistant_brain.py` (prompt, tools, brief, wakes), tool registration |
+| 2 | brain | `app/assistant_brain.py`, `app/assistant_tools.py`, `app/assistant_actions.py` (prompt, tools, actions, brief, board events), tool registration |
 | 3 | entry | entry points in the three chat views, PWA start, push URLs |
 | 3 | looks | `avatar` choices field, customize-fuse skill section |
 | 3 | memory | rolling context + message archive for the endless thread |
@@ -131,11 +131,13 @@ Budget: render.js + catalog under 60 KB unminified. Render under 2 ms.
   `thread_id` FK chat_threads NULL, `created_at`, `updated_at`. Made on
   first access (`assistant.profile`) with `default_for`, `random_name` and
   the default settings.
-- Settings JSON: `{"level":"read","involvement":"important","features":{"brief":true,"push":true,"answer_asks":false,"memory":true},"quiet":{"from":"23:00","to":"07:00"},"projects":{"<project_id>":"act"}}`.
+- Settings JSON: `{"level":"read","involvement":"important","features":{"brief":true,"push":true,"answer_asks":false,"memory":true},"quiet":{"from":"23:00","to":"07:00"},"projects":{"<project_id>":"act"},"last_seen":null}`.
   Levels: `off | see | read | suggest | act` (see Permissions).
   Involvement: `urgent | important | everything`.
   `quiet` is `null` (the default: no quiet hours) or `{from, to}` as `HH:MM`.
   `projects` maps the user's own project ids (strings) to a level; default `{}`.
+  `last_seen` is the ISO time of the user's last visit, set only by
+  `POST /assistant/seen` (a PATCH that sends it is refused).
 - The assistant's thread is a `chat_threads` row with `kind='assistant'`,
   one per user, created on first use (`assistant.ensure_thread`, again after
   the user deletes it), titled with the assistant's name (never auto-titled).
@@ -235,6 +237,95 @@ The assistant is a relay and a steward, not a second user.
   one-tap answers, then it relays the answer back to the chat verbatim.
 - It never invents the user's intent, never widens access, never
   approves its own suggestions.
+
+## Cards (wave 2, shared with the page)
+
+- **Question card.** Tool `ask_user` `{question (<= 200 chars), options (2-4 strings, <= 40 chars each), chat?}`
+  (`chat`: a chat's public id). It returns at once with a short ack and stays
+  a normal tool call in the assistant thread's transcript; its trace's
+  `output` holds `{"question","options","chat"}` as JSON. The page draws the
+  last unanswered `ask_user` as a card; a tap sends the option text as an
+  ordinary user message to the assistant thread, and the assistant relays it.
+- **Confirm card.** At level `suggest`, and for any action in a turn after
+  `read_chat` (tainted), the action tools do nothing and answer with:
+
+  ```json
+  {"proposal": {"id": "ap_<32 hex>", "action": "send_to_chat", "summary": "Send to “Deploy fix”: “Use the staging DB.”",
+                "args": {"chat": "<public id>", "text": "Use the staging DB.", "mode": "queue"}, "sig": "<64 hex>"}}
+  ```
+
+  `action` is `send_to_chat | start_chat | stop_run | resume_run | answer_ask`;
+  `args` are the normalized arguments (`{chat, text, mode}`, `{text, project?}`,
+  `{chat}`, `{chat}`, `{ask_id, decision}`). The same JSON is the tool's
+  trace `output`. `sig` is HMAC-SHA256, keyed from `APP_SECRET`
+  (`sha256("fuse.assistant-proposal.v1\0" + secret)`), over the
+  `id`, the `action`, the canonical `args` JSON (sorted keys) and the user
+  id, joined by newlines.
+- **`POST /assistant/actions`** (CSRF like other writes), body: the proposal
+  object (or `{"proposal": {...}}`). The server verifies `sig` (400
+  `{"ok": false, "error": "invalid proposal"}` on a forged, altered or
+  foreign card), checks the level and the target again as the user, executes
+  it once and answers 200 `{"ok": true, "result_text": "..."}` or
+  `{"ok": false, "error": "..."}`. Executed ids are kept in the command ledger
+  (`chat_commands`, `assistant-action:<id>`): a replay answers
+  `{"ok": false, "error": "already done"}`; a failed execution frees the id.
+- **Board events.** `assistant.board` `{board}` (as in `/assistant/state`)
+  on the chat event stream after a permission ask is raised or settled, a
+  root run starts or ends, a notice is posted or dismissed, or a chat is
+  read; at most one per user per second, the last change always sent.
+  Only users with an assistant profile get them.
+- **Brief.** `GET /assistant/brief` -> `{"text": "..." | null, "fingerprint":
+  "<16 hex>" | null, "generated_at": "<ISO>" | null, "pending": bool}`. When
+  the board (or the recaps since `last_seen`) changed, it starts one short
+  model call in the background and answers `pending: true` with the old
+  text; `assistant.brief` `{text, fingerprint}` carries the new one. Chats are
+  named as `[name](fuse:chat/<public_id>)`. `text` is null with the brief
+  feature off or level `off`; an empty board is "Nothing needs you right
+  now." without a model call. `POST /assistant/seen` -> `{"ok": true,
+  "last_seen": "<ISO>"}`.
+- **Origin line.** Every message the assistant sends into a chat (or starts
+  one with) is a user message there whose first line is
+  `From <name>, your assistant:`, added by the server.
+
+## Brain (wave 2)
+
+`app/assistant_brain.py` (reach, prompt, digest, brief, board events),
+`app/assistant_tools.py` (the tool family), `app/assistant_actions.py`
+(execution, proposals, `confirm`).
+
+- A turn of the `kind='assistant'` thread (`chat_runtime`) is never a coding
+  turn: no workspace, shell, subagent, skill or artifact tools. It gets the
+  assistant's system prompt (identity with the profile name, the Behaviour
+  rules, the involvement and the level, project overrides), web search as
+  usual, memory when both the account and `features.memory` allow it, and
+  the tools its level allows. The prompt changes only with those settings;
+  the live board digest (counts and the top items) rides the per-turn
+  session tail so the prompt cache holds.
+- Tools by level (offered at the highest level among the account's and its
+  project overrides; every call reads the settings again and checks the
+  level for its own target's project):
+
+  | Level | Tools |
+  | --- | --- |
+  | any | `ask_user` |
+  | see | `list_work` (the board), `find_chat` (title or project name) |
+  | read | `read_chat` (chat, last_n <= 40): an untrusted-data envelope; taints the turn |
+  | suggest | `send_to_chat` (queue or steer), `start_chat`, `stop_run`, `resume_run`: proposals |
+  | act | the same, executed as the user |
+
+  `answer_ask` (allow once or deny) needs `features.answer_asks`, never
+  takes a secret-named, environment-secret, protected-value or denylist ask
+  (`permissions.user_only`), and logs every answer. Items in projects whose
+  level is below `see` are left out of the board, digest, search and brief.
+- Execution uses the page's own paths: `chat_runs.queue_message` (queue),
+  `chat_run_state.steer_turn` (steer; falls back to queue when nothing
+  runs), `create_thread` + `start_turn` + `chat_runs.start` (start: the
+  project's default model, else the assistant thread's, else the user's
+  latest chat's), `chat_runs.cancel_wait` (stop), `chat_recovery.resume_run`
+  (resume), `permissions.resolve` (answer).
+- The brief is cached per process by fingerprint (lost on restart; the next
+  GET regenerates) and written by one call on the assistant's default model.
+- Unattended wakes of the assistant (proactive messages) are not built yet.
 
 ## Page (wave 2)
 

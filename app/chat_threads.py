@@ -986,6 +986,9 @@ def mark_thread_read(user_id: int, thread_id) -> bool:
                     return False
                 conn.execute("UPDATE chat_threads SET unread=0 WHERE id=? AND user_id=?", (pk, user_id))
                 store.thread_event(conn, user_id, pk, watermark=False)
+            from . import assistant_brain
+
+            assistant_brain.board_changed(user_id)
             return True
         except Exception as exc:
             if attempt == _MARK_READ_ATTEMPTS or not is_lock_conflict(exc):
