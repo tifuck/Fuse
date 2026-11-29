@@ -228,7 +228,13 @@ class Session:
     # -- sockets --------------------------------------------------------------
     def attach(self, client: Client) -> None:
         """A socket takes the session over (a second attach replaces the
-        first, 4409): ready, the ring's replay, then live output."""
+        first, 4409): ready, the ring's replay, then live output. A session
+        that ended meanwhile (the shell can exit while the socket resizes)
+        sends the exit and ends the socket, 4410."""
+        if not self.alive:
+            client.push({"t": "exit", "code": self.exit_code, "reason": self.reason})
+            client.end(4410, drain=True)
+            return
         old, self.client = self.client, client
         if old is not None:
             old.end(4409)

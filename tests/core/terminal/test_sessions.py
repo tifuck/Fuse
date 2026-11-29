@@ -146,6 +146,25 @@ def test_a_shell_never_reaped_ends_the_terminal_with_no_exit_code(fresh_db):
     assert audit(s.id)["exit_code"] is None and audit(s.id)["close_reason"] == "exit"
 
 
+def test_attaching_to_a_session_that_just_ended_sends_the_exit(ssh_ptys):
+    # The socket checks alive, then awaits a resize: the shell can exit there.
+    uid = quick_user()
+    hid = make_host(uid)
+
+    async def body():
+        s = await terminal.open_session(uid, "login", host_id=hid)
+        ssh_ptys[0].exit(3)
+        await wait_until_async(lambda: not s.alive)
+        client = terminal.Client()
+        s.attach(client)
+        await asyncio.gather(*terminal._background)
+        return s, client
+
+    s, client = run_async(body())
+    assert list(client.items) == [{"t": "exit", "code": 3, "reason": "exit"}]
+    assert (client.close_code, client.drain) == (4410, True) and s.client is None
+
+
 def test_the_audit_row_holds_metadata_and_never_the_bytes(ssh_ptys):
     uid = quick_user()
     hid = make_host(uid, "web")
