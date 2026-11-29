@@ -447,7 +447,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .chat-perm-queue, & .chat-queue:not([hidden]), & .chat-context-alert:not([hidden]) { margin: 0 0.5rem 0.5rem !important; }
     & .chat-todo-page { margin: 0 0.5rem 0.5rem !important; }
     & .chat-ask-head { flex-wrap: wrap; row-gap: 0.4rem !important; }
-    & .chat-ask-title { flex: 1 1 100%; white-space: normal; }
+    & .chat-ask-head > .chat-ask-title { flex: 1 1 100%; white-space: normal; }
     & .chat-ask-actions { margin-left: auto !important; }
     & .chat-ask-pay { flex-wrap: wrap; }
     & .chat-ask-note { flex: 1 1 100%; max-width: none; margin: 0 0 0 2ch !important; }

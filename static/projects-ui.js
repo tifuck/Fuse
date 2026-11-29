@@ -62,8 +62,8 @@
     }
     return (
       `<svg class="${esc(cls)}" viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true" style="--fp-color:${colorFor(project)}">` +
-      `<path d="${FOLDER_BACK}" style="fill:light-dark(color-mix(in oklch, var(--fp-color) 72%, #fff), color-mix(in oklch, var(--fp-color) 50%, #000))"/>` +
-      `<path d="${FOLDER_FRONT}" style="fill:light-dark(color-mix(in oklch, var(--fp-color) 52%, #fff), color-mix(in oklch, var(--fp-color) 72%, #000))"/></svg>`
+      `<path d="${FOLDER_BACK}" style="fill:color-mix(in oklch, var(--fp-color) 50%, #000);fill:light-dark(color-mix(in oklch, var(--fp-color) 72%, #fff), color-mix(in oklch, var(--fp-color) 50%, #000))"/>` +
+      `<path d="${FOLDER_FRONT}" style="fill:color-mix(in oklch, var(--fp-color) 72%, #000);fill:light-dark(color-mix(in oklch, var(--fp-color) 52%, #fff), color-mix(in oklch, var(--fp-color) 72%, #000))"/></svg>`
     );
   }
 

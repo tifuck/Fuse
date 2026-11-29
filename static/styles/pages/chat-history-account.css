@@ -249,6 +249,7 @@
   display: flex;
   align-items: center;
   min-height: 2rem;
+  overflow-wrap: anywhere;
   padding: 0 0.625rem;
   border-radius: 6px;
   color: color-mix(in srgb, var(--mist) 78%, var(--mute));

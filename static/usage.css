@@ -145,7 +145,7 @@ html[data-chat-theme="ivory"] .uz {
 }
 .uz-stat { min-width: 0; padding: 1rem var(--uz-pad) 0.95rem; }
 .uz-stat + .uz-stat { border-left: 1px solid var(--line); }
-.uz-stat-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: var(--uz-sub); font-size: 0.8rem; min-height: 1.3rem; }
+.uz-stat-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; color: var(--uz-sub); font-size: 0.8rem; min-height: 1.3rem; }
 .uz-stat-value {
   margin-top: 0.3rem !important;
   font-size: 1.75rem;
@@ -250,7 +250,7 @@ html[data-chat-theme="ivory"] .uz {
   padding: 0.28rem 0;
   font-size: 0.8rem;
 }
-.uz-mix dt { display: flex; align-items: center; gap: 0.5rem; color: var(--uz-sub); }
+.uz-mix dt { display: flex; align-items: center; gap: 0.5rem; min-width: 0; color: var(--uz-sub); overflow-wrap: anywhere; }
 .uz-mix dd small { margin-left: 0.4rem; color: var(--mute); }
 .uz-facts dt { color: var(--uz-sub); }
 .uz-facts dd.good { color: var(--uz-good); }
@@ -491,7 +491,7 @@ html[data-chat-theme="ivory"] .uz {
   .uz-controls .uz-select select { width: 100%; }
   .uz-seg { height: 2.5rem; }
   .uz-range { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .uz-range button { padding: 0; }
+  .uz-range button { min-width: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; }
   .uz-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .uz-stat { padding: 0.85rem var(--uz-pad); }
   .uz-stat + .uz-stat { border-left: 0; }
