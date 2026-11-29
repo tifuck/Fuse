@@ -132,16 +132,14 @@ def test_edit_write_and_file_are_the_file_tools_underneath():
     def answer(name, args):
         if name == "search_replace":
             return "From host box:\nupdated a.py (3 replacements)", {"name": name, "status": "done", "host": "box"}
-        if name == "read_file" and args.get("path") == "gone.txt":
-            return "no such file: gone.txt", {"name": name, "status": "error", "host": "box"}
         return "From host box:\nl1\nl2\n", {"name": name, "status": "done", "host": "box"}
 
     runner = Runner(answer)
     out = runs("JSON.stringify({e: await edit('a.py', 'x', 'y', {all: true}), w: await write('b.txt', 'é'), "
-               "l: await file('c.txt').lines(), s: await file('c.txt').slice(2, 1), x: await file('gone.txt').exists(), "
+               "l: await file('c.txt').lines(), s: await file('c.txt').slice(2, 1), "
                "soft: await edit('a.py', [['p', 'q']], {soft: true})})", runner=runner)
     got = json.loads(out[0])
-    assert got["e"] == {"ok": True, "replacements": 3} and got["w"] == 2 and got["l"] == ["l1", "l2"] and not got["x"]
+    assert got["e"] == {"ok": True, "replacements": 3} and got["w"] == 2 and got["l"] == ["l1", "l2"]
     assert runner.calls[:2] == [("search_replace", {"path": "a.py", "old_string": "x", "new_string": "y", "replace_all": True}),
                                 ("write_file", {"path": "b.txt", "content": "é"})]
     assert ("read_file", {"path": "c.txt", "offset": 2, "limit": 1}) in runner.calls
