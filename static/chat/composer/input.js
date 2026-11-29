@@ -45,16 +45,26 @@ export function createInput(ctx) {
     menu.style.removeProperty("transform");
     const b = anchor.getBoundingClientRect();
     const box = anchor.closest("[data-chat-box]");
-    // The dictation overlay sits on the composer's top edge while it is live.
-    const lid = S.form?.querySelector(".dictation:not([hidden])");
-    const top = Math.min(box ? box.getBoundingClientRect().top : b.top, lid ? lid.getBoundingClientRect().top : Infinity) - 6;
+    // The dictation overlay and the queued messages sit on the composer's top edge while they show.
+    const lids = [...(S.form?.querySelectorAll(".dictation:not([hidden]), [data-chat-queue]:not([hidden])") || [])];
+    const top = Math.min(box ? box.getBoundingClientRect().top : b.top, ...lids.map((el) => el.getBoundingClientRect().top)) - 6;
     menu.style.maxHeight = Math.max(200, Math.min(maxHeight, Math.round(top - 48))) + "px";
-    const width = menu.offsetWidth;
+    // Room is the transcript's column, not the window: a side pane (an
+    // artifact, the inspector) is not room.
     const vw = document.documentElement.clientWidth;
+    const col = S.thread?.getBoundingClientRect();
+    const lo = Math.max(gutter, col ? col.left + gutter : 0);
+    const hi = Math.min(vw - gutter, col ? col.right - gutter : vw);
+    menu.style.maxWidth = "";
+    if (menu.offsetWidth > hi - lo) menu.style.maxWidth = Math.max(0, hi - lo) + "px";
+    const width = menu.offsetWidth;
     let left = b.left;
-    const toRight = (pinRight && !overlays.overlayIsMobile()) || left + width > vw - gutter;
+    const toRight = (pinRight && !overlays.overlayIsMobile()) || left + width > hi;
     if (toRight) left = b.right - width;
-    left = Math.max(gutter, Math.min(left, vw - gutter - width));
+    left = Math.max(lo, Math.min(left, hi - width));
+    // A composer grown nearly to the top leaves less than the menu's floor:
+    // the menu overlaps the composer rather than leaving the window.
+    const bottom = Math.max(top, Math.min(window.innerHeight - gutter, 48 + menu.offsetHeight));
     // Lined up with the right edge, the menu is offset from that edge: the
     // button changes width while the menu is open (a new effort or model
     // name), which moves its left edge but not its right.
@@ -63,7 +73,7 @@ export function createInput(ctx) {
       menu.style.right = "auto";
       menu.style.left = Math.round(left - origin.left) + "px";
     }
-    menu.style.bottom = Math.round(origin.bottom - top) + "px";
+    menu.style.bottom = Math.round(origin.bottom - bottom) + "px";
   }
 
     // `typed`: called for a keystroke, which moves nothing else in the dock.
@@ -89,7 +99,10 @@ export function createInput(ctx) {
     const previousHeight = S.input.style.height;
     const style = window.getComputedStyle(S.input);
     const min = parseFloat(style.minHeight) || 0;
-    const max = parseFloat(style.maxHeight) || 192;
+    // The CSS cap is a share of the window; a terminal dock or a short stage
+    // leaves less, so the field also keeps to that share of the chat's room.
+    const room = S.thread && S.form ? S.form.getBoundingClientRect().bottom - S.thread.getBoundingClientRect().top : Infinity;
+    const max = Math.min(parseFloat(style.maxHeight) || 192, Math.round(room * 0.45));
     const line = parseFloat(style.lineHeight) || 24;
     const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
     dockSpaceLocked = true;

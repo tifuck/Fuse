@@ -327,7 +327,8 @@ export function createDictation({ picker }) {
       return;
     }
     if (!run || event.isComposing || !here()) return;
-    if (event.key === "Escape") {
+    // Escape in an open menu closes that menu, not dictation.
+    if (event.key === "Escape" && !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"]'))) {
       event.preventDefault();
       event.stopImmediatePropagation();
       cancel();

@@ -124,7 +124,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
      the gap the other views give them. */
   & .chat-pool-menu .chat-perms-group + :is(.chat-perms-group, .chat-pool-setting) { margin-top: 0.4rem; }
 }
-@media (max-width: 640px) {
+/* A narrow dock stacks them too: a phone, or a column narrowed by the
+   sidebar and the pane on a wide window. */
+@container composer (max-width: 40rem) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .chat-pool-btn { padding: 0 0.55rem; }
     & .chat-pool-wins { display: inline-grid; grid-template-columns: auto auto auto; align-items: center; gap: 2px 0.3rem; font-size: 0.5625rem; line-height: 0.5625rem; }
