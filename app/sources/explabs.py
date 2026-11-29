@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import weakref
+from urllib.parse import quote
 
 import httpx
 
@@ -18,6 +19,9 @@ BASE_URL = "https://api.experientiallabs.ai/v1"
 CATALOG_URL = "https://api.experientiallabs.ai/api/models"
 PUBLIC_PREFIX = "explabs/"
 CATALOG_TTL = 300
+PROVIDERS_TTL = 600.0
+MAX_PINNED_MODELS = 200
+MAX_PINS = 50
 
 _catalogs: dict[int, tuple[tuple, float, dict]] = {}
 # Weak, like workspace._mutation_locks: pruning unlocked entries dropped a
@@ -25,6 +29,8 @@ _catalogs: dict[int, tuple[tuple, float, dict]] = {}
 _locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _errors: dict[int, str] = {}
 _refreshing: dict[int, asyncio.Task] = {}
+# (key revision, upstream slug) -> (fetched at, rows): BYOK lanes differ per key.
+_providers: dict[tuple, tuple[float, list[dict]]] = {}
 
 
 class CatalogError(RuntimeError):
@@ -283,6 +289,134 @@ async def resolve(model: str, user_id: int | None) -> str | None:
     return upstream if upstream in catalog["by_id"] else None
 
 
+# --- Provider pins ----------------------------------------------------------------
+#
+# A user's pins live in their key's credential extra as
+# "provider_pins": {upstream slug: [provider names]}; chat sends them as
+# provider.only, which the gateway matches against provider names.
+
+def _price(nano_per_million) -> float | None:
+    rate = _number(nano_per_million)
+    return round(rate / 1e9, 6) if rate is not None else None
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        return None
+    return float(value)
+
+
+def _cost(row: dict) -> tuple:
+    if row["input"] is None or row["output"] is None:
+        return (1, 0.0)
+    return (0, row["input"] + row["output"])
+
+
+def _provider_rows(payload) -> list[dict]:
+    """One row per provider name, cheapest first. A name with several lanes
+    (a public lane and the user's BYOK lane) shows its cheapest lane and is
+    up when any of its lanes is."""
+    rows: dict[str, dict] = {}
+    lanes = payload.get("providers") if isinstance(payload, dict) else None
+    for lane in lanes if isinstance(lanes, list) else []:
+        if not isinstance(lane, dict) or not isinstance(lane.get("provider"), str) or not lane["provider"].strip():
+            continue
+        name = lane["provider"].strip()[:64]
+        uptime = _number(lane.get("uptime_30d"))
+        if uptime is None:
+            uptime = _number(lane.get("uptime_recent"))
+        throughput = _number(lane.get("throughput_tps"))
+        latency = _number(lane.get("latency_p50_ms"))
+        row = {
+            "slug": name,
+            "name": name,
+            "input": _price(lane.get("input_nano_usd_per_million")),
+            "output": _price(lane.get("output_nano_usd_per_million")),
+            "cache_read": _price(lane.get("cached_input_nano_usd_per_million")),
+            "context": None,
+            "uptime": round(uptime, 1) if uptime is not None else None,
+            "up": lane.get("status", "active") == "active" and lane.get("routable") is not False
+            and lane.get("available_to_org") is not False,
+            "quantization": "",
+            "throughput": round(throughput, 1) if throughput is not None else None,
+            "latency": round(latency / 1000, 3) if latency is not None else None,
+            "privacy_url": "",
+            "variants": [],
+        }
+        seen = rows.get(name)
+        if seen is None or _cost(row) < _cost(seen):
+            rows[name] = {**row, "up": row["up"] or bool(seen and seen["up"])}
+        else:
+            seen["up"] = seen["up"] or row["up"]
+    return sorted(rows.values(), key=_cost)
+
+
+async def fetch_model_providers(user_id: int | None, upstream: str) -> list[dict] | None:
+    """Providers the user's key can pin for one model. None when there is no
+    key, or Experiential Labs could not be reached and nothing is cached."""
+    cred = user_credential(user_id)
+    if not cred:
+        return None
+    key = (_revision(cred), upstream)
+    now = time.monotonic()
+    hit = _providers.get(key)
+    if hit and now - hit[0] < PROVIDERS_TTL:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(
+                f"{CATALOG_URL}/{quote(upstream, safe='')}/providers",
+                headers={"Authorization": f"Bearer {accounts.cred_secret(cred)}"},
+            )
+            r.raise_for_status()
+            rows = _provider_rows(r.json())
+    except (httpx.HTTPError, ValueError):
+        return hit[1] if hit else None
+    if len(_providers) >= 512 and key not in _providers:
+        _providers.pop(min(_providers, key=lambda k: _providers[k][0]), None)
+    _providers[key] = (now, rows)
+    return rows
+
+
+def _pins(cred) -> dict[str, list[str]]:
+    raw = accounts.cred_extra(cred).get("provider_pins")
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        str(mid): [s for s in names if isinstance(s, str) and s][:MAX_PINS]
+        for mid, names in raw.items()
+        if isinstance(names, list) and names
+    }
+
+
+def provider_pins(user_id: int | None) -> dict[str, list[str]]:
+    cred = user_credential(user_id)
+    return _pins(cred) if cred else {}
+
+
+def pinned_counts(user_id: int | None) -> dict[str, int]:
+    return {mid: len(names) for mid, names in provider_pins(user_id).items()}
+
+
+def set_model_providers(user_id: int, upstream: str, names: list[str]) -> bool:
+    """Empty names restores the gateway's own routing for that model. False
+    without a key or past MAX_PINNED_MODELS."""
+    cred = user_credential(user_id)
+    if not cred:
+        return False
+    extra = accounts.cred_extra(cred)
+    pins = _pins(cred)
+    clean = list(dict.fromkeys(n.strip()[:64] for n in names if isinstance(n, str) and n.strip()))[:MAX_PINS]
+    if clean:
+        if upstream not in pins and len(pins) >= MAX_PINNED_MODELS:
+            return False
+        pins[upstream] = clean
+    else:
+        pins.pop(upstream, None)
+    extra["provider_pins"] = pins
+    accounts.update_extra(cred["id"], extra)
+    return True
+
+
 class ExperientialLabsSource:
     type_id = "explabs"
 
@@ -322,6 +456,9 @@ class ExperientialLabsSource:
         if session_id:
             # Cache-aware routing hint: the tenant-scoped id, never the raw client key.
             payload["prompt_cache_key"] = session_id[:256]
+        pins = _pins(cred).get(model)
+        if pins and "provider" not in payload:
+            payload["provider"] = {"only": list(pins), "allow_fallbacks": True}
         if isinstance(payload.get("messages"), list):
             payload["messages"] = [
                 {k: v for k, v in message.items() if not k.startswith("_fuse")}

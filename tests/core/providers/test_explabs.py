@@ -164,3 +164,128 @@ def test_explabs_ids_need_the_callers_own_key_and_never_take_a_generic_route(lab
     _user, src, upstream_model, _req, result = invoke(a)
     assert (src.type_id, upstream_model, result.status) == ("explabs", "alpha", 200)
     assert not upstream.calls("up.test")
+
+
+# --- Provider pins -----------------------------------------------------------------
+
+LANES = {"slug": "alpha", "providers": [
+    {"provider": "openai", "status": "active", "routable": True, "input_nano_usd_per_million": 300000000,
+     "output_nano_usd_per_million": 900000000, "uptime_30d": 99.94, "throughput_tps": 81.27, "latency_p50_ms": 420},
+    {"id": "byok:c1", "provider": "openai", "status": "active", "routable": None, "route_id": "rt_1",
+     "input_nano_usd_per_million": 100000000, "cached_input_nano_usd_per_million": 10000000,
+     "output_nano_usd_per_million": 500000000},
+    {"provider": "fireworks", "status": "inactive", "input_nano_usd_per_million": 50000000,
+     "output_nano_usd_per_million": 50000000},
+    {"provider": "experiential_cloud", "status": "active", "routable": False},
+    {"provider": "", "status": "active"},
+]}
+
+
+@pytest.fixture(autouse=True)
+def _no_provider_cache():
+    explabs._providers.clear()
+    yield
+    explabs._providers.clear()
+
+
+def _pinned_lab(lab, upstream):
+    sid, a, b = lab
+    upstream.on("GET", "/v1/models", httpx.Response(200, json=MODELS))
+    upstream.on("GET", "/api/models/alpha/providers", httpx.Response(200, json=LANES), httpx.Response(503))
+    upstream.on("GET", "/api/models", httpx.Response(404))
+    _add(sid, a, "xl-key-a")
+    return sid, a, b
+
+
+def test_provider_lanes_become_one_priced_row_per_name_cheapest_first(lab, upstream):
+    _sid, a, b = _pinned_lab(lab, upstream)
+
+    rows = asyncio.run(explabs.fetch_model_providers(a, "alpha"))
+
+    blank = {"context": None, "quantization": "", "privacy_url": "", "variants": []}
+    assert rows == [
+        {"slug": "fireworks", "name": "fireworks", "input": 0.05, "output": 0.05, "cache_read": None,
+         "uptime": None, "up": False, "throughput": None, "latency": None, **blank},
+        # The BYOK lane is cheaper; the name stays up because a lane of it is.
+        {"slug": "openai", "name": "openai", "input": 0.1, "output": 0.5, "cache_read": 0.01,
+         "uptime": None, "up": True, "throughput": None, "latency": None, **blank},
+        {"slug": "experiential_cloud", "name": "experiential_cloud", "input": None, "output": None,
+         "cache_read": None, "uptime": None, "up": False, "throughput": None, "latency": None, **blank},
+    ]
+    assert upstream.headers("/alpha/providers", "GET")[0]["authorization"] == "Bearer xl-key-a"
+    # Cached per key: a later outage still answers, and a user without a key gets nothing.
+    explabs._providers[next(iter(explabs._providers))] = (0.0, rows)
+    assert asyncio.run(explabs.fetch_model_providers(a, "alpha")) == rows
+    assert asyncio.run(explabs.fetch_model_providers(b, "alpha")) is None
+    explabs._providers.clear()
+    assert asyncio.run(explabs.fetch_model_providers(a, "alpha")) is None
+
+
+def test_stats_of_a_single_lane_are_reported_in_drawer_units(lab, upstream):
+    sid, a, _b = lab
+    upstream.on("GET", "/v1/models", httpx.Response(200, json=MODELS))
+    upstream.on("GET", "/api/models/alpha/providers", httpx.Response(200, json={"providers": LANES["providers"][:1]}))
+    upstream.on("GET", "/api/models", httpx.Response(404))
+    _add(sid, a, "xl-key-a")
+
+    (row,) = asyncio.run(explabs.fetch_model_providers(a, "alpha"))
+    assert (row["input"], row["output"], row["uptime"], row["throughput"], row["latency"], row["up"]) == (
+        0.3, 0.9, 99.9, 81.3, 0.42, True)
+
+
+def test_the_drawer_saves_clears_and_caps_pins(lab, upstream):
+    from app import accounts
+    from app.config import ROOT
+    from tests.core.auth._support import anonymous, sign_in, web_client
+
+    _sid, a, b = _pinned_lab(lab, upstream)
+    (ROOT / "data" / "desktop-releases").mkdir(parents=True, exist_ok=True)
+    with web_client() as client:
+        anonymous(client)
+        assert client.get("/sources/explabs/providers", params={"model": "alpha"}).status_code == 401
+        sign_in(client, b)
+        assert client.get("/sources/explabs/providers", params={"model": "alpha"}).json() == {
+            "error": "Add your Experiential Labs key first."}
+        sign_in(client, a)
+        assert client.get("/sources/explabs/providers", params={"model": "explabs/nope"}).status_code == 404
+        drawer = client.get("/sources/explabs/providers", params={"model": "explabs/alpha"}).json()
+        assert [p["slug"] for p in drawer["providers"]] == ["fireworks", "openai", "experiential_cloud"]
+        assert drawer["selected"] == []
+
+        saved = client.post("/sources/explabs/providers",
+                            json={"model": "explabs/alpha", "providers": ["openai", " openai", 7, "fireworks"]})
+        assert saved.json() == {"selected": ["openai", "fireworks"]}
+        assert explabs.pinned_counts(a) == {"alpha": 2}
+        assert client.get("/sources/explabs/providers", params={"model": "alpha"}).json()["selected"] == [
+            "openai", "fireworks"]
+        assert client.post("/sources/explabs/providers", json={"model": "alpha", "providers": "openai"}).status_code == 400
+        assert client.post("/sources/explabs/providers", json={"model": "alpha", "providers": []}).json() == {"selected": []}
+        assert explabs.pinned_counts(a) == {}
+
+        cred = explabs.user_credential(a)
+        extra = accounts.cred_extra(cred)
+        extra["provider_pins"] = {f"m{i}": ["openai"] for i in range(explabs.MAX_PINNED_MODELS)}
+        accounts.update_extra(cred["id"], extra)
+        capped = client.post("/sources/explabs/providers", json={"model": "alpha", "providers": ["openai"]})
+    assert (capped.status_code, capped.json()) == (400, {"error": "You can pin providers on up to 200 models."})
+    assert "alpha" not in explabs.provider_pins(a)
+
+
+def test_chat_sends_pins_as_provider_only_unless_the_caller_routes_itself(lab, upstream):
+    sid, a, _b = lab
+    upstream.on("GET", "/v1/models", httpx.Response(200, json=MODELS))
+    upstream.on("GET", "/api/models", httpx.Response(404))
+    upstream.on("POST", "/chat/completions", httpx.Response(200, json=completion()))
+    _add(sid, a, "xl-key-a")
+    assert explabs.set_model_providers(a, "alpha", ["openai", "fireworks"])
+    src = explabs.ExperientialLabsSource({"id": sid, "name": "x"}, {}, [])
+    own = {"order": ["deepinfra"]}
+
+    asyncio.run(src.chat({"model": "explabs/alpha", "messages": []}, user_id=a))
+    asyncio.run(src.chat({"model": "explabs/alpha", "messages": [], "provider": own}, user_id=a))
+    asyncio.run(src.chat({"model": "explabs/beta", "messages": []}, user_id=a))
+
+    pinned, caller, other = upstream.sent("/chat/completions")
+    assert pinned["provider"] == {"only": ["openai", "fireworks"], "allow_fallbacks": True}
+    assert caller["provider"] == {"order": ["deepinfra"]}
+    assert "provider" not in other
