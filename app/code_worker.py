@@ -13,9 +13,9 @@ one context, so top-level declarations persist from run to run
 (__fuse_transform) and a run moved to the background goes on beside the
 next. The worker has no tools of its own: the parent runs every call as a
 real tool job. It starts with an empty environment; once V8 is loaded it
-leaves the network (a new network namespace), sets no_new_privs and gives up
-root, and once its isolate exists it may not start a process or thread,
-before it runs any code. If any of that fails, or the server is not root (no
+leaves the network (a new network namespace), moves into an empty root
+(CODE_ROOT), sets no_new_privs and gives up root, and once its isolate exists
+it may not start a process or thread, before it runs any code. If any of that fails, or the server is not root (no
 uid to drop to), it runs nothing and answers {"done": ...} with SANDBOX_FAILED
 and kind unavailable, unless the parent set FUSE_CODE_UNCONFINED
 (app/code_mode.py UNCONFINED).
@@ -28,6 +28,7 @@ import json
 import os
 import re
 import resource
+import stat
 import sys
 import time
 from pathlib import Path
@@ -65,6 +66,8 @@ SOURCE = "code.js"
 RETURN = "return ("
 _FIX = "Fix the code and call run_code again."
 SANDBOX_FAILED = "run_code unavailable: sandbox could not be set up"
+# The worker's root once confined: an empty directory only root may change.
+CODE_ROOT = "/run/fuse-code-root"
 
 PRELUDE = r"""(() => {
 const call = globalThis.__fuse_call;
@@ -85,9 +88,6 @@ const HELPERS = %HELPERS%;
 const LOCAL = new Set(%LOCAL%);
 const RETURN = %RETURN%;
 const plain = (v) => v !== null && typeof v === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(v));
-// A promise turned into text ("[object Promise]" in a string or a call's arguments): a missing await.
-let coerced = 0;
-Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() { coerced += 1; return "[object Promise]"; }});
 const isText = (x) => typeof x === "string" && x.includes("\n");
 
 class ShellOutput {
@@ -113,12 +113,15 @@ const flat = (x) => x instanceof ShellOutput ? x.output : x;
 // One JSON form for the return value and console.log, for what JSON drops or refuses.
 const json = (k, v) => v instanceof Error ? String(v) : v instanceof Map ? Object.fromEntries(v)
   : v instanceof Set ? [...v] : typeof v === "bigint" ? String(v) : v;
+// An object's entries as [label, text, key, multi-line]; keys JSON leaves out (undefined, functions) are left out.
+const fields = (v) => Object.entries(v).map(([k, x]) => isText(x) ? [`--- ${k} ---\n`, x, k, true] : [`${k}: `, JSON.stringify(x, json), k, false])
+  .filter((f) => f[1] !== undefined);
 // The returned value as text: an object holding multi-line text shows one entry
 // per line, that text raw under a --- key --- line; anything else is JSON.
 const render = (v) => {
   if (typeof v === "string") return v;
   if (!plain(v) || !Object.values(v).some(isText)) return JSON.stringify(v, json, 2);
-  return Object.entries(v).map(([k, x]) => isText(x) ? `--- ${k} ---\n${x}` : `${k}: ${JSON.stringify(x, json)}`).join("\n");
+  return fields(v).map((f) => f[0] + f[1]).join("\n");
 };
 // Head and tail of a text over n characters, with a marker where the middle went
 // that says which characters those are: one slice of a variable holding the text
@@ -139,22 +142,41 @@ const shape = (v, budget, part) => {
   const full = render(v);
   if (full === undefined) return [full, full];
   if (!plain(v) || !Object.values(v).some(isText)) return [cut(full, Math.min(budget, part), undefined, typeof v === "string"), full];
-  const keys = Object.keys(v);
-  const parts = Object.entries(v).map(([k, x]) => isText(x) ? [`--- ${k} ---\n`, x] : [`${k}: `, JSON.stringify(x, json)]);
+  const parts = fields(v);
   if (full.length <= budget && parts.every((p) => p[1].length <= part)) return [full, full];
   const order = parts.map((_, i) => i).sort((a, b) => parts[a][1].length - parts[b][1].length);
-  let left = budget - parts.reduce((n, p) => n + p[0].length + 1, 0);
+  let left = budget, out = 0;
   const share = [];
-  order.forEach((i, k) => { share[i] = Math.min(parts[i][1].length, part, Math.max(200, Math.floor(left / (order.length - k)))); left -= share[i]; });
-  return [parts.map((p, i) => p[0] + cut(p[1], share[i], keys[i], isText(v[keys[i]]))).join("\n"), full];
+  order.forEach((i, k) => {
+    const [label, text, key] = parts[i], s = Math.min(text.length, part, Math.floor(left / (order.length - k)) - label.length - 1);
+    // A cut to under 200 characters of its own is mostly marker: the part is left out and counted instead.
+    if (s < text.length && s < 410 + key.length) { share[i] = -1; out += 1; } else { share[i] = s; left -= s + label.length + 1; }
+  });
+  const shown = parts.flatMap((p, i) => share[i] < 0 ? [] : [p[0] + cut(p[1], share[i], p[2], p[3])]);
+  if (out) shown.push(`[… ${out} of ${parts.length} keys left out to fit the budget: return fewer keys, or filter the data in its variable …]`);
+  return [shown.join("\n"), full];
 };
 
 // Exit 1 that means "no match" or "they differ": only for one pipeline whose last
 // command is one of these. After && or ; an exit 1 may be an earlier command's.
 const NO_MATCH = /^(?:grep|egrep|fgrep|rg|find|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)/;
+// The command with each quoted or escaped character (quotes included) as "_", by bash's rules:
+// what is left is what bash reads as operators.
+const unquoted = (s) => {
+  let out = "", q = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = ""; else if (q === '"' && c === "\\") { i++; out += "_"; } out += "_"; }
+    else if (c === "\\") { i++; out += "__"; }
+    else if (c === "'" || c === '"') { q = c; out += "_"; }
+    else out += c;
+  }
+  return out;
+};
 const noMatch = (command, code) => {
-  if (code !== 1 || /&&|\|\||[;&\n]/.test(String(command).replace(/[0-9]*>&[0-9]+/g, ""))) return false;
-  const parts = String(command).split("|").map((s) => s.trim()).filter(Boolean);
+  const top = unquoted(String(command));
+  if (code !== 1 || /&&|\|\||[;&\n]/.test(top.replace(/[0-9]*>&[0-9]+/g, ""))) return false;
+  const parts = top.split("|").map((s) => s.trim()).filter(Boolean);
   const last = (parts.length ? parts[parts.length - 1] : "").replace(/^(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, "");
   return NO_MATCH.test(last);
 };
@@ -256,6 +278,32 @@ const shell = (h, shells) => {
 // Runs whose code has not settled, and every run number already given helpers.
 const live = new Set(), issued = new Set();
 hidden("__fuse_end", (run) => { live.delete(run); });
+// Each run's script is its own source to V8 (run-N/%SOURCE%): the newest live run whose code is on the
+// (async) stack made this call, even through a function an earlier run defined and left behind.
+// shortcut: $`…` starts its command from then(), off the code's stack, so it goes with the run whose
+// helpers made it; pass owner() through ShellPromise if that ever matters.
+const StackError = Error;
+const owner = () => {
+  const limit = StackError.stackTraceLimit, prepare = StackError.prepareStackTrace;
+  let stack;
+  try {
+    StackError.stackTraceLimit = 200;
+    StackError.prepareStackTrace = undefined;
+    stack = String(new StackError().stack);
+  } finally {
+    StackError.stackTraceLimit = limit;
+    StackError.prepareStackTrace = prepare;
+  }
+  const runs = [...stack.matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
+  return runs.length ? Math.max(...runs) : undefined;
+};
+// Runs that turned a promise into text ("[object Promise]" in a string or a call's arguments): a missing await.
+const coerced = new Set();
+Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
+  const run = owner() ?? Math.max(-1, ...live);
+  if (run >= 0) coerced.add(run);
+  return "[object Promise]";
+}});
 hidden("__fuse_helpers", (run, shells) => {
   // Once per run, for its own script's head: code cannot take another run's helpers.
   if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
@@ -264,6 +312,8 @@ hidden("__fuse_helpers", (run, shells) => {
   // A call from a run that has ended goes with the newest run still going (a function an
   // earlier run defined, called now); with none, it fails here, without a round trip.
   const via = () => {
+    const by = owner();
+    if (by !== undefined) return by;
     if (live.has(run)) return run;
     const newest = Math.max(-1, ...live);
     if (newest < 0) throw new Error("no run_code call is running to make this call: code an earlier run left running cannot call tools (await every call).");
@@ -279,7 +329,7 @@ hidden("__fuse_helpers", (run, shells) => {
     if (!reply.ok) throw new Error(reply.error);
     return reply.value;
   };
-  const h = {__logs: logs, __coerced: coerced, log: say, console: {log: say, info: say, warn: say, error: say, debug: say}};
+  const h = {__logs: logs, log: say, console: {log: say, info: say, warn: say, error: say, debug: say}};
   // The raw bridge, as __h.__call(name, argsJson): the parent checks every call it gets, so this reaches nothing
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => call(via(), String(name), String(raw));
@@ -301,7 +351,8 @@ hidden("__fuse_helpers", (run, shells) => {
   // is marked so the parent shows the output as it is.
   h.sh = async (a, more) => {
     const args = more === undefined ? a : Object.assign({}, typeof a === "string" ? {command: a} : a, more);
-    const command = typeof args === "string" ? args : args.command;
+    const command = typeof args === "string" ? args : args && args.command;
+    if (typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
     const r = await h.run_terminal_command(args);
     if ((r.exit_code === 0 || noMatch(command, r.exit_code)) && r.status !== "running") return r.output;
     throw shError(command, r.status === "running"
@@ -326,7 +377,10 @@ hidden("__fuse_helpers", (run, shells) => {
   };
   h.write = async (path, content, opts) => {
     await h.write_file(Object.assign({path, content: String(content)}, opts && opts.host ? {host: opts.host} : {}));
-    return unescape(encodeURIComponent(String(content))).length;
+    // UTF-8 bytes; a lone surrogate goes over JSON as U+FFFD, 3 bytes.
+    let bytes = 0;
+    for (const c of String(content)) { const n = c.codePointAt(0); bytes += n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4; }
+    return bytes;
   };
   h.file = (path, opts) => {
     const host = opts && opts.host ? {host: opts.host} : {};
@@ -337,14 +391,7 @@ hidden("__fuse_helpers", (run, shells) => {
       lines: async () => { const l = (await text()).split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; },
       json: async () => JSON.parse(await text()),
       slice: (offset, limit) => h.read_file(Object.assign({path, offset: offset || 1}, limit ? {limit} : {}, host)),
-      exists: async () => {
-        try { await h.read_file(Object.assign({path, limit: 1}, host)); return true; }
-        catch (e) {
-          if (/no such file|not found|does not exist|cannot find/i.test(e.message)) return false;
-          if (/directory/i.test(e.message)) return true;
-          throw e;
-        }
-      },
+      exists: () => send("exists", Object.assign({path}, host)),
     };
   };
   h.preview = (value, n) => {
@@ -384,7 +431,8 @@ hidden("__fuse_transform", (code) => {
   for (const s of ast.body) {
     if (s.type === "VariableDeclaration") {
       const local = s.declarations.flatMap((d) => names(d.id, [])).filter((n) => LOCAL.has(n));
-      if (local.length) { kept.push(...local); continue; }
+      // A helper's name assigns the run's own binding of it (HEAD's let): it stays in the run.
+      kept.push(...local);
       // The keyword becomes ";" and spaces, newlines kept: nothing after it moves.
       edits.push([s.start, s.declarations[0].start, ";" + code.slice(s.start + 1, s.declarations[0].start).replace(/[^\n]/g, " ")]);
       for (const d of s.declarations) {
@@ -411,7 +459,8 @@ hidden("__fuse_transform", (code) => {
   let out = code;
   edits.map((e, i) => [...e, i]).sort((a, b) => b[0] - a[0] || b[3] - a[3])
     .forEach(([start, end, text]) => { out = out.slice(0, start) + text + out.slice(end); });
-  const head = hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`).join(" ");
+  // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
+  const head = [";", ...hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`)].join(" ");
   return JSON.stringify({ok: true, code: out, head, shift, kept});
 });
 
@@ -423,7 +472,7 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
-  const promise_text = coerced > h.__coerced || undefined;
+  const promise_text = coerced.delete(h.__run) || undefined;
   try {
     if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text});
     const [value, full] = shape(v, budget, part || budget);
@@ -439,11 +488,12 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
      "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-  {promise_text: coerced > h.__coerced || undefined}))));
+  {promise_text: coerced.delete(h.__run) || undefined}))));
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(
-    "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL))
+    "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL)).replace(
+    "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE)
 
 # One script per run, all in one line before the code: the code's line n is
 # the script's line OFFSET + n. Its helpers are its own (calls carry its
@@ -451,8 +501,11 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
 HEAD = ("(() => { const __h = __fuse_helpers(%RUN%, %SHELLS%); return (async () => { let {"
         + ", ".join(LOCAL) + "} = __h; return await (async () => {\n")
 TAIL = ("\n})(); })().then((v) => __fuse_settle(v, __h, %BUDGET%, %PART%)).catch((e) => __fuse_fail(e, __h)); })()\n"
-        f"//# sourceURL={SOURCE}")
+        f"//# sourceURL=run-%RUN%/{SOURCE}")
 OFFSET = HEAD.count("\n")
+# A run's script is run-N/code.js to V8, so a call's stack names the runs it went
+# through (PRELUDE owner); positions leave the worker as code.js.
+_RUN_SOURCE = re.compile(rf"\brun-\d+/(?={re.escape(SOURCE)})")
 
 
 def _write(obj) -> None:
@@ -460,12 +513,34 @@ def _write(obj) -> None:
     sys.stdout.buffer.flush()
 
 
+def _chroot() -> bool:
+    """Into CODE_ROOT, made if missing; refused unless it is a real, empty
+    directory that only root may change."""
+    try:
+        try:
+            os.mkdir(CODE_ROOT, 0o555)
+        except FileExistsError:
+            pass
+        st = os.lstat(CODE_ROOT)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022 or os.listdir(CODE_ROOT):
+            return False
+        os.chroot(CODE_ROOT)
+        os.chdir("/")
+    except OSError:
+        return False
+    return True
+
+
 def _confine() -> bool:
-    """True once the worker is off the network, cannot gain privileges and no
-    longer holds the server's uid. Fails closed."""
+    """True once the worker is off the network, sees no files, cannot gain
+    privileges and no longer holds the server's uid. Fails closed."""
     libc = ctypes.CDLL(None, use_errno=True)
+    libc.unshare.argtypes, libc.unshare.restype = [ctypes.c_int], ctypes.c_int
+    libc.prctl.argtypes, libc.prctl.restype = [ctypes.c_int] + [ctypes.c_ulong] * 4, ctypes.c_int
     root = os.getuid() == 0
     if root and libc.unshare(0x40000000) != 0:  # CLONE_NEWNET; refused without CAP_SYS_ADMIN (some containers)
+        return False
+    if root and not _chroot():
         return False
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
         return False
@@ -483,13 +558,16 @@ def _clip(outcome: dict) -> dict:
         value = outcome.get(key)
         if isinstance(value, str) and len(value) > RESULT_CHARS:
             outcome[key] = value[:RESULT_CHARS] + f"\n[Fuse: return value cut at {RESULT_CHARS} characters]"
-    logs = "\n".join(str(item) for item in outcome.get("logs") or [])
+            if key == "full":
+                # The parent's note must not call what read_result keeps the whole value.
+                outcome["full_cut"] = True
+    logs = _RUN_SOURCE.sub("", "\n".join(str(item) for item in outcome.get("logs") or []))
     if len(logs) > LOG_CHARS:
         logs = logs[:LOG_CHARS] + f"\n[console output cut; {len(logs)} characters total]"
     outcome["logs"] = logs
     for key in ("error", "frames"):
         if isinstance(outcome.get(key), str):
-            outcome[key] = outcome[key][:LOG_CHARS]
+            outcome[key] = _RUN_SOURCE.sub("", outcome[key])[:LOG_CHARS]
     return outcome
 
 
@@ -513,7 +591,7 @@ def _unshift(outcome: dict, shift) -> None:
 
 
 def _eval_error(exc, code: str) -> str:
-    error = str(exc)
+    error = _RUN_SOURCE.sub("", str(exc))
     # V8 repeats a parse error's message after the source line and caret.
     first, _, rest = error.partition("\n")
     last = rest.rstrip("\n").rpartition("\n")[2]
@@ -591,16 +669,17 @@ async def _main() -> None:
                     head = HEAD.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
                     if made.get("ok"):
                         head = head.removesuffix("\n") + " " + made["head"] + "\n"
-                    script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part)))
+                    script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
                     settled = asyncio.ensure_future(ctx.eval(script))
                     # Memory exhausted after an await leaves the promise unsettled.
                     while not settled.done() and not ctx.was_hard_memory_limit_reached():
                         await asyncio.wait({settled}, timeout=0.1)
                     if settled.done():
                         outcome = json.loads(settled.result())
-                        # The code may write any outcome, but never the worker's kind or the names it kept.
+                        # The code may write any outcome, but never the worker's kind, the names it kept or a cut.
                         outcome.pop("kind", None)
                         outcome.pop("kept", None)
+                        outcome.pop("full_cut", None)
                         if made.get("kept"):
                             outcome["kept"] = [str(n) for n in made["kept"]]
                         _unshift(outcome, made.get("shift"))
