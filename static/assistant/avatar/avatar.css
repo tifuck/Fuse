@@ -1,0 +1,69 @@
+/* Assistant avatar motion. render.js tags each svg with
+   .av .av-<style> .st-<state> .mo-<motion>; everything moves through
+   --av-a (amplitude) and --av-t (time scale). */
+.av{overflow:visible;--av-a:1;--av-t:1}
+.av.mo-calm{--av-a:.5;--av-t:2}
+.av .pose{transform-origin:60px 112px;animation:av-bob calc(3.6s*var(--av-t)) ease-in-out infinite}
+.av .f2{opacity:0}
+
+/* state motion, shared */
+.av.st-thinking .pose{animation:av-tilt calc(3s*var(--av-t)) ease-in-out infinite}
+.av.st-thinking .eyes{animation:av-look calc(2.6s*var(--av-t)) ease-in-out infinite}
+.av.st-thinking .think circle{animation:av-tw calc(1.2s*var(--av-t)) infinite}
+.av.st-thinking .think circle:nth-child(2){animation-delay:.2s}
+.av.st-thinking .think circle:nth-child(3){animation-delay:.4s}
+.av.st-working .pose{animation:av-hum calc(.34s*var(--av-t)) linear infinite}
+.av.st-needs .pose{animation:av-call calc(1.5s*var(--av-t)) cubic-bezier(.2,.8,.2,1) infinite}
+.av.st-needs .bell{transform-origin:104px 4px;animation:av-ring calc(1.5s*var(--av-t)) ease-in-out infinite}
+.av.st-done .pose{animation:av-hop calc(1s*var(--av-t)) cubic-bezier(.2,.8,.2,1) infinite}
+.av.st-done .spk{transform-box:fill-box;transform-origin:center;animation:av-pop calc(1.4s*var(--av-t)) cubic-bezier(.2,.8,.2,1) infinite}
+.av.st-done .k2{animation-delay:.4s}
+.av.st-error .pose{animation:av-droop calc(3s*var(--av-t)) ease-in-out infinite}
+.av.st-sleeping .pose{animation:av-breathe calc(4.5s*var(--av-t)) ease-in-out infinite}
+.av.st-sleeping .zz{animation:av-z calc(3s*var(--av-t)) ease-in-out infinite}
+.av.st-sleeping .z2{animation-delay:1s}
+
+/* per style */
+.av-dot.st-thinking .dt,.av-dot.st-working .dt{animation:av-tw calc(1.6s*var(--av-t)) ease-in-out infinite}
+.av-dot .d1{animation-delay:.4s!important}.av-dot .d2{animation-delay:.8s!important}.av-dot .d3{animation-delay:1.2s!important}
+.av-cube.st-working .pose{animation:av-hops calc(.9s*var(--av-t)) steps(3,jump-none) infinite}
+.av-bit .pose,.av-bitpunk .pose{animation:av-step calc(1.6s*var(--av-t)) steps(1,end) infinite}
+.av-bit.st-working .pose,.av-bitpunk.st-working .pose{animation-duration:calc(.5s*var(--av-t))}
+.av-bit.st-done .pose,.av-bitpunk.st-done .pose{animation:av-hop calc(1s*var(--av-t)) steps(4,jump-none) infinite}
+.av-punk.st-idle .pose,.av-punk.st-working .pose,.av-punk.st-done .pose{animation:av-squash calc(1.6s*var(--av-t)) cubic-bezier(.3,.7,.3,1) infinite}
+.av-punk.st-working .pose{animation-duration:calc(.7s*var(--av-t))}
+.av-ansi .ln:nth-of-type(3n){animation:av-flick calc(4s*var(--av-t)) steps(1,end) infinite}
+.av-ansi .ln:nth-of-type(3n+1){animation:av-flick calc(5.3s*var(--av-t)) steps(1,end) infinite .7s}
+.av-ansi.st-working .ln{animation-duration:calc(1.1s*var(--av-t))}
+.av-typeset .f1,.av-unicode .f1{animation:av-f1 calc(4s*var(--av-t)) steps(1,end) infinite}
+.av-typeset .f2,.av-unicode .f2{animation:av-f2 calc(4s*var(--av-t)) steps(1,end) infinite}
+.av-typeset.st-working .f1,.av-unicode.st-working .f1,.av-typeset.st-working .f2,.av-unicode.st-working .f2,
+.av-typeset.st-thinking .f1,.av-unicode.st-thinking .f1,.av-typeset.st-thinking .f2,.av-unicode.st-thinking .f2{animation-duration:calc(1.2s*var(--av-t))}
+.av .cur{animation:av-blink calc(1s*var(--av-t)) steps(1,end) infinite}
+
+@keyframes av-bob{50%{transform:translateY(calc(-3px*var(--av-a)))}}
+@keyframes av-tilt{50%{transform:rotate(calc(-4deg*var(--av-a)))}}
+@keyframes av-look{0%,100%{transform:translate(0,0)}40%,60%{transform:translate(calc(1.5px*var(--av-a)),calc(-1.5px*var(--av-a)))}}
+@keyframes av-tw{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes av-hum{0%,100%{transform:translate(0,0)}25%{transform:translate(calc(.6px*var(--av-a)),calc(-.5px*var(--av-a)))}75%{transform:translate(calc(-.6px*var(--av-a)),calc(.4px*var(--av-a)))}}
+@keyframes av-call{0%,60%,100%{transform:translateY(0) rotate(0)}15%{transform:translateY(calc(-6px*var(--av-a))) rotate(calc(-4deg*var(--av-a)))}30%{transform:translateY(0) rotate(calc(3deg*var(--av-a)))}}
+@keyframes av-ring{0%,60%,100%{transform:rotate(0)}10%{transform:rotate(calc(14deg*var(--av-a)))}20%{transform:rotate(calc(-12deg*var(--av-a)))}30%{transform:rotate(calc(8deg*var(--av-a)))}}
+@keyframes av-hop{0%,60%,100%{transform:translateY(0) scale(1)}15%{transform:scale(1.05,.93)}35%{transform:translateY(calc(-10px*var(--av-a))) scale(.97,1.04)}}
+@keyframes av-hops{0%,100%{transform:translateY(0)}50%{transform:translateY(calc(-6px*var(--av-a)))}}
+@keyframes av-pop{0%{transform:scale(0);opacity:0}30%{transform:scale(1.2);opacity:1}70%,100%{transform:scale(1);opacity:0}}
+@keyframes av-droop{0%,100%{transform:rotate(calc(-3deg*var(--av-a))) translateY(2px)}50%{transform:rotate(calc(-5deg*var(--av-a))) translateY(3px)}}
+@keyframes av-breathe{50%{transform:scale(1.025,.975)}}
+@keyframes av-z{0%{transform:translate(0,4px);opacity:0}40%{opacity:1}100%{transform:translate(4px,-10px);opacity:0}}
+@keyframes av-step{0%{transform:translateY(0)}50%{transform:translateY(calc(-3px*var(--av-a)))}}
+@keyframes av-squash{0%,100%{transform:scale(1,1)}20%{transform:scale(calc(1 + .06*var(--av-a)),calc(1 - .07*var(--av-a)))}45%{transform:translateY(calc(-7px*var(--av-a))) scale(.97,1.04)}70%{transform:translateY(0) scale(1.02,.98)}}
+@keyframes av-flick{0%,100%{opacity:1}6%{opacity:.4}9%{opacity:.85}12%{opacity:1}}
+@keyframes av-f1{0%{opacity:1}88%{opacity:0}100%{opacity:1}}
+@keyframes av-f2{0%{opacity:0}88%{opacity:1}100%{opacity:0}}
+@keyframes av-blink{0%{opacity:1}50%{opacity:0}}
+
+.av.mo-still .pose,.av.mo-still *{animation:none!important}
+.av.mo-still .f1{opacity:1}.av.mo-still .f2{opacity:0}
+@media (prefers-reduced-motion:reduce){
+  .av .pose,.av *{animation:none!important}
+  .av .f1{opacity:1}.av .f2{opacity:0}
+}

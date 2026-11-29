@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "styles": ["dot", "cube", "bit", "bitpunk", "punk", "ansi", "typeset", "unicode"],
+  "animals": ["cat", "fox", "bear", "panda", "pup", "mouse", "frog", "penguin", "ghost", "robot", "chick", "owl", "bunny", "cow", "pig", "octopus", "bat", "lizard", "snake", "koala", "raccoon", "tiger", "lion", "monkey", "sheep", "duck", "whale", "turtle", "dino", "axolotl"],
+  "palettes": ["natural", "ink", "mint", "peach", "berry", "sky", "lemon", "lilac", "cocoa", "slate", "snow", "custom"],
+  "accessories": ["none", "beanie", "cap", "crown", "bow", "headphones", "glasses", "shades", "scarf", "flower", "party"],
+  "motions": ["lively", "calm", "still"],
+  "favorites": {"animals": ["ghost", "frog", "penguin", "mouse", "bear", "cat", "robot", "fox"], "styles": ["dot", "bit", "cube", "bitpunk", "punk", "unicode"]},
+  "names": ["Pip", "Mochi", "Bean", "Pebble", "Biscuit", "Noodle", "Waffle", "Juniper", "Tofu", "Maple", "Dumpling", "Pickle", "Clover", "Button", "Sprout", "Nugget", "Olive", "Peanut", "Ziggy", "Bubbles", "Cocoa", "Fig", "Hazel", "Luna", "Miso", "Nori", "Poppy", "Quill", "Rolo", "Sushi", "Taffy", "Udon", "Wren", "Yuzu", "Kiwi", "Basil", "Pudding", "Marble", "Comet", "Toast"]
+}
