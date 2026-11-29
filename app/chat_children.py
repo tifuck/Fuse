@@ -284,6 +284,26 @@ def take_followups(run_id: str) -> list[str]:
 
 
 def continue_child_with_followups(run_id: str, followups: list, *, by_user: bool = False) -> bool:
+    if by_user:
+        # message_child already admitted it, under _child_admission_lock.
+        return _continue_child_with_followups(run_id, followups, by_user=True)
+    from . import chats
+    from .chat_recovery import _check_resume_admission
+
+    row = db.fetchone("SELECT id,user_id,parent_run_id,root_run_id FROM chat_runs WHERE id=?", (run_id,))
+    if row is None or not row["parent_run_id"]:
+        return False
+    # Requeued, it generates again: the same live-run caps as a spawn or a
+    # resume. Over them, the caller reports the follow-ups instead.
+    with _child_admission_lock:
+        try:
+            _check_resume_admission(row, row["user_id"], True)
+        except chats.ChatValidationError:
+            return False
+        return _continue_child_with_followups(run_id, followups)
+
+
+def _continue_child_with_followups(run_id: str, followups: list, *, by_user: bool = False) -> bool:
     """Seamlessly continue a just-completed child that still has queued parent follow-ups.
 
     Same mechanism as the runtime's live drain (chat_runtime take_followups):
