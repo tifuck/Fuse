@@ -14,7 +14,7 @@
 .av.st-thinking .think circle:nth-child(3){animation-delay:.4s}
 .av.st-working .pose{animation:av-hum calc(.34s*var(--av-t)) linear infinite}
 .av.st-needs .pose{animation:av-call calc(1.5s*var(--av-t)) cubic-bezier(.2,.8,.2,1) infinite}
-.av.st-needs .bell{transform-origin:104px 4px;animation:av-ring calc(1.5s*var(--av-t)) ease-in-out infinite}
+.av.st-needs .bell{transform-origin:110px 1px;animation:av-ring calc(1.5s*var(--av-t)) ease-in-out infinite}
 .av.st-done .pose{animation:av-hop calc(1s*var(--av-t)) cubic-bezier(.2,.8,.2,1) infinite}
 .av.st-done .spk{transform-box:fill-box;transform-origin:center;animation:av-pop calc(1.4s*var(--av-t)) cubic-bezier(.2,.8,.2,1) infinite}
 .av.st-done .k2{animation-delay:.4s}

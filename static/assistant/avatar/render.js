@@ -48,6 +48,7 @@ function mix(c, to, t) {
   const a = rgb(c), b = rgb(to);
   return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('');
 }
+const sat = (c) => { const v = rgb(c); return 1 - Math.min(...v) / Math.max(1, ...v); };
 const lum = (c) => { if (!isHex(c)) return -1; const [r, g, b] = rgb(c); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
 const paint = (c, prop = 'fill') => (c.includes('(') ? 'style="' + prop + ':' + c + '"' : prop + '="' + c + '"');
 const f = (n) => Math.round(n * 100) / 100;
@@ -62,7 +63,7 @@ function colours(spec, model, solid) {
   } else [X, S, I] = c;
   if (solid && !isHex(X)) X = '#f4f4f8';
   return {
-    X, S, I, A, d: mix(X, '#000000', 0.3), N: c[3] || '#2b2a33', F: c[4] || '#ff9a3d', B: c[5] || '#ffb347',
+    nat: !preset && spec.palette !== 'custom', X, S, I, A, d: mix(X, '#000000', 0.3), N: c[3] || '#2b2a33', F: c[4] || '#ff9a3d', B: c[5] || '#ffb347',
     1: A, 2: mix(A, '#000000', 0.3), 3: '#ffffff', 4: '#ffcf4d', 5: ERR, 6: '#ff9fc0', 7: '#2b2a33',
   };
 }
@@ -193,10 +194,20 @@ function face(Lo, st, P, x0, y0, cs) {
   return out;
 }
 
+// the character fits a box centred on (CX, CY) that leaves the top-right
+// corner free for the state extras (fx)
+const CX = 56, CY = 66, BW = 96, BH = 98;
 function fit(Lo, pad, extraW = 0, extraH = 0) {
   const w = Lo.maxC - Lo.minC + 1 + pad, h = Lo.maxR - Lo.minR + 1 + pad;
-  const cs = Math.min(6.8, 102 / (w + extraW), 100 / (h + extraH));
-  return { cs, x0: 60 - (Lo.minC + Lo.maxC + 1) / 2 * cs, y0: 63 - (Lo.minR + Lo.maxR + 1) / 2 * cs };
+  const cs = Math.min(6.6, BW / (w + extraW), BH / (h + extraH));
+  return { cs, x0: CX - (Lo.minC + Lo.maxC + 1) / 2 * cs, y0: CY - (Lo.minR + Lo.maxR + 1) / 2 * cs };
+}
+
+// a darker rim under light silhouettes so they read on light backgrounds
+function rim(Lo, P, x0, y0, cs) {
+  const l = lum(P.X);
+  if (l < 0.72) return '';
+  return '<path fill="none" ' + paint(mix(P.X, '#000000', 0.38), 'stroke') + ' stroke-width="' + f(cs * 0.36) + '" stroke-linejoin="round" d="' + runs(Lo, () => 'k', x0, y0, cs).get('k') + '"/>';
 }
 
 function cellColour(Lo, P) {
@@ -222,6 +233,7 @@ function bit(Lo, st, P, outline) {
     const d = runs(M, () => K, x0, y0, cs).get(K);
     out += '<path fill="' + K + '" transform="translate(' + f(cs * 0.75) + ' ' + f(cs * 0.75) + ')" d="' + d + '"/><path fill="' + K + '" d="' + d + '"/>';
   }
+  else out += rim(Lo, P, x0, y0, cs);
   out += pathsOf(runs(Lo, cellColour(Lo, P), x0, y0, cs));
   return '<g class="spr" shape-rendering="crispEdges">' + out + face(Lo, st, P, x0, y0, cs) + '</g>';
 }
@@ -233,20 +245,30 @@ function dot(Lo, st, P) {
   const a = st === 'needs' ? NEED : st === 'error' ? ERR : st === 'done' ? OK : P.A;
   const m = Lo.model.m, mw = m ? m[2] || 2 : 0, skip = new Set();
   if (m) for (let c = Math.round(m[0] - mw / 2); c < m[0] + mw / 2; c++) skip.add(c + ',' + Math.floor(m[1]));
-  const groups = new Map(), r0 = cs * 0.36, low = Lo.minR + (Lo.maxR - Lo.minR) * 0.6;
-  const add = (col, r, g, x, y) => {
+  const groups = new Map(), under = new Map(), r0 = cs * 0.41, low = Lo.minR + (Lo.maxR - Lo.minR) * 0.6;
+  const add = (map, col, r, g, x, y) => {
     const k = col + '|' + f(r * 2) + '|' + g;
-    groups.set(k, (groups.get(k) || '') + 'M' + f(x) + ' ' + f(y) + 'h0');
+    map.set(k, (map.get(k) || '') + 'M' + f(x) + ' ' + f(y) + 'h0');
+  };
+const toTheme = (c, k) => 'color-mix(in srgb,' + c + ' ' + k + '%,currentColor)';
+  const body = P.nat && !Lo.model.keep ? 'currentColor' : lum(P.X) >= 0 && lum(P.X) < 0.55 ? toTheme(P.X, 60) : P.X;
+  const tone = (v) => {
+    if (v === 'X') return [body, 1];
+    const col = P[v], l = lum(col);
+    if (l >= 0 && l < 0.3) return ['color-mix(in srgb,currentColor 38%,transparent)', 1];
+    if (l > 0.8 && sat(col) < 0.12 && body === 'currentColor') return ['currentColor', 0.66];
+    return [l >= 0 && l < 0.45 ? toTheme(col, 60) : col, 1];
   };
   for (const [k, v] of Lo.cells) {
     if (v === 'E' || skip.has(k)) continue;
     const [c, r] = k.split(',').map(Number);
     const edge = r > low && !Lo.get(c, r + 1) && v !== 'F';
-    const col = P[v], l = lum(col);
-    add(l >= 0 && l < 0.3 ? 'color-mix(in srgb,currentColor 38%,transparent)' : col, edge ? r0 * 0.66 : r0, (c * 3 + r * 5) % 4, x0 + (c + 0.5) * cs, y0 + (r + 0.5) * cs);
+    const [col, k2] = tone(v), rad = (edge ? r0 * 0.66 : r0) * k2, g = (c * 3 + r * 5) % 4, x = x0 + (c + 0.5) * cs, y = y0 + (r + 0.5) * cs;
+    add(groups, col, rad, g, x, y);
+    if (lum(col) > 0.72) add(under, mix(col, '#000000', 0.34), rad + cs * 0.09, g, x, y);
   }
   let out = '';
-  for (const [k, d] of groups) {
+  for (const map of [under, groups]) for (const [k, d] of map) {
     const [col, w, g] = k.split('|');
     out += '<path class="dt d' + g + '" ' + paint(col, 'stroke') + ' stroke-width="' + w + '" stroke-linecap="round" d="' + d + '"/>';
   }
@@ -269,7 +291,7 @@ function dot(Lo, st, P) {
     rows.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === 'k') d.push('M' + f(x0 + (m[0] - mw / 2) * cs + (i + 0.5) * px) + ' ' + f(y0 + (m[1] - 0.5) * cs + (j + 0.5) * px) + 'h0'); });
     mo = '<path ' + paint(a, 'stroke') + ' stroke-width="' + f(cs * 0.42) + '" stroke-linecap="round" d="' + d.join('') + '"/>';
   }
-  return '<g opacity="' + (st === 'sleeping' ? 0.55 : 0.95) + '">' + out + '</g><g class="eyes">' + eo + '</g>' + mo;
+  return '<g opacity="' + (st === 'sleeping' ? 0.72 : 1) + '">' + out + '</g><g class="eyes">' + eo + '</g>' + mo;
 }
 
 // cube: the grid extruded backwards into voxels, seen from front-right-above;
@@ -279,11 +301,11 @@ function cube(Lo, st, P) {
   const w = Lo.maxC - Lo.minC + 1;
   const { cs } = fit(Lo, 0, DEPTH * BX, w * SH + DEPTH * BY);
   const bx = DEPTH * BX * cs, by = -DEPTH * BY * cs;
-  const x0 = 60 - ((Lo.minC + Lo.maxC + 1) * cs + bx) / 2;
-  const y0 = 63 - ((Lo.minR + Lo.maxR + 1) * cs + (Lo.minC + Lo.maxC + 1) * cs * SH + by) / 2;
+  const x0 = CX - ((Lo.minC + Lo.maxC + 1) * cs + bx) / 2;
+  const y0 = CY - ((Lo.minR + Lo.maxR + 1) * cs + (Lo.minC + Lo.maxC + 1) * cs * SH + by) / 2;
   const pt = (c, r) => [x0 + c * cs, y0 + r * cs + c * cs * SH];
   const colour = cellColour(Lo, P), strips = [];
-  const shade = (col, light) => (isHex(col) ? mix(col, light ? '#ffffff' : '#000000', light ? 0.22 : 0.3) : mix(col, '#808080', light ? 0.2 : 0.45));
+const shade = (col, light) => (!isHex(col) ? mix(col, '#808080', light ? 0.2 : 0.45) : light && lum(col) > 0.72 ? mix(col, '#000000', 0.07) : mix(col, light ? '#ffffff' : '#000000', light ? 0.22 : 0.3));
   for (const [k, v] of Lo.cells) {
     const [c, r] = k.split(',').map(Number), col = colour(v, c, r) || P.X;
     const quad = (a, b, light) => strips.push([c - r + (light ? 0.5 : 0.4), shade(col, light), [a, b, [b[0] + bx, b[1] + by], [a[0] + bx, a[1] + by]]]);
@@ -293,7 +315,7 @@ function cube(Lo, st, P) {
   strips.sort((p, q) => p[0] - q[0]);
   const back = strips.map(([, col, q]) => '<polygon ' + paint(col) + ' ' + paint(col, 'stroke') + ' stroke-width=".4" stroke-linejoin="round" points="' + q.map((p) => f(p[0]) + ',' + f(p[1])).join(' ') + '"/>').join('');
   const base = runs(Lo, () => P.X, 0, 0, 1).get(P.X);
-  const front = '<path ' + paint(P.X) + ' d="' + base + '"/>' + pathsOf(runs(Lo, colour, 0, 0, 1)) + face(Lo, st, P, 0, 0, 1);
+  const front = rim(Lo, P, 0, 0, 1).replace(/stroke-width="[^"]*"/, 'stroke-width=".32"') + '<path ' + paint(P.X) + ' d="' + base + '"/>' + pathsOf(runs(Lo, colour, 0, 0, 1)) + face(Lo, st, P, 0, 0, 1);
   return '<g class="vox">' + back + '<g transform="matrix(' + f(cs) + ' ' + f(cs * SH) + ' 0 ' + f(cs) + ' ' + f(x0) + ' ' + f(y0) + ')">' + front + '</g></g>';
 }
 
@@ -359,6 +381,7 @@ function ansi(Lo, st, P) {
     flush();
     out += text(r, line, 'ln');
   }
+  out = rim(Lo, P, x0, y0, cs) + out;
   // half-block overlay: subpixel (sx, sy) -> colour
   const sub = new Map(), set = (sx, sy, col) => sub.set(sx + ',' + sy, col);
   const stamp = (rows, sx0, sy0, inks) => rows.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (inks[row[i]]) set(sx0 + i, sy0 + j, inks[row[i]]); });
@@ -406,7 +429,7 @@ const GLYPHS = {
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function textArt(Lo, st, P, style, acc) {
   const lines = style === 'typeset' ? Lo.model.t : Lo.model.u, G = GLYPHS[style];
-  const eyeCol = st === 'error' ? ERR : P.A;
+  const ink = isHex(P.A) ? 'color-mix(in srgb,' + P.A + ' 70%,currentColor)' : P.A, eyeCol = st === 'error' ? ERR : ink;
   const seg = (line, eyes, mouth) => {
     let out = '', body = false, e = 0;
     const parts = line.split(/(\{e\}|\{m\}|¦)/);
@@ -414,41 +437,40 @@ function textArt(Lo, st, P, style, acc) {
       if (!part) continue;
       if (part === '¦') { body = !body; continue; }
       if (part === '{e}') out += '<tspan ' + paint(eyeCol) + '>' + esc([...eyes][e++ % 2]) + '</tspan>';
-      else if (part === '{m}') out += '<tspan ' + paint(P.A) + '>' + esc(mouth) + '</tspan>';
+      else if (part === '{m}') out += '<tspan ' + paint(ink) + '>' + esc(mouth) + '</tspan>';
       else out += body ? '<tspan ' + paint(P.X) + '>' + esc(part) + '</tspan>' : esc(part);
     }
     return out;
   };
   const plain = (l) => l.replace(/\{[em]\}/g, 'o').replace(/¦/g, '');
   const n = lines.length, len = Math.max(...lines.map((l) => [...plain(l)].length));
-  const fs = Math.min(22, 106 / (len * 0.6), 96 / (n * 1.1)), lh = fs * 1.12, top = 63 - (n - 1) * lh / 2 + fs * 0.35;
+  const fs = Math.min(21, BW / (len * 0.6), BH / (n * 1.12)), lh = fs * 1.12, top = CY - (n - 1) * lh / 2 + fs * 0.35;
   const attrs = MONO + ' font-size="' + f(fs) + '" font-weight="700" text-anchor="middle" xml:space="preserve"';
   let out = '';
   lines.forEach((line, i) => {
     const y = f(top + i * lh);
     if (/\{[em]\}/.test(line)) {
-      out += '<text class="f1" x="60" y="' + y + '" ' + attrs + ' fill="currentColor">' + seg(line, G.e[st], G.m[st]) + '</text>';
-      out += '<text class="f2" x="60" y="' + y + '" ' + attrs + ' fill="currentColor">' + seg(line, G.e2[st], G.m2[st]) + '</text>';
-    } else out += '<text x="60" y="' + y + '" ' + attrs + ' fill="currentColor">' + seg(line, '', '') + '</text>';
+      out += '<text class="f1" x="' + CX + '" y="' + y + '" ' + attrs + ' fill="currentColor">' + seg(line, G.e[st], G.m[st]) + '</text>';
+      out += '<text class="f2" x="' + CX + '" y="' + y + '" ' + attrs + ' fill="currentColor">' + seg(line, G.e2[st], G.m2[st]) + '</text>';
+    } else out += '<text x="' + CX + '" y="' + y + '" ' + attrs + ' fill="currentColor">' + seg(line, '', '') + '</text>';
   });
   const o = OVERLAYS[acc];
   if (o) {
     const glyph = o.x[style === 'typeset' ? 0 : 1], col = acc === 'crown' ? '#ffcf4d' : acc === 'flower' ? '#ff9fc0' : P.A;
-    const x = o.at === 's' ? 60 - len * fs * 0.3 : 60, y = o.at === 'n' ? top + n * lh - fs * 0.1 : top - lh * 0.95;
+    const x = o.at === 's' ? CX - len * fs * 0.3 : CX, y = o.at === 'n' ? top + n * lh - fs * 0.1 : top - lh * 0.95;
     out += '<text x="' + f(x) + '" y="' + f(y) + '" ' + attrs + ' fill="' + col + '">' + esc(glyph) + '</text>';
   }
   const last = [...plain(lines[n - 1])].length;
-  out += '<rect class="cur" x="' + f(60 + last * fs * 0.3 + 1) + '" y="' + f(top + (n - 1) * lh - fs * 0.12) + '" width="' + f(fs * 0.55) + '" height="' + f(fs * 0.14) + '" ' + paint(P.A) + '/>';
+  out += '<rect class="cur" x="' + f(CX + last * fs * 0.3 + 1) + '" y="' + f(top + (n - 1) * lh - fs * 0.12) + '" width="' + f(fs * 0.55) + '" height="' + f(fs * 0.14) + '" ' + paint(P.A) + '/>';
   return out;
 }
 
 // state extras: amber badge, sparkles, z, thinking dots
 function fx(st, a) {
-  const x = 104, y = 14;
-  if (st === 'needs') return '<g class="bell"><circle cx="' + x + '" cy="' + y + '" r="9.5" fill="' + NEED + '"/><path d="M' + x + ' ' + (y - 6) + 'v7" stroke="#3a2306" stroke-width="2.8" stroke-linecap="round"/><circle cx="' + x + '" cy="' + (y + 5) + '" r="1.6" fill="#3a2306"/></g>';
-  if (st === 'done') return '<path class="spk" d="M' + x + ' ' + (y - 8) + 'l2.4 6.6 6.6 2.4-6.6 2.4-2.4 6.6-2.4-6.6-6.6-2.4 6.6-2.4z" fill="' + OK + '"/><path class="spk k2" d="M' + (x - 88) + ' ' + (y + 14) + 'l1.6 4.4 4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4-4.4-1.6 4.4-1.6z" fill="' + OK + '"/>';
-  if (st === 'sleeping') return '<text class="zz" x="' + (x - 6) + '" y="' + (y + 4) + '" fill="#8a8fa0" font-size="14" font-weight="700" font-family="system-ui,sans-serif">z</text><text class="zz z2" x="' + (x + 4) + '" y="' + (y - 6) + '" fill="#8a8fa0" font-size="10" font-weight="700" font-family="system-ui,sans-serif">z</text>';
-  if (st === 'thinking') return '<g class="think" ' + paint(a) + '><circle cx="' + (x - 6) + '" cy="' + (y + 8) + '" r="2.2"/><circle cx="' + x + '" cy="' + (y + 1) + '" r="2.8"/><circle cx="' + (x + 7) + '" cy="' + (y - 7) + '" r="3.4"/></g>';
+  if (st === 'needs') return '<g class="bell"><circle cx="110" cy="10" r="8.5" fill="' + NEED + '"/><path d="M110 4.8v6" stroke="#3a2306" stroke-width="2.6" stroke-linecap="round"/><circle cx="110" cy="14.6" r="1.5" fill="#3a2306"/></g>';
+  if (st === 'done') return '<path class="spk" d="M111 1l2.2 6 6 2.2-6 2.2-2.2 6-2.2-6-6-2.2 6-2.2z" fill="' + OK + '"/><path class="spk k2" d="M113 24l1.4 3.8 3.8 1.4-3.8 1.4-1.4 3.8-1.4-3.8-3.8-1.4 3.8-1.4z" fill="' + OK + '"/>';
+  if (st === 'sleeping') return '<text class="zz" x="104" y="17" fill="#8a8fa0" font-size="13" font-weight="700" font-family="system-ui,sans-serif">z</text><text class="zz z2" x="112" y="8" fill="#8a8fa0" font-size="9" font-weight="700" font-family="system-ui,sans-serif">z</text>';
+  if (st === 'thinking') return '<g class="think" ' + paint(a) + '><circle cx="107" cy="19" r="2"/><circle cx="112" cy="12" r="2.6"/><circle cx="116" cy="4.5" r="3.2"/></g>';
   return '';
 }
 
