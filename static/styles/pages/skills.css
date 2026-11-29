@@ -29,7 +29,7 @@
 :where(html:not(.is-chat-root)) .skills-desc {
   margin: 0.2rem 0 0;
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -76,13 +76,13 @@
 }
 :where(html:not(.is-chat-root)) .skills-toggle input:checked + .skills-switch { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 22%, var(--ink)); }
 :where(html:not(.is-chat-root)) .skills-toggle input:checked + .skills-switch::after { background: var(--brass); transform: translate(0.88rem, -50%); }
-:where(html:not(.is-chat-root)) .skills-toggle input:focus-visible + .skills-switch { outline: 1px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .skills-toggle input:focus-visible + .skills-switch { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) .skills-toggle:hover .skills-switch { border-color: color-mix(in srgb, var(--mist) 30%, var(--line)); }
 
 :where(html:not(.is-chat-root)) .skills-search,
 :where(html:not(.is-chat-root)) .skills-upload { display: flex; flex-direction: column; gap: 0.55rem; align-items: stretch; }
 :where(html:not(.is-chat-root)) .skills-none,
-:where(html:not(.is-chat-root)) .skills-empty { margin: 0; padding: 1.5rem 0; color: var(--mute); font-size: 0.8rem; text-align: center; }
+:where(html:not(.is-chat-root)) .skills-empty { margin: 0; padding: 1.5rem 0; color: var(--mute); font-size: var(--fs-sm); text-align: center; }
 
 /* Search hits */
 :where(html:not(.is-chat-root)) .skills-hit {
@@ -115,21 +115,6 @@
 }
 .skills-bar h2 { margin: 0 auto 0 0; font: 600 0.9rem/1.4 var(--mono); }
 .skills-tabs { display: inline-flex; gap: 0.25rem; }
-.skills-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  height: 1.9rem;
-  padding: 0 0.65rem;
-  border: 0;
-  background: none;
-  color: var(--mute);
-  font: 0.78rem/1 var(--mono);
-  cursor: pointer;
-}
-.skills-tab span { opacity: 0.7; font-size: 0.7rem; }
-.skills-tab:hover { color: var(--mist); background: var(--raise); }
-:where(html:not(.is-chat-root)) .skills-tab.is-on { color: var(--brass); background: color-mix(in srgb, var(--brass) 12%, transparent); }
 .skills-find {
   display: flex;
   flex-direction: row;
@@ -142,7 +127,7 @@
   background: var(--ink);
   color: var(--mute);
 }
-.skills-find:focus-within { border-color: var(--brass); color: var(--mist); }
+.skills-find:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent); color: var(--mist); }
 .skills-find input { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; outline: none; }
 :where(html:not(.is-chat-root)) .skills-page .skills-installed { padding: 0 1rem; }
 .skills-main .skills-actions {
@@ -154,7 +139,7 @@
   border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--ink) 55%, var(--panel));
 }
-.skills-foot { margin: 0 0 0 auto; color: var(--mute); font-size: 0.72rem; }
+.skills-foot { margin: 0 0 0 auto; color: var(--mute); font-size: var(--fs-xs); }
 .skills-hits:not(:empty) { border-top: 1px solid var(--line); }
 
 /* —— Library ——
@@ -186,23 +171,9 @@ dialog.skills-lib[open] { display: flex; }
 }
 .skills-lib-head > div { min-width: 0; }
 .skills-lib-head h2 { margin: 0; font: 600 0.95rem/1.35 var(--mono); }
-.skills-lib-head p { margin: 0.2rem 0 0; color: var(--mute); font-size: 0.76rem; line-height: 1.45; }
+.skills-lib-head p { margin: 0.2rem 0 0; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; }
 .skills-lib-x,
-.skills-lib-back {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 1px solid var(--line);
-  background: none;
-  color: var(--mute);
-  cursor: pointer;
-}
-.skills-lib-back { width: 1.9rem; height: 1.9rem; }
-.skills-lib-x:hover,
-.skills-lib-back:hover { background: var(--raise); color: var(--mist); }
+.skills-lib-back { border-color: var(--line); }
 .skills-lib-bar { display: flex; flex: none; align-items: center; gap: 0.5rem; padding: 0.8rem var(--lib-pad) 0; }
 .skills-lib-pane { display: flex; flex: 1 1 auto; flex-direction: column; gap: 0.6rem; min-height: 0; padding: 0.7rem var(--lib-pad) 0; }
 .skills-lib-pane > .callout { margin: 0; }
@@ -221,18 +192,10 @@ dialog.skills-lib[open] { display: flex; }
 .skills-lib-cats.is-scrolling { mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
 .skills-chip {
   flex: none;
-  height: 1.75rem;
-  padding: 0 0.65rem;
-  border: 1px solid var(--line);
-  background: none;
   color: var(--mute);
   font: 0.74rem/1 var(--mono);
-  white-space: nowrap;
-  cursor: pointer;
 }
-.skills-chip:hover { border-color: color-mix(in srgb, var(--mist) 25%, var(--line)); color: var(--mist); }
 .skills-chip.is-on { border-color: color-mix(in srgb, var(--brass) 55%, var(--line)); background: color-mix(in srgb, var(--brass) 10%, transparent); color: var(--brass); }
-.skills-chip:focus-visible { outline: 1px solid var(--brass); outline-offset: 1px; }
 .skills-lib-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -266,7 +229,7 @@ dialog.skills-lib[open] { display: flex; }
 .skills-lib-item.is-enabled .skills-slug { color: var(--brass); }
 .skills-lib-item .btn { min-width: 4.75rem; justify-content: center; }
 .skills-lib-import { overflow-y: auto; padding-bottom: 1rem; }
-.skills-lib-note { margin: 0; color: var(--mute); font-size: 0.76rem; line-height: 1.5; }
+.skills-lib-note { margin: 0; color: var(--mute); font-size: var(--fs-sm); line-height: 1.5; }
 .skills-lib .skills-search { flex-direction: row; align-items: center; gap: 0.5rem; }
 .skills-lib .skills-search .skills-find { flex: 1 1 auto; width: auto; }
 .skills-lib .skills-upload { flex-direction: row; align-items: flex-end; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
@@ -300,20 +263,20 @@ dialog.skills-lib[open] { display: flex; }
   border: 1px solid var(--line);
   background: var(--ink);
 }
-:where(html:not(.is-chat-root)) .skills-review-note { margin: 0 0 0.2rem; color: var(--mist); font-size: 0.78rem; line-height: 1.5; overflow-wrap: anywhere; }
+:where(html:not(.is-chat-root)) .skills-review-note { margin: 0 0 0.2rem; color: var(--mist); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
 :where(html:not(.is-chat-root)) .skills-review-file { min-width: 0; border-top: 1px solid var(--line); }
 :where(html:not(.is-chat-root)) .skills-review-file summary {
   display: flex;
   align-items: center;
   min-height: 2rem;
   color: var(--mist);
-  font-size: 0.76rem;
+  font-size: var(--fs-sm);
   cursor: pointer;
   overflow-wrap: anywhere;
 }
 :where(html:not(.is-chat-root)) .skills-review-file summary::before { content: "▸"; width: 1rem; flex: none; color: var(--mute); }
 :where(html:not(.is-chat-root)) .skills-review-file[open] > summary::before { content: "▾"; }
-:where(html:not(.is-chat-root)) .skills-review-file summary:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .skills-review-file summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) .skills-review-file pre {
   max-height: 18rem;
   margin: 0 0 0.5rem;
@@ -321,10 +284,10 @@ dialog.skills-lib[open] { display: flex; }
   overflow: auto;
   background: var(--raise);
   color: var(--mist);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   line-height: 1.45;
   white-space: pre;
 }
 :where(html:not(.is-chat-root)) .skills-review-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; padding-top: 0.45rem; border-top: 1px solid var(--line); }
-:where(html:not(.is-chat-root)) .skills-review-hash { margin-right: auto; color: var(--mute); font-size: 0.7rem; }
+:where(html:not(.is-chat-root)) .skills-review-hash { margin-right: auto; color: var(--mute); font-size: var(--fs-xs); }
 :where(html:not(.is-chat-root)) .skills-origin.is-review { color: var(--brass); }

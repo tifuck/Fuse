@@ -1,6 +1,6 @@
 /* —— Device / Pool —— */
 .section-title {
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.14em;
@@ -26,7 +26,7 @@
   border-top: 1px solid var(--line);
 }
 .band-solo .eyebrow { color: var(--brass); }
-.keys-table td { padding-top: 0.45rem; padding-bottom: 0.45rem; font-size: 0.8rem; }
+.keys-table td { padding-top: 0.45rem; padding-bottom: 0.45rem; font-size: var(--fs-sm); }
 .keys-table tr.is-problem td {
   background: color-mix(in srgb, var(--fault) 7%, transparent);
 }
@@ -40,7 +40,7 @@
 }
 .pager-meta {
   font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--mute);
   margin: 0.55rem 0 0;
 }
@@ -55,6 +55,6 @@
 .device p { margin: 0 0 0.65rem; color: var(--mute); }
 .device .eyebrow { margin-bottom: 0.15rem; }
 .device form { margin-top: 0.35rem; }
-.pulse { font-family: var(--mono); font-size: 0.8rem; color: var(--steel); }
+.pulse { font-family: var(--mono); font-size: var(--fs-sm); color: var(--steel); }
 .hidden { display: none !important; }
 

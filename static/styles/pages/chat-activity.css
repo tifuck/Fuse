@@ -31,15 +31,15 @@
 :where(html:not(.is-chat-root)) .chat-md blockquote { color: var(--chat-secondary); border-color: var(--line); padding-left: calc(1rem * var(--chat-text-scale, 1)); }
 :where(html:not(.is-chat-root)) .chat-md a { color: var(--mist); text-decoration-color: var(--mute); }
 :where(html:not(.is-chat-root)) .chat-md a:hover { text-decoration-color: var(--steel); }
-:where(html:not(.is-chat-root)) .chat-md img { max-width: 100%; height: auto; border-radius: 10px; }
+:where(html:not(.is-chat-root)) .chat-md img { max-width: 100%; height: auto; border-radius: var(--radius-md); }
 :where(html:not(.is-chat-root)) .chat-md table { display: block; max-width: 100%; overflow-x: auto; font-size: calc(0.95rem * var(--chat-text-scale, 1)); }
 :where(html:not(.is-chat-root)) .chat-md th,
 :where(html:not(.is-chat-root)) .chat-md td { padding: calc(0.5rem * var(--chat-text-scale, 1)) calc(0.75rem * var(--chat-text-scale, 1)); }
-:where(html:not(.is-chat-root)) .chat-code { border-radius: 12px; background: var(--ink); margin: calc(1.2rem * var(--chat-text-scale, 1)) 0; }
+:where(html:not(.is-chat-root)) .chat-code { border-radius: var(--radius); background: var(--ink); margin: calc(1.2rem * var(--chat-text-scale, 1)) 0; }
 :where(html:not(.is-chat-root)) .chat-code-head { min-height: calc(2.65rem * var(--chat-text-scale, 1)); font-size: calc(0.75rem * var(--chat-text-scale, 1)); text-transform: none; letter-spacing: 0; }
 :where(html:not(.is-chat-root)) .chat-code-head button { min-height: calc(2.25rem * var(--chat-text-scale, 1)); padding: 0 calc(0.4rem * var(--chat-text-scale, 1)); font-size: calc(0.75rem * var(--chat-text-scale, 1)); }
 :where(html:not(.is-chat-root)) .chat-code pre { padding: calc(0.55rem * var(--chat-text-scale, 1)) calc(0.9rem * var(--chat-text-scale, 1)); font-size: calc(0.82rem * var(--chat-text-scale, 1)); line-height: 1.45; max-height: 32rem; overscroll-behavior: auto; }
-:where(html:not(.is-chat-root)) .chat-error { margin: 0; padding: calc(0.8rem * var(--chat-text-scale, 1)) calc(1rem * var(--chat-text-scale, 1)); border: 1px solid color-mix(in srgb, var(--fault) 30%, var(--line)); border-radius: 10px; overflow-wrap: anywhere; }
+:where(html:not(.is-chat-root)) .chat-error { margin: 0; padding: calc(0.8rem * var(--chat-text-scale, 1)) calc(1rem * var(--chat-text-scale, 1)); border: 1px solid color-mix(in srgb, var(--fault) 30%, var(--line)); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 
 /* Activity timeline: quiet Grok-style chain — text, tiny icons, no circled nodes. */
 :where(html:not(.is-chat-root)) .chat-activity {

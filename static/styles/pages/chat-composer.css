@@ -100,8 +100,8 @@
   padding: 0.3rem;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
 }
 :where(html:not(.is-chat-root)) .chat-spell-pop[hidden] { display: none !important; }
 :where(html:not(.is-chat-root)) .chat-spell-pop button {
@@ -110,7 +110,7 @@
   min-height: 2.15rem;
   padding: 0.35rem 0.65rem;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--mist);
   text-align: left;
@@ -132,7 +132,7 @@
   flex: 1;
   min-height: 2.2rem;
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 :where(html:not(.is-chat-root)) .chat-box-bar {
   display: flex;
@@ -165,7 +165,7 @@
   border-radius: 0.85rem;
   background: var(--raise);
   color: var(--mist);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
 }
 :where(html:not(.is-chat-root)) .chat-attach-chip img {
   width: 2.1rem;
@@ -196,7 +196,7 @@
   height: 1.2rem;
   display: grid;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mute);
 }
 :where(html:not(.is-chat-root)) .chat-attach-chip [data-remove-attach]:hover { color: var(--mist); background: var(--ink); }
@@ -209,7 +209,7 @@
   line-height: 0;
   flex-shrink: 0;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--mist);
 }
@@ -228,8 +228,8 @@
   margin: 0 0 0.45rem;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
   overflow: hidden;
 }
 :where(html:not(.is-chat-root)) .chat-slash[hidden],
@@ -239,7 +239,7 @@
   margin: 0;
   padding: 0.55rem 0.85rem 0.2rem;
   color: var(--mute);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -252,7 +252,7 @@
 :where(html:not(.is-chat-root)) .chat-slash-kicker span {
   letter-spacing: 0;
   text-transform: none;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: color-mix(in srgb, var(--mute) 80%, var(--mist));
 }
 :where(html:not(.is-chat-root)) .chat-slash-item.is-active {
@@ -274,7 +274,7 @@
   width: 100%;
   min-height: 2.15rem;
   padding: 0.4rem 0.55rem;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   text-align: left;
   color: var(--mist);
 }
@@ -286,7 +286,7 @@
 :where(html:not(.is-chat-root)) .chat-rewind-item strong {
   flex: 0 0 auto;
   font-family: var(--mono);
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--brass);
 }
@@ -294,7 +294,7 @@
 :where(html:not(.is-chat-root)) .chat-rewind-item span {
   min-width: 0;
   color: var(--mute);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -317,7 +317,7 @@
   margin: 0;
   padding: 0.55rem 0.75rem 0.7rem;
   color: var(--mute);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 :where(html:not(.is-chat-root)) .chat-rewind-head {
   display: flex;
@@ -382,7 +382,7 @@
   height: 1.5rem;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(6, 7, 6, 0.66);
   color: var(--mist);
   line-height: 0;

@@ -8,9 +8,9 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: 0 1.5rem 5rem rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-modal);
 }
-.modal::backdrop { background: rgba(5, 6, 6, 0.76); }
+.modal::backdrop { background: var(--scrim); }
 .modal-shell { padding: 1.25rem 1.35rem 1.4rem; }
 .modal-head {
   display: flex;
@@ -30,12 +30,12 @@
   padding: 0.8rem 0.9rem;
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .device-code span {
   color: var(--mute);
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -87,18 +87,7 @@
   position: absolute;
   top: 0.6rem;
   right: 0.6rem;
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--mute);
-  cursor: pointer;
 }
-.modal-x:hover { background: var(--raise); color: var(--mist); }
 .modal-x[hidden] { display: none; }
 .modal-x:not([hidden]) ~ .modal-shell .aside { padding-right: 2rem; }
 .device-modal .poll-status { margin: 0.85rem 0 0; }
@@ -108,13 +97,13 @@
 .ap-replace { width: min(30rem, calc(100% - 2rem)); margin: auto; }
 .ap-replace h2 { margin: 0; font-size: 1.05rem; }
 .ap-replace-list { display: flex; flex-direction: column; gap: 0.4rem; max-height: min(26rem, 55dvh); margin: 0 0 1rem; padding: 0; overflow-y: auto; border: 0; }
-.ap-replace .ap-replace-item { display: flex; flex: none; flex-direction: row; align-items: center; height: auto; max-height: none; gap: 0.75rem; min-height: 44px; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.ap-replace .ap-replace-item { display: flex; flex: none; flex-direction: row; align-items: center; height: auto; max-height: none; gap: 0.75rem; min-height: 44px; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
 .ap-replace .ap-replace-item:hover { background: var(--raise); }
 .ap-replace-item:has(input:checked) { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, var(--panel)); }
-.ap-replace-item:has(input:focus-visible) { outline: 2px solid var(--brass); outline-offset: 2px; }
+.ap-replace-item:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ap-replace .ap-replace-item input[type="radio"] { flex: none; width: auto; height: auto; margin: 0; accent-color: var(--brass); }
-.ap-replace-item .chat-backdrop-preview { flex: none; width: 5.5rem; height: 3.4rem; border-radius: 6px; }
+.ap-replace-item .chat-backdrop-preview { flex: none; width: 5.5rem; height: 3.4rem; border-radius: var(--radius-sm); }
 .ap-replace-item span { display: grid; gap: 0.15rem; min-width: 0; }
 .ap-replace-item strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.ap-replace-item small { color: var(--mute); font-size: 0.78rem; }
+.ap-replace-item small { color: var(--mute); font-size: var(--fs-sm); }
 .ap-replace .modal-actions { justify-content: flex-end; }

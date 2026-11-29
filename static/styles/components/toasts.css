@@ -30,7 +30,7 @@
   border: 1px solid var(--line);
   border-left: 3px solid var(--toast-tone);
   border-radius: var(--radius);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
   pointer-events: auto;
   touch-action: pan-y;
@@ -56,7 +56,7 @@
 :where(html:not(.is-chat-root)) .fuse-toast-body small {
   overflow: hidden;
   color: var(--mute);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   line-height: 1.35;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -64,7 +64,7 @@
 :where(html:not(.is-chat-root)) .fuse-toast-body small:empty { display: none; }
 :where(html:not(.is-chat-root)) .fuse-toast-body b {
   color: var(--toast-ink);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -72,7 +72,7 @@
 :where(html:not(.is-chat-root)) .fuse-toast-body b:empty { display: none; }
 :where(html:not(.is-chat-root)) .fuse-toast-body span {
   color: var(--mute);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -87,7 +87,7 @@
 :where(html:not(.is-chat-root)) .fuse-toast.is-wide { align-self: flex-end; width: min(40rem, calc(100vw - 2rem)); }
 :where(html:not(.is-chat-root)) .fuse-toast-rows { max-height: min(24rem, 50vh); margin-top: 0.3rem; overflow-y: auto; overscroll-behavior: contain; }
 :where(html:not(.is-chat-root)) .fuse-toast-rows:empty { display: none; }
-:where(html:not(.is-chat-root)) .fuse-toast-rows table { width: 100%; border-collapse: collapse; font-size: 0.8rem; line-height: 1.4; }
+:where(html:not(.is-chat-root)) .fuse-toast-rows table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); line-height: 1.4; }
 :where(html:not(.is-chat-root)) .fuse-toast-rows :is(th, td) { padding: 0.3rem 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 :where(html:not(.is-chat-root)) .fuse-toast-rows tr:first-child > * { border-top: 0; }
 :where(html:not(.is-chat-root)) .fuse-toast-rows th { width: 1%; padding-right: 1rem; color: var(--mute); font-weight: 500; white-space: nowrap; }
@@ -96,38 +96,28 @@
 :where(html:not(.is-chat-root)) .fuse-toast-act:empty { display: none; }
 :where(html:not(.is-chat-root)) .fuse-toast.is-link .fuse-toast-body { cursor: pointer; }
 :where(html:not(.is-chat-root)) .fuse-toast.is-link:hover { border-color: var(--mute); border-left-color: var(--toast-tone); }
-:where(html:not(.is-chat-root)) .fuse-toast.is-link .fuse-toast-body:focus-visible { outline: 2px solid var(--focus, var(--mist)); outline-offset: 3px; border-radius: 2px; }
+:where(html:not(.is-chat-root)) .fuse-toast.is-link .fuse-toast-body:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; border-radius: var(--radius-xs); }
 :where(html:not(.is-chat-root)) .fuse-toast-x {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
   width: 1.6rem;
   height: 1.6rem;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--mute);
-  cursor: pointer;
 }
-:where(html:not(.is-chat-root)) .fuse-toast-x:hover { color: var(--mist); background: var(--raise); }
 :where(html:not(.is-chat-root)) .fuse-toasts-more {
   align-self: center;
   min-height: 2.25rem;
   padding: 0 0.9rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--panel);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-pop);
   color: var(--mist);
   font: inherit;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   pointer-events: auto;
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .fuse-toasts.is-folded > .fuse-toast:not(:first-child) { display: none; }
 :where(html:not(.is-chat-root)) .fuse-toasts.is-folded > .fuse-toast:first-child {
-  box-shadow: 0 6px 0 -3px var(--panel), 0 6px 0 -2px var(--line), 0 12px 32px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 6px 0 -3px var(--panel), 0 6px 0 -2px var(--line), var(--shadow-pop);
 }
 @keyframes fuse-toast-in {
   from { opacity: 0; transform: translateY(-6px); }
@@ -155,17 +145,17 @@
 :where(html:not(.is-chat-root)) .fuse-vault-why {
   margin: 0 0 0.7rem;
   color: var(--mist);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   line-height: 1.45;
 }
 :where(html:not(.is-chat-root)) .fuse-vault form { display: flex; flex-direction: column; gap: 0.6rem; }
 :where(html:not(.is-chat-root)) .fuse-vault-field input { min-height: var(--control); }
-:where(html:not(.is-chat-root)) .fuse-vault .fuse-vault-err { margin: 0.55rem 0 0; font-size: 0.8rem; }
+:where(html:not(.is-chat-root)) .fuse-vault .fuse-vault-err { margin: 0.55rem 0 0; font-size: var(--fs-sm); }
 :where(html:not(.is-chat-root)) .fuse-vault-dismiss {
   margin: 0.75rem 0 0;
   padding: 0;
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

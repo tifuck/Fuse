@@ -18,9 +18,9 @@
   place-items: center;
   width: 1.5rem;
   height: 1.5rem;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--mute);
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
   line-height: 1;
   opacity: 0;
   pointer-events: none;
@@ -36,7 +36,7 @@
   height: 1.75rem;
   margin: 0.125rem 0.25rem;
   padding: 0 0.45rem;
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
 }
 @media (hover: none), (max-width: 800px) {
   /* Touch: always reachable, but quiet until the row is the open chat. */
@@ -69,7 +69,7 @@
   content: "";
   width: 72%;
   height: 0.5rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--mist) 7%, transparent);
 }
 :where(html:not(.is-chat-root)) .chat-history-loading span:nth-child(3n + 2)::before { width: 54%; }
@@ -80,14 +80,14 @@
 :where(html:not(.is-chat-root)) .chat-history-empty {
   margin: 0.75rem 0.625rem;
   color: var(--mute);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 :where(html:not(.is-chat-root)) .chat-history-empty-link {
   display: inline-flex;
   margin: 0 0.625rem 0.85rem;
   color: var(--steel);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   text-decoration: none;
 }
 :where(html:not(.is-chat-root)) .chat-history-empty-link:hover,
@@ -113,9 +113,9 @@
   width: 100%;
   min-height: 2rem;
   padding: 0 0.625rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--chat-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   text-align: left;
 }
 :where(html:not(.is-chat-root)) .chat-history-foot:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 5%, transparent); }
@@ -161,7 +161,7 @@
   width: 100%;
   min-height: 2.5rem;
   padding: 0.3rem 0.625rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   text-align: left;
   transition: background-color var(--dur-hover) ease;
 }
@@ -176,13 +176,13 @@
   border-radius: 50%;
   background: color-mix(in srgb, var(--brass) 20%, var(--panel));
   color: var(--brass);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   font-weight: 700;
 }
 :where(html:not(.is-chat-root)) .user-dock-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.25; }
 :where(html:not(.is-chat-root)) .user-dock-copy :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:where(html:not(.is-chat-root)) .user-dock-copy strong { color: var(--mist); font-size: 0.8125rem; font-weight: 600; }
-:where(html:not(.is-chat-root)) .user-dock-copy span { color: var(--mute); font-size: 0.6875rem; }
+:where(html:not(.is-chat-root)) .user-dock-copy strong { color: var(--mist); font-size: var(--fs-sm); font-weight: 600; }
+:where(html:not(.is-chat-root)) .user-dock-copy span { color: var(--mute); font-size: var(--fs-2xs); }
 :where(html:not(.is-chat-root)) .user-dock-btn .user-dock-copy span { display: none; }
 :where(html:not(.is-chat-root)) .user-dock-copy em {
   color: var(--brass);
@@ -203,9 +203,9 @@
   max-height: min(32rem, calc(100dvh - 4.5rem));
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
+  box-shadow: var(--shadow-pop);
 }
 :where(html:not(.is-chat-root)) .user-dock-menu[hidden] { display: none; }
 :where(html:not(.is-chat-root)) .user-dock-who {
@@ -251,9 +251,9 @@
   min-height: 2rem;
   overflow-wrap: anywhere;
   padding: 0 0.625rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: color-mix(in srgb, var(--mist) 78%, var(--mute));
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   text-decoration: none;
 }
 :where(html:not(.is-chat-root)) .user-dock-build { flex-shrink: 0; padding: 0 0.625rem; color: var(--mute); font: 0.625rem/1.4 var(--mono); white-space: nowrap; }
@@ -287,7 +287,7 @@
   /* A touch-sized row that overlaps the gaps around it, so it does not
      read as a band of its own. */
   :where(html:not(.is-chat-root)) .chat-history-filters { margin-block: -0.375rem -0.5rem; }
-  :where(html:not(.is-chat-root)) .chat-history-filters select { height: 2.25rem; font-size: 0.8125rem; }
+  :where(html:not(.is-chat-root)) .chat-history-filters select { height: 2.25rem; font-size: var(--fs-sm); }
 }
 /* (These views zero every box-shadow, so edges are borders/gradients.) */
 

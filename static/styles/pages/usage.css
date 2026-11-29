@@ -1,5 +1,5 @@
 /* —— Usage —— */
-.stage-inner:has(> :where(main) > :is(.usage-dashboard, .catalog-page, .sources-page), > :where(.settings-shell) > :where(.settings-stage) > :where(.settings-scroll) > :where(main) > :is(.usage-dashboard, .catalog-page, .sources-page)) { max-width: 92rem; }
+.stage-inner:has(> :where(main) > :is(.catalog-page, .sources-page), > :where(.settings-shell) > :where(.settings-stage) > :where(.settings-scroll) > :where(main) > :is(.catalog-page, .sources-page)) { max-width: 92rem; }
 body.is-settings .stack-y { gap: 0.75rem; }
 body.is-settings .panel { padding: 0.9rem 1rem 1rem; }
 body.is-settings .section-heading { margin-bottom: 0.55rem; }
@@ -18,8 +18,6 @@ body:has(.usage-tabs) .page-head {
   align-items: flex-end;
   padding-bottom: 0.35rem;
 }
-.usage-dashboard { --series-1: #A5D8FF; --series-2: #6EE7B7; --series-3: #E2C36B; --series-4: #C5E85A; --series-5: #D4A0B8; --series-6: #8FCF8A; --series-other: #8A9188; }
-
 .usage-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -31,7 +29,7 @@ body:has(.usage-tabs) .page-head {
   height: 1.95rem;
   padding: 0;
   color: var(--mute);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
   letter-spacing: 0.01em;
   border-bottom: 2px solid transparent;
@@ -48,7 +46,7 @@ body:has(.usage-tabs) .page-head {
 .metric-label {
   margin: 0;
   color: var(--mute);
-  font-size: 0.66rem;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -72,7 +70,7 @@ body:has(.usage-tabs) .page-head {
   align-items: baseline;
   margin: 0.2rem 0 0;
   color: var(--mute);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
 }
 
 .metric-delta.up { color: var(--ok); }
@@ -81,7 +79,7 @@ body:has(.usage-tabs) .page-head {
 .mix-bar {
   display: flex;
   height: 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--raise);
 }
@@ -109,23 +107,22 @@ body:has(.usage-tabs) .page-head {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.84rem;
+  font-size: var(--fs-md);
   font-weight: 500;
   letter-spacing: -0.02em;
 }
-.rank-name span { display: block; color: var(--mute); font-size: 0.68rem; }
+.rank-name span { display: block; color: var(--mute); font-size: var(--fs-2xs); }
 .rank-name span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.usage-note { margin: 0 0 1rem; color: var(--mute); font-size: 0.85rem; }
+.usage-note { margin: 0 0 1rem; color: var(--mute); font-size: var(--fs-md); }
 .usage-note b { color: var(--mist); font-weight: 500; }
 
 .pricing-table { margin-top: 0.8rem; }
 
-.usage-dashboard .hidden { display: none !important; }
 .stat .week { margin: 0.35rem 0 0.35rem; }
 .stat .num {
   font-family: var(--mono);
@@ -142,47 +139,31 @@ body:has(.usage-tabs) .page-head {
 }
 .usage-sub {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   color: var(--mute);
   overflow-wrap: anywhere;
 }
 
 .interval {
-  display: inline-flex;
-  gap: 2px;
-  background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 3px;
   flex-shrink: 1;
   max-width: 100%;
   min-width: 0;
 }
 .interval button {
-  background: transparent;
-  color: var(--mute);
-  border: 0;
   height: calc(var(--control) - 8px);
   padding: 0 0.7rem;
-  border-radius: 7px;
-  cursor: pointer;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
   letter-spacing: 0;
   min-width: 0;
 }
-.interval button.on {
-  background: color-mix(in srgb, var(--mist) 8%, var(--raise));
-  color: var(--mist);
-}
-.interval button:hover:not(.on) { color: var(--mist); }
 
 .swatch { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--mute); }
 .swatch::before {
   content: "";
   width: 0.65rem;
   height: 0.65rem;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--reason);
 }
 .swatch.brass::before { background: var(--brass); }
@@ -198,7 +179,7 @@ body:has(.usage-tabs) .page-head {
   gap: 3px;
   background: var(--ink);
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .fuse {
@@ -228,7 +209,7 @@ body:has(.usage-tabs) .page-head {
   background: var(--ink);
   padding: 3px;
   gap: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
@@ -240,7 +221,7 @@ body:has(.usage-tabs) .page-head {
 }
 .heat span {
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: var(--fs-2xs);
   color: var(--mute);
   line-height: 0.85rem;
 }
@@ -281,7 +262,7 @@ body:has(.usage-tabs) .page-head {
   flex-direction: column;
   gap: 0.4rem;
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
 }
 .checks li {
   display: grid;
@@ -289,7 +270,7 @@ body:has(.usage-tabs) .page-head {
   gap: 0.65rem;
   align-items: start;
 }
-.checks .mark { font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.68rem; }
+.checks .mark { font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; font-size: var(--fs-2xs); }
 .checks .mark.ok { color: var(--ok); }
 .checks .mark.bad { color: var(--fault); }
 .checks .mark.skip { color: var(--mute); }
@@ -299,7 +280,7 @@ body:has(.usage-tabs) .page-head {
 .usage-meter {
   height: 8px;
   background: var(--raise);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   margin: 0.55rem 0 0.35rem;
 }
@@ -308,7 +289,7 @@ body:has(.usage-tabs) .page-head {
   height: 100%;
   width: var(--pct, 0%);
   background: var(--brass);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
 }
 .products { margin-top: 0.55rem; }
 .account-grid {
@@ -367,7 +348,7 @@ body:has(.usage-tabs) .page-head {
   gap: 0.3rem 1rem;
   margin: 0.5rem 0 0;
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   color: var(--mist);
 }
 .stat-facts b { font-weight: 500; color: var(--mute); }
@@ -381,8 +362,8 @@ body:has(.usage-tabs) .page-head {
 }
 .account .week .unit {
   color: var(--mute);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   margin-left: 0.2rem;
 }
 .account > .callout { margin-top: 0.85rem; }
-.key-model { color: var(--mute); font-size: 0.7rem; }
+.key-model { color: var(--mute); font-size: var(--fs-xs); }

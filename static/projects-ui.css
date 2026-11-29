@@ -6,7 +6,7 @@
 
 :where(html:not(.is-chat-root)) .fp-dialog {
   --fp-font: var(--sans);
-  --fp-radius: 16px;
+  --fp-radius: var(--radius);
   width: min(44rem, calc(100vw - 2.5rem));
   height: min(42rem, calc(100dvh - 3.5rem));
   max-width: none;
@@ -18,12 +18,12 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--fp-radius);
-  box-shadow: 0 24px 64px color-mix(in srgb, #000 46%, transparent);
+  box-shadow: var(--shadow-modal);
   font-family: var(--fp-font);
 }
 :where(html:not(.is-chat-root)) .fp-dialog[open] { display: flex; animation: fp-in var(--dur-2, 180ms) var(--ease-snap, ease-out); }
-:where(html:not(.is-chat-root)) .fp-dialog::backdrop { background: color-mix(in srgb, var(--ink) 62%, transparent); }
-html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialog { --fp-font: var(--mono); --fp-radius: 4px; }
+:where(html:not(.is-chat-root)) .fp-dialog::backdrop { background: var(--scrim); }
+html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialog { --fp-font: var(--mono); --fp-radius: var(--radius-xs); }
 @keyframes fp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 :where(html:not(.is-chat-root)) .fp-dialog :is(button, input, select, label) { font-family: inherit; }
 :where(html:not(.is-chat-root)) .fp-shell { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
@@ -48,21 +48,6 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 }
 :where(html:not(.is-chat-root)) .fp-head h2 { margin: 0.15rem 0 0; font: 600 1.05rem/1.25 var(--fp-font); letter-spacing: -0.01em; }
 :where(html:not(.is-chat-root)) .fp-back[hidden] { display: none; }
-:where(html:not(.is-chat-root)) .fp-back,
-:where(html:not(.is-chat-root)) .fp-close {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--mute);
-  cursor: pointer;
-}
-:where(html:not(.is-chat-root)) .fp-back:hover,
-:where(html:not(.is-chat-root)) .fp-close:hover { background: var(--raise); color: var(--mist); }
 :where(html:not(.is-chat-root)) .fp-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 :where(html:not(.is-chat-root)) .fp-toolbar {
   display: flex;
@@ -82,11 +67,11 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   height: 2.1rem;
   padding: 0 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--ink);
   color: var(--mute);
 }
-:where(html:not(.is-chat-root)) .fp-search:focus-within { border-color: color-mix(in srgb, var(--brass) 55%, var(--line)); }
+:where(html:not(.is-chat-root)) .fp-search:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent); }
 :where(html:not(.is-chat-root)) .fp-dialog .fp-search input {
   flex: 1 1 auto;
   min-width: 0;
@@ -102,7 +87,7 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 /* Chooser: one card per project, most used first. Text columns line up
    under the name; long names wrap to two lines, paths stay on one. */
 :where(html:not(.is-chat-root)) .fp-dialog {
-  --fp-card-radius: 12px;
+  --fp-card-radius: var(--radius);
   --fp-card-bg: color-mix(in srgb, var(--mist) 3%, transparent);
   --fp-card-line: var(--line);
 }
@@ -136,23 +121,23 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .fp-card:hover { border-color: color-mix(in srgb, var(--mist) 24%, var(--fp-card-line)); background: var(--raise); }
-:where(html:not(.is-chat-root)) .fp-card:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .fp-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) .fp-card.is-current { border-color: color-mix(in srgb, var(--brass) 55%, var(--fp-card-line)); background: color-mix(in srgb, var(--brass) 7%, var(--fp-card-bg)); }
 :where(html:not(.is-chat-root)) .fp-card:disabled { opacity: 0.6; cursor: progress; }
 :where(html:not(.is-chat-root)) .fp-card > .fp-icon { grid-area: icon; }
 :where(html:not(.is-chat-root)) .fp-card-name { grid-area: name; display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
-:where(html:not(.is-chat-root)) .fp-card-title { overflow: hidden; font-size: 0.88rem; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+:where(html:not(.is-chat-root)) .fp-card-title { overflow: hidden; font-size: var(--fs-base); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 :where(html:not(.is-chat-root)) .fp-card-name .fp-badge { flex-shrink: 0; }
 :where(html:not(.is-chat-root)) .fp-card-count,
-:where(html:not(.is-chat-root)) .fp-card-go { justify-self: end; color: var(--mute); font-size: 0.7rem; line-height: 1.3; white-space: nowrap; }
+:where(html:not(.is-chat-root)) .fp-card-go { justify-self: end; color: var(--mute); font-size: var(--fs-xs); line-height: 1.3; white-space: nowrap; }
 :where(html:not(.is-chat-root)) .fp-card-count { grid-area: count; }
 :where(html:not(.is-chat-root)) .fp-card-go { grid-area: go; }
 :where(html:not(.is-chat-root)) .fp-card:is(:hover, :focus-visible, .is-current) .fp-card-go { color: var(--brass); }
 @media (hover: hover) {
   :where(html:not(.is-chat-root)) .fp-card:not(.is-current, :hover, :focus-visible) .fp-card-go { visibility: hidden; }
 }
-:where(html:not(.is-chat-root)) .fp-card-host { grid-area: host; display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.74rem; line-height: 1.3; }
-:where(html:not(.is-chat-root)) .fp-card-dot { flex-shrink: 0; width: 0.4rem; height: 0.4rem; border-radius: 999px; background: var(--ok); }
+:where(html:not(.is-chat-root)) .fp-card-host { grid-area: host; display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: var(--fs-xs); line-height: 1.3; }
+:where(html:not(.is-chat-root)) .fp-card-dot { flex-shrink: 0; width: 0.4rem; height: 0.4rem; border-radius: var(--radius-pill); background: var(--ok); }
 :where(html:not(.is-chat-root)) .fp-card-host.is-off .fp-card-dot { background: var(--fault); }
 :where(html:not(.is-chat-root)) .fp-card-alias { flex-shrink: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(html:not(.is-chat-root)) .fp-card-host.is-off .fp-card-alias { color: var(--fault); }
@@ -165,12 +150,12 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   white-space: nowrap;
 }
 :where(html:not(.is-chat-root)) .fp-card-path { min-width: 0; }
-:where(html:not(.is-chat-root)) .fp-off { color: var(--fault); font-size: 0.72rem; text-transform: none; letter-spacing: 0; }
+:where(html:not(.is-chat-root)) .fp-off { color: var(--fault); font-size: var(--fs-xs); text-transform: none; letter-spacing: 0; }
 :where(html:not(.is-chat-root)) .fp-dirs { margin: 0; padding: 0; list-style: none; }
 :where(html:not(.is-chat-root)) .fp-badge {
   padding: 0.05rem 0.4rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mute);
   font: 500 0.64rem/1.4 var(--mono);
 }
@@ -186,8 +171,8 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 }
 :where(html:not(.is-chat-root)) .fp-actions { justify-content: flex-end; }
 :where(html:not(.is-chat-root)) .fp-loading { display: grid; gap: 0.5rem; padding: 1rem; }
-:where(html:not(.is-chat-root)) .fp-loading span { height: 3rem; border-radius: 10px; background: var(--raise); opacity: 0.6; }
-:where(html:not(.is-chat-root)) .fp-muted { padding: 0.75rem; color: var(--mute); font-size: 0.85rem; }
+:where(html:not(.is-chat-root)) .fp-loading span { height: 3rem; border-radius: var(--radius-md); background: var(--raise); opacity: 0.6; }
+:where(html:not(.is-chat-root)) .fp-muted { padding: 0.75rem; color: var(--mute); font-size: var(--fs-md); }
 
 :where(html:not(.is-chat-root)) .fp-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 :where(html:not(.is-chat-root)) .fp-form-body {
@@ -205,7 +190,7 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   min-width: 0;
   padding: 0.75rem 0.85rem;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--ink);
 }
 :where(html:not(.is-chat-root)) .fp-preview > div { min-width: 0; }
@@ -224,7 +209,7 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 :where(html:not(.is-chat-root)) .fp-field-wide { grid-column: 1 / -1; }
 :where(html:not(.is-chat-root)) .fp-field :is(input, select) { width: 100%; min-width: 0; }
 :where(html:not(.is-chat-root)) .fp-path-row { display: flex; gap: 0.5rem; min-width: 0; }
-:where(html:not(.is-chat-root)) .fp-path-row input { flex: 1 1 auto; font-family: var(--mono); font-size: 0.82rem; }
+:where(html:not(.is-chat-root)) .fp-path-row input { flex: 1 1 auto; font-family: var(--mono); font-size: var(--fs-md); }
 :where(html:not(.is-chat-root)) .fp-colors legend { margin-bottom: 0.45rem; }
 :where(html:not(.is-chat-root)) .fp-swatches { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 :where(html:not(.is-chat-root)) .fp-swatch {
@@ -233,13 +218,13 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   height: 1.9rem;
   padding: 0;
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--fp-color);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, #000 22%, transparent);
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .fp-swatch.is-on { border-color: var(--panel); box-shadow: 0 0 0 2px var(--mist); }
-:where(html:not(.is-chat-root)) .fp-swatch:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .fp-swatch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) .fp-swatch-custom {
   display: block;
   place-items: center;
@@ -248,7 +233,7 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 :where(html:not(.is-chat-root)) .fp-swatch-custom.is-on { background: var(--fp-color); }
 :where(html:not(.is-chat-root)) .fp-swatch-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 :where(html:not(.is-chat-root)) .fp-logo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
-:where(html:not(.is-chat-root)) .fp-logo-row small { flex-basis: 100%; color: var(--mute); font-size: 0.78rem; }
+:where(html:not(.is-chat-root)) .fp-logo-row small { flex-basis: 100%; color: var(--mute); font-size: var(--fs-sm); }
 :where(html:not(.is-chat-root)) .fp-upload { cursor: pointer; }
 
 :where(html:not(.is-chat-root)) .fp-browse-bar { flex-wrap: wrap; }
@@ -256,7 +241,7 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 :where(html:not(.is-chat-root)) .fp-crumbs button {
   padding: 0.2rem 0.3rem;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--mute);
   font: inherit;
@@ -272,7 +257,7 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
   width: 100%;
   padding: 0.55rem 0.6rem;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--mist);
   font: 0.86rem/1.3 var(--mono);

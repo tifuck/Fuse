@@ -11,7 +11,7 @@
   height: 2.2rem;
   padding: 0;
   color: var(--mute);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 :where(html:not(.is-chat-root)) .chat-context:hover { color: var(--mist); background: var(--raise); }
 :where(html:not(.is-chat-root)) .chat-context svg {
@@ -53,9 +53,9 @@
   width: min(17rem, calc(100vw - 1rem));
   padding: 0.7rem 0.8rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--panel) 96%, var(--ink));
-  box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-pop);
   font-style: normal;
   text-align: left;
   overflow-y: auto;
@@ -90,7 +90,7 @@
 :where(html:not(.is-chat-root)) .chat-context-pop-bar {
   height: 3px;
   margin: 0.55rem 0 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--line);
   overflow: hidden;
 }
@@ -116,19 +116,19 @@
   gap: 0.6rem;
   align-items: baseline;
   color: var(--steel);
-  font-size: 0.76rem;
+  font-size: var(--fs-sm);
   line-height: 1.35;
 }
 :where(html:not(.is-chat-root)) .chat-context-pop-parts li span:last-child {
   color: var(--mist);
   font-family: var(--mono);
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 :where(html:not(.is-chat-root)) .chat-context-pop-parts li.is-zero,
 :where(html:not(.is-chat-root)) .chat-context-pop-parts li.is-zero span:last-child { color: color-mix(in srgb, var(--mute) 70%, transparent); }
 :where(html:not(.is-chat-root)) .chat-context-pop-parts li.is-child span:first-child { padding-left: 0.7rem; color: var(--mute); }
-:where(html:not(.is-chat-root)) .chat-context-pop-parts li.is-grand span:first-child { padding-left: 1.35rem; color: var(--mute); font-size: 0.7rem; }
+:where(html:not(.is-chat-root)) .chat-context-pop-parts li.is-grand span:first-child { padding-left: 1.35rem; color: var(--mute); font-size: var(--fs-xs); }
 :where(html:not(.is-chat-root)) .chat-context-pop-foot {
   display: flex;
   align-items: center;
@@ -151,7 +151,7 @@
   flex-shrink: 0;
   min-height: 0;
   padding: 0.3rem 0.6rem;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
 }
 :where(html:not(.is-chat-root)) .chat-context-alert {
   display: flex;
@@ -161,17 +161,17 @@
   margin: 0 0 0.55rem;
   padding: 0.55rem 0.75rem;
   border: 1px solid color-mix(in srgb, var(--brass) 42%, var(--line));
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--panel) 88%, var(--brass));
   color: var(--mist);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   line-height: 1.35;
 }
 :where(html:not(.is-chat-root)) .chat-context-alert[hidden] { display: none; }
 :where(html:not(.is-chat-root)) .chat-context-alert p { margin: 0; flex: 1 1 10rem; }
 :where(html:not(.is-chat-root)) .chat-context-alert-dismiss {
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 :where(html:not(.is-chat-root)) .chat-context-alert-dismiss:hover { color: var(--mist); }
 :where(html:not(.is-chat-root)) .chat.is-empty:not(.is-composing) .chat-context-wrap,
@@ -184,7 +184,7 @@
   padding: 0;
   line-height: 0;
   flex-shrink: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--mist);
   color: var(--ink);
 }
@@ -210,7 +210,7 @@
   width: 0.62rem;
   height: 0.62rem;
   background: currentColor;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 @media (max-width: 800px) {
@@ -249,7 +249,7 @@
   :where(html:not(.is-chat-root)) .chat-user-files { max-width: 88%; }
   :where(html:not(.is-chat-root)) .chat-user-file img { max-width: min(14rem, 62vw); max-height: 11.5rem; }
   :where(html:not(.is-chat-root)) .chat-lightbox { gap: 0.65rem; padding: calc(0.75rem + var(--safe-top)) calc(0.75rem + var(--safe-right)) calc(0.75rem + var(--safe-bottom)) calc(0.75rem + var(--safe-left)); }
-  :where(html:not(.is-chat-root)) .chat-lightbox-img { border-radius: 8px; }
+  :where(html:not(.is-chat-root)) .chat-lightbox-img { border-radius: var(--radius-md); }
 }
 @media (max-height: 560px) {
   :where(html:not(.is-chat-root)) .chat-empty p { display: none; }

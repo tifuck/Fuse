@@ -114,13 +114,13 @@
   min-width: var(--chat-bar-btn, 1.75rem);
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--chat-secondary);
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
 }
 :where(html:not(.is-chat-root)) .chat-history-collapse:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 7%, transparent); }
-:where(html:not(.is-chat-root)) .chat-history-collapse:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+:where(html:not(.is-chat-root)) .chat-history-collapse:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 @media (min-width: 801px) {
   :where(html:not(.is-chat-root)) .chat:not(.history-collapsed) .chat-history-collapse { display: grid; }
   :where(html:not(.is-chat-root)) .chat:not(.history-collapsed) .chat-bar .chat-history-toggle { display: none; }
@@ -146,7 +146,7 @@
   min-width: 0;
   gap: 2px;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--mist) 5%, transparent);
 }
 :where(html:not(.is-chat-root)) .chat-history-tab {
@@ -155,9 +155,9 @@
   justify-content: center;
   gap: 0.35rem;
   height: 1.75rem;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--mute);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, box-shadow var(--dur-hover) ease, scale var(--dur-1) var(--ease-snap);
 }
@@ -175,7 +175,7 @@
   height: 2rem;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--chat-secondary);
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
@@ -196,7 +196,7 @@
   html:where(:not(.is-chat-root))[data-desktop-app="true"] .chat .chat-history-bar .chat-history-dock-toggle { display: grid; }
 }
 :where(html:not(.is-chat-root)) .chat-history-bar :is(.chat-new, .chat-history-iconbtn):focus-visible,
-:where(html:not(.is-chat-root)) .chat-history-tab:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+:where(html:not(.is-chat-root)) .chat-history-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 :where(html:not(.is-chat-root)) .chat-history-search {
   display: flex;
   align-items: center;
@@ -204,7 +204,7 @@
   height: 2rem;
   padding: 0 0.25rem 0 0.55rem;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--mist) 5%, transparent);
   color: var(--chat-secondary);
 }
@@ -220,14 +220,14 @@
   background: none;
   box-shadow: none;
   color: var(--mist);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
 }
 :where(html:not(.is-chat-root)) .chat-history-search-close {
   display: grid;
   place-items: center;
   width: 1.625rem;
   height: 1.625rem;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--mute);
 }
 :where(html:not(.is-chat-root)) .chat-history-search-close:hover { color: var(--mist); background: color-mix(in srgb, var(--mist) 8%, transparent); }
@@ -241,20 +241,20 @@
   height: 1.25rem;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   /* Opaque, in the sidebar's own color: the browser paints the open list
      from it, and a see-through one lands on white, so light text on a dark
      theme would vanish. */
   background-color: var(--panel);
   color: color-mix(in srgb, var(--mute) 80%, var(--mist));
-  font-size: 0.6875rem;
+  font-size: var(--fs-2xs);
   text-overflow: ellipsis;
   cursor: pointer;
   transition: color var(--dur-hover) ease;
 }
 :where(html:not(.is-chat-root)) .chat-history-filters select:hover,
 :where(html:not(.is-chat-root)) .chat-history-filters select:has(option:not(:first-child):checked) { color: var(--mist); }
-:where(html:not(.is-chat-root)) .chat-history-filters select:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+:where(html:not(.is-chat-root)) .chat-history-filters select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 :where(html:not(.is-chat-root)) .chat-history-filters option { color: var(--mist); }
 
 /* List. Rows are one line (title) or two (title + snippet/project meta). */
@@ -300,7 +300,7 @@
   align-items: center;
   width: 100%;
   margin-top: var(--history-row-gap);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   transition: background-color var(--dur-hover) ease;
 }
 :where(html:not(.is-chat-root)) .chat-history-list > :is(.chat-history-kicker, .chat-history-group, .chat-history-project-head) { margin-bottom: calc(-1 * var(--history-row-gap)); }
@@ -320,7 +320,7 @@
   padding: 0.3rem 0.625rem;
   overflow: hidden;
   color: color-mix(in srgb, var(--mist) 72%, var(--mute));
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   line-height: 1.3;
   text-align: left;
   transition: color var(--dur-hover) ease, padding-right var(--dur-1) var(--ease-snap);
@@ -340,7 +340,7 @@
   white-space: nowrap;
 }
 :where(html:not(.is-chat-root)) .chat-history-name { color: inherit; }
-:where(html:not(.is-chat-root)) .chat-history-snip { max-width: 100%; color: var(--mute); font-size: 0.6875rem; }
+:where(html:not(.is-chat-root)) .chat-history-snip { max-width: 100%; color: var(--mute); font-size: var(--fs-2xs); }
 :where(html:not(.is-chat-root)) .chat-history-meta { display: flex; align-items: baseline; gap: 0.45rem; width: 100%; min-width: 0; }
 :where(html:not(.is-chat-root)) .chat-history-item .chat-history-project { color: var(--mute); font: 0.625rem/1.4 var(--mono); letter-spacing: 0.02em; }
 :where(html:not(.is-chat-root)) .chat-history-host-label {
@@ -380,7 +380,7 @@
   align-self: flex-start;
   padding: 0.05rem 0.4rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--mute);
   font: 0.6rem/1.4 var(--mono);
   letter-spacing: 0.03em;

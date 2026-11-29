@@ -1,6 +1,6 @@
 :where(html:not(.is-chat-root)) .chat-empty { max-width: 38rem; padding: 2rem 0 3rem; }
 :where(html:not(.is-chat-root)) .chat-empty-glyph { display: grid; place-items: center; width: 3.75rem; height: 3.75rem; margin: 0 auto 1.5rem; color: var(--brass); border: 1px solid var(--line); border-radius: 18px; }
-:where(html:not(.is-chat-root)) .chat-empty p.chat-empty-eyebrow { margin: 0 0 0.9rem; font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.06em; color: var(--chat-secondary); }
+:where(html:not(.is-chat-root)) .chat-empty p.chat-empty-eyebrow { margin: 0 0 0.9rem; font-family: var(--mono); font-size: var(--fs-xs); letter-spacing: 0.06em; color: var(--chat-secondary); }
 :where(html:not(.is-chat-root)) .chat-empty h2 { font-size: clamp(2rem, 3.6vw, 3rem); font-weight: 500; letter-spacing: -0.055em; }
 :where(html:not(.is-chat-root)) .chat-empty p { margin-top: 1rem; font-size: 1rem; line-height: 1.75; }
 :where(html:not(.is-chat-root)) .chat-dock { flex: 0 0 auto; padding-top: 0.5rem; padding-bottom: max(1rem, var(--safe-bottom)); }
@@ -11,21 +11,21 @@
 :where(html:not(.is-chat-root)) .chat-box-left { flex: 1; gap: 0.4rem; }
 :where(html:not(.is-chat-root)) .chat-model { position: relative; min-width: 0; max-width: 100%; }
 :where(html:not(.is-chat-root)) .chat-picker-btn { max-width: min(22rem, 100%); }
-:where(html:not(.is-chat-root)) .chat-picker-btn { min-height: 2.2rem; font-size: 0.8rem; }
+:where(html:not(.is-chat-root)) .chat-picker-btn { min-height: 2.2rem; font-size: var(--fs-sm); }
 :where(html:not(.is-chat-root)) .chat-attach-btn,
 :where(html:not(.is-chat-root)) .chat-search-btn { width: 2.2rem; height: 2.2rem; }
 :where(html:not(.is-chat-root)) .chat-send { width: 2.6rem; height: 2.6rem; }
 :where(html:not(.is-chat-root)) .chat-context { width: 2.4rem; height: 2.4rem; }
 :where(html:not(.is-chat-root)) .chat-context svg { width: 1.55rem; height: 1.55rem; }
 /* Anchor to the thread's grid area, not its scrolling content or a guessed dock height. */
-:where(html:not(.is-chat-root)) .chat-memory { position: absolute; z-index: 9; inset: auto 0 calc(100% + 0.65rem); margin: 0; padding: 1rem; max-height: min(34rem, 55dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35); gap: 1rem; }
+:where(html:not(.is-chat-root)) .chat-memory { position: absolute; z-index: 9; inset: auto 0 calc(100% + 0.65rem); margin: 0; padding: 1rem; max-height: min(34rem, 55dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35); gap: 1rem; }
 :where(html:not(.is-chat-root)) .chat-memory-head { align-items: center; }
 :where(html:not(.is-chat-root)) .chat-memory-head p { font-size: 1rem; }
-:where(html:not(.is-chat-root)) .chat-memory-close { min-height: 2.25rem; padding: 0 0.6rem; border-radius: 7px; font-size: 0.85rem; }
+:where(html:not(.is-chat-root)) .chat-memory-close { min-height: 2.25rem; padding: 0 0.6rem; border-radius: var(--radius-sm); font-size: var(--fs-md); }
 :where(html:not(.is-chat-root)) .chat-memory-close:hover { background: var(--raise); }
-:where(html:not(.is-chat-root)) .chat-memory-field > span { text-transform: none; letter-spacing: 0; font-family: var(--sans); font-size: 0.85rem; color: var(--chat-secondary); }
+:where(html:not(.is-chat-root)) .chat-memory-field > span { text-transform: none; letter-spacing: 0; font-family: var(--sans); font-size: var(--fs-md); color: var(--chat-secondary); }
 :where(html:not(.is-chat-root)) .chat-memory textarea { flex-shrink: 0; font-size: 1rem; }
-:where(html:not(.is-chat-root)) .chat-memory-note { font-size: 0.8rem; line-height: 1.6; }
+:where(html:not(.is-chat-root)) .chat-memory-note { font-size: var(--fs-sm); line-height: 1.6; }
 
 @media (min-width: 801px) {
   :where(html:not(.is-chat-root)) .chat.history-collapsed { grid-template-columns: 0 minmax(0, 1fr); }
@@ -55,7 +55,7 @@
   :where(html:not(.is-chat-root)) .chat-slash-item,
 :where(html:not(.is-chat-root)) .chat-rewind-item { min-height: 2.5rem; }
   :where(html:not(.is-chat-root)) .chat-compose textarea { min-height: 3.5rem; font-size: 16px; }
-  :where(html:not(.is-chat-root)) .chat-picker-btn { min-height: 2.5rem; font-size: 0.8rem; }
+  :where(html:not(.is-chat-root)) .chat-picker-btn { min-height: 2.5rem; font-size: var(--fs-sm); }
   :where(html:not(.is-chat-root)) .chat-search-btn { width: 2.5rem; height: 2.5rem; }
   :where(html:not(.is-chat-root)) .chat-picker-btn { max-width: 12rem; }
   :where(html:not(.is-chat-root)) .chat-send { width: 2.75rem; height: 2.75rem; }
@@ -97,8 +97,8 @@
 /* Low specificity on purpose: a component's own focus rule (inset ring,
    thumb ring, wrapper border) must win over this fallback. A field marks
    focus on its own border instead of drawing a second box around it. */
-:where(html:not(.is-chat-root)) :where(.chat) :where(button, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--steel); outline-offset: 3px; }
-:where(html:not(.is-chat-root)) :where(.chat) :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) :where(.chat) :where(button, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+:where(html:not(.is-chat-root)) :where(.chat) :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) :where(.chat) :is(input, textarea, select):focus { border-color: var(--brass); }
 :where(html:not(.is-chat-root)) .chat-compose textarea:focus,
 :where(html:not(.is-chat-root)) .chat-compose textarea:focus-visible {
@@ -144,7 +144,7 @@
     border: 0;
     border-radius: 0;
     padding: 0;
-    background: rgb(0 0 0 / 45%);
+    background: var(--scrim);
     cursor: pointer;
     touch-action: manipulation;
   }

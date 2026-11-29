@@ -30,6 +30,22 @@
   --topbar: 2.75rem;
   --rail: 16.75rem;
   --radius: 12px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-pill: 999px;
+  /* Type steps for the small text of controls, labels and meta lines. */
+  --fs-2xs: 0.68rem;
+  --fs-xs: 0.72rem;
+  --fs-sm: 0.78rem;
+  --fs-md: 0.85rem;
+  --fs-base: 0.9rem;
+  /* Elevation: pop for menus, popovers and toasts; modal for dialogs and
+     sheets. Lighter in light schemes (chat-design-shared.css). */
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.35);
+  --shadow-modal: 0 24px 64px rgb(0 0 0 / 0.45);
+  /* The keyboard focus ring on every control. */
+  --focus-ring: var(--steel);
   --gap: 1rem;
   --page: 68rem;
   --control: 2.15rem;

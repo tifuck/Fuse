@@ -59,7 +59,7 @@
   margin: 0;
   padding: 0 1rem 0.8rem;
   color: var(--mute);
-  font-size: 0.76rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 .hosts-connector-foot {
@@ -127,7 +127,7 @@
   padding-left: 0.75rem;
   border-left: 2px solid color-mix(in srgb, var(--brass) 55%, var(--line));
   counter-increment: hosts-step;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 .hosts-empty-steps b { color: var(--mist); font: 600 0.82rem/1.4 var(--mono); }
@@ -156,7 +156,7 @@
   list-style: none;
   border-bottom: 1px solid var(--line);
   font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--mute);
@@ -177,9 +177,9 @@
   padding: 0.65rem 0.8rem;
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow-wrap: anywhere;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 
 :where(html:not(.is-chat-root)) label.check.hosts-check,
@@ -190,7 +190,7 @@
   gap: 0.65rem;
   margin: 0;
   color: var(--mist);
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
   line-height: 1.4;
 }
 :where(html:not(.is-chat-root)) .hosts-check input[type="checkbox"] {
@@ -240,8 +240,6 @@
   background: color-mix(in srgb, var(--ink) 55%, var(--panel));
   color: var(--mute);
   font: 0.62rem/1.3 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .hosts-row + .hosts-row { border-top: 1px solid var(--line); }
 .hosts-row-head {
@@ -260,7 +258,7 @@
 }
 .hosts-row-head:hover { background: color-mix(in srgb, var(--mist) 5%, transparent); }
 :where(html:not(.is-chat-root)) .hosts-row.is-on .hosts-row-head { background: linear-gradient(90deg, var(--brass) 2px, color-mix(in srgb, var(--brass) 9%, transparent) 2px); }
-.hosts-row-head:focus-visible { outline: 1px solid var(--brass); outline-offset: -1px; }
+.hosts-row-head:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .hosts-row-head > .hosts-dot { grid-area: dot; }
 .hosts-dot {
   display: inline-block;
@@ -334,8 +332,6 @@
   overflow-wrap: anywhere;
   color: var(--mute);
   font: 0.62rem/1.3 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .hosts-pane-head h2 {
   margin: 0.2rem 0 0;
@@ -366,7 +362,7 @@
   border-left: 2px solid var(--status-live);
   background: color-mix(in srgb, var(--status-live) 7%, transparent);
 }
-.hosts-warn p { margin: 0; color: var(--mist); font-size: 0.78rem; }
+.hosts-warn p { margin: 0; color: var(--mist); font-size: var(--fs-sm); }
 
 /* Facts: a ruled key/value strip. */
 .hosts-facts {
@@ -390,11 +386,9 @@
   margin: 0;
   color: var(--mute);
   font: 0.6rem/1.3 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .hosts-facts dd { margin: 0; min-width: 0; color: var(--mist); font: 0.76rem/1.45 var(--mono); overflow-wrap: anywhere; }
-:where(html:not(.is-chat-root)) .hosts-facts .mono { font-size: 0.74rem; }
+:where(html:not(.is-chat-root)) .hosts-facts .mono { font-size: var(--fs-xs); }
 
 /* Projects on this machine */
 .hosts-projects { padding: 1rem 1.15rem 1.1rem; }
@@ -409,8 +403,6 @@
   margin: 0;
   color: var(--mute);
   font: 0.62rem/1.3 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .hosts-sub h3 span { margin-left: 0.35rem; color: var(--mist); }
 .hosts-proj-list {
@@ -460,26 +452,13 @@
   .hosts-proj-go { display: none; }
 }
 .hosts-proj-open:hover .hosts-proj-go { color: var(--brass); }
-.hosts-ibtn {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 1.9rem;
-  height: 1.9rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--mute);
-  cursor: pointer;
-}
-.hosts-ibtn:hover { color: var(--mist); background: var(--raise); }
 .hosts-ibtn.is-danger:hover { color: var(--fault); }
 .hosts-empty-proj {
   margin: 0;
   padding: 1rem;
   border: 1px dashed var(--line);
   color: var(--mute);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   text-align: center;
 }
 
@@ -508,10 +487,10 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  font-size: 0.86rem;
+  font-size: var(--fs-md);
   min-width: 0;
 }
-:where(html:not(.is-chat-root)) .hosts-field > span { color: var(--mute); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+:where(html:not(.is-chat-root)) .hosts-field > span { color: var(--mute); font-size: var(--fs-xs); }
 :where(html:not(.is-chat-root)) .hosts-field input,
 :where(html:not(.is-chat-root)) .hosts-field textarea,
 :where(html:not(.is-chat-root)) .hosts-field select {
@@ -519,10 +498,10 @@
   min-height: var(--control);
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 0.45rem 0.65rem;
 }
-:where(html:not(.is-chat-root)) .hosts-field :is(input, textarea, select):focus { border-color: var(--brass); outline: none; }
+:where(html:not(.is-chat-root)) .hosts-field :is(input, textarea, select):focus-visible { border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent); outline: none; }
 :where(html:not(.is-chat-root)) .hosts-field textarea { min-height: 8rem; }
 .hosts-field-wide { grid-column: 1 / -1; }
 .hosts-actions {
@@ -554,7 +533,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--brass);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 .hosts-crumbs {
   display: flex;
@@ -564,7 +543,7 @@
   flex: 1 1 12rem;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 .hosts-crumb {
   padding: 0.1rem 0.15rem;
@@ -590,7 +569,7 @@
   overflow: auto;
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .hosts-browse-list li { margin: 0; border-bottom: 1px solid var(--line); }
 .hosts-browse-list li:last-child { border-bottom: 0; }
@@ -601,7 +580,7 @@
   text-align: left;
   padding: 0.35rem 0.55rem;
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   border-radius: 0;
 }
 .hosts-browse-item:hover { color: var(--brass); background: var(--panel); }
@@ -610,13 +589,13 @@
   gap: 0.65rem;
   padding: 0.35rem 0.55rem;
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--mute);
 }
 .hosts-browse-kind {
   flex: 0 0 2.2rem;
   color: var(--mute);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -636,7 +615,7 @@
   align-items: center;
   gap: 0.55rem;
   color: var(--mist);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   letter-spacing: 0;
   text-transform: none;
 }

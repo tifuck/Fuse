@@ -68,18 +68,18 @@ html:where(:not(.is-chat-root)).is-chat-root,
   padding: 0.3rem;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
 }
 :where(html:not(.is-chat-root)) .chat-pop button {
   display: block;
   width: 100%;
   height: 2rem;
   padding: 0 0.65rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--mist);
   text-align: left;
-  font-size: 0.85rem;
+  font-size: var(--fs-md);
 }
 :where(html:not(.is-chat-root)) .chat-pop button:hover { background: var(--raise); }
 :where(html:not(.is-chat-root)) .chat-pop button.danger { color: var(--fault); }
@@ -175,7 +175,7 @@ html:where(:not(.is-chat-root)).is-chat-root,
   cursor: pointer;
   color: var(--reason);
   font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   list-style: none;

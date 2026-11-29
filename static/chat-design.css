@@ -52,7 +52,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
   padding: 0;
   gap: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--chat-secondary);
   transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease;
@@ -121,7 +121,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
 :where(html:not(.is-chat-root)) .chat .chat-sync:not(.is-fault) { color: var(--brass); }
 :where(html:not(.is-chat-root)) .chat .chat-sync[hidden] { display: none !important; }
 :where(html:not(.is-chat-root)) .chat .chat-dock { position: relative; }
-:where(html:not(.is-chat-root)) .chat .chat-send { background: var(--brass); color: var(--on-brass, var(--ink)); border-radius: 6px; }
+:where(html:not(.is-chat-root)) .chat .chat-send { background: var(--brass); color: var(--on-brass, var(--ink)); border-radius: var(--radius-sm); }
 :where(html:not(.is-chat-root)) .chat-live-dock {
   display: none;
   position: relative;
@@ -160,7 +160,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
   padding: 0.45rem 0.6rem 0.5rem 0.7rem;
   display: grid;
   gap: 0.25rem;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--raise) 70%, var(--panel));
   max-height: 12rem;
   overflow: auto;
@@ -204,7 +204,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
   border: 0;
   background: transparent;
   padding: 0.1rem 0.4rem;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font: 600 0.72rem/1.4 var(--mono);
   color: color-mix(in srgb, var(--mute) 66%, var(--mist) 34%);
   cursor: pointer;
@@ -255,7 +255,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
   :where(html:not(.is-chat-root)) .chat-status-shimmer .chat-dock-dots i { animation: none; opacity: 0.6; }
 }
 :where(html:not(.is-chat-root)) .chat .chat-send:disabled { background: var(--raise); color: var(--mute); }
-:where(html:not(.is-chat-root)) .chat :is(.chat-attach-btn, .chat-search-btn, .chat-picker-btn) { border-radius: 5px; }
+:where(html:not(.is-chat-root)) .chat :is(.chat-attach-btn, .chat-search-btn, .chat-picker-btn) { border-radius: var(--radius-sm); }
 :where(html:not(.is-chat-root)) .chat .chat-search-btn.is-on { color: var(--brass); background: transparent; }
 
 :where(html:not(.is-chat-root)) body.is-chat :is(.chat-pop, .chat-picker-menu, .chat-perms-menu, .chat-context-pop,
@@ -268,7 +268,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
 }
 :where(html:not(.is-chat-root)) body.is-chat :is(.chat-pop, .chat-picker-menu:not(.is-sheet), .chat-perms-menu:not(.is-sheet), .chat-context-pop,
   .chat-slash, .chat-rewind) {
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 :where(html:not(.is-chat-root)) body.is-chat .chat-view-menu {
   background: var(--panel);
@@ -283,7 +283,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
   z-index: 80;
   border: 0;
   padding: 0;
-  background: color-mix(in srgb, var(--ink) 62%, transparent);
+  background: var(--scrim);
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .chat-view-backdrop[hidden] { display: none !important; }
@@ -300,8 +300,8 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
   max-height: min(46rem, calc(100dvh - 3.5rem));
   overflow: hidden;
   padding: 0;
-  border-radius: 16px;
-  box-shadow: 0 24px 64px color-mix(in srgb, #000 46%, transparent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-modal);
   transform: translate(-50%, -50%);
   animation: chat-view-panel-in var(--dur-2) var(--ease-snap);
 }
@@ -337,7 +337,7 @@ html:where(:not(.is-chat-root))[data-chat-font] body.is-settings .chat-code .cha
 :where(html:not(.is-chat-root)) .chat-backdrop-preview {
   width: 100%;
   height: 1.15rem;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--ink);
   box-shadow: inset 0 0 0 1px var(--line);
   overflow: hidden;
@@ -359,7 +359,7 @@ html:where(:not(.is-chat-root))[data-chat-theme="ivory"] ::selection {
   color: var(--mist);
 }
 
-:where(html:not(.is-chat-root)) .chat .chat-code { background: var(--chat-code-bg, var(--ink)); border-radius: 5px; border-color: var(--line); }
+:where(html:not(.is-chat-root)) .chat .chat-code { background: var(--chat-code-bg, var(--ink)); border-radius: var(--radius-sm); border-color: var(--line); }
 :where(html:not(.is-chat-root)) .chat .chat-code-head { background: var(--panel); color: var(--mute); }
 :where(html:not(.is-chat-root)) .chat .chat-code pre { color: var(--mist); padding: calc(0.9rem * var(--chat-text-scale, 1)) calc(1rem * var(--chat-text-scale, 1)); line-height: 1.65; }
 :where(html:not(.is-chat-root)) .chat .chat-code :is(.hljs-keyword, .hljs-selector-tag, .hljs-selector-pseudo, .hljs-doctag, .hljs-operator) { color: var(--reason); }
@@ -510,10 +510,10 @@ html:where(:not(.is-chat-root))[data-chat-theme="ivory"] .chat .chat-code { bord
   :where(html:not(.is-chat-root)) .chat .chat-picker-btn { max-width: 100%; padding-inline: 0.55rem; }
   :where(html:not(.is-chat-root)) .chat .chat-send { width: 44px; min-width: 44px; margin: 0; }
   :where(html:not(.is-chat-root)) .chat .chat-box textarea { font-size: 16px; }
-  :where(html:not(.is-chat-root)) .chat .chat-sync { font-size: 0.65rem; }
+  :where(html:not(.is-chat-root)) .chat .chat-sync { font-size: var(--fs-2xs); }
   :where(html:not(.is-chat-root)) .chat .chat-welcome { font-size: 1.8rem; }
-  :where(html:not(.is-chat-root)) .chat-welcome-note { font-size: 0.88rem; margin-bottom: 1.25rem; }
-  :where(html:not(.is-chat-root)) .chat-view-backdrop { z-index: 80; background: color-mix(in srgb, var(--ink) 42%, transparent); }
+  :where(html:not(.is-chat-root)) .chat-welcome-note { font-size: var(--fs-base); margin-bottom: 1.25rem; }
+  :where(html:not(.is-chat-root)) .chat-view-backdrop { z-index: 80; }
   :where(html:not(.is-chat-root)) .chat-view-menu {
     inset: 0;
     top: 0;
@@ -628,7 +628,7 @@ html:where(:not(.is-chat-root))[data-chat-backdrop]:not([data-chat-backdrop="non
 /* Keep live reasoning bounded while exposing the newest paragraph. Expanding
    increases reading room without allowing every token to move the composer. */
 :where(html:not(.is-chat-root)) .chat .chat-queue-action:disabled { opacity: 0.45; cursor: default; }
-:where(html:not(.is-chat-root)) .chat .chat-queue-action:focus-visible { outline: 1px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .chat .chat-queue-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) .chat-agent-error { padding: 0.75rem 1rem; color: var(--fault); border-bottom: 1px solid var(--line); }
 :where(html:not(.is-chat-root)) .chat-agent-error[hidden] { display: none; }
 :where(html:not(.is-chat-root)) .chat-agent-error p { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
@@ -671,7 +671,7 @@ html:where(:not(.is-chat-root))[data-chat-backdrop]:not([data-chat-backdrop="non
 :where(html:not(.is-chat-root)) .chat .chat-compact-banner { margin: 0.7rem 0; border-top: 1px solid color-mix(in srgb, var(--steel) 35%, transparent); color: var(--steel); font: calc(0.72rem * var(--chat-text-scale, 1))/1.45 var(--mono); }
 :where(html:not(.is-chat-root)) .chat .chat-compact-banner > summary { display: flex; flex-wrap: wrap; gap: 0.35rem 0.6rem; align-items: baseline; padding: 0.45rem 0; cursor: pointer; list-style: none; }
 :where(html:not(.is-chat-root)) .chat .chat-compact-banner > summary::-webkit-details-marker { display: none; }
-:where(html:not(.is-chat-root)) .chat .chat-compact-banner > summary::before { content: "▸"; color: var(--brass); font-size: 0.65rem; }
+:where(html:not(.is-chat-root)) .chat .chat-compact-banner > summary::before { content: "▸"; color: var(--brass); font-size: var(--fs-2xs); }
 :where(html:not(.is-chat-root)) .chat .chat-compact-banner[open] > summary::before { content: "▾"; }
 :where(html:not(.is-chat-root)) .chat .chat-compact-banner > summary strong { color: var(--brass); font-weight: 560; letter-spacing: 0.04em; text-transform: uppercase; }
 :where(html:not(.is-chat-root)) .chat .chat-compact-handoff { margin: 0 0 0.6rem; }
@@ -717,13 +717,13 @@ html:where(:not(.is-chat-root))[data-chat-backdrop]:not([data-chat-backdrop="non
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown a { color: var(--steel); text-decoration: underline; text-underline-offset: 2px; }
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown :is(code,pre,.chat-code-head) { font-style: normal; font-family: var(--mono); }
 :where(html:not(.is-chat-root)) .chat :is(.chat-think-markdown, .chat-think-summary) code { font-size: 0.9em; }
-:where(html:not(.is-chat-root)) .chat .chat-think-markdown .chat-code { margin: 0.15em 0; max-width: 100%; border-radius: 3px; }
+:where(html:not(.is-chat-root)) .chat .chat-think-markdown .chat-code { margin: 0.15em 0; max-width: 100%; border-radius: var(--radius-xs); }
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown .chat-code-head { min-height: 0; padding: calc(0.1rem * var(--chat-text-scale, 1)) calc(0.4rem * var(--chat-text-scale, 1)); font-size: calc(0.65rem * var(--chat-text-scale, 1)); }
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown .chat-code pre { padding: calc(0.2rem * var(--chat-text-scale, 1)) calc(0.4rem * var(--chat-text-scale, 1)); max-height: none; font-size: inherit; line-height: inherit; }
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown table { display: block; width: 100%; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown :is(td,th) { padding: calc(0.1rem * var(--chat-text-scale, 1)) calc(0.35rem * var(--chat-text-scale, 1)); border: 1px solid var(--line); }
 :where(html:not(.is-chat-root)) .chat .chat-think-markdown hr { margin: 0.25em 0; border: 0; border-top: 1px solid var(--line); }
-:where(html:not(.is-chat-root)) .chat .chat-think-preview:focus-visible { outline: 1px solid var(--brass); outline-offset: -1px; }
+:where(html:not(.is-chat-root)) .chat .chat-think-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 :where(html:not(.is-chat-root)) .chat .chat-thread,
 :where(html:not(.is-chat-root)) .chat .chat-agent-scroll { overflow-anchor: none; }
 :where(html:not(.is-chat-root)) .chat .chat-thread { scrollbar-gutter: stable; }
@@ -740,7 +740,7 @@ html:where(:not(.is-chat-root))[data-chat-backdrop]:not([data-chat-backdrop="non
   display: block;
   color: var(--steel);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   margin-top: 6px;
 }
 /* The fold's "… +N lines" marker stays visible while the row is folded: it
@@ -867,7 +867,7 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   margin: 0;
   padding: 0.45rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--ap-card);
   color: var(--mist);
   text-align: left;
@@ -875,7 +875,7 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   transition: border-color var(--dur-hover) ease, background-color var(--dur-hover) ease;
 }
 :where(html:not(.is-chat-root)) :is( .ap-theme, .ap-backdrop, .ap-font):hover { background: var(--ap-hover); border-color: color-mix(in srgb, var(--mist) 22%, var(--line)); }
-:where(html:not(.is-chat-root)) :is( .ap-theme, .ap-backdrop, .ap-font):focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) :is( .ap-theme, .ap-backdrop, .ap-font):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) :is( .ap-theme[aria-pressed="true"], .ap-backdrop[aria-pressed="true"], .ap-font[aria-checked="true"]) {
   border-color: var(--brass);
   box-shadow: inset 0 0 0 1px var(--brass);
@@ -888,17 +888,17 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   position: relative;
   display: block;
   height: 2.9rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--t-ink);
   box-shadow: inset 0 0 0 1px var(--t-line);
   overflow: hidden;
 }
 :where(html:not(.is-chat-root)) .ap-theme-art b { position: absolute; inset: 0 0 auto; height: 0.6rem; background: var(--t-panel); border-bottom: 1px solid var(--t-line); }
-:where(html:not(.is-chat-root)) .ap-theme-art i { position: absolute; left: 0.5rem; height: 3px; border-radius: 2px; background: var(--t-mist); }
+:where(html:not(.is-chat-root)) .ap-theme-art i { position: absolute; left: 0.5rem; height: 3px; border-radius: var(--radius-xs); background: var(--t-mist); }
 :where(html:not(.is-chat-root)) .ap-theme-art i:nth-of-type(1) { top: 1.05rem; width: 55%; }
 :where(html:not(.is-chat-root)) .ap-theme-art i:nth-of-type(2) { top: 1.55rem; width: 38%; background: var(--t-mute); }
 :where(html:not(.is-chat-root)) .ap-theme-art em { position: absolute; left: 0.5rem; bottom: 0.4rem; width: 0.4rem; height: 0.55rem; background: var(--t-brass); }
-:where(html:not(.is-chat-root)) .ap-theme-art em::after { content: ""; position: absolute; left: 0.65rem; top: 0.2rem; width: 2.2rem; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--t-mist) 55%, var(--t-ink)); }
+:where(html:not(.is-chat-root)) .ap-theme-art em::after { content: ""; position: absolute; left: 0.65rem; top: 0.2rem; width: 2.2rem; height: 2px; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--t-mist) 55%, var(--t-ink)); }
 :where(html:not(.is-chat-root)) .ap-theme-name { font: 550 0.75rem/1.2 var(--ap-ui); }
 :where(html:not(.is-chat-root)) .ap-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.75rem; }
 :where(html:not(.is-chat-root)) .ap-custom[hidden] { display: none; }
@@ -909,7 +909,7 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   gap: 0.6rem;
   padding: 0.35rem 0.55rem 0.35rem 0.35rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--ap-card);
   color: var(--mist);
   font: 0.8125rem/1.3 var(--ap-ui);
@@ -921,13 +921,13 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   height: 1.6rem;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .ap-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
-:where(html:not(.is-chat-root)) .ap-color input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
-:where(html:not(.is-chat-root)) .ap-color input[type="color"]::-moz-color-swatch { border: 0; border-radius: 4px; }
+:where(html:not(.is-chat-root)) .ap-color input[type="color"]::-webkit-color-swatch { border: 0; border-radius: var(--radius-xs); }
+:where(html:not(.is-chat-root)) .ap-color input[type="color"]::-moz-color-swatch { border: 0; border-radius: var(--radius-xs); }
 :where(html:not(.is-chat-root)) .ap-note { grid-column: 1 / -1; margin: 0; color: var(--mute); font: 0.75rem/1.5 var(--ap-ui); }
 
 /* Backdrops reuse the preview art above. */
@@ -949,13 +949,13 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   height: 1.95rem;
   padding: 0 0.65rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--ink);
   color: var(--mist);
   font: 0.8125rem/1.3 var(--ap-ui);
 }
 :where(html:not(.is-chat-root)) .ap-search::placeholder { color: var(--mute); }
-:where(html:not(.is-chat-root)) .ap-search:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+:where(html:not(.is-chat-root)) .ap-search:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 :where(html:not(.is-chat-root)) .ap-backdrops > [hidden] { display: none; }
 :where(html:not(.is-chat-root)) .ap-backdrop :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(html:not(.is-chat-root)) .ap-backdrop[aria-pressed="true"]::after {
@@ -984,13 +984,13 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   height: 1.5rem;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--mist) 18%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--ink) 78%, transparent);
   color: var(--mist);
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .ap-backdrop-del:hover { border-color: var(--fault); color: var(--fault); }
-:where(html:not(.is-chat-root)) .ap-backdrop-del:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+:where(html:not(.is-chat-root)) .ap-backdrop-del:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 /* A custom card: its scheme's ground until its frame (a third-size document
    scaled down) mounts while the card is on screen. */
 :where(html:not(.is-chat-root)) .chat-backdrop-preview[data-kind^="u-"] { position: relative; background: linear-gradient(135deg, color-mix(in srgb, var(--brass) 26%, #0b0d12), #05060a); }
@@ -1010,14 +1010,14 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   justify-self: start;
   padding: 0.35rem 0.8rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--ap-card);
   color: var(--mist);
   font: 0.75rem/1.3 var(--ap-ui);
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .ap-more:hover { background: var(--ap-hover); border-color: color-mix(in srgb, var(--mist) 22%, var(--line)); }
-:where(html:not(.is-chat-root)) .ap-more:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .ap-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :where(html:not(.is-chat-root)) :is(.ap-more, .ap-note)[hidden] { display: none; }
 @media (max-width: 800px) {
   :where(html:not(.is-chat-root)) .ap-backdrops { grid-template-columns: repeat(auto-fill, minmax(6.6rem, 1fr)); }
@@ -1047,7 +1047,7 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   width: var(--ap-step);
   height: var(--ap-step);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--ap-card);
   color: var(--mist);
 }
@@ -1068,9 +1068,9 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
 }
 :where(html:not(.is-chat-root)) .ap-range:focus { border: 0; }
 :where(html:not(.is-chat-root)) .ap-range:focus-visible { outline: none; }
-:where(html:not(.is-chat-root)) .ap-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--brass); }
-:where(html:not(.is-chat-root)) .ap-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--brass); }
-:where(html:not(.is-chat-root)) .ap-range::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--mute) 35%, var(--ink)); }
+:where(html:not(.is-chat-root)) .ap-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--focus-ring); }
+:where(html:not(.is-chat-root)) .ap-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--focus-ring); }
+:where(html:not(.is-chat-root)) .ap-range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--mute) 35%, var(--ink)); }
 :where(html:not(.is-chat-root)) .ap-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 1rem;
@@ -1080,8 +1080,8 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   border-radius: 50%;
   background: var(--brass);
 }
-:where(html:not(.is-chat-root)) .ap-range::-moz-range-track { height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--mute) 35%, var(--ink)); }
-:where(html:not(.is-chat-root)) .ap-range::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--brass); }
+:where(html:not(.is-chat-root)) .ap-range::-moz-range-track { height: 4px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--mute) 35%, var(--ink)); }
+:where(html:not(.is-chat-root)) .ap-range::-moz-range-progress { height: 4px; border-radius: var(--radius-pill); background: var(--brass); }
 :where(html:not(.is-chat-root)) .ap-range::-moz-range-thumb { width: 0.8rem; height: 0.8rem; border: 2px solid var(--panel); border-radius: 50%; background: var(--brass); }
 
 /* Fonts: filter, a live sample line, then a specimen grid set in each face. */
@@ -1092,22 +1092,22 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
 :where(html:not(.is-chat-root)) .ap-yours-head p { color: var(--mist); }
 :where(html:not(.is-chat-root)) .ap-yours .ap-note[hidden] { display: none; }
 :where(html:not(.is-chat-root)) .ap-scope strong { color: var(--mist); font-weight: 600; }
-:where(html:not(.is-chat-root)) .ap-filters { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); }
+:where(html:not(.is-chat-root)) .ap-filters { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--ink); }
 :where(html:not(.is-chat-root)) .ap-filters button {
   padding: 0.25rem 0.65rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--mute);
   font: 0.75rem/1.3 var(--ap-ui);
 }
 :where(html:not(.is-chat-root)) .ap-filters button:hover { color: var(--mist); }
 :where(html:not(.is-chat-root)) .ap-filters button[aria-pressed="true"] { background: var(--raise); color: var(--mist); }
-:where(html:not(.is-chat-root)) .ap-filters button:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+:where(html:not(.is-chat-root)) .ap-filters button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 :where(html:not(.is-chat-root)) .ap-sample {
   position: relative;
   margin: 0;
   padding: 0.75rem 0.9rem 1.55rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--ink);
   color: var(--mist);
   font-size: calc(0.95rem * var(--chat-text-scale, 1));
@@ -1149,37 +1149,8 @@ html:where(:not(.is-chat-root))[data-chat-scheme="light"] .provider-logo { filte
   cursor: pointer;
 }
 :where(html:not(.is-chat-root)) .ap-switch-copy { display: grid; gap: 0.1rem; min-width: 0; }
-:where(html:not(.is-chat-root)) .ap-switch-copy small { color: var(--mute); font-size: 0.75rem; }
-:where(html:not(.is-chat-root)) .ap-switch input[type="checkbox"] {
-  position: relative;
-  flex: 0 0 auto;
-  width: 2.1rem;
-  height: 1.2rem;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--mute) 28%, var(--ink));
-  -webkit-appearance: none;
-  appearance: none;
-  cursor: pointer;
-  transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease;
-}
-:where(html:not(.is-chat-root)) .ap-switch input[type="checkbox"]::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 2px;
-  width: 0.85rem;
-  height: 0.85rem;
-  border-radius: 50%;
-  background: var(--mist);
-  transform: translateY(-50%);
-  transition: transform var(--dur-1, 120ms) ease;
-}
-:where(html:not(.is-chat-root)) .ap-switch input[type="checkbox"]:checked { border-color: var(--brass); background: var(--brass); }
-:where(html:not(.is-chat-root)) .ap-switch input[type="checkbox"]:checked::after { background: var(--on-brass, var(--ink)); transform: translate(0.88rem, -50%); }
-:where(html:not(.is-chat-root)) .ap-switch input[type="checkbox"]:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+:where(html:not(.is-chat-root)) .ap-switch-copy small { color: var(--mute); font-size: var(--fs-sm); }
+:where(html:not(.is-chat-root)) .ap-switch input[type="checkbox"] { margin: 0; }
 
 @media (max-width: 800px) {
   :where(html:not(.is-chat-root)) .chat-view-menu { width: auto; max-height: none; }

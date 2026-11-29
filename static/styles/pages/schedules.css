@@ -5,16 +5,16 @@
   padding: 0.15rem;
   width: fit-content;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--raise);
 }
 .hosts-tabs a {
   position: relative;
   padding: 0.35rem 0.85rem;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--steel);
   text-decoration: none;
-  font-size: 0.84rem;
+  font-size: var(--fs-md);
 }
 :where(html:not(.is-chat-root)) .hosts-tabs a.on {
   background: color-mix(in srgb, var(--mist) 10%, transparent);
@@ -26,14 +26,14 @@
   height: 0.45rem;
   margin-left: 0.35rem;
   border-radius: 50%;
-  background: var(--fault, #c45b4a);
+  background: var(--fault);
   vertical-align: 0.1rem;
 }
 .sched-table-scroll { overflow-x: auto; }
 .sched-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: var(--fs-md);
   table-layout: fixed;
   min-width: 640px;
 }
@@ -74,7 +74,7 @@
 .sched-table tbody tr { cursor: pointer; }
 :where(html:not(.is-chat-root)) .sched-table tbody tr:hover,
 :where(html:not(.is-chat-root)) .sched-table tbody tr.is-open { background: color-mix(in srgb, var(--raise) 80%, transparent); }
-:where(html:not(.is-chat-root)) .sched-table tbody tr.is-fault td:first-child { box-shadow: inset 2px 0 0 var(--fault, #c45b4a); }
+:where(html:not(.is-chat-root)) .sched-table tbody tr.is-fault td:first-child { box-shadow: inset 2px 0 0 var(--fault); }
 .sched-line {
   display: flex;
   align-items: center;
@@ -106,17 +106,17 @@
   background: none;
   color: var(--steel);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 .sched-edit:hover { color: var(--mist); }
-.sched-muted { color: var(--steel); font-size: 0.75rem; }
-.sched-when { flex: none; color: var(--steel); font-size: 0.75rem; }
+.sched-muted { color: var(--steel); font-size: var(--fs-sm); }
+.sched-when { flex: none; color: var(--steel); font-size: var(--fs-sm); }
 .sched-err {
   flex: 0 1 auto;
   min-width: 0;
   color: var(--steel);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -126,24 +126,24 @@
   display: inline-block;
   margin-left: 0.1rem;
   padding: 0.05rem 0.4rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   color: var(--steel);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
 }
 .sched-status { flex: none; font-weight: 500; }
 :where(html:not(.is-chat-root)) .sched-status.is-running { color: var(--brass); }
 :where(html:not(.is-chat-root)) .sched-status.is-failed,
-:where(html:not(.is-chat-root)) .sched-status.is-vault_locked { color: var(--fault, #c45b4a); }
+:where(html:not(.is-chat-root)) .sched-status.is-vault_locked { color: var(--fault); }
 .sched-status.is-completed { color: var(--mist); }
 .sched-status.is-interrupted, .sched-status.is-cancelled { color: var(--steel); }
-.sched-open { flex: none; font-size: 0.75rem; }
+.sched-open { flex: none; font-size: var(--fs-sm); }
 .sched-dows {
   display: flex;
   flex-wrap: wrap;
   gap: 0.55rem 0.85rem;
   align-items: center;
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
 }
 .sched-dows label { flex-direction: row; align-items: center; }
 :where(html:not(.is-chat-root)) .sched-page [hidden],
@@ -163,7 +163,7 @@
 .sched-table-wrap .sched-table td:first-child { padding-left: 1rem; }
 .sched-table-wrap .sched-table th { padding-top: 0.6rem; padding-bottom: 0.55rem; background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
 .sched-table-wrap .sched-table tbody tr:last-child td { border-bottom: 0; }
-.sched-empty { margin: 0; padding: 2.5rem 1rem; color: var(--mute); font-size: 0.8rem; text-align: center; }
+.sched-empty { margin: 0; padding: 2.5rem 1rem; color: var(--mute); font-size: var(--fs-sm); text-align: center; }
 .sched-empty b { color: var(--mist); font-weight: 600; }
 
 /* —— Tasks list, Console ——
@@ -171,7 +171,7 @@
    run reads status over time; next run reads time over the chat link. On
    phones every row is a small card with labelled fields. */
 html[data-chat-view] body.is-settings .settings-shell .panel.sched-table-wrap { padding: 0; }
-.sched-table { min-width: 0; font-size: 0.8rem; }
+.sched-table { min-width: 0; font-size: var(--fs-sm); }
 .sched-table th { color: var(--mute); }
 .sched-table td { padding-top: 0.6rem; padding-bottom: 0.6rem; vertical-align: top; }
 .sched-table[data-sched-table] th:nth-child(1), .sched-table[data-sched-table] td:nth-child(1) { width: 30%; }
@@ -185,7 +185,7 @@ html[data-chat-view] body.is-settings .settings-shell .panel.sched-table-wrap { 
 .sched-table .sched-name:hover { color: var(--brass); }
 .sched-when, .sched-muted, .sched-err, .sched-edit { color: var(--mute); }
 .sched-edit:hover { color: var(--brass); }
-.sched-open { color: var(--mist); font-size: 0.74rem; }
+.sched-open { color: var(--mist); font-size: var(--fs-xs); }
 .sched-open:hover { color: var(--brass); }
 .sched-pill { border-radius: 0; font: 0.6rem/1.5 var(--mono); letter-spacing: 0.04em; }
 .sched-table:not([data-sched-table]) td:nth-child(2) .sched-line { white-space: normal; flex-wrap: wrap; }

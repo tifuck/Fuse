@@ -14,7 +14,7 @@
 .catalog-why {
   margin: 0 0 0.65rem;
   color: var(--mute);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 .catalog-why a { margin-left: 0.15rem; }
 .catalog-ids {
@@ -43,13 +43,13 @@
 .catalog-ids button:hover { color: var(--mist); }
 .catalog-ids .rank-name strong {
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 .catalog-copy {
   flex-shrink: 0;
   color: var(--mute);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
   opacity: 0;
 }
 .catalog-ids button:hover .catalog-copy,
@@ -68,23 +68,12 @@
 }
 /* Sharing: the pool's "who uses my accounts" state, opening its dialog. */
 .pool-share {
-  display: inline-flex;
-  align-items: center;
   gap: 0.45rem;
-  height: 1.9rem;
   margin: 0;
-  padding: 0 0.7rem;
   color: var(--mist);
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 8px;
   font: 500 0.8rem/1 var(--sans);
-  white-space: nowrap;
-  cursor: pointer;
 }
-button.pool-share:hover { background: var(--raise); border-color: color-mix(in srgb, var(--mist) 22%, transparent); }
 .pool-share.is-locked { border-style: dashed; }
-button.pool-share:focus-visible { outline: 2px solid var(--steel); outline-offset: 1px; }
 .pool-share.is-locked { opacity: 0.62; cursor: default; }
 .pool-share-key { color: var(--mute); }
 .pool-share-val {
@@ -113,7 +102,7 @@ label.share-option {
   margin: 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 label.share-option:hover { background: color-mix(in srgb, var(--mist) 4%, transparent); }
@@ -131,24 +120,24 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   flex-shrink: 0;
 }
 .share-option span { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
-.share-option b { font-size: 0.86rem; font-weight: 600; }
-.share-option small { color: var(--mute); font-size: 0.76rem; line-height: 1.4; }
-.share-note { margin: 0; color: var(--mute); font-size: 0.76rem; line-height: 1.45; }
+.share-option b { font-size: var(--fs-md); font-weight: 600; }
+.share-option small { color: var(--mute); font-size: var(--fs-sm); line-height: 1.4; }
+.share-note { margin: 0; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; }
 .share-account {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   padding: 0.45rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .share-account:has(input[name="account"]:not(:checked)) { opacity: 0.55; }
 .share-account label { display: flex; flex-direction: row; align-items: center; gap: 0.5rem; min-width: 0; margin: 0; cursor: pointer; }
 .share-account input { width: 0.95rem; height: 0.95rem; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--brass); }
 .share-account-use { flex: 1; }
-.share-account-name { overflow: hidden; font-size: 0.84rem; text-overflow: ellipsis; white-space: nowrap; }
+.share-account-name { overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 .share-account-pct { margin-left: auto; color: var(--mute); font: 0.72rem/1 var(--mono); }
-.share-account-first { color: var(--mute); font-size: 0.76rem; }
+.share-account-first { color: var(--mute); font-size: var(--fs-sm); }
 /* "Only your accounts" never reaches anyone else's, so hide them. */
 .share-form:has(input[name="use"][value="mine"]:checked) .share-account.is-other { display: none; }
 .source-table-scroll {
@@ -163,7 +152,7 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  font-size: 0.82rem;
+  font-size: var(--fs-md);
 }
 .source-table th {
   position: sticky;
@@ -173,7 +162,7 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   text-align: left;
   font-weight: 500;
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--mute);
@@ -226,7 +215,7 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 .source-account-line .badge { flex: 0 0 auto; }
@@ -234,7 +223,7 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
 .source-status .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .source-usage {
   font-family: var(--mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 /* One provider limit per row (5-hour, weekly, per-model caps). The fixed
    grid keeps every percent and meter in the same column across rows and
@@ -251,12 +240,12 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   min-width: 0;
   overflow: hidden;
   color: var(--mute);
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .limit-pct {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -267,7 +256,7 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   margin: 0;
 }
 .source-tokens,
-.source-linked { font-size: 0.78rem; }
+.source-linked { font-size: var(--fs-sm); }
 .source-act {
   text-align: right;
   padding-right: 0.55rem;
@@ -290,9 +279,12 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
    three fixed columns — identity and status, the pool's usage meters, then
    Sharing and the add action. Breakpoints follow the page's and the pane's
    own widths (they sit beside the settings rail), not the viewport. */
-.sources-note { margin: 0; color: var(--mute); font-size: 0.76rem; }
+.sources-note { margin: 0; color: var(--mute); font-size: var(--fs-sm); }
 .sources-page { container: sources / inline-size; }
 .sources-how summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
   width: fit-content;
   padding: 0.25rem 0;
   color: var(--mute);
@@ -318,8 +310,6 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   margin: 0;
   color: var(--mute);
   font: 500 0.62rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .sources-rail-items { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .sources-rail a {
@@ -331,14 +321,14 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   max-width: 17rem;
   padding: 0.3rem 0.75rem 0.3rem 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--mist);
   text-decoration: none;
 }
 .sources-rail a[hidden] { display: none; }
 .sources-rail a:hover { background: color-mix(in srgb, var(--mist) 4%, transparent); border-color: color-mix(in srgb, var(--mist) 22%, transparent); }
 .sources-rail a.on { background: var(--raise); border-color: var(--brass); }
-.sources-rail a:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+.sources-rail a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .sources-rail .provider-logo { grid-row: 1 / span 2; width: 1.05rem; height: 1.05rem; }
 .sources-rail-name { overflow: hidden; font: 500 0.82rem/1.3 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .sources-rail-n { color: var(--mute); font: 0.7rem/1 var(--mono); }
@@ -369,7 +359,7 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   cursor: pointer;
 }
 .sources-back::before { content: "‹"; font-size: 1.3rem; line-height: 1; }
-.sources-back:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+.sources-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A phone: the sources list is the first screen (data-view="list") and a
    provider opens in its place ("pane"), each row larger and marked to open. */
 @container sources (max-width: 40rem) {
@@ -398,8 +388,8 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
   .sources-rail a.on { background: none; }
   .sources-rail a::after { content: "›"; grid-column: 4; grid-row: 1 / span 2; color: var(--mute); font-size: 1.2rem; }
   .sources-rail .provider-logo { width: 1.25rem; height: 1.25rem; }
-  .sources-rail-name { font-size: 0.92rem; }
-  .sources-rail small { grid-column: 2 / 4; font-size: 0.74rem; }
+  .sources-rail-name { font-size: var(--fs-base); }
+  .sources-rail small { grid-column: 2 / 4; font-size: var(--fs-xs); }
 }
 
 /* Add a source: a search over every provider and the list it narrows. The
@@ -424,8 +414,6 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
   border-bottom: 1px solid var(--line);
   color: var(--mute);
   font: 500 0.62rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .source-picker-list a {
   display: grid;
@@ -451,7 +439,7 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.source-picker-none { margin: 0.75rem 0 0; color: var(--mute); font-size: 0.8rem; }
+.source-picker-none { margin: 0.75rem 0 0; color: var(--mute); font-size: var(--fs-sm); }
 .sources-page .pool { gap: 0.55rem; }
 .sources-page .pool-head {
   display: grid;
@@ -493,8 +481,6 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
 .pool-meter-label {
   color: var(--mute);
   font: 500 0.62rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 .pool-meter-pct { color: var(--mist); font: 600 0.9rem/1 var(--mono); }
@@ -518,8 +504,6 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
   margin: 0.35rem 0 0;
   color: var(--mute);
   font: 500 0.66rem/1.2 var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .pool-sub span { color: var(--mist); letter-spacing: 0; }
 @container pools (max-width: 64rem) {
@@ -570,14 +554,14 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
 }
 /* "Add a … account" under an empty pool: one quiet line, not a box. */
 .sources-page section > .panel:has(> .empty:only-child) { padding: 0.55rem 0.85rem; background: transparent; border-style: dashed; }
-.sources-page section > .panel > .empty:only-child { font-size: 0.76rem; }
+.sources-page section > .panel > .empty:only-child { font-size: var(--fs-sm); }
 
 /* —— Models ——
    Tabs carry the counts, a finder filters every family, each family folds,
    and long families show twelve ids until asked for the rest. */
 .catalog-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; }
 .catalog-toolbar .usage-tabs { margin: 0; }
-.catalog-toolbar .usage-tabs button span { margin-left: 0.3rem; opacity: 0.7; font-size: 0.7rem; }
+.catalog-toolbar .usage-tabs button span { margin-left: 0.3rem; opacity: 0.7; font-size: var(--fs-xs); }
 .catalog-find {
   display: flex;
   flex-direction: row;
@@ -590,10 +574,10 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
   background: var(--panel);
   color: var(--mute);
 }
-.catalog-find:focus-within { border-color: var(--brass); color: var(--mist); }
+.catalog-find:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent); color: var(--mist); }
 html[data-chat-view] body.is-settings .settings-shell .catalog-find input[type="search"] { flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; padding: 0; border: 0; background-color: transparent; }
-.catalog-sum { margin-left: auto; color: var(--mute); font-size: 0.72rem; }
-.catalog-none { margin: 0; color: var(--mute); font-size: 0.8rem; }
+.catalog-sum { margin-left: auto; color: var(--mute); font-size: var(--fs-xs); }
+.catalog-none { margin: 0; color: var(--mute); font-size: var(--fs-sm); }
 details.catalog-family > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; cursor: pointer; list-style: none; }
 details.catalog-family > summary::-webkit-details-marker { display: none; }
 details.catalog-family > summary h2 { display: flex; align-items: center; gap: 0.45rem; margin: 0; }
