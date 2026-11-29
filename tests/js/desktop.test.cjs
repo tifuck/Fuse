@@ -77,10 +77,12 @@ test('permissions: the site\'s own top frame gets notifications, mic and clipboa
   assert.equal(allowPermission('notifications', { requestingUrl: 'https://evil.example/', isMainFrame: true }, APP), false);
   assert.equal(allowPermission('notifications', { requestingOrigin: 'null' }, APP), false);
   assert.equal(allowPermission('notifications', undefined, APP), false);
-  assert.equal(allowPermission('openExternal', { externalURL: 'mailto:a@b.c' }, APP), true);
+  assert.equal(allowPermission('openExternal', top({ externalURL: 'mailto:a@b.c' }), APP), true);
   for (const url of ['ms-msdt:/id', 'file:///C:/x.exe', 'search-ms:query=x', 'smb://host/share', 'not a url']) {
-    assert.equal(allowPermission('openExternal', { externalURL: url }, APP), false, url);
+    assert.equal(allowPermission('openExternal', top({ externalURL: url }), APP), false, url);
   }
+  assert.equal(allowPermission('openExternal', top({ isMainFrame: false, externalURL: 'mailto:a@b.c' }), APP), false, 'not from an artifact frame');
+  assert.equal(allowPermission('openExternal', { requestingUrl: 'https://evil.example/', externalURL: 'mailto:a@b.c' }, APP), false);
 });
 
 test('site URL must be a full http(s) URL from the allowed list', () => {
