@@ -410,6 +410,11 @@ class StreamRestorer:
         self.m = m
         self.buf = ""
         self.prev = ""
+        # Raw text already sent, kept as the next piece's left context: a
+        # stand-in starting in it, and the one before that, then read as in
+        # the whole reply (what precedes its first character, a swap that
+        # already took that character).
+        self.context = 2 * max((len(old) for old, *_ in m.restores), default=0) + 1
 
     def _hold(self, buf: str) -> int:
         hold = 0
@@ -432,8 +437,9 @@ class StreamRestorer:
         if not text:
             return ""
         # A stand-in is as long as its value, so positions hold after restoring.
-        out = restore_text(self.m, self.prev + text + after)[len(self.prev):len(self.prev) + len(text)]
-        self.prev = text[-1:]
+        sent = self.prev + text
+        out = restore_text(self.m, sent + after)[len(self.prev):len(sent)]
+        self.prev = sent[-self.context:]
         return out
 
     def push(self, text: str) -> str:
