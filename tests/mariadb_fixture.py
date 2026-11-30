@@ -183,6 +183,28 @@ def sweep_stale_schemas(max_age_seconds=3600):
         warnings.warn(f"stale fuse_fixture_* schema sweep skipped: {exc}", stacklevel=2)
 
 
+# Connections one test process can hold at once on the shared server: its
+# schema's pool (8), a foreign-key schema's pool (4), an isolated schema's
+# pool in the tests that build one (8) and an admin connection.
+CONNECTIONS_PER_PROCESS = 21
+# Left free for the dev instance and anything else on the server.
+CONNECTIONS_KEPT_FREE = 10
+
+
+def processes_that_fit():
+    """How many test processes the server's free connections hold now."""
+    admin = _admin_connect("fuse_dev")
+    try:
+        with admin.cursor() as cursor:
+            cursor.execute("SELECT @@max_connections")
+            limit = int(cursor.fetchone()[0])
+            cursor.execute("SHOW GLOBAL STATUS LIKE 'Threads_connected'")
+            used = int(cursor.fetchone()[1])
+    finally:
+        admin.close()
+    return (limit - used - CONNECTIONS_KEPT_FREE) // CONNECTIONS_PER_PROCESS
+
+
 _ACTIVE: list[tuple[str, str]] = []
 _FOREIGN_KEY = re.compile(
     r"CONSTRAINT `(\w+)` FOREIGN KEY \(((?:`\w+`(?:, )?)+)\) REFERENCES `(\w+)` \(((?:`\w+`(?:, )?)+)\)"
