@@ -604,6 +604,8 @@ async def evaluate(user_id: int, state: dict, questions: dict | None = None, tim
             # Never falls back to Jev: what Auto judges stays on this network.
             return await _judge_local(local, user_id, state)
 
+        # Jev gets what it always got: a script's text stays on this network.
+        state = {**state, "action": {k: v for k, v in (state.get("action") or {}).items() if k != "script"}}
         key, state = await asyncio.to_thread(_key_and_masked, user_id, state)
         if not key:
             return _Verdict(None, "jev", MODEL)

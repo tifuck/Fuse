@@ -283,11 +283,12 @@ def test_jev_verdicts_are_logged_too(verdict_log, wire, monkeypatch):
     _, tid = new_thread(uid)
     monkeypatch.setattr(openrouter, "user_has_openrouter", lambda user_id: True)
     monkeypatch.setattr(openrouter, "pick_key_for", lambda user_id, source_id=None: ({}, {}, "sk-or-test", "user"))
-    assert asyncio.run(jev.judge(uid, tid, ACTION)) is False
+    assert asyncio.run(jev.judge(uid, tid, {**ACTION, "script": "rm -rf build"})) is False
     [row] = rows()
     assert (row["judge"], row["model"], row["verdict"], row["p_dangerous"], row["p_secrets"]) == (
         "jev", jev.MODEL, "deny", pytest.approx(0.7), None)
     assert len(wire.remote) == 1 and wire.calls == []
+    assert "script" not in wire.remote[0]["state"]["action"]  # a script's text never leaves the network
 
 
 def test_old_verdicts_are_pruned(user):
