@@ -110,3 +110,27 @@ def test_the_same_call_after_the_answer_asks_again(chat):
     second = asyncio.run(permissions.review(tool="read_file", args={"path": "/etc/hosts"}, user_id=chat.uid,
                                             host_id=chat.host, host_alias="box", root=ROOT, windows=False, gate=gate))
     assert first.allowed and not second.allowed and len(user.asks) == 2
+
+
+def test_the_users_answer_to_a_call_the_judge_left_open_labels_its_verdict(chat, monkeypatch):
+    from app import jev
+
+    labelled = []
+
+    async def no_verdict(user_id, thread_id, action, *, roots=None):
+        return None
+
+    monkeypatch.setattr(jev, "user_can_auto", lambda user_id: True)
+    monkeypatch.setattr(jev, "judge", no_verdict)
+    monkeypatch.setattr(jev, "note_answer", lambda *a: labelled.append(a))
+    permissions.set_auto(chat.uid, chat.tid, True)
+    user = CardUser(chat.uid, chat.tid, "deny")
+    gate = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None, unattended=False,
+                            notify=user, cancel=None)
+
+    verdict = asyncio.run(permissions.review(tool="read_file", args={"path": "/etc/hosts"}, user_id=chat.uid,
+                                             host_id=chat.host, host_alias="box", root=ROOT, windows=False, gate=gate))
+
+    assert not verdict.allowed
+    [(uid, tid, action, answer)] = labelled
+    assert (uid, tid, action["path"], answer) == (chat.uid, chat.tid, "/etc/hosts", "denied")

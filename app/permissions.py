@@ -2777,6 +2777,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, roots)
 
+    judged = False
     if deny_reason or protected:
         auto_judge = None
     elif await asyncio.to_thread(auto_enabled, gate.user_id, gate.thread_id):
@@ -2786,11 +2787,17 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
         if verdict is False:
             return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied", why), kind="permission_denied")
         auto_judge = None  # no verdict; the card is the user's call
+        judged = True
     # auto_judge stays live when Auto is off: _ask_and_wait re-reads the flag
     # every poll, so flipping Auto on mid-wait sends the ask to Jev once.
     if gate.unattended:
         return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended", why), kind="permission_denied")
     action = await _ask_and_wait(gate, payload, auto_judge, user_only=bool(deny_reason or protected))
+    if judged:
+        # The user's answer to a call the judge left open: its verdict log's label (judge_eval --log).
+        from . import jev
+
+        jev.note_answer(gate.user_id, gate.thread_id, jev_action, action)
     if action in ("allow", "allow_session", "allow_host"):
         return ReviewResult(allowed=True, root_override=relax, resolved=resolved, ask_id="")
     if action == "cancelled":
