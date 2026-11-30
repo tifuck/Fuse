@@ -55,6 +55,9 @@ def run_async(coro):
                 await asyncio.wait(saving, timeout=5)
             await chat_runs.stop()
             chat_runs._stopping = False
+            from app import code_mode
+
+            await code_mode.close_kernels()
             current = asyncio.current_task()
             pending = [task for task in asyncio.all_tasks() if task is not current]
             for task in pending:

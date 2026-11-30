@@ -6,6 +6,7 @@ persistent fuse_fixture_core_* (tests/mariadb_fixture.persistent_database), so
 a run pays ~10 s only after the dev schema changes; between tests every table
 is emptied in a few milliseconds. Core tests never use SQLite.
 """
+import asyncio
 import os
 import sqlite3
 
@@ -31,6 +32,39 @@ def _no_sqlite():
     sqlite3.connect = refuse
     yield
     sqlite3.connect = real
+
+
+@pytest.fixture(autouse=True)
+def _no_board_timers(monkeypatch):
+    """assistant.board goes out on a timer thread that would fire after its
+    test, into the next test's schema; tests of the board event patch
+    _schedule themselves."""
+    from app import assistant_brain
+
+    monkeypatch.setattr(assistant_brain, "_schedule", lambda delay, fn: None)
+    assistant_brain._board_pending.clear()
+    assistant_brain._board_last.clear()
+    assistant_brain._profiles.clear()
+
+
+@pytest.fixture(autouse=True)
+def _kernels_end_with_their_loop(monkeypatch):
+    """run_code kernels belong to the loop that started them: a test's
+    asyncio.run ends them before the loop closes (code_mode.close_kernels)."""
+    from app import code_mode
+
+    real = asyncio.run
+
+    def run(main, **kwargs):
+        async def body():
+            try:
+                return await main
+            finally:
+                await code_mode.close_kernels()
+
+        return real(body(), **kwargs)
+
+    monkeypatch.setattr(asyncio, "run", run)
 
 
 @pytest.fixture(scope="session")
