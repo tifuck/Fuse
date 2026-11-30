@@ -901,7 +901,7 @@ class _Kernel:
                         run.settle(done)
                     continue
                 if "parsed" in msg:
-                    run = self.runs.get(msg.get("run"))
+                    run = self.runs.get(msg.get("parsed"))
                     if run is not None and not run.parsed.done():
                         run.parsed.set_result(True)
                     continue

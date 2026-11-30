@@ -285,23 +285,34 @@ hidden("__fuse_end", (run) => { live.delete(run); });
 // shortcut: $`…` starts its command from then(), off the code's stack, so it goes with the run whose
 // helpers made it; pass owner() through ShellPromise if that ever matters.
 const StackError = Error;
-const owner = () => {
+const stackNow = (depth) => {
   const limit = StackError.stackTraceLimit, prepare = StackError.prepareStackTrace;
-  let stack;
   try {
-    StackError.stackTraceLimit = 200;
+    StackError.stackTraceLimit = depth;
     StackError.prepareStackTrace = undefined;
-    stack = String(new StackError().stack);
+    return String(new StackError().stack);
   } finally {
     StackError.stackTraceLimit = limit;
     StackError.prepareStackTrace = prepare;
   }
+};
+const owner = () => {
+  const stack = stackNow(200);
   const runs = [...stack.matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
   return runs.length ? Math.max(...runs) : undefined;
 };
 // A helper call's promise: then(), which await, Promise.all/allSettled/race, .catch and .finally all reach,
 // marks it handled, so a call that failed with no handler can be named when its run ends.
-const seen = new WeakSet();
+// Awaiting one runs through its then(), off V8's async stack, so its error gets the frames of the code that
+// made the call (once: an edit's search_replace failure is the edit's too).
+const seen = new WeakSet(), sited = new WeakSet();
+const site = (e, stack) => {
+  if (e instanceof Error && !sited.has(e)) {
+    sited.add(e);
+    try { e.stack = String(e.stack) + stack.slice(stack.indexOf("\n")); } catch (_) {}
+  }
+  return e;
+};
 class Tracked extends Promise {
   static get [Symbol.species]() { return Promise; }
   then(a, b) { seen.add(this); return super.then(a, b); }
@@ -416,7 +427,7 @@ hidden("__fuse_helpers", (run, shells) => {
   for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "write", "read_result"]) {
     const made = h[name];
     h[name] = (...args) => {
-      const p = made(...args), t = new Tracked((res, rej) => p.then(res, rej));
+      const stack = stackNow(20), p = made(...args), t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
       p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
       return t;
     };
