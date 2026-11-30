@@ -643,6 +643,28 @@ def test_a_secret_read_inside_a_run_code_makes_its_network_calls_ask(chat, judge
     assert trace["status"] == "error" and trace["kind"] == "permission_denied" and "read a secret" in text
 
 
+def test_repl_taint_persists_across_turns_until_cleared(chat, judged):
+    judged.answer = None
+    scope = f"repl:{chat.uid}:{chat.tid}:"
+    other_scope = f"repl:{chat.uid}:{chat.tid + 1}:"
+    turn1 = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None, unattended=True,
+                             notify=CardUser(chat.uid, chat.tid), cancel=None).scoped(scope)
+    turn2 = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-2", requester=None, unattended=True,
+                             notify=CardUser(chat.uid, chat.tid), cancel=None).scoped(scope)
+    other = permissions.Gate(user_id=chat.uid, thread_id=chat.tid + 1, run_id="run-2", requester=None, unattended=True,
+                             notify=CardUser(chat.uid, chat.tid + 1), cancel=None).scoped(other_scope)
+
+    assert asyncio.run(permissions.review(tool="read_file", args={"path": ".env"}, user_id=chat.uid,
+                                          host_id=chat.host, host_alias="box", root=ROOT, windows=False,
+                                          gate=turn1)).allowed
+    denied = asyncio.run(permissions.review_egress(turn2, "web_search", {"queries": ["secret"]}))
+    assert not denied.allowed and "read a secret" in denied.detail
+    assert asyncio.run(permissions.review_egress(other, "web_search", {"queries": ["ok"]})).allowed
+
+    permissions.clear_taint(scope)
+    assert asyncio.run(permissions.review_egress(turn2, "web_search", {"queries": ["after restart"]})).allowed
+
+
 def test_a_run_codes_credential_printer_taints_it_too(chat, judged):
     gate = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None, unattended=False,
                             notify=CardUser(chat.uid, chat.tid, "deny"), cancel=None).scoped("call_1")

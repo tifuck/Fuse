@@ -96,8 +96,9 @@ complete and pins routing with a golden table.
   running a file this chat wrote (the judge gets its text as `action.script`).
   Patterns also see the command with its `\n` escapes made real, and the judge
   gets every reason in `action.reasons`. Inside a run_code (`Gate.scope`, the
-  run_code's job), an allowed secret read taints it: its later network
-  commands, `read_url` and `web_search` ask (`review_egress`). Both memories
+  chat's persistent REPL via `code_mode.taint_scope`, or the job for a one-shot
+  run), an allowed secret read taints that REPL until its kernel restarts: its
+  later network commands, `read_url` and `web_search` ask (`review_egress`). Both memories
   are in-process and bounded; a restart forgets them.
 - User endpoints (`app/endpoints.py`, `app/sources/custom_endpoint.py`): one
   `sources` row of type `endpoint` per server a user adds, ids

@@ -223,10 +223,17 @@ const shError = (command, what, out) => {
   return e;
 };
 
-const shell = (h, shells) => {
+const shell = (h, shells, unstarted, track) => {
   const shellOf = (host) => (shells[String(host || "").trim().toLowerCase()] || shells[""]) === "powershell" ? "powershell" : "bash";
   class ShellPromise {
-    constructor(build, opts) { this.build = build; this.opts = Object.assign({}, opts); this.throwing = true; this.started = null; }
+    constructor(build, opts) {
+      this.build = build; this.opts = Object.assign({}, opts); this.throwing = true; this.started = null;
+      this.stack = stackNow(20);
+      if (unstarted) unstarted.add(this);
+    }
+    preview() {
+      try { return String(this.build(shellOf(this.opts.host))).split(/\s+/).join(" ").trim().slice(0, 120); } catch (_) { return "$(...)"; }
+    }
     nothrow() { this.throwing = false; return this; }
     throws(on) { this.throwing = on !== false; return this; }
     quiet() { return this; }
@@ -235,19 +242,22 @@ const shell = (h, shells) => {
     host(name) { this.opts.host = name; return this; }
     env(names) { this.opts.env = names; return this; }
     start() {
-      if (!this.started) this.started = (async () => {
-        const command = this.build(shellOf(this.opts.host));
-        const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}));
-        const code = typeof r.exit_code === "number" ? r.exit_code : null;
-        const note = r.status === "running"
-          ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
-          : noMatch(command, code) ? "exit 1 here means no match (or a difference), not an error" : "";
-        const out = new ShellOutput(r, command, note);
-        if (r.status === "running" || code === 0 || note || !this.throwing) return out;
-        const e = shError(command, code === null ? `ended with status ${r.status} and no exit code` : `exited ${code}`, out.stdout);
-        Object.assign(e, {stdout: out.stdout, exitCode: code});
-        throw e;
-      })();
+      if (!this.started) {
+        if (unstarted) unstarted.delete(this);
+        this.started = track(() => (async () => {
+          const command = this.build(shellOf(this.opts.host));
+          const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}));
+          const code = typeof r.exit_code === "number" ? r.exit_code : null;
+          const note = r.status === "running"
+            ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
+            : noMatch(command, code) ? "exit 1 here means no match (or a difference), not an error" : "";
+          const out = new ShellOutput(r, command, note);
+          if (r.status === "running" || code === 0 || note || !this.throwing) return out;
+          const e = shError(command, code === null ? `ended with status ${r.status} and no exit code` : `exited ${code}`, out.stdout);
+          Object.assign(e, {stdout: out.stdout, exitCode: code});
+          throw e;
+        })(), this.stack);
+      }
       return this.started;
     }
     then(a, b) { return this.start().then(a, b); }
@@ -305,7 +315,8 @@ const owner = () => {
 // marks it handled, so a call that failed with no handler can be named when its run ends.
 // Awaiting one runs through its then(), off V8's async stack, so its error gets the frames of the code that
 // made the call (once: an edit's search_replace failure is the edit's too).
-const seen = new WeakSet(), sited = new WeakSet();
+const seen = new WeakSet(), sited = new WeakSet(), parentOf = new WeakMap();
+const mark = (p) => { for (let x = p; x && !seen.has(x); x = parentOf.get(x)) seen.add(x); };
 const site = (e, stack) => {
   if (e instanceof Error && !sited.has(e)) {
     sited.add(e);
@@ -315,7 +326,12 @@ const site = (e, stack) => {
 };
 class Tracked extends Promise {
   static get [Symbol.species]() { return Promise; }
-  then(a, b) { seen.add(this); return super.then(a, b); }
+  then(a, b) {
+    if (typeof b === "function") { mark(this); return super.then(a, b); }
+    const next = new Tracked((res, rej) => super.then(a).then(res, rej));
+    parentOf.set(next, this);
+    return next;
+  }
 }
 // Runs that turned a promise into text ("[object Promise]" in a string or a call's arguments): a missing await.
 const coerced = new Set();
@@ -382,7 +398,13 @@ hidden("__fuse_helpers", (run, shells) => {
       ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
       : typeof r.exit_code === "number" ? `exited ${r.exit_code}` : `ended with status ${r.status} and no exit code`, r.output || "");
   };
-  h.$ = shell(h, shells || {});
+  const failed = [], unstarted = new Set();
+  const track = (fn, at) => {
+    const stack = at || stackNow(20), p = fn(), t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
+    p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
+    return t;
+  };
+  h.$ = shell(h, shells || {}, unstarted, track);
   h.edit = async (path, a, b, c) => {
     const opts = (Array.isArray(a) ? b : c) || {};
     const args = Array.isArray(a)
@@ -411,10 +433,10 @@ hidden("__fuse_helpers", (run, shells) => {
     return {
       name: path,
       text,
-      lines: async () => { const l = (await text()).split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; },
-      json: async () => JSON.parse(await text()),
+      lines: () => track(async () => { const l = (await text()).split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; }),
+      json: () => track(async () => JSON.parse(await text())),
       slice: (offset, limit) => h.read_file(Object.assign({path, offset: offset || 1}, limit ? {limit} : {}, host)),
-      exists: () => send("exists", Object.assign({path}, host)),
+      exists: () => track(() => send("exists", Object.assign({path}, host))),
     };
   };
   h.preview = (value, n) => {
@@ -423,17 +445,14 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
-  const failed = [];
   for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "write", "read_result"]) {
     const made = h[name];
-    h[name] = (...args) => {
-      const stack = stackNow(20), p = made(...args), t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
-      p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
-      return t;
-    };
+    h[name] = (...args) => track(() => made(...args));
   }
   // The calls of this run that failed while nothing awaited them: their first lines.
   h.__unhandled = () => { const out = failed.filter(([t]) => !seen.has(t)).map(([, m]) => m); return out.length ? out : undefined; };
+  // $ commands constructed in this run whose start() never ran (never awaited or returned).
+  h.__unstarted = () => { const out = [...unstarted].map((sp) => sp.preview()); return out.length ? out : undefined; };
   return h;
 });
 
@@ -518,14 +537,14 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
-  const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled();
+  const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled(), unstarted_shells = h.__unstarted();
   try {
-    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled});
+    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled, unstarted_shells});
     const [value, full] = shape(v, budget, part || budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
-    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled});
+    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled, unstarted_shells});
   } catch (e) {
-    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text, unhandled});
+    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text, unhandled, unstarted_shells});
   }
 });
 
@@ -534,7 +553,7 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
      "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled()}))));
+  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled(), unstarted_shells: h.__unstarted()}))));
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(
@@ -671,9 +690,16 @@ async def _main() -> None:
     reader = asyncio.StreamReader(limit=REPLY_LIMIT)
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
     waiting: dict[int, tuple[int, asyncio.Future]] = {}
+    parsed_sent: set[int] = set()
+    call_started: dict[int, asyncio.Event] = {}
     runs: set[asyncio.Task] = set()
     active: set[int] = set()
     count = 0
+
+    def emit_parsed(run_id: int) -> None:
+        if run_id not in parsed_sent:
+            parsed_sent.add(run_id)
+            _write({"parsed": run_id})
 
     async def bridge(run, name, args_json):
         nonlocal count
@@ -683,12 +709,16 @@ async def _main() -> None:
         if len(args_json) > ARG_CHARS:
             return json.dumps({"ok": False, "error": f"{name}'s arguments are over {ARG_CHARS} characters; split the "
                                                      "work (for example, write the file in parts)."})
+        run_id = int(run)
+        if ev := call_started.get(run_id):
+            ev.set()
+        emit_parsed(run_id)
         count += 1
         fut = loop.create_future()
         # This run's calls the code sent before it saw their results.
-        pending = sorted(k for k, (r, _) in waiting.items() if r == int(run))
-        waiting[count] = (int(run), fut)
-        _write({"call": count, "run": int(run), "name": str(name), "args": args_json, "pending": pending})
+        pending = sorted(k for k, (r, _) in waiting.items() if r == run_id)
+        waiting[count] = (run_id, fut)
+        _write({"call": count, "run": run_id, "name": str(name), "args": args_json, "pending": pending})
         return await fut
 
     with mini_racer() as ctx:
@@ -716,10 +746,19 @@ async def _main() -> None:
                     if made.get("ok"):
                         head = head.removesuffix("\n") + " " + made["head"] + "\n"
                     script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
+                    ev = call_started[run] = asyncio.Event()
                     settled = asyncio.ensure_future(ctx.eval(script))
-                    # V8 took the code (a syntax error raises above): the parent may now move the run
-                    # to the background.
-                    _write({"parsed": run})
+                    # If the run starts a helper call, bridge() signals "parsed" right before the call.
+                    # Otherwise let a synchronous throw or instant return finish first, so
+                    # background:true returns it here instead of spawning a job for an already-settled run.
+                    if not ev.is_set() and not settled.done():
+                        woke = asyncio.ensure_future(ev.wait())
+                        try:
+                            await asyncio.wait({settled, woke}, timeout=0.05, return_when=asyncio.FIRST_COMPLETED)
+                        finally:
+                            woke.cancel()
+                    if not settled.done():
+                        emit_parsed(run)
                     # Memory exhausted after an await leaves the promise unsettled.
                     while not settled.done() and not ctx.was_hard_memory_limit_reached():
                         await asyncio.wait({settled}, timeout=0.1)
@@ -749,6 +788,8 @@ async def _main() -> None:
                         outcome["held"] = json.loads(ctx.eval(f"__fuse_held({json.dumps(made['names'])})"))
                     except Exception:  # noqa: BLE001 - the list is a hint: the run's outcome stands without it
                         pass
+                call_started.pop(run, None)
+                parsed_sent.discard(run)
                 active.discard(run)
                 _write({"done": _clip(outcome), "run": run})
                 if outcome.get("kind") == "memory":

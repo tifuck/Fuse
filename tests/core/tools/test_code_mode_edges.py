@@ -222,9 +222,41 @@ def test_a_call_that_failed_while_nothing_awaited_it_is_named():
     assert trace["status"] == "done" and text.startswith("went on")
     assert "Calls that failed while nothing awaited them (1):\n- read_file missing: No such file or directory" in text
     for handled in ("try { await read_file('missing'); } catch (e) {}", "await read_file('missing').catch(() => 0);",
-                    "await Promise.allSettled([read_file('missing')]);"):
+                    "await Promise.allSettled([read_file('missing')]);",
+                    "try { await read_file('missing').then((s) => s.length); } catch (e) {}"):
         text, _ = run_code(handled + "\nawait read_file('a');\n'ok'", Runner(answer))
         assert "nothing awaited" not in text, handled
+
+    # A .then() chain with no rejection handler and no await still reports the failure.
+    text, _ = run_code("read_file('missing').then((s) => s.length);\nawait read_file('a');\nawait read_file('b');\n'ok'", Runner(answer))
+    assert "Calls that failed while nothing awaited them (1):\n- read_file missing: No such file or directory" in text
+
+    # file().json() failing on bad JSON without await is reported too.
+    bad_json = lambda name, args: ("From host box:\n{not json", {"name": name, "status": "done", "host": "box"})
+    text, _ = run_code("file('bad.json').json();\nawait read_file('a');\nawait read_file('b');\n'ok'", Runner(bad_json))
+    assert "Calls that failed while nothing awaited them (1):" in text
+
+
+def test_unawaited_shell_template_is_reported_as_unstarted_and_unawaited_started_failure_is_named():
+    def cmd(name, args):
+        if args.get("command") == "false":
+            return "From host box:\nstatus: completed\nexit_code: 1\n\nboom", {"name": name, "status": "done", "exit_code": 1, "host": "box"}
+        return "From host box:\nstatus: completed\nexit_code: 0\n\nok", {"name": name, "status": "done", "exit_code": 0, "host": "box"}
+
+    runner = Runner(cmd)
+    text, trace = run_code("$`git commit -m fix`;\n'done'", runner)
+    assert trace["status"] == "done" and runner.calls == []
+    assert "Shell commands built with $ that were never awaited and did not run (1):\n- git commit -m fix" in text
+
+    # Returning a $ promise in an object awaits it, so it runs and is not flagged unstarted.
+    runner = Runner(cmd)
+    text, _ = run_code("({out: $`echo hi`})", runner)
+    assert len(runner.calls) == 1 and "never awaited" not in text
+
+    # Starting $ via .text() without awaiting reports its non-zero failure as unhandled.
+    runner = Runner(cmd)
+    text, _ = run_code("$`false`.text();\nawait read_file('a');\nawait read_file('b');\n'ok'", runner)
+    assert "Calls that failed while nothing awaited them (1):\n- sh false: exited 1" in text and "never awaited" not in text
 
 
 def test_a_markdown_fence_around_the_whole_code_is_dropped():

@@ -401,6 +401,22 @@ def test_code_that_does_not_parse_fails_in_the_call_instead_of_moving_to_the_bac
     assert moves.jobs == {}
 
 
+def test_background_true_returns_synchronous_errors_and_instant_values_without_spawning_a_job():
+    moves = Moves()
+
+    async def go():
+        bad = await code_mode.run(json.dumps({"code": "missing_fn()", "description": "RefErr", "background": True}),
+                                  call=Runner(), kernel=("u", 1, ""), background=moves.background)
+        fast = await code_mode.run(json.dumps({"code": "return 42", "description": "Fast", "background": True}),
+                                   call=Runner(), kernel=("u", 1, ""), background=moves.background)
+        return bad, fast
+
+    (bad_text, bad_trace), (fast_text, fast_trace) = asyncio.run(go())
+    assert bad_trace["status"] == "error" and "missing_fn is not defined" in bad_text and not bad_trace.get("background")
+    assert fast_trace["status"] == "done" and fast_text.startswith("42") and not fast_trace.get("background")
+    assert moves.jobs == {}
+
+
 def test_a_code_job_reports_its_whole_result_and_its_own_name():
     rec = {"id": "j1", "kind": "code", "status": "completed", "host": "", "command": "run_code: Slow", "exit_code": 0,
            "duration_ms": 5, "out": "head line\n" + "x" * 3000 + "\ntail line", "out_chars": 3020}

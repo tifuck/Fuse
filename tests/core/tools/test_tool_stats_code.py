@@ -60,3 +60,16 @@ def test_an_uncaught_failed_call_is_counted_as_its_cascade_without_the_command(f
     tool_stats.record("run_code", trace, model=MODEL, mode="code_only")
     [issue] = [i for i in tool_stats.summary(hours=1)["issues"] if i["tool"] == "run_code" and MODEL in i["models"]]
     assert (issue["kind"], issue["likely_cause"], issue["modes"]) == ("call_failed", "cascade", {"code_only": 1})
+
+
+def test_fence_unstarted_shell_and_unhandled_failure_are_noted_in_tool_stats(fresh_db):
+    def answer(name, args):
+        if args.get("path") == "missing":
+            return "From host box:\nNo such file", {"name": name, "status": "error", "host": "box"}
+        return "From host box:\nok", {"name": name, "status": "done", "host": "box"}
+
+    code = "```js\nread_file('missing');\n$`echo hi`;\nawait read_file('a');\nawait read_file('b');\n1\n```"
+    asyncio.run(code_mode.run(json.dumps({"code": code, "description": "Notes"}), call=Runner(answer), model=MODEL))
+    notes = tool_stats.summary(hours=1)["notes"]
+    for key in ("run_code.fence_stripped", "run_code.unstarted_shells", "run_code.unhandled_failed"):
+        assert notes[key]["by_model"][MODEL] == 1, key
