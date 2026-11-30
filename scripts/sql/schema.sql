@@ -450,6 +450,17 @@ CREATE TABLE `chat_threads` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `code_repl_names` (
+  `thread_id` bigint(20) NOT NULL,
+  `user_id` bigint(20) NOT NULL,
+  `names` text NOT NULL,
+  `updated_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`thread_id`),
+  CONSTRAINT `code_repl_names_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `command_jobs` (
   `id` varchar(191) NOT NULL,
   `user_id` bigint(20) NOT NULL,

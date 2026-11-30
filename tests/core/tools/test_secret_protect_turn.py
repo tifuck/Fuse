@@ -127,6 +127,34 @@ def test_code_only_ever_holds_stand_ins(ssh_host):
     assert json.dumps(bodies).count(OPENAI[::-1]) == 0
 
 
+def test_a_stand_in_a_repl_name_holds_runs_as_the_real_value_in_a_later_snippet(ssh_host):
+    uid = ssh_host.uid
+    secret_guard.add_manual(uid, "OPENAI_API_KEY", OPENAI)
+    ssh_host.fs.write(f"{ssh_host.root}/.env", f"OPENAI_API_KEY={OPENAI}\n")
+    thread, pk = project_thread(ssh_host)
+    command = f"./deploy.sh --key {OPENAI}"
+    ssh_host.shell.on(command, out="deployed\n")
+    keep = 'const key = (await read_file(".env")).trim().split("=")[1]; key.length'
+    use = 'await sh("./deploy.sh --key " + key)'
+    cards = []
+
+    async def body():
+        with fake_provider(code_call(keep), code_call(use, "call-2"), text_frames("done")):
+            turn = asyncio.ensure_future(run_turn(uid, "deploy the app", thread=thread))
+            await wait_until_async(lambda: permissions.pending_asks(uid, pk), message="the command never asked")
+            cards.extend(permissions.pending_asks(uid, pk))
+            await asyncio.to_thread(permissions.resolve, uid, pk, cards[0]["id"], "allow")
+            _, run = await asyncio.wait_for(turn, 30)
+        return run
+
+    run = run_async(body())
+
+    assert run["status"] == "completed"
+    # The name kept the stand-in from one snippet to the next; the card shows it, the machine ran the real key.
+    assert [c["command"] for c in cards] == [f"./deploy.sh --key {fake_of(uid, OPENAI)}"]
+    assert ssh_host.shell.reached == [command]
+
+
 def test_a_new_chat_asks_only_about_what_changed_in_the_env_file(ssh_host):
     """The owner answers once. A new chat of the project looks at its env
     files again: nothing changed, nothing to ask; a changed or added value

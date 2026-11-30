@@ -13,9 +13,10 @@ import json
 
 import pytest
 
-from app import chat_tools, code_mode, command_jobs
+from app import chat_tools, code_mode, command_jobs, tool_stats
 from app.chat_generation import tool_runner
-from tests.core.helpers import wait_until_async
+from tests.core.helpers import quick_user, wait_until_async
+from tests.core.tools._support import new_thread
 from tests.core.tools.test_code_mode import Runner, value_of
 
 
@@ -74,6 +75,57 @@ def test_a_restarted_repl_is_announced_once():
     first, second, third = asyncio.run(go())
     assert "restarted (a test stopped it)" in second and second.split("\n")[1] == "undefined"
     assert "restarted" not in third
+
+
+def test_a_restarted_repl_names_the_top_level_names_it_held():
+    async def go():
+        out = []
+        for i, code in enumerate(("const n = 1, s = 'x'; let {a} = {a: [1]}; function f() {}\n{ const inner = 2 }\n"
+                                  "const read_file = 3; n", "typeof n")):
+            if i == 1:
+                code_mode._pool[("u", 1, "")].kill("a test stopped it")
+            text, _ = await code_mode.run(json.dumps({"code": code, "description": "T"}), call=Runner(), kernel=("u", 1, ""))
+            out.append(text)
+        return out
+
+    _, second = asyncio.run(go())
+    assert second.split("\n")[0] == ("[Fuse: this chat's REPL restarted (a test stopped it), so names from earlier run_code "
+                                     "calls are gone: n (number), s (string), a (array), f (function); this run started fresh.]")
+
+
+def test_a_compaction_handoff_names_what_the_chats_repl_holds():
+    async def go():
+        await code_mode.run(json.dumps({"code": "const files = {a: 'x'}; 1", "description": "T"}), call=Runner(),
+                            kernel=("u", 1, ""))
+        return code_mode.held_line("u", 1), code_mode.held_line("u", 2)
+
+    held, other = asyncio.run(go())
+    assert "held these top-level names from earlier snippets: files (object)." in held and other == ""
+
+
+def test_a_repl_that_ended_with_the_server_is_announced_with_its_names(fresh_db, monkeypatch):
+    uid = quick_user()
+    _, pk = new_thread(uid)
+    key = (uid, pk, "")
+    noted = []
+    monkeypatch.setattr(tool_stats, "note", lambda name, kind, **kw: noted.append((kind, kw.get("sig"))))
+
+    async def go():
+        out = []
+        for i, code in enumerate(("const rows = [1, 2]; rows.length", "typeof rows", "1")):
+            if i == 1:
+                # The server stopped: its kernels, and all this process knew of them, are gone.
+                code_mode._pool[key].kill("")
+                code_mode._lost.clear()
+            text, _ = await code_mode.run(json.dumps({"code": code, "description": "T"}), call=Runner(), kernel=key)
+            out.append(text)
+        return out
+
+    _, second, third = asyncio.run(go())
+    assert second.startswith("[Fuse: this chat's REPL restarted (the server restarted), so names from earlier run_code "
+                             "calls are gone: rows (array);")
+    assert "restarted" not in third
+    assert noted.count(("kernel_restart", "server_restart")) == 1
 
 
 def test_the_last_expression_is_the_value_and_promises_in_it_are_awaited():
