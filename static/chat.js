@@ -2022,7 +2022,10 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     const projectFilterBtn = S.root.querySelector("[data-project-filter-toggle]");
 
-    projectFilterBtn?.addEventListener("click", () => sidebar.projectFilterMenu(projectFilterBtn));
+    projectFilterBtn?.addEventListener("click", () => {
+      if (S.pop && S.popAnchor === projectFilterBtn) overlays.closePop(true);
+      else sidebar.projectFilterMenu(projectFilterBtn);
+    });
 
     sidebar.syncHistoryChrome();
 
@@ -2253,7 +2256,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         !(S.spellPop && S.spellPop.contains(t))) composer.closeSlash();
     if (S.rewindPanel && !S.rewindPanel.hidden && !S.rewindPanel.contains(event.target)) turns.closeRewind();
     if (S.contextPop && !S.contextPop.hidden && S.contextWrap && !S.contextWrap.contains(event.target)) context.closeContextPop();
-    if (S.pop && !S.pop.contains(event.target) && !event.target.closest("[data-row-more]")) {
+    if (S.pop && !S.pop.contains(event.target) && !event.target.closest("[data-row-more], [data-project-filter-toggle]")) {
       overlays.closePop();
     }
     if (S.root.classList.contains("is-history") && S.historyToggle && !sidebar.historyPanel.contains(event.target) && !S.historyToggle.contains(event.target) && !event.target.closest(".chat-pop, dialog")) {
