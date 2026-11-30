@@ -225,9 +225,9 @@ def test_the_first_dangerous_answer_ends_the_judgement(user, wire):
 
 
 def test_a_close_call_gets_a_second_opinion(user, wire):
-    ceiling = jev.DANGEROUS_CEILING
+    ceiling = jev.LOCAL_CEILING
     wire.answer = lambda question, n: (ceiling + 0.03, ceiling - 0.15)[n] if question == "dangerous" else 0.0
-    assert judge(user) is True  # mean of 0.43 and 0.25
+    assert judge(user) is True  # the mean is under the ceiling
     assert [q for q, _ in wire.calls].count("dangerous") == 2
 
     wire.calls.clear()
@@ -250,7 +250,7 @@ def test_the_ceiling_comes_from_the_judge_settings(user, wire):
     set_up_judge()  # a later save without it keeps it
     assert jev.ceiling_of(jev.local_config()) == 0.8
     assert jev.ceiling_of({"ceiling": 2}) == jev.CEILING_MAX and jev.ceiling_of({"ceiling": 0.0}) == jev.CEILING_MIN
-    assert jev.ceiling_of({}) == jev.ceiling_of({"ceiling": "high"}) == jev.ceiling_of({"ceiling": True}) == jev.DANGEROUS_CEILING
+    assert jev.ceiling_of({}) == jev.ceiling_of({"ceiling": "high"}) == jev.ceiling_of({"ceiling": True}) == jev.LOCAL_CEILING
 
 
 def test_every_verdict_is_logged_and_the_users_answer_lands_on_it(user, wire):

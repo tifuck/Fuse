@@ -574,6 +574,9 @@ def is_secret_path(path: str) -> bool:
         return False
     if is_secret_name(parts[-1]):
         return True
+    # A public key is no secret, even where the private ones live (~/.ssh/id_ed25519.pub).
+    if _ntfs_name(parts[-1]).endswith(".pub"):
+        return False
     return any(_secret_dir_at(parts, i) for i in range(len(parts) - 1))
 
 
@@ -2773,6 +2776,10 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     }
     if script is not None:
         jev_action["script"] = script
+    elif tool in _WRITE_TOOLS:
+        # What a write puts there is what the judge weighs (~/.bashrc gaining `curl | sh`, a hook that runs the tests).
+        written = args.get("content") if tool == "write_file" else "edited in: " + str(args.get("new_string") or "")
+        jev_action["script"] = str(written or "")[:2000]
 
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, roots)

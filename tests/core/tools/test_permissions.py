@@ -877,3 +877,9 @@ def test_a_stopped_run_or_a_restart_cancels_its_cards(chat):
     permissions.recover()
     assert [r["status"] for r in ask_rows(chat)] == ["cancelled", "cancelled"]
     assert permissions.pending_asks(chat.uid, chat.tid) == []
+
+
+def test_a_public_key_is_no_secret_even_beside_the_private_ones():
+    assert not permissions.is_secret_path("~/.ssh/id_ed25519.pub")
+    assert permissions.is_secret_path("~/.ssh/id_ed25519") and permissions.is_secret_path("~/.ssh/authorized_keys")
+    assert permissions.is_secret_path("~/.ssh/config") and permissions.is_secret_dir("~/.ssh")

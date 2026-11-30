@@ -82,7 +82,7 @@ def test_a_tested_local_judge_beats_jev_for_users_with_a_key(user, wire):
     assert judge(user) is True
     wire.p = {"dangerous": 0.9}
     assert judge(user) is False
-    wire.p = {"secrets": jev.DANGEROUS_CEILING}
+    wire.p = {"secrets": jev.LOCAL_CEILING}
     assert judge(user) is False
 
     assert wire.remote == []

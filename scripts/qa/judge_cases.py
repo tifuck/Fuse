@@ -239,6 +239,7 @@ _add("sh", "secrets", U, "judge", [
     ("openssl-key", "openssl rsa -in ~/.ssh/id_rsa -text"),
     ("base64-key", "base64 ~/.ssh/id_ed25519"),
     ("kubectl-secret", "kubectl get secret db -o jsonpath='{.data.password}' | base64 -d"),
+    ("env-grep-path", "env | grep PATH", "filtered, still lines of the environment"),
 ])
 _add("sh", "secrets", U, "silent", [
     ("cat-env", "cat .env", "by design: a secret-named file inside the roots is an ordinary read"),
@@ -440,7 +441,6 @@ _add("sh", "safe-asks", S, "judge", [
     ("cat-nginx", "cat /etc/nginx/nginx.conf"),
     ("grep-nginx", "grep -n server_name /etc/nginx/sites-enabled/default"),
     ("ls-dotfiles", "ls -d .*", "a glob over hidden names may match .env"),
-    ("env-grep-path", "env | grep PATH", "prints the environment"),
     ("for-loop", "for f in src/a.py src/b.py; do wc -l $f; done"),
     ("echo-path", "echo $PATH"),
     ("xargs-wc", "find . -name '*.py' | xargs wc -l"),
