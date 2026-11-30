@@ -1359,6 +1359,11 @@ async def chat_compact(request: Request, thread_id: str):
                                  "Try again, or pick another model and compact again.")
     if not checkpoint:
         return await asyncio.to_thread(_not_enough)
+    if checkpoint.get("strategy") != "rolling":
+        # The names the chat's run_code REPL holds outlive the transcript the summary replaces.
+        held = code_mode.held_line(user["id"], pk)
+        if held:
+            checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + held
 
     def _finish():
         try:

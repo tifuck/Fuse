@@ -6,7 +6,8 @@ sandboxed the worker answers {"ready": true}; the parent then sends runs:
 "powershell"}}. Each helper call goes out as {"call": k, "run": n, "name":
 ..., "args": "<json>", "pending": [that run's calls still without a reply]}
 and waits for {"reply": k, "body": "<json>"}; a run ends with {"done":
-<outcome>, "run": n}, whose "kind" (memory) only the worker sets, and
+<outcome>, "run": n}, whose "kind" (memory) and "held" (the top-level names
+the context holds after it, __fuse_held) only the worker sets, and
 {"end": n} tells the worker a run the parent ended is over (code it left
 going calls with the newest live run, or fails without a round trip). Runs share
 one context, so top-level declarations persist from run to run
@@ -427,12 +428,13 @@ hidden("__fuse_transform", (code) => {
     const at = e.loc ? ` (line ${e.loc.line}, column ${e.loc.column + 1})` : "";
     return JSON.stringify({ok: false, error: `SyntaxError: ${String(e.message).replace(/ \(\d+:\d+\)$/, "")}${at}`});
   }
-  const edits = [], hoisted = [], kept = [];
+  const edits = [], hoisted = [], kept = [], declared = [];
   for (const s of ast.body) {
     if (s.type === "VariableDeclaration") {
-      const local = s.declarations.flatMap((d) => names(d.id, [])).filter((n) => LOCAL.has(n));
+      const bound = s.declarations.flatMap((d) => names(d.id, []));
       // A helper's name assigns the run's own binding of it (HEAD's let): it stays in the run.
-      kept.push(...local);
+      kept.push(...bound.filter((n) => LOCAL.has(n)));
+      declared.push(...bound.filter((n) => !LOCAL.has(n)));
       // The keyword becomes ";" and spaces, newlines kept: nothing after it moves.
       edits.push([s.start, s.declarations[0].start, ";" + code.slice(s.start + 1, s.declarations[0].start).replace(/[^\n]/g, " ")]);
       for (const d of s.declarations) {
@@ -443,8 +445,10 @@ hidden("__fuse_transform", (code) => {
       kept.push(s.id.name);
     } else if (s.type === "FunctionDeclaration" && s.id) {
       hoisted.push(s.id.name);
+      declared.push(s.id.name);
     } else if (s.type === "ClassDeclaration" && s.id) {
       edits.push([s.start, s.start, `;${s.id.name} = `], [s.end, s.end, ";"]);
+      declared.push(s.id.name);
     }
   }
   const last = ast.body[ast.body.length - 1];
@@ -461,8 +465,17 @@ hidden("__fuse_transform", (code) => {
     .forEach(([start, end, text]) => { out = out.slice(0, start) + text + out.slice(end); });
   // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
   const head = [";", ...hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`)].join(" ");
-  return JSON.stringify({ok: true, code: out, head, shift, kept});
+  return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared});
 });
+
+// Of a run's top-level names, those the context holds now, each with what it holds (app/code_mode.py lists
+// them): read from the property, so a getter the code set is not run.
+hidden("__fuse_held", (list) => JSON.stringify(list.flatMap((n) => {
+  const d = Object.getOwnPropertyDescriptor(globalThis, n);
+  if (!d) return [];
+  const v = d.value;
+  return [[n, !("value" in d) ? "getter" : Array.isArray(v) ? "array" : v === null ? "null" : typeof v]];
+})));
 
 hidden("__fuse_settle", async (v, h, budget, part) => {
   v = flat(v);
@@ -660,7 +673,7 @@ async def _main() -> None:
                 used = int(time.process_time()) + 1
                 resource.setrlimit(resource.RLIMIT_CPU, (min(KERNEL_CPU_SECONDS, used + CPU_SECONDS), KERNEL_CPU_SECONDS))
                 active.add(run)
-                outcome = None
+                outcome, made = None, {}
                 try:
                     made = json.loads(ctx.eval(f"__fuse_transform({json.dumps(code)})"))
                     # Code acorn cannot parse goes to V8 as written: its syntax error reads as
@@ -680,6 +693,7 @@ async def _main() -> None:
                         outcome.pop("kind", None)
                         outcome.pop("kept", None)
                         outcome.pop("full_cut", None)
+                        outcome.pop("held", None)
                         if made.get("kept"):
                             outcome["kept"] = [str(n) for n in made["kept"]]
                         _unshift(outcome, made.get("shift"))
@@ -694,6 +708,11 @@ async def _main() -> None:
                         outcome = {"ok": False, "error": _eval_error(exc, code)}
                 except Exception as exc:  # noqa: BLE001 - the run must end with an outcome, not hang
                     outcome = {"ok": False, "error": f"the code runner failed: {exc}"}
+                if outcome.get("kind") != "memory" and made.get("names"):
+                    try:
+                        outcome["held"] = json.loads(ctx.eval(f"__fuse_held({json.dumps(made['names'])})"))
+                    except Exception:  # noqa: BLE001 - the list is a hint: the run's outcome stands without it
+                        pass
                 active.discard(run)
                 _write({"done": _clip(outcome), "run": run})
                 if outcome.get("kind") == "memory":

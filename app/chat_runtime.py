@@ -452,6 +452,13 @@ async def _compact_current(
             ),
         )
     if checkpoint:
+        if checkpoint.get("strategy") != "rolling":
+            from . import code_mode
+
+            # The names the agent's run_code REPL holds outlive the transcript the summary replaces.
+            held = code_mode.held_line(user["id"], thread_id, f"agent:{run_id}" if is_child else "")
+            if held:
+                checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + held
         # The child's task arrived as its first user row, which is now in the
         # dropped span; the summary alone would paraphrase scope and report format.
         pinned = ctxmod.pinned_assignment(dropped, kept) if is_child else ""

@@ -186,7 +186,16 @@ ends when its run does (`chat_runs` calls `code_mode.release_agent`); a run
 that will not stop (an endless loop past its deadline or a stop) ends with its
 kernel; kernels the server's own stop ends are not logged as failures.
 Whenever a chat's kernel ended, its next run starts with a `[Fuse: this
-chat's REPL restarted (…)]` line. A run without a chat (`kernel=None`) gets a
+chat's REPL restarted (…)]` line that names the top-level names it held:
+after each run the worker lists the run's declared names the context holds,
+each with what it holds (`__fuse_held`), and the kernel keeps the newest
+`HELD_MAX` (200). A main agent's names are also stored in `code_repl_names`
+(replaced as they change, removed when the chat's next kernel starts), so a
+kernel that ended with the server is announced too ("the server restarted").
+A compaction's handoff (live and `/compact`) ends with the names the
+agent's kernel holds (`code_mode.held_line`), which the summary may not
+mention. Each restart counts as a `kernel_restart` note whose sig says what
+ended the kernel (`idle`, `evicted`, `server_restart`, `memory`, …). A run without a chat (`kernel=None`) gets a
 kernel of its own. Each helper call comes back over the pipe and
 `tool_runner.run_tools` runs it as a child
 `ToolJob` of the same round (`parent` set, same `call_id`), so the permission

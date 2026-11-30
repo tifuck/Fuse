@@ -78,6 +78,13 @@ MUTATING = ("write_file", "search_replace", "run_terminal_command")
 # ends; a subagent's ends with its run (release_agent).
 KERNELS = 32
 KERNELS_PER_USER = 16
+# The top-level names a chat's REPL holds (_Kernel.held), at most HELD_MAX: its
+# restart note and a compaction's handoff (held_line) list the newest HELD_SHOWN.
+# A main agent's are also stored (code_repl_names), so a REPL that ended with
+# the server is announced too.
+HELD_MAX = 200
+HELD_SHOWN = 30
+_HELD_NAME = re.compile(r"[A-Za-z_$][\w$]{0,63}")
 EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
 # How long a worker may take to say it is ready.
@@ -800,10 +807,26 @@ class _Kernel:
         self.closing = False
         # The one idle check pending for it (_after_run).
         self.idle: asyncio.TimerHandle | None = None
+        # Its top-level names (code_worker __fuse_held), name -> what it holds, oldest first,
+        # and what of them is stored (_keep_held).
+        self.held: dict[str, str] = {}
+        self.stored: dict[str, str] = {}
 
 
     def active(self) -> bool:
         return any(not run.outcome.done() for run in self.runs.values())
+
+    def hold(self, held) -> None:
+        """Take a run's names as the worker listed them: [[name, what it holds], ...]."""
+        if not self.keeps or not isinstance(held, list):
+            return
+        for item in held[:HELD_MAX]:
+            if (isinstance(item, list) and len(item) == 2 and all(isinstance(x, str) for x in item)
+                    and _HELD_NAME.fullmatch(item[0])):
+                self.held.pop(item[0], None)
+                self.held[item[0]] = item[1][:16]
+        while len(self.held) > HELD_MAX:
+            del self.held[next(iter(self.held))]
 
     def _ready(self, ok: bool) -> None:
         # _kernel may have given up on this start already.
@@ -863,9 +886,12 @@ class _Kernel:
                 if not isinstance(msg, dict):
                     break
                 if "done" in msg:
+                    done = msg["done"] if isinstance(msg["done"], dict) else None
+                    if done is not None:
+                        self.hold(done.pop("held", None))
                     run = self.runs.get(msg.get("run"))
                     if run is not None:
-                        run.settle(msg["done"] if isinstance(msg["done"], dict) else None)
+                        run.settle(done)
                     continue
                 if "call" not in msg:
                     break
@@ -914,7 +940,7 @@ class _Kernel:
         if _pool.get(self.key) is self:
             del _pool[self.key]
             if self.keeps and self.count:
-                _lost[self.key] = self.ended
+                _lost[self.key] = (self.ended, dict(self.held))
                 while len(_lost) > 1000:
                     del _lost[next(iter(_lost))]
 
@@ -986,6 +1012,80 @@ def _after_run(kernel: _Kernel) -> None:
     kernel.idle = asyncio.get_running_loop().call_later(IDLE_S + 1, check)
 
 
+# What ended a chat's REPL, by words of its reason: the sig of a kernel_restart count (app/tool_stats.py).
+_ENDED = (("idle for", "idle"), ("other chats needed", "evicted"), ("server restarted", "server_restart"),
+          ("CPU", "cpu"), ("memory", "memory"), ("subagent", "subagent_end"), ("did not stop", "stuck"),
+          ("too many tool calls", "runaway"), ("should not", "protocol"), ("unexpectedly", "crash"))
+
+
+def _ended_kind(reason: str) -> str:
+    return next((kind for words, kind in _ENDED if words in reason), "other")
+
+
+def _held_text(held: dict) -> str:
+    shown = [f"{name} ({kind})" for name, kind in list(held.items())[-HELD_SHOWN:]]
+    more = len(held) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more else "")
+
+
+def held_line(user_id, thread_id, scope: str = "") -> str:
+    """A compaction handoff's line naming what the chat's REPL holds ("" when
+    nothing): the summary may not, and the model would read again what a name
+    already has. scope is the agent's ("agent:<run id>" for a subagent)."""
+    kernel = _pool.get((user_id, thread_id, scope))
+    if kernel is None or not kernel.keeps or kernel.ended or not kernel.held:
+        return ""
+    return ("\n\n[Fuse: when this handoff was written, this chat's run_code REPL held these top-level names from "
+            f"earlier snippets: {_held_text(kernel.held)}. Use them instead of reading again; if the REPL restarts, "
+            "the next run_code result says so.]")
+
+
+def _persisted(key) -> bool:
+    """A chat's main-agent REPL: its names are stored, so a restart of the server can name them."""
+    return key is not None and key[2] == "" and type(key[0]) is int and type(key[1]) is int
+
+
+def _take_held(key) -> dict:
+    """The names the chat's last REPL held, as stored, and the row gone: a new REPL holds none."""
+    from . import db
+
+    with db.tx() as conn:
+        row = conn.execute("SELECT names FROM code_repl_names WHERE thread_id=? AND user_id=?",
+                           (key[1], key[0])).fetchone()
+        if row is None:
+            return {}
+        conn.execute("DELETE FROM code_repl_names WHERE thread_id=? AND user_id=?", (key[1], key[0]))
+    try:
+        held = json.loads(row["names"])
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    if not isinstance(held, dict):
+        return {}
+    return {n: str(k)[:16] for n, k in held.items() if isinstance(n, str) and _HELD_NAME.fullmatch(n)}
+
+
+def _store_held(key, held: dict) -> None:
+    from . import db
+
+    with db.tx() as conn:
+        conn.execute("DELETE FROM code_repl_names WHERE thread_id=? AND user_id=?", (key[1], key[0]))
+        conn.execute("INSERT INTO code_repl_names (thread_id, user_id, names, updated_at) VALUES (?,?,?,?)",
+                     (key[1], key[0], json.dumps(held), db.now()))
+
+
+async def _keep_held(kernel: _Kernel) -> None:
+    """Store the chat's names once they changed."""
+    if not (kernel.keeps and _persisted(kernel.key)) or kernel.ended or kernel.held == kernel.stored:
+        return
+    held = dict(kernel.held)
+    try:
+        await asyncio.to_thread(_store_held, kernel.key, held)
+        kernel.stored = held
+    except Exception:
+        # The names are a hint: a run never fails for them.
+        logger.debug("run_code names not stored", exc_info=True)
+
+
 def release_agent(run_id: str) -> None:
     """A subagent's run ended (chat_runs): its kernel served only it, so it ends
     now, or once a run of it still going in the background is done."""
@@ -996,10 +1096,11 @@ def release_agent(run_id: str) -> None:
             _after_run(kernel)
 
 
-async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, str, dict | None]:
+async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None, dict | None]:
     """The chat's kernel, started if needed (or, past the account's share, one
-    for this run alone): (kernel, why the chat's last one ended or "", None) or
-    (None, "", why not); only: the agent is code-only (_instead)."""
+    for this run alone): (kernel, (why the chat's last one ended, the names it
+    held) or None, None) or (None, None, why not); only: the agent is code-only
+    (_instead)."""
     global _no_sandbox
     _pool_here()
     now = _clock()
@@ -1023,9 +1124,9 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, str, dict | 
                 kernel.kill("")
                 ready = False
             if not ready:
-                return None, "", {"kind": "worker", "error": (
+                return None, None, {"kind": "worker", "error": (
                     f"the code runner did not start. Call run_code again; if it fails again, {_instead(only)}.")}
-            return kernel, "", None
+            return kernel, None, None
         mine = [k for k in _pool.values() if k.keeps and k.key[0] == user] if user is not None else []
         full = len(mine) >= KERNELS_PER_USER
         if not full and len(_pool) < KERNELS:
@@ -1042,7 +1143,7 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, str, dict | 
             kept = None
             break
         if _clock() >= waited:
-            return None, "", {"kind": "busy", "error": (
+            return None, None, {"kind": "busy", "error": (
                 f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or {_instead(only)}.")}
         await asyncio.sleep(0.2)
     kernel = _Kernel(kept)
@@ -1053,12 +1154,21 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, str, dict | 
         if failed.get("kind") == "unavailable":
             _no_sandbox = True
             logger.warning("run_code is off until a restart: its worker could not set up its sandbox")
-            return None, "", {"kind": "unavailable", "error": (
+            return None, None, {"kind": "unavailable", "error": (
                 f"run_code cannot run on this server (its sandbox could not be set up); {_instead(only)}.")}
-        return None, "", {"kind": "worker", "error": (
+        return None, None, {"kind": "worker", "error": (
             f"the code runner did not start. Call run_code again; if it fails again, {_instead(only)}.")}
-    note = _lost.pop(key, "") if key is not None else ""
-    return kernel, note, None
+    lost = _lost.pop(key, None) if key is not None else None
+    if _persisted(kept):
+        try:
+            stored = await asyncio.to_thread(_take_held, kept)
+        except Exception:
+            logger.debug("run_code names not read", exc_info=True)
+            stored = {}
+        if lost is None and stored:
+            # Its REPL ended with the server: nothing in this process remembers it.
+            lost = ("the server restarted", stored)
+    return kernel, lost, None
 
 
 class _Run:
@@ -1094,6 +1204,8 @@ class _Run:
         self.over = False
         self.detached = False
         self.web = False
+        # What ended the chat's REPL before this run started fresh (_ended_kind), "" when it did not.
+        self.restart = ""
 
     def settle(self, outcome: dict | None, kind: str = "") -> None:
         if not self.outcome.done():
@@ -1328,12 +1440,14 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     if kernel is None:
         # A run for this call alone ends with the call: it cannot go on in the background.
         background = None
-    k, note, failed = await _kernel(kernel, only)
+    k, lost, failed = await _kernel(kernel, only)
     if k is None:
         text = failed["error"] if failed["kind"] == "busy" else f"Error: {failed['error']}"
         return text, {**rec, "status": "error", "kind": failed["kind"], "error": failed["error"]}
-    if note:
-        note = (f"[Fuse: this chat's REPL restarted ({note}), so names from earlier run_code calls are gone; "
+    note = ""
+    if lost:
+        gone = f": {_held_text(lost[1])}" if lost[1] else ""
+        note = (f"[Fuse: this chat's REPL restarted ({lost[0]}), so names from earlier run_code calls are gone{gone}; "
                 "this run started fresh.]")
     if kernel is not None and not k.keeps:
         note = "\n".join(filter(None, [note, (
@@ -1341,11 +1455,14 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
             "it defines are not kept for your next run_code.]")]))
     one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only, model=model,
                stats=stats)
+    one.restart = _ended_kind(lost[0]) if lost else ""
     wait = _timeout_ms(args.get("timeout")) / 1000
     if detach_s and background is not None and args.get("timeout") is None:
         wait = min(wait, detach_s)
     try:
-        return await _go(one, code, rec, wait, background, args.get("background") is True, shells or {}, note)
+        result = await _go(one, code, rec, wait, background, args.get("background") is True, shells or {}, note)
+        await _keep_held(k)
+        return result
     finally:
         if not one.detached:
             k.runs.pop(one.n, None)
@@ -1428,6 +1545,7 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
         else:
             stopped = await one.wind_down()
             outcome, kind = one.outcome.result()
+        await _keep_held(one.k)
         one.k.runs.pop(one.n, None)
         _after_run(one.k)
         text, trace = _result(code, rec, outcome, kind, one, stopped, note)
@@ -1594,7 +1712,7 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
     moved to the background ended."""
     try:
         marks = {
-            "kernel_restart": "REPL restarted" in note, "own_repl": "a REPL of its own" in note,
+            "kernel_restart": bool(one.restart), "own_repl": "a REPL of its own" in note,
             "calls_stopped": bool(stopped), "promise_text": bool(outcome.get("promise_text")),
             "helper_shadowed": bool(outcome.get("kept")), "no_value": bool(outcome.get("ok") and outcome.get("undef")),
             "value_cut": isinstance(outcome.get("full"), str), "detached": one.detached,
@@ -1603,7 +1721,8 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
         }
         for kind, hit in marks.items():
             if hit:
-                tool_stats.note("run_code", kind, **one.ctx)
+                # A restart's count says what ended the REPL.
+                tool_stats.note("run_code", kind, **({"sig": one.restart} if kind == "kernel_restart" else {}), **one.ctx)
         if trace.get("kind") == "command_failed":
             # The command sh threw for, as its exit and program: its text may be anything.
             failed = next((c for c in reversed(one.done) if c.get("exit_code")), None)
