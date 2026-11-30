@@ -34,7 +34,7 @@ html.is-assistant-root[data-chat-view="tail"] {
 
   /* At a glance and the panels: raised boxes, a tick mark per title. */
   & .as-stats, & .as-panel, & .as-qcard { background: color-mix(in srgb, var(--mist) 3%, var(--ink)); }
-  & .as-stat { min-height: 50px; padding: 6px 12px; }
+  & .as-stat { min-height: 50px; padding-block: 6px; }
   & .as-stat b { font-size: 18px; }
   & .as-stat span { font-size: 12px; }
   & .as-ph { min-height: 34px; padding: 0 12px; }
@@ -102,6 +102,7 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as-dr-t b { font-size: 12.5px; }
 
   & .as-step h2 { font-size: 22px; letter-spacing: 0; }
+  & :is(.as-btn, .as-tabs button, .as-skip) { font-size: 13.5px; }
   & .as-lede { font-size: 13.5px; }
   & .as-tabs button[aria-selected="true"] { box-shadow: none; }
   & .as-pull span { box-shadow: none; border: 1px solid var(--a-line); }

@@ -72,7 +72,7 @@ html.is-assistant-root body {
   .is-assistant-root { --a-ctl: 44px; --a-bar-h: 48px; }
 }
 .as *, .as-sheet * { box-sizing: border-box; }
-.as button, .as-sheet button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:where(.as, .as-sheet) button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .as :focus-visible, .as-sheet :focus-visible { outline: 2px solid var(--focus-ring, var(--a-accent)); outline-offset: 2px; }
 .as h1, .as h2, .as h3, .as p { margin: 0; }
 .as svg { flex: none; }
@@ -113,7 +113,7 @@ html.is-assistant-root body {
 .as-ib:active { background: var(--a-raise); transform: scale(0.96); }
 .as-ib svg { width: 18px; height: 18px; }
 .as-chats { display: inline-flex; align-items: center; gap: 8px; }
-.as-set { width: auto; min-width: var(--a-ctl); gap: 6px; padding: 0 7px; color: var(--a-muted); font-size: 13px; }
+.as-set { display: inline-flex; align-items: center; width: auto; min-width: var(--a-ctl); gap: 6px; padding: 0 7px; color: var(--a-muted); font-size: 13px; }
 .as-set span { display: none; }
 @media (hover: hover) { .as-set:hover { color: var(--a-text); } }
 .as-crumb { display: none; }
@@ -248,7 +248,7 @@ button.as-av { cursor: pointer; border-radius: 16px; }
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 8px 14px;
+  padding: 8px 10px;
   border: 0;
   border-left: 1px solid var(--a-line);
   background: transparent;
@@ -264,6 +264,9 @@ button.as-av { cursor: pointer; border-radius: 16px; }
 .as-stat.is-zero .as-dot { background: var(--a-line); animation: none; }
 .as-stat.is-wait:not(.is-zero) b { color: var(--a-wait); }
 .as-stat.is-failed:not(.is-zero) b { color: var(--a-err); }
+.as-stat.is-run:not(.is-zero) b { color: var(--a-accent); }
+.as-stat.is-ready:not(.is-zero) b { color: var(--a-ok); }
+@media (max-width: 479px) { .as-stat .as-dot { display: none; } }
 
 /* ---- panels ---- */
 .as-panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 20px; }
@@ -713,7 +716,8 @@ a.as-dr-l:hover { background: var(--a-raise); }
   .as-sugg { margin: 0; padding: 4px 0 10px; }
   .as-greet { font-size: 28px; }
   .as-panels { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
-  .as-panel.is-wait { grid-column: 1 / -1; }
+  .as-panel.is-wait:has(.as-row) { grid-column: 1 / -1; }
+  .as-stat { padding-inline: 14px; }
   .as-resume { display: none; }
   .as-set span { display: inline; }
   /* The overview is always in view: the bar's avatar and counts would repeat it. */

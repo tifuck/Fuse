@@ -37,7 +37,7 @@ html.is-assistant-root[data-chat-view="console"] {
   /* At a glance: one hairline box, counts in the mono face. Panels: boxes
      with a title line, like the chat's call groups. */
   & .as-stats, & .as-panel { background: transparent; }
-  & .as-stat { min-height: 50px; padding: 6px 12px; }
+  & .as-stat { min-height: 50px; padding-block: 6px; }
   & .as-stat b { font-size: 18px; font-weight: 500; }
   & .as-stat span { font-size: 12px; }
   & .as-ph { min-height: 32px; padding: 0 12px; border-bottom-color: var(--a-line); }
@@ -112,6 +112,7 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-sheet-in { border-left: 1px solid var(--a-line); }
   & .as-sheet-head h2, & .as-sheet-id b { letter-spacing: 0; }
   & .as-step h2 { font-size: 22px; letter-spacing: 0; }
+  & :is(.as-btn, .as-tabs button, .as-skip) { font-size: 13.5px; }
   & .as-lede { font-size: 13.5px; }
   & .as-switch, & .as-switch::after { border-radius: 0; }
   & .as-radio { border-radius: 0; }
