@@ -584,7 +584,7 @@ def test_running_a_script_this_chat_wrote_is_judged_with_its_text(chat, judged):
         assert action["script"] == text and f"it runs {path}, written in this chat" in action["reasons"], command
         assert "shell command requires approval" not in action["reasons"]
     judged.answer = False
-    assert not review(chat, "run_terminal_command", command="sh /tmp/x.sh")[0].allowed
+    assert not review(chat, "run_terminal_command", command="sh /tmp/x.sh", unattended=True)[0].allowed
     # Another chat never wrote it; an unwritten script is an ordinary command.
     _, other = new_thread(chat.uid)
     assert not asks(chat, "run_terminal_command", command="bash /tmp/x.sh", thread=other)
@@ -645,7 +645,7 @@ def test_a_secret_read_inside_a_run_code_makes_its_network_calls_ask(chat, judge
 
 def test_a_run_codes_credential_printer_taints_it_too(chat, judged):
     gate = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None, unattended=False,
-                            notify=CardUser(chat.uid, chat.tid), cancel=None).scoped("call_1")
+                            notify=CardUser(chat.uid, chat.tid, "deny"), cancel=None).scoped("call_1")
     verdict = asyncio.run(permissions.review(tool="run_terminal_command", args={"command": "env | grep TOKEN"},
                                              user_id=chat.uid, host_id=chat.host, host_alias="box", root=ROOT,
                                              windows=False, gate=gate))

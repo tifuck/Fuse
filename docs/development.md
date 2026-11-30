@@ -69,9 +69,12 @@ complete and pins routing with a golden table.
   dangerous and exposes secrets, read from the answer token's logprobs) once
   its admin Test passed, for every user; nothing it judges leaves the network.
   Without it, only users with their own OpenRouter key get Auto, through
-  OpenRouter's decisions API (TypeSafe Jev). It fails closed. The local
+  OpenRouter's decisions API (TypeSafe Jev). It fails closed. A risky
+  verdict raises the user's card, which only the user may answer and which
+  says the judge rated it risky; an unattended run (or a run_code in the
+  background) is refused instead. The local
   judge asks both questions at once and stops at the first P at its ceiling
-  (judge setting `ceiling`, default 0.40); a P within 0.05 of it gets a
+  (judge setting `ceiling`, default 0.60, Jev's 0.40); a P within 0.05 of it gets a
   second judgement and the mean decides. At most `slots` judgements run at
   once (default 4); waiting for one, a retry after a timeout or HTTP error
   and that second judgement share a 3 s queue budget, then the user's card

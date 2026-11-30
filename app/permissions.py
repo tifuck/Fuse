@@ -13,7 +13,8 @@ read at gate time, so toggling it applies instantly to running subagents.
 Auto-approve (app/jev.py) sits next to bypass, also read live: every call
 that would ask, shell commands included, goes to the judge first (the local
 one once its admin Test passed, else Jev for a user with an OpenRouter key),
-and only a dangerous or unanswered verdict shows the card.
+and only a dangerous or unanswered verdict shows the card (a dangerous one
+only the user may answer; with nobody to answer, unattended runs refuse it).
 Denylist hits and commands carrying a protected value (secret_guard) never go
 to Jev: they wait for the user. Turning Auto on while a card waits sends that
 ask to Jev too.
@@ -1954,14 +1955,11 @@ def _auto_allow_ask(ask_id: str) -> bool:
         return bool(cur.rowcount)
 
 
-def _auto_deny_ask(ask_id: str) -> bool:
-    """Jev denied a waiting ask. False when the user answered first."""
+def _flag_ask(ask_id: str) -> None:
+    """The judge rated a waiting ask risky: from now on only the user answers it."""
+    _USER_ONLY_ASKS.add(ask_id)
     with db.tx() as conn:
-        cur = conn.execute(
-            "UPDATE chat_permission_asks SET status='denied', decision='jev', resolved_at=? WHERE id=? AND status='pending'",
-            (db.now(), ask_id),
-        )
-        return bool(cur.rowcount)
+        conn.execute("UPDATE chat_permission_asks SET user_only=1 WHERE id=? AND status='pending'", (ask_id,))
 
 
 # Asks in flight in this process, by what they ask: a burst of identical
@@ -2055,10 +2053,9 @@ async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bo
                     gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id,
                                   "status": "allowed", "decision": "allow"})
                     return "allow"
-                if verdict is False and await durable_call(_auto_deny_ask, ask_id):
-                    gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id,
-                                  "status": "denied", "decision": "jev"})
-                    return "jev_denied"
+                if verdict is False:
+                    # Risky: the card the user is looking at stays theirs to answer.
+                    await durable_call(_flag_ask, ask_id)
                 continue  # re-read: the user may have answered while Jev ran
             if row is not None and row["status"] != "pending":
                 status = row["status"]
@@ -2246,17 +2243,31 @@ async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResul
         verdict = await auto_judge()
         if verdict:
             return ReviewResult(allowed=True)
-        if verdict is False:
+        flagged = verdict is False
+        if flagged and gate.unattended:
             return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied") + note, kind="permission_denied")
+        if flagged:
+            _flag_payload(payload)
         auto_judge = None
+    else:
+        flagged = False
     if gate.unattended:
         return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended") + note, kind="permission_denied")
-    action = await _ask_and_wait(gate, payload, auto_judge)
+    action = await _ask_and_wait(gate, payload, auto_judge, user_only=flagged)
     if action in ("allow", "allow_session", "allow_host"):
         return ReviewResult(allowed=True)
     if action == "cancelled":
         return ReviewResult(allowed=False, detail="Tool interrupted.", kind="interrupted")
     return ReviewResult(allowed=False, detail=_deny_detail(label, action) + note, kind="permission_denied")
+
+
+_JUDGE_FLAG = "Auto's judge rated this risky"
+
+
+def _flag_payload(payload: dict) -> None:
+    """Mark a card the judge rated risky: it says so, first among its reasons."""
+    payload["reasons"] = [_JUDGE_FLAG, *payload.get("reasons", [])][:4]
+    payload["description"] = " ".join(filter(None, [payload.get("description"), _JUDGE_FLAG + "."]))
 
 
 # Chats that already approved changing a shared artifact (user, thread,
@@ -2784,7 +2795,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, roots)
 
-    judged = False
+    judged = flagged = False
     if deny_reason or protected:
         auto_judge = None
     elif await asyncio.to_thread(auto_enabled, gate.user_id, gate.thread_id):
@@ -2792,14 +2803,19 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
         if verdict:
             return ReviewResult(allowed=True, root_override=relax, resolved=resolved)
         if verdict is False:
-            return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied", why), kind="permission_denied")
-        auto_judge = None  # no verdict; the card is the user's call
+            if gate.unattended:
+                return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied", why), kind="permission_denied")
+            # Where someone can answer, a risky verdict raises the card instead of refusing
+            # unseen: the judge's false alarms cost a click, not the task.
+            flagged = True
+            _flag_payload(payload)
+        auto_judge = None  # no verdict, or a risky one: the card is the user's call
         judged = True
     # auto_judge stays live when Auto is off: _ask_and_wait re-reads the flag
     # every poll, so flipping Auto on mid-wait sends the ask to Jev once.
     if gate.unattended:
         return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended", why), kind="permission_denied")
-    action = await _ask_and_wait(gate, payload, auto_judge, user_only=bool(deny_reason or protected))
+    action = await _ask_and_wait(gate, payload, auto_judge, user_only=bool(deny_reason or protected or flagged))
     if judged:
         # The user's answer to a call the judge left open: its verdict log's label (judge_eval --log).
         from . import jev

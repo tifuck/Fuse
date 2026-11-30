@@ -112,7 +112,8 @@ function permCardCopy(rec) {
     why,
     command: shell ? String(rec.command || "").trim() : "",
     // The model's label for the command, above it as in Claude Code's dialog.
-    description: shell ? String(rec.description || "").replace(/\s+/g, " ").trim() : "",
+    // A file ask carries one only when Auto's judge rated it risky (permissions._flag_payload).
+    description: String(rec.description || "").replace(/\s+/g, " ").trim(),
     host: rec.host || "",
   };
 }
