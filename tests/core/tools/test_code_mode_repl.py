@@ -180,6 +180,13 @@ def test_exit_1_from_a_search_is_no_failure_but_any_other_throws_unless_nothrow(
     assert out[4] == "1"
 
 
+def test_both_shell_results_take_either_spelling_of_the_exit_code():
+    out = runs("const r = await run_terminal_command('make');\nconst s = await $`make`.nothrow();\n"
+               "JSON.stringify([r.exit_code, r.exitCode, s.exit_code, s.exitCode, Object.keys(r).includes('exitCode')])",
+               runner=Runner(command_answer(2)))
+    assert json.loads(out[0]) == [2, 2, 2, 2, False]
+
+
 def test_edit_write_and_file_are_the_file_tools_underneath():
     def answer(name, args):
         if name == "search_replace":
@@ -378,6 +385,20 @@ def test_background_true_starts_there_and_a_run_without_a_chat_stops_at_its_dead
     started, (result, ok), stopped, trace = asyncio.run(go())
     assert "as job j1:" in started and moves.calls == [("read_file", {"path": "a"})] and ok and result.startswith("done")
     assert trace["kind"] == "timeout" and stopped.startswith("Error: run_code timed out")
+
+
+def test_code_that_does_not_parse_fails_in_the_call_instead_of_moving_to_the_background():
+    moves = Moves()
+
+    async def go():
+        # background: true, and an unattended chat's early move (detach_s).
+        return [await code_mode.run(json.dumps({"code": "const x = ;", "description": "Bad", **extra}), call=Runner(),
+                                    kernel=("u", 1, ""), background=moves.background, detach_s=0.001)
+                for extra in ({"background": True}, {})]
+
+    for text, trace in asyncio.run(go()):
+        assert trace["status"] == "error" and "SyntaxError" in text and not trace.get("background")
+    assert moves.jobs == {}
 
 
 def test_a_code_job_reports_its_whole_result_and_its_own_name():

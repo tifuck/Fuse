@@ -7,7 +7,8 @@ sandboxed the worker answers {"ready": true}; the parent then sends runs:
 ..., "args": "<json>", "pending": [that run's calls still without a reply]}
 and waits for {"reply": k, "body": "<json>"}; a run ends with {"done":
 <outcome>, "run": n}, whose "kind" (memory) and "held" (the top-level names
-the context holds after it, __fuse_held) only the worker sets, and
+the context holds after it, __fuse_held) only the worker sets,
+{"parsed": n} says V8 took a run's code (it parsed and started), and
 {"end": n} tells the worker a run the parent ended is over (code it left
 going calls with the newest live run, or fails without a round trip). Runs share
 one context, so top-level declarations persist from run to run
@@ -284,20 +285,38 @@ hidden("__fuse_end", (run) => { live.delete(run); });
 // shortcut: $`…` starts its command from then(), off the code's stack, so it goes with the run whose
 // helpers made it; pass owner() through ShellPromise if that ever matters.
 const StackError = Error;
-const owner = () => {
+const stackNow = (depth) => {
   const limit = StackError.stackTraceLimit, prepare = StackError.prepareStackTrace;
-  let stack;
   try {
-    StackError.stackTraceLimit = 200;
+    StackError.stackTraceLimit = depth;
     StackError.prepareStackTrace = undefined;
-    stack = String(new StackError().stack);
+    return String(new StackError().stack);
   } finally {
     StackError.stackTraceLimit = limit;
     StackError.prepareStackTrace = prepare;
   }
+};
+const owner = () => {
+  const stack = stackNow(200);
   const runs = [...stack.matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
   return runs.length ? Math.max(...runs) : undefined;
 };
+// A helper call's promise: then(), which await, Promise.all/allSettled/race, .catch and .finally all reach,
+// marks it handled, so a call that failed with no handler can be named when its run ends.
+// Awaiting one runs through its then(), off V8's async stack, so its error gets the frames of the code that
+// made the call (once: an edit's search_replace failure is the edit's too).
+const seen = new WeakSet(), sited = new WeakSet();
+const site = (e, stack) => {
+  if (e instanceof Error && !sited.has(e)) {
+    sited.add(e);
+    try { e.stack = String(e.stack) + stack.slice(stack.indexOf("\n")); } catch (_) {}
+  }
+  return e;
+};
+class Tracked extends Promise {
+  static get [Symbol.species]() { return Promise; }
+  then(a, b) { seen.add(this); return super.then(a, b); }
+}
 // Runs that turned a promise into text ("[object Promise]" in a string or a call's arguments): a missing await.
 const coerced = new Set();
 Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
@@ -341,7 +360,10 @@ hidden("__fuse_helpers", (run, shells) => {
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
       else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
-      return send(name, args);
+      const value = await send(name, args);
+      // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
+      if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
+      return value;
     };
   }
   // The rest of an earlier run's cut result (the parent keeps it a while).
@@ -401,6 +423,17 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
+  const failed = [];
+  for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "write", "read_result"]) {
+    const made = h[name];
+    h[name] = (...args) => {
+      const stack = stackNow(20), p = made(...args), t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
+      p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
+      return t;
+    };
+  }
+  // The calls of this run that failed while nothing awaited them: their first lines.
+  h.__unhandled = () => { const out = failed.filter(([t]) => !seen.has(t)).map(([, m]) => m); return out.length ? out : undefined; };
   return h;
 });
 
@@ -485,14 +518,14 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
-  const promise_text = coerced.delete(h.__run) || undefined;
+  const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled();
   try {
-    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text});
+    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled});
     const [value, full] = shape(v, budget, part || budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
-    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text});
+    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled});
   } catch (e) {
-    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text});
+    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text, unhandled});
   }
 });
 
@@ -501,7 +534,7 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
      "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-  {promise_text: coerced.delete(h.__run) || undefined}))));
+  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled()}))));
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(
@@ -684,6 +717,9 @@ async def _main() -> None:
                         head = head.removesuffix("\n") + " " + made["head"] + "\n"
                     script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
                     settled = asyncio.ensure_future(ctx.eval(script))
+                    # V8 took the code (a syntax error raises above): the parent may now move the run
+                    # to the background.
+                    _write({"parsed": run})
                     # Memory exhausted after an await leaves the promise unsettled.
                     while not settled.done() and not ctx.was_hard_memory_limit_reached():
                         await asyncio.wait({settled}, timeout=0.1)

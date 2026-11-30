@@ -45,11 +45,14 @@ def test_the_prompt_says_which_tools_code_can_call():
     assert "Loaded tools: monitor, get_command_output. Call them directly;" in only
     assert "or inside `run_code`" not in only and "or inside `run_code`" not in mixed
     assert "the file and shell ones also inside `run_code`" in mixed
-    # A host list is a direct call's: in code, one call per host.
-    assert "one call per host under `Promise.all`" in only
+    # A host list is a direct call's: in code, one call per host; a code-only agent has no direct call to list them in.
+    assert "one call per host under `Promise.all`" in only and "host list" not in only
+    assert "one run_terminal_command host list (one call per OS); in code, make one call per host" in mixed
+    # A script handed to a shell or interpreter always asks (permissions._INTERPRETER_SHELL): said once.
+    assert only.count("always needs approval: write the script to a file in `<tmp>`") == 1
     # The helpers it names are the ones this agent can use.
     assert "write_file, search_replace and run_terminal_command are async functions" in only
-    assert "run_terminal_command, web_search, read_url and spawn_subagent are async functions" in mixed
+    assert "run_terminal_command, web_search, read_url, spawn_subagent and get_subagent_output are async functions" in mixed
 
 
 def test_run_code_declares_web_and_subagent_helpers_only_where_they_work():
