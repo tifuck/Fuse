@@ -7,7 +7,6 @@ from fastapi import HTTPException
 
 from . import chats
 from .chat_schema import MSG_MAX
-from .code_mode import PART_CHARS, VALUE_CHARS
 
 _ROLES = {"user", "assistant"}
 _MSG_MAX = MSG_MAX  # a request may replay the whole transcript
@@ -321,29 +320,24 @@ _CODE_COST = (
     "what the next decision could plausibly need (the files a search will point to, the likely next checks), and "
     "come back when the next step depends on what this one shows.\n"
 )
-# What a value shows and what stays: a model that is told to return little pages
-# through what it kept, one slice a step (production, 2026-11-28).
+# What to return and what to keep: a model that is told to return little pages
+# through what it kept, one slice a step (production, 2026-11-28). The facts
+# (what a value shows, that top-level names stay) are run_code's description's.
 _CODE_KEEP = (
-    f"- What comes back: a value shows up to {PART_CHARS:,} characters of each string or key and {VALUE_CHARS:,} in "
-    "all; more is cut head and tail, with a marker naming the characters that are missing. To read files whole, "
-    "return them under a key each in one snippet (`({a: await read_file(\"a.py\"), b: await read_file(\"b.py\")})`), "
-    "not a piece a step; when a few facts will do, return the matching lines with path:line.\n"
-    "- Keep what you read: names a snippet defines at its top level stay for later run_code calls in this chat, "
-    "until the REPL restarts (the next result says so), so keep big data in a variable instead of reading it "
-    "again. A snippet that makes no call is still a round trip: when you go back to data you hold, ask everything "
+    "- What to return: to read files whole, return them under a key each in one snippet "
+    "(`({a: await read_file(\"a.py\"), b: await read_file(\"b.py\")})`), not a piece a step; when a few facts will "
+    "do, return the matching lines with path:line.\n"
+    "- Keep what you read: keep big data in a top-level variable and slice it in a later snippet instead of reading "
+    "it again. A snippet that makes no call is still a round trip: when you go back to data you hold, ask everything "
     "you still need of it in one snippet, a key per question. `preview(out, 2000)` shows the start of a long output "
     "without taking all of it into your context.\n"
 )
 _CODE_HOW = (
     "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"
-    "- How: plain JavaScript, not Node.js (no require, import, fs, child_process or process). Write "
-    "`await read_file(\"src/app.py\")`, run independent calls together with `await Promise.all(...)`, and "
-    "end with the value as the last expression (or `return`); promises inside a returned object are awaited for "
+    "- How: call a helper as `await read_file(\"src/app.py\")`; promises inside a returned object are awaited for "
     "you, while one used inline (in a string, a template or another call's arguments) needs `await`. The code is "
     "JavaScript whatever the project is written in: run the project's own tools (pytest, cargo, go test, npm) with "
-    "`sh` or `$`. Inside a plain backtick string `${x}` is JavaScript: write shell commands and edit text that contains `${` "
-    "or backticks as '…' or \"…\" strings; in $`…` each `${}` value is quoted as one shell argument. `host` takes one "
-    "alias in code: for several hosts, make one call per host under `Promise.all`. Line numbers "
+    "`sh` or `$`. Line numbers "
     "come from grep, or are the index + 1 after splitting a file's text. read_file on a picture (png, jpg, webp, gif) "
     "shows it to you with the snippet's result. Example (one search, every file it names "
     "read at once and kept, only the matching lines returned):\n"
@@ -425,7 +419,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
 def _code_helpers(web: bool, spawn: bool) -> str:
     """The helpers a main or general-purpose agent's code can call; web and spawn only where this agent has them."""
     names = ["read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
-             *(["web_search", "read_url"] if web else []), *(["spawn_subagent"] if spawn else [])]
+             *(["web_search", "read_url"] if web else []), *(["spawn_subagent", "get_subagent_output"] if spawn else [])]
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
@@ -480,6 +474,13 @@ _SHELL = (
     "commands, since it shows nothing until they exit.\n"
     "- Quote paths that contain spaces. Chain commands within one call with `&&`; separate calls in one step "
     "are for independent commands or a chain across tools (an edit, then the command that tests it)."
+)
+# permissions._INTERPRETER_SHELL: such a command's targets cannot be checked, so it always asks (Auto mode's judge
+# included), where a script file it runs does not.
+_INLINE_SCRIPT = (
+    "\n- A command that hands a script to a shell or interpreter (`bash -c`, `sh -c`, `python -c`, `node -e`, "
+    "`eval`, a pipe into `sh` or `python3`, a heredoc into `python3`) always needs approval: write the script to a file in "
+    "`<tmp>` and run that file, or do the work with the file tools."
 )
 _WAIT = (
     "- Waiting: never sleep or poll. A command runs in the foreground (2 min unless you pass "
@@ -895,27 +896,36 @@ def session_frame(*, project_session: bool, bound_label: str = "") -> str:
     paragraph follows explicit user actions (attaching a chat to a project,
     editing its path, detaching it, deleting its machine). The runtime checks
     the frozen prompt still contains the current one and rebuilds it if not.
+    The several-hosts line follows it apart (_several_hosts): it depends on
+    code mode, which that check does not know.
     """
     if project_session and bound_label:
         return (
             f"Project session bound to {bound_label}. Omit host to use that machine; "
-            "pass host=<alias> for a different connected host. To run the same command on several hosts, "
-            "list them all in one run_terminal_command host list (one call per OS)."
+            "pass host=<alias> for a different connected host."
         )
     if project_session:
         return (
             "This project session is not bound to one machine. Pass host=<alias> on every file or shell "
-            "call. To run the same command on several hosts, list them all in one run_terminal_command "
-            "host list (one call per OS)."
+            "call."
         )
     return (
         "This is a regular chat, not a project session. Pass host=<alias> on every file or shell call; "
         "there is no shared project working directory across hosts. To use home instead of a configured default, "
         "pass cwd=\"~\" — that prompts if home is not a listed root. Always work only on hosts the "
-        "user names. To run the same command on several hosts, list them all in one run_terminal_command "
-        "host list (one call per OS). Working in a specific project "
+        "user names. Working in a specific project "
         "folder binds this chat to that project. Do not invent file contents, host state, or tool names."
     )
+
+
+def _several_hosts(code_mode: bool, code_only: bool) -> str:
+    """How to run one command on several hosts: a direct run_terminal_command
+    takes a host list; in run_code, host takes one alias."""
+    in_code = "make one call per host under `Promise.all` (`host` takes one alias there)"
+    if code_only:
+        return f"To run the same command on several hosts in code, {in_code}."
+    return ("To run the same command on several hosts, list them all in one run_terminal_command host list (one call "
+            "per OS)" + (f"; in code, {in_code}." if code_mode else "."))
 
 
 def build_system_prompt(
@@ -1016,7 +1026,7 @@ def build_system_prompt(
                          + "\n" + _EDITS)
         else:
             parts.append("Tools:\n" + _FILE_TOOLS_OVER_SHELL + "\n" + _PARALLEL + "\n" + _EDITS)
-        parts.append(_SHELL + "\n" + (_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK))
+        parts.append(_SHELL + _INLINE_SCRIPT + "\n" + (_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK))
         parts.append(_RISKY_CHILD if subagent else _RISKY_MAIN)
     elif coding:
         if code_mode:
@@ -1046,7 +1056,8 @@ def build_system_prompt(
 
         _loaded = [n for n in _loaded if n not in CODE_ONLY_HIDDEN]
     if coding and project_session:
-        parts.append(session_frame(project_session=True, bound_label=bound_label))
+        parts.append(session_frame(project_session=True, bound_label=bound_label) + " "
+                     + _several_hosts(code_mode, code_only))
         parts.append(_loaded_line(_loaded, read_only, code_mode, code_only))
         if host_catalog:
             parts.append(
@@ -1070,7 +1081,7 @@ def build_system_prompt(
             )
     elif coding:
         parts.append(_loaded_line(_loaded, read_only, code_mode, code_only))
-        parts.append(session_frame(project_session=False))
+        parts.append(session_frame(project_session=False) + " " + _several_hosts(code_mode, code_only))
         if host_catalog:
             parts.append(
                 "Connected machines (alias, user@host, auth type, allowed roots, project paths; never secrets)."

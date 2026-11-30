@@ -167,7 +167,8 @@ calls, in a REPL. `app/code_mode.py` keeps one kernel per chat (per agent: a
 subagent shares its parent's thread, so its run id is part of the key): an
 `app/code_worker.py` process (a `mini-racer` V8 isolate, jitless, empty
 environment, CPU/data/file/fd limits, no new processes, no_new_privs, no
-network, uid 65534) whose context outlives its runs. Each run's code is
+network, uid 65534) whose context outlives its runs. A markdown fence around
+the whole code (```js … ```) is dropped first. Each run's code is
 parsed with the vendored acorn (`app/vendor/acorn.js`) and rewritten in
 place (`__fuse_transform`): top-level `const`/`let`/`var`, functions and
 classes become globals of the context, so the chat's next run sees them, and
@@ -215,7 +216,9 @@ PowerShell from `code_mode.shells`, or escapes it for the quotes it sits in;
 only `$.raw(s)` is spliced as written), `sh`, `edit`, `write`, `file`,
 `preview`, `sleep` and `log`. `$` and `sh` treat exit 1 from grep, rg, find,
 diff or test as no match, not a failure. A background command
-(`background: true`) is allowed and answers `running` with its id. The value
+(`background: true`) is allowed and answers `running` with its id.
+run_terminal_command's result also takes `exitCode` (left out of its JSON), as
+`$`'s takes `exit_code`; the descriptions name one spelling each. The value
 comes back as text: a string as it is; a plain object holding
 multi-line text as `key: <JSON>` lines and a `--- key ---` block per such
 text; anything else as JSON (Error, Map, Set and BigInt get a readable form,
@@ -226,8 +229,11 @@ parts over the whole sharing it fairly, with a marker that names the missing
 characters and the slice that gets them, and the whole is kept for
 `read_result`. A code-only agent reads its files through this: with 20,000 for
 the whole value, reading two source files took four steps. A run still going at its deadline, or started with
-`background: true`, moves to the background (`code_mode._detach`): the calls
-already made finish in the round, the later ones run through
+`background: true`, moves to the background (`code_mode._detach`) once the
+worker said V8 took its code (`parsed`, waited for up to `PARSE_S`), so code
+that does not parse fails in the call that sent it, not later as a failed
+job; a run started there sends its calls to the background from the first. The calls
+already made in the round finish there, the later ones run through
 `tool_runner.code_background` without rows and with an unattended permission
 gate (a call that would ask is refused; subagent calls are refused), and a
 command job of kind `code` carries the result (cut to `BACKGROUND_CHARS`, the
@@ -277,14 +283,21 @@ when run_code cannot run (busy, a dead or unstarted runner, no sandbox): the
 error tells it to call run_code again or stop and tell the user
 (`code_mode._instead`), never to use direct tools. Both forms of the
 section state what a step costs (`_CODE_COST`: a round trip, while calls inside
-a snippet are nearly free) and that values stay in the REPL (`_CODE_KEEP`).
+a snippet are nearly free) and what to return and keep in the REPL
+(`_CODE_KEEP`). Facts (how to write the code, a value's limits, that names
+stay, the timeout) are run_code's description's and strategy the section's,
+each said once. With code mode the session paragraph's several-hosts line
+(`chat_prompts._several_hosts`, apart from `session_frame`, which the runtime
+compares with a frozen prompt) says that in code it is one call per host.
 `scripts/qa/tool_choice.py --code-only` measures that form.
 
 A result's value is plain text unless the run also logged: then the value comes
 in `<result>` and the console in `<console>` (the views draw them as text). An
 object's part cut for length names its key and points at the variable holding
 it. Notes come before the calls line: calls the permission gate refused (with
-their reason), helper names a run's code declared at its top level (they stay in
+their reason), calls that failed while nothing awaited them (each helper's
+promise is a `Tracked` one whose `then`, which `await`, `Promise.all` and
+`.catch` reach, marks it handled; the code's own promises are not tracked), helper names a run's code declared at its top level (they stay in
 that run), and a promise the code turned into text. The trace carries `calls`,
 `failed_calls`, `refused_calls`, `code_chars`, `lane` (foreground or background)
 and `outcome`, which `run_code_usage.py` reads. In an unattended chat a run that
