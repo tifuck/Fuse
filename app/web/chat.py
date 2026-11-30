@@ -52,6 +52,8 @@ async def chat_page(request: Request):
                         "reasoning_default": _reasoning_default(group["type"], m["id"], user_id=user["id"]),
                         "context_window": m.get("context_window") or context_meter.window_for(m["id"], group["type"]),
                         "image": model_caps.image_input(group["type"], m["id"], user_id=user["id"]),
+                        # Whether "Code only" gives this model run_code alone (static/chat/panels.js says when not).
+                        "code_only": code_mode.code_only(m["id"], "main"),
                     }
                     for m in group["models"]
                 ],
