@@ -76,6 +76,8 @@ export function createDesktopTheme(runtime) {
     get executionState() { return runtime.executionState; },
     get fillUserFiles() { return theme.fillUserFiles; },
     get renderMarkdown() { return theme.renderMarkdown; },
+    get restoreDisclosures() { return runtime.restoreDisclosures; },
+    get saveDisclosures() { return runtime.saveDisclosures; },
     get setToolReveal() { return runtime.setToolReveal; },
     get shellExitCode() { return runtime.shellExitCode; },
     get tailConsoleOutput() { return theme.tailConsoleOutput; },
@@ -386,6 +388,7 @@ export function createDesktopTheme(runtime) {
     get looksLikeDiff() { return theme.looksLikeDiff; },
     get renderAnsi() { return theme.renderAnsi; },
     get shellExitCode() { return runtime.shellExitCode; },
+    get stepOpenAt() { return theme.stepOpenAt; },
     get toolBackground() { return runtime.toolBackground; },
     get toolPresentation() { return runtime.toolPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },
@@ -502,6 +505,7 @@ export function createDesktopTheme(runtime) {
     get formatActivityClock() { return theme.formatActivityClock; },
     get jobElapsedMs() { return runtime.jobElapsedMs; },
     get jobsFor() { return runtime.jobsFor; },
+    get mainRowCells() { return theme.mainRowCells; },
     get renderMarkdown() { return theme.renderMarkdown; },
     get toolDetailHtml() { return theme.toolDetailHtml; },
     get toolText() { return theme.toolText; },
@@ -529,6 +533,7 @@ export function createDesktopTheme(runtime) {
     get renderAnsi() { return theme.renderAnsi; },
     get agentLive() { return runtime.agentLive; },
     get agentsRows() { return runtime.agentsRows; },
+    get ccStillRunningText() { return theme.ccStillRunningText; },
     get formatActivityClock() { return theme.formatActivityClock; },
     get jobStateLabel() { return theme.jobStateLabel; },
     get jobsRows() { return runtime.jobsRows; },
@@ -539,6 +544,7 @@ export function createDesktopTheme(runtime) {
     get runIsActive() { return runtime.runIsActive; },
     get streaming() { return runtime.streaming; },
     get toolText() { return theme.toolText; },
+    get updateAssistant() { return theme.updateAssistant; },
   }));
   // The inspector follows every live-dock and work-clock sync, once a frame.
   const withChrome = (fn, sync = theme.scheduleChrome) => (...args) => { const out = fn(...args); sync(); return out; };

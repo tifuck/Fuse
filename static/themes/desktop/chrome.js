@@ -51,6 +51,8 @@ export function create(deps) {
   let opener = null;
   let threadKey = null;
   let baseSig = null;
+  let still = true;
+  let holding = null;
   let wasArtifact = false;
   let openBeforeArtifact = null;
   let justDragged = false;
@@ -642,6 +644,9 @@ export function create(deps) {
       const active = document.activeElement;
       if (!active || active === document.body || active.matches("[data-chat-input]")) back.focus({ preventScroll: true });
     }).observe(picker, { attributes: true, attributeFilter: ["hidden"] });
+    // A rename changes the title, which nothing else here watches.
+    const title = q("[data-chat-title]");
+    if (title) new MutationObserver(scheduleChrome).observe(title, { childList: true, characterData: true, subtree: true });
     bindSheet();
     syncScheme();
   }
@@ -771,18 +776,25 @@ export function create(deps) {
     return true;
   }
 
-  // Main's own clock and context sit in its row; the runtime draws the rest.
-  function syncMainRow() {
+  // Main's own clock and context sit in its row: drawn with it
+  // (work-panels.js) and kept current here; the runtime draws the rest.
+  function mainRowCells() {
     const busy = Boolean(deps.streaming || deps.runIsActive?.(deps.activeRun));
     const msgs = deps.messages || [];
     let last = null;
     for (let i = msgs.length - 1; i >= 0 && !last; i -= 1) if (msgs[i]?.role === "assistant") last = msgs[i];
     const secs = busy && last && deps.liveElapsedSeconds ? deps.liveElapsedSeconds(last, true) : null;
-    setText(q("[data-theme-main-time]"), secs != null && Number.isFinite(secs) ? deps.formatActivityClock(Math.round(secs)) : "—");
-    const ctx = q("[data-theme-main-ctx]");
+    const time = secs != null && Number.isFinite(secs) ? deps.formatActivityClock(Math.round(secs)) : "—";
     const pct = Number(/\((\d+)%\)/.exec(q("[data-chat-context]")?.title || "")?.[1]);
-    const html = Number.isFinite(pct) ? `<b>${pct}%</b><i class="dk-meter${pct >= 70 ? " is-high" : ""}"><i style="width:${Math.min(100, pct)}%"></i></i>` : "<b>—</b>";
-    if (ctx && ctx._html !== html) { ctx._html = html; ctx.innerHTML = html; }
+    const ctx = Number.isFinite(pct) ? `<b>${pct}%</b><i class="dk-meter${pct >= 70 ? " is-high" : ""}"><i style="width:${Math.min(100, pct)}%"></i></i>` : "<b>—</b>";
+    return { busy, time, ctx };
+  }
+
+  function syncMainRow() {
+    const { busy, time, ctx: html } = mainRowCells();
+    setText(q("[data-theme-main-time]"), time);
+    const ctx = q("[data-theme-main-ctx]");
+    if (ctx && ctx.innerHTML !== html) ctx.innerHTML = html;
     return busy;
   }
 
@@ -877,6 +889,16 @@ export function create(deps) {
     if (deps.root.dataset.themeInsp !== how) deps.root.dataset.themeInsp = how;
     const counts = syncGroups();
     const busy = syncMainRow();
+    // The newest reply's line says what still holds it (activity-groups.js):
+    // nothing else redraws a settled reply when that work moves.
+    const held = `${counts.agentsLive}|${deps.ccStillRunningText?.() || ""}`;
+    if (held !== holding) {
+      holding = held;
+      const msg = (deps.messages || []).at(-1);
+      let article = msg?.role === "assistant" && !busy ? q("[data-chat-log]")?.lastElementChild : null;
+      while (article && article._message !== msg) article = article.previousElementSibling;
+      if (article) deps.updateAssistant?.(article, msg, false);
+    }
     const output = syncOutput();
     if (!output && page === "output") page = "";
     // A phone's sheet shows every page side by side; wider, one at a time.
@@ -919,8 +941,10 @@ export function create(deps) {
     deps.root.classList.toggle("dk-has-output", output);
     const open = next === "open";
     setAttr(toggle, "aria-pressed", String(store.open));
-    // New work while it is shut only puts a dot on the button.
-    const todos = q("[data-live-todos]");
+    // New work while it is shut only puts a dot on the button. Work moves
+    // only while something runs: what lands while all was still (the chat's
+    // own work and plan, read after it opens) is what it already had.
+    const todos = q(deps.root.classList.contains("is-agent-view") ? "[data-agent-live-todos]" : "[data-live-todos]");
     const sig = [counts.tasks && (deps.agentsRows || []).length, counts.tasks && (deps.jobsRows || []).map((row) => `${jobId(row)}:${row.state}`).join(","),
       counts.plan && todos.textContent.length].join("|");
     const id = new URLSearchParams(location.search).get("t") || "";
@@ -928,11 +952,12 @@ export function create(deps) {
       threadKey = id;
       baseSig = sig;
     }
-    if (open) baseSig = sig;
+    if (open || (still && !toggle?.classList.contains("has-notes"))) baseSig = sig;
+    still = !busy && !running;
     toggle?.classList.toggle("has-notes", sig !== baseSig);
     // What this sync wrote is drawn already: it must not ask for another.
     watch?.takeRecords();
   }
 
-  return { scheduleChrome, syncChrome, tickChrome };
+  return { mainRowCells, scheduleChrome, syncChrome, tickChrome };
 }
