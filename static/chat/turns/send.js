@@ -85,15 +85,17 @@ export function createSend(ctx) {
     completeTurn("Continue from where you stopped. The previous attempt ended with an error; do not redo work that already completed.", [], { progress: "Continuing…" });
   }
 
-    async function stopActiveRun(scope, runId) {
-    // Stop all still stops the subagents when the reply ended meanwhile.
-    const id = S.activeRun?.id || (scope === "all" ? runId : "");
-    if (!id) return;
+    async function stopActiveRun(scope, id) {
+    // Only the run the user asked to stop; Stop all still stops its subagents
+    // when the reply ended meanwhile.
+    if (!id || (S.activeRun?.id !== id && scope !== "all")) return;
     const stoppedAt = Date.now();
     // Hold before the request: its reconcile must not drain the queue.
-    queue.holdQueueForStop(id);
-    S.stoppingRunId = id;
-    if (S.activeRun) S.activeRun.cancel_requested = true;
+    const hold = queue.holdQueueForStop(id);
+    if (S.activeRun?.id === id) {
+      S.stoppingRunId = id;
+      S.activeRun.cancel_requested = true;
+    }
     // Held until the run leaves the active state (status.setRunning).
     picker.holdHint("stop:" + id, "Stopping…");
     sync.setRunning();
@@ -104,6 +106,7 @@ export function createSend(ctx) {
       sync.applyCancelResult(data, id);
     } catch (error) {
       sync.showFailure("Could not stop", error);
+      queue.releaseStopHold(hold);
       if (S.activeRun?.id === id) {
         if (S.stoppingRunId === id) S.stoppingRunId = "";
         S.activeRun.cancel_requested = false;
@@ -120,7 +123,7 @@ export function createSend(ctx) {
     const running = S.agentsRows.filter((row) => row.background && !row.cancel_requested && ["queued", "running"].includes(row.status)).length;
     if (!id || !running || typeof window.fuseChoose !== "function") {
       window.fuseSound?.play("stop");
-      return stopActiveRun();
+      return stopActiveRun("", id);
     }
     const one = running === 1;
     const choice = await window.fuseChoose(
@@ -206,6 +209,8 @@ export function createSend(ctx) {
     const usedPending = extraAttachments == null;
     const attachments = usedPending ? S.pendingAttachments.slice() : extraAttachments.slice();
     if (S.sending || S.loading || (traces.runIsActive(S.activeRun) && !S.pendingTurn)) return;
+    // A queued item goes only into the chat it was queued in.
+    if (opts?.origin != null && opts.origin !== S.currentId) return false;
     if (!net.requireLive()) return;
     if (!(text || "").trim() && !attachments.length) return;
     // Queued items and an unconfirmed send carry their own model.

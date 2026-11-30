@@ -347,6 +347,20 @@ test('a redo with no chat switch rewrites its own chat', async () => {
   assert.equal(S.sending, false);
 });
 
+test('a redo drains a turn queued while it was in flight', async () => {
+  let drained = 0;
+  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null, streaming: false,
+    redoStack: [[{ id: 'u', role: 'user', content: 'a redo' }]], undoStack: [] });
+  const undo = createUndo(deps({
+    net: stub({ requireLive: () => true, api: async () => ({}) }),
+    sync: stub({ flushPending: async () => {} }),
+    traces: stub({ runIsActive: () => false, serialMessages: () => [] }),
+    turns: stub({ drainQueue: () => { drained += 1; } }),
+  }));
+  await undo.redoConversation();
+  assert.equal(drained, 1);
+});
+
 test('a file read while the first send creates the chat stays with the chat it was dropped in', async () => {
   Object.assign(S, { config: {}, ATTACH_MAX: 4, attachList: null, currentId: null, pendingProject: null, generation: 1,
     createdFrom: null, pendingAttachments: [], draftFiles: new Map() });
