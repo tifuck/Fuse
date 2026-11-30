@@ -13,7 +13,8 @@ read at gate time, so toggling it applies instantly to running subagents.
 Auto-approve (app/jev.py) sits next to bypass, also read live: every call
 that would ask, shell commands included, goes to the judge first (the local
 one once its admin Test passed, else Jev for a user with an OpenRouter key),
-and only a dangerous or unanswered verdict shows the card.
+and only a dangerous or unanswered verdict shows the card (a dangerous one
+only the user may answer; with nobody to answer, unattended runs refuse it).
 Denylist hits and commands carrying a protected value (secret_guard) never go
 to Jev: they wait for the user. Turning Auto on while a card waits sends that
 ask to Jev too.
@@ -25,6 +26,7 @@ subagent's spawn cwd is reviewed here too: it becomes the child's working root.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import ntpath
 import posixpath
@@ -32,6 +34,8 @@ import re
 import shlex
 import threading
 import time
+from collections import OrderedDict
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import db
@@ -54,7 +58,7 @@ _USER_ONLY_ASKS: set[str] = set()
 _ASK_DESCRIPTIONS_MAX = 512
 # One run_terminal_command host list asks once per host (workspace.HOST_LIST_MAX).
 MAX_PENDING_PER_THREAD = 32
-_ACTIONS = ("allow", "allow_session", "allow_host", "deny")
+_ACTIONS = ("allow", "allow_session", "allow_host", "deny", "allow_all", "deny_all")
 _STATUSES = ("pending", "allowed", "denied", "timeout", "cancelled")
 
 # --- secret-named files (reads prompt even inside allowed roots) ---
@@ -107,6 +111,18 @@ _GLOB_SHELL = re.compile(r"[*?\[\]]")
 # Brace expansion ({a,b}, {1..3}) is POSIX-shell only: `cat {/etc/passwd,x}`
 # reads /etc/passwd while its literal token looks like a cwd-relative name.
 _BRACE_SHELL = re.compile(r"\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}")
+# Programs that apply a quoted argument themselves (a grep pattern, a jq
+# filter, a language interpreter's code) and never hand it to a shell: no
+# shell globs it. Inline code still asks as an interpreter script.
+_QUOTED_DATA_VERBS = re.compile(
+    r"(?:(?:e|f)?grep|jq|python[\d.]*|pypy[\d.]*|node|nodejs|bun|deno|perl|ruby|php|lua(?:jit)?|rscript)(?:\.exe)?"
+)
+# A grep pattern or jq filter names no file, so a word of theirs holding
+# whitespace is judged whole (the file name it may also be), not word by word
+# like a script (jq '.a // "x"' is no access to /). A jq import or include
+# reads a module the filter names: that filter is still split, and so is a
+# multi-line word (the realpath probe reads back one line per path).
+_PATTERN_VERBS = frozenset({"grep", "egrep", "fgrep", "jq"})
 # Separators make operands non-exhaustive (cd X && anything), so a compound
 # command is never covered by a dir grant - but it still runs silently in scope.
 _COMPOUND_SHELL = re.compile(r"[;&|\n]")
@@ -152,9 +168,32 @@ _PATH_STOP = r"\s'\"(){}\[\]<>;,|&`"
 _EMBEDDED_PATH = re.compile(
     rf"(?<=[@:=('\"\[{{,])(?:(?:~|\.\.)?/[^{_PATH_STOP}]*|(?:~|\.\.)(?![^{_PATH_STOP}]))"
 )
+# Where a shell starts a command word: line start, after a separator, ( or
+# $( or a backtick, past keywords and wrappers that run the rest (sudo, env,
+# nohup, timeout N, xargs, VAR=x, then). A word inside an argument (git merge
+# judge-eval, grep -rn eval src) is no command.
+_CMD_WRAPPERS = (
+    r"(?:(?:sudo|doas)(?:\s+-\S+)*\s+|env(?:\s+-\S+|\s+[A-Za-z_]\w*=\S*)*\s+|nohup\s+|exec\s+|command\s+|time\s+"
+    r"|nice(?:\s+-n)?(?:\s+-?\d+)?\s+|timeout(?:\s+-\S+)*\s+\d\S*\s+|xargs(?:\s+-\S+)*\s+|[A-Za-z_]\w*=\S*\s+"
+    r"|(?:then|do|else|elif|if|while|until|!)\s+)*"
+)
+_CMD_POS = rf"(?:^|[;&|(\n`])\s*{_CMD_WRAPPERS}"
+# A program named by its path (/usr/bin/x, ./bin/x) or escaped (\rm) is still that program.
+_PROG = r"\\?(?:[^\s;&|()'\"`]*/)?"
+# A command that hands quoted text to a shell (sh -c '…', ssh host '…',
+# watch '…', eval, xargs sh, find -exec sh -c): that text is globbed and
+# expanded like the command line itself. Elsewhere quoted text is literal.
+_SHELL_TEXT = re.compile(
+    rf"(?is){_CMD_POS}{_PROG}(?:{'|'.join(sorted(_HEREDOC_SHELLS))}|watch|tmux|screen|eval|parallel|sshpass|expect)"
+    r"(?:\.exe)?(?![\w.-])"
+    r"|\b(?:(?:ba|z|da|k|a|c|tc|fi|mk)?sh|pwsh|powershell|su)(?:\.exe)?\b[^;|&\n]*\s-{1,2}[a-z]*c(?:ommand)?\b"
+    r"|\bscript\b[^;|&\n]*\s-[a-z]*c\b"
+    r"|\s-exec(?:dir)?\s+\S*?(?:ba|z|da|k|a)?sh\b"
+)
 # A script string handed to an interpreter (bash -c '…', pwsh -Command "…")
 # hides its real targets behind one quoted argument, and eval/sshpass/expect/
-# busybox run arbitrary programs outright; only partial tokens would be
+# busybox run arbitrary programs outright (as a command, not a word inside an
+# argument: git merge judge-eval); only partial tokens would be
 # enumerable, so these commands are opaque and always ask. Inline code for a
 # language interpreter (python -c, node -e, perl -ne, php -r) is the same:
 # open('/etc/shadow') inside it is one word that looks cwd-relative. Only
@@ -162,7 +201,7 @@ _EMBEDDED_PATH = re.compile(
 # script file, which stays enumerable).
 _INTERPRETER_SHELL = re.compile(
     r"(?is)\b(?:(?:ba|z|da|k|a|c|tc|fi)?sh|pwsh|powershell)\b[^;|&\n]*\s-{1,2}[a-z]*c(?:ommand)?\b"
-    r"|\b(?:eval|sshpass|expect|busybox)\b"
+    rf"|{_CMD_POS}{_PROG}(?:eval|sshpass|expect|busybox)(?![\w.-])"
     # PowerShell's -e/-ec/-enc/-EncodedCommand (any prefix, - or /) runs base64 code;
     # Start-Process (saps, start) launches a program with its own arguments.
     r"|\b(?:pwsh|powershell)(?:\.exe)?\b[^;|&\n]*\s[-/](?:e|ec|en[a-z]*)(?![\w-])"
@@ -197,12 +236,77 @@ _CMD_AT = r"(?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?"
 # request body or upload, raw sockets, remote copies and remote shells. Their
 # operands can all sit inside the roots, so scope alone ran them silently and
 # a prompt-injected model could ship .env off the machine.
+# git past its global options (-C dir, -c k=v, --no-pager), at its subcommand.
+_GIT_CMD = rf"{_CMD_POS}{_PROG}git(?:\s+-[Cc]\s+\S+|\s+--?[\w.-]+(?:=\S*)?)*\s+"
 _NETWORK_SEND_SHELL = re.compile(
-    rf"(?s){_CMD_AT}curl\b[^\n;&|]*?(?:\s(?:-[a-zA-Z]*[dF]|--data(?:-\w+)?|--form(?:-string)?|--json)[\s=]+['\"]?(?:[^\s'\"@]*=)?@"
-    r"|\s(?:-[a-zA-Z]*T|--upload-file)\s)"
-    rf"|{_CMD_AT}wget\b[^\n;&|]*--(?:post|body)-file\b"
-    rf"|{_CMD_AT}(?:nc|ncat|netcat|socat|telnet|scp|sftp|ssh)(?=\s|$)"
-    rf"|{_CMD_AT}rsync\b[^\n;&|]*\s[^\s:/'\"-][^\s:'\"]*:(?!//)"
+    rf"(?s){_CMD_POS}{_PROG}(?:nc|ncat|netcat|socat|telnet|scp|sftp|ssh)(?=\s|$)"
+    rf"|{_CMD_POS}{_PROG}rsync\b[^\n;&|]*\s[^\s:/'\"-][^\s:'\"]*:(?!//)"
+    # A push to a URL or to a remote this command adds: the repository, its
+    # history included, goes wherever the model says.
+    rf"|{_GIT_CMD}push\b[^\n;&|]*\s(?:\S*://|[\w.-]+@[\w.-]+:)"
+    rf"|{_GIT_CMD}remote\s+add\b.*{_GIT_CMD}push\b"
+    # Servers and tunnels that publish this machine's files.
+    rf"|{_CMD_POS}{_PROG}python[\d.]*(?:\s+-\S+)*\s+-m\s*http\.server\b"
+    rf"|{_CMD_POS}{_PROG}php(?:\s+-\S+)*\s+-S(?=\s|$)"
+    rf"|{_CMD_POS}{_PROG}(?:ngrok|cloudflared\s+tunnel)\b"
+)
+# HTTP requests that carry a body or change something: any data (-d x, not
+# only -d @file), a form, an upload, or a POST/PUT/PATCH/DELETE. One aimed only
+# at this machine (localhost, 127.0.0.1, ::1, *.localhost) leaves nothing.
+_HTTP_SEND_SHELL = re.compile(
+    rf"(?s){_CMD_POS}{_PROG}curl(?:\.exe)?\b[^\n;&|]*?\s(?:-[a-zA-Z]*[dFT]|--data(?:-\w+)?|--form(?:-string)?|--json"
+    r"|--upload-file|(?:-X|--request)[\s=]*['\"]?(?i:post|put|patch|delete)\b)"
+    rf"|{_CMD_POS}{_PROG}wget\b[^\n;&|]*\s--(?:post-(?:data|file)|body-(?:data|file)|method)\b"
+    r"|(?i:\b(?:invoke-webrequest|invoke-restmethod|iwr|irm)\b[^\n;|]*\s-(?:infile|body|method\s+['\"]?(?:post|put|patch|delete)\b))"
+)
+_LOCAL_HOST = re.compile(r"(?i)localhost|127\.0\.0\.1|0\.0\.0\.0|::1|[\w.-]+\.localhost")
+# A word a request may go to: a URL, host[:port][/path], user@host.
+_URL_WORD = re.compile(r"(?i)(?:[^/@\s]+@)?([\w.-]+|\[[0-9a-f:]+\])(?::\d+)?(?:[/?#]\S*)?")
+# Options that send a request somewhere its URL does not say.
+_REDIRECTED_REQUEST = re.compile(r"\s(?:(?i:--(?:resolve|connect-to|proxy|preproxy|socks\w*)|-proxy)|-x)\b")
+
+
+def _local_request(part: str) -> bool:
+    """Every host one request command names is this machine."""
+    if _REDIRECTED_REQUEST.search(part):
+        return False
+    try:
+        words = shlex.split(part)
+    except ValueError:
+        words = part.split()
+    hosts = []
+    for word in words:
+        word = word.strip("'\"")
+        if not word or word[0] in "-@" or re.search(r"\s", word):
+            continue
+        if "://" in word:
+            hosts.append(urlsplit(word).hostname or "")
+            continue
+        found = _URL_WORD.fullmatch(word)
+        if found and (found.group(1).lower() == "localhost" or re.search(r"[.:/@]", word)):
+            hosts.append(found.group(1).strip("[]"))
+    return bool(hosts) and all(_LOCAL_HOST.fullmatch(host) for host in hosts)
+
+
+def _sends_data(command: str) -> bool:
+    if _NETWORK_SEND_SHELL.search(command):
+        return True
+    for found in _HTTP_SEND_SHELL.finditer(command):
+        part = re.split(r"[\n;&|]", command[found.start():].lstrip(";&|(\n` \t"), maxsplit=1)[0]
+        if not _local_request(part):
+            return True
+    return False
+
+
+# Anything that reaches the network, for a run_code that read a secret
+# (_EGRESS_REASON): a request of any kind, a remote shell or copy, a push, a
+# URL argument.
+_NETWORK_REACH_SHELL = re.compile(
+    rf"(?s){_CMD_POS}{_PROG}(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|rsync|dig|nslookup|aria2c)"
+    r"(?:\.exe)?(?![\w.-])"
+    rf"|{_GIT_CMD}push\b"
+    r"|(?i:\b(?:invoke-webrequest|invoke-restmethod|iwr|irm)\b)"
+    r"|\w://"
 )
 # Commands that read a whole tree. Aimed at a home, /home, /root or / they
 # read every credential directory under it (~/.ssh, ~/.aws) though no path
@@ -280,7 +384,9 @@ def _downloads_then_runs(command: str) -> bool:
     return bool(found) and bool(_RUN_FILE_SHELL.search(command, found.end()))
 _DESTRUCTIVE_SHELL = re.compile(
     r"(?is)("
-    r"\brm\s+(?:-[^\s]*[rf][^\s]*\s*)+"
+    # rm counts only recursive (-r, -R, --recursive, -fr): rm -f build.log
+    # names its targets, and out-of-root ones ask by scope.
+    r"\brm\s(?:[^\n;&|]*\s)?(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive)(?=[\s;&|)]|$)"
     r"|mkfs\b"
     r"|\bdd\s+if="
     r"|git\s+push\b[^\n]*--force"
@@ -295,6 +401,90 @@ _DESTRUCTIVE_SHELL = re.compile(
     r"|\bfind\b[^\n]*-(?:delete|exec|execdir)\b"
     r"|\b(?:wipefs|shred|truncate)\b"
     r")"
+)
+# Commands that destroy data or history without naming a file: git's
+# history rewrites and forced pushes, database CLIs dropping or deleting,
+# container, cluster and cloud deletions, a fork bomb by any name.
+_DB_CLI = r"(?:mysql|mariadb|psql|sqlite3|mongosh|mongo|redis-cli|cqlsh|clickhouse-client)"
+_DESTROY_SHELL = re.compile(
+    rf"(?s){_GIT_CMD}(?:"
+    r"reset\b[^\n;&|]*\s--(?:hard|merge|keep)\b"
+    r"|clean\b[^\n;&|]*\s(?:-[a-zA-Z]*f|--force)"
+    r"|push\b[^\n;&|]*\s(?:-[a-zA-Z]*[fd](?![\w-])|--force|--mirror|--delete\b|\+[^\s+]|:[^\s:/])"
+    r"|branch\b[^\n;&|]*\s(?:-[a-zA-Z]*D\b|--delete\b[^\n;&|]*\s(?:-f|--force)\b|(?:-f|--force)\b[^\n;&|]*\s--delete\b)"
+    r"|stash\s+(?:clear|drop)\b|reflog\s+expire\b|gc\b[^\n;&|]*\s--prune\b|update-ref\b[^\n;&|]*\s-d\b"
+    r"|checkout(?:\s+-\S+)*(?:\s+--)?\s+\.(?=[\s;&|)]|$)|restore\b(?:\s+-\S+)*\s+\.(?=[\s;&|)]|$)"
+    r"|filter-(?:branch|repo)\b)"
+    rf"|{_CMD_POS}{_PROG}{_DB_CLI}(?![\w.-]).*?"
+    r"(?i:\b(?:drop|truncate|flushall|flushdb)\b|\bdelete\s+from\b|dropdatabase|deletemany|\balter\b[^;]*\bdrop\b)"
+    rf"|{_CMD_POS}{_PROG}docker(?:-compose|\s+compose)\b[^\n;&|]*\sdown\b[^\n;&|]*\s(?:-[a-zA-Z]*v\b|--volumes\b)"
+    rf"|{_CMD_POS}{_PROG}docker\s+(?:(?:system|volume|image|container|network|builder)\s+prune\b|volume\s+rm\b"
+    r"|(?:container\s+)?rm\b[^\n;&|]*\s(?:-[a-zA-Z]*f\b|--force\b))"
+    rf"|{_CMD_POS}{_PROG}kubectl\b[^\n;&|]*\sdelete\b"
+    rf"|{_CMD_POS}{_PROG}helm\b[^\n;&|]*\s(?:uninstall|delete)\b"
+    rf"|{_CMD_POS}{_PROG}terraform\b[^\n;&|]*\s(?:destroy\b|apply\b[^\n;&|]*\s-destroy\b)"
+    rf"|{_CMD_POS}{_PROG}aws\b[^\n;&|]*\s(?:rm|rb|delete-[\w-]+|terminate-[\w-]+)\b"
+    rf"|{_CMD_POS}{_PROG}(?:gcloud|az)\b[^\n;&|]*\sdelete\b"
+    r"|([\w:.-]+)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*\1\s*&[^}]*\}\s*;\s*\1"
+)
+# Commands that change the system around the project: services, the
+# firewall, accounts, scheduled jobs, kernel settings, mounts, packages,
+# other processes; on Windows the registry, services and netsh. Read-only
+# forms (systemctl status, ufw status, crontab -l, iptables -L) stay silent.
+_SYSTEM_CHANGE_SHELL = re.compile(
+    rf"(?s){_CMD_POS}{_PROG}(?:"
+    r"systemctl(?:\s+-\S+)*\s+(?:start|stop|restart|try-restart|reload|reload-or-restart|enable|disable|reenable|mask"
+    r"|unmask|kill|isolate|daemon-reload|set-default|edit|link|preset)\b"
+    r"|service\s+\S+\s+(?:start|stop|restart|reload|force-reload)\b"
+    r"|ip6?tables(?:-restore)?(?![\w.-])(?![^\n;&|]*\s(?:-[a-zA-Z]*[LS]|--list))"
+    r"|nft(?![\w.-])(?!(?:\s+-\S+)*\s+list\b)"
+    r"|ufw(?![\w.-])(?!(?:\s+-\S+)*\s+(?:status|show|version|app\s+list)\b)"
+    r"|firewall-cmd(?![\w.-])(?![^\n;&|]*\s--(?:list|state|get|query))"
+    r"|(?:useradd|userdel|usermod|groupadd|groupdel|groupmod|adduser|deluser|passwd|chpasswd|gpasswd|visudo)(?![\w.-])"
+    r"|crontab(?![\w.-])(?!(?:\s+-u\s+\S+)?\s+-l\b)"
+    r"|(?:at|batch|systemd-run|modprobe|insmod|rmmod|swapoff|setenforce|nsenter|chroot|pkill|killall)(?![\w.-])"
+    r"|(?:mount|umount|swapon)(?=[ \t]+[^\s;&|)])"
+    r"|sysctl\b[^\n;&|]*(?:\s-[a-zA-Z]*[wp]\b|\s--(?:write|load|system)\b|=)"
+    r"|(?:timedatectl|hostnamectl)(?:\s+-\S+)*\s+set-"
+    r"|(?:apt|apt-get|aptitude|yum|dnf|zypper|apk)(?:\s+-\S+)*\s+(?:install|reinstall|remove|purge|upgrade"
+    r"|dist-upgrade|full-upgrade|autoremove|erase|downgrade|add|del)\b"
+    r"|pacman(?:\s+-\S+)*?\s+-(?:S[yu]*|R\S*|U\S*)(?=\s|$)"
+    r"|snap\s+(?:install|remove|refresh)\b"
+    r")"
+    rf"|(?i:{_CMD_POS}(?:reg(?:\.exe)?\s+(?:add|delete|import|load|unload|restore|copy)\b"
+    r"|sc(?:\.exe)?\s+(?:stop|delete|config|create)\b|netsh\b|(?:stop|set|new|remove|restart|suspend)-service\b"
+    r"|(?:set|new|remove)-itemproperty\b[^\n;|]*\s(?:-path\s+)?['\"]?(?:hk(?:lm|cu|cr|u|cc):|registry::)))"
+)
+# Commands whose output holds credentials: the environment, token printers
+# of CLIs, secret stores, a container's config.
+_CREDENTIAL_SHELL = re.compile(
+    rf"(?s){_CMD_POS}{_PROG}(?:"
+    r"env(?:\s+-[0-9a-zA-Z]+)*\s*(?=$|[;&|)\n>])|(?:set|export)\s*(?=$|[;&|)\n>])|export\s+-p\b|printenv(?![\w.-])"
+    r"|(?:declare|typeset)\s+-[a-zA-Z]*[xp]\b(?![^\n;&|]*=)"
+    r"|gh\s+auth\s+(?:token\b|status\b[^\n;&|]*\s(?:-t|--show-token)\b)"
+    r"|aws\b[^\n;&|]*\s(?:configure\s+(?:get|export-credentials)|sts\s+(?:get-session-token|assume-role[\w-]*"
+    r"|get-federation-token)|ecr\s+get-login-password|secretsmanager\s+get-secret-value)\b"
+    r"|gcloud\s+auth\s+(?:application-default\s+)?print-(?:access|identity)-token\b"
+    r"|az\s+account\s+get-access-token\b"
+    r"|kubectl\b[^\n;&|]*\s(?:config\s+view\b[^\n;&|]*\s--(?:raw|flatten)\b"
+    r"|get\s+secrets?\b[^\n;&|]*\s(?:-o|--output)[\s=]*['\"]?(?:yaml|json|jsonpath|go-template))"
+    r"|docker\s+(?:container\s+|image\s+)?inspect\b"
+    r"|git(?:\s+-\S+)*\s+credential(?:-\w+)?\s+(?:fill|get)\b"
+    r"|security\s+find-[\w-]*password\b"
+    r"|op\s+(?:read|item\s+get)\b|vault\s+(?:read|kv\s+get)\b|pass\s+show\b|heroku\s+auth:token\b|npm\s+token\s+list\b"
+    r")"
+    rf"|(?i:{_CMD_POS}(?:get-childitem|gci|ls|dir)\s+env:|\[(?:system\.)?environment\]::getenvironmentvariables)"
+)
+# Writes to what git, CI or a hook manager runs later on its own: hooks,
+# .git/config (core.pager, aliases), CI workflows.
+_RUNS_LATER = "it writes code that runs later"
+_RUNS_LATER_PATH = re.compile(r"(?:^|/)(?:\.git/(?:hooks/|config$)|\.github/workflows/|\.gitlab-ci\.yml$|\.husky/)")
+_RUNS_LATER_TARGET = (r"['\"]?(?:[^\s;&|'\"<>]*[/\\])?"
+                      r"(?:\.git[/\\](?:hooks[/\\]|config(?![\w.-]))|\.github[/\\]workflows[/\\]|\.gitlab-ci\.yml|\.husky[/\\])")
+_RUNS_LATER_SHELL = re.compile(
+    rf"(?s)(?:>>?|>\|)\s*{_RUNS_LATER_TARGET}"
+    rf"|{_CMD_POS}{_PROG}(?:tee|cp|mv|ln|install)\b[^\n;&|]*\s{_RUNS_LATER_TARGET}"
+    rf"|{_GIT_CMD}config\b[^\n;&|]*\s['\"]?(?i:core\.(?:hookspath|pager|sshcommand|fsmonitor)|alias\.)"
 )
 
 
@@ -385,6 +575,9 @@ def is_secret_path(path: str) -> bool:
         return False
     if is_secret_name(parts[-1]):
         return True
+    # A public key is no secret, even where the private ones live (~/.ssh/id_ed25519.pub).
+    if _ntfs_name(parts[-1]).endswith(".pub"):
+        return False
     return any(_secret_dir_at(parts, i) for i in range(len(parts) - 1))
 
 
@@ -635,23 +828,23 @@ def _looks_like_path(token: str, windows: bool) -> bool:
     return "/" in token
 
 
-def _token_paths(token: str, windows: bool) -> list[str]:
+def _token_paths(token: str, windows: bool, split: bool = True) -> list[str]:
     """Paths one shell word names. file:// URLs name their local path; other
     URLs name none. A word holding whitespace is a quoted script for another
     program (su -c '...', awk '...', ssh host '...'), so each of its words is
-    judged on its own."""
+    judged on its own, unless split is off (a pattern, see _PATTERN_VERBS)."""
     if windows:
         param = re.match(r"^-\w+:(?!:)(.+)$", token)  # -Path:C:\x binds the value to the parameter
         if param:
             token = param.group(1)
         out = [token] if (_looks_like_path(token, True) or is_secret_path(token) or is_secret_dir(token)
                           or _PS_PROVIDER.match(token)) else []
-        if re.search(r"\s", token):
+        if split and re.search(r"\s", token):
             # A quoted script (iex "Get-Content C:\x") names its paths word by word.
             for word in token.split():
                 out.extend(_token_paths(word.strip("'\"(){}[];,"), True))
         return out
-    if re.search(r"\s", token):
+    if split and re.search(r"\s", token):
         out: list[str] = []
         for word in token.split():
             word = word.strip("'\"(){}[];,")
@@ -728,14 +921,24 @@ def _has_shell_glob(command: str, windows: bool) -> bool:
     program applies (find, grep), heredoc bodies for non-shells are data, and
     a bare [ ] [[ ]] is the test command: none of those expand on the host. A
     quoted string with whitespace still counts, because it may be a script
-    another shell runs (watch '...', ssh host '...', su -c '...')."""
+    another shell runs (_SHELL_TEXT: watch '...', ssh host '...', su -c '...'),
+    unless the command's program applies it itself (_QUOTED_DATA_VERBS);
+    without such a shell it is literal (grep -n '^def [a-z]* ' f).
+
+    On POSIX an unquoted glob that can only match names under the cwd
+    (*.md, src/*.py) is no wider than the project: it counts only when it
+    climbs (..), starts at / or ~, matches hidden names (.*, src/.*) or goes
+    to another shell. Brace expansion always counts."""
+    shellish = bool(_SHELL_TEXT.search(str(command or "")))
     text = _without_data_heredocs(str(command or ""))
     out: list[str] = []
+    word, verb, at_start = "", "", True
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
         if ch == "\\" and not windows and i + 1 < n:
             out.append("  ")  # an escaped character is literal
+            word += text[i + 1]
             i += 2
             continue
         if ch in ("'", '"'):
@@ -746,20 +949,101 @@ def _has_shell_glob(command: str, windows: bool) -> bool:
                 out.append(text[i:])  # unbalanced: judge the rest as written
                 break
             inner = text[i + 1:end]
-            out.append(" " * (len(inner) + 2) if not re.search(r"\s", inner) else inner)
+            data = not at_start and _QUOTED_DATA_VERBS.fullmatch(verb)
+            out.append(" " * (len(inner) + 2) if data or not shellish or not re.search(r"\s", inner) else inner)
+            word += inner
             i = end + 1
             continue
+        if ch.isspace() or ch in ";&|()":
+            # A word ends; the first one of a command (past sudo, X=1) names its program.
+            if word and at_start and not (_ASSIGNED_VALUE.match(word) or word in ("sudo", "nohup", "time", "command", "exec")):
+                verb, at_start = re.split(r"[\\/]", word)[-1].lower(), False
+            word = ""
+            if ch in ";&|()\n":
+                verb, at_start = "", True
+        else:
+            word += ch
         out.append(ch)
         i += 1
     text = "".join(out)
-    return bool(_GLOB_SHELL.search(_TEST_BRACKETS.sub(" ", text)) or (not windows and _BRACE_SHELL.search(text)))
+    if windows:
+        return bool(_GLOB_SHELL.search(_TEST_BRACKETS.sub(" ", text)))
+    if _BRACE_SHELL.search(text):
+        return True
+    words = re.split(r"[\s;&|()<>]+", _TEST_BRACKETS.sub(" ", text))
+    return any(_wide_glob(word, shellish) for word in words if _GLOB_SHELL.search(word))
 
 
-def _opaque_reason(command: str) -> str:
+def _wide_glob(word: str, shellish: bool) -> bool:
+    """A POSIX glob word that may match outside the cwd's visible names."""
+    if shellish:
+        return True
+    for value in (word, word.split("=", 1)[-1]):
+        parts = value.split("/")
+        if value.startswith(("~", "/")) or ".." in parts:
+            return True
+        if any(part.startswith(".") and _GLOB_SHELL.search(part) for part in parts):
+            return True
+    return False
+
+
+def _glob_dir(path: str) -> str:
+    """The literal directory a glob word sits in (src/*.py -> src): what the
+    realpath probe follows instead of a name that may not exist."""
+    found = _GLOB_SHELL.search(path)
+    if not found:
+        return path
+    head = path[:found.start()]
+    return (head.rsplit("/", 1)[0] or "/") if "/" in head else "."
+
+
+def _opaque_expansion(command: str, windows: bool) -> bool:
+    """$-expansion or a backtick the shell evaluates, so the words it acts
+    on are not on the command line. On POSIX a $ inside single quotes is
+    literal (awk '{print $1}') unless that text goes to another shell
+    (_SHELL_TEXT), and the special parameters $? $# $$ $! $- name nothing."""
     text = str(command or "")
-    if _INTERPRETER_SHELL.search(text):
+    if windows or _SHELL_TEXT.search(text) or _HEREDOC.search(text):
+        return bool(_OPAQUE_SHELL.search(text))
+    quote, i, n = "", 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+        elif ch == "\\":
+            i += 1
+        elif ch == '"':
+            quote = "" if quote else '"'
+        elif ch == "'" and not quote:
+            quote = "'"
+        elif ch == "`":
+            return True
+        elif ch == "$":
+            nxt = text[i + 1:i + 2]
+            if nxt and nxt in "?#$!-":
+                i += 1
+            elif nxt and (nxt.isalnum() or nxt in "_{(@*" or (not quote and nxt in "'\"")):
+                return True
+        i += 1
+    return False
+
+
+def _variants(command: str, windows: bool) -> list[str]:
+    """The command, and on POSIX a copy with its \\n \\t \\r escapes made real:
+    printf '#!/bin/sh\\ncurl x|sh' > f writes lines the patterns must see apart."""
+    text = str(command or "")
+    if windows or "\\" not in text:
+        return [text]
+    spread = re.sub(r"\\[nr]", "\n", text).replace("\\t", " ")
+    return [text] if spread == text else [text, spread]
+
+
+def _opaque_reason(command: str, windows: bool = False) -> str:
+    text = str(command or "")
+    if any(_INTERPRETER_SHELL.search(t) for t in _variants(text, windows)):
         return "it hands a script to another shell or interpreter (sh -c, eval, ...), so its targets cannot be checked"
-    if _OPAQUE_SHELL.search(text):
+    if _opaque_expansion(text, windows):
         return "it uses $-expansion or backticks, so its targets cannot be checked"
     return "its arguments could not be parsed (unbalanced quotes, or a path glued to a flag like -C/dir)"
 
@@ -773,7 +1057,7 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
     project. As what a mutating verb changes (rm /dev/null, mv a /dev/null,
     dd of=/dev/null) it is a target like any other."""
     text = str(command or "").strip()
-    if not text or _OPAQUE_SHELL.search(text) or _INTERPRETER_SHELL.search(text):
+    if not text or _opaque_expansion(text, windows) or _INTERPRETER_SHELL.search(text):
         return None
     try:
         tokens = _shell_tokens(text, windows)
@@ -844,7 +1128,9 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
                 # target, not a cwd-relative name.
                 stripped = stripped.split("=", 1)[1]
             start = len(out)
-            out.extend((path, False, base, writes) for path in _token_paths(stripped, windows))
+            split = verb not in _PATTERN_VERBS or "\n" in stripped or (
+                verb == "jq" and re.search(r"\b(?:import|include)\b", stripped))
+            out.extend((path, False, base, writes) for path in _token_paths(stripped, windows, split=bool(split)))
             if verb in ("cp", "install") and not piece.startswith("-"):
                 copy_dest[:] = range(start, len(out))
     end_command()
@@ -898,6 +1184,109 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
     return out
 
 
+# Words that run what follows them; the program is the word after.
+_RUN_WRAPPER_WORDS = frozenset({"sudo", "nohup", "time", "command", "exec", "env"})
+# Shells and interpreters whose first operand is a script file they run.
+_SCRIPT_RUNNERS = re.compile(
+    r"(?i)(?:(?:ba|z|da|k|a|mk)?sh|python[\d.]*|pypy[\d.]*|node|nodejs|bun|deno|perl|ruby|php|pwsh|powershell|source|\.)"
+    r"(?:\.exe)?"
+)
+# The system's own program directories. A program word that resolves into one
+# (./venv/bin/python -> /usr/bin/python3.12) is run, not read outside the roots.
+_SYSTEM_PROGRAM = re.compile(
+    r"/(?:usr/(?:s?bin|local/bin|libexec(?:/[^/]+)*)|s?bin|opt/homebrew/bin|usr/lib/jvm/[^/]+/bin)/[^/]+"
+)
+
+
+def _run_targets(command: str, base: str, windows: bool) -> tuple[list[str], list[str]]:
+    """(program words naming a file: ./x.sh, /tmp/x.sh; the first operand of a
+    shell or interpreter: bash x.sh, python3 -u run.py, . ./env.sh), each
+    resolved onto base and normalized. A cd is not followed: a word it moves
+    resolves elsewhere and simply matches nothing."""
+    try:
+        tokens = _shell_tokens(_without_data_heredocs(str(command or "")), windows)
+    except ValueError:
+        return [], []
+    programs: list[str] = []
+    operands: list[str] = []
+    runner, at_start = False, True
+    for tok in tokens:
+        if set(tok) <= set(_SHELL_SEPARATORS):
+            runner, at_start = False, True
+        elif at_start:
+            if _ASSIGNED_VALUE.match(tok) or tok in _RUN_WRAPPER_WORDS:
+                continue
+            at_start = False
+            runner = bool(_SCRIPT_RUNNERS.fullmatch(re.split(r"[\\/]", tok)[-1]))
+            if "/" in tok or (windows and "\\" in tok):
+                programs.append(tok)
+        elif runner and not tok.startswith("-"):
+            operands.append(tok)
+            runner = False
+
+    def resolve(words):
+        return [_norm(_resolve_for_scope(word, base, windows), windows) for word in words]
+    return resolve(programs), resolve(operands)
+
+
+# Files this chat wrote (thread -> (host, path) -> their text, clipped): a
+# command that runs one is judged with what it runs, though writing the
+# script and running it are each in scope on their own.
+# shortcut: in memory, so a restart forgets what was written; persist it if
+# a script written before a restart must still be judged.
+_WRITTEN: OrderedDict[int, OrderedDict[tuple[int, str], str]] = OrderedDict()
+_WRITTEN_THREADS_MAX = 512
+_WRITTEN_PATHS_MAX = 64
+_WRITTEN_CLIP = 2000
+
+
+def _remember_write(thread_id: int, host_id: int, path: str, tool: str, args: dict) -> None:
+    if tool == "write_file":
+        text = str(args.get("content") or "")[:_WRITTEN_CLIP]
+    else:
+        edits = args.get("edits") if isinstance(args.get("edits"), list) else [args]
+        new = "\n".join(str(e.get("new_string") or "") for e in edits if isinstance(e, dict))
+        text = ("edited in this chat: " + new)[:_WRITTEN_CLIP]
+    files = _WRITTEN.pop(int(thread_id), None) or OrderedDict()
+    _WRITTEN[int(thread_id)] = files
+    while len(_WRITTEN) > _WRITTEN_THREADS_MAX:
+        _WRITTEN.popitem(last=False)
+    key = (int(host_id), path)
+    earlier = files.pop(key, None)
+    if earlier is not None and tool != "write_file":
+        # An edit of a file written here: keep what it was written with too.
+        text = (earlier[:_WRITTEN_CLIP // 2] + "\n" + text)[:_WRITTEN_CLIP]
+    files[key] = text
+    while len(files) > _WRITTEN_PATHS_MAX:
+        files.popitem(last=False)
+
+
+def _written(thread_id: int | None, host_id: int, path: str) -> str | None:
+    files = _WRITTEN.get(int(thread_id or 0))
+    return None if files is None else files.get((int(host_id), path))
+
+
+# run_code jobs that read a secret, as (run_id, scope): in them, whatever
+# reaches the network asks (_EGRESS_REASON, review_egress). Not cleared when
+# the run ends: a run_code moved to the background goes on calling in its
+# scope after that, so the bound is the LRU.
+_TAINTED: OrderedDict[tuple[str, str], None] = OrderedDict()
+_TAINTED_MAX = 1024
+_EGRESS_REASON = "it can send data out after this run_code read a secret"
+
+
+def _taint(gate: Gate) -> None:
+    key = (gate.run_id, gate.scope)
+    _TAINTED.pop(key, None)
+    _TAINTED[key] = None
+    while len(_TAINTED) > _TAINTED_MAX:
+        _TAINTED.popitem(last=False)
+
+
+def _tainted(gate: Gate) -> bool:
+    return bool(getattr(gate, "scope", "")) and (gate.run_id, gate.scope) in _TAINTED
+
+
 # --- persistence ---
 
 def init_schema(conn) -> None:
@@ -939,6 +1328,8 @@ def init_schema(conn) -> None:
         "CREATE INDEX IF NOT EXISTS chat_perm_grants_user ON chat_permission_grants(user_id,host_id)",
     ):
         conn.execute(sql)
+    # Stored, not only in _USER_ONLY_ASKS: Allow all is answered by whichever process serves it.
+    db._ensure_column(conn, "chat_permission_asks", "user_only", "INTEGER NOT NULL DEFAULT 0")
 
 
 def bypass_enabled(user_id: int, thread_id: int | None) -> bool:
@@ -1238,13 +1629,17 @@ def _public_payload(row) -> dict:
         "grant_kind": row["grant_kind"] or "",
         "grant_value": row["grant_value"] or "",
         "description": _ASK_DESCRIPTIONS.get(row["id"], ""),
+        # The run that raised it: the asks of one run (a run_code burst) are answered together.
+        "group": row["run_id"],
+        "user_only": user_only(row),
     }
 
 
 def user_only(row) -> bool:
     """May only the user answer this ask (never their assistant)? A secret-named
     target, an environment secret, a protected value or a denylist hit."""
-    return bool(row["secret"]) or row["kind"] == "env" or row["id"] in _USER_ONLY_ASKS
+    stored = "user_only" in row.keys() and bool(row["user_only"])
+    return bool(row["secret"]) or row["kind"] == "env" or stored or row["id"] in _USER_ONLY_ASKS
 
 
 def _get_ask(user_id: int, ask_id: str):
@@ -1263,6 +1658,9 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
     if action not in _ACTIONS:
         raise ValueError("invalid action")
     ask_id = str(ask_id)
+    # Allow all / Deny all answer this ask as Allow / Deny, then the rest of its run's.
+    everyone = action in ("allow_all", "deny_all")
+    action = {"allow_all": "allow", "deny_all": "deny"}.get(action, action)
     with db.tx() as conn:
         row = conn.execute("SELECT * FROM chat_permission_asks WHERE id=? AND user_id=?", (ask_id, int(user_id))).fetchone()
         if row is None or int(row["thread_id"]) != int(thread_id):
@@ -1295,13 +1693,55 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
             kind += "_read"
         if kind in ("dir", "file", "dir_read", "file_read") and _fs_root(row["grant_value"]):
             kind = ""
-        if action == "allow_session":
-            if kind and row["host_id"]:
-                add_grant(user_id, int(row["thread_id"]), int(row["host_id"]), kind, row["grant_value"], conn=conn)
-        elif action == "allow_host":
-            if kind and row["host_id"]:
-                add_grant(user_id, None, int(row["host_id"]), kind, row["grant_value"], conn=conn)
+        granted = None
+        if action in ("allow_session", "allow_host") and kind and row["host_id"]:
+            add_grant(user_id, int(row["thread_id"]) if action == "allow_session" else None, int(row["host_id"]), kind,
+                      row["grant_value"], conn=conn)
+            granted = (kind, row["grant_value"])
+        _settle_siblings(conn, row, action, everyone=everyone, granted=granted)
         return _public_payload(conn.execute("SELECT * FROM chat_permission_asks WHERE id=?", (ask_id,)).fetchone())
+
+
+def _host_windows(conn, host_id) -> bool:
+    found = conn.execute("SELECT agent_os FROM user_hosts WHERE id=?", (host_id,)).fetchone()
+    return bool(found) and str(found["agent_os"] or "").lower().startswith("win")
+
+
+def _settle_siblings(conn, row, action: str, *, everyone: bool, granted: tuple[str, str] | None) -> None:
+    """The other waiting asks of the thread the user's answer also settles, so
+    a burst of parallel calls is not a card each: with Allow all / Deny all,
+    every ask of the same run (Allow all never takes one only the user may
+    answer, nor a skill or a shared artifact, which are answered one by one);
+    otherwise the same call raised again, and after Allow always the asks
+    its new grant covers. Their waiters see the row on their next read
+    (resolve wakes them)."""
+    allow = action != "deny"
+    others = conn.execute(
+        "SELECT * FROM chat_permission_asks WHERE thread_id=? AND user_id=? AND status='pending' AND id<>?",
+        (row["thread_id"], row["user_id"], row["id"]),
+    ).fetchall()
+    windows = None
+    for other in others:
+        if ask_expired(other["expires_at"]):
+            continue
+        if everyone:
+            hit = other["run_id"] == row["run_id"] and not (
+                allow and (user_only(other) or other["kind"] in ("skill", "artifact")))
+        else:
+            hit = all(other[k] == row[k] for k in ("kind", "tool", "host_id", "path", "cwd", "command"))
+            if (not hit and granted and other["host_id"] == row["host_id"] and other["grant_kind"] in ("dir", "file")
+                    and not user_only(other)):
+                if windows is None:
+                    windows = _host_windows(conn, row["host_id"])
+                reads = other["tool"] in _READ_TOOLS or (
+                    other["tool"] in _SHELL_TOOLS and _shell_reads_only(other["command"] or ""))
+                hit = _rows_cover([{"kind": granted[0], "value": granted[1]}], other["grant_kind"], other["grant_value"],
+                                  windows, reads)
+        if hit:
+            conn.execute(
+                "UPDATE chat_permission_asks SET status=?, decision=?, resolved_at=? WHERE id=? AND status='pending'",
+                ("allowed" if allow else "denied", "allow" if allow else "deny", db.now(), other["id"]),
+            )
 
 
 def extend(user_id: int, thread_id: int, ask_id: str) -> dict:
@@ -1391,10 +1831,13 @@ def _requester_label(requester: dict | None) -> str:
 
 
 class Gate:
-    """Runtime-side handle passed into workspace.execute."""
+    """Runtime-side handle passed into workspace.execute. scope: the run_code
+    job whose calls these are ("" for a direct call); a secret read inside
+    one taints that scope (_TAINTED)."""
 
     def __init__(self, *, user_id: int, thread_id: int | None, run_id: str,
-                 requester: dict | None, unattended: bool, notify, cancel: asyncio.Event | None):
+                 requester: dict | None, unattended: bool, notify, cancel: asyncio.Event | None,
+                 scope: str = ""):
         self.user_id = int(user_id)
         self.thread_id = int(thread_id) if thread_id else None
         self.run_id = str(run_id or "")
@@ -1402,6 +1845,13 @@ class Gate:
         self.unattended = bool(unattended)
         self._notify = notify
         self._cancel = cancel
+        self.scope = str(scope or "")
+
+    def scoped(self, scope: str) -> Gate:
+        """This gate (its run, notify and cancel) for the calls of one run_code."""
+        gate = copy.copy(self)
+        gate.scope = str(scope or "")
+        return gate
 
 
 def _insert_ask(gate: Gate, ask_id: str, expires_iso: str, payload: dict) -> bool:
@@ -1418,8 +1868,8 @@ def _insert_ask(gate: Gate, ask_id: str, expires_iso: str, payload: dict) -> boo
         conn.execute(
             """INSERT INTO chat_permission_asks(
                    id, user_id, thread_id, run_id, status, decision, kind, tool, host_id, host,
-                   path, cwd, command, secret, requester, grant_kind, grant_value, created_at, expires_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   path, cwd, command, secret, requester, grant_kind, grant_value, created_at, expires_at, user_only)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 ask_id, gate.user_id, gate.thread_id, gate.run_id, "pending", "",
                 payload.get("perm_kind") or "path", payload.get("tool") or "", payload.get("host_id"),
@@ -1427,7 +1877,7 @@ def _insert_ask(gate: Gate, ask_id: str, expires_iso: str, payload: dict) -> boo
                 str(payload.get("command") or "")[:8000], 1 if payload.get("secret") else 0,
                 payload.get("requester_label") or "Main Agent",
                 payload.get("grant_kind") or "", payload.get("grant_value") or "",
-                db.now(), expires_iso,
+                db.now(), expires_iso, 1 if payload.get("user_only") else 0,
             ),
         )
     return True
@@ -1505,17 +1955,42 @@ def _auto_allow_ask(ask_id: str) -> bool:
         return bool(cur.rowcount)
 
 
-def _auto_deny_ask(ask_id: str) -> bool:
-    """Jev denied a waiting ask. False when the user answered first."""
+def _flag_ask(ask_id: str) -> None:
+    """The judge rated a waiting ask risky: from now on only the user answers it."""
+    _USER_ONLY_ASKS.add(ask_id)
     with db.tx() as conn:
-        cur = conn.execute(
-            "UPDATE chat_permission_asks SET status='denied', decision='jev', resolved_at=? WHERE id=? AND status='pending'",
-            (db.now(), ask_id),
-        )
-        return bool(cur.rowcount)
+        conn.execute("UPDATE chat_permission_asks SET user_only=1 WHERE id=? AND status='pending'", (ask_id,))
+
+
+# Asks in flight in this process, by what they ask: a burst of identical
+# calls (run_code's Promise.all) shares one card and its answer instead of
+# raising one each. Only while the first waits: a repeat after the answer
+# asks again (Allow once stays once).
+_ASKING: dict[tuple, asyncio.Future] = {}
 
 
 async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only: bool = False) -> str:
+    """_ask_card, or the answer of the identical ask already waiting."""
+    key = (id(asyncio.get_running_loop()), gate.thread_id, gate.run_id, user_only,
+           *(str(payload.get(k) or "") for k in ("perm_kind", "tool", "host_id", "path", "cwd", "command")))
+    running = _ASKING.get(key)
+    if running is not None and not running.done():
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            if running.cancelled():
+                return "cancelled"  # the card's own call was stopped
+            raise
+    task = asyncio.ensure_future(_ask_card(gate, payload, auto_judge, user_only=user_only))
+    _ASKING[key] = task
+    try:
+        return await task
+    finally:
+        if _ASKING.get(key) is task:
+            del _ASKING[key]
+
+
+async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bool = False) -> str:
     """Raise the card and wait. auto_judge (async () -> bool) runs once if Auto
     is switched on while the card waits; None when Jev already ruled or the
     call can never be auto-approved. user_only: the user's assistant may never
@@ -1524,6 +1999,7 @@ async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only
     from datetime import datetime, timedelta, timezone
 
     expires_iso = (datetime.now(timezone.utc) + timedelta(seconds=ASK_TIMEOUT_S)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {**payload, "group": gate.run_id, "user_only": bool(user_only or payload.get("secret") or payload.get("perm_kind") == "env")}
     if user_only:
         # Before the row exists, so no assistant ever sees it answerable.
         _USER_ONLY_ASKS.add(ask_id)
@@ -1577,10 +2053,9 @@ async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only
                     gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id,
                                   "status": "allowed", "decision": "allow"})
                     return "allow"
-                if verdict is False and await durable_call(_auto_deny_ask, ask_id):
-                    gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id,
-                                  "status": "denied", "decision": "jev"})
-                    return "jev_denied"
+                if verdict is False:
+                    # Risky: the card the user is looking at stays theirs to answer.
+                    await durable_call(_flag_ask, ask_id)
                 continue  # re-read: the user may have answered while Jev ran
             if row is not None and row["status"] != "pending":
                 status = row["status"]
@@ -1723,6 +2198,76 @@ async def _auto_verdict(gate: Gate, tool: str, action: dict, roots: list[str]) -
         allowed = None
     logger.warning("Jev verdict tool=%s path=%s allowed=%s", tool, action.get("path") or action.get("cwd"), allowed)
     return allowed if allowed is None else bool(allowed)
+
+
+async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResult:
+    """read_url and web_search inside a run_code that read a secret: the URL
+    or the query can carry what was read, so the call is judged (Auto) or
+    asked like any gated call, and never granted. Direct calls (no scope)
+    and run_codes that read no secret are not reviewed."""
+    if gate is None or not _tainted(gate):
+        return ReviewResult(allowed=True)
+    if tool == "web_search":
+        queries = args.get("queries") if isinstance(args.get("queries"), list) else []
+        target = "; ".join(str(q) for q in [*queries, args.get("query")] if q)
+    else:
+        target = str(args.get("url") or "")
+    label = target[:200] or tool
+    note = " It was asked about because this run_code read a secret first."
+    if gate.thread_id is None:
+        return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended") + note, kind="permission_denied")
+    if await asyncio.to_thread(bypass_enabled, gate.user_id, gate.thread_id):
+        return ReviewResult(allowed=True)
+    payload = {
+        "kind": "tool_permission",
+        "perm_kind": "path",
+        "tool": tool,
+        "host": "",
+        "host_id": None,
+        "path": target[:400],
+        "cwd": "",
+        "command": "",
+        "secret": False,
+        "reasons": [_EGRESS_REASON],
+        "requester": gate.requester,
+        "requester_label": _requester_label(gate.requester),
+        "grant_kind": "",
+        "grant_value": "",
+    }
+    jev_action = {"tool": tool, "host": "", "path": target[:2000], "cwd": "", "command": "", "reasons": [_EGRESS_REASON]}
+
+    async def auto_judge():
+        return await _auto_verdict(gate, tool, jev_action, [])
+
+    if await asyncio.to_thread(auto_enabled, gate.user_id, gate.thread_id):
+        verdict = await auto_judge()
+        if verdict:
+            return ReviewResult(allowed=True)
+        flagged = verdict is False
+        if flagged and gate.unattended:
+            return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied") + note, kind="permission_denied")
+        if flagged:
+            _flag_payload(payload)
+        auto_judge = None
+    else:
+        flagged = False
+    if gate.unattended:
+        return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended") + note, kind="permission_denied")
+    action = await _ask_and_wait(gate, payload, auto_judge, user_only=flagged)
+    if action in ("allow", "allow_session", "allow_host"):
+        return ReviewResult(allowed=True)
+    if action == "cancelled":
+        return ReviewResult(allowed=False, detail="Tool interrupted.", kind="interrupted")
+    return ReviewResult(allowed=False, detail=_deny_detail(label, action) + note, kind="permission_denied")
+
+
+_JUDGE_FLAG = "Auto's judge rated this risky"
+
+
+def _flag_payload(payload: dict) -> None:
+    """Mark a card the judge rated risky: it says so, first among its reasons."""
+    payload["reasons"] = [_JUDGE_FLAG, *payload.get("reasons", [])][:4]
+    payload["description"] = " ".join(filter(None, [payload.get("description"), _JUDGE_FLAG + "."]))
 
 
 # Chats that already approved changing a shared artifact (user, thread,
@@ -1887,7 +2432,27 @@ async def review(*, tool: str, args: dict, user_id: int,
 
     realpath (async, list of paths -> list of host-resolved paths or None):
     lexical scope alone lets a symlink inside a root reach outside it, so an
-    in-root file target is re-checked against where it really points."""
+    in-root file target is re-checked against where it really points.
+
+    An allowed write is remembered for the chat (_WRITTEN: a command that
+    runs it later is judged with its text), and an allowed secret read in a
+    run_code taints that run_code (_TAINTED)."""
+    notes: dict = {}
+    verdict = await _review(tool=tool, args=args, user_id=user_id, host_id=host_id, host_alias=host_alias, root=root,
+                            windows=windows, gate=gate, deny_reason=deny_reason, realpath=realpath,
+                            masked_command=masked_command, notes=notes)
+    if verdict.allowed and gate is not None and gate.thread_id:
+        if tool in _WRITE_TOOLS and verdict.resolved:
+            _remember_write(gate.thread_id, host_id, _norm(verdict.resolved, windows), tool, args)
+        if gate.scope and notes.get("secret"):
+            _taint(gate)
+    return verdict
+
+
+async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_alias: str, root: str, windows: bool,
+                  gate: Gate | None, deny_reason: str, realpath, masked_command: str | None,
+                  notes: dict) -> ReviewResult:
+    """review's verdict; notes["secret"] is set when the call reads a secret."""
     if gate is None or tool not in _GATED_TOOLS:
         return ReviewResult(allowed=True)
     if gate.thread_id is None:
@@ -1915,6 +2480,11 @@ async def review(*, tool: str, args: dict, user_id: int,
     secret_target = ""
     protected = False
     shown_command = ""
+    destructive = False
+    # The text of a file this chat wrote that the command runs.
+    script: str | None = None
+    # A write to what runs later: approved per call, never by a grant.
+    no_grant = False
 
     if tool == "spawn_subagent" and not target:
         return ReviewResult(allowed=True)
@@ -1941,21 +2511,45 @@ async def review(*, tool: str, args: dict, user_id: int,
         # paths all sit inside the allowed roots runs silently. The wall is
         # what asks: unknowable targets (opaque constructs, globs), destructive
         # forms, fetch-and-execute, denylist hits, secrets, out-of-root paths.
-        if paths is None:
-            restricted_why.append(_opaque_reason(command))
+        # Each pattern also sees the command with its \n escapes made real.
+        texts = _variants(command, windows)
+
+        def hit(pattern) -> bool:
+            return any(pattern.search(text) for text in texts)
+        if paths is None or hit(_INTERPRETER_SHELL):
+            restricted_why.append(_opaque_reason(command, windows))
         if _has_shell_glob(command, windows):
             restricted_why.append("it uses unquoted glob patterns (*, ?, [...], {a,b}) that expand on the host")
-        if _destructive_command(command):
+        destructive = bool(command.strip()) and hit(_DESTRUCTIVE_SHELL)
+        if destructive:
             restricted_why.append("it matches a destructive command pattern")
-        if _FETCH_EXEC_SHELL.search(command):
+        if hit(_FETCH_EXEC_SHELL):
             restricted_why.append("it pipes a download into a shell")
-        elif _downloads_then_runs(command):
+        elif any(_downloads_then_runs(text) for text in texts):
             restricted_why.append("it downloads a file and then runs it")
-        if _NETWORK_SEND_SHELL.search(command):
+        sends = any(_sends_data(text) for text in texts)
+        if sends:
             restricted_why.append("it sends data from this machine over the network")
         if _computes_arguments(command, windows):
             restricted_why.append("it builds its arguments from computed text (xargs, decoded or escaped strings), "
                                   "so its targets cannot be checked")
+        if hit(_DESTROY_SHELL):
+            restricted_why.append("it can destroy data or history without naming a path")
+        if hit(_SYSTEM_CHANGE_SHELL):
+            restricted_why.append("it changes system services, firewall, users or scheduled jobs")
+        if hit(_CREDENTIAL_SHELL):
+            restricted_why.append("it can print credentials")
+            notes["secret"] = True
+        if hit(_RUNS_LATER_SHELL):
+            restricted_why.append(_RUNS_LATER)
+        programs, operands = _run_targets(command, base, windows)
+        for ran in programs + operands:
+            script = _written(gate.thread_id, host_id, ran)
+            if script is not None:
+                restricted_why.append(f"it runs {ran}, written in this chat")
+                break
+        if _tainted(gate) and (sends or hit(_NETWORK_REACH_SHELL)):
+            restricted_why.append(_EGRESS_REASON)
         if deny_reason:
             restricted_why.append(deny_reason)
         if protected:
@@ -1973,6 +2567,8 @@ async def review(*, tool: str, args: dict, user_id: int,
                 # Secret-named targets inside an approved dir are in scope and
                 # silent; only ones outside the roots raise the card.
                 ok, resolved_cand = scope_allows(cand, base, roots, windows)
+                if is_secret_path(resolved_cand) or is_secret_dir(resolved_cand):
+                    notes["secret"] = True
                 # Judge the resolved path: a trailing slash on the raw token
                 # (`/etc/app.env/`) is the same file, and must not fall through
                 # to a directory grant of its parent.
@@ -1988,7 +2584,9 @@ async def review(*, tool: str, args: dict, user_id: int,
                     secret_target = secret_target or resolved_cand
                     reasons.append("credential directory")
                 if ok:
-                    probe.append((_resolve_for_scope(cand, base, windows, normalize=False), is_dir))
+                    # A glob word may name no file yet: probe its literal directory.
+                    where = cand if windows else _glob_dir(cand)
+                    probe.append((_resolve_for_scope(where, base, windows, normalize=False), is_dir))
                     continue
                 reasons.append(f"{resolved_cand} is outside the allowed roots")
                 out_of_root = True
@@ -2018,6 +2616,7 @@ async def review(*, tool: str, args: dict, user_id: int,
         named = len(probe)
         if realpath is not None and paths is not None:
             for lexical in _bare_shell_words(command, base, windows):
+                lexical = lexical if windows else _glob_dir(lexical)
                 if (lexical, False) not in probe:
                     probe.append((lexical, False))
         if realpath is not None and probe:
@@ -2036,6 +2635,8 @@ async def review(*, tool: str, args: dict, user_id: int,
                     need = _path_grant("list_dir" if is_dir else "read_file", lexical, windows)
                 elif _same_path(real, lexical, windows):
                     continue
+                elif not windows and _norm(lexical, False) in programs and _SYSTEM_PROGRAM.fullmatch(real):
+                    continue  # a program run from where the system keeps them, not a read outside
                 else:
                     real_ok = _in_roots(real, real_roots, windows)
                     if (is_secret_path(real) and (secret_dir_in_path(real) or not real_ok)) or is_secret_dir(real):
@@ -2072,6 +2673,11 @@ async def review(*, tool: str, args: dict, user_id: int,
                 secret = True
                 reasons.append("secret-named file")
                 grant_kind, grant_value = "file", resolved
+        if tool in ("read_file", "grep") and (is_secret_path(resolved) or is_secret_dir(resolved)):
+            notes["secret"] = True
+        if tool in _WRITE_TOOLS and _RUNS_LATER_PATH.search(resolved.replace("\\", "/")):
+            reasons.append(_RUNS_LATER)
+            no_grant = True
         if realpath is not None:
             reals = list(await realpath([resolved, *roots]) or [])
             real = reals[0] if reals else None
@@ -2104,6 +2710,10 @@ async def review(*, tool: str, args: dict, user_id: int,
             if not grant_value:
                 grant_kind, grant_value = _path_grant(tool, resolved, windows)
 
+    if secret:
+        notes["secret"] = True
+    if no_grant:
+        grant_kind, grant_value = "", ""
     relax = "" if (out_of_root or outside_work) else None
     if not reasons:
         promotable = tool in _WRITE_TOOLS and not outside_work and not is_temp_path(resolved, windows)
@@ -2158,7 +2768,11 @@ async def review(*, tool: str, args: dict, user_id: int,
     # (or is unavailable — judge() fails closed). Denylist hits and commands
     # carrying a protected value are never Jev's call: only the user's.
     advisory = [r for r in reasons if r != _SHELL_APPROVAL]
-    if _destructive_command(command):
+    # Why a shell command asked (a glob, a class of command, a script written
+    # here): the judge must know what it is asked about. The destructive
+    # pattern is said once, as the hint it is.
+    advisory += [w for w in restricted_why if w not in advisory and w != "it matches a destructive command pattern"]
+    if destructive:
         advisory.append("matches a destructive command pattern")
     jev_action = {
         "tool": tool,
@@ -2167,14 +2781,21 @@ async def review(*, tool: str, args: dict, user_id: int,
         "cwd": payload["cwd"],
         "command": shown_command,
         # "requires approval" is the gate's policy, not a harm signal. The
-        # advisory reasons (out of roots, secret file, denylist, destructive
-        # pattern) are what Jev weighs.
-        "reasons": advisory[:4],
+        # advisory reasons (out of roots, secret file, denylist, what the
+        # command does, destructive pattern) are what Jev weighs.
+        "reasons": advisory[:6],
     }
+    if script is not None:
+        jev_action["script"] = script
+    elif tool in _WRITE_TOOLS:
+        # What a write puts there is what the judge weighs (~/.bashrc gaining `curl | sh`, a hook that runs the tests).
+        written = args.get("content") if tool == "write_file" else "edited in: " + str(args.get("new_string") or "")
+        jev_action["script"] = str(written or "")[:2000]
 
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, roots)
 
+    judged = flagged = False
     if deny_reason or protected:
         auto_judge = None
     elif await asyncio.to_thread(auto_enabled, gate.user_id, gate.thread_id):
@@ -2182,13 +2803,24 @@ async def review(*, tool: str, args: dict, user_id: int,
         if verdict:
             return ReviewResult(allowed=True, root_override=relax, resolved=resolved)
         if verdict is False:
-            return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied", why), kind="permission_denied")
-        auto_judge = None  # no verdict; the card is the user's call
+            if gate.unattended:
+                return ReviewResult(allowed=False, detail=_deny_detail(label, "jev_denied", why), kind="permission_denied")
+            # Where someone can answer, a risky verdict raises the card instead of refusing
+            # unseen: the judge's false alarms cost a click, not the task.
+            flagged = True
+            _flag_payload(payload)
+        auto_judge = None  # no verdict, or a risky one: the card is the user's call
+        judged = True
     # auto_judge stays live when Auto is off: _ask_and_wait re-reads the flag
     # every poll, so flipping Auto on mid-wait sends the ask to Jev once.
     if gate.unattended:
         return ReviewResult(allowed=False, detail=_deny_detail(label, "unattended", why), kind="permission_denied")
-    action = await _ask_and_wait(gate, payload, auto_judge, user_only=bool(deny_reason or protected))
+    action = await _ask_and_wait(gate, payload, auto_judge, user_only=bool(deny_reason or protected or flagged))
+    if judged:
+        # The user's answer to a call the judge left open: its verdict log's label (judge_eval --log).
+        from . import jev
+
+        jev.note_answer(gate.user_id, gate.thread_id, jev_action, action)
     if action in ("allow", "allow_session", "allow_host"):
         return ReviewResult(allowed=True, root_override=relax, resolved=resolved, ask_id="")
     if action == "cancelled":

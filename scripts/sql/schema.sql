@@ -230,6 +230,7 @@ CREATE TABLE `chat_permission_asks` (
   `created_at` longtext NOT NULL,
   `expires_at` longtext NOT NULL,
   `resolved_at` longtext DEFAULT NULL,
+  `user_only` bigint(20) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `chat_perm_asks_run` (`run_id`(191)),
   KEY `chat_perm_asks_thread` (`thread_id`,`status`(191)),
@@ -573,6 +574,33 @@ CREATE TABLE `host_pairings` (
   KEY `host_pairings_code_hash` (`code_hash`(64)),
   CONSTRAINT `fk_host_pairings_0` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `judge_verdicts` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) NOT NULL,
+  `thread_id` bigint(20) DEFAULT NULL,
+  `created_at` varchar(32) NOT NULL,
+  `judge` varchar(8) NOT NULL DEFAULT '',
+  `model` varchar(255) NOT NULL DEFAULT '',
+  `tool` varchar(64) NOT NULL DEFAULT '',
+  `target` text NOT NULL,
+  `reasons` text NOT NULL,
+  `p_dangerous` double DEFAULT NULL,
+  `p_secrets` double DEFAULT NULL,
+  `verdict` varchar(8) NOT NULL,
+  `ms` bigint(20) NOT NULL DEFAULT 0,
+  `cached` tinyint(4) NOT NULL DEFAULT 0,
+  `answer` varchar(16) NOT NULL DEFAULT '',
+  `action_hash` char(64) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `judge_verdicts_user` (`user_id`,`created_at`),
+  KEY `judge_verdicts_thread` (`thread_id`,`action_hash`),
+  KEY `judge_verdicts_created` (`created_at`),
+  CONSTRAINT `judge_verdicts_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `judge_verdicts_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;

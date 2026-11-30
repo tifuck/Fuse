@@ -169,6 +169,7 @@ function initState() {
       reasoningDefault: model.reasoning_default || "",
       contextWindow: Number(model.context_window) || 0,
       image: typeof model.image === "boolean" ? model.image : null,
+      codeOnly: typeof model.code_only === "boolean" ? model.code_only : null,
     }))
   );
   S.modelsById = new Map(S.allModels.map((model) => [model.id, model]));

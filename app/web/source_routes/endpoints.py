@@ -95,9 +95,9 @@ async def _save(request: Request, source_id: int | None):
     except EndpointError as exc:
         return _answer(str(exc))
     checks = await endpoints.run_checks(settings_, secrets)
-    if not checks or not checks[0]["ok"]:
-        return JSONResponse({"error": "That address does not resolve only to public addresses.", "checks": checks},
-                            status_code=400)
+    if not endpoints.checks_pass(checks):
+        return JSONResponse({"error": "The test chat has to answer before you can save. Fix what failed and test again.",
+                             "checks": checks}, status_code=400)
     try:
         if source_id is None:
             source_id = await asyncio.to_thread(endpoints.create, user, settings_, secrets, checks)

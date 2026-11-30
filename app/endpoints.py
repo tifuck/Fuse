@@ -240,7 +240,8 @@ async def run_checks(settings_: dict, secrets: dict) -> list[dict]:
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
         checks.append({"name": "Models", "ok": False, "detail": f"Could not connect over https ({type(exc).__name__})"})
         return checks
-    ids = [m["id"] for m in rows or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    listed = [m for m in rows or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    ids = [m["id"] for m in listed]
     if r.status_code in (401, 403):
         detail = f"HTTP {r.status_code}: the server refused the sign-in. Check the key or headers."
     else:
@@ -248,20 +249,55 @@ async def run_checks(settings_: dict, secrets: dict) -> list[dict]:
     checks.append({"name": "Models", "ok": bool(ids), "detail": detail})
     if not ids:
         return checks
-    body = {"model": ids[0], "messages": [{"role": "user", "content": "Reply with OK."}], "max_tokens": 16, "stream": False}
+    # A llama.cpp router lists models it has not loaded; one already loaded answers at once.
+    pick = min(listed, key=lambda m: _LOAD_ORDER.get(_load_state(m), 2))
+    model, state = pick["id"], _load_state(pick)
+    body = {"model": model, "messages": [{"role": "user", "content": "Reply with OK."}], "max_tokens": 16, "stream": False}
     tool = {"type": "function", "function": {"name": "ping", "description": "Check", "parameters": {"type": "object", "properties": {}}}}
     for name, extra in (("Chat", {}), ("Tools", {"tools": [tool]})):
         try:
-            r = await client.post(base + "/chat/completions", headers=headers, json={**body, **extra}, timeout=60.0)
-            ok = r.status_code == 200
-            detail = (f"{ids[0][:60]} answered" if name == "Chat" else "Accepts tools, so projects can use it") if ok \
-                else f"HTTP {r.status_code}" + ("" if name == "Chat" else ": no tools, so it suits chats only")
+            r = await client.post(base + "/chat/completions", headers=headers, json={**body, **extra}, timeout=CHECK_CHAT_S)
+            if name == "Tools":
+                ok = r.status_code == 200
+                detail = "Accepts tools, so projects can use it" if ok else f"HTTP {r.status_code}: no tools, so it suits chats only"
+            elif r.status_code != 200:
+                ok, detail = False, f"{model[:60]}: HTTP {r.status_code}"
+            else:
+                ok = _generated(r)
+                detail = f"{model[:60]} answered" if ok else f"{model[:60]} answered with no text"
         except httpx.HTTPError as exc:
             ok, detail = False, f"Failed ({type(exc).__name__})"
+            if name == "Chat" and isinstance(exc, httpx.TimeoutException):
+                detail = f"{model[:60]} did not answer within {int(CHECK_CHAT_S)} s"
+                if state and state != "loaded":
+                    detail += f". Your server had it {state[:20]}: it loads a model on first use. Wait a minute, then test again"
         checks.append({"name": name, "ok": ok, "detail": detail, **({"optional": True} if name == "Tools" else {})})
         if name == "Chat" and not ok:
             break
     return checks
+
+
+CHECK_CHAT_S = 60.0
+_LOAD_ORDER = {"loaded": 0, "loading": 1}
+
+
+def _load_state(row: dict) -> str:
+    """llama.cpp router's status.value for a /models row ("loaded", "unloaded", ...), "" when not stated."""
+    status = row.get("status")
+    value = status.get("value") if isinstance(status, dict) else status
+    return value if isinstance(value, str) else ""
+
+
+def _generated(r) -> bool:
+    """The reply holds generated tokens: text, reasoning, a tool call, or completion tokens counted."""
+    try:
+        data = r.json()
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        tokens = (data.get("usage") or {}).get("completion_tokens") or 0
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return False
+    return bool(msg.get("content") or msg.get("reasoning_content") or msg.get("tool_calls")) or (
+        isinstance(tokens, int) and tokens > 0)
 
 
 def checks_pass(checks: list[dict]) -> bool:

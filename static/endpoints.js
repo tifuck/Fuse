@@ -415,6 +415,8 @@
         st.checks = res;
         st.checkedFor = testedAs();
         out.replaceChildren(...testView(res.checks, res.ok));
+        const saveButton = d.actions.querySelector(".btn:not(.ghost)");
+        if (saveButton && st.step === 4) saveButton.disabled = !res.ok;
       } catch (err) {
         out.replaceChildren(callout("fault", err.message));
       } finally {
@@ -459,7 +461,8 @@
         }
         reloadWith(res.id || (view && view.id), text);
       } catch (err) {
-        error.replaceChildren(callout("fault", err.message));
+        const checks = err.data && err.data.checks;
+        error.replaceChildren(callout("fault", err.message), ...(checks ? [checkList(checks)] : []));
         button.disabled = false;
         button.textContent = "Save";
       }
