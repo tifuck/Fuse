@@ -5,4 +5,4 @@
 -- Apply as root, fuse_dev first, then production with its update:
 --   mysql fuse_dev  < scripts/sql/2026-11-30-permission-ask-user-only.sql
 ALTER TABLE chat_permission_asks
-  ADD COLUMN IF NOT EXISTS user_only INTEGER NOT NULL DEFAULT 0, LOCK=NONE;
+  ADD COLUMN IF NOT EXISTS user_only BIGINT NOT NULL DEFAULT 0, LOCK=NONE;

@@ -57,7 +57,7 @@ _USER_ONLY_ASKS: set[str] = set()
 _ASK_DESCRIPTIONS_MAX = 512
 # One run_terminal_command host list asks once per host (workspace.HOST_LIST_MAX).
 MAX_PENDING_PER_THREAD = 32
-_ACTIONS = ("allow", "allow_session", "allow_host", "deny")
+_ACTIONS = ("allow", "allow_session", "allow_host", "deny", "allow_all", "deny_all")
 _STATUSES = ("pending", "allowed", "denied", "timeout", "cancelled")
 
 # --- secret-named files (reads prompt even inside allowed roots) ---
@@ -1324,6 +1324,8 @@ def init_schema(conn) -> None:
         "CREATE INDEX IF NOT EXISTS chat_perm_grants_user ON chat_permission_grants(user_id,host_id)",
     ):
         conn.execute(sql)
+    # Stored, not only in _USER_ONLY_ASKS: Allow all is answered by whichever process serves it.
+    db._ensure_column(conn, "chat_permission_asks", "user_only", "INTEGER NOT NULL DEFAULT 0")
 
 
 def bypass_enabled(user_id: int, thread_id: int | None) -> bool:
@@ -1623,13 +1625,17 @@ def _public_payload(row) -> dict:
         "grant_kind": row["grant_kind"] or "",
         "grant_value": row["grant_value"] or "",
         "description": _ASK_DESCRIPTIONS.get(row["id"], ""),
+        # The run that raised it: the asks of one run (a run_code burst) are answered together.
+        "group": row["run_id"],
+        "user_only": user_only(row),
     }
 
 
 def user_only(row) -> bool:
     """May only the user answer this ask (never their assistant)? A secret-named
     target, an environment secret, a protected value or a denylist hit."""
-    return bool(row["secret"]) or row["kind"] == "env" or row["id"] in _USER_ONLY_ASKS
+    stored = "user_only" in row.keys() and bool(row["user_only"])
+    return bool(row["secret"]) or row["kind"] == "env" or stored or row["id"] in _USER_ONLY_ASKS
 
 
 def _get_ask(user_id: int, ask_id: str):
@@ -1648,6 +1654,9 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
     if action not in _ACTIONS:
         raise ValueError("invalid action")
     ask_id = str(ask_id)
+    # Allow all / Deny all answer this ask as Allow / Deny, then the rest of its run's.
+    everyone = action in ("allow_all", "deny_all")
+    action = {"allow_all": "allow", "deny_all": "deny"}.get(action, action)
     with db.tx() as conn:
         row = conn.execute("SELECT * FROM chat_permission_asks WHERE id=? AND user_id=?", (ask_id, int(user_id))).fetchone()
         if row is None or int(row["thread_id"]) != int(thread_id):
@@ -1680,13 +1689,55 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
             kind += "_read"
         if kind in ("dir", "file", "dir_read", "file_read") and _fs_root(row["grant_value"]):
             kind = ""
-        if action == "allow_session":
-            if kind and row["host_id"]:
-                add_grant(user_id, int(row["thread_id"]), int(row["host_id"]), kind, row["grant_value"], conn=conn)
-        elif action == "allow_host":
-            if kind and row["host_id"]:
-                add_grant(user_id, None, int(row["host_id"]), kind, row["grant_value"], conn=conn)
+        granted = None
+        if action in ("allow_session", "allow_host") and kind and row["host_id"]:
+            add_grant(user_id, int(row["thread_id"]) if action == "allow_session" else None, int(row["host_id"]), kind,
+                      row["grant_value"], conn=conn)
+            granted = (kind, row["grant_value"])
+        _settle_siblings(conn, row, action, everyone=everyone, granted=granted)
         return _public_payload(conn.execute("SELECT * FROM chat_permission_asks WHERE id=?", (ask_id,)).fetchone())
+
+
+def _host_windows(conn, host_id) -> bool:
+    found = conn.execute("SELECT agent_os FROM user_hosts WHERE id=?", (host_id,)).fetchone()
+    return bool(found) and str(found["agent_os"] or "").lower().startswith("win")
+
+
+def _settle_siblings(conn, row, action: str, *, everyone: bool, granted: tuple[str, str] | None) -> None:
+    """The other waiting asks of the thread the user's answer also settles, so
+    a burst of parallel calls is not a card each: with Allow all / Deny all,
+    every ask of the same run (Allow all never takes one only the user may
+    answer, nor a skill or a shared artifact, which are answered one by one);
+    otherwise the same call raised again, and after Allow always the asks
+    its new grant covers. Their waiters see the row on their next read
+    (resolve wakes them)."""
+    allow = action != "deny"
+    others = conn.execute(
+        "SELECT * FROM chat_permission_asks WHERE thread_id=? AND user_id=? AND status='pending' AND id<>?",
+        (row["thread_id"], row["user_id"], row["id"]),
+    ).fetchall()
+    windows = None
+    for other in others:
+        if ask_expired(other["expires_at"]):
+            continue
+        if everyone:
+            hit = other["run_id"] == row["run_id"] and not (
+                allow and (user_only(other) or other["kind"] in ("skill", "artifact")))
+        else:
+            hit = all(other[k] == row[k] for k in ("kind", "tool", "host_id", "path", "cwd", "command"))
+            if (not hit and granted and other["host_id"] == row["host_id"] and other["grant_kind"] in ("dir", "file")
+                    and not user_only(other)):
+                if windows is None:
+                    windows = _host_windows(conn, row["host_id"])
+                reads = other["tool"] in _READ_TOOLS or (
+                    other["tool"] in _SHELL_TOOLS and _shell_reads_only(other["command"] or ""))
+                hit = _rows_cover([{"kind": granted[0], "value": granted[1]}], other["grant_kind"], other["grant_value"],
+                                  windows, reads)
+        if hit:
+            conn.execute(
+                "UPDATE chat_permission_asks SET status=?, decision=?, resolved_at=? WHERE id=? AND status='pending'",
+                ("allowed" if allow else "denied", "allow" if allow else "deny", db.now(), other["id"]),
+            )
 
 
 def extend(user_id: int, thread_id: int, ask_id: str) -> dict:
@@ -1813,8 +1864,8 @@ def _insert_ask(gate: Gate, ask_id: str, expires_iso: str, payload: dict) -> boo
         conn.execute(
             """INSERT INTO chat_permission_asks(
                    id, user_id, thread_id, run_id, status, decision, kind, tool, host_id, host,
-                   path, cwd, command, secret, requester, grant_kind, grant_value, created_at, expires_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   path, cwd, command, secret, requester, grant_kind, grant_value, created_at, expires_at, user_only)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 ask_id, gate.user_id, gate.thread_id, gate.run_id, "pending", "",
                 payload.get("perm_kind") or "path", payload.get("tool") or "", payload.get("host_id"),
@@ -1822,7 +1873,7 @@ def _insert_ask(gate: Gate, ask_id: str, expires_iso: str, payload: dict) -> boo
                 str(payload.get("command") or "")[:8000], 1 if payload.get("secret") else 0,
                 payload.get("requester_label") or "Main Agent",
                 payload.get("grant_kind") or "", payload.get("grant_value") or "",
-                db.now(), expires_iso,
+                db.now(), expires_iso, 1 if payload.get("user_only") else 0,
             ),
         )
     return True
@@ -1910,7 +1961,35 @@ def _auto_deny_ask(ask_id: str) -> bool:
         return bool(cur.rowcount)
 
 
+# Asks in flight in this process, by what they ask: a burst of identical
+# calls (run_code's Promise.all) shares one card and its answer instead of
+# raising one each. Only while the first waits: a repeat after the answer
+# asks again (Allow once stays once).
+_ASKING: dict[tuple, asyncio.Future] = {}
+
+
 async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only: bool = False) -> str:
+    """_ask_card, or the answer of the identical ask already waiting."""
+    key = (id(asyncio.get_running_loop()), gate.thread_id, gate.run_id, user_only,
+           *(str(payload.get(k) or "") for k in ("perm_kind", "tool", "host_id", "path", "cwd", "command")))
+    running = _ASKING.get(key)
+    if running is not None and not running.done():
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            if running.cancelled():
+                return "cancelled"  # the card's own call was stopped
+            raise
+    task = asyncio.ensure_future(_ask_card(gate, payload, auto_judge, user_only=user_only))
+    _ASKING[key] = task
+    try:
+        return await task
+    finally:
+        if _ASKING.get(key) is task:
+            del _ASKING[key]
+
+
+async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bool = False) -> str:
     """Raise the card and wait. auto_judge (async () -> bool) runs once if Auto
     is switched on while the card waits; None when Jev already ruled or the
     call can never be auto-approved. user_only: the user's assistant may never
@@ -1919,6 +1998,7 @@ async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only
     from datetime import datetime, timedelta, timezone
 
     expires_iso = (datetime.now(timezone.utc) + timedelta(seconds=ASK_TIMEOUT_S)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {**payload, "group": gate.run_id, "user_only": bool(user_only or payload.get("secret") or payload.get("perm_kind") == "env")}
     if user_only:
         # Before the row exists, so no assistant ever sees it answerable.
         _USER_ONLY_ASKS.add(ask_id)

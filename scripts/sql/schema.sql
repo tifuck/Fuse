@@ -230,6 +230,7 @@ CREATE TABLE `chat_permission_asks` (
   `created_at` longtext NOT NULL,
   `expires_at` longtext NOT NULL,
   `resolved_at` longtext DEFAULT NULL,
+  `user_only` bigint(20) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `chat_perm_asks_run` (`run_id`(191)),
   KEY `chat_perm_asks_thread` (`thread_id`,`status`(191)),
