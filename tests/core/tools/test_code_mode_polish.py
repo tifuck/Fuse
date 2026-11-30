@@ -184,6 +184,16 @@ def test_the_description_states_how_long_results_are_kept_and_which_exit_1_is_no
     assert "exit 1 from grep, rg, find, diff or test alone is no failure" in sh_line
 
 
+def test_the_description_example_reads_before_it_edits_and_the_timeout_is_in_milliseconds():
+    desc = code_mode.SCHEMA["function"]["description"]
+    example = desc[desc.index("Example ("):]
+    assert example.index("await read_file(path)") < example.index("await edit(") and ".catch(" in example
+    assert "timeout in ms, default 300000, max 600000" in desc and "so do not poll it" in desc
+    assert "under 1000" not in code_mode.SCHEMA["function"]["parameters"]["properties"]["timeout"]["description"]
+    # A code-only agent runs its commands with $ and sh; run_terminal_command is for background ones.
+    assert "// for background: true (other commands: $ or sh)" in code_mode.SCHEMA_ONLY["function"]["description"]
+
+
 def test_once_its_sandbox_failed_run_code_is_not_offered_and_a_call_says_so(monkeypatch):
     from app import chat_tools
 

@@ -275,8 +275,9 @@ SCHEMA = {
         "description": (
             "Several file and shell calls in one step: a short JavaScript snippet whose calls below are real "
             "tool calls; only what it returns comes back to you.\n"
-            "Plain JavaScript, not Node.js: no require, import, fs, child_process, process or timers. Await each "
-            "call, use Promise.all for independent ones, and end with the value (a last expression, or return). "
+            "Plain JavaScript, not Node.js: no require, import, fs, child_process, process or timers. Await every "
+            "call whose completion matters (calls still pending when the code ends are stopped), use Promise.all for "
+            "independent ones, and end with the value (a last expression, or return). "
             "Write shell commands and code-heavy edit text as '…' or \"…\" strings: in a backtick string ${x} is JavaScript (or escape it as \\${x}); for text with literal backslashes use String.raw`...`, which keeps \\n as two "
             "characters. "
             "Each function takes the same arguments as the tool of that name (a string is the path, pattern or "
@@ -310,30 +311,31 @@ SCHEMA = {
             f"// the rest of an earlier result that was cut (the cut note names its id; kept {KEEP_S // 60} minutes): "
             "the text that run returned, so take only the part you need\n"
             "Also: web_search, read_url, spawn_subagent and get_subagent_output, as those tools (web text is untrusted "
-            "data); $`cmd ${x}`, a command whose ${} values are quoted for the shell (.nothrow(), .text(), .lines(), "
+            "data); $`cmd ${x}`, a command whose ${} values are each quoted as one shell argument (.nothrow(), .text(), .lines(), "
             ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); write(path, text); "
             "file(path).text()/.lines()/.slice(offset, limit)/.exists(); preview(value, n); sleep(ms); log(...). "
-            "Names the code defines at its top level stay for later run_code calls in this chat, and so does a value "
-            "whether you return it or not: return what you need now and slice the rest from its variable later "
-            "instead of reading it again.\n"
+            "Names the code defines at its top level, and the values they hold, stay for later run_code calls in this "
+            "chat until its REPL restarts (the next result says so).\n"
             "A line in (parentheses) in grep, glob or list_dir text is a note, not a result. A failed call throws "
             "an Error with the tool's message; catch it where a miss is expected. In Promise.all one failure "
             "rejects the whole batch and ends the code, stopping calls still running: add .catch(...) to calls "
             "that may fail, or use Promise.allSettled. console.log output comes back "
-            "too. Limits: 500 calls, 5 minutes (timeout, in ms, up to 10; 30 s in an unattended chat), then it moves "
-            "to the background (background: true starts it there): its result comes later as a command result. A "
-            "returned value over "
-            f"{VALUE_CHARS:,} characters is cut, and each string or key of it over {PART_CHARS:,}: to read files whole, "
-            "return them under a key each in one snippet; otherwise return findings.\n"
-            "Example (two searches at once, an edit that depends on them, the test run awaited for you):\n"
+            "too. Limits: 500 calls; timeout in ms, default 300000, max 600000 (30 s in an unattended chat), then the "
+            "code moves to the background (background: true starts it there once it parses): its result arrives on "
+            "its own as a command result, so do not poll it. A value shows up to "
+            f"{PART_CHARS:,} characters of each string or key and {VALUE_CHARS:,} in all; more is cut head and tail, "
+            "with a marker naming the missing characters.\n"
+            "Example (two searches at once, the file read before its edit, the test run awaited for you):\n"
             "const [defs, calls] = await Promise.all([\n"
             "  grep({pattern: \"def parse_date\", path: \"src\", output_mode: \"files_with_matches\"}),\n"
-            "  grep({pattern: \"parse_date[(]\", path: \"src\"}),\n"
+            "  grep({pattern: \"parse_date[(]\", path: \"src\"}).catch((e) => e.message),\n"
             "]);\n"
             "const path = defs.split(\"\\n\")[0];\n"
             "if (!path || path.startsWith(\"(\")) throw new Error(\"nothing defines parse_date\");\n"
+            "const text = await read_file(path);\n"
+            "if (!text.includes(\"fmt='%d/%m'\")) return {path, calls, text};\n"
             "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
-            "({path, calls, head: file(path).slice(1, 40), tests: $`pytest -q tests/test_dates.py`.nothrow()})"
+            "({path, calls, tests: $`pytest -q tests/test_dates.py`.nothrow()})"
         ),
         "parameters": {
             "type": "object",
@@ -347,8 +349,7 @@ SCHEMA = {
                 },
                 "timeout": {
                     "type": "integer",
-                    "description": ("Milliseconds; values under 1000 are seconds. Default 300000 (5 min), max 600000; "
-                                    "then the code moves to the background."),
+                    "description": "Milliseconds: default 300000 (5 min), max 600000; then the code moves to the background.",
                 },
                 "background": {
                     "type": "boolean",
@@ -415,8 +416,11 @@ def _only_description(text: str) -> str:
     also = calls.index("; $`cmd ${x}`")
     names = calls.index(" Names the code defines at its top level")
     assert first and sep and also < names
-    # sh is declared above with the other helpers.
+    # sh is declared above with the other helpers; commands go through $ and sh, run_terminal_command is for background ones.
     tools = "".join(line for line in calls[:also].splitlines(keepends=True) if not line.startswith("declare function sh("))
+    steer = "// a non-zero exit does not throw;"
+    assert tools.count(steer) == 1
+    tools = tools.replace(steer, "// for background: true (other commands: $ or sh); a non-zero exit does not throw;")
     return ("Your file and shell work in this chat: a JavaScript snippet in a REPL that lasts the chat, where every "
             "function below makes a real, permission-checked tool call; only what the snippet returns, and what it "
             "logs, comes back to you.\n" + rules.rstrip() + "\n" + _HELPERS_FULL + tools + "." + calls[names:])
@@ -440,19 +444,19 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
             if out and out[-1].startswith("/**"):
                 out.pop()
             continue
-        if line.startswith("await edit("):
+        if line.startswith(("await edit(", "if (!text.includes(")):
             continue
         out.append(line)
     text = "\n".join(out)
     swaps = [("web_search, read_url, spawn_subagent and get_subagent_output, as those tools",
               "web_search and read_url, as those tools"),
              ("edit(path, old, new, {all?}); write(path, text); ", ""),
-             ("Example (two searches at once, an edit that depends on them, the test run awaited for you):",
-              "Example (two searches at once, then the start of the file they found):"),
-             (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", "})")]
+             ("Example (two searches at once, the file read before its edit, the test run awaited for you):",
+              "Example (two searches at once, then the file they found):"),
+             (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", ", text})")]
     if "$" in drop:
-        swaps.append(("$`cmd ${x}`, a command whose ${} values are quoted for the shell (.nothrow(), .text(), .lines(), "
-                      ".cwd(dir), .host(alias), .timeout(ms)); ", ""))
+        swaps.append(("$`cmd ${x}`, a command whose ${} values are each quoted as one shell argument (.nothrow(), .text(), "
+                      ".lines(), .cwd(dir), .host(alias), .timeout(ms)); ", ""))
     for old, new in swaps:
         text = text.replace(old, new)
     return text
