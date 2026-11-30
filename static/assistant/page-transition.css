@@ -16,9 +16,15 @@
 html:active-view-transition-type(fuse-assistant) :is([data-chat-bar], .as-top) { view-transition-name: fuse-bar; }
 html:active-view-transition-type(fuse-assistant) :is(
   [data-assistant-entry="head"] > [aria-hidden],
-  .as[data-mode="brief"] [data-av="hero"],
-  .as[data-mode="thread"] [data-av="top"]
+  .as[data-mode="brief"] [data-av="hero"]
 ) { view-transition-name: fuse-assistant-av; }
+/* A phone's thread shows the avatar in the bar; a wide page always shows the overview's. */
+@media (max-width: 959px) {
+  html:active-view-transition-type(fuse-assistant) .as[data-mode="thread"] [data-av="top"] { view-transition-name: fuse-assistant-av; }
+}
+@media (min-width: 960px) {
+  html:active-view-transition-type(fuse-assistant) .as[data-mode="thread"] [data-av="hero"] { view-transition-name: fuse-assistant-av; }
+}
 
 html:active-view-transition-type(fuse-assistant)::view-transition-old(root) { animation: fuse-as-out 0.16s ease-in both; }
 html:active-view-transition-type(fuse-assistant)::view-transition-new(root) { animation: fuse-as-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) 0.06s both; }

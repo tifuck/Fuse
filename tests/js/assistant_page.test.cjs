@@ -59,6 +59,21 @@ test('card actions: destructive allow and stop hold to confirm; held opens; requ
   assert.equal(actionRequest(notice, 'allow'), null);
 });
 
+test('overview panels: each board item lands in one panel; unknown needs fall to Notices', async () => {
+  const { boardPanels } = await state();
+  const odd = { kind: 'mystery', public_id: null, title: 'x', ref: null, actions: [], at: '' };
+  const q = { kind: 'question', ref: 'q1', title: 'Which DB?', actions: [] };
+  const panels = boardPanels([q, ...board.needs, odd], board.moving);
+  const ids = (p) => panels.find((x) => x.id === p).items.map((i) => i.kind);
+  assert.deepEqual(panels.map((p) => p.id), ['wait', 'failed', 'run', 'ready', 'notice']);
+  assert.deepEqual(ids('wait'), ['question', 'ask', 'held']);
+  assert.deepEqual(ids('failed'), ['failed']);
+  assert.deepEqual(ids('run'), ['run']);
+  assert.deepEqual(ids('ready'), ['unread']);
+  assert.deepEqual(ids('notice'), ['notice', 'mystery']);
+  assert.deepEqual(panels.filter((p) => p.keep).map((p) => p.id), ['wait', 'run']);
+});
+
 test('board fallback brief names chats as links and escapes titles', async () => {
   const { briefFallback } = await state();
   const text = briefFallback(board.needs, board.moving);

@@ -2,7 +2,7 @@
    (static/assistant/app/assistant.css) drawn like the Tail chat. Mono, small
    radii, the user's lines as raised bars behind a blue prompt, replies set
    in under them, status as tick marks, and the prompt line over a status bar
-   (name, what is waiting and running, the model). */
+   (name, what is waiting and running). */
 html.is-assistant-root[data-chat-view="tail"] {
   --a-r-xs: 4px;
   --a-r-s: 6px;
@@ -23,19 +23,33 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as-who-t b { font-weight: 600; }
   & .as-tags { display: none; }
 
-  & .as-col { margin: 0; }
-  & .as-scroll { padding-top: 22px; padding-left: max(16px, var(--safe-left)); }
+  & .as-col, & .as-board-in { margin: 0; }
+  & .as-board { padding-top: 22px; padding-left: max(16px, var(--safe-left)); }
   & .as-greet { font-size: 20px; letter-spacing: 0; }
   & .as-since { font-size: 12px; }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
   & .as-md a.as-link, & .as-btext a { background: none; color: var(--a-accent); text-decoration: none; }
   @media (hover: hover) { & :is(.as-md a.as-link, .as-btext a):hover { background: none; color: var(--a-accent); text-decoration: underline; text-underline-offset: 3px; } }
-  & .as-sect h2 { font-size: 12px; }
   & .as-count { padding: 0 6px; border-radius: 4px; font-size: 11.5px; }
+
+  /* At a glance and the panels: raised boxes, a tick mark per title. */
+  & .as-stats, & .as-panel, & .as-qcard { background: color-mix(in srgb, var(--mist) 3%, var(--ink)); }
+  & .as-stat { min-height: 50px; padding: 6px 12px; }
+  & .as-stat b { font-size: 18px; }
+  & .as-stat span { font-size: 12px; }
+  & .as-ph { min-height: 34px; padding: 0 12px; }
+  & .as-ph h2 { font-size: 12px; }
+  & .as-pb { padding: 6px; gap: 6px; }
+  & .as-empty { padding: 4px 6px; font-size: 12.5px; }
+  & .as-dr-l { min-height: 36px; padding: 4px 8px; }
+  & .as-talk-head { min-height: 34px; }
+  & .as-talk-head h2 { font-size: 12px; }
+  & .as-model, & .as-set { font-size: 12px; }
+  & .as-talk-empty { font-size: 12.5px; }
 
   /* Status as Tail's tick marks: a short upright bar per item. */
   & .as-dot { width: 4px; height: 12px; border-radius: 1px; }
-  & .as-card, & .as-qcard, & .as-mv { background: color-mix(in srgb, var(--mist) 3%, var(--ink)); }
+  & .as-qcard { background: color-mix(in srgb, var(--mist) 3%, var(--ink)); }
   & .as-ct { font-size: 13px; }
   & .as-ct.is-big, & .as-qtext { font-size: 14px; }
   & .as-cd, & .as-answer { font-size: 12.5px; }
@@ -57,7 +71,7 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as-receipt:not(.is-err, .is-live) i::before { content: "\2713"; color: var(--a-ok); font-style: normal; }
 
   /* The prompt line over a status bar, edge to edge, like the chat. */
-  & .as-dock { padding: 0; border-top: 1px solid var(--a-line); background: var(--a-bg); }
+  & .as-dock { padding: 0; border-top: 1px solid var(--a-line); }
   & .as-dock .as-col { max-width: none; }
   & .as-sugg { margin: 0; padding: 8px max(12px, var(--safe-right)) 0 max(12px, var(--safe-left)); }
   & .as-chip { min-height: 24px; padding: 0 8px; background: var(--a-raise); border-color: transparent; font-size: 12px; }
@@ -82,12 +96,9 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as-status .as-tag { border-radius: 0; background: none; font-size: 12px; }
   & .as-status .as-tag.is-quiet { color: var(--a-muted); }
   & .as-st-name { color: var(--a-text); font-weight: 600; }
-  & .as-st-model { margin-left: auto; border-right: 0; border-left: 1px solid var(--a-line); overflow: hidden; text-overflow: ellipsis; display: block; line-height: 26px; }
 
-  & .as-desk { background: var(--a-bg); border-left-color: var(--a-line); }
-  & .as-desk-head b { font-size: 13px; }
-  & .as-desk-head small, & .as-dr-t small { font-size: 12px; }
-  & .as-dg h3 { font-size: 12px; }
+  & .as-talk, & .as-dock { border-left-color: var(--a-line); }
+  & .as-dr-t small { font-size: 12px; }
   & .as-dr-t b { font-size: 12.5px; }
 
   & .as-step h2 { font-size: 22px; letter-spacing: 0; }

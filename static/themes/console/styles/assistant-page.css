@@ -27,18 +27,34 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-tag + .as-tag::before { content: "\00b7"; margin-right: 6px; color: var(--a-line); }
 
   /* The page reads from the left edge, as the transcript does. */
-  & .as-col { margin: 0; }
-  & .as-scroll { padding-top: 22px; padding-left: max(24px, var(--safe-left)); }
+  & .as-col, & .as-board-in { margin: 0; }
+  & .as-board { padding-top: 22px; padding-left: max(24px, var(--safe-left)); }
   & .as-greet { font-size: 20px; letter-spacing: 0; }
   & .as-since { font-size: 12px; }
   & .as-since::before { content: "\273b\00a0"; color: var(--a-accent); }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
   & .as-md a.as-link, & .as-btext a { background: none; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--a-accent) 70%, transparent); text-underline-offset: 3px; }
-  & .as-sect h2 { color: var(--a-muted); font-size: 12px; font-weight: 500; }
-  & .as-count { min-width: 0; padding: 0; background: none; color: var(--a-wait); font-size: 12px; }
+  /* At a glance: one hairline box, counts in the mono face. Panels: boxes
+     with a title line, like the chat's call groups. */
+  & .as-stats, & .as-panel { background: transparent; }
+  & .as-stat { min-height: 50px; padding: 6px 12px; }
+  & .as-stat b { font-size: 18px; font-weight: 500; }
+  & .as-stat span { font-size: 12px; }
+  & .as-ph { min-height: 32px; padding: 0 12px; border-bottom-color: var(--a-line); }
+  & .as-ph h2 { font-size: 12px; font-weight: 500; }
+  & .as-count, & .as-panel:is(.is-wait, .is-failed) .as-count { min-width: 0; padding: 0; background: none; color: var(--a-text); font-size: 12px; font-weight: 500; }
+  & .as-panel.is-wait .as-count { color: var(--a-wait); }
+  & .as-panel.is-failed .as-count { color: var(--a-err); }
   & .as-count::before { content: "["; color: var(--a-muted); }
   & .as-count::after { content: "]"; color: var(--a-muted); }
-  & .as-empty { border-style: solid; border-color: transparent; border-left: 2px solid var(--a-ok); background: var(--a-surface); font-size: 13px; }
+  & .as-pb { padding: 6px; gap: 6px; }
+  & .as-empty { padding: 4px 6px; font-size: 12.5px; }
+  & .as-panel .as-card { background: var(--a-surface); }
+  & .as-dr-l { min-height: 36px; padding: 4px 8px; }
+  & .as-talk-head { min-height: 32px; border-bottom-color: var(--a-line); }
+  & .as-talk-head h2 { font-size: 12px; font-weight: 500; }
+  & .as-model, & .as-set { font-size: 12px; }
+  & .as-talk-empty { font-size: 12.5px; }
 
   /* Cards: a band with a rule in the item's colour, like a call row. */
   & .as-card, & .as-qcard { border: 0; border-left: 2px solid var(--a-line); background: var(--a-surface); }
@@ -53,8 +69,6 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-act { padding: 0 10px; background: transparent; font-size: 12.5px; font-weight: 500; }
   & .as-act.is-pri { border-color: var(--a-accent); background: var(--a-accent); }
   & .as-act.is-ghost { border-color: transparent; }
-  & .as-mv { background: var(--a-surface); }
-  & .as-bar, & .as-bar i { border-radius: 0; height: 2px; }
 
   /* The thread: grey prompt bands for the user, bulleted replies. */
   & .as-thread { gap: 10px; }
@@ -75,7 +89,7 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-more { font-size: 12.5px; }
 
   /* The composer: chips over a rule, then the prompt line, edge to edge. */
-  & .as-dock { padding: 0; border-top: 1px solid var(--a-line); background: var(--a-bg); }
+  & .as-dock { padding: 0; border-top: 1px solid var(--a-line); }
   & .as-dock .as-col { max-width: none; }
   & .as-sugg { margin: 0; padding: 8px max(12px, var(--safe-right)) 0 max(12px, var(--safe-left)); }
   & .as-chip { min-height: 24px; padding: 0 8px; background: transparent; color: var(--a-muted); font-size: 12px; }
@@ -90,12 +104,9 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-go[data-mode="stop"] { border: 1px solid var(--a-line); }
   & .as-toast { font-size: 12.5px; }
 
-  & .as-desk { background: var(--a-bg); border-left-color: var(--a-line); }
-  & .as-desk-head b { font-size: 13px; }
-  & .as-desk-head small, & .as-dr-t small { font-size: 12px; }
-  & .as-dg h3 { font-size: 12px; font-weight: 500; }
+  & .as-talk, & .as-dock { border-left-color: var(--a-line); }
+  & .as-dr-t small { font-size: 12px; }
   & .as-dr-t b { font-weight: 500; font-size: 12.5px; }
-  & .as-row.is-compact .as-card { background: var(--a-surface); }
 
   /* Settings and setup: square, flat, the same hairlines. */
   & .as-sheet-in { border-left: 1px solid var(--a-line); }
