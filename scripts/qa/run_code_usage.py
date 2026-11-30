@@ -25,8 +25,12 @@ steps that were one call whose result the next call did not need (a
 todo_write or scratch, an edit or write that worked, a command that exited 0
 with under 120 characters of output: what tool_jobs.ack_tip counts); calls the
 step gate held back (kind not_run); runs whose result came from the
-background (bg) and calls the permission gate refused inside runs (refsd). Tracked on dev with the QA harness, never
-released.
+background (bg) and calls the permission gate refused inside runs (refsd); the
+share of run_code calls refused for arguments that were not a valid JSON object
+(kind invalid_arguments, %badA); get_command_output calls on a run_code moved to
+the background (a job of kind code: gco), and of them the ones in the same reply
+at most POLL_STEPS steps after the move (poll). Tracked on dev with the QA
+harness, never released.
 """
 from __future__ import annotations
 
@@ -44,6 +48,10 @@ COUNT = re.compile(r"(\w+)×(\d+)")
 STRINGS = re.compile(r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`")
 WORKS = re.compile(r"(?<!console)(?<!\.)\.(?!output\b)[A-Za-z_$]|[=!]==?|(?<!=)[<>]")
 STEP = re.compile(r"ts_(\d+)_(\d+)")
+# A get_command_output this many steps or fewer after its run_code moved to the background, in the same reply, polls it.
+POLL_STEPS = 2
+# A code job's command (tool_runner.code_background launch).
+CODE_JOB = "run_code: "
 
 
 def acknowledged(t: dict) -> bool:
@@ -57,7 +65,8 @@ def acknowledged(t: dict) -> bool:
 
 
 def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) -> None:
-    for m in messages:
+    jobs = {}  # code job id -> (reply index, step) of the run_code that moved to the background
+    for at, m in enumerate(messages):
         if not isinstance(m, dict) or m.get("role") != "assistant" or not since <= str(m.get("endedAt") or "") < until:
             continue
         tools = [t for t in (m.get("tools") or []) if isinstance(t, dict)]
@@ -77,6 +86,13 @@ def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) ->
             if step:
                 # A host list split per host keeps one entry: the ids share the call's.
                 steps[step.group(1)].setdefault(step.group(2), t)
+            if name == "get_command_output":
+                job = str(t.get("child_id") or t.get("command_id") or "")
+                if job in jobs or str(t.get("command") or "").startswith(CODE_JOB):
+                    c["gco"] += 1
+                    moved = jobs.get(job)
+                    c["poll"] += bool(moved and step and moved[0] == at and 0 < int(step.group(1)) - moved[1] <= POLL_STEPS)
+                continue
             if name in WORK:
                 c["direct"] += 1
                 continue
@@ -85,6 +101,10 @@ def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) ->
             if t.get("kind") == "not_run":
                 # Held back by the step gate (counted in held): it never ran.
                 continue
+            c["code_calls"] += 1
+            c["bad_args"] += t.get("kind") == "invalid_arguments"
+            if t.get("job_id") and step:
+                jobs[str(t["job_id"])] = (at, int(step.group(1)))
             # Runs since the run_code trace carries them: which lane its result came on, refused calls.
             c["bg"] += t.get("lane") == "background"
             c["refused"] += t.get("refused_calls") or 0
@@ -140,10 +160,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
     print(f"replies ended {args.since} .. {args.until}: {len(ids)} chats with run_code, {len(direct_only)} without")
     head = ("model", "direct", "runs", "1call", "%1", "shell", "pass", "multi", "avgN", "fail", "shF", "row", "1step",
-            "ack", "held", "bg", "refsd")
-    print("%-28s %7s %6s %6s %4s %6s %5s %6s %5s %5s %4s %4s %5s %5s %4s %4s %5s" % head)
+            "ack", "held", "bg", "refsd", "%badA", "gco", "poll")
+    print("%-28s %7s %6s %6s %4s %6s %5s %6s %5s %5s %4s %4s %5s %5s %4s %4s %5s %5s %4s %4s" % head)
     total = collections.Counter()
-    line = "%-28s %7d %6d %6d %3d%% %6d %5d %6d %5.1f %5d %4d %4s %4d%% %5d %4d %4d %5d"
+    line = "%-28s %7d %6d %6d %3d%% %6d %5d %6d %5.1f %5d %4d %4s %4d%% %5d %4d %4d %5d %4.1f%% %4d %4d"
     for model, c in sorted(stats.items(), key=lambda kv: -kv[1]["runs"]):
         total.update(c)
         if c["runs"] + c["direct"] < args.min:
@@ -151,12 +171,13 @@ def main(argv: list[str] | None = None) -> int:
         print(line % (
             model[:28], c["direct"], c["runs"], c["one"], 100 * c["one"] // max(c["runs"], 1), c["one_shell"], c["pass"],
             c["multi"], c["multi_calls"] / max(c["multi"], 1), c["failed"], c["cmd_failed"], streaks[model],
-            100 * c["lone"] // max(c["steps"], 1), c["ack"], c["held"], c["bg"], c["refused"]))
+            100 * c["lone"] // max(c["steps"], 1), c["ack"], c["held"], c["bg"], c["refused"],
+            100 * c["bad_args"] / max(c["code_calls"], 1), c["gco"], c["poll"]))
     print(line % (
         "all models", total["direct"], total["runs"], total["one"], 100 * total["one"] // max(total["runs"], 1),
         total["one_shell"], total["pass"], total["multi"], total["multi_calls"] / max(total["multi"], 1), total["failed"],
         total["cmd_failed"], "", 100 * total["lone"] // max(total["steps"], 1), total["ack"], total["held"], total["bg"],
-        total["refused"]))
+        total["refused"], 100 * total["bad_args"] / max(total["code_calls"], 1), total["gco"], total["poll"]))
     return 0
 
 
