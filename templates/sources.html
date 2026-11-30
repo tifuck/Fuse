@@ -421,6 +421,14 @@
   {% endif %}
   {% set src.all = src.all + [(pane.id, pane.title, sub, n, alert, pane.group, pane.names|join('|'))] %}
 {% endfor %}
+{# User endpoints (app/endpoints.py): the user's own servers and the ones
+   shared with them; static/endpoints.js draws the pane from endpoints-data. #}
+{% if endpoints and endpoints.enabled %}
+  {% set ep_on = endpoints.shared|selectattr('on')|list|length %}
+  {% set ep_n = endpoints.own|length + ep_on %}
+  {% set ep_sub = (endpoints.own|length ~ ' yours' ~ ((' · ' ~ ep_on ~ ' shared on') if ep_on else '')) if ep_n else ('shared with you' if endpoints.shared|rejectattr('hidden')|list else 'your own server') %}
+  {% set src.all = src.all + [('endpoint', 'Endpoints', ep_sub, ep_n, 0, 'local', 'endpoints|endpoint|llama.cpp|ollama|vllm|lm studio|self-hosted|custom')] %}
+{% endif %}
 {% set connected = src.all|selectattr('3')|list %}
 
 <div class="stack-y sources-page">
@@ -486,6 +494,19 @@
     {% for ml in model_lists.get(pane.id, []) %}{% include "sources/_models.html" %}{% endfor %}
     </section>
     {% endfor %}
+    {% if endpoints and endpoints.enabled %}
+    <section class="pool stack-y" id="pool-endpoint">
+      <header class="pool-head">
+        <div class="pool-id">
+          <h2><img class="provider-logo" src="{{ provider_logo_url('endpoint') }}" alt="" aria-hidden="true">Endpoints</h2>
+          <p class="pool-state{% if endpoints.own %} is-ok{% endif %}"><b>{{ endpoints.own|length }} of {{ endpoints.max }}</b><span>your own inference servers</span></p>
+        </div>
+      </header>
+      <div data-endpoints-mount="sources"></div>
+      <script type="application/json" id="endpoints-data">{{ endpoints|tojson }}</script>
+      <script src="{{ asset('endpoints.js') }}" defer></script>
+    </section>
+    {% endif %}
   </div>
   </div>
 </div>

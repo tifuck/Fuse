@@ -530,6 +530,22 @@ CREATE TABLE `credentials` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `endpoint_access` (
+  `source_id` bigint(20) NOT NULL,
+  `user_id` bigint(20) NOT NULL,
+  `invited` bigint(20) NOT NULL DEFAULT 0,
+  `enabled` bigint(20) NOT NULL DEFAULT 0,
+  `hidden` bigint(20) NOT NULL DEFAULT 0,
+  `warned_at` varchar(32) NOT NULL DEFAULT '',
+  `updated_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`source_id`,`user_id`),
+  KEY `endpoint_access_user` (`user_id`),
+  CONSTRAINT `endpoint_access_source` FOREIGN KEY (`source_id`) REFERENCES `sources` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `endpoint_access_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `host_pairings` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `user_id` bigint(20) NOT NULL,

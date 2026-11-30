@@ -107,6 +107,7 @@ app/model_caps.py                providers
 app/model_favorites.py           providers
 app/opencode.py                  providers
 app/providers/*                  providers
+app/endpoints.py                 providers
 app/sources/*                    providers
 
 # personal assistant (before the app/web/* catch-all)
