@@ -198,6 +198,7 @@ export function createSheet(ctx) {
     const agent = agentModel();
     const model = agent ? agent.model : context.currentModel();
     S.pickerHost.dataset.agentModel = agentPickerKey(agent);
+    const focused = S.pickerMenuEl?.contains(document.activeElement) ? document.activeElement : null;
     S.pickerHost.innerHTML = "";
     // On mobile the sheet lives on the chat root, outside pickerHost; drop it
     // too or every re-render leaves an orphaned sheet behind.
@@ -247,6 +248,10 @@ export function createSheet(ctx) {
     }
     S.pickerMenuEl.hidden = !S.pickerOpen;
     if (S.pickerOpen) {
+      // A redraw while open keeps the query and the focus it had.
+      const search = S.pickerMenuEl.querySelector(".chat-picker-search");
+      search.value = S.pickerFilter;
+      if (focused) (focused.matches(".chat-picker-search") ? search : S.pickerMenuEl).focus({ preventScroll: true });
       list.renderPickerList();
       placePicker();
     }

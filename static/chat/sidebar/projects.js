@@ -37,7 +37,7 @@ function groupedProjectSessions(items) {
 }
 
 export function createProjects(ctx) {
-  const { chatApi, composer, drawer, net, overlays, picker, render, spinners, sync, threads, undo } = ctx;
+  const { artifacts, chatApi, composer, drawer, net, overlays, picker, render, spinners, sync, threads, undo } = ctx;
     // A project's folder in its own color, or its logo. Falls back to the
   // plain glyph if the shared helper failed to load.
   function projectIcon(project, size) {

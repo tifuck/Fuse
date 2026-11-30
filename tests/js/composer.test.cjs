@@ -75,6 +75,28 @@ test('a sync snapshot that predates an in-flight draft save does not overwrite i
   assert.equal(S.input.value, 'from another device');
 });
 
+test('a draft saved after a sync read began, or before its own echo, outlasts older server text', async () => {
+  const replies = [];
+  const net = { api: () => new Promise((resolve) => replies.push(resolve)) };
+  class Drafts extends Map { remote(key, text) { return text ? super.set(key, text) : super.delete(key); } }
+  Object.assign(S, { drafts: new Drafts(), currentId: 't1', input: { value: 'typed' }, stash: new Map() });
+  const drafts = createDrafts({ net, input: { syncComposer: noop, resizeInput: noop, syncEmptyComposer: noop }, sidebar: { renderHistory: noop }, sync: {} });
+  const since = performance.now();
+  S.drafts.set('t1', 'typed');
+  S.drafts.save('t1', 'typed');
+  fire();
+  replies[0]();
+  await tick();
+  drafts.acceptDrafts({ t1: 'older' }, since);
+  drafts.applyRemoteDraft('t1', 'older', 'another tab');
+  assert.equal(S.input.value, 'typed', 'neither the snapshot nor an event before the echo predating the save wins');
+  drafts.applyRemoteDraft('t1', 'typed', S.draftOrigin);
+  drafts.applyRemoteDraft('t1', 'from another device', 'another tab');
+  assert.equal(S.input.value, 'from another device');
+  drafts.acceptDrafts({ t1: 'later' }, performance.now());
+  assert.equal(S.input.value, 'later');
+});
+
 test('completion triggers: path only for known paths, @ for mentions, / for slash', () => {
   assert.equal(complete.trigger('and/', 4, { traces: [], listing: null, attachments: [] }), null, 'no path without a known path');
   assert.equal(complete.trigger('./src', 5, { traces: [], listing: null }).kind, 'path');

@@ -113,7 +113,7 @@ export function createStream(ctx) {
     } else if (event.type === "favorites.updated") {
       picker.acceptFavorites(payload.models);
     } else if (event.type === "draft.updated") {
-      if (payload.origin !== S.draftOrigin) composer.applyRemoteDraft(String(payload.key ?? ""), payload.text);
+      composer.applyRemoteDraft(String(payload.key ?? ""), payload.text, payload.origin);
     } else if (event.type === "compaction.done" || event.type === "compaction.updated" || event.type === "compaction.pruned") {
       if (event.thread_id === S.currentId) {
         if (payload && payload.meter) context.acceptMeter(payload.meter);
@@ -488,6 +488,7 @@ export function createStream(ctx) {
     try {
       if (resync) {
         const handled = S.cursor;
+        const asked = performance.now();
         const data = await net.api("/chat/sync");
         if (epoch !== S.syncEpoch) return;
         S.cursor = data.cursor;
@@ -497,7 +498,7 @@ export function createStream(ctx) {
         sidebar.noteServerRunning(data.threads);
         if (Array.isArray(data.projects)) S.projects = data.projects;
         apply.acceptContext(data.context);
-        composer.acceptDrafts(data.drafts);
+        composer.acceptDrafts(data.drafts, asked);
         picker.acceptFavorites(data.favorites);
         notices.accept(data.notices);
         // A server without counts sends no archive figures: load the list.
