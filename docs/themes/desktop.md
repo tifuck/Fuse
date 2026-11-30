@@ -14,6 +14,7 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 ## Top bar (36px, one row)
 
+- Phones (≤800): no hairline, the canvas colour, a two-line menu glyph for the drawer and the title alone at 16px/600. The drawer has 12px margins, 48px action rows with 20px icons over a rule, 46px chat rows at 16px with no age column, and a 36px avatar.
 - Bar geometry (shared by both new themes and matching Console): 36px tall with its hairline at y=35 (45px on phones, a 44px row plus the line). The sidebar head has the same height and continues the same hairline, and its controls sit at the bar's control line. While the sidebar is open its collapse control sits at the head's right edge; collapsed, the expand control is the bar's first control at the left edge, on the spot the sidebar's own toggle uses.
 
 - Left: sidebar toggle (only while the sidebar is collapsed or a drawer) · breadcrumb: folder icon, project or "Chats" (`--dk-mute`), "/", title ▾ (`--dk-text`, 500, 13.5px).
@@ -36,8 +37,8 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 ## Transcript
 
-- Column 44rem (prose 680px); 12px phone gutters. Headings h1 1.4em … h4 1em, weight 600, never smaller than body. Links blue (no underline until hover). Inline code: small pill. Code blocks radius 10 with a hairline header and a Copy button (28px, 36px at ≤480). Tables: hairlines, `th` muted at ≥4.5:1.
-- User message: right-aligned pill, radius 16, padding 8px 14px, max-width 75%, clamped to 6 lines with "Show more"/"Show less".
+- Column 44rem (prose 680px); 20px phone gutters. Headings h1 1.4em … h4 1em, weight 600, never smaller than body. Links blue (no underline until hover). Inline code: small pill. Code blocks radius 10 with a hairline header and a Copy button (28px, 36px at ≤480). Tables: hairlines, `th` muted at ≥4.5:1.
+- User message: right-aligned pill, radius 18, padding 8px 14px, max-width 75% (85% at ≤800), clamped to 6 lines with "Show more"/"Show less".
 - Under every settled reply, in order: prose → recap (same left edge and font as prose, 0.92em, `--dk-mute`) → action row, always shown: copy (the whole reply's markdown) · fork · pin · read aloud, then "Just now" (full time in `title`), then work time. A turn that failed, was stopped or still waits on subagents says so before the time. Icons 14px in 28px buttons. In a subagent view only copy and read aloud.
 - Thinking: one muted italic line (≥4.5:1), collapsed by default.
 
@@ -66,7 +67,7 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 ## Composer
 
-- One floating card: radius 12, 1px `--dk-comp-line`, `--dk-comp` fill, shadow, width = column, 16px side padding (8px at ≤480). Rows inside the card: attachments (optional), the textarea at full width, the controls row.
+- One floating card: radius 20 (24 at ≤800, a pill at one line), 1px `--dk-comp-line`, `--dk-comp` fill, shadow, width = column, 16px side padding (8px at ≤480). Rows inside the card: attachments (optional), the textarea at full width, the controls row.
 - Above the card at card width: the chips row (host, project, branch; 24px chips), queue, permission cards, slash and `/theme` panels.
 - Controls row (32px; 36px at ≤480): left `+`, permission mode as muted text; right model · effort (`--dk-mute`), 16px context ring, mic, send/stop (28px round, 32px at ≤480). Nothing sits outside the card on the wallpaper.
 - Textarea: 24px line box, 14.5px (16px at ≤800 so iOS does not zoom), grows to `min(40dvh, 18rem)` before a thin themed scrollbar appears. Placeholder "Type / for commands" in `--dk-mute`.
