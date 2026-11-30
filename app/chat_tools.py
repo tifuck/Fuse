@@ -1569,6 +1569,14 @@ async def execute_tool(
             name, args, user_id=user_id, thread_id=thread_id, coding=coding,
             bound_host_id=bound_host_id, bound_cwd=bound_cwd, gate=gate,
         )
+    if gate is not None:
+        from . import permissions as permissions_mod
+
+        # In a run_code that read a secret, a URL or a query can carry it out.
+        verdict = await permissions_mod.review_egress(gate, name, args)
+        if not verdict.allowed:
+            return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
+                                    "error": verdict.detail}
     if name == "web_search":
         queries = merge_queries(args)
         if not queries:
