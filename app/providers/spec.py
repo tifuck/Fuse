@@ -35,6 +35,9 @@ class ProviderSpec:
     resolve: Callable | None = None  # async (model, user_id) -> upstream or None
     scan: bool = True  # a model in its cached catalog routes here
     personal: bool = False  # users link their own key (OpenRouter, Experiential Labs, keyed, Ollama)
+    # The ids of this provider's sources rows one user may list and route (one
+    # row per user endpoint); None: every enabled row.
+    rows: Callable[[int | None], frozenset] | None = None
     # Display and guesses outside routing.
     title: str = ""  # Models page / picker family title; default the source's name
     lock_copy: dict | None = None  # Models page "locked" reason per access reason

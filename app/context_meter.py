@@ -263,7 +263,7 @@ def window_for(
         return learned
     # Local / generic OpenAI-compat backends must not inherit pool prefixes
     # (gpt-oss on Ollama is not GPT-5.6).
-    if kind in ("llama", "ollama", "openai"):
+    if kind in ("llama", "ollama", "openai", "endpoint"):
         return TYPE_WINDOWS.get(kind, cfg.default_window)
     if kind == "kimi":
         try:
@@ -900,7 +900,7 @@ def standing_meter(
     # pairs. Dropping tool rows here would recreate the cross-turn undercount.
     rows = [msg for msg in messages or [] if isinstance(msg, dict)]
     type_id = type_id or source_type_for_model(model, prior)
-    if not override and type_id in ("llama", "ollama", "openai") and (prior or {}).get("model") == model:
+    if not override and type_id in ("llama", "ollama", "openai", "endpoint") and (prior or {}).get("model") == model:
         override = cached_window(type_id, model) or (prior or {}).get("limit")
     snap = meter_from_messages(
         rows,

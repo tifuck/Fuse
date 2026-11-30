@@ -6,6 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from ... import db, jev, speech, stats, tts
+from ... import endpoints as endpoints_mod
 from ...config import settings
 from ...sources import TYPES
 from ...sources import chatgpt as chatgpt_mod
@@ -149,6 +150,7 @@ def _admin_sources_ctx(error: str | None = None, notice: str | None = None, olla
     cooling = sum(1 for k in ollama_keys if k["state_kind"] == "cool")
     paged = _ollama_page(ollama_keys, ollama_page)
     return {
+        "endpoints_admin": endpoints_mod.admin_page(),
         "llama": llama,
         "llama_cfg": llama_cfg,
         "llama_key_set": bool(llama_key),
