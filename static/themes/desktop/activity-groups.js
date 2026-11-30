@@ -10,16 +10,16 @@ function ccTurnLineHtml(msg, latest, usage = "") {
     // A stopped or failed turn never finished: its outcome leads
     // ("stopped 26s"), the one tinted word.
     const outcome = msg.stopped ? "interrupted" : msg.error ? "failed" : "";
-    if (msg.elapsedMs == null) return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${ago}${usage ? `<span class="dk-took">${lead}${usage}</span>` : ""}</span>`;
+    const model = msg.model ? ` · <span class="dk-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "";
+    if (msg.elapsedMs == null) return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${ago}${usage ? `<span class="dk-took">${lead}${usage}</span>` : ""}${model}</span>`;
     const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
     const took = deps.escapeHtml(deps.ccDuration(Math.max(0, Number(msg.elapsedMs) || 0)));
     const doing = pendingAgents ? `waiting for ${pendingAgents} background ${pendingAgents === 1 ? "agent" : "agents"}` : outcome ? `<em class="dk-outcome is-${outcome}">${outcome === "interrupted" ? "stopped" : outcome}</em> <b>${took}</b>` : `<b>${took}</b>`;
     const still = latest && !pendingAgents ? deps.ccStillRunningText() : "";
-    // tok/s is live only (the status line while the model streams).
     const leadHtml = `<span class="dk-lead">${doing}</span>`;
     // What still holds the turn, or how it ended, leads; a plain work time follows the age.
     const line = pendingAgents || outcome ? `${leadHtml}${lead}${ago}` : `${ago}${lead}${leadHtml}`;
-    return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${line}${still ? ` · ${deps.escapeHtml(still)} still running` : ""}</span>`;
+    return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${line}${model}${still ? ` · ${deps.escapeHtml(still)} still running` : ""}</span>`;
   }
 
 // A finished reply's actions: copy, fork, pin, read aloud. Desktop's

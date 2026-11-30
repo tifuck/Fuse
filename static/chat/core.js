@@ -164,6 +164,11 @@ function formatTokens(value) {
   return String(n);
 }
 
+// A reply's model by the name the picker lists it under; its id once unlisted.
+function modelName(id) {
+  return S.modelsById?.get(id)?.name || String(id || "");
+}
+
 function formatTurnMeta(msg) {
   const bits = [];
   {
@@ -210,4 +215,4 @@ function fromHtml(html) {
   return tpl.content.firstElementChild;
 }
 
-export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, pageActive, runIsStopping, safeUrl, splitThink, untimed, usageInOut };
+export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, modelName, pageActive, runIsStopping, safeUrl, splitThink, untimed, usageInOut };

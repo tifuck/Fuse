@@ -410,6 +410,7 @@ export function createDesktopTheme(runtime) {
     get ccImageRead() { return theme.ccImageRead; },
     get ccRunningForm() { return theme.ccRunningForm; },
     get ccStillRunningText() { return theme.ccStillRunningText; },
+    get modelName() { return runtime.modelName; },
     get callBoxHtml() { return theme.callBoxHtml; },
     get ccToolClass() { return theme.ccToolClass; },
     get codeRunParts() { return theme.codeRunParts; },

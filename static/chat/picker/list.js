@@ -2,6 +2,7 @@
 import { S } from '../state.js';
 import { defaultReasoningFor, resolveListedModel } from '../state.js';
 import { escapeHtml, formatTokens } from '../core.js';
+import { renderPool } from '../poolbadge.js';
 
 const EFFORT_LABELS = {
   none: "Off",
@@ -298,6 +299,7 @@ export function createList(ctx) {
       const search = S.pickerMenuEl && S.pickerMenuEl.querySelector(".chat-picker-search");
       if (search) search.value = "";
       renderPickerList();
+      renderPool();
       if (search && !S.pickerSheetQuery.matches) search.focus();
     }
     composer.syncComposer();

@@ -1,6 +1,6 @@
 import { VIEW, createTheme } from './themes/registry.js';
 import { S, draftKey, newSession } from './chat/state.js';
-import { escapeHtml, formatTurnDuration, formatTurnMeta, humanMs, runIsStopping, safeUrl, usageInOut } from './chat/core.js';
+import { escapeHtml, formatTurnDuration, formatTurnMeta, humanMs, modelName, runIsStopping, safeUrl, usageInOut } from './chat/core.js';
 import { createOverlays } from './chat/overlays.js';
 import { createNet } from './chat/net.js';
 import { createTraces } from './chat/traces.js';
@@ -156,6 +156,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     get liveMeter() { return S.liveMeter; },
     get log() { return S.log; },
     get messages() { return S.messages; },
+    get modelName() { return modelName; },
     get openWallpaperPicker() { return composer.openWallpaperPicker; },
     get motionPaints() { return transcript.motionPaints; },
     get normalizeTodos() { return transcript.normalizeTodos; },
