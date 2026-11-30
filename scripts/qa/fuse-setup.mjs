@@ -19,6 +19,8 @@ const ASK = {
   id: 'qa-perm-1', kind: 'tool_permission', status: 'pending', perm_kind: 'shell', tool: 'run_terminal_command', host: 'qa-box', path: '',
   cwd: '/srv/demo', command: 'rm -rf build && make release VERSION=2.4.0', secret: false, requester: 'Main agent', decision: '',
   grant_scope: '', grant_kind: '', grant_value: '', description: 'Deletes the build directory, then builds and tags the release.',
+  // The run that raised it: the main agent's asks share one, so asks offers Allow all / Deny all.
+  group: 'qa-run-main', user_only: false,
 };
 // Detected values a turn waits on (app/secret_guard.py). Invented, and built
 // in pieces: a literal shaped like a real key is rejected when pushed.
@@ -34,7 +36,7 @@ const SECRET_OFFER = [
   { key: 'JWT_SIGNING_KEY', value: ['eyJ' + rnd(13, 33), 'eyJ' + rnd(15, 120), rnd(17, 43)].join('.'), kind: 'JWT', file: 'config/prod.env', line: 2 },
 ].map((row, i) => ({ id: i + 1, host: 'qa-box', ...row }));
 const MORE_ASKS = [
-  { ...ASK, id: 'qa-perm-2', perm_kind: 'file', tool: 'write_file', path: '/srv/demo/notes/findings.md', cwd: '', command: '', requester: 'researcher',
+  { ...ASK, id: 'qa-perm-2', perm_kind: 'file', tool: 'write_file', path: '/srv/demo/notes/findings.md', cwd: '', command: '', requester: 'researcher', group: 'qa-run-researcher',
     grant_kind: 'file', description: '', reasons: ['outside allowed folders'] },
   { ...ASK, id: 'qa-perm-3', perm_kind: 'file', tool: 'read_file', path: '/etc/nginx/sites-enabled/fuse.conf', cwd: '', command: '',
     grant_kind: 'file', description: '', reasons: ['outside allowed folders'] },
