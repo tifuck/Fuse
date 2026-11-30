@@ -78,9 +78,37 @@ def test_a_signature_keeps_the_message_not_the_users_text(text, sig):
     ("FOO=1 sudo ./scripts/run.sh --fast", "run.sh"),
     ("set -e; pytest -q", "pytest"),
     ("$(curl x)", "<cmd>"),
+    # A heredoc's body and terminator, loop and if words, PowerShell's pipe tail and a subshell are not the program.
+    ("python3 - <<'PY'\nimport sys\nsys.exit(1)\nPY", "python3"),
+    ("for f in *.py; do ruff check $f; done", "ruff"),
+    ("if [ -f Makefile ]; then make test; fi", "make"),
+    ("Get-Content app.log | Select-String ERROR | Out-String", "Select-String"),
+    ("(cd web && npm run build)", "npm"),
 ])
 def test_a_failed_commands_program_skips_plumbing_wrappers_and_paths(command, name):
     assert tool_stats.program(command) == name
+
+
+def test_an_issue_says_which_models_hit_it_at_what_rate_and_who_likely_acts(fresh_db):
+    a, b = "stats-spread-a", "stats-spread-b"
+    for model, errors in ((a, 3), (b, 0)):
+        for i in range(10):
+            trace = {"status": "error", "error": "unknown tool"} if i < errors else {"status": "done"}
+            tool_stats.record("stats_spread_tool", trace, model=model)
+        tool_stats.record("stats_spread_tool", {"status": "error", "kind": "internal_exception", "error": "Tool failed."},
+                          model=model)
+    db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?)", ("deployed:" + "ab12" * 10, db.now()))
+    stats = tool_stats.summary(hours=1)
+    issues = {i["kind"]: i for i in stats["issues"] if i["tool"] == "stats_spread_tool"}
+    # One model's slip, at its own rate (out of its calls of the tool), against a fault every model hits.
+    some, every = issues["unknown_tool"], issues["internal_exception"]
+    assert (some["spread"], some["likely_cause"]) == ("some_models", "model")
+    assert some["models"] == {a: {"n": 3, "of": 11, "rate": round(3 / 11, 4)}}
+    assert (every["spread"], every["likely_cause"]) == ("all_models", "fuse")
+    assert some["first_hour"] == some["last_hour"] == db.now()[:13] + ":00:00Z"
+    per_model = stats["by_tool_model"]["stats_spread_tool"]
+    assert (per_model[a]["error"], per_model[b]["error"], per_model[b]["calls"]) == (4, 1, 11)
+    assert {"sha": "ab12" * 3, "at": db.now()[:13]} in [{"sha": d["sha"], "at": d["at"][:13]} for d in stats["deploys"]]
 
 
 def test_counting_and_flushing_never_raise(fresh_db):

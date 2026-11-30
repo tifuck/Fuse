@@ -1117,7 +1117,8 @@ class _Run:
         elif name == "read_result":
             # The model's own earlier output, already swapped: no host, no tool job.
             page = _read_kept(self.owner, raw)
-            tool_stats.count("read_result", "ok" if page["ok"] else "error", phase=self.phase, model=self.model)
+            tool_stats.count("read_result", "ok" if page["ok"] else "error", phase=self.phase, model=self.model,
+                             kind="" if page["ok"] else "invalid_arguments" if "takes an id" in page["error"] else "not_found")
             self.done.append({"name": "read_result", "subject": "", "status": "done" if page["ok"] else "error"})
             self.reply(n, page)
         elif name == "sleep":

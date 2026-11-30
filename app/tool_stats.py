@@ -61,9 +61,18 @@ _SCRUB = (
     (re.compile(r"\S{41,}"), "<long>"),
 )
 _helper_call: re.Pattern | None = None
-# Commands around the one that failed: cd, set, a pipe's tail. The program is the last other one.
-_PLUMBING = frozenset({"cd", "set", "export", "source", ".", "echo", "true", "sleep", "tail", "head", "tee", "cat"})
+# Commands around the one that failed: cd, set, a pipe's tail (PowerShell's too). The program is the last other one.
+_PLUMBING = frozenset({"cd", "set", "export", "source", ".", "echo", "true", "sleep", "tail", "head", "tee", "cat",
+                       "out-string", "out-null", "out-host", "select-object", "sort-object", "where-object",
+                       "foreach-object", "format-table", "format-list", "measure-object", "write-output", "write-host",
+                       "tee-object"})
 _WRAPPERS = ("sudo", "env", "time", "nohup", "exec", "command")
+# Shell words before a command (if, do, ...), or a whole part that only closes or opens a block (done, fi, for x in y).
+_KEYWORDS = ("if", "then", "else", "elif", "do", "while", "until", "!", "{")
+_CLOSERS = frozenset({"fi", "done", "esac", "}", "then", "do", "else"})
+_HEADERS = ("for", "case", "select", "function")
+# A heredoc's body is input, not commands: "python3 - <<'PY' ... PY" ran python3, not PY.
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2[ \t]*(?=\n|$)", re.S)
 _RAN = ("ok", "error", "exit")
 
 
@@ -90,13 +99,16 @@ def program(command) -> str:
     """The program a failed command most likely failed in: the last of its commands that is not plumbing (cd,
     set, a pipe's tail), without variables, wrappers (sudo, env) or path; "<cmd>" when that is no plain name."""
     names = []
-    for part in re.split(r"&&|\|\||[;|\n]", str(command or "")):
+    text = _HEREDOC.sub(lambda m: f"<<{m.group(2)}{m.group(3)}", str(command or ""))
+    for part in re.split(r"&&|\|\||[;|\n]", text):
         words = [word for word in part.split() if not re.match(r"^\w+=", word)]
-        while words and words[0] in _WRAPPERS:
+        while words and (words[0] in _WRAPPERS or words[0] in _KEYWORDS):
             words.pop(0)
-        if words:
-            names.append(words[0].rsplit("/", 1)[-1])
-    name = next((n for n in reversed(names) if n not in _PLUMBING), names[-1] if names else "")
+        if not words or words[0] in _HEADERS or (len(words) == 1 and words[0].rstrip(")") in _CLOSERS):
+            continue
+        if name := words[0].lstrip("({").rsplit("/", 1)[-1]:
+            names.append(name)
+    name = next((n for n in reversed(names) if n.lower() not in _PLUMBING), names[-1] if names else "")
     return name if re.fullmatch(r"[A-Za-z0-9_.+-]{1,32}", name) else "<cmd>"
 
 
@@ -235,46 +247,98 @@ def _rates(group: dict) -> dict:
     return dict(sorted(group.items(), key=lambda item: -item[1]["calls"]))
 
 
+# Who most likely has to act on an outcome, by its kind (or status): a heuristic to sort issues by, not a verdict.
+# fuse: Fuse's code or server; model: the model's call (a prompt, tool description or schema can steer it);
+# command: a command that ran and failed (a wrong command, or what it checked failed); environment: a host, site or
+# provider; limit: a Fuse-side limit; user: the user's decision; cascade: held back by an earlier failure.
+_CAUSES = {
+    "fuse": ("internal_exception", "worker", "busy", "unavailable"),
+    "model": ("malformed_call", "unknown_tool", "tool_not_loaded", "invalid_arguments", "no_valid_query", "over_call_cap",
+              "not_allowed", "not_found", "unknown_skill", "refused", "code_error", "timeout", "memory", "cpu", "firehose",
+              "unknown_helper", "bad_args", "args_not_object", "args_too_big", "run_ended", "not_in_background",
+              "over_result_budget"),
+    "command": ("command_failed", "timed_out"),
+    "environment": ("upstream_error", "vault_locked", "lost", "failed"),
+    "limit": ("budget_exhausted", "rate_limited"),
+    "user": ("permission_denied",),
+}
+_CAUSE = {kind: cause for cause, kinds in _CAUSES.items() for kind in kinds}
+
+
+def _cause(status: str, kind: str) -> str:
+    if status == "not_run":
+        return "cascade"
+    if status == "exit":
+        return "command"
+    return _CAUSE.get(kind, "unknown")
+
+
 def summary(*, hours: int = 168) -> dict:
-    """The last hours of counts. by_tool, by_model and by_phase hold the calls (failure_rate is error and
-    exit_rate exit, each over the calls that ran: ok + error + exit); jobs how background commands and
-    monitors ended; issues the commonest non-ok outcomes with their signature; notes what run_code and the
-    harness's tips counted, per model."""
+    """The last hours of counts, shaped to find where a problem lives.
+
+    by_tool, by_model, by_phase and by_tool_model (tool, then model) hold the calls: failure_rate is error and
+    exit_rate exit, each over the calls that ran (ok + error + exit). jobs: how background commands and monitors
+    ended. issues: the commonest non-ok outcomes, each with its signature, first and last hour, likely_cause (who
+    most likely has to act, by its kind: _CAUSES), per model its count, that model's calls of the tool (of) and
+    the rate, and spread: all_models (every model that used the tool hit it: look at Fuse, the tool or the shared
+    prompt), some_models (look at those models and how they are prompted) or one_model_used_it (nothing to compare
+    yet). notes: what run_code and the harness's tips counted, per model. deploys: when each release started
+    running in the window, to tell before a fix from after it."""
     flush()
     hours = max(1, min(int(hours), 24 * 365))
+    since = _hour(hours)
     rows = db.fetchall(
         """SELECT tool, phase, model, status, kind, sig, SUM(calls) AS calls, SUM(total_ms) AS total_ms,
-                  MAX(max_ms) AS max_ms
+                  MAX(max_ms) AS max_ms, MIN(hour) AS first_hour, MAX(hour) AS last_hour
            FROM tool_stats_hourly WHERE hour >= ? GROUP BY tool, phase, model, status, kind, sig""",
-        (_hour(hours),),
+        (since,),
     )
-    out: dict = {"hours": hours, "calls": 0, "by_tool": {}, "by_model": {}, "by_phase": {}, "by_kind": {},
-                 "jobs": {}, "issues": [], "notes": {}}
+    out: dict = {"hours": hours, "calls": 0, "by_tool": {}, "by_model": {}, "by_phase": {}, "by_tool_model": {},
+                 "by_kind": {}, "jobs": {}, "issues": [], "notes": {}, "deploys": []}
     issues: dict[tuple, dict] = {}
+    # (tool, 'job' or 'call') -> {model: its calls of that tool}: what an issue's count is out of.
+    used: dict[tuple, dict] = {}
     for r in rows:
-        n, status, tool, kind = int(r["calls"] or 0), str(r["status"]), str(r["tool"]), str(r["kind"])
+        n, status, tool, kind, sig = int(r["calls"] or 0), str(r["status"]), str(r["tool"]), str(r["kind"]), str(r["sig"])
         model, phase = str(r["model"] or "unknown"), str(r["phase"] or "direct")
         if status == "note":
             item = out["notes"].setdefault(f"{tool}.{kind}", {"n": 0, "by_model": {}})
             item["n"] += n
             item["by_model"][model] = item["by_model"].get(model, 0) + n
             continue
+        tally = used.setdefault((tool, "job" if phase == "job" else "call"), {})
+        tally[model] = tally.get(model, 0) + n
         if phase == "job":
             _add(out["jobs"], tool, status, r)
         else:
             out["calls"] += n
             for group, key in (("by_tool", tool), ("by_model", model), ("by_phase", phase)):
                 _add(out[group], key, status, r)
+            _add(out["by_tool_model"].setdefault(tool, {}), model, status, r)
             if status == "error":
                 out["by_kind"][kind] = out["by_kind"].get(kind, 0) + n
         if status not in ("ok", "interrupted"):
-            issue = issues.setdefault((tool, phase, status, kind, str(r["sig"])), {
-                "tool": tool, "phase": phase, "status": status, "kind": kind, "sig": str(r["sig"]), "n": 0, "models": {}})
+            issue = issues.setdefault((tool, phase, status, kind, sig), {
+                "tool": tool, "phase": phase, "status": status, "kind": kind, "sig": sig,
+                "likely_cause": _cause(status, kind), "n": 0, "first_hour": str(r["first_hour"]),
+                "last_hour": str(r["last_hour"]), "models": {}})
             issue["n"] += n
+            issue["first_hour"] = min(issue["first_hour"], str(r["first_hour"]))
+            issue["last_hour"] = max(issue["last_hour"], str(r["last_hour"]))
             issue["models"][model] = issue["models"].get(model, 0) + n
     for group in ("by_tool", "by_model", "by_phase", "jobs"):
         out[group] = _rates(out[group])
+    out["by_tool_model"] = {tool: _rates(models) for tool, models in out["by_tool_model"].items()}
+    for issue in issues.values():
+        tally = used.get((issue["tool"], "job" if issue["phase"] == "job" else "call"), {})
+        hit = issue["models"]
+        issue["models"] = {model: {"n": k, "of": tally.get(model, k), "rate": round(k / (tally.get(model) or k), 4)}
+                           for model, k in sorted(hit.items(), key=lambda item: -item[1])}
+        issue["spread"] = ("one_model_used_it" if len(tally) < 2
+                           else "all_models" if set(hit) >= set(tally) else "some_models")
     out["by_kind"] = dict(sorted(out["by_kind"].items(), key=lambda item: -item[1]))
     out["issues"] = sorted(issues.values(), key=lambda item: -item["n"])[:ISSUES]
     out["notes"] = dict(sorted(out["notes"].items(), key=lambda item: -item[1]["n"]))
+    out["deploys"] = [{"sha": str(r["key"]).removeprefix("deployed:")[:12], "at": str(r["value"])} for r in db.fetchall(
+        "SELECT key, value FROM schema_meta WHERE key LIKE 'deployed:%' AND value >= ? ORDER BY value", (since,))]
     return out

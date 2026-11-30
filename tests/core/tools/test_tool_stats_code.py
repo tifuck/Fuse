@@ -25,6 +25,13 @@ def test_refused_helper_calls_and_the_codes_slips_are_counted(fresh_db):
     assert stats["notes"]["run_code.promise_text"]["by_model"][MODEL] == 1
 
 
+def test_a_read_result_the_code_could_not_read_is_counted_as_not_found(fresh_db):
+    code = "try { await read_result('r_missing'); } catch (e) {}\n1"
+    asyncio.run(code_mode.run(json.dumps({"code": code, "description": "Read"}), call=Runner(), model=MODEL, owner=(1, 1)))
+    [issue] = [i for i in tool_stats.summary(hours=1)["issues"] if i["tool"] == "read_result" and MODEL in i["models"]]
+    assert (issue["phase"], issue["status"], issue["kind"]) == ("code", "error", "not_found")
+
+
 def test_how_a_background_command_ended_is_counted_with_its_exit_and_program(fresh_db):
     uid = quick_user()
 

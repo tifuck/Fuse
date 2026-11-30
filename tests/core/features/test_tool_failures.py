@@ -25,6 +25,9 @@ from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, t
     ("Permission request timed out (no user response).", "permission_denied"),
     ("Permission denied by Jev (Auto mode automation), not by the user.", "permission_denied"),
     ("subagent not found", "not_found"),
+    # A missing file or path is not_found, not a generic tool_error.
+    ("cat: notes.txt: No such file or directory", "not_found"),
+    ("Cannot find path 'C:\\app\\x' because it does not exist.", "not_found"),
     ("unknown host alias", "not_found"),
     ("vault locked", "vault_locked"),
     ("agent is offline", "unavailable"),
