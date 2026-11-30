@@ -70,6 +70,22 @@ complete and pins routing with a golden table.
   its admin Test passed, for every user; nothing it judges leaves the network.
   Without it, only users with their own OpenRouter key get Auto, through
   OpenRouter's decisions API (TypeSafe Jev). It fails closed.
+- The permission gate (`permissions.review`) runs a command silently when
+  every path it names is inside the roots and nothing restricted matches.
+  Restricted (Auto: the judge, else the card; never user-only): globs that can
+  leave the cwd's visible names (`.*`, `../*`, `/x/*`, braces; `src/*.py` is
+  fine), `$`-expansion (not `$?`, nor `'$x'` unless a shell gets it),
+  recursive `rm`, destruction without a path (`git reset --hard`, forced
+  pushes, DROP in a database CLI, `kubectl delete`, ...), changes to services,
+  firewall, users and cron, credential printers (`env`, `gh auth token`, ...),
+  writes to git hooks, `.git/config` and CI files, network sends (any curl
+  body or POST, a push to a URL; requests to localhost stay silent), and
+  running a file this chat wrote (the judge gets its text as `action.script`).
+  Patterns also see the command with its `\n` escapes made real, and the judge
+  gets every reason in `action.reasons`. Inside a run_code (`Gate.scope`, the
+  run_code's job), an allowed secret read taints it: its later network
+  commands, `read_url` and `web_search` ask (`review_egress`). Both memories
+  are in-process and bounded; a restart forgets them.
 - User endpoints (`app/endpoints.py`, `app/sources/custom_endpoint.py`): one
   `sources` row of type `endpoint` per server a user adds, ids
   `ep/<slug>/<model>`, routed in `sources._pick`. `spec.rows` (read through
