@@ -254,3 +254,52 @@ def test_deleting_an_account_removes_its_endpoints(people):
     sid = _create(alice)
     accounts.delete_user(alice["id"], actor_id=admin)
     assert db.fetchone("SELECT id FROM sources WHERE id=?", (sid,)) is None
+
+
+def _checks(upstream, monkeypatch, models, reply):
+    async def public(url):
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(endpoints, "public_addresses", public)
+    upstream.on("GET", "gpu.example.com/v1/models", httpx.Response(200, json={"data": models}))
+    upstream.on("POST", "gpu.example.com/v1/chat/completions", reply)
+    s, secrets = _settings()
+    return asyncio.run(endpoints.run_checks(s, secrets))
+
+
+MIXED = [{"id": "cold", "status": {"value": "unloaded"}}, {"id": "warm", "status": {"value": "loaded"}}]
+
+
+def test_the_test_chat_prefers_a_model_already_loaded(fresh_db, on, upstream, monkeypatch):
+    checks = _checks(upstream, monkeypatch, MIXED, httpx.Response(200, json=completion("OK")))
+    assert upstream.sent("chat/completions")[0]["model"] == "warm" and endpoints.checks_pass(checks)
+
+
+def test_the_test_chat_must_generate_tokens(fresh_db, on, upstream, monkeypatch):
+    empty = completion("", usage={"prompt_tokens": 5, "completion_tokens": 0, "total_tokens": 5})
+    checks = _checks(upstream, monkeypatch, MIXED, httpx.Response(200, json=empty))
+    assert not endpoints.checks_pass(checks) and "no text" in checks[2]["detail"]
+
+
+def test_a_model_still_loading_says_to_test_again(fresh_db, on, upstream, monkeypatch):
+    checks = _checks(upstream, monkeypatch, [{"id": "cold", "status": {"value": "unloaded"}}], httpx.ReadTimeout("slow"))
+    assert not endpoints.checks_pass(checks)
+    assert "loads a model on first use" in checks[2]["detail"]
+
+
+def test_an_endpoint_whose_test_chat_fails_is_not_saved(people, monkeypatch):
+    from app import db
+    from tests.core.auth._support import sign_in, web_client
+
+    alice, _bob, _admin = people
+    failed = OK + [{"name": "Models", "ok": True, "detail": "1 model"}, {"name": "Chat", "ok": False, "detail": "Failed"}]
+
+    async def run_checks(settings_, secrets):
+        return failed
+
+    monkeypatch.setattr(endpoints, "run_checks", run_checks)
+    with web_client() as web:
+        sign_in(web, alice["id"])
+        res = web.post("/sources/endpoints", json={"name": "Alice GPU", "kind": "llama_cpp", "url": "https://gpu.example.com/v1"})
+    assert res.status_code == 400 and res.json()["checks"] == failed
+    assert db.fetchone("SELECT id FROM sources WHERE type='endpoint'") is None
