@@ -162,7 +162,7 @@ export function createSend(ctx) {
       composer.acceptCurrentPalette();
       return;
     }
-    if ((!text && !S.pendingAttachments.length) || !S.modelId) return;
+    if (!text && !S.pendingAttachments.length) return;
     const slash = queue.parseSlashCommand(text);
     if (slash) {
       composer.closeSlash();
@@ -179,6 +179,11 @@ export function createSend(ctx) {
     const query = composer.slashQuery();
     if (query && !query.name) {
       composer.renderSlash();
+      return;
+    }
+    // Choose a model first: the picker opens, and the pick sends this.
+    if (!S.modelId) {
+      picker.askForModel(true);
       return;
     }
     const invoke = composer.skillInvokeFromText(text);
@@ -203,6 +208,11 @@ export function createSend(ctx) {
     if (S.sending || S.loading || (traces.runIsActive(S.activeRun) && !S.pendingTurn)) return;
     if (!net.requireLive()) return;
     if (!(text || "").trim() && !attachments.length) return;
+    // Queued items and an unconfirmed send carry their own model.
+    if (!S.modelId && !opts?.queueBody && !S.pendingTurn) {
+      picker.askForModel(false);
+      return;
+    }
     transcript.dismissRecaps();
     S.navigation += 1;
     const gen = S.generation;

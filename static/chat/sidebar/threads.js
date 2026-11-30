@@ -250,8 +250,9 @@ export function createThreads(ctx) {
       S.pendingAttachments = S.draftFiles.get(draftKey()) || [];
       composer.renderAttachList();
       composer.resizeInput();
+      // Choose a model first leaves a project's default unpicked too.
       const listed = resolveListedModel(info.default_model);
-      if (listed) {
+      if (listed && !S.pickModel) {
         S.modelId = listed;
         picker.renderPickerButton();
       }
@@ -368,7 +369,9 @@ export function createThreads(ctx) {
     const listed = resolveListedModel(data.model);
     // Saved for the chat's own model: another model keeps its own effort.
     S.threadEffort = data.reasoning_effort && listed ? { model: listed, value: data.reasoning_effort } : null;
-    if (listed) S.modelId = listed;
+    // Choose a model first: a chat whose model is gone asks again instead of
+    // keeping the last chat's.
+    if (listed || S.pickModel) S.modelId = listed;
     // Before the picker draws the badge: a chat with no meter asks once.
     acceptPool(data.compaction?.pool);
     picker.renderPickerButton();

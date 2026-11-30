@@ -173,7 +173,8 @@ export function createList(ctx) {
       )
       .join("");
     // Arrow keys move a highlight while focus stays in the search box.
-    search?.setAttribute("aria-activedescendant", "chat-pm-" + S.pickerIndex);
+    if (S.pickerIndex >= 0) search?.setAttribute("aria-activedescendant", "chat-pm-" + S.pickerIndex);
+    else search?.removeAttribute("aria-activedescendant");
   }
 
     // Applies the account's favorites from the server, unless a toggle of
@@ -212,7 +213,7 @@ export function createList(ctx) {
     const model = context.currentModel();
     const efforts = modelEfforts();
     const effort = currentEffort();
-    if (!efforts.length) {
+    if (!model || !efforts.length) {
       host.innerHTML = "";
       return;
     }
@@ -260,15 +261,25 @@ export function createList(ctx) {
     if (!S.modelsById.has(id)) return;
     if (id !== S.modelId && !net.requireLive()) return;
     if (id !== S.modelId) context.warnModelCacheReset(id);
+    const send = sheet.takeSendOnPick();
+    const unset = !S.modelId;
     S.modelId = id;
     context.warnEffortCacheReset(currentEffort());
     S.pickerIndex = Math.max(0, filteredModels().findIndex((model) => model.id === id));
     composer.persist();
-    if (dismiss || !S.pickerOpen) {
+    if (dismiss || send || !S.pickerOpen) {
       sheet.closePicker();
       sheet.renderPickerButton();
       const btn = S.pickerHost.querySelector(".chat-picker-btn");
-      if (btn) btn.focus();
+      if (send) {
+        if (!S.pickerSheetQuery.matches) S.input.focus();
+      } else if (btn) btn.focus();
+    } else if (unset) {
+      // The placeholder button has no logo or effort to update in place.
+      S.pickerFilter = "";
+      sheet.renderPickerButton();
+      const search = S.pickerMenuEl && S.pickerMenuEl.querySelector(".chat-picker-search");
+      if (search && !S.pickerSheetQuery.matches) search.focus();
     } else {
       S.pickerFilter = "";
       const model = context.currentModel();
@@ -307,6 +318,7 @@ export function createList(ctx) {
     }
     S.meterAnchor = null;
     context.syncContextMeter();
+    if (send) S.form.requestSubmit();
   }
 
   return {

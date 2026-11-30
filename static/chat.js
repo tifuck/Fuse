@@ -456,6 +456,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     agents,
     artifacts,
     composer,
+    picker,
     sidebar,
     sync,
     terminal,
@@ -534,6 +535,22 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         sync.recapsToggle.checked = S.recapsEnabled;
         sync.showFailure("Could not save recap preference", error);
       } finally { sync.recapsToggle.disabled = false; }
+    });
+  }
+
+    if (sync.pickModelToggle) {
+    sync.pickModelToggle.checked = S.pickModel;
+    sync.pickModelToggle.addEventListener("change", async () => {
+      sync.pickModelToggle.disabled = true;
+      try {
+        const data = await net.api("/chat/context", { method: "PUT", body: JSON.stringify({
+          pick_model: sync.pickModelToggle.checked, expected_revision: S.contextRevision, command_id: newSession(),
+        }) });
+        sync.acceptContext(data);
+      } catch (error) {
+        sync.pickModelToggle.checked = S.pickModel;
+        sync.showFailure("Could not save model preference", error);
+      } finally { sync.pickModelToggle.disabled = false; }
     });
   }
 
@@ -1118,6 +1135,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     sync.setThreadUrl(null, { stay: stayOnList });
     transcript.paint();
     sidebar.renderHistory();
+    if (S.pickModel) S.modelId = "";
     // The chip showed the left chat's effort; the empty chat has its own.
     picker.renderPickerButton();
     picker.defaultHint();

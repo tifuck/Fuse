@@ -139,6 +139,18 @@ def test_account_context_has_its_own_revision(fresh_db):
     assert saved["revision"] == context["revision"] + 1
 
 
+def test_choosing_a_model_first_is_opt_in_and_kept(fresh_db):
+    uid = make_user()
+    assert chats.get_user_context(uid)["pick_model"] is False
+
+    assert chats.set_user_context(uid, pick_model=True)["pick_model"] is True
+    chats.set_user_context(uid, recaps=False)
+    assert chats.get_user_context(uid)["pick_model"] is True
+    with pytest.raises(ChatValidationError):
+        chats.set_user_context(uid, pick_model="yes")
+    assert chats.set_user_context(uid, pick_model=False)["pick_model"] is False
+
+
 def test_messages_cannot_be_replaced_while_a_run_is_active(fresh_db):
     uid = make_user()
     thread = chats.create_thread(uid, model="offline")

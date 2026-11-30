@@ -1,6 +1,6 @@
 // Startup sequence: viewport pinning, mobile home, initial thread/artifact
 // open, and the view a reload comes back to.
-import { S, draftKey } from './state.js';
+import { S, draftKey, resolveListedModel } from './state.js';
 import { dropBootThread } from './net.js';
 
 const RESUME = "fuse.chat.resume.v1";
@@ -21,7 +21,7 @@ function takeResume() {
 }
 
 export function createBoot(ctx) {
-  const { agents, artifacts, composer, sidebar, sync, terminal, transcript } = ctx;
+  const { agents, artifacts, composer, picker, sidebar, sync, terminal, transcript } = ctx;
     if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", composer.pinVisualViewport);
     window.visualViewport.addEventListener("scroll", composer.pinVisualViewport);
@@ -48,6 +48,8 @@ export function createBoot(ctx) {
       url: location.pathname + location.search,
       list: S.root.classList.contains("is-history"),
       project: project ? [project.host_id, project.project_id] : null,
+      // Choose a model first: the unsent chat's pick.
+      model: !S.currentId && S.pickModel ? S.modelId : "",
       // An open subagent takes the transcript's place: S.mainScroll is where
       // the reader was in it.
       view: agent ? null : transcript.captureThreadViewport(S.currentId),
@@ -69,6 +71,11 @@ export function createBoot(ctx) {
 
     async function comeBack(saved) {
     if (saved.project && !S.currentId) await sidebar.startProjectThread(...saved.project);
+    const model = !S.currentId && S.pickModel && resolveListedModel(saved.model);
+    if (model) {
+      S.modelId = model;
+      picker.renderPickerButton();
+    }
     const { input, view } = saved;
     // Only the caret: the text is the synced draft's to bring back. The box
     // can hold text that is not a draft (an unconfirmed send's, which the

@@ -18,6 +18,8 @@ export function createSheet(ctx) {
   // Chat notices are the site's toasts (fuseUI.toast in app.js), keyed
   // "chat:<key>". key -> { ctrl, text, mode: "hint" | "hold" | "pin", at }.
   const toasts = new Map();
+  // Send asked for a model (Choose a model first): the pick sends the message.
+  let sendOnPick = false;
 
   function live(key) {
     const entry = toasts.get(key);
@@ -108,6 +110,7 @@ export function createSheet(ctx) {
   }
 
     function closePicker() {
+    sendOnPick = false;
     const wasOpen = S.pickerOpen;
     S.pickerOpen = false;
     if (S.pickerMenuEl) S.pickerMenuEl.hidden = true;
@@ -149,10 +152,11 @@ export function createSheet(ctx) {
     S.pickerFilter = "";
     S.pickerPinId = S.modelId;
     const items = list.filteredModels();
-    S.pickerIndex = Math.max(
+    // With no model chosen nothing is highlighted, so a second Enter picks nothing.
+    S.pickerIndex = S.modelId ? Math.max(
       0,
       items.findIndex((model) => model.id === S.modelId)
-    );
+    ) : -1;
     const btn = S.pickerHost.querySelector(".chat-picker-btn");
     const search = S.pickerMenuEl && S.pickerMenuEl.querySelector(".chat-picker-search");
     if (S.pickerMenuEl) S.pickerMenuEl.hidden = false;
@@ -165,6 +169,21 @@ export function createSheet(ctx) {
     }
     list.renderPickerList();
     placePicker();
+  }
+
+    // A turn with no model chosen: the picker opens instead. `send`: the
+    // composer's text goes as soon as a model is picked.
+    function askForModel(send) {
+    if (!S.allModels.length) return;
+    setHint(send ? "Choose a model to send this message." : "Choose a model first.", "warn");
+    if (!S.pickerOpen) openPicker();
+    sendOnPick = Boolean(send);
+  }
+
+    function takeSendOnPick() {
+    const send = sendOnPick;
+    sendOnPick = false;
+    return send;
   }
 
     // Flush with the composer's right edge (the send button), wherever the
@@ -189,20 +208,27 @@ export function createSheet(ctx) {
     btn.className = "chat-picker-btn";
     btn.setAttribute("aria-haspopup", "dialog");
     btn.setAttribute("aria-expanded", S.pickerOpen ? "true" : "false");
-    if (!model) {
+    if (!model && !S.allModels.length) {
       btn.disabled = true;
       btn.innerHTML = "<span>No models</span>";
       S.pickerHost.appendChild(btn);
       return;
     }
-    const effort = agent ? agent.effort : list.currentEffort();
-    const think = agent && !effort ? "" : list.effortLabel(effort, model);
-    btn.innerHTML = `${sidebar.providerLogo(model.type)}<span></span><small></small>${agent ? "" : PICKER_CHEV}`;
-    btn.querySelector("span").textContent = model.name;
-    btn.querySelector("span").dataset.short = shortModelName(model.name);
-    btn.querySelector("small").textContent = think;
-    list.paintEffort(btn.querySelector("small"), effort, model);
-    btn.title = (agent ? "Subagent model: " : "") + (think ? model.id + " · " + think : model.id);
+    if (model) {
+      const effort = agent ? agent.effort : list.currentEffort();
+      const think = agent && !effort ? "" : list.effortLabel(effort, model);
+      btn.innerHTML = `${sidebar.providerLogo(model.type)}<span></span><small></small>${agent ? "" : PICKER_CHEV}`;
+      btn.querySelector("span").textContent = model.name;
+      btn.querySelector("span").dataset.short = shortModelName(model.name);
+      btn.querySelector("small").textContent = think;
+      list.paintEffort(btn.querySelector("small"), effort, model);
+      btn.title = (agent ? "Subagent model: " : "") + (think ? model.id + " · " + think : model.id);
+    } else {
+      // Choose a model first: nothing is picked for this chat yet.
+      btn.classList.add("is-unset");
+      btn.innerHTML = `<span data-short="Choose model">Choose model</span>${PICKER_CHEV}`;
+      btn.title = "Choose a model before sending";
+    }
     if (agent) btn.setAttribute("aria-haspopup", "false");
     btn.addEventListener("click", (event) => {
       event.preventDefault();
@@ -233,7 +259,7 @@ export function createSheet(ctx) {
     menu.setAttribute("aria-label", "Model picker");
     menu.tabIndex = -1;
     menu.innerHTML =
-      '<div class="chat-picker-head"><p>Model</p><button type="button" class="chat-menu-close chat-picker-done" data-picker-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
+      '<div class="chat-picker-head"><p>' + (S.modelId ? "Model" : "Choose a model") + '</p><button type="button" class="chat-menu-close chat-picker-done" data-picker-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
       '<div class="chat-picker-searchrow"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 10.4L13.8 13.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input type="search" class="chat-picker-search" placeholder="Search models" aria-label="Search models" aria-controls="chat-picker-list" aria-autocomplete="list"><kbd class="chat-picker-kbd" aria-hidden="true">esc</kbd></div>' +
       '<div class="chat-picker-list" id="chat-picker-list" role="listbox" aria-label="Models"></div>' +
       '<div class="chat-picker-thinking-host"></div>';
@@ -312,6 +338,7 @@ export function createSheet(ctx) {
   }
 
   return {
+    askForModel,
     closePicker,
     defaultHint,
     heldHints,
@@ -323,6 +350,7 @@ export function createSheet(ctx) {
     renderPickerButton,
     setHint,
     syncAgentPicker,
+    takeSendOnPick,
     unpinHint,
   };
 }

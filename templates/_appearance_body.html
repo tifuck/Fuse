@@ -1,7 +1,8 @@
 {#- The Appearance controls. One copy for the chat Appearance sheet and the
     Settings › Appearance tab; chat-appearance.js binds them by their data
     attributes wherever they are. Set appearance_recaps=false where recaps
-    already have their own control (Settings › Chat defaults). -#}
+    and Choose a model first already have their own controls (Settings ›
+    Chat defaults). -#}
 <section class="ap-section" aria-labelledby="ap-h-layout">
   <div class="ap-intro">
     <h2 id="ap-h-layout">Layout</h2>
@@ -133,6 +134,10 @@
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-recaps-toggle>
       <span class="ap-switch-copy"><span>Automatic recaps</span><small>Account-wide. Summarize longer work as soon as it and its background work finish.</small></span>
+    </label>
+    <label class="ap-switch">
+      <input type="checkbox" role="switch" data-pick-model-toggle>
+      <span class="ap-switch-copy"><span>Choose a model first</span><small>Account-wide. New chats and project sessions start with no model; Send asks you to pick one.</small></span>
     </label>
     {% endif %}
     <label class="ap-switch">

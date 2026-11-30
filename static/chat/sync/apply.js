@@ -1,7 +1,7 @@
 // Thread/context snapshot application and fuse event application.
 import { S } from '../state.js';
 import { acceptPool } from '../poolbadge.js';
-import { newSession, resolveListedModel } from '../state.js';
+import { newSession, pickInitialModel, resolveListedModel } from '../state.js';
 import { deltaParts, messageRunLive, splitThink, untimed } from '../core.js';
 
 // Stored messages leave these out when empty (app/chat_schema.py
@@ -69,6 +69,7 @@ export function createApply(ctx) {
   }
 
     const recapsToggle = S.viewMenu?.querySelector("[data-recaps-toggle]");
+    const pickModelToggle = S.viewMenu?.querySelector("[data-pick-model-toggle]");
 
     function acceptContext(data) {
     if (!data || Number(data.revision) < S.contextRevision) return;
@@ -81,6 +82,16 @@ export function createApply(ctx) {
     S.contextRevision = Number(data.revision || 0);
     S.recapsEnabled = data.recaps !== false;
     if (recapsToggle) recapsToggle.checked = S.recapsEnabled;
+    const pick = data.pick_model === true;
+    if (pick !== S.pickModel) {
+      S.pickModel = pick;
+      // An unsent chat follows the switch at once.
+      if (!S.currentId) {
+        S.modelId = pick ? "" : pickInitialModel();
+        picker.renderPickerButton();
+      }
+    }
+    if (pickModelToggle) pickModelToggle.checked = S.pickModel;
     S.memoryEnabled = data.memory === true;
     S.instructions = data.instructions || "";
     S.profile = data.profile || "";
@@ -596,6 +607,7 @@ export function createApply(ctx) {
     acceptThread,
     applyFuseEvent,
     applyProgressPayload,
+    pickModelToggle,
     recapsToggle,
     reconcileThread,
     runRecap,
