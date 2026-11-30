@@ -17,6 +17,12 @@ from tests.core.tools._support import new_thread
 JUDGE = "https://judge.test:11437/v1"
 
 
+@pytest.fixture(autouse=True)
+def _judged_afresh(monkeypatch):
+    """Every call is judged anew here; reuse has its own tests (test_judge_parallel.py)."""
+    monkeypatch.setattr(jev, "CACHE_S", 0)
+
+
 def completion(p_yes):
     """A one-token chat completion whose top logprobs give P(yes) = p_yes."""
     top = [{"token": "yes", "logprob": math.log(p_yes) if p_yes > 0 else -100.0},
