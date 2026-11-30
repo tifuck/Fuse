@@ -53,3 +53,32 @@ test('a live event for the hidden assistant thread never adds it to the list', a
   threads.upsertLocal({ id: 'Quill123', kind: 'assistant', title: 'Quill', revision: 2, updated_at: '2026-11-29T10:00:00Z' });
   assert.deepEqual(S.threads, []);
 });
+
+test('a row signs the same while only its age text moves on: the age clock redraws that', () => {
+  const aged = (at, text) => ({ type: 'thread', item: { id: 'a', title: 'One' }, row: { on: false, age: { at, text, unread: false, title: '' } } });
+  const sig = (block) => listUnits([block], theme)[0].sig;
+  assert.equal(sig(aged('2026-11-29T10:00:00Z', '1m')), sig(aged('2026-11-29T10:00:00Z', '2m')));
+  assert.notEqual(sig(aged('2026-11-29T10:00:00Z', '1m')), sig(aged('2026-11-29T10:05:00Z', '1m')));
+});
+
+test('a search read still on the way when the search closes does not fill the lists again', async () => {
+  const { createRender } = await import('../../static/chat/sidebar/render.js');
+  const { S } = await import('../../static/chat/state.js');
+  const timers = [];
+  global.window = { setTimeout: (fn) => timers.push(fn), clearTimeout: () => {} };
+  let answer;
+  const net = { api: () => new Promise((resolve) => { answer = resolve; }) };
+  Object.assign(S, { searchGen: 0, searchThreads: [], searchArchived: [], searchProjects: [], historyQuery: 'qa' });
+  try {
+    const render = createRender({ net, sync: { showFailure() {} } });
+    render.queueSearch();
+    timers.splice(0).forEach((fn) => fn());
+    S.historyQuery = '';
+    render.resetSearchLists();
+    answer({ threads: [{ id: 'a', running: true }], archived: [], projects: [] });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(S.searchThreads, []);
+  } finally {
+    delete global.window;
+  }
+});
