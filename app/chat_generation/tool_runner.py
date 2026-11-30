@@ -511,7 +511,9 @@ async def run_tools(
                     enabled=session.get("enabled_tools") if session else None,
                     on_started=on_started,
                     on_output=on_output,
-                    gate=perm_gate,
+                    # A run_code's calls share its scope: a secret one of them reads
+                    # makes the network ask for the others (permissions._TAINTED).
+                    gate=perm_gate.scoped(job.parent) if job.parent else perm_gate,
                     **({"raw": True} if job.parent and job.name in _RAW_FOR_CODE else {}),
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
@@ -706,6 +708,7 @@ async def run_tools(
             unattended=True,
             notify=lambda obj: None,
             cancel=None,
+            scope=job.event_id,
         )
         made = itertools.count(1)
 
