@@ -38,8 +38,10 @@ const SECRET_OFFER = [
 const MORE_ASKS = [
   { ...ASK, id: 'qa-perm-2', perm_kind: 'file', tool: 'write_file', path: '/srv/demo/notes/findings.md', cwd: '', command: '', requester: 'researcher', group: 'qa-run-researcher',
     grant_kind: 'file', description: '', reasons: ['outside allowed folders'] },
+  // Rated risky by Auto's judge (permissions._flag_payload): only the user answers it.
   { ...ASK, id: 'qa-perm-3', perm_kind: 'file', tool: 'read_file', path: '/etc/nginx/sites-enabled/fuse.conf', cwd: '', command: '',
-    grant_kind: 'file', description: '', reasons: ['outside allowed folders'] },
+    grant_kind: 'file', description: "Auto's judge rated this risky.", user_only: true,
+    reasons: ["Auto's judge rated this risky", 'outside allowed folders'] },
 ];
 // A skill's script files copied to a machine (permissions.review_skill): one
 // made by Fuse, one from GitHub.
