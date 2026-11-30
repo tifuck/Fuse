@@ -276,6 +276,8 @@ export function createUndo(ctx) {
     } finally {
       S.sending = false;
       composer.syncComposer();
+      sync.syncStatus();
+      if (gen === S.generation && !S.streaming) turns.drainQueue();
     }
   }
 
