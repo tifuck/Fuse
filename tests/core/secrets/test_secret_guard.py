@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import api, db, secret_fakes, secret_guard, secret_scan
-from tests.core.helpers import quick_user, run_async
+from tests.core.helpers import quick_user, run_async, wait_until_async
 
 from ._values import ANTHROPIC, CUSTOM, GITHUB, HEX, NUMBER, OPENAI, PASSWORD, PEM, SHELLY, SLASHY, STRIPE, WORDS
 
@@ -540,11 +540,8 @@ def test_a_waiting_turn_resumes_when_the_owner_decides(fresh_db):
 
     async def body():
         wait = asyncio.ensure_future(secret_guard.wait_for_decision(uid, 42))
-        for _ in range(200):
-            if secret_guard.waiting(uid, 42):
-                break
-            await asyncio.sleep(0.01)
-        assert secret_guard.waiting(uid, 42) and not secret_guard.waiting(uid, 43)
+        await wait_until_async(lambda: secret_guard.waiting(uid, 42))
+        assert not secret_guard.waiting(uid, 43)
         await asyncio.to_thread(secret_guard.decide, uid, [secret_guard.offers(uid)[0]["id"]])
         return await asyncio.wait_for(wait, 5)
 

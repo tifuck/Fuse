@@ -47,6 +47,7 @@ def _clear():
     explabs._catalogs.clear()
     explabs._errors.clear()
     explabs._refreshing.clear()
+    explabs._providers.clear()
     model_caps._seen.clear()
     pool_pick.reset_health()
     pool_session.reset_store()

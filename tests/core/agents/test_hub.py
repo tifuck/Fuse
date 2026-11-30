@@ -479,9 +479,9 @@ def test_output_of_an_exec_no_call_owns_is_cancelled_once(box):
         # Fuse restarted under a running exec: its chunks reach a new session.
         for _ in range(3):
             ws.inbox.put_nowait(_chunk("0123456789ab", "still running"))
-        await wait_until_async(lambda: ws.cancels() == ["0123456789ab"])
+        ws.inbox.put_nowait(json.dumps({"v": 1, "t": "pong"}))  # read only once the chunks are handled
         await wait_until_async(lambda: ws.inbox.empty())
-        await asyncio.sleep(0.01)
+        await wait_until_async(lambda: not agent_hub._background)  # the cancels they started are sent
         assert ws.cancels() == ["0123456789ab"]
         await _hang_up(ws, task)
 
@@ -554,8 +554,7 @@ def test_a_reconnected_connector_is_asked_for_stats_again_and_old_samples_go(box
             assert "stats" not in agent_hub._conns[(uid, hid)]
             ws2.inbox.put_nowait(_sample(cpu=99))  # a frame already in flight at the off
             ws2.inbox.put_nowait(json.dumps({"v": 1, "t": "pong"}))
-            await wait_until_async(lambda: ws2.inbox.empty())
-            await asyncio.sleep(0.01)
+            await wait_until_async(lambda: ws2.inbox.empty())  # the pong is read once the sample is handled
             async with agent_hub.watch_stats(uid, hid) as samples:
                 assert samples.qsize() == 0
         await _hang_up(ws2, task2)

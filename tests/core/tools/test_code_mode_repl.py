@@ -244,7 +244,7 @@ def test_a_kernel_stopped_with_the_server_is_no_warning(caplog):
     async def go():
         await count_in(("u", 1, ""))
         os.kill(code_mode._pool[("u", 1, "")].proc.pid, signal.SIGTERM)
-        await asyncio.sleep(0.5)
+        await wait_until_async(lambda: ("u", 1, "") not in code_mode._pool)
         return await count_in(("u", 1, ""))
 
     after = asyncio.run(go())
@@ -266,7 +266,8 @@ def test_a_turn_stopped_while_the_run_moves_to_the_background_leaves_no_run_behi
             "code": "await read_file('a'); 1", "description": "Slow", "timeout": 1000}),
             call=slow, kernel=("u", 1, ""), background=moves.background))
         await held.wait()
-        await asyncio.sleep(1.3)
+        # Past its 1 s deadline the run moves and waits there for the call it made.
+        await wait_until_async(lambda: any(run.detached for run in code_mode._pool[("u", 1, "")].runs.values()))
         task.cancel()
         try:
             await task
