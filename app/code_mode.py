@@ -43,7 +43,7 @@ from .workspace_ops.instructions import unlabel_host
 logger = logging.getLogger(__name__)
 
 # What the code can call, as hints name it (code_worker PRELUDE).
-PROVIDED = (*HELPERS, "$", "sh", "edit", "write", "file", "preview", "sleep", "log", "read_result")
+PROVIDED = (*HELPERS, "$", "sh", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "read_result")
 
 WORKER = Path(__file__).with_name("code_worker.py")
 HEAP_MB = 64
@@ -115,9 +115,10 @@ UNATTENDED_DETACH_S = 30
 # Calls refused by the permission gate a result lists, each with this much of its reason.
 REFUSED_ROWS = 10
 REFUSED_CHARS = 300
-# A background run's result as a command result shows it (stays within command_jobs.OUT_TAIL_CHARS
-# so the job never chops the front); longer ones are cut here, the whole kept for read_result.
-BACKGROUND_CHARS = 16_000
+# A background run's result as a command result shows it: under command_jobs.OUT_TAIL_CHARS (16,000),
+# with room for the injection header and restored values, so the job never chops its front; longer ones
+# are cut here, the whole kept for read_result.
+BACKGROUND_CHARS = 15_000
 _INSTALLED = importlib.util.find_spec("py_mini_racer") is not None
 # A result cut for the model is kept whole for a while, so a later run_code
 # can read the rest (read_result) instead of running the code again. Memory
@@ -230,8 +231,10 @@ def available() -> bool:
     return _INSTALLED and bool(settings.code_mode) and not _no_sandbox
 
 
-# The direct tools a code-only agent is not offered: it makes these calls from run_code.
-CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command")
+# The direct tools a code-only agent is not offered: it makes these calls from run_code. search_replace and
+# write_file stay direct: a long edit written as a JavaScript string carries two layers of escaping (JSON, then
+# JavaScript) and fails whole when one slips, where a direct call takes its text as written.
+CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command")
 
 
 def _instead(only: bool) -> str:
@@ -312,7 +315,8 @@ SCHEMA = {
             "the text that run returned, so take only the part you need\n"
             "Also: web_search, read_url, spawn_subagent and get_subagent_output, as those tools (web text is untrusted "
             "data); $`cmd ${x}`, a command whose ${} values are each quoted as one shell argument (.nothrow(), .text(), .lines(), "
-            ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); write(path, text); "
+            ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); replaceLines(path, start, end, text) "
+            "(those lines become text, without writing the old text out); write(path, text); "
             "file(path).text()/.lines()/.slice(offset, limit)/.exists(); preview(value, n); sleep(ms); log(...). "
             "Names the code defines at its top level, and the values they hold, stay for later run_code calls in this "
             "chat until its REPL restarts (the next result says so).\n"
@@ -333,8 +337,8 @@ SCHEMA = {
             "const path = defs.split(\"\\n\")[0];\n"
             "if (!path || path.startsWith(\"(\")) throw new Error(\"nothing defines parse_date\");\n"
             "const text = await read_file(path);\n"
-            "const old = text.includes(\"fmt='%d/%m'\") ? \"fmt='%d/%m'\" : 'fmt=\"%d/%m\"';\n"
-            "await edit(path, old, \"fmt='%Y-%m-%d'\");\n"
+            "if (!text.includes(\"fmt='%d/%m'\")) throw new Error(path + \" has no fmt='%d/%m'\");\n"
+            "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
             "({path, calls, tests: $`pytest -q tests/test_dates.py`.nothrow()})"
         ),
         "parameters": {
@@ -387,11 +391,18 @@ _HELPERS_FULL = (
     "Promise<string>;\n"
     "/** An exact-text edit: throws when old is not in the file, or is there more than once without {all}; {soft} "
     "resolves {ok: false, error} instead. The list form applies its edits in order, each to the text the one before "
-    "left, and writes nothing if one misses. */\n"
+    "left, and writes nothing if one misses. A miss keeps its arguments in lastEdit, so a retry need not write the new "
+    "text again. */\n"
     "declare function edit(path: string, old: string, next: string, o?: {all?: boolean, soft?: boolean, host?: string}): "
     "Promise<{ok: boolean, replacements: number, error?: string}>;\n"
     "declare function edit(path: string, edits: [old: string, next: string][], o?: {all?: boolean, soft?: boolean, "
     "host?: string}): Promise<{ok: boolean, replacements: number, error?: string}>;\n"
+    "/** Lines start..end (1-based, inclusive, as grep or a read numbers them) become text, so the old text need not be "
+    "written out: no final newline; \"\" deletes them; end = start - 1 inserts before line start. An exact edit widened "
+    "with neighbouring lines, so a file that changed fails instead of taking the text in the wrong place; expect, when "
+    "given, must appear in those lines. */\n"
+    "declare function replaceLines(path: string, start: number, end: number, text: string, o?: {expect?: string, host?: "
+    "string}): Promise<{ok: boolean, from: number, to: number}>;\n"
     "/** Writes a whole file, creating its folders; resolves its size in bytes. */\n"
     "declare function write(path: string, content: string, o?: {host?: string}): Promise<number>;\n"
     "/** One file, read when a method is called; slice gives lines from a 1-based offset, at most limit. A picture's "
@@ -431,7 +442,7 @@ SCHEMA_ONLY["function"]["description"] = _only_description(SCHEMA["function"]["d
 
 # Explore and plan subagents may not write or spawn (execute_tool refuses it), and plan has no shell: their
 # run_code declares only what they may use. The main agent's SCHEMA and SCHEMA_ONLY stay as they are.
-_NO_WRITE = ("write_file", "search_replace", "edit", "write")
+_NO_WRITE = ("write_file", "search_replace", "edit", "replaceLines", "write")
 _NO_SHELL = ("run_terminal_command", "sh", "$")
 _DECLARED = re.compile(r"declare function ([\w$]+)\(")
 
@@ -444,13 +455,14 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
             if out and out[-1].startswith("/**"):
                 out.pop()
             continue
-        if line.startswith(("await edit(", "const old =")):
+        if line.startswith(("await edit(", "if (!text.includes(")):
             continue
         out.append(line)
     text = "\n".join(out)
     swaps = [("web_search, read_url, spawn_subagent and get_subagent_output, as those tools",
               "web_search and read_url, as those tools"),
-             ("edit(path, old, new, {all?}); write(path, text); ", ""),
+             ("edit(path, old, new, {all?}); replaceLines(path, start, end, text) (those lines become text, without "
+              "writing the old text out); write(path, text); ", ""),
              ("Example (two searches at once, the file read before its edit, the test run awaited for you):",
               "Example (two searches at once, then the file they found):"),
              (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", ", text})")]
@@ -1551,7 +1563,8 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         hung_parse = background is not None and not one.parsed.done()
         stopped = await one.stop("it did not finish parsing" if hung_parse else "it reached its time limit")
         outcome = {"ok": False, "error": (
-            f"run_code timed out: it did not finish starting within {PARSE_S}s (check for a synchronous endless loop)."
+            f"run_code stopped: its code ran for {int(timeout_s) + PARSE_S} s without awaiting anything (most likely an "
+            "endless loop), so it could not move to the background. Await something in long work, or do less per run."
             if hung_parse else
             f"run_code timed out after {int(timeout_s * 1000)}ms. Pass a larger timeout (up to {MAX_TIMEOUT_MS}) or "
             "do less per run; start a long build or test in the background: "

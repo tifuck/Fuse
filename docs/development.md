@@ -243,8 +243,15 @@ a string (the path, pattern, command, query, url, prompt or id) and an
 optional options object, merged as `sh` merges them; and on top of them `$`
 (a tagged template that quotes each `${}` value for the host's shell, bash or
 PowerShell from `code_mode.shells`, or escapes it for the quotes it sits in;
-only `$.raw(s)` is spliced as written), `sh`, `edit`, `write`, `file`,
-`preview`, `sleep` and `log`. `$` and `sh` treat exit 1 from grep, rg, find,
+only `$.raw(s)` is spliced as written), `sh`, `edit`, `replaceLines`, `write`,
+`file`, `preview`, `sleep` and `log`. `replaceLines(path, start, end, text)` reads
+the file and sends an exact `search_replace` of those lines, widened with
+neighbouring lines until it is unique (a file that changed fails, never takes
+the text in the wrong place), so the old text is never written out. A
+`search_replace` from code that misses (`not found` or `not unique`) keeps its
+arguments in the REPL global `lastEdit`, and its error names the retry: by line
+number through `replaceLines` when the tool found the closest lines, so the new
+text is not written again. `$` and `sh` treat exit 1 from grep, rg, find,
 diff or test as no match, not a failure. A background command
 (`background: true`) is allowed and answers `running` with its id.
 run_terminal_command's result also takes `exitCode` (left out of its JSON), as
@@ -302,9 +309,12 @@ with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
 Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
 models matching `CODE_ONLY_MODELS` (a regex on the model id; every model by
 default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
-and plan by default), the direct file and
+and plan by default), the direct read, search and
 shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
-the loaded check, but are not offered: the prompt's Code mode section takes its
+the loaded check, but are not offered (`search_replace` and `write_file` are: a
+long edit written as a JavaScript string carries two layers of escaping and
+fails whole when one slips, so the section's `_CODE_EDITS` sends long or literal
+edits and new files direct): the prompt's Code mode section takes its
 code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
 helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
 tool-choice eval), a direct call to one is answered with

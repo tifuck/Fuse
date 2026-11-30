@@ -332,6 +332,14 @@ _CODE_KEEP = (
     "you still need of it in one snippet, a key per question. `preview(out, 2000)` shows the start of a long output "
     "without taking all of it into your context.\n"
 )
+# A code-only agent's edits (2026-11-30): a long edit written as a JavaScript string carries two layers of
+# escaping (JSON, then JavaScript) and fails whole when one slips; a direct call takes its text as written.
+_CODE_EDITS = (
+    "- Edits: a long or literal edit (a block of code; text with quotes, backslashes, backticks or `${`) and a new "
+    "file go as a direct `search_replace` or `write_file` call: its text is sent as written, with no JavaScript "
+    "string to escape. Short edits, and edits computed from what the code read or repeated across files, go in the "
+    "snippet: `edit()`, `replaceLines()` (lines by number, without writing the old text out) or `write()`.\n"
+)
 _CODE_HOW = (
     "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"
     "- How: call a helper as `await read_file(\"src/app.py\")`; promises inside a returned object are awaited for "
@@ -361,19 +369,22 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
     shell = "run_terminal_command" in helpers
     writes = "write_file" in helpers
     if only:
-        # No direct file or shell tool to choose: one snippet per decision.
+        # No direct read, search or shell tool to choose: one snippet per decision. Long edits and new files go
+        # direct (_CODE_EDITS).
         ahead = (
             " Calls that only need the one before to have worked (an edit, then its test, then the commit) go in one "
-            "snippet, with `sh` for the commands (it throws unless the command exits 0); a call whose result you do "
-            "not need, such as a todo_write, goes beside the next run_code, never in a step of its own."
+            "step: one snippet with `sh` for the commands (it throws unless the command exits 0), or a direct edit "
+            "beside the run_code that runs them; a call whose result you do not need, such as a todo_write, goes "
+            "beside the next call, never in a step of its own."
         ) if writes else ""
         serve = (
             " A dev server, a watcher or a long build: `run_terminal_command({command, background: true})` in a "
             "snippet, then `monitor`, `get_command_output` or `kill_command` directly."
         ) if shell else ""
         return (
-            "Code mode: `run_code` is your only file and shell tool. Every read, search"
-            + (", edit, write and command" if writes else (" and command" if shell else ""))
+            ("Code mode: `run_code` is your file and shell tool, apart from the direct edits below. Every read, search "
+             "and command" if writes else
+             "Code mode: `run_code` is your only file and shell tool. Every read, search" + (" and command" if shell else ""))
             + f" in this session is a call inside a run_code snippet, where {helpers} are async functions taking the "
             "same arguments as the tools of those names; the other tools in your list are called directly. Only what "
             "a snippet returns comes back to you. Each call is still permission-checked and shown to the user.\n"
@@ -381,7 +392,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             + "- One snippet per decision, not per call: put every read, search and command the next decision may "
             "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
             f"more. A lone call is fine when its output alone decides everything after it.{ahead}{serve}\n"
-            + _CODE_KEEP + _CODE_HOW
+            + (_CODE_EDITS if writes else "") + _CODE_KEEP + _CODE_HOW
         )
     whole = "the whole result and a command's exit code" if shell else "the whole result"
     direct = "`run_terminal_command` call (say, `docker compose ps`)" if shell else "`grep` call (say, for `class Session`)"

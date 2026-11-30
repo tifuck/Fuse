@@ -24,6 +24,8 @@ from app import code_mode
 from app.chat_generation import tool_jobs
 from app.chat_generation.tool_jobs import TOOL_RESULT_CHARS, ToolJob
 from app.code_worker import HELPERS
+from app.workspace_ops import previews
+from app.workspace_ops.common import WorkspaceError
 from tests.core.tools.test_code_mode import Runner, one_round, run_code, value_of
 
 OK = ("From host box:\nok", {"status": "done", "host": "box"})
@@ -605,3 +607,85 @@ def test_a_large_write_from_code_leaves_no_copy_of_its_content_in_the_round(ssh_
     [write] = jobs[1:]
     assert write.text == "" and len(write.arguments) < 200
     assert len(json.dumps(write.trace)) < 20_000
+
+
+class Files:
+    """A runner over files in memory: read_file answers their raw text (as in code), search_replace and
+    write_file apply as the tools do (exact match; a miss names the closest lines)."""
+
+    def __init__(self, **files):
+        self.files, self.calls = dict(files), []
+
+    async def __call__(self, name, args):
+        self.calls.append((name, dict(args)))
+        path, done = args.get("path"), {"name": name, "status": "done", "host": "box"}
+        if name == "read_file":
+            return f"From host box:\n{self.files[path]}", done
+        if name == "write_file":
+            self.files[path] = args["content"]
+            return "From host box:\nwrote", done
+        if name == "search_replace":
+            text = self.files[path]
+            try:
+                self.files[path], n = previews._apply_replace(text, args["old_string"], args["new_string"],
+                                                              bool(args.get("replace_all")))
+            except WorkspaceError as exc:
+                near = previews._closest_match(text, args["old_string"]) if "not found" in str(exc) else ""
+                return f"From host box:\n{exc}{near}", {**done, "status": "error"}
+            return f"From host box:\nEdited {path} ({n} replacement)", done
+        return OK[0], {"name": name, **OK[1]}
+
+
+def test_replace_lines_replaces_inserts_and_deletes_lines_by_number():
+    cases = [
+        ((2, 3, "TWO\nTHREE\nextra"), "one\nTWO\nTHREE\nextra\nfour\n"),
+        ((1, 0, "zero"), "zero\none\ntwo\nthree\nfour\n"),
+        ((5, 4, "five"), "one\ntwo\nthree\nfour\nfive\n"),
+        ((2, 2, ""), "one\nthree\nfour\n"),
+        ((4, 4, ""), "one\ntwo\nthree\n"),
+        ((3, 3, "3\n"), "one\ntwo\n3\nfour\n"),
+    ]
+    for (start, end, text), want in cases:
+        files = Files(**{"a.txt": "one\ntwo\nthree\nfour\n"})
+        out, trace = run_code(f"await replaceLines('a.txt', {start}, {end}, {json.dumps(text)})", files)
+        assert trace["status"] == "done" and files.files["a.txt"] == want, (start, end, text, out)
+        # The old text went out in the edit, never in the model's code.
+        assert [n for n, _ in files.calls] == ["read_file", "search_replace"]
+
+
+def test_replace_lines_widens_a_repeated_line_until_its_edit_is_unique_and_keeps_crlf():
+    files = Files(**{"a.js": "}\n}\nx\n}\n"})
+    _, trace = run_code("await replaceLines('a.js', 2, 2, ']')", files)
+    assert trace["status"] == "done" and files.files["a.js"] == "}\n]\nx\n}\n"
+    assert files.calls[-1][1]["old_string"].count("\n") >= 1
+    files = Files(**{"w.txt": "a\r\nb\r\nc\r\n"})
+    _, trace = run_code("await replaceLines('w.txt', 2, 2, 'B\\nB2')", files)
+    assert trace["status"] == "done" and files.files["w.txt"] == "a\r\nB\r\nB2\r\nc\r\n"
+    files = Files(**{"new.txt": ""})
+    run_code("await replaceLines('new.txt', 1, 0, 'hi')", files)
+    assert files.files["new.txt"] == "hi\n"
+
+
+def test_replace_lines_refuses_wrong_numbers_and_an_expect_that_is_not_there_without_editing():
+    files = Files(**{"a.txt": "one\ntwo\nthree\n"})
+    text, trace = run_code("await replaceLines('a.txt', 2, 2, 'X', {expect: 'zwei'})", files)
+    assert trace["status"] == "error" and 'do not contain "zwei"' in text and "2: two" in text
+    text, trace = run_code("await replaceLines('a.txt', 5, 6, 'X')", files)
+    assert trace["status"] == "error" and "outside its 3 lines" in text
+    text, trace = run_code("await replaceLines('a.txt', 2, 2, 'X', {expect: 'two'});\n'ok'", files)
+    assert trace["status"] == "done" and files.files["a.txt"] == "one\nX\nthree\n"
+    assert [n for n, _ in files.calls].count("search_replace") == 1
+
+
+def test_a_missed_edit_keeps_its_arguments_and_names_the_retry_by_line_number():
+    files = Files(**{"a.py": "def f():\n\treturn 1\n"})
+    code = ('let msg = "";\n'
+            'try { await edit("a.py", "    return 1", "    return 2"); } catch (e) { msg = e.message; }\n'
+            'await replaceLines(lastEdit.path, 2, 2, lastEdit.new_string);\n'
+            'msg')
+    text, trace = run_code(code, files)
+    assert trace["status"] == "done" and files.files["a.py"] == "def f():\n    return 2\n"
+    assert "kept in lastEdit" in text and "await replaceLines(lastEdit.path, 2, 2, lastEdit.new_string)" in text
+    files = Files(**{"b.py": "x\nx\n"})
+    text, trace = run_code('await edit("b.py", "x", "y")', files)
+    assert trace["status"] == "error" and "kept in lastEdit" in text and "replace_all: true" in text

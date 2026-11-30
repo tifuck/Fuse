@@ -43,7 +43,8 @@ _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob
                "spawn_subagent": "prompt", "get_subagent_output": "id"}
 # Every name a run's code gets from its helpers. A top-level declaration of
 # one of these stays local to its run instead of replacing the helper for good.
-LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "write", "file", "preview", "sleep", "log", "self", "console")
+LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "self",
+         "console")
 # One call's arguments, as for a direct call (chat_generation.parsing._ARG_LIMIT_FILE).
 ARG_CHARS = 400_000
 # A line the worker sends: a call's arguments (JSON-escaped) or the outcome.
@@ -340,6 +341,20 @@ Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
   if (run >= 0) coerced.add(run);
   return "[object Promise]";
 }});
+// How to retry a missed edit from lastEdit (the search_replace arguments it kept), so the retry need not
+// write the new text out again: the closest lines the tool found, when it found some, take it by number.
+const editHint = (args, message) => {
+  const host = args.host ? ", {host: lastEdit.host}" : "";
+  const near = /Closest text in the file \(lines (\d+)-(\d+)/.exec(message);
+  let how;
+  if (Array.isArray(args.edits)) how = "fix the old_string that missed in lastEdit.edits, then await search_replace(lastEdit)";
+  else if (/not unique/.test(message)) how = "await edit(lastEdit.path, \"<old text with more context>\", lastEdit.new_string" + host
+    + "), or await search_replace({...lastEdit, replace_all: true}) if every occurrence should change";
+  else how = (near ? "if lines " + near[1] + "-" + near[2] + " are the ones you meant, await replaceLines(lastEdit.path, " + near[1]
+    + ", " + near[2] + ", lastEdit.new_string" + host + "); else " : "")
+    + "await edit(lastEdit.path, \"<exact old text>\", lastEdit.new_string" + host + ")";
+  return "\n(Its arguments are kept in lastEdit, so the retry need not write the new text again: " + how + ".)";
+};
 hidden("__fuse_helpers", (run, shells) => {
   // Once per run, for its own script's head: code cannot take another run's helpers.
   if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
@@ -376,7 +391,17 @@ hidden("__fuse_helpers", (run, shells) => {
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
       else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
-      const value = await send(name, args);
+      let value;
+      try {
+        value = await send(name, args);
+      } catch (e) {
+        // A missed edit keeps its arguments, for a retry that does not write the new text out again.
+        if (name === "search_replace" && plain(args) && /not found|not unique/.test(e.message)) {
+          globalThis.lastEdit = args;
+          throw new Error(e.message + editHint(args, e.message));
+        }
+        throw e;
+      }
       // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
       if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
       return value;
@@ -420,6 +445,58 @@ hidden("__fuse_helpers", (run, shells) => {
       throw e;
     }
   };
+  // Lines start..end (1-based, inclusive) become text; end = start - 1 inserts before line start. Sent as an
+  // exact search_replace of those lines, widened with neighbouring lines until it is unique, so a file that
+  // changed fails instead of taking the text in the wrong place, and the old text is never written out.
+  h.replaceLines = async (path, start, end, text, opts) => {
+    opts = opts || {};
+    const host = opts.host ? {host: opts.host} : {};
+    start = Number(start);
+    end = Number(end);
+    if (typeof path !== "string" || !Number.isInteger(start) || !Number.isInteger(end) || typeof text !== "string")
+      throw new Error("replaceLines takes (path, start, end, text, {expect?, host?}): whole line numbers from grep or a read, "
+        + "and the new lines as one string, e.g. await replaceLines(\"a.py\", 10, 12, \"new lines\").");
+    const body = String(await h.read_file(Object.assign({path}, host)));
+    const lines = body.split("\n");
+    const n = body === "" ? 0 : body.endsWith("\n") ? lines.length - 1 : lines.length;
+    const shown = (a, b) => lines.slice(Math.max(0, a - 1), Math.min(n, b)).map((l, i) => (Math.max(1, a) + i) + ": " + l.replace(/\r$/, "")).join("\n");
+    if (start < 1 || start > n + 1 || end < start - 1 || end > n)
+      throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " are outside its " + n
+        + " lines (end = start - 1 inserts before line start).");
+    if (opts.expect !== undefined) {
+      const region = end >= start ? lines.slice(start - 1, end) : lines.slice(Math.max(0, start - 2), start);
+      if (!region.join("\n").includes(String(opts.expect)))
+        throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " do not contain " + JSON.stringify(String(opts.expect))
+          + "; the file changed or the numbers are off. Lines " + Math.max(1, start - 2) + "-" + Math.min(n, end + 2) + " now:\n"
+          + shown(start - 2, end + 2));
+    }
+    const eol = body.includes("\r\n") ? "\r" : "";
+    const fresh = text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").map((l) => l + eol);
+    const count = (s) => { let c = 0; for (let i = body.indexOf(s); i >= 0 && c < 2; i = body.indexOf(s, i + 1)) c++; return c; };
+    let lo = start - 1, hi = end, steps = 0;
+    const old = () => lines.slice(lo, hi).join("\n");
+    // Context: a line at least when lines go in or out (so their newline goes with them), more until the old text is unique.
+    while ((hi === lo || (!fresh.length && lo === start - 1 && hi === end) || count(old()) !== 1) && (lo > 0 || hi < lines.length)) {
+      if (++steps > 200) throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " are not unique enough to place safely; "
+        + "use edit() with more context.");
+      if (lo > 0) lo--;
+      if (hi < lines.length) hi++;
+    }
+    const before = old(), after = [...lines.slice(lo, start - 1), ...fresh, ...lines.slice(end, hi)].join("\n");
+    const done = {ok: true, from: start, to: start + fresh.length - 1};
+    if (before === after) return done;
+    if (before === "") {
+      await h.write_file(Object.assign({path, content: after}, host));
+      return done;
+    }
+    try {
+      await h.search_replace(Object.assign({path, old_string: before, new_string: after}, host));
+    } catch (e) {
+      throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
+        + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
+    }
+    return done;
+  };
   h.write = async (path, content, opts) => {
     await h.write_file(Object.assign({path, content: String(content)}, opts && opts.host ? {host: opts.host} : {}));
     // UTF-8 bytes; a lone surrogate goes over JSON as U+FFFD, 3 bytes.
@@ -445,7 +522,7 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
-  for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "write", "read_result"]) {
+  for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "replaceLines", "write", "read_result"]) {
     const made = h[name];
     h[name] = (...args) => track(() => made(...args));
   }

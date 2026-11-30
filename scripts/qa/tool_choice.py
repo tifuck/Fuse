@@ -57,8 +57,9 @@ question; good is a step that queries `src` without reading again. The dev
 model read them again in every sample, with or without a note telling it to
 keep them (measured 2026-11-28, so the runtime has no such note).
 
---code-only sends the code-only prompt (code_mode.code_only) and no direct file
-or shell schemas; a run_code of one call then counts as good wherever a direct
+--code-only sends the code-only prompt (code_mode.code_only) and no direct read,
+search or shell schemas (code_mode.CODE_ONLY_HIDDEN; search_replace and write_file
+stay direct, as in a code-only turn); a run_code of one call then counts as good wherever a direct
 call would. Seeded histories still hold the direct calls they were written with.
 
 Real model calls, like the harness evals: on GLM 5.3 Flash through the QA
@@ -600,11 +601,13 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
         raise SystemExit("tool_choice: this checkout has no code-only mode") from None
     if "run_code" not in system:
         raise SystemExit("tool_choice: this checkout's coding prompt has no run_code (is code mode off?)")
-    names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *(() if code_only else WORK))
+    from app import code_mode
+
+    # Code-only offers what a code-only turn does: every work tool but those it makes inside run_code.
+    work = tuple(n for n in WORK if n not in code_mode.CODE_ONLY_HIDDEN) if code_only else WORK
+    names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *work)
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
     if code_only:
-        from app import code_mode
-
         tools = [copy.deepcopy(code_mode.SCHEMA_ONLY) if s["function"]["name"] == "run_code" else s for s in tools]
     return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
 

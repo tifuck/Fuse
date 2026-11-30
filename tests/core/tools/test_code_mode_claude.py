@@ -39,7 +39,8 @@ def test_code_only_is_every_model_and_agent_by_default_and_follows_the_settings(
 
 def test_a_code_only_prompt_has_no_direct_file_tools_to_choose():
     only = chat_prompts.build_system_prompt(**BASE, code_mode=True, code_only=True)
-    assert "`run_code` is your only file and shell tool" in only and "Choosing, for each step" not in only
+    assert "`run_code` is your file and shell tool, apart from the direct edits below" in only
+    assert "direct `search_replace` or `write_file` call" in only and "Choosing, for each step" not in only
     loaded = next(line for line in only.splitlines() if line.startswith("Loaded tools:"))
     assert "read_file" not in loaded and "In code, use the file functions" in only
     hybrid = chat_prompts.build_system_prompt(**BASE, code_mode=True)
@@ -61,9 +62,11 @@ def test_a_turn_for_a_code_only_model_offers_run_code_and_no_direct_file_tools(s
     sent = run_async(body())
     names = {t["function"]["name"] for t in sent["tools"]}
     assert "run_code" in names and not names & set(code_mode.CODE_ONLY_HIDDEN)
+    # Long edits and new files go direct: their text needs no JavaScript string around it.
+    assert {"search_replace", "write_file"} <= names
     run_code = next(t for t in sent["tools"] if t["function"]["name"] == "run_code")
     assert "declare function $(" in run_code["function"]["description"]
-    assert "`run_code` is your only file and shell tool" in sent["messages"][0]["content"]
+    assert "`run_code` is your file and shell tool" in sent["messages"][0]["content"]
 
 
 def test_a_code_only_agents_direct_file_call_is_refused_with_the_run_code_form(ssh_host):
@@ -153,7 +156,7 @@ def test_the_three_code_modes_offer_run_code_alone_beside_the_tools_or_not_at_al
     project = make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
     direct = set(code_mode.CODE_ONLY_HIDDEN)
     names, system = _first_request(ssh_host, [], project)
-    assert "run_code" in names and not names & direct and "is your only file and shell tool" in system
+    assert "run_code" in names and not names & direct and "is your file and shell tool" in system
     names, system = _first_request(ssh_host, [chat_tools.CODE_MIXED], project)
     assert "run_code" in names and direct <= names
     assert "Use run_code for most steps" in system and "is your only file and shell tool" not in system
