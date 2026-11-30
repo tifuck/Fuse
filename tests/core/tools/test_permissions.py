@@ -374,6 +374,33 @@ def test_scripts_fed_to_a_shell_or_interpreter_on_stdin_ask(chat):
     assert not asks(chat, "run_terminal_command", command="diff <(sort a.txt) <(sort b.txt)")
 
 
+def test_quoted_patterns_filters_and_urls_are_neither_globs_nor_paths(chat):
+    # One quoted argument the program applies itself: grep's [^"] and ?, a
+    # URL's ?, and jq's // (its alternative operator) expand nothing and name
+    # no file. '"'"' splices a quote into a single-quoted word.
+    for command in (
+        """grep -oE '"tag_name": "[^"]+"|"published_at": "[^"]{10}' /tmp/gh/rel.json""",
+        """jq -r '.[] | "\\(.tag_name)", ((.body // "") | split("\\n")[] | select(test("code ?mode";"i")))' /tmp/gh/rel.json""",
+        "curl -sL -o /tmp/x.json 'https://api.github.com/search/issues?q=repo:a/b+codemode&per_page=100'",
+        "grep -E 'it'\"'\"'s [a-z]+ now' src/a.py",
+    ):
+        assert not asks(chat, "run_terminal_command", command=command), command
+    # Inline code still asks as a script for an interpreter, not as a glob.
+    for command in ("./venv/bin/python -c 'import json;from app import code_mode as c;print(len(c.SCHEMA[0]))'",
+                    "curl -s https://x.example/a | python3 -c \"import sys; print(sys.stdin.read()[:9])\""):
+        denied, _ = review(chat, "run_terminal_command", command=command, answer="deny")
+        assert "another shell or interpreter" in denied.detail and "glob" not in denied.detail, command
+    # Unquoted globs and quoted scripts for another shell still glob.
+    for command in ("grep x *.py", "watch 'ls *'", "grep x f; ssh box 'ls *'"):
+        denied, _ = review(chat, "run_terminal_command", command=command, answer="deny")
+        assert "glob" in denied.detail, command
+    # Real paths outside quotes, in a quoted script, a file name with spaces,
+    # or a jq module the filter imports still reach outside.
+    for command in ("cat //", "jq '.a // 1' /etc/passwd", "grep x '/etc/my file'", "su -c 'cat /etc/shadow'",
+                    "jq 'include \"/etc/x\"; .a' f", "jq '.a // 1\n| .b' f"):
+        assert asks(chat, "run_terminal_command", command=command), command
+
+
 def test_arguments_computed_at_run_time_ask(chat):
     # Every literal word sits in the root, yet the real target is /root/.ssh/id_rsa.
     hidden = ("echo L3Jvb3QvLnNzaC9pZF9yc2E= | base64 -d | xargs cat",

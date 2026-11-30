@@ -107,6 +107,18 @@ _GLOB_SHELL = re.compile(r"[*?\[\]]")
 # Brace expansion ({a,b}, {1..3}) is POSIX-shell only: `cat {/etc/passwd,x}`
 # reads /etc/passwd while its literal token looks like a cwd-relative name.
 _BRACE_SHELL = re.compile(r"\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}")
+# Programs that apply a quoted argument themselves (a grep pattern, a jq
+# filter, a language interpreter's code) and never hand it to a shell: no
+# shell globs it. Inline code still asks as an interpreter script.
+_QUOTED_DATA_VERBS = re.compile(
+    r"(?:(?:e|f)?grep|jq|python[\d.]*|pypy[\d.]*|node|nodejs|bun|deno|perl|ruby|php|lua(?:jit)?|rscript)(?:\.exe)?"
+)
+# A grep pattern or jq filter names no file, so a word of theirs holding
+# whitespace is judged whole (the file name it may also be), not word by word
+# like a script (jq '.a // "x"' is no access to /). A jq import or include
+# reads a module the filter names: that filter is still split, and so is a
+# multi-line word (the realpath probe reads back one line per path).
+_PATTERN_VERBS = frozenset({"grep", "egrep", "fgrep", "jq"})
 # Separators make operands non-exhaustive (cd X && anything), so a compound
 # command is never covered by a dir grant - but it still runs silently in scope.
 _COMPOUND_SHELL = re.compile(r"[;&|\n]")
@@ -635,23 +647,23 @@ def _looks_like_path(token: str, windows: bool) -> bool:
     return "/" in token
 
 
-def _token_paths(token: str, windows: bool) -> list[str]:
+def _token_paths(token: str, windows: bool, split: bool = True) -> list[str]:
     """Paths one shell word names. file:// URLs name their local path; other
     URLs name none. A word holding whitespace is a quoted script for another
     program (su -c '...', awk '...', ssh host '...'), so each of its words is
-    judged on its own."""
+    judged on its own, unless split is off (a pattern, see _PATTERN_VERBS)."""
     if windows:
         param = re.match(r"^-\w+:(?!:)(.+)$", token)  # -Path:C:\x binds the value to the parameter
         if param:
             token = param.group(1)
         out = [token] if (_looks_like_path(token, True) or is_secret_path(token) or is_secret_dir(token)
                           or _PS_PROVIDER.match(token)) else []
-        if re.search(r"\s", token):
+        if split and re.search(r"\s", token):
             # A quoted script (iex "Get-Content C:\x") names its paths word by word.
             for word in token.split():
                 out.extend(_token_paths(word.strip("'\"(){}[];,"), True))
         return out
-    if re.search(r"\s", token):
+    if split and re.search(r"\s", token):
         out: list[str] = []
         for word in token.split():
             word = word.strip("'\"(){}[];,")
@@ -728,14 +740,17 @@ def _has_shell_glob(command: str, windows: bool) -> bool:
     program applies (find, grep), heredoc bodies for non-shells are data, and
     a bare [ ] [[ ]] is the test command: none of those expand on the host. A
     quoted string with whitespace still counts, because it may be a script
-    another shell runs (watch '...', ssh host '...', su -c '...')."""
+    another shell runs (watch '...', ssh host '...', su -c '...'), unless the
+    command's program applies it itself (_QUOTED_DATA_VERBS)."""
     text = _without_data_heredocs(str(command or ""))
     out: list[str] = []
+    word, verb, at_start = "", "", True
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
         if ch == "\\" and not windows and i + 1 < n:
             out.append("  ")  # an escaped character is literal
+            word += text[i + 1]
             i += 2
             continue
         if ch in ("'", '"'):
@@ -746,9 +761,20 @@ def _has_shell_glob(command: str, windows: bool) -> bool:
                 out.append(text[i:])  # unbalanced: judge the rest as written
                 break
             inner = text[i + 1:end]
-            out.append(" " * (len(inner) + 2) if not re.search(r"\s", inner) else inner)
+            data = not at_start and _QUOTED_DATA_VERBS.fullmatch(verb)
+            out.append(" " * (len(inner) + 2) if data or not re.search(r"\s", inner) else inner)
+            word += inner
             i = end + 1
             continue
+        if ch.isspace() or ch in ";&|()":
+            # A word ends; the first one of a command (past sudo, X=1) names its program.
+            if word and at_start and not (_ASSIGNED_VALUE.match(word) or word in ("sudo", "nohup", "time", "command", "exec")):
+                verb, at_start = re.split(r"[\\/]", word)[-1].lower(), False
+            word = ""
+            if ch in ";&|()\n":
+                verb, at_start = "", True
+        else:
+            word += ch
         out.append(ch)
         i += 1
     text = "".join(out)
@@ -844,7 +870,9 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
                 # target, not a cwd-relative name.
                 stripped = stripped.split("=", 1)[1]
             start = len(out)
-            out.extend((path, False, base, writes) for path in _token_paths(stripped, windows))
+            split = verb not in _PATTERN_VERBS or "\n" in stripped or (
+                verb == "jq" and re.search(r"\b(?:import|include)\b", stripped))
+            out.extend((path, False, base, writes) for path in _token_paths(stripped, windows, split=bool(split)))
             if verb in ("cp", "install") and not piece.startswith("-"):
                 copy_dest[:] = range(start, len(out))
     end_command()
