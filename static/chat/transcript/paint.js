@@ -132,6 +132,8 @@ export function createPaint(ctx) {
   // reading a long chat does not keep every reply's tree in the page and a
   // chat of moderate length never redraws one.
   const RETIRE_MARGIN = "400%";
+  // Never within reach of the hydrate margin, however short the view.
+  const RETIRE_MIN = 3 * HISTORY_MARGIN;
   const DRAWN_BUDGET = 40;
   const retireQueue = new Set();
   let retirePending = false;
@@ -209,7 +211,9 @@ export function createPaint(ctx) {
     const boxes = new Map(far.map(([article]) => [article, article.getBoundingClientRect()]));
     const distance = ([article]) => { const box = boxes.get(article); return Math.max(view.top - box.bottom, box.top - view.bottom); };
     far.sort((a, b) => distance(b) - distance(a));
-    far.length = Math.min(far.length, drawn - DRAWN_BUDGET);
+    const near = far.findIndex(entry => distance(entry) <= RETIRE_MIN);
+    far.length = Math.min(near < 0 ? far.length : near, drawn - DRAWN_BUDGET);
+    if (!far.length) return;
     const viewport = far.some(([article]) => boxes.get(article).bottom <= view.top) ? follow.captureThreadViewport() : null;
     far.forEach(([article, msg]) => {
       forgetArticle(article);
