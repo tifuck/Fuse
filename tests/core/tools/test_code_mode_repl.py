@@ -180,6 +180,13 @@ def test_exit_1_from_a_search_is_no_failure_but_any_other_throws_unless_nothrow(
     assert out[4] == "1"
 
 
+def test_both_shell_results_take_either_spelling_of_the_exit_code():
+    out = runs("const r = await run_terminal_command('make');\nconst s = await $`make`.nothrow();\n"
+               "JSON.stringify([r.exit_code, r.exitCode, s.exit_code, s.exitCode, Object.keys(r).includes('exitCode')])",
+               runner=Runner(command_answer(2)))
+    assert json.loads(out[0]) == [2, 2, 2, 2, False]
+
+
 def test_edit_write_and_file_are_the_file_tools_underneath():
     def answer(name, args):
         if name == "search_replace":

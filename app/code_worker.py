@@ -299,6 +299,13 @@ const owner = () => {
   const runs = [...stack.matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
   return runs.length ? Math.max(...runs) : undefined;
 };
+// A helper call's promise: then(), which await, Promise.all/allSettled/race, .catch and .finally all reach,
+// marks it handled, so a call that failed with no handler can be named when its run ends.
+const seen = new WeakSet();
+class Tracked extends Promise {
+  static get [Symbol.species]() { return Promise; }
+  then(a, b) { seen.add(this); return super.then(a, b); }
+}
 // Runs that turned a promise into text ("[object Promise]" in a string or a call's arguments): a missing await.
 const coerced = new Set();
 Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
@@ -342,7 +349,10 @@ hidden("__fuse_helpers", (run, shells) => {
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
       else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
-      return send(name, args);
+      const value = await send(name, args);
+      // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
+      if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
+      return value;
     };
   }
   // The rest of an earlier run's cut result (the parent keeps it a while).
@@ -402,6 +412,17 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
+  const failed = [];
+  for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "write", "read_result"]) {
+    const made = h[name];
+    h[name] = (...args) => {
+      const p = made(...args), t = new Tracked((res, rej) => p.then(res, rej));
+      p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
+      return t;
+    };
+  }
+  // The calls of this run that failed while nothing awaited them: their first lines.
+  h.__unhandled = () => { const out = failed.filter(([t]) => !seen.has(t)).map(([, m]) => m); return out.length ? out : undefined; };
   return h;
 });
 
@@ -486,14 +507,14 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
-  const promise_text = coerced.delete(h.__run) || undefined;
+  const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled();
   try {
-    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text});
+    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled});
     const [value, full] = shape(v, budget, part || budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
-    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text});
+    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled});
   } catch (e) {
-    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text});
+    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text, unhandled});
   }
 });
 
@@ -502,7 +523,7 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
      "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-  {promise_text: coerced.delete(h.__run) || undefined}))));
+  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled()}))));
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(

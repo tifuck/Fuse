@@ -212,6 +212,27 @@ def test_a_call_left_running_at_exit_is_named_and_never_reads_as_no_calls():
     assert "no tool calls" not in text and "write_file a.txt" in text
 
 
+def test_a_call_that_failed_while_nothing_awaited_it_is_named():
+    def answer(name, args):
+        if args.get("path") == "missing":
+            return "From host box:\nNo such file or directory", {"name": name, "status": "error", "host": "box"}
+        return OK[0], {"name": name, **OK[1]}
+
+    text, trace = run_code("read_file('missing');\nawait read_file('a');\nawait read_file('b');\n'went on'", Runner(answer))
+    assert trace["status"] == "done" and text.startswith("went on")
+    assert "Calls that failed while nothing awaited them (1):\n- read_file missing: No such file or directory" in text
+    for handled in ("try { await read_file('missing'); } catch (e) {}", "await read_file('missing').catch(() => 0);",
+                    "await Promise.allSettled([read_file('missing')]);"):
+        text, _ = run_code(handled + "\nawait read_file('a');\n'ok'", Runner(answer))
+        assert "nothing awaited" not in text, handled
+
+
+def test_a_markdown_fence_around_the_whole_code_is_dropped():
+    for code in ("```js\nreturn 1 + 1;\n```", "```\n1 + 1\n```\n"):
+        text, trace = run_code(code, Runner())
+        assert trace["status"] == "done" and text.startswith("2\n"), code
+
+
 def test_an_interrupted_run_with_many_edits_still_names_the_unfinished_one():
     head = ToolJob(0, "call-1", "run_code", json.dumps({"code": "..."}), "ts_0_0")
     edits = [child(i + 1, "write_file", {"path": f"src/module_{i:03d}/" + "n" * 70 + ".py"}) for i in range(300)]

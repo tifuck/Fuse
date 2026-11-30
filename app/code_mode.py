@@ -1411,6 +1411,9 @@ class _Run:
         return stopped
 
 
+_FENCE = re.compile(r"\A\s*```(?:js|javascript)?[ \t]*\n(.*?)\n?[ \t]*```\s*\Z", re.S | re.I)
+
+
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
               background: Background | None = None, shells: dict | None = None,
               detach_s: float | None = None, bound: str = "", only: bool = False, model: str = "",
@@ -1435,6 +1438,9 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     except (ValueError, RecursionError):
         args = None
     code = args.get("code") if isinstance(args, dict) else None
+    if isinstance(code, str) and (fenced := _FENCE.match(code)):
+        # A markdown fence around the whole code is no JavaScript.
+        code = fenced.group(1)
     if not isinstance(code, str) or not code.strip():
         msg = "run_code needs code: JavaScript whose last expression (or return) is its value."
         return msg, {"name": "run_code", "status": "error", "kind": "invalid_arguments", "error": msg}
@@ -1633,7 +1639,8 @@ def _calls_line(done: list[dict], stopped: list[str]) -> str:
 
 def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
     """Lines beside a run's value: calls the permission gate refused (the code
-    may have caught the throw and gone on), helper names its code kept to
+    may have caught the throw and gone on), calls that failed while nothing
+    awaited them (code_worker __unhandled), helper names its code kept to
     itself, and a promise it turned into text."""
     out = []
     refused = [c for c in done if "refused" in c]
@@ -1643,6 +1650,13 @@ def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
                    for c in refused[:REFUSED_ROWS])
         if len(refused) > REFUSED_ROWS:
             out.append(f"- and {len(refused) - REFUSED_ROWS} more")
+    unhandled = outcome.get("unhandled")
+    unhandled = [" ".join(m.split()) for m in unhandled if isinstance(m, str)] if isinstance(unhandled, list) else []
+    if unhandled:
+        out.append(f"Calls that failed while nothing awaited them ({len(unhandled)}):")
+        out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unhandled[:REFUSED_ROWS])
+        if len(unhandled) > REFUSED_ROWS:
+            out.append(f"- and {len(unhandled) - REFUSED_ROWS} more")
     kept = [n for n in outcome.get("kept") or [] if isinstance(n, str)]
     if kept:
         names = ", ".join(f"`{n}`" for n in kept[:8])
