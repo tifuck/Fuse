@@ -19,6 +19,12 @@ from tests.core.tools._support import CardUser, make_host, new_thread
 ROOT = "/srv/app"
 
 
+@pytest.fixture(autouse=True)
+def _judged_afresh(monkeypatch):
+    """Every call is judged anew here; reuse has its own tests (test_judge_parallel.py)."""
+    monkeypatch.setattr(jev, "CACHE_S", 0)
+
+
 @pytest.fixture
 def chat(fresh_db, monkeypatch):
     uid = quick_user()

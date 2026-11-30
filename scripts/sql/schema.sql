@@ -577,6 +577,33 @@ CREATE TABLE `host_pairings` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `judge_verdicts` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) NOT NULL,
+  `thread_id` bigint(20) DEFAULT NULL,
+  `created_at` varchar(32) NOT NULL,
+  `judge` varchar(8) NOT NULL DEFAULT '',
+  `model` varchar(255) NOT NULL DEFAULT '',
+  `tool` varchar(64) NOT NULL DEFAULT '',
+  `target` text NOT NULL,
+  `reasons` text NOT NULL,
+  `p_dangerous` double DEFAULT NULL,
+  `p_secrets` double DEFAULT NULL,
+  `verdict` varchar(8) NOT NULL,
+  `ms` bigint(20) NOT NULL DEFAULT 0,
+  `cached` tinyint(4) NOT NULL DEFAULT 0,
+  `answer` varchar(16) NOT NULL DEFAULT '',
+  `action_hash` char(64) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `judge_verdicts_user` (`user_id`,`created_at`),
+  KEY `judge_verdicts_thread` (`thread_id`,`action_hash`),
+  KEY `judge_verdicts_created` (`created_at`),
+  CONSTRAINT `judge_verdicts_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `judge_verdicts_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `memories` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `user_id` bigint(20) NOT NULL,

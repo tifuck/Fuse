@@ -354,9 +354,9 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
 
 
 def prune_history(*, now: datetime | None = None) -> dict:
-    """Age out terminal fire/command history older than HISTORY_DAYS."""
+    """Age out terminal fire/command history and the judge's verdict log older than HISTORY_DAYS."""
     cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(days=HISTORY_DAYS))
-    counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0}
+    counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0, "judge_verdicts": 0}
     fires = "status NOT IN ('queued','running') AND finished_at IS NOT NULL AND finished_at < ?"
     counts["fires"] = _delete_ids("schedule_fires", db.fetchall(f"SELECT id FROM schedule_fires WHERE {fires}", (cutoff,)),
                                   fires, (cutoff,))
@@ -379,6 +379,12 @@ def prune_history(*, now: datetime | None = None) -> dict:
                 "DELETE FROM terminal_sessions WHERE closed_at IS NOT NULL AND closed_at < ?", (cutoff,)
             )
             counts["terminals"] = int(cur.rowcount or 0)
+        verdicts = conn.native("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()"
+                               " AND table_name='judge_verdicts'").fetchone()
+    if verdicts:
+        counts["judge_verdicts"] = _delete_ids(
+            "judge_verdicts", db.fetchall("SELECT id FROM judge_verdicts WHERE created_at < ?", (cutoff,)),
+            "created_at < ?", (cutoff,))
     # chat_runs has no foreign key to its thread: runs some old path left
     # behind when it deleted the thread. Their threads come from a loose
     # scan of the thread index; a plain read, so nothing is locked.

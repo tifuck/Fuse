@@ -69,7 +69,17 @@ complete and pins routing with a golden table.
   dangerous and exposes secrets, read from the answer token's logprobs) once
   its admin Test passed, for every user; nothing it judges leaves the network.
   Without it, only users with their own OpenRouter key get Auto, through
-  OpenRouter's decisions API (TypeSafe Jev). It fails closed.
+  OpenRouter's decisions API (TypeSafe Jev). It fails closed. The local
+  judge asks both questions at once and stops at the first P at its ceiling
+  (judge setting `ceiling`, default 0.40); a P within 0.05 of it gets a
+  second judgement and the mean decides. At most `slots` judgements run at
+  once (default 4); waiting for one, a retry after a timeout or HTTP error
+  and that second judgement share a 3 s queue budget, then the user's card
+  decides. Identical concurrent calls share one judgement, and definite
+  verdicts are reused for 2 minutes. Every verdict goes to `judge_verdicts`
+  (kept 30 days) with the user's later card answer (`jev.note_answer`);
+  `scripts/qa/judge_eval.py` scores the prompts on the gate corpus with a
+  ceiling sweep, and its `--log` lists logged denials to mine.
 - The permission gate (`permissions.review`) runs a command silently when
   every path it names is inside the roots and nothing restricted matches.
   Restricted (Auto: the judge, else the card; never user-only): globs that can
