@@ -1,6 +1,6 @@
 /* The assistant's entry points (static/chat/assistant.js; sidebar.js
    assistantRowHtml, assistantHeadHtml): the pinned row above the
-   Chats/Projects bar and the avatar at the end of the header. Amber is the
+   Chats/Projects bar and the toggle at the end of the header. Amber is the
    avatar's own "needs" colour (docs/assistant.md › States). */
 @import url("../../../assistant/avatar/avatar.css");
 @import url("../../../assistant/page-transition.css");
@@ -27,19 +27,37 @@
   & .chat-assistant-name { font-size: 0.8125rem; font-weight: 600; }
   & .chat-assistant-status { color: var(--mute); font-size: 0.75rem; }
   & .chat-assistant-row.is-needs .chat-assistant-status { color: var(--assistant-needs); }
+  /* The header toggle: the avatar, the name and one count (what waits,
+     else what runs), at the end of the header in every view; a phone keeps
+     the avatar and the count. */
   & .chat-assistant-head {
-    display: inline-grid;
+    display: inline-flex;
     flex: none;
-    place-items: center;
-    width: var(--chat-bar-btn);
+    align-items: center;
+    gap: 0.4375rem;
     height: var(--chat-bar-btn);
-    margin-left: 0.25rem;
-    border-radius: 50%;
-    transition: background-color var(--dur-hover) ease;
+    max-width: 14rem;
+    margin-left: 0.375rem;
+    padding: 0 0.5rem 0 0.25rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--mist);
+    font-size: 0.75rem;
+    line-height: 1;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease;
   }
-  & .chat-assistant-head .chat-assistant-av { width: 1.375rem; height: 1.375rem; border-radius: 50%; }
-  /* An outline: Tail, like Console, draws no shadows. */
-  & .chat-assistant-head.is-needs .chat-assistant-av { outline: 1.5px solid var(--assistant-needs); outline-offset: 1px; }
+  & .chat-assistant-head .chat-assistant-av { width: 1.25rem; height: 1.25rem; }
+  & .chat-assistant-hname { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  & .chat-assistant-badge { flex: none; color: var(--mute); font-variant-numeric: tabular-nums; }
+  & .chat-assistant-badge[data-tone="wait"] { color: var(--assistant-needs); }
+  & .chat-assistant-badge[data-tone="run"] { color: var(--brass); }
+  & .chat-assistant-head.is-needs { border-color: color-mix(in srgb, var(--assistant-needs) 60%, var(--line)); }
+  @media (max-width: 640px) {
+    & .chat-assistant-head { gap: 0.25rem; padding: 0 0.375rem 0 0.25rem; }
+    & :is(.chat-assistant-hname, .chat-assistant-bword) { display: none; }
+  }
   @media (hover: hover) {
     & :is(.chat-assistant-row, .chat-assistant-head):hover { background: var(--con-hover); }
   }
