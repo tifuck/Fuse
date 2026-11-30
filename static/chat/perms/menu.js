@@ -332,12 +332,12 @@ export function createMenu(ctx) {
     );
   }
 
-  // A shared model picked while Bypass is on: the same question; the
-  // picker's send waits for the answer (picker/list.js selectModel).
-  document.addEventListener("fuse:model-picked", (event) => {
-    if (!S.threadBypass || !sharedOwner()) return;
-    event.detail.wait.push(askSharedBypass().then((pick) => (pick === "auto" || pick === "ask" ? setPermMode(pick) : null)));
-  });
+  // A shared model picked while Bypass is on: the same question. The
+  // picker (picker/list.js selectModel) calls this and its send waits.
+  S.askOnModelPick = () => {
+    if (!S.threadBypass || !sharedOwner()) return null;
+    return askSharedBypass().then((pick) => (pick === "auto" || pick === "ask" ? setPermMode(pick) : null));
+  };
 
     async function setPermMode(mode) {
     if (mode === permMode()) return;
