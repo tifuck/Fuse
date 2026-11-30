@@ -181,11 +181,11 @@ export function createRender(ctx) {
       if (projectLabel) setAttr(newBtn, "aria-haspopup", "dialog");
       else newBtn.removeAttribute("aria-haspopup");
     }
-    const filters = S.root.querySelector("[data-project-filters]");
-    if (filters) {
-      setHidden(filters, S.historyTab !== "projects" || Boolean(S.historyQuery.trim()) || S.showArchived);
+    const filterBtn = S.root.querySelector("[data-project-filter-toggle]");
+    if (filterBtn) {
+      setHidden(filterBtn, S.historyTab !== "projects" || Boolean(S.historyQuery.trim()) || S.showArchived);
     }
-    projects.fillProjectFilterOptions();
+    projects.syncProjectFilter();
     composer.syncComposer();
   }
 

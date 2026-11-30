@@ -186,7 +186,11 @@ export function createOverlays(ctx) {
       }
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.setAttribute("role", "menuitem");
+      // A choice among several (a sort, a filter) shows which one is on.
+      if ("checked" in item) {
+        btn.setAttribute("role", "menuitemradio");
+        btn.setAttribute("aria-checked", String(Boolean(item.checked)));
+      } else btn.setAttribute("role", "menuitem");
       btn.tabIndex = -1;
       btn.textContent = item.label;
       if (item.danger) btn.className = "danger";
@@ -200,7 +204,7 @@ export function createOverlays(ctx) {
     });
     // Arrow keys walk the items; Tab or Escape leaves and returns to the trigger.
     S.pop.addEventListener("keydown", (event) => {
-      const list = [...S.pop.querySelectorAll('[role="menuitem"]')];
+      const list = [...S.pop.querySelectorAll('[role^="menuitem"]')];
       const i = list.indexOf(document.activeElement);
       const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[event.key];
       if (to !== undefined) {
@@ -228,7 +232,7 @@ export function createOverlays(ctx) {
     if (top + height > window.innerHeight - 8) top = Math.max(8, (at ? at.y : rect.top) - height - 4);
     S.pop.style.left = left + "px";
     S.pop.style.top = top + "px";
-    S.pop.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+    S.pop.querySelector('[role^="menuitem"]')?.focus({ preventScroll: true });
   }
 
   return {

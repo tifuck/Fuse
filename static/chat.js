@@ -2020,26 +2020,9 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     });
   });
 
-    const projectSortEl = S.root.querySelector("[data-project-sort]");
+    const projectFilterBtn = S.root.querySelector("[data-project-filter-toggle]");
 
-    if (projectSortEl) {
-    projectSortEl.value = S.projectSort;
-    projectSortEl.addEventListener("change", () => {
-      S.projectSort = projectSortEl.value === "project" ? "project" : "recent";
-      try { localStorage.setItem(S.STORE_PROJECT_SORT, S.projectSort); } catch (_) {}
-      sidebar.renderHistory();
-    });
-  }
-
-    const projectFilterEl = S.root.querySelector("[data-project-filter]");
-
-    if (projectFilterEl) {
-    projectFilterEl.addEventListener("change", () => {
-      S.projectFilter = projectFilterEl.value || "";
-      try { localStorage.setItem(S.STORE_PROJECT_FILTER, S.projectFilter); } catch (_) {}
-      sidebar.renderHistory();
-    });
-  }
+    projectFilterBtn?.addEventListener("click", () => sidebar.projectFilterMenu(projectFilterBtn));
 
     sidebar.syncHistoryChrome();
 
