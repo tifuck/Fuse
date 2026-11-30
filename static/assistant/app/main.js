@@ -1,16 +1,17 @@
-// The assistant page (docs/assistant.md › Page): the brief that folds into
-// the assistant thread, the waiting cards, the desk on wide screens, and the
-// live socket that keeps them current. Setup and the settings sheet load on
-// demand (setup.js, sheet.js).
+// The assistant page (docs/assistant.md › Page): the overview (the brief,
+// the at-a-glance counts and the panels of waiting and moving work), the
+// assistant thread beside it on wide screens (a phone folds the overview into
+// it), and the live socket that keeps them current. Setup and the settings
+// sheet load on demand (setup.js, sheet.js).
 import { render as avatarSvg } from "../avatar/render.js";
 import * as S from "./state.js";
 import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
 import { esc, renderMarkdown } from "./md.js";
-import { ICONS, deskRow, movingCard, waitingCard } from "./cards.js";
+import { ICONS, waitingCard, workRow } from "./cards.js";
 import { createThread } from "./thread.js";
 import { createComposer } from "./composer.js";
-import { buzz, createToast, fitViewport, holdable, morph, pullable, swipeable } from "./controls.js";
+import { buzz, createToast, fitViewport, holdable, morph, pullable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const SNOOZE = "fuse.assistant.snoozed.v1";
@@ -28,6 +29,9 @@ let turnModel = config.model || "";
 // brief and Ctrl/Cmd+J go back to it.
 let back = "";
 try { back = backTarget(sessionStorage.getItem(FROM_KEY)); } catch (_) {}
+// The top bar's way back sits where the chat's header toggle sits.
+const backHref = back || "/chat";
+const fromChat = /[?&]t=/.test(back);
 
 const store = {
   get(key, fallback) {
@@ -62,28 +66,32 @@ function prune(map) {
 
 const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as" data-mode="brief">' +
-  '<div class="as-main">' +
   '<header class="as-top">' +
-  '<a class="as-ib as-chats" href="' + esc(back || "/chat") + '" aria-label="Chats">' + ICONS.chats + '<span class="as-crumb">Chats</span></a>' +
-  '<button type="button" class="as-who" data-act="brief" aria-label="Back to the brief"><span class="as-av is-sm" data-av="top"></span>' +
-  '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></button>' +
+  '<a class="as-crumb" href="' + esc(backHref) + '">Chats</a>' +
+  '<span class="as-who"><span class="as-av is-sm" data-av="top"></span>' +
+  '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></span>' +
   '<span class="as-spacer"></span>' +
-  '<button type="button" class="as-ib" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.more + "</button>" +
+  '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
+  '<a class="as-back" href="' + esc(backHref) + '" title="' + (fromChat ? "Back to the chat" : "Chats") + ' (Ctrl+J)">' + ICONS.chats +
+  '<span class="as-back-l">' + (fromChat ? "Back to chat" : "Chats") + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
   "</header>" +
-  '<div class="as-pull" data-pull aria-hidden="true"><span>' + ICONS.back + "<b>Pull for the brief</b></span></div>" +
-  '<div class="as-scroll" data-scroll><div class="as-col">' +
+  '<nav class="as-tabbar" aria-label="Show">' +
+  '<button type="button" data-act="brief" data-tab="brief"><span>Overview</span><span class="as-count" data-tabcount></span></button>' +
+  '<button type="button" data-act="thread" data-tab="thread"><span>Conversation</span></button></nav>' +
+  '<div class="as-board" data-board role="region" aria-label="Overview"><div class="as-board-in">' +
   '<section class="as-brief" data-brief aria-label="Brief">' +
   '<div class="as-hero"><button type="button" class="as-av is-lg" data-av="hero" data-act="menu" aria-haspopup="dialog"></button>' +
   '<div class="as-hero-t"><h1 class="as-greet" data-greet></h1><p class="as-since" data-since></p></div></div>' +
-  '<div class="as-btext as-md" data-btext aria-live="polite"></div>' +
-  '<div class="as-sect" data-wsect><h2>Waiting on you</h2><span class="as-count" data-wcount></span></div>' +
-  '<div class="as-wait" data-wait></div>' +
-  '<div class="as-sect is-moving" data-msect><h2>Moving along</h2></div>' +
-  '<div class="as-moving" data-moving></div>' +
-  '<button type="button" class="as-resume" data-act="thread" data-resume hidden><span>Continue the conversation</span>' + ICONS.next + "</button>" +
-  "</section>" +
-  '<section class="as-thread" data-thread role="log" aria-label="Conversation"></section>' +
+  '<div class="as-btext as-md" data-btext aria-live="polite"></div></section>' +
+  '<nav class="as-stats" data-stats aria-label="At a glance"></nav>' +
+  '<div class="as-panels" data-panels></div>' +
   "</div></div>" +
+  '<section class="as-talk" aria-label="Conversation">' +
+  '<header class="as-talk-head"><h2>Conversation</h2><button type="button" class="as-model" data-act="model" data-model aria-haspopup="dialog"></button></header>' +
+  '<div class="as-pull" data-pull aria-hidden="true"><span>' + ICONS.back + "<b>Pull for the overview</b></span></div>" +
+  '<div class="as-scroll" data-scroll><div class="as-col"><p class="as-talk-empty" data-talk-empty></p>' +
+  '<section class="as-thread" data-thread role="log" aria-label="Messages"></section></div></div>' +
+  "</section>" +
   '<div class="as-dock"><div class="as-toast" data-toast role="status" aria-live="polite"></div><div class="as-col">' +
   '<div class="as-sugg" data-sugg></div>' +
   '<form class="as-comp" data-form data-reload-safe autocomplete="off">' +
@@ -91,17 +99,15 @@ mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<button type="submit" class="as-go" data-go></button></form>' +
   '<div class="as-status" data-status></div>' +
   "</div></div>" +
-  "</div>" +
-  '<aside class="as-desk" data-desk aria-label="Desk"></aside>' +
   "</div>";
 
 const root = mount.firstElementChild;
 const $ = (sel) => root.querySelector(sel);
 const el = {
-  scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"),
-  greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), wait: $("[data-wait]"), wcount: $("[data-wcount]"),
-  wsect: $("[data-wsect]"), msect: $("[data-msect]"), moving: $("[data-moving]"), resume: $("[data-resume]"), thread: $("[data-thread]"),
-  sugg: $("[data-sugg]"), form: $("[data-form]"), input: $("[data-input]"), go: $("[data-go]"), desk: $("[data-desk]"),
+  board: $("[data-board]"), scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"),
+  greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
+  tabs: [...root.querySelectorAll("[data-tab]")], tabCount: $("[data-tabcount]"), thread: $("[data-thread]"), talkEmpty: $("[data-talk-empty]"), model: $("[data-model]"),
+  sugg: $("[data-sugg]"), form: $("[data-form]"), input: $("[data-input]"), go: $("[data-go]"),
   heroAv: $('[data-av="hero"]'), topAv: $('[data-av="top"]'), field: $(".as-field"), status: $("[data-status]"),
 };
 const toast = createToast($("[data-toast]"));
@@ -212,10 +218,6 @@ function setHtml(node, html) {
 }
 
 function wire(scope) {
-  scope.querySelectorAll(".as-row:not(.is-compact) .as-card:not([data-wired])").forEach((card) => {
-    card.dataset.wired = "";
-    swipeable(card);
-  });
   scope.querySelectorAll("[data-hold]:not([data-wired])").forEach((btn) => {
     btn.dataset.wired = "";
     holdable(btn, {
@@ -225,25 +227,27 @@ function wire(scope) {
   });
 }
 
-function paintDesk(needs, moving, now) {
-  const level = S.LEVELS.find((l) => l.id === (app.model.profile.settings || {}).level) || S.LEVELS[2];
-  const groups = S.deskGroups(needs, moving, { thread: app.mode === "thread" });
-  let html = '<div class="as-desk-head"><button type="button" class="as-av is-md" data-av="desk" data-act="menu" aria-label="Settings" aria-haspopup="dialog"></button>' +
-    '<div><b>' + esc(app.model.profile.name) + "</b><small>" + esc(level.label + ": " + level.line) + "</small></div></div>";
-  if (!groups.length) html += '<p class="as-desk-empty">' + (app.mode === "thread" ? "Nothing waits on you and nothing is running." : "Nothing is running right now.") + "</p>";
-  for (const g of groups) {
-    html += '<section class="as-dg" data-group="' + g.id + '"><h3>' + esc(g.label) + "<span>" + g.items.length + "</span></h3>";
-    html += g.needs ? '<div class="as-dg-cards">' + g.items.map((i) => waitingCard(i, { now, compact: true, settled: app.settled })).join("") + "</div>"
-      : g.items.map((i) => deskRow(i, now)).join("");
-    html += "</section>";
-  }
-  html += '<button type="button" class="as-desk-set" data-act="menu">Reach, involvement and features' + ICONS.next + "</button>";
-  // The avatar slot keeps its drawing across repaints.
-  const av = el.desk.querySelector('[data-av="desk"]');
-  if (setHtml(el.desk, html)) {
-    if (av) el.desk.querySelector('[data-av="desk"]').replaceWith(av);
-    wire(el.desk);
-  }
+// One count per panel, a button that brings the panel into view.
+function statHtml(p) {
+  const n = p.items.length;
+  return '<button type="button" class="as-stat is-' + p.id + (n ? "" : " is-zero") + '" data-act="jump" data-to="' + p.id + '"' +
+    (n || p.keep ? "" : " disabled") + ' aria-label="' + esc(n + " " + p.label.toLowerCase()) + '"><b>' + n + '</b><span><i class="as-dot is-' + p.tone + '"></i>' + esc(p.short) + "</span></button>";
+}
+
+function panelHtml(p, now) {
+  const body = !p.items.length ? '<p class="as-empty">' + ICONS.check + "<span>" + esc(p.empty || "") + "</span></p>"
+    : p.work ? p.items.map((i) => workRow(i, now)).join("")
+    : p.items.map((i) => waitingCard(i, { now, settled: app.settled })).join("");
+  return '<section class="as-panel is-' + p.id + '" data-panel="' + p.id + '" tabindex="-1" aria-labelledby="as-ph-' + p.id + '">' +
+    '<header class="as-ph"><i class="as-dot is-' + p.tone + '"></i><h2 id="as-ph-' + p.id + '">' + esc(p.label) + '</h2><span class="as-count">' + (p.items.length || "") + "</span></header>" +
+    '<div class="as-pb">' + body + "</div></section>";
+}
+
+function jump(id) {
+  const panel = el.panels.querySelector('[data-panel="' + CSS.escape(id) + '"]');
+  if (!panel) return;
+  panel.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+  panel.focus({ preventScroll: true });
 }
 
 function paintNow() {
@@ -258,7 +262,10 @@ function paintNow() {
   setHtml(el.tags, tagsHtml(needs, moving));
   // Tail draws the same counts in a status bar under the prompt (its
   // assistant-page.css); the other views hide it.
-  setHtml(el.status, '<span class="as-st-name">' + esc(app.model.profile.name) + "</span>" + tagsHtml(needs, moving) + (turnModel ? '<span class="as-st-model">' + esc(modelName(turnModel)) + "</span>" : ""));
+  setHtml(el.status, '<span class="as-st-name">' + esc(app.model.profile.name) + "</span>" + tagsHtml(needs, moving));
+  setHtml(el.model, "<span>" + esc(turnModel ? modelName(turnModel) : "Pick a model") + "</span>" + ICONS.down);
+  el.model.setAttribute("aria-label", "Model: " + (turnModel ? modelName(turnModel) : "none chosen"));
+  el.talkEmpty.textContent = "Ask " + app.model.profile.name + " what happened, what needs you, or to start something in a chat.";
 
   el.greet.textContent = S.greeting(now);
   const b = app.brief;
@@ -274,17 +281,15 @@ function paintNow() {
   }
   el.btext.dataset.skel = skel ? "1" : "";
 
-  el.wcount.textContent = needs.length ? String(needs.length) : "";
-  if (setHtml(el.wait, needs.length ? needs.map((i) => waitingCard(i, { now, settled: app.settled })).join("")
-    : '<p class="as-empty">' + ICONS.check + "<span>Nothing needs you. I will tell you when something does.</span></p>")) wire(el.wait);
-  el.msect.hidden = !moving.length;
-  if (setHtml(el.moving, moving.map((i) => movingCard(i, now)).join(""))) wire(el.moving);
-  el.resume.hidden = !messages().some(S.isUserTurn);
+  const panels = S.boardPanels(needs, moving);
+  setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
+  if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
+  for (const tab of el.tabs) tab.setAttribute("aria-pressed", String(tab.dataset.tab === app.mode));
+  el.tabCount.textContent = String(S.tagCounts(needs, moving).waiting || "");
 
-  paintDesk(needs, moving, now);
   paintAvatars(avatarState(needs, moving));
   thread.paint(app);
-  composer.chips(S.suggestions(needs, moving).filter((s) => !app.said.has(s)).slice(0, app.mode === "thread" ? 3 : 4));
+  composer.chips(S.suggestions(needs, moving).filter((s) => !app.said.has(s)).slice(0, app.mode === "thread" || wide.matches ? 3 : 4));
   composer.setPlaceholder();
   composer.sync();
 }
@@ -375,7 +380,7 @@ async function loadBrief() {
 let seenFor = null;
 function markSeen() {
   const fp = app.brief.fingerprint;
-  if (!fp || seenFor === fp || app.mode !== "brief" || document.visibilityState !== "visible") return;
+  if (!fp || seenFor === fp || (app.mode !== "brief" && !wide.matches) || document.visibilityState !== "visible") return;
   seenFor = fp;
   setTimeout(() => api("/assistant/seen", { method: "POST", body: { fingerprint: fp } }).catch(() => {}), 1500);
 }
@@ -414,38 +419,47 @@ const stream = createStream({
 
 // ---- brief and thread -----------------------------------------------------
 
-function waitTarget() {
-  if (wide.matches) return el.desk.querySelector('[data-group="asks"]') || el.desk.querySelector(".as-dg") || null;
-  return el.tags;
+// A phone folds the overview into the thread and back; a wide screen shows
+// both side by side, so nothing moves there.
+function fold(before, apply) {
+  if (wide.matches) {
+    apply();
+    return Promise.resolve();
+  }
+  return morph(root, before, apply);
 }
 
-function enterThread() {
+const waitPanel = () => el.panels.querySelector('[data-panel="wait"] .as-pb');
+
+// Sending from the overview keeps the brief it answered as a bubble where
+// the talk picks up; a plain switch of tabs adds nothing.
+function enterThread({ mark = true } = {}) {
   const { needs, moving } = lists();
   const msgs = messages();
-  app.briefMarks.push({ after: msgs.length ? msgs[msgs.length - 1].id : null, at: new Date(), html: renderMarkdown(briefMarkdown(needs, moving)) });
+  if (mark) app.briefMarks.push({ after: msgs.length ? msgs[msgs.length - 1].id : null, at: new Date(), html: renderMarkdown(briefMarkdown(needs, moving)) });
   app.mode = "thread";
   sessionStorage.setItem(VIEW, "thread");
 }
 
 function toThread() {
   if (app.mode === "thread") return Promise.resolve();
-  return morph(root, [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [el.wait, "as-wait"]], () => {
-    enterThread();
+  return fold([[el.heroAv, "as-avatar"], [waitPanel(), "as-wait"]], () => {
+    enterThread({ mark: false });
     paintNow();
     el.scroll.scrollTop = el.scroll.scrollHeight;
-    return [[el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [waitTarget(), "as-wait"]];
+    return [[el.topAv, "as-avatar"], [el.tabs[0], "as-wait"]];
   });
 }
 
 function toBrief() {
   if (app.mode === "brief") return;
   buzz(6);
-  morph(root, [[el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [waitTarget(), "as-wait"]], () => {
+  fold([[el.topAv, "as-avatar"], [el.tabs[0], "as-wait"]], () => {
     app.mode = "brief";
     sessionStorage.setItem(VIEW, "brief");
     paintNow();
-    el.scroll.scrollTop = 0;
-    return [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [el.wait, "as-wait"]];
+    el.board.scrollTop = 0;
+    return [[el.heroAv, "as-avatar"], [waitPanel(), "as-wait"]];
   });
   markSeen();
 }
@@ -458,17 +472,17 @@ async function send(text) {
   }
   app.said.add(text);
   const entry = { cid: commandId(), text };
-  const fold = app.mode === "brief";
-  const before = fold ? [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [el.wait, "as-wait"], [el.field, "as-me"]] : [[el.field, "as-me"]];
+  const folding = app.mode === "brief";
+  const before = folding ? [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [waitPanel(), "as-wait"], [el.field, "as-me"]] : [[el.field, "as-me"]];
   buzz(8);
-  await morph(root, before, () => {
-    if (fold) enterThread();
+  await fold(before, () => {
+    if (folding) enterThread();
     app.pending.push(entry);
     composer.clear();
     paintNow();
     el.scroll.scrollTop = el.scroll.scrollHeight;
     const after = [[thread.lastMe(), "as-me"]];
-    if (fold) after.push([el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [waitTarget(), "as-wait"]);
+    if (folding) after.push([el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [el.tabs[0], "as-wait"]);
     return after;
   });
   deliver(entry);
@@ -601,6 +615,8 @@ root.addEventListener("click", (e) => {
   if (a === "brief") return toBrief();
   if (a === "thread") return toThread();
   if (a === "menu") return openSheet();
+  if (a === "model") return openSheet("model");
+  if (a === "jump") return jump(t.dataset.to);
   if (a === "expand") return t.setAttribute("aria-expanded", String(t.classList.toggle("is-open")));
   if (a === "earlier") return thread.earlier(app);
   if (a === "retry") {
@@ -610,7 +626,7 @@ root.addEventListener("click", (e) => {
   act(a, t.dataset.key, t);
 });
 
-pullable(el.scroll, el.pull, { enabled: () => app.mode === "thread", onPull: toBrief });
+pullable(el.scroll, el.pull, { enabled: () => app.mode === "thread" && !wide.matches, onPull: toBrief });
 
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || document.querySelector("dialog[open]") || document.querySelector(".as-setup")) return;
@@ -629,7 +645,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     composer.focus();
   } else if (e.key === "Escape" && !el.input.value.trim()) {
-    if (app.mode === "thread") toBrief();
+    if (app.mode === "thread" && !wide.matches) toBrief();
     else if (back) location.assign(back);
   }
 });
@@ -675,7 +691,7 @@ window.addEventListener("pageswap", (e) => {
 
 fitViewport(root);
 paintNow();
-if (app.mode === "thread") el.scroll.scrollTop = el.scroll.scrollHeight;
+el.scroll.scrollTop = el.scroll.scrollHeight;
 loadThread();
 loadBrief();
 if (!app.model.profile.setup_done) runSetup();

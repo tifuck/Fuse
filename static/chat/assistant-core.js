@@ -8,8 +8,10 @@ export const ASSISTANT_PATH = "/assistant";
 // sessionStorage: the chat this tab left for the assistant.
 export const FROM_KEY = "fuse.assistant.from";
 
-// {name, status, state, needs}: "2 need you, 3 running", else what is
-// ready, else "All clear"; the avatar's state as the page draws it.
+// {name, status, state, needs, badge}: "2 need you, 3 running", else what is
+// ready, else "All clear"; the avatar's state as the page draws it; badge is
+// the header toggle's one count ({n, tone, word}: what waits, else what
+// runs), or null.
 export function entryView(profile, board, now = new Date()) {
   const c = tagCounts(board?.needs || [], board?.moving || []);
   const parts = [];
@@ -21,6 +23,7 @@ export function entryView(profile, board, now = new Date()) {
     status: parts.join(", ") || "All clear",
     state: avatarState({ waiting: c.waiting, moving: c.running, quiet: profile?.settings?.quiet, now }),
     needs: c.waiting > 0,
+    badge: c.waiting ? { n: c.waiting, tone: "wait", word: "waiting" } : c.running ? { n: c.running, tone: "run", word: "running" } : null,
   };
 }
 

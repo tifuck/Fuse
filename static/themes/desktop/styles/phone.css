@@ -1,0 +1,59 @@
+/* Calm phone chrome: a borderless bar with a menu glyph and a plain title,
+   wider reading margins, a pill composer and a roomier drawer. Some of it
+   (the composer's and the bubble's rounder shape) applies at every width.
+   Last in design.css, so it settles every earlier rule. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
+  --dk-comp-r: 20px;
+  & .chat-dock .dk-box::before { border-radius: var(--dk-comp-r); }
+  & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])):not(:has(> .chat-queue:not([hidden]))) > .dk-box::before { border-radius: var(--dk-comp-r); }
+  /* What sits on the card (slash menu, asks, queue) takes its corners. */
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-queue),
+  & .chat-dock > .chat-perm-queue .chat-ask { border-top-left-radius: var(--dk-comp-r); border-top-right-radius: var(--dk-comp-r); }
+  & .chat-turn.is-user:not(.is-auto-steps),
+  & .chat-turn.is-user:has(> .chat-user-files) > .chat-bubble { border-radius: 18px; }
+  & .chat-turn.is-user:not(.is-auto-steps):has(> .chat-user-files) { border-radius: 0; }
+  /* + is a soft round button, the send button's twin. */
+  & .dk-row2 [data-chat-attach] { border-radius: 50%; background: color-mix(in srgb, var(--dk-text) 7%, transparent); color: var(--dk-text); }
+
+  @media (max-width: 800px) {
+    --console-gutter: 1.25rem;
+    --dk-comp-r: 24px;
+    & .chat-dock { padding-inline: 12px; }
+    & .chat-turn.is-user:not(.is-auto-steps) { max-width: 85%; padding: 0.6rem 1rem; }
+    & .chat-md { line-height: 1.65; }
+
+    /* The bar: no hairline, the canvas's colour, a two-line menu glyph and a
+       plain title without the crumb. */
+    & .dk-head { padding-inline: 8px; border-bottom-color: transparent; background: var(--dk-canvas); }
+    & .dk-head .chat-history-toggle > svg { display: none; }
+    & .dk-head .chat-history-toggle::before {
+      content: "";
+      width: 20px;
+      height: 20px;
+      background: currentColor;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 7h14M3 13h9' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 7h14M3 13h9' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    & .dk-head :is(.dk-ib, .chat-history-toggle) { color: var(--dk-text); }
+    & .dk-title { font: 600 1rem/1.2 var(--sans); }
+    & .dk-title-btn svg { width: 14px; height: 14px; }
+
+    /* The drawer: wider margins, larger rows, the actions set off from the list. */
+    & .dk-side { padding-inline: 12px; }
+    & .dk-side-head { margin-inline: -12px; padding-inline: 12px 8px; border-bottom-color: transparent; }
+    & .dk-top { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--dk-card-line); }
+    & .dk-act { gap: 14px; height: 48px; padding-inline: 10px; font-size: 1rem; }
+    & .dk-act svg { width: 20px; height: 20px; color: var(--dk-text); }
+    & .dk-assistant .dk-assistant-av { width: 22px; height: 22px; }
+    & .dk-group { margin: 14px 10px 4px; font-size: 0.875rem; }
+    & .dk-row { height: 46px; }
+    & .dk-open { padding-inline: 10px; font-size: 1rem; }
+    /* No age column: the title starts on the actions' edge. The slot stays
+       for an unread dot or a running spinner. */
+    & .dk-age:is(:empty, :has(> .dk-when)) { display: none; }
+    & .dk-foot { padding-top: 8px; }
+    & .dk-foot .user-dock-btn { height: 52px; gap: 12px; font-size: 1rem; }
+    & .dk-foot .user-dock-btn .user-dock-avatar { width: 36px; height: 36px; font-size: 0.9375rem; }
+    & .dk-foot .user-dock-btn .user-dock-copy strong { font-size: 1rem; }
+  }
+}

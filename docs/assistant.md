@@ -241,8 +241,13 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   one status line (`2 need you, 3 running`, else `N ready`, else `All
   clear`), linking to `/assistant`. "Need you" counts the board's needs but
   unread chats and notices, as the page's tags do.
-- **Header avatar.** The same avatar at the end of the header
-  (`[data-chat-bar]`), ringed amber while something needs the user.
+- **Header toggle.** At the end of the header (`[data-chat-bar]`) in every
+  view: the avatar, the name and one count (`entryView`'s `badge`: what
+  waits in amber, else what runs), edged amber while something needs the
+  user; a phone (640 px and under) keeps the avatar and the count. The
+  assistant page puts its way back ("Back to chat", "Chats" when the tab
+  came from no chat) in the same spot with the same height and shape, so
+  one place flips between the two pages.
 - Both are the theme's markup (`assistantRowHtml(view)`,
   `assistantHeadHtml(view)` in `static/themes/<id>/sidebar.js`, styles in
   `styles/assistant-entry.css`); the runtime (`static/chat/assistant.js`,
@@ -252,8 +257,8 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   working while chats run, sleeping in quiet hours, else idle.
 - **Keys.** Ctrl/Cmd+J opens `/assistant` from a chat. The chat page keeps
   where it was in sessionStorage (`fuse.assistant.from`); on `/assistant`,
-  Ctrl/Cmd+J, Esc on the brief (with an empty composer) and the Chats button
-  go back there (else `/chat`).
+  Ctrl/Cmd+J, Esc on the brief (with an empty composer) and the top bar's
+  way back go there (else `/chat`).
 - **Hidden thread.** The `/chat` sidebar drops `thread.updated` events of
   `kind: "assistant"` (the server keeps sending them: `/assistant` follows
   its own thread through them).
@@ -406,12 +411,29 @@ The assistant is a relay and a steward, not a second user.
 
 ## Page (wave 2)
 
-- `/assistant`, mobile first, also desktop. Opens on the brief: avatar,
-  greeting, a short written summary since the last visit, "Waiting on you"
-  with one-tap answers, "Moving along". Sending anything folds the brief into
-  a thread (view transition: avatar to header, brief to the first bubble,
-  waiting list to status tags). Tap the avatar or pull down to see the brief
-  again. Desktop keeps a desk panel on the right.
+- `/assistant`, mobile first, also desktop. One layout in every view: a
+  top bar (Chats, the name and status tags, Settings on the right), the
+  overview, and the conversation with the composer under it.
+  - **Overview:** the brief (avatar, greeting, a short written summary since
+    the last visit), an at-a-glance strip with one count per panel (Waiting,
+    Failed, Running, Finished; a tap brings the panel into view), then the
+    panels (`PANELS` in `state.js`): Waiting on you (asks, questions,
+    proposals, held messages; one-tap answers), Failed, Running (runs,
+    subagents, background commands; hold to stop), Finished, Notices.
+    Waiting on you and Running always show, with an empty line; the others
+    only when they hold something.
+  - **Wide (960 px and up):** the overview on the left (panels in a grid,
+    Waiting on you across the top), the conversation as a column on the
+    right with its own header (the model, a tap opens the Model page) and the
+    composer, both always in view; sending does not fold anything.
+  - **Phone (under 960 px):** an Overview / Conversation tab bar under the
+    top bar (Overview carries the waiting count) picks what fills the space
+    between the bar and the composer; pulling down in the conversation goes
+    back too. Sending from the overview folds it into the thread (view
+    transition: avatar to header, brief to a bubble where the talk picks up,
+    Waiting on you to the Overview tab); a plain tab switch adds no bubble.
+    The overview, the tab bar and the composer share one edge
+    (`--a-gut`), in line with the name in the top bar.
 - First open runs setup (skippable, under a minute, one screen each):
   1. Meet: the random avatar and name; rename, shuffle, or keep.
   2. Look: style, animal, colours, accessory (big grid, live preview).
@@ -426,15 +448,19 @@ The assistant is a relay and a steward, not a second user.
   Settings" and opens the settings sheet on its Model page. That page lists
   `models` by provider as radio choices (with a filter above more than 12)
   and saves a pick at once with `PATCH /assistant/profile {model}`.
-- Thumb-first: every action in the lower half, 44 px targets, swipe a card
-  for Open/Later, hold to confirm anything destructive, hold the mic to talk.
+- Thumb-first: 44 px targets on touch, every card's actions as visible
+  buttons (its own on the left; Open and Later on the right), hold to
+  confirm anything destructive, hold the mic to talk.
 - Drawn in the user's chat view. `assistant.css` holds the layout and reads
   the view's font and palette; its size and shape tokens (`--a-r-*`,
-  `--a-fs`, `--a-ctl`, `--a-bar-h`, …) default to Desktop's, and each
-  view's `static/themes/<id>/styles/assistant-page.css` retunes them and
-  adds its own touches: Console square and flat with prompt bands and
-  bulleted replies, Tail raised prompt bars and a status bar under the
-  prompt, Desktop the "Chats / name" breadcrumb. The top bar is the chat's
+  `--a-fs`, `--a-ctl`, `--a-bar-h`, `--a-talk-w`, `--a-talk-bg`,
+  `--a-panel-bg`, …) default to Desktop's, and each view's
+  `static/themes/<id>/styles/assistant-page.css` retunes them and adds its
+  own touches, never moving a control: Console square, flat hairline boxes
+  with bracketed counts, prompt bands and bulleted replies; Tail raised
+  boxes with tick marks, prompt bars and a status bar under the prompt;
+  Desktop rounded panels, the "Chats / name" breadcrumb and the
+  conversation tinted like the chat's inspector. The top bar is the chat's
   height, so the two line up.
 - From a chat and back: a cross-document view transition
   (`static/assistant/page-transition.css`, opted into by both pages and

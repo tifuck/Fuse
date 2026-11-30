@@ -1664,6 +1664,9 @@ async def execute_tool(
             kind = "unavailable"
         elif "not an allowed public" in low or "not allowed" in low or "refused" in low or "non-public" in low:
             kind = "not_allowed"
+        elif re.match(r"page returned http 4(?:04|10)\b", low):
+            # A page that is not there: most often a URL the model guessed.
+            kind = "not_found"
         else:
             kind = "upstream_error"
         return wrapped, {

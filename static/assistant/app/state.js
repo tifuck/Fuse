@@ -19,15 +19,16 @@ export const KINDS = {
   command: { label: "background", tone: "run" },
 };
 
-// The desk's groups, in order. Needs groups show on the desk only while the
-// thread is open (the brief lists them itself).
-export const DESK_GROUPS = [
-  { id: "asks", label: "Waiting on you", needs: true, kinds: ["question", "proposal", "ask", "held"] },
-  { id: "failed", label: "Failed", needs: true, kinds: ["failed", "schedule"] },
-  { id: "ready", label: "Ready for you", needs: true, kinds: ["unread"] },
-  { id: "notices", label: "Notices", needs: true, kinds: ["notice"] },
-  { id: "running", label: "Running", needs: false, kinds: ["run", "agents"] },
-  { id: "background", label: "In the background", needs: false, kinds: ["command"] },
+// The overview's panels, in order. `kinds` null takes every item of its list
+// no other panel claims; `keep` panels show while empty; `stat` ones get a
+// count in the at-a-glance strip, labelled `short`.
+export const PANELS = [
+  { id: "wait", label: "Waiting on you", short: "Waiting", tone: "wait", kinds: ["question", "proposal", "ask", "held"], keep: true, stat: true,
+    empty: "Nothing waits on you. Asks and questions from your chats land here." },
+  { id: "failed", label: "Failed", short: "Failed", tone: "err", kinds: ["failed", "schedule"], stat: true },
+  { id: "run", label: "Running", short: "Running", tone: "run", kinds: null, work: true, keep: true, stat: true, empty: "No chats are running." },
+  { id: "ready", label: "Finished", short: "Finished", tone: "ok", kinds: ["unread"], stat: true },
+  { id: "notice", label: "Notices", short: "Notices", tone: "info", kinds: null },
 ];
 
 export const LEVELS = [
@@ -144,11 +145,12 @@ export function tagCounts(needs, moving) {
   };
 }
 
-export function deskGroups(needs, moving, { thread }) {
-  return DESK_GROUPS.filter((g) => thread || !g.needs).map((g) => ({
-    ...g,
-    items: (g.needs ? needs : moving).filter((i) => g.kinds.includes(i.kind)),
-  })).filter((g) => g.items.length);
+export function boardPanels(needs, moving) {
+  const claimed = new Set(PANELS.flatMap((p) => p.kinds || []));
+  return PANELS.map((p) => ({
+    ...p,
+    items: (p.work ? moving : needs).filter((i) => (p.kinds ? p.kinds.includes(i.kind) : !claimed.has(i.kind))),
+  }));
 }
 
 export function greeting(date) {

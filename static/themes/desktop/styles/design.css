@@ -32,3 +32,5 @@
 @import url("pool-badge.css");
 /* The assistant's pinned row and header avatar. */
 @import url("assistant-entry.css");
+/* Last of all: the calmer phone chrome and the rounder composer. */
+@import url("phone.css");

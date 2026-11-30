@@ -89,6 +89,22 @@ def _host_key(arguments: str) -> str:
     return host.strip().lower() if isinstance(host, str) else ""
 
 
+def _host_oses(user_id: int, bound_host_id) -> dict:
+    """Each of the user's hosts' OS by alias, and the bound one's as "", for the counts (app/tool_stats.py)."""
+    from .. import db
+
+    out = {}
+    try:
+        for row in db.fetchall("SELECT id, alias, agent_os FROM user_hosts WHERE user_id=?", (int(user_id),)):
+            name = tool_stats.os_name(row["agent_os"])
+            out[str(row["alias"] or "").strip().lower()] = name
+            if bound_host_id and int(row["id"]) == int(bound_host_id):
+                out[""] = name
+    except Exception:
+        logger.debug("host OS lookup failed", exc_info=True)
+    return out
+
+
 def _same_host(a: str, b: str) -> bool:
     # An omitted host is the bound host, which may also be named explicitly.
     return not a or not b or a == b
@@ -280,7 +296,17 @@ async def run_tools(
         "bound_cwd": bound_cwd,
     }
     diag = diag or {}
-    stats_model = str(diag.get("model") or "")
+    stats = tool_stats.context(diag, session, coding=coding)
+    host_os: dict | None = None
+
+    async def stats_os(job: ToolJob) -> str:
+        """The OS of the host a host tool's call ran on; "" for other tools."""
+        nonlocal host_os
+        if job.name == "run_code" or job.name not in _HOST_READ_TOOLS | _HOST_MUTATING_TOOLS:
+            return ""
+        if host_os is None:
+            host_os = await asyncio.to_thread(_host_oses, user_id, session.get("bound_host_id") or bound_host_id)
+        return host_os.get(_host_key(job.arguments), "")
     jobs = _split_host_lists(jobs_from_calls(calls, completion_i), user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
@@ -331,11 +357,11 @@ async def run_tools(
                 emit({"event": "heartbeat"})
 
     async def run_job(job: ToolJob, phase: str):
-        started = time.monotonic()
+        started, os_ = time.monotonic(), await stats_os(job)
         try:
             await _run_job(job, phase)
         finally:
-            tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", model=stats_model,
+            tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", os=os_, **stats,
                               latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""))
 
     async def _run_job(job: ToolJob, phase: str):
@@ -457,13 +483,13 @@ async def run_tools(
                     bound=await asyncio.to_thread(_bound_alias, user_id, bound),
                     # Code-only stays code-only when run_code cannot run: the agent retries it or tells the user.
                     only=bool(session and session.get("code_only")),
-                    model=stats_model,
+                    model=stats["model"], stats=stats,
                 )
             elif not job.parent and session and session.get("code_only") and job.name in code_mode.CODE_ONLY_HIDDEN:
                 # A code-only agent's file and shell tools exist only inside run_code.
                 text = (f"{job.name} is not a tool of its own in this session: call it inside run_code, e.g. "
                         f"run_code({{code: \"await {job.name}({{...}})\", description: \"...\"}}).")
-                trace = {"name": job.name, "status": "error", "kind": "unknown_tool", "error": text}
+                trace = {"name": job.name, "status": "error", "kind": "not_in_mode", "error": text}
             else:
                 text, trace = await execute_tool(
                     job.name,
@@ -713,7 +739,7 @@ async def run_tools(
                                                "error": "Tool failed."}
             trace = dict(trace)
             latency_ms = int((time.monotonic() - started) * 1000)
-            tool_stats.record(name, trace, phase="code_bg", model=stats_model, latency_ms=latency_ms,
+            tool_stats.record(name, trace, phase="code_bg", os=await stats_os(child), **stats, latency_ms=latency_ms,
                               in_chars=len(child.arguments))
             # Nothing shows a picture once the turn has gone on.
             if trace.pop("image", None) is not None:
@@ -780,7 +806,7 @@ async def run_tools(
                         "id": j.event_id,
                     }
                     j.done = True
-                    tool_stats.record(j.name, j.trace, model=stats_model, in_chars=len(j.arguments or ""))
+                    tool_stats.record(j.name, j.trace, **stats, in_chars=len(j.arguments or ""))
                     await _record_failure(
                         job=j,
                         trace=j.trace,
@@ -847,7 +873,7 @@ async def run_tools(
                          if k in ("host", "path", "command", "cwd", "description", "code")}
                 j.trace = {"name": j.name, **shown, "status": "error", "kind": "not_run", "error": j.text, "id": j.event_id}
                 j.done = True
-                tool_stats.record(j.name, j.trace, phase="code" if j.parent else "", model=stats_model,
+                tool_stats.record(j.name, j.trace, phase="code" if j.parent else "", os=await stats_os(j), **stats,
                                   in_chars=len(j.arguments or ""))
                 await persist_now()
                 emit({"event": "tool", **j.trace})

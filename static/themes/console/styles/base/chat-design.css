@@ -471,7 +471,7 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-theme="ivory"] .ch
      measures its height for transcript clearance rather than guessing rows. */
   :where(html.is-chat-root[data-chat-view="console"]) .chat.chat .chat-bar { height: auto; min-height: calc(var(--chat-bar-min-h) + var(--safe-top)); }
   :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-actions { gap: 0; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; }
-  :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-history-bar :is(.chat-new, .chat-history-iconbtn),
+  :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-history-head :is(.chat-new, .chat-history-iconbtn),
   :where(html.is-chat-root[data-chat-view="console"]) .chat :is(.chat-history-collapse, .chat-send, .chat-attach-btn, .chat-search-btn, .chat-context),
   :where(html.is-chat-root[data-chat-view="console"]) .settings-shell .chat-history-toggle,
   :where(html.is-chat-root[data-chat-view="console"]) .settings-shell .chat-history-collapse { min-width: 44px; min-height: 44px; }
