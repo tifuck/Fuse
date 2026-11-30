@@ -261,6 +261,9 @@ export function createList(ctx) {
     if (!S.modelsById.has(id)) return;
     if (id !== S.modelId && !net.requireLive()) return;
     if (id !== S.modelId) context.warnModelCacheReset(id);
+    // perms/menu.js may ask about Bypass on a shared server; a send waits.
+    const picked = new CustomEvent("fuse:model-picked", { detail: { id, wait: [] } });
+    const changed = id !== S.modelId;
     const send = sheet.takeSendOnPick();
     const unset = !S.modelId;
     S.modelId = id;
@@ -318,7 +321,8 @@ export function createList(ctx) {
     }
     S.meterAnchor = null;
     context.syncContextMeter();
-    if (send) S.form.requestSubmit();
+    if (changed) document.dispatchEvent(picked);
+    if (send) Promise.all(picked.detail.wait).then(() => S.form.requestSubmit());
   }
 
   return {

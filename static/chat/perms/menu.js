@@ -310,9 +310,46 @@ export function createMenu(ctx) {
     // Picks made while an earlier one is still saving; only the newest shows.
     let modeSeq = 0;
 
+  // The owner of the server the chat's model runs on, when another user
+  // shares it (chat_config families[].shared_by); "" otherwise.
+  function sharedOwner() {
+    const family = S.families.find((item) => (item.models || []).some((model) => model.id === S.modelId));
+    return (family && family.shared_by) || "";
+  }
+
+  // Bypass on a shared server lets its owner's model run anything here:
+  // "auto", "ask" or "bypass" as the user answers, null when closed.
+  function askSharedBypass() {
+    const owner = sharedOwner();
+    if (!owner || typeof window.fuseChoose !== "function") return Promise.resolve("bypass");
+    const model = S.modelsById.get(S.modelId);
+    const choices = autoAvailable ? [{ label: "Use Auto", value: "auto" }] : [];
+    choices.push({ label: "Keep asking", value: "ask" }, { label: "Bypass anyway", value: "bypass", danger: true });
+    return window.fuseChoose(
+      `${model ? model.name : S.modelId} runs on a server shared by ${owner}. With Bypass it can run anything on your machines without asking. ` +
+      (autoAvailable ? "Use Auto instead?" : "Keep asking instead?"),
+      choices,
+    );
+  }
+
+  // A shared model picked while Bypass is on: the same question; the
+  // picker's send waits for the answer (picker/list.js selectModel).
+  document.addEventListener("fuse:model-picked", (event) => {
+    if (!S.threadBypass || !sharedOwner()) return;
+    event.detail.wait.push(askSharedBypass().then((pick) => (pick === "auto" || pick === "ask" ? setPermMode(pick) : null)));
+  });
+
     async function setPermMode(mode) {
     if (mode === permMode()) return;
     if (mode === "auto" && !autoAvailable) return;
+    if (mode === "bypass" && sharedOwner()) {
+      const pick = await askSharedBypass();
+      if (pick !== "bypass") {
+        if (pick === "auto" || pick === "ask") await setPermMode(pick);
+        return;
+      }
+      if (mode === permMode()) return;
+    }
     if (!S.currentId) {
       S.threadBypass = mode === "bypass";
       S.threadAuto = mode === "auto";
