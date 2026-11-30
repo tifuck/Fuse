@@ -7,6 +7,9 @@ let permsMenuEl = null;
 
 let threadPermData = null;
 
+// The chat threadPermData was read for.
+let threadPermFor = null;
+
 let permsFilter = "";
 
 const PERMS_ICON_X = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
@@ -37,8 +40,14 @@ function autoJudgeText(judge) {
 
 const PERMS_TAGS = { temp: "temp", work: "workspace", session: "this chat", host: "always" };
 
+// The last read is another chat's until this chat's own lands.
+function permData() {
+  return threadPermFor === S.currentId ? threadPermData : null;
+}
+
 function permHostList() {
-  return Array.isArray(threadPermData && threadPermData.hosts) ? threadPermData.hosts : [];
+  const data = permData();
+  return Array.isArray(data && data.hosts) ? data.hosts : [];
 }
 
 // Middle-truncate paths: the leading directories give way first so the
@@ -65,7 +74,7 @@ function permRowHtml(row) {
 function paintPermsList() {
   const listEl = permsMenuEl && permsMenuEl.querySelector("[data-perms-list]");
   if (!listEl) return;
-  if (!threadPermData) {
+  if (!permData()) {
     listEl.innerHTML = `<p class="chat-perms-empty">${S.currentId ? "Loading…" : "Access appears here once the chat starts."}</p>`;
     return;
   }
@@ -249,7 +258,7 @@ export function createMenu(ctx) {
     async function revokePermGrant(btn) {
     const row = btn.closest("[data-perm-grant]");
     const gid = Number(row && row.getAttribute("data-perm-grant"));
-    if (!gid || !threadPermData) return;
+    if (!gid || !permData()) return;
     // Drop the row at once; a failure reloads the real list.
     const neighbour = (row.nextElementSibling && row.nextElementSibling.matches("[data-perm-grant]") && row.nextElementSibling) ||
       (row.previousElementSibling && row.previousElementSibling.matches("[data-perm-grant]") && row.previousElementSibling);
@@ -282,6 +291,7 @@ export function createMenu(ctx) {
       // Another chat opened meanwhile: its mode and pending asks are its own.
       if (id !== S.currentId) return;
       threadPermData = data;
+      threadPermFor = id;
       S.threadBypass = Boolean(threadPermData.bypass);
       S.threadAuto = Boolean(threadPermData.auto);
       autoAvailable = Boolean(threadPermData.auto_available);
@@ -293,7 +303,7 @@ export function createMenu(ctx) {
     } catch (error) {
       if (id !== S.currentId) return;
       const listEl = permsMenuEl && permsMenuEl.querySelector("[data-perms-list]");
-      if (listEl && !threadPermData) listEl.innerHTML = '<p class="chat-perms-empty">Could not load permissions.</p>';
+      if (listEl && !permData()) listEl.innerHTML = '<p class="chat-perms-empty">Could not load permissions.</p>';
     }
   }
 
@@ -321,11 +331,18 @@ export function createMenu(ctx) {
     // one left. Sent side by side, a quick Bypass, Ask, Bypass reused a
     // revision: the last was refused (409) and the server kept Ask.
     const task = S.saveChain.then(async () => {
+      // Another chat opened while this waited: S.serverRevision is that
+      // chat's, this one's is on its list row.
+      const row = id === S.currentId ? null : S.threads.concat(S.archivedThreads).find((item) => item.id === id);
+      if (id !== S.currentId && !row) throw new Error("The chat closed before its mode was saved.");
       const data = await net.api(`/chat/threads/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ ...body, expected_revision: S.serverRevision }),
+        body: JSON.stringify({ ...body, expected_revision: row ? row.revision : S.serverRevision }),
       });
-      if (id === S.currentId && data && data.revision != null) S.serverRevision = data.revision;
+      if (data && data.revision != null) {
+        if (id === S.currentId) S.serverRevision = data.revision;
+        else if (row) row.revision = data.revision;
+      }
       return data;
     });
     S.saveChain = task.catch(() => {});
@@ -362,7 +379,7 @@ export function createMenu(ctx) {
     set permsFilter(value) { permsFilter = value; },
     get permsMenuEl() { return permsMenuEl; },
     set permsMenuEl(value) { permsMenuEl = value; },
-    get threadPermData() { return threadPermData; },
+    get threadPermData() { return permData(); },
     set threadPermData(value) { threadPermData = value; },
   };
 }

@@ -167,6 +167,24 @@ test('permissions: owner state mirrors the menu module; a read for another chat 
   assert.equal(late.threadPermData, null, 'the other chat\'s permissions are not kept');
 });
 
+test('permissions read for one chat are not shown for the next one', async () => {
+  Object.assign(S, { root: { querySelector: () => null }, config: {}, currentId: 'a', threadBypass: false, threadAuto: false, permCards: new Map() });
+  const response = { hosts: [{ id: 1, host: 'a-box', grants: [{ id: 7, value: '/a' }] }], bypass: false, auto: false };
+  const perms = createPerms(deps({ net: { api: async (url) => { if (url.includes('/b/')) throw new Error('offline'); return response; } } }));
+  await perms.refreshPerms();
+  assert.equal(perms.threadPermData, response);
+  const list = { innerHTML: '' };
+  perms.permsMenuEl = { querySelector: () => list };
+  S.currentId = 'b';
+  assert.equal(perms.threadPermData, null, 'chat b waits for its own read');
+  await perms.refreshPerms();
+  assert.match(list.innerHTML, /Could not load permissions/, 'a failed read says so instead of keeping chat a\'s list');
+  S.currentId = 'a';
+  assert.equal(perms.threadPermData, response);
+  perms.threadPermData = null;
+  perms.permsMenuEl = null;
+});
+
 test('a stopping reply repaints as live when its agents and jobs settle', () => {
   const msg = { id: 'm', role: 'assistant', tools: [
     { id: 's', name: 'spawn_subagent', status: 'running', child_id: 'c1' },
@@ -213,6 +231,25 @@ test('the pane never follows an inline artifact: the reply shows it', () => {
   assert.equal(S.currentArtifact.identifier, 'page');
 });
 
+test('a source load and a diff load racing for the source view: the newest ask shows', async () => {
+  const replies = {};
+  global.fetch = (url) => new Promise((resolve) => { replies[url.includes('/diff') ? 'diff' : 'source'] = (text) => resolve({ ok: true, text: async () => text }); });
+  const artifacts = createArtifacts(deps());
+  const pre = { textContent: '', innerHTML: '', classList: { toggle: noop } };
+  Object.assign(S, { artifactSource: pre, artifactSourceLoaded: '', currentArtifact: { identifier: 'page', version: 2 } });
+  const source = artifacts.loadArtifactSource();
+  const diff = artifacts.loadArtifactSource(1);
+  replies.diff('+new');
+  await diff;
+  replies.source('<p>old</p>');
+  await source;
+  assert.equal(S.artifactSourceLoaded, 'page:2:diff1');
+  assert.match(pre.innerHTML, /is-add/);
+  assert.equal(pre.textContent, '', 'the older source load does not replace the diff');
+  delete global.fetch;
+  S.artifactSource = null;
+});
+
 test('a compaction that finishes after its chat was left leaves the open chat alone', async () => {
   const reply = deferred();
   const accepted = [];
@@ -242,6 +279,25 @@ test('a compaction that finishes after its chat was left leaves the open chat al
   assert.equal(S.liveMeter.used, 10, 'the open chat keeps its own meter');
   assert.equal(S.compactingRequest, false);
   assert.match(hints.at(-1), /Context compacted · 50/);
+});
+
+test('a recount pending after an undo belongs to the chat it was made in', () => {
+  Object.assign(S, { currentId: 'a', messages: [{ id: 'u', role: 'user', content: 'hi' }], sending: false, streaming: false, activeRun: null,
+    contextWrap: null, contextFill: null, contextBtn: null, contextPop: null, contextAlert: null, modelsById: new Map(), modelId: 'm',
+    pendingAttachments: [], input: { value: '' }, compactCfg: { default_window: 1000 },
+    liveMeter: { basis: 'provider_usage', used: 900, limit: 1000, scope: 'prompt', model: 'm' } });
+  const context = createContext(deps({ traces: stub({ runIsActive: () => false }) }));
+  context.recountLocalContext();
+  assert.equal(context.contextSnapshot().refreshing, true);
+  S.currentId = 'b';
+  S.liveMeter = { basis: 'provider_usage', used: 500, limit: 1000, scope: 'prompt', model: 'm' };
+  assert.equal(context.contextSnapshot().refreshing, false, 'chat b is not updating');
+  S.streaming = true;
+  context.acceptMeter({ scope: 'transcript', used: 100, limit: 1000 });
+  assert.equal(S.liveMeter.used, 500, 'a mid-run snapshot does not replace chat b\'s live reading');
+  S.streaming = false;
+  context.acceptMeter({ scope: 'transcript', used: 100, limit: 1000 });
+  assert.equal(S.liveMeter.used, 100);
 });
 
 test('an effort change warns only while a cache built at another effort is warm', () => {
@@ -317,6 +373,25 @@ test('project reads that land after another chat opened are dropped', async () =
   reply.resolve({ applicable: true, state: 'loaded', name: 'AGENTS.md' });
   await loading;
   assert.equal(S.projectAgentsOk, false, 'the other chat\'s project instructions are not shown');
+});
+
+test('a context edit queued behind a failed save is still saved', async () => {
+  global.window = { setTimeout: () => 0, clearTimeout: noop };
+  const replies = [deferred(), deferred()];
+  let puts = 0;
+  Object.assign(S, { memoryDirty: true, contextEdit: 1, contextRevision: 3, pendingContext: null, contextSaving: null, instructions: 'x', profile: '' });
+  const panels = createPanels(deps({ net: stub({ isLive: () => true, isTransportError: () => false, api: () => replies[puts++].promise }) }));
+  const first = panels.saveMemory();
+  S.contextEdit = 2;
+  const second = panels.saveMemory();
+  replies[0].resolve(Promise.reject(Object.assign(new Error('boom'), { status: 500 })));
+  await assert.rejects(first, /boom/);
+  await tick();
+  assert.equal(puts, 2, 'the queued edit goes out');
+  S.contextEdit = 3;
+  replies[1].resolve({ revision: 4, instructions: 'x', profile: '' });
+  await second;
+  delete global.window;
 });
 
 test('a redo started before switching chats does not rewrite the chat opened meanwhile', async () => {
