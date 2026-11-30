@@ -293,7 +293,10 @@ export function createApply(ctx) {
     // one: that read may have been answered before the event's commit.
     function reconcileThread(shared = false) {
     const id = S.currentId;
-    if (!id) return Promise.resolve();
+    // Mid-open the generation is already the next chat's while S.currentId
+    // is still the one being left; the open's own catch-up read covers what
+    // is skipped here (sidebar/threads.js openThread).
+    if (!id || S.loading) return Promise.resolve();
     const gen = S.generation;
     // Keep the race-healing read, but avoid rebuilding/downloading a snapshot
     // already represented by this view (including in-flight run progress).

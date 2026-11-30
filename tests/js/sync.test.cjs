@@ -770,3 +770,25 @@ test('the archive list loads when first needed, once, and again with every resyn
   await tick();
   assert.deepEqual(asked.slice(2), ['/chat/sync', '/chat/threads?archived=1'], 'a list the page has is read again on resync');
 });
+
+test('a refused thread read reconnects instead of waiting on a socket that stays open', () => {
+  let closed = 0;
+  const gone = [];
+  const status = createStatus(deps({ net: stub({ markDisconnected: () => { closed += 1; } }), sidebar: stub({ threadGone: (id) => gone.push(id) }) }));
+  baseState();
+  status.syncFailure(Object.assign(new Error('Request failed (500)'), { status: 500 }));
+  assert.equal(closed, 1, 'the retry path (socket close, backoff) reads the thread again');
+  status.syncFailure(Object.assign(new Error('Not found'), { status: 404 }));
+  assert.deepEqual([closed, gone], [1, ['t']]);
+});
+
+test('a reconcile while a chat is opening is left to the open\'s catch-up read', async () => {
+  const asked = [];
+  const apply = createApply(deps({ net: stub({ api: async (path) => { asked.push(path); return { unchanged: true }; }, queuedParam: () => '', unpackThread: (data) => data }) }));
+  baseState({ loading: true });
+  await apply.reconcileThread();
+  assert.deepEqual(asked, [], 'S.currentId is still the chat being left');
+  S.loading = false;
+  await apply.reconcileThread(true);
+  assert.equal(asked.length, 1);
+});

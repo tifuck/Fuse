@@ -324,8 +324,10 @@ export function createThreads(ctx) {
     composer.refreshProjectListing();
     // An archived chat: its row (title, menu) is in the archive list.
     if (!threadById(id)) ensureArchive().catch(() => {});
-    // Covers events consumed while the navigation snapshot was in flight:
-    // none when the snapshot is as new as everything this tab has consumed.
+    // Covers events consumed while the navigation snapshot was in flight
+    // (reconcileThread skips them while loading): none when the snapshot is
+    // as new as everything this tab has consumed.
+    S.loading = false;
     if (S.viewCursor < Math.max(S.cursor, S.replayedThrough)) sync.reconcileThread(true).catch(sync.syncFailure);
     } finally {
       if (nav === S.navigation) {
@@ -406,6 +408,7 @@ export function createThreads(ctx) {
     turns.loadQueue();
     if (!S.streaming) turns.drainQueue();
     S.dirty = false;
+    S.transcriptDirty = false;
     S.pendingCreate = null;
     S.pendingProject = null;
     S.pendingSave = null;
@@ -479,7 +482,9 @@ export function createThreads(ctx) {
     take();
     if (opening) window.requestAnimationFrame(() => window.requestAnimationFrame(take));
     let finishing = false;
-    const finish = async (save) => {
+    // Blurred, a title that cannot be saved ends the edit: the list stays
+    // frozen while renaming.
+    const finish = async (save, blurred = false) => {
       if (finishing) return;
       finishing = true;
       const next = inputEl.value.trim();
@@ -487,6 +492,10 @@ export function createThreads(ctx) {
         try {
           if (!net.requireLive()) {
             finishing = false;
+            if (blurred) {
+              S.renaming = false;
+              render.renderHistory();
+            }
             return;
           }
           const latest = threadById(thread.id) || thread;
@@ -499,6 +508,12 @@ export function createThreads(ctx) {
           upsertLocal(updated);
         } catch (error) {
           finishing = false;
+          if (blurred) {
+            sync.showFailure("Could not rename the chat", error);
+            S.renaming = false;
+            render.renderHistory();
+            return;
+          }
           sync.showFailure("Could not rename; the title is still editable", error);
           inputEl.focus();
           inputEl.select();
@@ -518,7 +533,7 @@ export function createThreads(ctx) {
         finish(false);
       }
     });
-    inputEl.addEventListener("blur", () => finish(true));
+    inputEl.addEventListener("blur", () => finish(true, true));
   }
 
     function threadById(id) {

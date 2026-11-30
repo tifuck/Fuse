@@ -56,14 +56,20 @@ export function createClocks(ctx) {
     return Boolean(S.agentsOpen && S.agentViewId && S.agentRun && agents.agentLive(S.agentRun.status) && S.agentBodyEl);
   }
 
+    // Any live clock on screen: the reply's, the subagent pane's, or a
+  // background subagent's work clock.
+  function clockNeeded() {
+    return S.streaming || agentClockLive() || ui.workClocksLive();
+  }
+
     function startLiveClock() {
     if (S.liveClockTimer) return;
     S.liveClockTimer = window.setInterval(() => {
-      const child = agentClockLive();
-      if (!S.streaming && !child && !ui.workClocksLive()) {
+      if (!clockNeeded()) {
         stopLiveClock();
         return;
       }
+      const child = agentClockLive();
       // Nobody sees a hidden tab's clocks; they read timestamps, so the first
       // tick back shows the right time.
       if (document.hidden) return;
@@ -87,6 +93,7 @@ export function createClocks(ctx) {
 
   return {
     agentClockLive,
+    clockNeeded,
     liveElapsedSeconds,
     startLiveClock,
     stopLiveClock,
