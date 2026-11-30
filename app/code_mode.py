@@ -105,6 +105,9 @@ def shell_reads(command) -> bool:
 
 # A stopped run's code gets this long to unwind before its kernel is killed.
 STOP_GRACE_S = 2.0
+# How long a run about to move to the background waits for the worker to say its code parsed
+# (code_worker "parsed"), so code that does not parse fails in the call that sent it.
+PARSE_S = 10
 # An unattended chat's run that passed no timeout moves to the background
 # after this long, and the agent goes on while it runs: no one is there to
 # answer a permission prompt, which a call made in the background cannot ask.
@@ -893,6 +896,11 @@ class _Kernel:
                     if run is not None:
                         run.settle(done)
                     continue
+                if "parsed" in msg:
+                    run = self.runs.get(msg.get("run"))
+                    if run is not None and not run.parsed.done():
+                        run.parsed.set_result(True)
+                    continue
                 if "call" not in msg:
                     break
                 run = self.runs.get(msg.get("run"))
@@ -1191,6 +1199,8 @@ class _Run:
         # The bound host's alias: a call that names no host runs there.
         self.bound = bound
         self.outcome: asyncio.Future = asyncio.get_running_loop().create_future()
+        # Settled once the worker says V8 took the code (it parsed and started).
+        self.parsed: asyncio.Future = asyncio.get_running_loop().create_future()
         self.done: list[dict] = []
         self.tasks: set[asyncio.Task] = set()
         self.open: set[int] = set()
@@ -1471,12 +1481,15 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
 
 async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Background | None,
               start_there: bool, shells: dict, note: str) -> tuple[str, dict]:
+    start_there = start_there and background is not None
+    if start_there:
+        # Its calls go to the background from the first; the run moves there once its code parsed.
+        own = one.call, one.paused
+        _lane(one, background)
     one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells})
-    if start_there and background is not None:
-        return await _detach(one, code, rec, background, note, 0)
     loop = asyncio.get_running_loop()
     aborted = asyncio.ensure_future(one.abort.wait())
-    left = timeout_s
+    left = 0 if start_there else timeout_s
     try:
         # The clock stops while a permission prompt waits for the user.
         while left > 0 and not one.outcome.done() and not aborted.done():
@@ -1484,11 +1497,22 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
             await asyncio.wait({one.outcome, aborted}, timeout=min(left, 1.0), return_when=asyncio.FIRST_COMPLETED)
             if not one.paused():
                 left -= loop.time() - start
+        if background is not None and not (one.outcome.done() or one.parsed.done() or aborted.done()):
+            # Before it moves to the background, the worker's word that the code parsed: code that does
+            # not fails here, in this call, not later as a failed background job.
+            await asyncio.wait({one.outcome, one.parsed, aborted}, timeout=PARSE_S, return_when=asyncio.FIRST_COMPLETED)
     except asyncio.CancelledError:
+        one.detached = False
         await asyncio.shield(one.stop("the turn was stopped"))
         raise
     finally:
         aborted.cancel()
+    if start_there:
+        if not one.crashed and (one.parsed.done() or not one.outcome.done()):
+            return await _detach(one, code, rec, background, note, 0)
+        # It did not parse (or a call failed inside Fuse): its result is this call's.
+        one.detached = False
+        one.call, one.paused = own
     if one.crashed:
         await one.stop("a call failed inside Fuse")
         raise one.crashed[0]
@@ -1506,17 +1530,22 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
     return _result(code, rec, outcome, kind, one, stopped, note)
 
 
+def _lane(one: _Run, background: Background) -> None:
+    """The run's calls from now on go through background.call."""
+    one.detached = True
+    one.call = background.call
+    one.paused = lambda: False
+
+
 async def _detach(one: _Run, code: str, rec: dict, background: Background, note: str,
                   waited: float) -> tuple[str, dict]:
     """Move the run to the background: its calls from now on go through
     background.call, and a command job carries its result."""
-    one.detached = True
-    one.call = background.call
-    one.paused = lambda: False
+    _lane(one, background)
     try:
         # Calls the code made before the move finish in the round, with their rows (each
-        # within its own limit); a sleep is not a call.
-        made = [task for task in one.tasks if task.get_name() != "sleep"]
+        # within its own limit); a sleep is not a call, and a run started there made none.
+        made = [task for task in one.tasks if task.get_name() != "sleep"] if waited else []
         if made:
             await asyncio.gather(*made, return_exceptions=True)
     except asyncio.CancelledError:

@@ -7,7 +7,8 @@ sandboxed the worker answers {"ready": true}; the parent then sends runs:
 ..., "args": "<json>", "pending": [that run's calls still without a reply]}
 and waits for {"reply": k, "body": "<json>"}; a run ends with {"done":
 <outcome>, "run": n}, whose "kind" (memory) and "held" (the top-level names
-the context holds after it, __fuse_held) only the worker sets, and
+the context holds after it, __fuse_held) only the worker sets,
+{"parsed": n} says V8 took a run's code (it parsed and started), and
 {"end": n} tells the worker a run the parent ended is over (code it left
 going calls with the newest live run, or fails without a round trip). Runs share
 one context, so top-level declarations persist from run to run
@@ -684,6 +685,9 @@ async def _main() -> None:
                         head = head.removesuffix("\n") + " " + made["head"] + "\n"
                     script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
                     settled = asyncio.ensure_future(ctx.eval(script))
+                    # V8 took the code (a syntax error raises above): the parent may now move the run
+                    # to the background.
+                    _write({"parsed": run})
                     # Memory exhausted after an await leaves the promise unsettled.
                     while not settled.done() and not ctx.was_hard_memory_limit_reached():
                         await asyncio.wait({settled}, timeout=0.1)

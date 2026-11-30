@@ -380,6 +380,20 @@ def test_background_true_starts_there_and_a_run_without_a_chat_stops_at_its_dead
     assert trace["kind"] == "timeout" and stopped.startswith("Error: run_code timed out")
 
 
+def test_code_that_does_not_parse_fails_in_the_call_instead_of_moving_to_the_background():
+    moves = Moves()
+
+    async def go():
+        # background: true, and an unattended chat's early move (detach_s).
+        return [await code_mode.run(json.dumps({"code": "const x = ;", "description": "Bad", **extra}), call=Runner(),
+                                    kernel=("u", 1, ""), background=moves.background, detach_s=0.001)
+                for extra in ({"background": True}, {})]
+
+    for text, trace in asyncio.run(go()):
+        assert trace["status"] == "error" and "SyntaxError" in text and not trace.get("background")
+    assert moves.jobs == {}
+
+
 def test_a_code_job_reports_its_whole_result_and_its_own_name():
     rec = {"id": "j1", "kind": "code", "status": "completed", "host": "", "command": "run_code: Slow", "exit_code": 0,
            "duration_ms": 5, "out": "head line\n" + "x" * 3000 + "\ntail line", "out_chars": 3020}
