@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import (
-    accounts, artifacts, chat_images, chat_store, chats, db, hosts, memory, notices, permissions, schedules,
+    accounts, artifacts, chat_images, chat_store, chats, db, endpoints, hosts, memory, notices, permissions, schedules,
     skill_proposals, skills, vault,
 )
 from app.config import settings
-from app.sources import ensure_ollama_source, keyed
+from app.sources import custom_endpoint, ensure_ollama_source, keyed
 from tests.core.auth._support import PASSWORD, http_routes, main_client, sign_in
 from tests.core.auth.test_route_auth import PUBLIC
 from tests.core.helpers import make_user, quick_user, wait_until
@@ -447,6 +447,46 @@ def test_api_keys_cannot_be_revoked_or_seen_by_another_account(web, alice, bob):
     assert accounts.user_by_api_key(raw) is None
 
 
+def test_user_endpoints_belong_to_their_owner(web, alice, bob, monkeypatch):
+    monkeypatch.setattr(settings, "user_endpoints_enabled", True)
+    checks = [{"name": "Address", "ok": True, "detail": "Public"}]
+    monkeypatch.setattr(endpoints, "run_checks", AsyncMock(return_value=checks))
+    monkeypatch.setattr(custom_endpoint.EndpointSource, "fetch_catalog",
+                        AsyncMock(return_value=(["ep/alice-gpu/m"], {"ep/alice-gpu/m": "m"})))
+    custom_endpoint.forget()
+    s, secrets = endpoints.parse({"name": "Alice GPU", "kind": "vllm", "url": "https://gpu.example.com/v1",
+                                  "headers": [{"name": "Authorization", "value": "Bearer alice", "secret": True}]})
+    sid = endpoints.create({"id": alice, "email": "alice@core.test"}, s, secrets, checks)
+    base = f"/sources/endpoints/{sid}"
+    form = {"name": "Renamed", "kind": "vllm", "url": "https://gpu.example.com/v1",
+            "headers": [{"name": "Authorization", "value": "", "secret": True}]}
+    attempts = [("GET", base + "/models", None), ("POST", base, form), ("POST", base + "/share", {"share": "everyone"}),
+                ("POST", base + "/invite", {"email": "bob@core.test"}), ("POST", base + f"/invite/{bob}/remove", None),
+                ("POST", base + "/use", {"on": True, "ack": True}), ("POST", base + "/hide", {"hidden": True}),
+                ("POST", base + "/delete", None)]
+    before = db.fetchone("SELECT name, config FROM sources WHERE id=?", (sid,))
+    sign_in(web, bob)
+    for method, path, body in attempts:
+        assert web.request(method, path, json=body).status_code == 404, path
+    assert db.fetchone("SELECT name, config FROM sources WHERE id=?", (sid,)) == before
+    assert not db.fetchall("SELECT * FROM endpoint_access WHERE source_id=?", (sid,))
+
+    sign_in(web, alice)
+    assert web.get(base + "/models").json()["models"][0]["id"] == "ep/alice-gpu/m"
+    assert web.post(base, json=form).json()["status"] == "review"
+    assert web.post(base + "/share", json={"share": "everyone"}).status_code == 200
+    assert web.post(base + "/invite", json={"email": "bob@core.test"}).status_code == 200
+    assert web.post(base + f"/invite/{bob}/remove").status_code == 200
+    # Once approved and shared, Bob may turn it on and hide it: the refusals were ownership.
+    endpoints.approve(None, sid, "normal")
+    sign_in(web, bob)
+    assert web.post(base + "/use", json={"on": True, "ack": True}).json()["on"] is True
+    assert web.post(base + "/hide", json={"hidden": True}).json()["hidden"] is True
+    sign_in(web, alice)
+    assert web.post(base + "/delete").status_code == 200
+    assert db.fetchone("SELECT id FROM sources WHERE id=?", (sid,)) is None
+
+
 _REVOKE = re.compile(r"^/(?:sources|pool)/(\w+|keys/\{pid\}|p/\{pid\})/\{cred_id\}/revoke$")
 
 
@@ -546,6 +586,11 @@ ISOLATED = {
     ("POST", "/schedules/{token}/run"), ("GET", "/schedules/{token}/fires"),
     # test_api_keys_cannot_be_revoked_or_seen_by_another_account
     ("POST", "/keys/{key_id}/delete"),
+    # test_user_endpoints_belong_to_their_owner
+    ("GET", "/sources/endpoints/{source_id}/models"), ("POST", "/sources/endpoints/{source_id}"),
+    ("POST", "/sources/endpoints/{source_id}/share"), ("POST", "/sources/endpoints/{source_id}/invite"),
+    ("POST", "/sources/endpoints/{source_id}/invite/{target_id}/remove"), ("POST", "/sources/endpoints/{source_id}/use"),
+    ("POST", "/sources/endpoints/{source_id}/hide"), ("POST", "/sources/endpoints/{source_id}/delete"),
     # test_alerts_memories_and_grants_belong_to_their_owner
     ("PUT", "/settings/memories/{memory_id}"), ("DELETE", "/settings/memories/{memory_id}"),
     ("DELETE", "/chat/permissions/grants/{grant_id}"),

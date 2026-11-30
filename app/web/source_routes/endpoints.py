@@ -19,14 +19,23 @@ def _answer(error: str, status: int = 400) -> JSONResponse:
     return JSONResponse({"error": error}, status_code=status)
 
 
-async def _caller(request: Request, *, admin: bool = False):
-    """(user, None) or (None, the answer to send instead)."""
-    if not endpoints.enabled():
-        return None, _answer("Not found", 404)
-    user, redir = await asyncio.to_thread(require_admin if admin else require_user, request)
+async def _caller(request: Request):
+    """(user, None) or (None, the answer to send instead). Signed in first,
+    so a stranger learns nothing about whether the feature is on."""
+    user, redir = await asyncio.to_thread(require_user, request)
     if redir:
         return None, _answer("auth", 401)
+    if not endpoints.enabled():
+        return None, _answer("Not found", 404)
     return user, None
+
+
+def _admin_gate(user, redir) -> JSONResponse | None:
+    if redir:
+        return _answer("auth", 401)
+    if not endpoints.enabled():
+        return _answer("Not found", 404)
+    return None
 
 
 async def _body(request: Request) -> dict:
@@ -183,8 +192,8 @@ async def endpoint_models(request: Request, source_id: int):
 
 @router.post("/admin/endpoints/{source_id}/approve")
 async def endpoint_approve(request: Request, source_id: int):
-    user, fail = await _caller(request, admin=True)
-    if fail:
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if fail := _admin_gate(user, redir):
         return fail
     body = await _body(request)
     return await _run(endpoints.approve, user["id"], source_id, str(body.get("mode") or "normal")) or JSONResponse({"ok": True})
@@ -192,8 +201,8 @@ async def endpoint_approve(request: Request, source_id: int):
 
 @router.post("/admin/endpoints/{source_id}/reject")
 async def endpoint_reject(request: Request, source_id: int):
-    user, fail = await _caller(request, admin=True)
-    if fail:
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if fail := _admin_gate(user, redir):
         return fail
     body = await _body(request)
     return await _run(endpoints.reject, user["id"], source_id, str(body.get("reason") or "")) or JSONResponse({"ok": True})
@@ -201,16 +210,16 @@ async def endpoint_reject(request: Request, source_id: int):
 
 @router.post("/admin/endpoints/{source_id}/revoke")
 async def endpoint_revoke(request: Request, source_id: int):
-    user, fail = await _caller(request, admin=True)
-    if fail:
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if fail := _admin_gate(user, redir):
         return fail
     return await _run(endpoints.revoke, user["id"], source_id) or JSONResponse({"ok": True})
 
 
 @router.post("/admin/endpoints/{source_id}/check")
 async def endpoint_recheck(request: Request, source_id: int):
-    user, fail = await _caller(request, admin=True)
-    if fail:
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if fail := _admin_gate(user, redir):
         return fail
     if not limiter.allow(f"endpoint-check:{user['id']}", 8, 60):
         return _answer("Too many checks. Wait a minute.", 429)
