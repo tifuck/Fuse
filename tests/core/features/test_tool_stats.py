@@ -2,6 +2,7 @@
 tool, phase, model, status, kind and signature, written in batches that add
 up, and read back as rates and issues; signatures keep an error's message,
 not the user's text; a real turn's calls land there through the tool runner."""
+import secrets
 from unittest.mock import patch
 
 import pytest
@@ -97,8 +98,13 @@ def test_an_issue_says_which_models_hit_it_at_what_rate_and_who_likely_acts(fres
             tool_stats.record("stats_spread_tool", trace, model=model)
         tool_stats.record("stats_spread_tool", {"status": "error", "kind": "internal_exception", "error": "Tool failed."},
                           model=model)
-    db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?)", ("deployed:" + "ab12" * 10, db.now()))
-    stats = tool_stats.summary(hours=1)
+    # schema_meta outlives the fixture's emptying: a sha of this run's own, removed after.
+    sha = secrets.token_hex(20)
+    db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?)", ("deployed:" + sha, db.now()))
+    try:
+        stats = tool_stats.summary(hours=1)
+    finally:
+        db.execute("DELETE FROM schema_meta WHERE key=?", ("deployed:" + sha,))
     issues = {i["kind"]: i for i in stats["issues"] if i["tool"] == "stats_spread_tool"}
     # One model's slip, at its own rate (out of its calls of the tool), against a fault every model hits.
     some, every = issues["unknown_tool"], issues["internal_exception"]
@@ -108,7 +114,7 @@ def test_an_issue_says_which_models_hit_it_at_what_rate_and_who_likely_acts(fres
     assert some["first_hour"] == some["last_hour"] == db.now()[:13] + ":00:00Z"
     per_model = stats["by_tool_model"]["stats_spread_tool"]
     assert (per_model[a]["error"], per_model[b]["error"], per_model[b]["calls"]) == (4, 1, 11)
-    assert {"sha": "ab12" * 3, "at": db.now()[:13]} in [{"sha": d["sha"], "at": d["at"][:13]} for d in stats["deploys"]]
+    assert sha[:12] in [d["sha"] for d in stats["deploys"]]
 
 
 def test_counting_and_flushing_never_raise(fresh_db):
