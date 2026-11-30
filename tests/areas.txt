@@ -77,6 +77,7 @@ app/code_worker.py               tools
 app/ssh_pool.py                  tools
 app/async_work.py                tools
 app/injection_probe.py           tools
+scripts/qa/judge_cases.py        tools
 
 # usage, pricing, pools
 app/pricing.py                   usage
