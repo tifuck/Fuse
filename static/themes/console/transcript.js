@@ -714,6 +714,9 @@ function updateAssistant(article, msg, live) {
     // Read aloud shows only where the site's text to speech passed its Test.
     const speakable = Boolean(window.FuseChatSpeak) && !live && hasOutput && Boolean(String(msg.content || "").trim());
     if (own.speak && own.speak.hidden === speakable) own.speak.hidden = !speakable;
+    // A redrawn button for the reply being read shows it pressed.
+    const pressed = String(Boolean(window.FuseChatSpeak?.playing(msg.id)));
+    if (own.speak && own.speak.getAttribute("aria-pressed") !== pressed) own.speak.setAttribute("aria-pressed", pressed);
   }
 
   return { activityEntriesHtml, activityBlockHtml, visibleAssistantError, updateAssistant };

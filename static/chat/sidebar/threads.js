@@ -127,6 +127,7 @@ export function createThreads(ctx) {
     const at = ids.indexOf(String(id));
     const next = at < 0 ? "" : (ids[at + 1] ?? ids[at - 1] ?? "");
     undo.dropHistoryStacks(id);
+    composer.forgetDraft(id);
     // A deleted/inaccessible thread resolves its unconfirmed send and its
     // queued messages outright: neither can ever be retried.
     if (S.pendingTurns.delete(String(id))) sync.setPendingTurn(S.pendingTurn);

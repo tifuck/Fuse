@@ -372,11 +372,18 @@ export function createPanels(ctx) {
     const id = S.currentId;
     if (!id) return;
     const task = S.saveChain.then(async () => {
+      // Another chat opened while this waited: S.serverRevision is that
+      // chat's, this one's is on its list row.
+      const row = id === S.currentId ? null : S.threads.concat(S.archivedThreads).find((item) => item.id === id);
+      if (id !== S.currentId && !row) throw new Error("The chat closed before its memory setting was saved.");
       const data = await net.api(`/chat/threads/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ memory_off: off, expected_revision: S.serverRevision }),
+        body: JSON.stringify({ memory_off: off, expected_revision: row ? row.revision : S.serverRevision }),
       });
-      if (id === S.currentId && data && data.revision != null) S.serverRevision = data.revision;
+      if (data && data.revision != null) {
+        if (id === S.currentId) S.serverRevision = data.revision;
+        else if (row) row.revision = data.revision;
+      }
       return data;
     });
     S.saveChain = task.catch(() => {});

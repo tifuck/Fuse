@@ -106,13 +106,9 @@ function ccRunning(trace) {
   }
 
 function ccSince(trace) {
-    if (!trace._since) {
-      const started = Number(trace.started_ms);
-      trace._since = Number.isFinite(started) && started > 0
-        ? started
-        : Date.now() - Math.max(0, Number(trace.elapsed_ms) || 0);
-    }
-    return trace._since;
+    const started = Number(trace.started_ms);
+    if (Number.isFinite(started) && started > 0) return started;
+    return (trace._since ||= Date.now() - Math.max(0, Number(trace.elapsed_ms) || 0));
   }
 
 function ccHeadline(items, msg) {

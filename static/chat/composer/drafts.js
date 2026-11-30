@@ -159,9 +159,21 @@ export function createDrafts(ctx) {
     });
   }
 
+  // A deleted chat's drafts went with it on the server: a save still queued
+  // or retrying for it must not bring one back.
+  function forgetDraft(key) {
+    const wire = String(key ?? "");
+    window.clearTimeout(timers.get(wire));
+    timers.delete(wire);
+    pending.delete(wire);
+    unechoed.delete(wire);
+    sends.set(wire, (sends.get(wire) || 0) + 1);
+  }
+
   return {
     acceptDrafts,
     applyRemoteDraft,
+    forgetDraft,
     persist,
   };
 }
