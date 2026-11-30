@@ -252,6 +252,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-foot-meta
   /* A phone always shows the provider mark, so the chip keeps one shape. */
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-picker-btn > :is(span, small) { display: none; }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-picker-btn .provider-logo { display: block; width: 1rem; height: 1rem; opacity: 0.7; }
+  /* Choose a model first: with no mark to show, the words say what is missing. */
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-picker-btn.is-unset > span { display: block; }
 }
 
 @media (max-width: 800px) {
