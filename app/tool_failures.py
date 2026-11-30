@@ -43,7 +43,7 @@ KINDS = (
     "permission_denied",  # user, Jev or an unattended run refused a location
     "rate_limited",  # Fuse-side search/read rate limit
     "upstream_error",  # provider or target site failed; not the model's fault
-    "not_found",  # job / subagent / child id no longer exists
+    "not_found",  # a path, job, subagent, child or host alias that does not exist (most often one the model guessed)
     "unknown_skill",  # load_skill for a skill the user does not have
     "refused",  # catalog refused to add the tool (load cap)
     "unavailable",  # feature unavailable in this context (e.g. spawn)
@@ -85,6 +85,9 @@ _TEXT_HINTS = (
     ("job not found", "not_found"),
     ("subagent not found", "not_found"),
     ("unknown host", "not_found"),
+    ("no such file", "not_found"),
+    ("does not exist", "not_found"),
+    ("cannot find path", "not_found"),
     ("spawn is not available", "unavailable"),
     ("agent is offline", "unavailable"),
     ("unknown skill", "unknown_skill"),
@@ -332,8 +335,9 @@ GUIDE = (
     "permission_denied = the user, Jev (Auto mode) or an unattended run refused access to a "
     "location (frequent denials of the same path mean the model keeps reaching outside its grant); "
     "budget_exhausted / rate_limited = Fuse-side limits the model ran into; "
-    "upstream_error / not_found = environment or provider problems, not the model "
-    "(agent timed out / agent is busy are upstream_error; unknown host alias is not_found); "
+    "upstream_error = environment or provider problems, not the model "
+    "(agent timed out / agent is busy are upstream_error); not_found = a path, job, subagent or host alias that "
+    "does not exist (No such file or directory, an unknown host alias: most often the model guessed it); "
     "interrupted = client cancelled; vault_locked / unavailable = context problems "
     "(agent is offline is unavailable). run_code rows: code_error = the snippet threw (its own bug or a failed "
     "call it did not catch); command_failed = a command it ran through sh exited non-zero, which is the command's "
@@ -352,9 +356,14 @@ GUIDE = (
     "error / (ok + error + exit) and exit_rate = exit / the same (exit: a command that ran and exited non-zero, "
     "kind its exit code's bucket, 127 = command not found); refused = helper calls run_code refused before they "
     "ran (kind: unknown_helper, bad_args, args_too_big, ...); not_run = held back after an earlier failure; "
-    "jobs = how background commands and monitors ended; issues = the commonest non-ok outcomes with a scrubbed "
-    "signature (an error's first line without quoted text, paths, numbers or ids; for exits and sh failures "
-    "the program) and the models that hit them; notes = what run_code counted beside calls (promise_text = a "
+    "jobs = how background commands and monitors ended; by_tool_model = each tool's rates per model; issues = the "
+    "commonest non-ok outcomes with a scrubbed signature (an error's first line without quoted text, paths, numbers "
+    "or ids; for exits and sh failures the program), first and last hour, likely_cause (fuse, model, command, "
+    "environment, limit, user or cascade: who most likely has to act, by kind; a heuristic), per model its count, "
+    "that model's calls of the tool and the rate, and spread (all_models: every model that used the tool hit it, "
+    "so suspect Fuse, the tool or the shared prompt; some_models: those models or how they are prompted; "
+    "one_model_used_it: no comparison yet); deploys = when each release started running, to compare before and "
+    "after a fix; notes = what run_code counted beside calls (promise_text = a "
     "call's result used without await, calls_stopped = calls not awaited, helper_shadowed, no_value, value_cut, "
     "kernel_restart, detached, ...) and tips.* = the harness tips models needed (wrap = run_code passing one "
     "call through, page = run_code steps with no call, ack = lone steps whose result was not needed, code = "
