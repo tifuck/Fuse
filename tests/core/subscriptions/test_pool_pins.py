@@ -18,7 +18,7 @@ def test_an_expired_durable_pin_is_not_honoured_after_a_restart(fresh_db):
 
 
 class _SeenLock:
-    """The module lock, noting which threads had to wait for it."""
+    """A module lock, noting which threads had to wait for it."""
 
     def __init__(self, inner):
         self.inner, self.waited = inner, set()
@@ -35,15 +35,21 @@ class _SeenLock:
 def test_concurrent_binds_leave_memory_and_the_database_on_one_account(fresh_db, monkeypatch):
     owner = user()
     first, second = account("claude", owner), account("claude", owner)
-    lock = _SeenLock(pool_session._lock)
-    monkeypatch.setattr(pool_session, "_lock", lock)
+    # The durable write runs under _write_lock: the second bind must wait there for the first one's row.
+    lock = _SeenLock(pool_session._write_lock)
+    monkeypatch.setattr(pool_session, "_write_lock", lock)
     real_execute = db.execute
     other = threading.Thread(target=pool_session.bind, args=("claude", "sess", second), name="second-bind")
+    queued = []
 
     def execute(sql, args=()):
         if "INSERT INTO pool_sessions" in sql and other.ident is None:
             other.start()  # the second bind runs while the first is about to write its row
-            wait_until(lambda: not other.is_alive() or other.name in lock.waited)
+            # Noted here and asserted below: bind swallows what its database write raises.
+            try:
+                queued.append(wait_until(lambda: other.name in lock.waited or not other.is_alive()) and other.is_alive())
+            except AssertionError:
+                queued.append(False)
         return real_execute(sql, args)
 
     monkeypatch.setattr(db, "execute", execute)
@@ -51,6 +57,7 @@ def test_concurrent_binds_leave_memory_and_the_database_on_one_account(fresh_db,
     other.join(5)
     monkeypatch.setattr(db, "execute", real_execute)
 
+    assert queued == [True], "the second bind did not wait for the first one's write"
     in_memory = pool_session.peek("claude", "sess")
     stored = db.fetchone("SELECT credential_id FROM pool_sessions WHERE kind='claude' AND session_id='sess'")
     assert in_memory == int(stored["credential_id"]) == second

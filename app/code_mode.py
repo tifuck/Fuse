@@ -31,6 +31,7 @@ import secrets
 import signal
 import sys
 import time
+import weakref
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -780,6 +781,7 @@ class _Kernel:
 
     def __init__(self, key):
         # A run without a chat gets a kernel of its own, never reused.
+        _kernels.add(self)
         self.keeps = key is not None
         self.key = key if key is not None else ("once", id(self))
         self.proc: asyncio.subprocess.Process | None = None
@@ -931,6 +933,23 @@ class _Kernel:
 _pool: dict = {}
 _pool_loop = None
 _lost: dict = {}
+# Every kernel made, kept or not, for close_kernels.
+_kernels: weakref.WeakSet = weakref.WeakSet()
+
+
+async def close_kernels() -> None:
+    """End the running loop's kernels and wait for their processes. The
+    server keeps one loop; a test's loop ends with this, so no worker's pipes
+    are left for the garbage collector to close on a loop that is gone."""
+    loop = asyncio.get_running_loop()
+    kernels = [k for k in list(_kernels) if k.proc is not None and k.ready.get_loop() is loop]
+    for kernel in kernels:
+        kernel.kill("")
+        if kernel.proc.stdin is not None:
+            kernel.proc.stdin.close()
+    for kernel in kernels:
+        await kernel.proc.wait()
+        await asyncio.gather(*kernel._tasks, return_exceptions=True)
 
 
 def _pool_here() -> None:

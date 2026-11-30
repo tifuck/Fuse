@@ -31,9 +31,31 @@ def pytest_configure(config):
     """The xdist controller may start its workers (the exact execnet
     bootstrap, nothing else). It never imports a test module; workers and
     single-process runs never get this."""
-    if (not hasattr(config, "workerinput") and config.getoption("dist", "no") != "no"
-            and not config.getoption("collectonly")):
+    if hasattr(config, "workerinput") or config.getoption("collectonly"):
+        return
+    distributed = config.getoption("dist", "no") != "no"
+    _fit_to_connections(config, distributed)
+    if distributed:
         allow_xdist_workers()
+
+
+def _fit_to_connections(config, distributed):
+    """Every test process holds pools on the MariaDB server the dev instance
+    and evals share: start no more workers than its free connections hold,
+    rather than failing hundreds of tests with 1040 Too many connections."""
+    from tests.mariadb_fixture import processes_that_fit
+
+    fits = processes_that_fit()
+    if fits < 1:
+        pytest.exit("MariaDB has no free connections for a test process (see tests/mariadb_fixture.py "
+                    "CONNECTIONS_PER_PROCESS); end what holds them (an eval run?) and test again.", returncode=2)
+    workers = len(config.getoption("tx") or ()) if distributed else 1
+    if workers > fits:
+        # xdist starts one worker per tx entry at session start.
+        config.option.tx = config.option.tx[:fits]
+        config.option.numprocesses = fits
+        config.issue_config_time_warning(pytest.PytestConfigWarning(
+            f"{workers} test workers would exceed MariaDB's free connections: running {fits}."), stacklevel=2)
 
 
 @pytest.fixture(autouse=True, scope="session")

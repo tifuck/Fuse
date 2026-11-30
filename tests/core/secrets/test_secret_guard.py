@@ -11,14 +11,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import api, db, secret_guard, secret_scan
-from tests.core.helpers import quick_user, run_async
+from app import api, db, secret_fakes, secret_guard, secret_scan
+from tests.core.helpers import quick_user, run_async, wait_until_async
 
 from ._values import ANTHROPIC, CUSTOM, GITHUB, HEX, NUMBER, OPENAI, PASSWORD, PEM, SHELLY, SLASHY, STRIPE, WORDS
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 ALL = {"OPENAI_API_KEY": OPENAI, "GITHUB_TOKEN": GITHUB, "STRIPE_KEY": STRIPE, "SESSION_SECRET": HEX,
        "DB_PASSWORD": PASSWORD, "ODD_PASSWORD": SHELLY, "SIGNING_KEY": PEM}
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_from_a_seed(monkeypatch):
+    """Stand-ins are drawn from `secrets`; here from a seeded generator, so a
+    generated case that fails fails every run, not one run in a few."""
+    monkeypatch.setattr(secret_fakes, "_random", random.Random(5))
 
 
 @pytest.fixture
@@ -451,6 +458,26 @@ def test_a_stand_in_whose_end_reads_like_its_start_is_not_cut_in_two(real, fake,
                 assert got == want, (reply, cut, second)
 
 
+def test_a_stand_in_that_begins_on_the_last_character_sent_is_restored_as_in_the_whole_reply():
+    # The number's stand-in begins on the last character of what went out before it (the end of
+    # another stand-in, or of itself): read without what precedes that character, it looked like a
+    # whole word, and a piece of the real number went out in the middle of the reply.
+    github_fake = "ghp_" + "jvRJdtu5epVvLHlGDh1g3SxrGuyzGt0pcrP" + "8"
+    number_fake = "876170008798"
+    m = secret_guard.SecretMap([
+        secret_guard.Item(1, "G", GITHUB, github_fake, True, 4, True, True),
+        secret_guard.Item(2, "N", NUMBER, number_fake, False, 0, True, True, anywhere=False),
+    ])
+    for reply in (f"{github_fake}{number_fake[1:]}'", f"v{number_fake}{number_fake[1:]}",
+                  f"a {number_fake}{number_fake[1:]} {number_fake}."):
+        want = secret_guard.restore_text(m, reply)
+        for cut in range(len(reply) + 1):
+            for second in range(cut, len(reply) + 1):
+                stream = secret_guard.StreamRestorer(m)
+                got = stream.push(reply[:cut]) + stream.push(reply[cut:second]) + stream.push(reply[second:]) + stream.flush()
+                assert got == want, (reply, cut, second)
+
+
 def test_a_reply_streamed_in_any_pieces_with_many_values_restores_like_the_whole(fresh_db):
     uid = quick_user()
     for i, value in enumerate([OPENAI, GITHUB, PASSWORD, WORDS, NUMBER, CUSTOM, SLASHY, "aB3xY9kQ"]):
@@ -513,11 +540,8 @@ def test_a_waiting_turn_resumes_when_the_owner_decides(fresh_db):
 
     async def body():
         wait = asyncio.ensure_future(secret_guard.wait_for_decision(uid, 42))
-        for _ in range(200):
-            if secret_guard.waiting(uid, 42):
-                break
-            await asyncio.sleep(0.01)
-        assert secret_guard.waiting(uid, 42) and not secret_guard.waiting(uid, 43)
+        await wait_until_async(lambda: secret_guard.waiting(uid, 42))
+        assert not secret_guard.waiting(uid, 43)
         await asyncio.to_thread(secret_guard.decide, uid, [secret_guard.offers(uid)[0]["id"]])
         return await asyncio.wait_for(wait, 5)
 

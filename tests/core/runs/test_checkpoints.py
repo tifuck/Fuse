@@ -5,6 +5,8 @@ import json
 import re
 from unittest.mock import patch
 
+import pymysql
+
 from app import chat_checkpoint, chat_children, chat_recovery, chat_store, chats, db, mysql_compat
 from tests.core.helpers import quick_user
 from tests.core.threads._support import events
@@ -307,3 +309,22 @@ def test_a_steered_tick_sends_its_tool_changes_as_events_not_the_whole_list(fres
     # The reply's own tools after the steer, as a snapshot shows them.
     live = chats.get_thread(uid, thread_id)["run"]["message"]
     assert [(tool["id"], tool["status"]) for tool in live["tools"]] == [("t2", "done")]
+
+
+def test_a_state_write_that_loses_a_deadlock_is_written_again(fresh_db):
+    uid = quick_user()
+    run = _turn(uid)
+    real = mysql_compat.Conn.native
+    lost = []
+
+    def native(conn, sql, args=()):
+        if sql.startswith("UPDATE `chat_runs`") and not lost:
+            lost.append(sql)
+            raise pymysql.err.OperationalError(1213, "Deadlock found when trying to get lock; try restarting transaction")
+        return real(conn, sql, args)
+
+    with patch.object(mysql_compat.Conn, "native", native):
+        assert chat_checkpoint.checkpoint(run["id"], {"content": "kept"}, []) is True
+
+    assert lost
+    assert json.loads(run_row(run["id"], "message")["message"])["content"] == "kept"

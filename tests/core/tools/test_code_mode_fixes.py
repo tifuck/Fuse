@@ -159,7 +159,7 @@ def test_two_runs_of_a_chat_waiting_for_a_slot_share_one_kernel(monkeypatch):
             code_mode._pool[other.key] = other
             busy.append(other)
         waiting = [asyncio.ensure_future(code_mode._kernel(("u", 7, ""))) for _ in range(2)]
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)  # both run up to their wait for a slot
         for other in busy:
             other.kill("")
         (a, _, _), (b, _, _) = await asyncio.gather(*waiting)
@@ -199,7 +199,7 @@ def test_a_change_on_the_bound_host_does_not_wait_for_one_on_another_host():
         one.on_call(msg(1, "write_file", {"path": "a", "content": "x"}))
         one.on_call(msg(2, "write_file", {"path": "b", "content": "x", "host": "other"}))
         one.on_call(msg(3, "write_file", {"path": "c", "content": "x", "host": "BOX"}))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)  # each call runs up to its tool call or its wait for an earlier change
         started = list(runner.started)
         runner.hold["a"].set()
         await settle(one)
