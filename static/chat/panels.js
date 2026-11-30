@@ -20,6 +20,10 @@ export function createPanels(ctx) {
     { id: "none", label: "Tools only", hint: "The regular file and shell tools, one call at a time, without run_code. Slower in large codebases." },
   ];
   const CODE_NOTE = "Applies from the next message, and to subagents started after the change.";
+  // Why the chat does not get what the menu shows: run_code off on the server
+  // (code_mode.available), or Code only not set up for this model (code_mode.code_only).
+  const CODE_OFF = "run_code is not available on this server: the agent uses the regular file and shell tools.";
+  const CODE_FALLBACK = "This model uses Code + tools: code-only is not set up for it.";
   let codeMenuEl = null;
     function setContextTab(name) {
     S.contextTab = S.contextTabButtons.some((btn) => btn.getAttribute("data-context-tab") === name) ? name : "instructions";
@@ -44,8 +48,8 @@ export function createPanels(ctx) {
     function syncCodeChip() {
     const chip = S.codeChip;
     if (!chip) return;
-    // Only a coding agent has run_code, and only where the server can run it.
-    chip.hidden = !(S.config.code_mode && (S.config.coding || sidebar.sessionProject()));
+    // Only a coding agent has run_code; where the server cannot run it, the menu says so.
+    chip.hidden = !(S.config.coding || sidebar.sessionProject());
     const spec = CODE_MODES.find((m) => m.id === S.codeMode) || CODE_MODES[0];
     chip.classList.toggle("is-on", spec.id !== "none");
     chip.classList.toggle("is-mixed", spec.id === "mixed");
@@ -113,7 +117,10 @@ export function createPanels(ctx) {
       btn.tabIndex = on ? 0 : -1;
     });
     const spec = CODE_MODES.find((m) => m.id === S.codeMode) || CODE_MODES[0];
-    codeMenuEl.querySelector("[data-code-hint]").textContent = spec.hint + " " + CODE_NOTE;
+    const model = S.modelsById.get(S.modelId);
+    const fallback = spec.id === "only" && model && model.codeOnly === false ? CODE_FALLBACK + " " : "";
+    codeMenuEl.querySelector("[data-code-hint]").textContent = !S.config.code_mode ? CODE_OFF
+      : fallback + spec.hint + " " + CODE_NOTE;
   }
 
     function placeCodeMenu() {
