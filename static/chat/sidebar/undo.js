@@ -151,7 +151,11 @@ export function createUndo(ctx) {
       picker.setHint("Wait for the reply to finish.", "warn");
       return;
     }
-    if (S.loading || S.partialTranscript || !net.requireLive()) return;
+    if (S.loading || S.partialTranscript) {
+      picker.setHint("This chat is still loading. Try again in a moment.");
+      return;
+    }
+    if (!net.requireLive()) return;
     if (!S.messages.length && !S.undoStack.length) {
       picker.setHint("Nothing to undo.");
       return;
@@ -168,6 +172,7 @@ export function createUndo(ctx) {
     const draftVersion = S.composerVersion;
     const marks = artifacts.versionMarks();
     let restored;
+    let retried = false;
     S.sending = true;
     composer.syncComposer();
     try {
@@ -176,14 +181,14 @@ export function createUndo(ctx) {
         if (gen !== S.generation || origin !== S.currentId || traces.runIsActive(S.activeRun)) break;
         const current = snapshotMessages();
         const currentIds = lineageIds(current);
+        // Rows this tab never saw (a steer, a wake turn, another tab's
+        // turn) make every older undo point stale: undo the last turn.
+        if (S.undoStack.length && !restorable(S.undoStack.at(-1), currentIds)) {
+          S.undoStack = [];
+          saveHistoryStacks();
+        }
         const stacked = S.undoStack.length > 0;
         const previous = stacked ? S.undoStack.at(-1) : dropLastTurn(current);
-        if (stacked && !restorable(previous, currentIds)) {
-          S.undoStack.pop();
-          saveHistoryStacks();
-          picker.setHint("History changed elsewhere; that undo point is no longer valid.", "warn");
-          break;
-        }
         if (!stacked && previous.length === current.length) break;
         const retained = new Set(previous.map(msg => msg.id));
         const removed = current.findLast(msg => msg.role === "user" && !msg.auto && !retained.has(msg.id));
@@ -193,7 +198,18 @@ export function createUndo(ctx) {
           body: JSON.stringify(payload),
         }));
         S.saveChain = task.catch(() => {});
-        const updated = await task;
+        let updated;
+        try {
+          updated = await task;
+        } catch (error) {
+          // A write this tab had not heard of yet (a title, a compaction):
+          // take the latest state and undo against it once more.
+          if (error.status !== 409 || retried) throw error;
+          retried = true;
+          await sync.reconcileThread();
+          i -= 1;
+          continue;
+        }
         if (gen !== S.generation || origin !== S.currentId) break;
         if (stacked) S.undoStack.pop();
         sync.acceptThread(net.unpackThread(updated));
@@ -237,7 +253,14 @@ export function createUndo(ctx) {
   }
 
     async function redoConversation() {
-    if (traces.runIsActive(S.activeRun) || S.sending || S.loading || S.partialTranscript) return;
+    if (traces.runIsActive(S.activeRun) || S.sending) {
+      picker.setHint("Wait for the reply to finish.", "warn");
+      return;
+    }
+    if (S.loading || S.partialTranscript) {
+      picker.setHint("This chat is still loading. Try again in a moment.");
+      return;
+    }
     if (!net.requireLive()) return;
     // Captured before the flush: a chat opened meanwhile has its own stack.
     const origin = S.currentId, gen = S.generation;
@@ -249,16 +272,28 @@ export function createUndo(ctx) {
         picker.setHint("Nothing to redo.");
         return;
       }
-      const current = snapshotMessages(), next = S.redoStack.at(-1);
-      if (!restorable(next, lineageIds(current))) {
-        S.redoStack.pop();
-        saveHistoryStacks();
-        picker.setHint("History changed elsewhere; that redo point is no longer valid.", "warn");
-        return;
+      let current, next, updated;
+      for (let attempt = 0; ; attempt += 1) {
+        current = snapshotMessages();
+        next = S.redoStack.at(-1);
+        if (!restorable(next, lineageIds(current))) {
+          S.redoStack.pop();
+          saveHistoryStacks();
+          picker.setHint("History changed elsewhere; that redo point is no longer valid.", "warn");
+          return;
+        }
+        try {
+          updated = await net.api('/chat/threads/' + origin + '?pack=1', { method: 'PATCH', body: JSON.stringify({
+            messages: next, expected_revision: S.serverRevision, command_id: newSession(),
+          }) });
+          break;
+        } catch (error) {
+          // As in undoConversation: one retry against the latest state.
+          if (error.status !== 409 || attempt) throw error;
+          await sync.reconcileThread();
+          if (origin !== S.currentId || gen !== S.generation || traces.runIsActive(S.activeRun)) return;
+        }
       }
-      const updated = await net.api('/chat/threads/' + origin + '?pack=1', { method: 'PATCH', body: JSON.stringify({
-        messages: next, expected_revision: S.serverRevision, command_id: newSession(),
-      }) });
       if (origin !== S.currentId || gen !== S.generation) return;
       sync.acceptThread(net.unpackThread(updated));
       // Tag after acceptance (see undoConversation): the redo's own output

@@ -468,3 +468,49 @@ test('the transcript flushes only the newest queued tool paint, once, and only i
   assert.equal(calls.length, 1);
   assert.equal(transcript.pendingToolPaint, null);
 });
+
+
+const undoRows = (...ids) => ids.map((id) => ({ id, role: id.startsWith('a') || id === 'wa' ? 'assistant' : 'user', content: id, ...(id === 'wu' ? { auto: true } : {}) }));
+const undoState = (rows) => Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null,
+  streaming: false, undoStack: [], redoStack: [], messages: rows, input: { value: '' }, drafts: new Map(), composerVersion: 0, serverRevision: 7,
+  saveChain: Promise.resolve() });
+
+test('an undo point made stale by a wake turn undoes the last turn instead of refusing', async () => {
+  let rows = undoRows('u1', 'a1', 'u2', 'a2');
+  undoState(rows);
+  const bodies = [];
+  const hints = [];
+  const undo = createUndo(deps({
+    net: stub({ requireLive: () => true, api: async (_url, opts) => { bodies.push(JSON.parse(opts.body)); return {}; } }),
+    sync: stub({ flushPending: async () => {} }),
+    traces: stub({ runIsActive: () => false, serialMessages: () => rows }),
+    picker: stub({ setHint: (text, kind) => hints.push([text, kind]) }),
+  }));
+  undo.rememberUndo(undoRows('u1', 'a1'));
+  rows = undoRows('u1', 'a1', 'u2', 'a2', 'wu', 'wa');
+  await undo.undoConversation();
+  assert.deepEqual(bodies.map((b) => b.messages.map((m) => m.id)), [['u1', 'a1', 'u2', 'a2']]);
+  assert.equal(S.undoStack.length, 0);
+  assert.equal(hints.some(([, kind]) => kind === 'warn'), false);
+});
+
+test('an undo that meets a revision it had not heard of retries once against the latest state', async () => {
+  const rows = undoRows('u1', 'a1');
+  undoState(rows);
+  S.input.value = 'still typing';
+  const revisions = [];
+  let reconciled = 0;
+  const undo = createUndo(deps({
+    net: stub({ requireLive: () => true, api: async (_url, opts) => {
+      revisions.push(JSON.parse(opts.body).expected_revision);
+      if (revisions.length === 1) throw Object.assign(new Error('revision conflict'), { status: 409 });
+      return {};
+    } }),
+    sync: stub({ flushPending: async () => {}, reconcileThread: async () => { reconciled += 1; S.serverRevision = 8; } }),
+    traces: stub({ runIsActive: () => false, serialMessages: () => rows }),
+  }));
+  await undo.undoConversation();
+  assert.deepEqual(revisions, [7, 8]);
+  assert.equal(reconciled, 1);
+  assert.equal(S.redoStack.length, 1);
+});

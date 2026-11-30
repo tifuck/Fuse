@@ -7,6 +7,7 @@ deliberate chats<->chat_store lazy cycle must not become a module-top import.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import re
@@ -861,7 +862,10 @@ def update_thread(
         if row is None:
             return None
         store.check_revision(row["revision"], expected_revision)
-        if messages is not None and conn.execute("SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')", (pk,)).fetchone():
+        # Only a root run writes the transcript; a background subagent that
+        # outlived its turn is kept by purge_orphan_subagents below.
+        if messages is not None and conn.execute("SELECT 1 FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL "
+                                                 "AND status IN ('queued','running')", (pk,)).fetchone():
             raise ChatValidationError("cannot replace messages during an active run", 409)
         saved = _update_thread(conn, row, title=title, model=model, archived=archived, pinned=pinned, messages=messages, context=context,
                                tools=tools, reasoning_effort=reasoning_effort)
@@ -1056,6 +1060,44 @@ def _held_rows(conn, row, stored: list[dict], incoming) -> dict:
     return held
 
 
+def _drop_lost_permissions(item):
+    """A permission segment whose record the server no longer holds (a Redo
+    after the Undo deleted the turn's run; the page never sends records)
+    goes, rather than refusing the whole save."""
+    if not isinstance(item, dict) or not isinstance(item.get("segments"), list):
+        return item
+    records = item.get("permissions") if isinstance(item.get("permissions"), list) else []
+    ids = {perm.get("id") for perm in records if isinstance(perm, dict)}
+    segments = [seg for seg in item["segments"]
+                if not (isinstance(seg, dict) and seg.get("type") == "permission" and seg.get("id") not in ids)]
+    return item if len(segments) == len(item["segments"]) else {**item, "segments": segments}
+
+
+def _content_sha(text) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
+def _undone_auto_ids(row, incoming) -> set:
+    """Ids of server-written auto rows an earlier save removed that come back
+    with the same text: they keep the automatic turn's cap."""
+    from . import context_compact as ctxmod
+
+    state = ctxmod.parse_state(row["compaction"] if "compaction" in row.keys() else None)
+    undone = {entry["id"]: entry["sha"] for entry in state["undone_auto"]}
+    return {item["id"] for item in incoming
+            if isinstance(item, dict) and item.get("auto") is True and isinstance(item.get("id"), str)
+            and isinstance(item.get("content"), str) and undone.get(item["id"]) == _content_sha(item["content"])}
+
+
+def _undone_auto(prior: list[dict], before: list[dict], after: list[dict]) -> list[dict]:
+    from . import context_compact as ctxmod
+
+    kept = {msg["id"] for msg in after}
+    rows = [entry for entry in prior if entry["id"] not in kept]
+    rows += [{"id": msg["id"], "sha": _content_sha(msg["content"])} for msg in before if msg.get("auto") and msg["id"] not in kept]
+    return rows[-ctxmod.UNDONE_AUTO_MAX:]
+
+
 def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
     """Parse a transcript save from the page, keeping server-owned state of the
     rows it already holds.
@@ -1077,6 +1119,7 @@ def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
             return parse_messages(messages, strict=True, auto_ids=auto_ids)
     if not isinstance(incoming, list):
         return parse_messages(incoming, strict=True, auto_ids=auto_ids)
+    auto_ids |= _undone_auto_ids(row, incoming)
     held = _held_rows(conn, row, stored, incoming)
     raw = []
     for item in incoming:
@@ -1084,7 +1127,7 @@ def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
         if server and server.get("role") == item.get("role") and "permissions" not in item and server.get("permissions"):
             # Before the strict parse: a permission segment must find its record.
             item = {**item, "permissions": json.loads(json.dumps(server["permissions"]))}
-        raw.append(item)
+        raw.append(_drop_lost_permissions(item))
     msgs = parse_messages(raw, strict=True, auto_ids=auto_ids)
     for msg in msgs:
         server = held.get(msg["id"])
@@ -1166,6 +1209,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         from . import hosts, context_meter
 
         state = ctxmod.invalidate_edited_checkpoints(state, stored_msgs, msgs)
+        state["undone_auto"] = _undone_auto(state.get("undone_auto") or [], stored_msgs, msgs)
         previous = state.get("meter") or {}
         from . import chat_history
         replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state, kind=row["kind"])
