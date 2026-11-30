@@ -70,6 +70,17 @@ complete and pins routing with a golden table.
   its admin Test passed, for every user; nothing it judges leaves the network.
   Without it, only users with their own OpenRouter key get Auto, through
   OpenRouter's decisions API (TypeSafe Jev). It fails closed.
+- User endpoints (`app/endpoints.py`, `app/sources/custom_endpoint.py`): one
+  `sources` row of type `endpoint` per server a user adds, ids
+  `ep/<slug>/<model>`, routed in `sources._pick`. `spec.rows` (read through
+  `Access.row_allowed`) keeps listing and routing to the rows a user may use:
+  their own, and approved ones shared with them that they turned on
+  (`endpoint_access`). The owner gets the newest settings, everyone else the
+  approved ones. Every request goes through `app/sources/endpoint_net.py`:
+  public https only, the address checked where it connects (DNS rebinding),
+  no redirects, bounded bodies. A request from anyone but the owner is
+  stripped to `pool_policy.BORROWED_FIELDS` minus identifiers. Off unless
+  `USER_ENDPOINTS_ENABLED`.
 - Text to speech (`app/tts.py`, /admin/sources#tts) and the judge are
   `app/site_services.py` rows like speech to text; both stay off until a Test
   passes with the saved settings, and a save clears that.

@@ -160,6 +160,10 @@ a new chat in it with one click.
 - **Model sources**: a llama.cpp server, any OpenAI-compatible endpoint (with
   key rotation), Ollama Cloud, and per-user OpenRouter and Experiential Labs
   keys.
+- **User endpoints** (optional): users add their own llama.cpp, Ollama, vLLM,
+  LM Studio or other OpenAI-compatible server over https. An admin approves
+  each one before anyone else can use it; owners then share it with picked
+  people or everyone, and each user turns it on (after a warning) or hides it.
 - **Subscription pools**: link Grok, ChatGPT, Claude, Z.AI (GLM Coding Plan),
   Kimi Code, Devin, Xiaomi MiMo, Cursor and NanoGPT accounts, or Refuseless
   pay-as-you-go keys. Share each one with everyone, with other contributors,
@@ -387,6 +391,7 @@ ones:
 | `ALLOW_REGISTER` | `config.env` | Open registration (default: invite-only after the first user) |
 | `LLAMA_BASE_URL`, `LLAMA_API_KEY` | `config.env`, `.env` | Optional site-wide llama.cpp backend |
 | `BRAVE_SEARCH_API_KEY` | `.env` | Optional extra web search source |
+| `USER_ENDPOINTS_ENABLED` | `config.env` | Users may add their own inference servers on Sources (default: off). `USER_ENDPOINTS_REQUIRE_APPROVAL` (default on) makes an admin approve each one and each change; `USER_ENDPOINTS_ALLOW_SHARE_ALL`, `USER_ENDPOINTS_MAX_PER_USER` and `USER_ENDPOINTS_MAX_INVITES` set the limits |
 | `WEB_SEARCH_SERVER_FALLBACK` | `config.env` | Web searches and page reads leave through the connectors a user picks under Settings › Web search. `true` lets a user who picked none go out from this server instead (default: off, that user has no web search) |
 | `GITHUB_TOKEN` | `.env` | Optional, raises the GitHub rate limit for skill installs |
 
