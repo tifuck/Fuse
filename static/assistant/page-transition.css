@@ -15,7 +15,7 @@
 
 html:active-view-transition-type(fuse-assistant) :is([data-chat-bar], .as-top) { view-transition-name: fuse-bar; }
 html:active-view-transition-type(fuse-assistant) :is(
-  [data-assistant-entry="head"] > [aria-hidden],
+  [data-assistant-entry="head"] > [aria-hidden]:first-child,
   .as[data-mode="brief"] [data-av="hero"]
 ) { view-transition-name: fuse-assistant-av; }
 /* A phone's thread shows the avatar in the bar; a wide page always shows the overview's. */

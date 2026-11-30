@@ -6,7 +6,7 @@ import { chatUrl, esc } from "./md.js";
 
 const svg = (body, size = 20) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";
 export const ICONS = {
-  chats: svg('<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/>', 18),
+  chats: svg('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6.5A1.5 1.5 0 0 1 5 5Z"/>', 18),
   settings: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>', 18),
   down: svg('<path d="m7 10 5 5 5-5"/>', 16),
   mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>', 22),
@@ -74,8 +74,9 @@ function proposalActs(p, key, settled) {
   return failed + '<div class="as-acts">' + button({ id: "confirm", label: "Confirm", tone: "pri", hold }, key) + button({ id: "dismiss-proposal", label: "Dismiss" }, key) + "</div>";
 }
 
-// A waiting card in an overview panel: swipe it for Open and Later (touch),
-// or use the corner buttons (mouse).
+// A waiting card in an overview panel: its own actions on the left, then
+// Open (when it has a chat and no Open of its own) and Later on the right,
+// all of them plain buttons that read the same with a mouse and a finger.
 export function waitingCard(item, { now, settled } = {}) {
   const key = itemKey(item);
   let acts;
@@ -83,16 +84,14 @@ export function waitingCard(item, { now, settled } = {}) {
   else if (item.kind === "proposal") acts = proposalActs(item.proposal, key, settled && settled[item.proposal.id]);
   else {
     const list = cardActions(item);
-    acts = list.length ? '<div class="as-acts">' + list.map((a) => a.id === "open" ? openLink(item, "as-act is-pri", "<span>" + esc(a.label) + "</span>") : button(a, key)).join("") + "</div>" : "";
+    const own = list.map((a) => a.id === "open" ? openLink(item, "as-act is-pri", "<span>" + esc(a.label) + "</span>") : button(a, key)).join("");
+    const open = list.some((a) => a.id === "open") ? "" : openLink(item, "as-act is-ghost", ICONS.open + "<span>Open</span>");
+    acts = '<div class="as-acts">' + own + '<span class="as-acts-end">' + open +
+      '<button type="button" class="as-act is-ghost" data-act="later" data-key="' + esc(key) + '">' + ICONS.later + "<span>Later</span></button></span></div>";
   }
-  const corner = '<div class="as-corner">' + openLink(item, "as-mini", ICONS.open + '<span class="visually-hidden">Open</span>') +
-    (item.kind === "question" || item.kind === "proposal" ? "" : '<button type="button" class="as-mini" data-act="later" data-key="' + esc(key) + '" title="Later" aria-label="Later">' + ICONS.later + "</button>") + "</div>";
-  const tray = item.kind === "question" || item.kind === "proposal" ? "" : '<div class="as-tray">' +
-    '<button type="button" data-act="later" data-key="' + esc(key) + '" tabindex="-1">' + ICONS.later + "<span>Later</span></button>" +
-    (item.public_id ? '<a href="' + esc(chatUrl(item.public_id)) + '" data-act="open" data-key="' + esc(key) + '" tabindex="-1">' + ICONS.open + "<span>Open</span></a>" : "") + "</div>";
-  return '<div class="as-row" data-key="' + esc(key) + '">' + tray +
-    '<article class="as-card is-' + esc(item.kind) + '" tabindex="0" data-key="' + esc(key) + '" aria-label="' + esc(itemTitle(item)) + '">' +
-    source(item, now) + corner + headline(item) + acts + "</article></div>";
+  return '<div class="as-row" data-key="' + esc(key) + '">' +
+    '<article class="as-card is-' + esc(item.kind) + '" data-key="' + esc(key) + '" aria-label="' + esc(itemTitle(item)) + '">' +
+    source(item, now) + headline(item) + acts + "</article></div>";
 }
 
 export function workRow(item, now) {
@@ -101,8 +100,9 @@ export function workRow(item, now) {
   const meta = esc(item.detail ? clip(item.detail, 48) : k.label);
   const body = '<i class="as-dot is-' + k.tone + '"></i><span class="as-dr-t"><b>' + label + "</b><small>" + meta + "</small></span>" +
     (item.at ? '<time datetime="' + esc(item.at) + '">' + esc(relTime(item.at, now).replace(" ago", "")) + "</time>" : "");
+  // Rows without Stop keep its place, so the times line up.
   const stop = (item.actions || []).includes("stop")
-    ? '<button type="button" class="as-mini is-hold" data-act="stop" data-key="' + esc(itemKey(item)) + '" data-hold aria-label="Hold to stop">' + ICONS.stop + "</button>" : "";
+    ? '<button type="button" class="as-mini is-hold" data-act="stop" data-key="' + esc(itemKey(item)) + '" data-hold aria-label="Hold to stop">' + ICONS.stop + "</button>" : '<span class="as-mini" aria-hidden="true"></span>';
   return '<div class="as-dr">' + (item.public_id ? '<a class="as-dr-l" href="' + esc(chatUrl(item.public_id)) + '">' + body + "</a>" : '<div class="as-dr-l">' + body + "</div>") + stop + "</div>";
 }
 

@@ -16,13 +16,14 @@ test('entry view: what needs the user, what runs, else what is ready, else all c
   const { entryView } = await core();
   const profile = { name: 'Quill', settings: { quiet: null } };
   assert.deepEqual(entryView(profile, { needs: [ask, failed, unread], moving: [run, run, run, command] }, noon),
-    { name: 'Quill', status: '2 need you, 3 running', state: 'needs', needs: true });
+    { name: 'Quill', status: '2 need you, 3 running', state: 'needs', needs: true, badge: { n: 2, tone: 'wait', word: 'waiting' } });
   assert.deepEqual(entryView(profile, { needs: [ask], moving: [] }, noon).status, '1 needs you');
   assert.deepEqual(entryView(profile, { needs: [unread], moving: [run] }, noon),
-    { name: 'Quill', status: '1 running', state: 'working', needs: false });
+    { name: 'Quill', status: '1 running', state: 'working', needs: false, badge: { n: 1, tone: 'run', word: 'running' } });
   assert.equal(entryView(profile, { needs: [unread, unread], moving: [] }, noon).status, '2 ready');
+  assert.equal(entryView(profile, { needs: [unread, unread], moving: [] }, noon).badge, null);
   assert.deepEqual(entryView(profile, { needs: [], moving: [command] }, noon),
-    { name: 'Quill', status: 'All clear', state: 'idle', needs: false });
+    { name: 'Quill', status: 'All clear', state: 'idle', needs: false, badge: null });
   assert.equal(entryView({ name: 'Quill', settings: { quiet: { from: '11:00', to: '13:00' } } }, { needs: [], moving: [] }, noon).state, 'sleeping');
   assert.equal(entryView(null, null, noon).name, 'Assistant');
 });

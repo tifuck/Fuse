@@ -11,7 +11,7 @@ import { esc, renderMarkdown } from "./md.js";
 import { ICONS, waitingCard, workRow } from "./cards.js";
 import { createThread } from "./thread.js";
 import { createComposer } from "./composer.js";
-import { buzz, createToast, fitViewport, holdable, morph, pullable, reducedMotion, swipeable } from "./controls.js";
+import { buzz, createToast, fitViewport, holdable, morph, pullable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const SNOOZE = "fuse.assistant.snoozed.v1";
@@ -29,6 +29,9 @@ let turnModel = config.model || "";
 // brief and Ctrl/Cmd+J go back to it.
 let back = "";
 try { back = backTarget(sessionStorage.getItem(FROM_KEY)); } catch (_) {}
+// The top bar's way back sits where the chat's header toggle sits.
+const backHref = back || "/chat";
+const fromChat = /[?&]t=/.test(back);
 
 const store = {
   get(key, fallback) {
@@ -64,12 +67,17 @@ function prune(map) {
 const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<header class="as-top">' +
-  '<a class="as-ib as-chats" href="' + esc(back || "/chat") + '" aria-label="Chats">' + ICONS.chats + '<span class="as-crumb">Chats</span></a>' +
-  '<button type="button" class="as-who" data-act="brief" aria-label="Back to the brief"><span class="as-av is-sm" data-av="top"></span>' +
-  '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></button>' +
+  '<a class="as-crumb" href="' + esc(backHref) + '">Chats</a>' +
+  '<span class="as-who"><span class="as-av is-sm" data-av="top"></span>' +
+  '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></span>' +
   '<span class="as-spacer"></span>' +
   '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
+  '<a class="as-back" href="' + esc(backHref) + '" title="' + (fromChat ? "Back to the chat" : "Chats") + ' (Ctrl+J)">' + ICONS.chats +
+  '<span class="as-back-l">' + (fromChat ? "Back to chat" : "Chats") + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
   "</header>" +
+  '<nav class="as-tabbar" aria-label="Show">' +
+  '<button type="button" data-act="brief" data-tab="brief"><span>Overview</span><span class="as-count" data-tabcount></span></button>' +
+  '<button type="button" data-act="thread" data-tab="thread"><span>Conversation</span></button></nav>' +
   '<div class="as-board" data-board role="region" aria-label="Overview"><div class="as-board-in">' +
   '<section class="as-brief" data-brief aria-label="Brief">' +
   '<div class="as-hero"><button type="button" class="as-av is-lg" data-av="hero" data-act="menu" aria-haspopup="dialog"></button>' +
@@ -77,11 +85,10 @@ mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<div class="as-btext as-md" data-btext aria-live="polite"></div></section>' +
   '<nav class="as-stats" data-stats aria-label="At a glance"></nav>' +
   '<div class="as-panels" data-panels></div>' +
-  '<button type="button" class="as-resume" data-act="thread" data-resume hidden><span>Continue the conversation</span>' + ICONS.next + "</button>" +
   "</div></div>" +
   '<section class="as-talk" aria-label="Conversation">' +
   '<header class="as-talk-head"><h2>Conversation</h2><button type="button" class="as-model" data-act="model" data-model aria-haspopup="dialog"></button></header>' +
-  '<div class="as-pull" data-pull aria-hidden="true"><span>' + ICONS.back + "<b>Pull for the brief</b></span></div>" +
+  '<div class="as-pull" data-pull aria-hidden="true"><span>' + ICONS.back + "<b>Pull for the overview</b></span></div>" +
   '<div class="as-scroll" data-scroll><div class="as-col"><p class="as-talk-empty" data-talk-empty></p>' +
   '<section class="as-thread" data-thread role="log" aria-label="Messages"></section></div></div>' +
   "</section>" +
@@ -99,7 +106,7 @@ const $ = (sel) => root.querySelector(sel);
 const el = {
   board: $("[data-board]"), scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"),
   greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
-  resume: $("[data-resume]"), thread: $("[data-thread]"), talkEmpty: $("[data-talk-empty]"), model: $("[data-model]"),
+  tabs: [...root.querySelectorAll("[data-tab]")], tabCount: $("[data-tabcount]"), thread: $("[data-thread]"), talkEmpty: $("[data-talk-empty]"), model: $("[data-model]"),
   sugg: $("[data-sugg]"), form: $("[data-form]"), input: $("[data-input]"), go: $("[data-go]"),
   heroAv: $('[data-av="hero"]'), topAv: $('[data-av="top"]'), field: $(".as-field"), status: $("[data-status]"),
 };
@@ -211,10 +218,6 @@ function setHtml(node, html) {
 }
 
 function wire(scope) {
-  scope.querySelectorAll(".as-row .as-card:not([data-wired])").forEach((card) => {
-    card.dataset.wired = "";
-    swipeable(card);
-  });
   scope.querySelectorAll("[data-hold]:not([data-wired])").forEach((btn) => {
     btn.dataset.wired = "";
     holdable(btn, {
@@ -281,11 +284,12 @@ function paintNow() {
   const panels = S.boardPanels(needs, moving);
   setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
   if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
-  el.resume.hidden = !messages().some(S.isUserTurn);
+  for (const tab of el.tabs) tab.setAttribute("aria-pressed", String(tab.dataset.tab === app.mode));
+  el.tabCount.textContent = String(S.tagCounts(needs, moving).waiting || "");
 
   paintAvatars(avatarState(needs, moving));
   thread.paint(app);
-  composer.chips(S.suggestions(needs, moving).filter((s) => !app.said.has(s)).slice(0, app.mode === "thread" ? 3 : 4));
+  composer.chips(S.suggestions(needs, moving).filter((s) => !app.said.has(s)).slice(0, app.mode === "thread" || wide.matches ? 3 : 4));
   composer.setPlaceholder();
   composer.sync();
 }
@@ -427,33 +431,35 @@ function fold(before, apply) {
 
 const waitPanel = () => el.panels.querySelector('[data-panel="wait"] .as-pb');
 
-function enterThread() {
+// Sending from the overview keeps the brief it answered as a bubble where
+// the talk picks up; a plain switch of tabs adds nothing.
+function enterThread({ mark = true } = {}) {
   const { needs, moving } = lists();
   const msgs = messages();
-  app.briefMarks.push({ after: msgs.length ? msgs[msgs.length - 1].id : null, at: new Date(), html: renderMarkdown(briefMarkdown(needs, moving)) });
+  if (mark) app.briefMarks.push({ after: msgs.length ? msgs[msgs.length - 1].id : null, at: new Date(), html: renderMarkdown(briefMarkdown(needs, moving)) });
   app.mode = "thread";
   sessionStorage.setItem(VIEW, "thread");
 }
 
 function toThread() {
   if (app.mode === "thread") return Promise.resolve();
-  return fold([[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [waitPanel(), "as-wait"]], () => {
-    enterThread();
+  return fold([[el.heroAv, "as-avatar"], [waitPanel(), "as-wait"]], () => {
+    enterThread({ mark: false });
     paintNow();
     el.scroll.scrollTop = el.scroll.scrollHeight;
-    return [[el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [el.tags, "as-wait"]];
+    return [[el.topAv, "as-avatar"], [el.tabs[0], "as-wait"]];
   });
 }
 
 function toBrief() {
   if (app.mode === "brief") return;
   buzz(6);
-  fold([[el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [el.tags, "as-wait"]], () => {
+  fold([[el.topAv, "as-avatar"], [el.tabs[0], "as-wait"]], () => {
     app.mode = "brief";
     sessionStorage.setItem(VIEW, "brief");
     paintNow();
     el.board.scrollTop = 0;
-    return [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [waitPanel(), "as-wait"]];
+    return [[el.heroAv, "as-avatar"], [waitPanel(), "as-wait"]];
   });
   markSeen();
 }
@@ -476,7 +482,7 @@ async function send(text) {
     paintNow();
     el.scroll.scrollTop = el.scroll.scrollHeight;
     const after = [[thread.lastMe(), "as-me"]];
-    if (folding) after.push([el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [el.tags, "as-wait"]);
+    if (folding) after.push([el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [el.tabs[0], "as-wait"]);
     return after;
   });
   deliver(entry);

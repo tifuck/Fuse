@@ -21,14 +21,18 @@ html.is-assistant-root[data-chat-view="console"] {
   @media (pointer: coarse) { --a-ctl: 44px; }
 
   & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
-  & .as-top { padding-left: calc(var(--safe-left) + 12px); padding-right: calc(var(--safe-right) + 16px); }
   & .as-who-t b { font-weight: 400; }
   & .as-tag { padding: 0; background: none; font-size: 12px; }
+  & .as-back { font-size: 12px; font-weight: 500; }
+  & .as-tabbar { padding: 0; gap: 0; }
+  & .as-tabbar button { font-size: 12.5px; font-weight: 500; }
+  & .as-tabbar button + button { border-left: 1px solid var(--a-line); }
+  & .as-tabbar button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--a-accent); }
   & .as-tag + .as-tag::before { content: "\00b7"; margin-right: 6px; color: var(--a-line); }
 
   /* The page reads from the left edge, as the transcript does. */
   & .as-col, & .as-board-in { margin: 0; }
-  & .as-board { padding-top: 22px; padding-left: max(24px, var(--safe-left)); }
+  & .as-board { padding-top: 22px; }
   & .as-greet { font-size: 20px; letter-spacing: 0; }
   & .as-since { font-size: 12px; }
   & .as-since::before { content: "\273b\00a0"; color: var(--a-accent); }
@@ -91,11 +95,11 @@ html.is-assistant-root[data-chat-view="console"] {
   /* The composer: chips over a rule, then the prompt line, edge to edge. */
   & .as-dock { padding: 0; border-top: 1px solid var(--a-line); }
   & .as-dock .as-col { max-width: none; }
-  & .as-sugg { margin: 0; padding: 8px max(12px, var(--safe-right)) 0 max(12px, var(--safe-left)); }
+  & .as-sugg { margin: 0; padding: 8px var(--a-gut-r) 0 var(--a-gut); }
   & .as-chip { min-height: 24px; padding: 0 8px; background: transparent; color: var(--a-muted); font-size: 12px; }
   & .as-chip::before { content: "> "; color: var(--a-accent); }
   @media (hover: hover) { & .as-chip:hover { color: var(--a-text); background: var(--a-surface); } }
-  & .as-comp { min-height: 39px; align-items: center; padding: 0 max(12px, var(--safe-right)) calc(var(--safe-bottom)) max(16px, var(--safe-left)); border: 0; background: transparent; }
+  & .as-comp { min-height: 39px; align-items: center; padding: 0 var(--a-gut-r) calc(var(--safe-bottom)) var(--a-gut); border: 0; background: transparent; }
   & .as-comp:focus-within { border-color: transparent; }
   & .as-field::before { content: ">"; margin-right: 12px; color: var(--a-accent); font-weight: 600; }
   & .as-field textarea { font-size: 13px; padding: 9px 0; }
