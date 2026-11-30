@@ -1599,7 +1599,7 @@ def _fuse_temp_mkdir_cmd(path: str, windows: bool) -> str:
     folder below it on the way to `path` must be a real directory of this
     account that no one else may write to, or another local user could swap
     files Fuse put there (prints _TEMP_UNSAFE and the folder). On POSIX /tmp
-    is shared. On Windows %TEMP%\\fuse is rewritten to the profile's
+    is shared; the check ends at the first folder only this account may enter. On Windows %TEMP%\\fuse is rewritten to the profile's
     AppData\\Local\\Temp, private to its account, but an elevated connector
     runs as SYSTEM and C:\\Windows\\Temp (accepted as temp too) lets any user
     create folders."""
@@ -1616,6 +1616,9 @@ def _fuse_temp_mkdir_cmd(path: str, windows: bool) -> str:
         '  set -- $(ls -ldn -- "$d" 2>/dev/null)\n'
         '  case "$1" in d????w*|d???????w*) ok=0 ;; d*) ok=1 ;; *) ok=0 ;; esac\n'
         f'  [ "$ok" = 1 ] && [ "$3" = "$u" ] || {{ echo "{_TEMP_UNSAFE}$d"; exit 3; }}\n'
+        # No other account can reach below a folder of ours that only we may enter (no ACL: no "+"), so what a
+        # command made there (775 under a umask of 002) is safe.
+        '  case "$1" in d???------|d???------.) break ;; esac\n'
         "done\n"
     )
 

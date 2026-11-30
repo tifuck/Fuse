@@ -846,6 +846,31 @@ CREATE TABLE `terminal_sessions` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `tool_call_stats` (
+  `hour` char(20) NOT NULL,
+  `tool` varchar(64) NOT NULL,
+  `phase` varchar(16) NOT NULL,
+  `mode` varchar(16) NOT NULL DEFAULT '',
+  `agent` varchar(16) NOT NULL DEFAULT '',
+  `os` varchar(16) NOT NULL DEFAULT '',
+  `source` varchar(32) NOT NULL DEFAULT '',
+  `model` varchar(255) NOT NULL,
+  `status` varchar(16) NOT NULL,
+  `kind` varchar(32) NOT NULL,
+  `sig` varchar(128) NOT NULL DEFAULT '',
+  `calls` bigint(20) NOT NULL DEFAULT 0,
+  `total_ms` bigint(20) NOT NULL DEFAULT 0,
+  `max_ms` bigint(20) NOT NULL DEFAULT 0,
+  `in_chars` bigint(20) NOT NULL DEFAULT 0,
+  `out_chars` bigint(20) NOT NULL DEFAULT 0,
+  `truncated` bigint(20) NOT NULL DEFAULT 0,
+  `repeats` bigint(20) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`hour`,`tool`,`phase`,`mode`,`agent`,`os`,`source`,`model`,`status`,`kind`,`sig`),
+  KEY `tool_call_stats_tool` (`tool`,`hour`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `tool_failures` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `created_at` longtext NOT NULL,

@@ -1831,8 +1831,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             resumes_left = MAX_RESUME_RETRIES
             idle_stalls = 0
             raw_calls = summary.get("calls") or []
+            stats = tool_stats.context(diag, session, coding=coding)
             for c in raw_calls:
                 if isinstance(c, dict) and not ((c.get("function") or {}).get("name")):
+                    tool_stats.count("no_name", "error", kind="malformed_call", **stats)
                     await _record_failure(
                         job=None,
                         trace={"name": "", "status": "error", "kind": "malformed_call"},
@@ -1861,6 +1863,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             truncated_calls = [c for c in calls if calls_incomplete([c])]
             run_calls = [c for c in calls if not calls_incomplete([c])] if truncated_calls else calls
             incomplete_calls = truncated_calls and not run_calls
+            for c in truncated_calls:
+                # Cut off inside its arguments: never ran, so no tool counted it.
+                tool_stats.count((c.get("function") or {}).get("name"), "error", kind="truncated_call", **stats)
             length_cut = not calls and finish in ("length", "max_tokens")
             if extra_wrap and calls and not dropped_tools:
                 yield _sse(
@@ -2025,11 +2030,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # Which tips the model needed, per model (app/tool_stats.py): each state counts its tips given.
                 for tip, before, state in zip(("wrap", "ack", "code"), given, (wrap_state, ack_state, code_tip_seen)):
                     if state and state[1] > before:
-                        tool_stats.note("tips", tip, model=model.strip())
+                        tool_stats.note("tips", tip, **stats)
                 if page_state is not None:
                     page_state, paging = page_tip(jobs, page_state)
                     if paging:
-                        tool_stats.note("tips", "page", model=model.strip())
+                        tool_stats.note("tips", "page", **stats)
                         add_tip(tool_msgs, paging)
                 transcript = transcript + tool_msgs
                 current_messages = transcript

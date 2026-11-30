@@ -29,10 +29,10 @@ def test_calls_fold_into_hourly_rows_and_rates(fresh_db):
     assert stats["by_model"][model]["calls"] == 6
     assert stats["by_kind"]["unknown_tool"] >= 1
     row = db.fetchone(
-        "SELECT SUM(calls) AS calls, SUM(out_chars) AS out_chars, SUM(truncated) AS truncated FROM tool_stats_hourly "
+        "SELECT SUM(calls) AS calls, SUM(out_chars) AS out_chars, SUM(truncated) AS truncated FROM tool_call_stats "
         "WHERE tool='stats_read' AND status='ok' AND phase=''")
     assert (int(row["calls"]), int(row["out_chars"]), int(row["truncated"])) == (2, 150, 1)
-    row = db.fetchone("SELECT SUM(calls) AS calls FROM tool_stats_hourly WHERE tool='stats_read' AND phase='code'")
+    row = db.fetchone("SELECT SUM(calls) AS calls FROM tool_call_stats WHERE tool='stats_read' AND phase='code'")
     assert int(row["calls"]) == 2
 
 
@@ -69,6 +69,16 @@ def test_errors_are_counted_by_signature_and_an_sh_failure_by_its_program(fresh_
     ("GET https://example.com/a?b=1 for bob@example.com failed", "GET <url> for <email> failed"),
     ("cannot stat /etc/app/conf.d: denied", "cannot stat <path>: denied"),
     ("job 9f3c2a71b0 not found", "job <id> not found"),
+    # Hosts, accounts and tokens a message may carry unquoted.
+    ("ssh: Could not resolve hostname blk-prod.internal: Name or service not known",
+     "ssh: Could not resolve hostname <host>: Name or service not known"),
+    ("ssh: connect to hostname blk port 22: refused", "ssh: connect to hostname <name> port <n>: refused"),
+    ("curl: (6) Could not resolve host: api.mycompany.com", "curl: (<n>) Could not resolve host: <host>"),
+    ("ERROR 1045: Access denied for user root@localhost", "ERROR <n>: Access denied for user <email>"),
+    ("psql: FATAL: password authentication failed for user alice",
+     "psql: FATAL: password authentication failed for user <name>"),
+    ("Invalid API key: sk_live_51AbCdEfGh12345678", "Invalid API key: <token>"),
+    ("token AbCdEfGhIjKlMnOpQrStUvWx is invalid", "token <token> is invalid"),
 ])
 def test_a_signature_keeps_the_message_not_the_users_text(text, sig):
     assert tool_stats.signature(text) == sig
@@ -85,6 +95,11 @@ def test_a_signature_keeps_the_message_not_the_users_text(text, sig):
     ("if [ -f Makefile ]; then make test; fi", "make"),
     ("Get-Content app.log | Select-String ERROR | Out-String", "Select-String"),
     ("(cd web && npm run build)", "npm"),
+    # PowerShell: the call operator, a quoted program path, an assignment, try blocks; an exit after the program.
+    ("& \"C:\\Program Files\\Python\\py.exe\" -m pytest", "py"),
+    ("$out = git push origin dev", "git"),
+    ("try { & git push } catch { Write-Host $_ }", "git"),
+    ("make test; exit $?", "make"),
 ])
 def test_a_failed_commands_program_skips_plumbing_wrappers_and_paths(command, name):
     assert tool_stats.program(command) == name
@@ -133,3 +148,45 @@ def test_a_real_turn_counts_its_tool_calls(fresh_db):
     dragon = stats["by_tool"]["summon_stats_dragon"]
     assert (dragon["calls"], dragon["error"], dragon["failure_rate"]) == (1, 1, 1.0)
     assert stats["by_kind"]["unknown_tool"] >= 1
+
+
+@pytest.mark.parametrize("code, os, bucket", [
+    (127, "", "127"), (130, "linux", "signal"), (130, "windows", "other"), (-1073741819, "windows", "win"),
+    (3221225477, "", "win"), (3, "", "other"),
+])
+def test_an_exit_code_bucket_tells_a_signal_from_a_windows_status(code, os, bucket):
+    assert tool_stats.exit_bucket(code, os) == bucket
+
+
+def test_counts_carry_where_a_call_ran_and_repeats_of_one_runs_failure(fresh_db):
+    ctx = {"model": "openrouter/acme/stats-dims-1.5", "mode": "code_only", "agent": "sub", "source": "openrouter"}
+    error = {"status": "error", "kind": "unknown_tool", "error": "Unknown tool 'shx'"}
+    for run in ("dims-run-a", "dims-run-a", "dims-run-a", "dims-run-b"):
+        tool_stats.record("shx", error, run=run, **ctx)
+    tool_stats.record("run_terminal_command", {"status": "done", "exit_code": 3221225477, "command": "py.exe x"},
+                      os="windows", run="dims-run-a", **ctx)
+    # A call that went on in the background is neither a success nor an issue: its end is counted apart.
+    tool_stats.record("run_code", {"status": "done", "execution_status": "running"}, run="dims-run-a", **ctx)
+    stats = tool_stats.summary(hours=1)
+    [issue] = [i for i in stats["issues"] if i["tool"] == "shx"]
+    # Run a hit it three times: two repeats. Run b's first is no repeat.
+    assert (issue["n"], issue["repeats"], issue["modes"], issue["os"]) == (4, 2, {"code_only": 4}, {"none": 4})
+    [win] = [i for i in stats["issues"] if i["tool"] == "run_terminal_command" and i["kind"] == "win"]
+    assert (win["sig"], win["os"]) == ("py", {"windows": 1})
+    assert stats["by_family"]["stats-dims-1-5"]["calls"] == 6
+    assert stats["by_mode"]["code_only"]["calls"] == stats["by_agent"]["sub"]["calls"] == 6
+    assert stats["by_os"]["windows"]["exit"] == 1 and stats["by_source"]["openrouter"]["repeats"] == 2
+    moved = stats["by_tool"]["run_code"]
+    assert (moved["moved"], moved["ok"], moved["failure_rate"]) == (1, 0, None)
+    assert not [i for i in stats["issues"] if i["tool"] == "run_code"]
+
+
+def test_context_names_mode_and_agent_from_the_session():
+    diag = {"model": "m", "source_type": "claude", "run_id": "r1"}
+    sub = {"code_only": True, "requester": {"role": "subagent"}}
+    assert tool_stats.context(diag, sub) == {"model": "m", "source": "claude", "run": "r1", "mode": "code_only",
+                                             "agent": "sub"}
+    assert tool_stats.context(diag, {"coding": True, "unattended": True})["mode"] == "coding"
+    assert tool_stats.context(diag, {"unattended": True, "requester": {"role": "main"}})["agent"] == "auto"
+    assert tool_stats.context({}, {"assistant": True}) == {"model": "", "source": "", "run": "", "mode": "chat",
+                                                           "agent": "assistant"}

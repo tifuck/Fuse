@@ -46,3 +46,17 @@ def test_how_a_background_command_ended_is_counted_with_its_exit_and_program(fre
     stats = tool_stats.summary(hours=1)
     assert stats["jobs"]["run_terminal_command"]["exit"] >= 1
     assert any((i["phase"], i["status"], i["kind"], i["sig"]) == ("job", "exit", "127", "rg") for i in stats["issues"])
+
+
+def test_an_uncaught_failed_call_is_counted_as_its_cascade_without_the_command(fresh_db):
+    denied = "Permission denied by Jev (Auto mode automation), not by the user. Do not access /srv; continue without it."
+    runner = Runner(lambda name, args: (denied, {"name": name, "status": "error", "kind": "permission_denied",
+                                                 "error": denied}))
+    code = "await run_terminal_command({command: 'curl -fsS https://bob:pw@example.com/a -o /srv/x'})"
+    _, trace = asyncio.run(code_mode.run(json.dumps({"code": code, "description": "Fetch"}), call=runner, model=MODEL,
+                                         stats={"mode": "code_only"}))
+    assert (trace["kind"], trace["stats_kind"], trace["sig"]) == (
+        "code_error", "call_failed", "run_terminal_command: permission_denied")
+    tool_stats.record("run_code", trace, model=MODEL, mode="code_only")
+    [issue] = [i for i in tool_stats.summary(hours=1)["issues"] if i["tool"] == "run_code" and MODEL in i["models"]]
+    assert (issue["kind"], issue["likely_cause"], issue["modes"]) == ("call_failed", "cascade", {"code_only": 1})

@@ -443,6 +443,14 @@ def test_a_temp_dir_another_account_owns_is_refused(ssh_host):
     assert h.shell.reached == ["ls"] and not h.fs.exists(cwd + "/new/run.sh")
 
 
+def test_the_posix_temp_dir_check_ends_at_the_first_folder_only_this_account_may_enter():
+    # Text only: the script is never run here. Below a private folder nobody else can reach, so a folder a
+    # command made (775 under a umask of 002) was refused for nothing.
+    script = workspace._fuse_temp_mkdir_cmd("/tmp/fuse/c-1/wt/x", False)
+    loop = script.split("for d in ", 1)[1]
+    assert loop.index("exit 3") < loop.index('case "$1" in d???------|d???------.) break ;; esac') < loop.index("done")
+
+
 def test_the_windows_temp_dir_script_makes_private_folders_and_checks_each_one():
     # Text only: the script is never run here.
     script = workspace._fuse_temp_mkdir_cmd("%TEMP%\\fuse\\c-1\\it's", True)

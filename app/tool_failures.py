@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from . import db
@@ -18,6 +19,8 @@ from . import db
 logger = logging.getLogger(__name__)
 
 RETENTION_ROWS = 5_000
+# Rows hold arguments, reasoning and the user's request: kept no longer than this.
+RETENTION_DAYS = 30
 PRUNE_EVERY = 250
 
 ARGUMENTS_MAX = 4_000
@@ -43,7 +46,14 @@ KINDS = (
     "permission_denied",  # user, Jev or an unattended run refused a location
     "rate_limited",  # Fuse-side search/read rate limit
     "upstream_error",  # provider or target site failed; not the model's fault
-    "not_found",  # a path, job, subagent, child or host alias that does not exist (most often one the model guessed)
+    "not_found",  # a path, job, subagent, child, host alias or page (HTTP 404) that does not exist (most often guessed)
+    "not_in_mode",  # code-only: a file or shell tool called directly instead of inside run_code
+    "truncated_call",  # the model's reply was cut off inside a call's arguments, so it never ran
+    "too_large",  # the model read a file or line too large to return whole (it should page or grep)
+    "not_text",  # the model read a binary or non-UTF-8 file as text
+    "judge_denied",  # Auto mode's permission judge (Jev) refused it, not the user
+    "outdated_connector",  # the host's connector lacks what the call needs: update it
+    "unsafe_temp",  # the Fuse temp dir on the host is not this account's own: Fuse refused to use it
     "unknown_skill",  # load_skill for a skill the user does not have
     "refused",  # catalog refused to add the tool (load cap)
     "unavailable",  # feature unavailable in this context (e.g. spawn)
@@ -60,6 +70,8 @@ KINDS = (
 )
 
 _TEXT_HINTS = (
+    # The Auto-mode judge's refusal, before the user's.
+    ("denied by jev", "judge_denied"),
     # Before "timed out": a timed-out permission ask is a denial, not an outage.
     ("permission denied", "permission_denied"),
     ("permission request timed out", "permission_denied"),
@@ -72,6 +84,19 @@ _TEXT_HINTS = (
     ("invalid include", "invalid_arguments"),
     ("regex parse", "invalid_arguments"),
     ("unclosed group", "invalid_arguments"),
+    ("missing closing parenthesis", "invalid_arguments"),
+    ("error parsing regexp", "invalid_arguments"),
+    ("is not unique", "invalid_arguments"),
+    ("are identical", "invalid_arguments"),
+    ("must be", "invalid_arguments"),
+    ("larger than", "too_large"),
+    ("longer than the connector", "too_large"),
+    ("read scan exceeds", "too_large"),
+    ("not utf-8", "not_text"),
+    ("requires read_binary support", "outdated_connector"),
+    ("update the connector", "outdated_connector"),
+    ("refusing to use the fuse temp dir", "unsafe_temp"),
+    ("connector restarted", "upstream_error"),
     ("no valid query", "no_valid_query"),
     ("budget", "budget_exhausted"),
     ("rate limit", "rate_limited"),
@@ -103,6 +128,28 @@ def _clip(value, limit: int) -> str:
     return str(value)[:limit]
 
 
+# Secrets in a failure's text, whatever the user protected or not: provider keys, JWTs, private keys, a password in a
+# URL, and the value after a secret-named key (password=..., token: ..., Bearer ...).
+_SECRET_TEXT = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)", re.S), "<private key>"),
+    (re.compile(r"eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{16,}"), "<jwt>"),
+    (re.compile(r"(?<![\w-])(?:sk-(?:ant-|or-|proj-|svcacct-|admin-)?[\w-]{20,}|gh[pousr]_\w{36}|github_pat_\w{70,}"
+                r"|glpat-[\w-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[abposr]-[\w-]{10,}|(?:sk|rk)_(?:live|test)_\w{20,}"
+                r"|AIza[\w-]{35}|hf_\w{30,}|npm_\w{36})"), "<secret>"),
+    (re.compile(r"(://[^/\s:@\"']+:)[^@\s\"']+@"), r"\1<secret>@"),
+    (re.compile(r"(?i)\b(bearer\s+)[\w.~+/=-]{8,}"), r"\1<secret>"),
+    (re.compile(r"(?i)((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth)"
+                r"[\w-]*\\?[\"']?\s*[=:]\s*\\?[\"']?)[^\s\"'\\&,;]{4,}"), r"\1<secret>"),
+)
+
+
+def scrub(text: str) -> str:
+    """text with likely secrets replaced (a heuristic: the user's protected values are masked before this)."""
+    for pattern, replacement in _SECRET_TEXT:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def _hours_ago(hours: int) -> str:
     stamp = datetime.now(timezone.utc) - timedelta(hours=max(1, hours))
     return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -110,9 +157,12 @@ def _hours_ago(hours: int) -> str:
 
 def classify(error: str, kind: str = "", name: str = "") -> str:
     kind = (kind or "").strip()
-    if kind in KINDS:
-        return kind
     low = (error or "").lower()
+    if kind == "permission_denied" and "denied by jev" in low:
+        return "judge_denied"
+    # tool_error is a site's "anything else": the text may still say what it was.
+    if kind in KINDS and kind != "tool_error":
+        return kind
     if not low:
         return "tool_error"
     for needle, bucket in _TEXT_HINTS:
@@ -201,6 +251,7 @@ def record(
                 }, ensure_ascii=False)
         except (TypeError, ValueError):
             trace_json = ""
+        trace_json = scrub(trace_json)
         row = (
             db.now(),
             int(user_id) if user_id is not None else None,
@@ -213,15 +264,15 @@ def record(
             _clip(phase, 16),
             _clip(tool_name, 64) or "unknown",
             _clip(call_id, 128),
-            _clip(arguments, ARGUMENTS_MAX),
+            scrub(_clip(arguments, ARGUMENTS_MAX)),
             classify(error, kind=kind, name=tool_name),
-            _clip(error, ERROR_MAX),
+            scrub(_clip(error, ERROR_MAX)),
             trace_json,
             # A traceback's last lines name the exception; keep those.
-            str(exception or "")[-EXCEPTION_MAX:],
+            scrub(str(exception or "")[-EXCEPTION_MAX:]),
             int(latency_ms) if latency_ms is not None else None,
-            _clip(reasoning, REASONING_MAX),
-            _clip(user_text, USER_TEXT_MAX),
+            scrub(_clip(reasoning, REASONING_MAX)),
+            scrub(_clip(user_text, USER_TEXT_MAX)),
         )
         with db.tx() as conn:
             cur = conn.execute(
@@ -239,6 +290,7 @@ def record(
                     "(SELECT id FROM tool_failures ORDER BY id DESC LIMIT 1 OFFSET ?)",
                     (RETENTION_ROWS,),
                 )
+                conn.execute("DELETE FROM tool_failures WHERE created_at < ?", (_hours_ago(RETENTION_DAYS * 24),))
         return new_id
     except Exception:
         logger.debug("tool failure log skipped", exc_info=True)
@@ -351,7 +403,9 @@ GUIDE = (
     "is the real tool Fuse proposed back to the model, and error contains the exact corrective "
     "reply — repeated failures where suggestion is set mean the model ignored the correction. "
     "Group by fingerprint to find common failures. rates counts every call, successes too "
-    "(app/tool_stats.py, no content): by_tool, by_model and by_phase ('direct', 'code' = calls run_code "
+    "(app/tool_stats.py, no content): by_tool, by_model, by_family (the model without its route), by_mode (chat, "
+    "coding, code_only), by_agent (main, sub, auto, assistant), by_os (the host's, for host tools), by_source and "
+    "by_phase ('direct', 'code' = calls run_code "
     "snippets made, 'code_bg' = calls made after a snippet moved to the background) with failure_rate = "
     "error / (ok + error + exit) and exit_rate = exit / the same (exit: a command that ran and exited non-zero, "
     "kind its exit code's bucket, 127 = command not found); refused = helper calls run_code refused before they "
@@ -362,7 +416,12 @@ GUIDE = (
     "environment, limit, user or cascade: who most likely has to act, by kind; a heuristic), per model its count, "
     "that model's calls of the tool and the rate, and spread (all_models: every model that used the tool hit it, "
     "so suspect Fuse, the tool or the shared prompt; some_models: those models or how they are prompted; "
-    "one_model_used_it: no comparison yet); deploys = when each release started running, to compare before and "
+    "one_model_used_it: no comparison yet), repeats (failures the same run had already hit: the model did not act on "
+    "the error; high repeats on unknown_tool or not_in_mode point at a prompt that names a tool it should not), and "
+    "its split by mode and os; moved = calls that went on in the background (their end is a code_bg or job row); "
+    "call_failed = run_code threw because a call failed and the code did not catch it (the call's own row has the "
+    "cause); not_in_mode = a code-only agent called a file or shell tool directly; truncated_call = the reply was cut "
+    "off inside a call; judge_denied = the Auto-mode judge refused it (likely_cause policy); deploys = when each release started running, to compare before and "
     "after a fix; notes = what run_code counted beside calls (promise_text = a "
     "call's result used without await, calls_stopped = calls not awaited, helper_shadowed, no_value, value_cut, "
     "kernel_restart, detached, ...) and tips.* = the harness tips models needed (wrap = run_code passing one "

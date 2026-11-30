@@ -23,7 +23,8 @@ from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, t
     ("agent timed out", "upstream_error"),
     # A timed-out permission ask is a denial, not an outage.
     ("Permission request timed out (no user response).", "permission_denied"),
-    ("Permission denied by Jev (Auto mode automation), not by the user.", "permission_denied"),
+    # The Auto-mode judge's refusal is policy, not the user's decision.
+    ("Permission denied by Jev (Auto mode automation), not by the user.", "judge_denied"),
     ("subagent not found", "not_found"),
     # A missing file or path is not_found, not a generic tool_error.
     ("cat: notes.txt: No such file or directory", "not_found"),
@@ -32,6 +33,15 @@ from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, t
     ("vault locked", "vault_locked"),
     ("agent is offline", "unavailable"),
     ("unknown skill", "unknown_skill"),
+    ("Page returned HTTP 404 (not found).", "not_found"),
+    ("edits[0]: old_string is not unique (3 occurrences)", "invalid_arguments"),
+    ("grep: missing closing parenthesis (exit 2)", "invalid_arguments"),
+    ("chat_title option 1 must be text of 1-80 characters", "invalid_arguments"),
+    ("file is larger than 2000000 characters; pass offset and limit to read part of it", "too_large"),
+    ("line 4 is longer than the connector's 64KB read frame; inspect it with grep", "too_large"),
+    ("file is not UTF-8 text (exit 1)", "not_text"),
+    ("image read requires read_binary support; update the connector", "outdated_connector"),
+    ("refusing to use the Fuse temp dir: /tmp/fuse is not a directory owned by this account", "unsafe_temp"),
     ("mystery", "tool_error"),
     ("", "tool_error"),
 ])
@@ -42,6 +52,12 @@ def test_errors_are_bucketed_by_root_cause(text, kind):
 def test_an_explicit_kind_wins_over_the_text():
     assert tool_failures.classify("unknown tool", kind="internal_exception") == "internal_exception"
     assert tool_failures.classify("unknown tool", kind="not-a-kind") == "unknown_tool"
+
+
+def test_a_generic_tool_error_still_reads_the_text_and_a_judges_denial_is_its_own():
+    assert tool_failures.classify("edits[0]: old_string is not unique", kind="tool_error") == "invalid_arguments"
+    assert tool_failures.classify("Permission denied by Jev (Auto mode automation)", kind="permission_denied") == "judge_denied"
+    assert tool_failures.classify("Permission denied by user.", kind="permission_denied") == "permission_denied"
 
 
 def test_run_code_failures_keep_their_kind_whatever_the_output_says():
@@ -106,6 +122,29 @@ def test_old_rows_are_pruned_to_the_retention_window(fresh_db):
         ids = [tool_failures.record(tool_name="t", error=f"e{n}") for n in range(6)]
     assert all(ids)
     assert [r["error"] for r in tool_failures.recent()] == ["e5", "e4", "e3"]
+
+
+def test_rows_older_than_the_age_limit_are_pruned(fresh_db):
+    old = tool_failures.record(tool_name="t", error="old")
+    db.execute("UPDATE tool_failures SET created_at=? WHERE id=?", ("2020-01-01T00:00:00Z", old))
+    with patch.object(tool_failures, "PRUNE_EVERY", 1):
+        tool_failures.record(tool_name="t", error="new")
+    assert [r["error"] for r in tool_failures.recent()] == ["new"]
+
+
+def test_secrets_are_scrubbed_from_every_stored_text(fresh_db):
+    token = "ghp_" + "a1B2c3D4e5" * 3 + "f6G7h8"
+    tool_failures.record(
+        tool_name="run_terminal_command", error=f"auth failed for https://bob:hunter22@git.example.com with {token}",
+        arguments='{"command": "PGPASSWORD=hunter22 psql -c \'select 1\'", "header": "Authorization: Bearer abcdefgh12345"}',
+        trace={"name": "run_terminal_command", "command": "export API_KEY=zzzz9999yyyy"},
+        reasoning=f"use {token}", user_text="my key is sk-proj-" + "Q" * 30,
+    )
+    [row] = tool_failures.recent()
+    stored = " ".join(str(row[k]) for k in ("error", "arguments", "trace", "reasoning", "user_text"))
+    for value in ("hunter22", token, "abcdefgh12345", "zzzz9999yyyy", "Q" * 30):
+        assert value not in stored
+    assert "PGPASSWORD=<secret>" in row["arguments"] and row["trace"]["name"] == "run_terminal_command"
 
 
 def test_recording_never_raises(fresh_db):
