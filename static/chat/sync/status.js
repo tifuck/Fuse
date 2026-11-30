@@ -54,19 +54,16 @@ export function createStatus(ctx) {
       sidebar.threadGone(S.currentId);
       return;
     }
-    if (net.isTransportError(error) || !error?.status) net.markDisconnected();
-    else {
-      S.syncState = "reconnecting";
-      S.syncLabel = "Reconnecting";
-      syncStatus();
-    }
+    // A refused read (5xx, 429) too: only the reconnect path (stream.js
+    // connectSync, with its backoff) reads the thread again and goes live.
+    net.markDisconnected();
   }
 
     function setRunning(repaint = true) {
     const prior = S.streaming;
     S.streaming = Boolean(S.activeRun && ["queued", "running"].includes(S.activeRun.status) && !runIsStopping(S.activeRun));
     document.body.classList.toggle("is-streaming", S.streaming);
-    if (S.streaming || transcript.agentClockLive()) transcript.startLiveClock();
+    if (transcript.clockNeeded()) transcript.startLiveClock();
     else transcript.stopLiveClock();
     const current = sidebar.threadById(S.currentId);
     if (current) current.running = sidebar.currentThreadBusy();

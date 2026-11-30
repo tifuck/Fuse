@@ -1163,6 +1163,12 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     try {
       await sync.flushPending();
     } catch (error) {
+      // An open this superseded no longer ends its own loading state.
+      if (nav === S.navigation) {
+        S.loading = false;
+        composer.syncComposer();
+        if (!S.streaming) turns.drainQueue();
+      }
       sync.showFailure("Start a new chat after the current chat is saved", error);
       return;
     }
