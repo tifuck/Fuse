@@ -13,8 +13,6 @@ function ccTurnLineHtml(msg, latest) {
     const outcome = msg.stopped ? "Stopped" : msg.error ? "Failed" : "";
     const done = outcome ? "" : deps.ccDoneAt(msg.endedAt);
     const still = latest ? deps.ccStillRunningText() : "";
-    const usage = msg.usage || {};
-    const speed = deps.ccGenSpeed(usage.gen_out, usage.gen_ms, usage.gen_est > 0);
     let plus = 0, minus = 0, failed = 0, calls = 0;
     const files = new Set();
     (msg.tools || []).forEach((trace) => {
@@ -40,7 +38,7 @@ function ccTurnLineHtml(msg, latest) {
       calls ? `${calls} ${calls === 1 ? "call" : "calls"}` : "",
       files.size ? `${files.size} ${files.size === 1 ? "file" : "files"} <span class="tail-plus">+${plus}</span>${minus ? ` <span class="tail-minus">−${minus}</span>` : ""}` : "",
       failed ? `<span class="tail-fail">${failed} failed</span>` : "",
-      speed ? `<span class="chat-console-speed" title="${deps.escapeHtml(speed.title)}">${deps.escapeHtml(speed.text)}</span>` : "",
+      msg.model ? `<span class="chat-console-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "",
       done ? deps.escapeHtml(done) : "",
       still ? `${deps.escapeHtml(still)} still running` : "",
     ].filter(Boolean);

@@ -392,6 +392,7 @@ export function createConsoleTheme(runtime) {
     get ccStillRunningText() { return theme.ccStillRunningText; },
     get ccToolClass() { return theme.ccToolClass; },
     get ccTurnVerb() { return theme.ccTurnVerb; },
+    get modelName() { return runtime.modelName; },
     get consoleFreezeThoughtTimes() { return theme.consoleFreezeThoughtTimes; },
     get ccExitMeaning() { return theme.ccExitMeaning; },
     get shellExitCode() { return runtime.shellExitCode; },

@@ -69,7 +69,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-agents > .chat-console-agent[data-open-agent]:not([data-open-agent=""]) > .tail-agent-row:hover { background: var(--tl-soft); }
   & .chat-console-agent.is-running .tail-note-verb, & .chat-console-agent.is-running .tail-note-result { color: var(--tl-ac); }
   & .tail-agent-doing { padding: 0 0.5rem 0.3rem calc(var(--tl-g) + var(--tl-verb) + 1ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); }
-  & .tail-note-meta .chat-console-speed { color: inherit !important; }
 
   /* ---- marks in the gutter: a tick for a notice, a chevron for a line that opens ---- */
   & .chat-notice { display: block !important; margin: 0.15rem 0 !important; padding: 0 !important; border: 0 !important; background: none !important; list-style: none !important; }

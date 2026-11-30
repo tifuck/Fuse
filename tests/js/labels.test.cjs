@@ -174,6 +174,26 @@ test('desktop status line: one word between calls, each line held long enough to
   assert.equal(line().verb, 'Stopping…', 'a stop shows at once');
 });
 
+test('console status line: the token count keeps its place between rounds', async () => {
+  for (const theme of ['console', 'tail']) {
+    let activity = { phase: 'writing' };
+    const status = (await import(`../../static/themes/${theme}/live-status.js`)).create({
+      currentActivity: () => activity, liveElapsedSeconds: () => 5, ccDuration: (ms) => `${ms / 1000}s`,
+      usageInOut: () => null, estimateChars: (text) => Math.ceil(text.length / 4), estimateTrace: () => 0,
+      ccGenSpeed: () => null, toolPresentation: () => ({ running: true }), ccFlat: (text) => text, ccRunningForm: () => null,
+      isSearchTool: () => false, executionState: () => '', liveMeter: null,
+    });
+    const msg = { id: 'm', content: '', reasoning: '', tools: [], segments: [] };
+    const meta = () => status.formatConsoleLiveStatus(msg).meta;
+    assert.equal(meta(), '', `${theme}: nothing to count yet`);
+    msg.content = 'x'.repeat(40);
+    assert.equal(meta(), '(5s, ↓ 10 tokens)', theme);
+    activity = { phase: 'working', current: { id: 't1', name: 'read_file' } };
+    msg.tools.push(activity.current);
+    assert.equal(meta(), '(5s, ↑ 0 tokens)', `${theme}: a new round starts at 0 instead of dropping the count`);
+  }
+});
+
 test('desktop live pane: what the line names, a run_code with the calls its code makes', async () => {
   const dock = (await import('../../static/themes/desktop/live-dock.js')).create({});
   const msg = { tools: [{ id: 'a', name: 'read_file' }, { id: 'b', name: 'run_terminal_command' }, { id: 'c', name: 'run_code' },

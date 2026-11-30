@@ -132,8 +132,6 @@ function ccAgentDoneText(trace) {
     if (Number.isFinite(uses) && uses >= 0 && trace.agent_tool_uses != null) parts.push(uses === 1 ? "1 tool use" : `${uses} tool uses`);
     if (Number.isFinite(tokens) && tokens > 0) parts.push(`${deps.ccTokens(tokens)} tokens`);
     if (Number.isFinite(work) && work >= 0 && trace.agent_work_ms != null) parts.push(deps.ccDuration(Math.max(1000, work)));
-    const speed = deps.ccGenSpeed(trace.agent_gen_out, trace.agent_gen_ms, trace.agent_gen_est > 0);
-    if (speed) parts.push(speed.text);
     return parts.length ? `Done (${parts.join(", ")})` : "Done";
   }
 
@@ -493,14 +491,12 @@ function ccAgentsGroupHtml(agents, live) {
       } else {
         const uses = Number(trace.agent_tool_uses);
         const tokens = Number(trace.agent_tokens);
-        const speed = deps.ccGenSpeed(trace.agent_gen_out, trace.agent_gen_ms, trace.agent_gen_est > 0);
         // A child that never started has no counts: its line says why.
         const reason = presentation.failed && !(uses > 0)
           ? deps.ccClip(deps.ccFlat(deps.providerErrorLine(deps.ccFlat(trace.error || trace.summary)) || "").replace(/^subagent( failed)?:?\s*/i, ""), 90) : "";
         stats = reason ? deps.escapeHtml(reason) : [
           uses > 0 ? deps.escapeHtml(uses === 1 ? "1 tool use" : `${uses} tool uses`) : "",
           tokens > 0 ? `${deps.escapeHtml(deps.ccTokens(tokens))} tokens` : "",
-          speed ? `<span class="chat-console-speed" title="${deps.escapeHtml(speed.title)}">${deps.escapeHtml(speed.text)}</span>` : "",
         ].filter(Boolean).join(", ");
         const ms = hasWork ? work : deps.toolBackground(trace) ? NaN : Number(trace.call_duration_ms ?? trace.duration_ms);
         const took = Number.isFinite(ms) && ms >= 0 ? deps.ccDuration(Math.max(1000, ms)) : "";

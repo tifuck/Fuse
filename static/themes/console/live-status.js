@@ -166,13 +166,14 @@ function formatConsoleLiveStatus(msg, groups, opts) {
     const seconds = Math.max(0, Math.floor(elapsed || 0));
     const round = ensureConsoleRound(msg, status, meter);
     const flow = consoleFlow(status, msg);
+    // Once shown, the clock, the token count and the speed keep their place
+    // for the rest of the turn: a new round starts its count at 0 instead of
+    // dropping it, so the line does not grow and shrink between rounds.
+    const kept = (msg._consoleKept ||= {});
     let tokenText = "";
-    if (flow === "down") {
-      const n = consoleDownTokens(msg, round);
-      if (n) tokenText = `↓ ${formatConsoleCount(n)} tokens`;
-    } else if (flow === "up") {
-      const n = consoleUpTokens(msg, round, meter);
-      if (n) tokenText = `↑ ${formatConsoleCount(n)} tokens`;
+    if (flow) {
+      const n = flow === "down" ? consoleDownTokens(msg, round) : consoleUpTokens(msg, round, meter);
+      if (n || kept.tokens) tokenText = `${flow === "down" ? "↓" : "↑"} ${formatConsoleCount(n)} tokens`;
     }
     // The turn's average, kept moving: its measured calls plus the call still
     // streaming, which the server counts at the turn's own tokens per
@@ -181,12 +182,13 @@ function formatConsoleLiveStatus(msg, groups, opts) {
     const liveMs = Math.max(0, Number(msg && msg.streamMs) || 0);
     const live = liveMs ? Math.max(0, Number(msg.streamGen) || 0) : 0;
     const speed = deps.ccGenSpeed((Number(usage.gen_out) || 0) + live, (Number(usage.gen_ms) || 0) + liveMs,
-      usage.gen_est > 0 || (liveMs > 0 && !(Number(usage.gen_chars) > 0)));
+      usage.gen_est > 0 || (liveMs > 0 && !(Number(usage.gen_chars) > 0))) || kept.speed;
     // "thought for Ns" shows only as the answer starts (ccThinkingState).
     const state = ccThinkingState(msg, status.phase) || liveDescription(msg, status) || ccSpinnerState(status);
     // Claude Code shows the clock once there is something else to show, or
     // after 16s.
-    const clock = tokenText || speed || seconds > 16 ? deps.ccDuration(seconds * 1000) : "";
+    const clock = kept.clock || tokenText || speed || seconds > 16 ? deps.ccDuration(seconds * 1000) : "";
+    Object.assign(kept, { clock: Boolean(clock), tokens: kept.tokens || Boolean(tokenText), speed });
     const parts = [clock, tokenText, speed && speed.text].filter(Boolean);
     // One row: the status is the line's word (the turn's spinner verb while
     // the model only writes), so it costs no width; the counts follow it.
