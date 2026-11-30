@@ -118,6 +118,7 @@ function fillContextCard(pop, card) {
     : "Auto-compact is off";
 }
 
+// The chat whose recount is pending (false: none).
 let contextRecountPending = false;
 
 let _meterDebounce = 0;
@@ -263,7 +264,7 @@ export function createContext(ctx) {
       model: (S.liveMeter && S.liveMeter.model) || S.modelId,
       basis: S.liveMeter?.basis || "visible_transcript_estimate",
       scope: S.liveMeter?.scope || "transcript",
-      refreshing: Boolean(contextRecountPending && S.liveMeter),
+      refreshing: Boolean(contextRecountPending === S.currentId && S.liveMeter),
       provider_usage: S.liveMeter?.provider_usage || null,
       history_info: S.liveMeter?.history_info || null,
       estimated: hasDraft ? true : (fromLive ? Boolean(S.liveMeter.estimated) : true),
@@ -361,7 +362,7 @@ export function createContext(ctx) {
     if (scope === "prompt" && !runActive) return;
     if (scope === "prompt" && meter.run_id && traces.runIsActive(S.activeRun) && meter.run_id !== S.activeRun.id) return;
     const sameRun = !S.liveMeter?.run_id || !S.activeRun?.id || S.liveMeter.run_id === S.activeRun.id;
-    if (scope === "transcript" && runActive && S.liveMeter?.scope === "prompt" && sameRun && !contextRecountPending) return;
+    if (scope === "transcript" && runActive && S.liveMeter?.scope === "prompt" && sameRun && contextRecountPending !== S.currentId) return;
     // Do not carry ownership, calibration or provenance from the previous run
     // into a new snapshot that intentionally omits those fields.
     S.liveMeter = { ...meter, scope };
@@ -404,7 +405,7 @@ export function createContext(ctx) {
       // The browser only has previews, not the retained provider transcript.
       // Keep the last measurement explicitly marked pending until the save's
       // authoritative snapshot arrives instead of inventing a much lower total.
-      contextRecountPending = true;
+      contextRecountPending = S.currentId;
       syncContextMeter();
       return;
     }

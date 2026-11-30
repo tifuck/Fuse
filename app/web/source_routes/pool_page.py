@@ -8,6 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from ... import accounts, db, stats
+from ... import endpoints as endpoints_mod
 from ...security import safe_verify_url
 from ...sources import grok as grok_mod
 from ...sources import chatgpt as chatgpt_mod
@@ -542,6 +543,7 @@ def user_sources(request: Request):
         "sources.html",
         user,
         accounts=visible,
+        endpoints=endpoints_mod.page(user),
         pending=pending,
         pending_interval=interval,
         pending_verify=verify,

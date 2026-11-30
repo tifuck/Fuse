@@ -17,6 +17,10 @@ def _m(name: str):
     return importlib.import_module(f"app.sources.{name}")
 
 
+def _endpoint_rows(user_id):
+    return importlib.import_module("app.endpoints").visible_ids(user_id)
+
+
 def _fn(mod: str, attr: str):
     """Late-bound app.sources.<mod>.<attr>, so the registry imports nothing
     and a patched function is the one called."""
@@ -104,6 +108,15 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         builder="openai_compat:OpenAICompatSource", builtin=False, site=True, catalog_ttl=300.0,
         admin_anchor="/admin/sources#compat",
         context_window=128_000,
+    ),
+    # Inference servers users add themselves (app/endpoints.py), one row each:
+    # rows() says which a user may use; ep/<slug>/ ids route in sources._pick.
+    ProviderSpec(
+        id="endpoint", label="User endpoints", type_label="User endpoint", builder="custom_endpoint:EndpointSource",
+        error_label="Endpoint", builtin=False, warm=False, scan=False, personal=True,
+        user_catalog=lambda user_id: True, rows=_endpoint_rows,
+        title="User endpoints", context_window=32_768, guess=_starts("ep/"), aliases=("endpoint", "endpoints"),
+        admin_anchor="/admin/sources#endpoints",
     ),
     ProviderSpec(
         id="ollama", label="Ollama Cloud", type_label="Ollama Cloud", builder="ollama:OllamaSource",

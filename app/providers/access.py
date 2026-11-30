@@ -11,6 +11,7 @@ class Access:
         self.user_id = user_id
         self._fixed = fixed
         self._states: dict[str, dict] = {}
+        self._rows: dict[str, frozenset] = {}
 
     @classmethod
     def fixed(cls, user_id: int | None, allowed: dict[str, bool]) -> "Access":
@@ -39,3 +40,13 @@ class Access:
 
     def allows(self, type_id: str) -> bool:
         return bool(self.state(type_id)["ok"])
+
+    def row_allowed(self, type_id: str, source_id: int) -> bool:
+        """For a provider with one row per owner (spec.rows): this row is one
+        the user may use. Read once per request, like state()."""
+        spec = registry.get(type_id)
+        if spec is None or spec.rows is None:
+            return True
+        if type_id not in self._rows:
+            self._rows[type_id] = frozenset(spec.rows(self.user_id))
+        return int(source_id) in self._rows[type_id]

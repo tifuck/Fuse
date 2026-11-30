@@ -14,10 +14,21 @@
   <a href="#explabs">Experiential Labs</a>
   <a href="#keyed">API-key providers</a>
   <a href="#compat">OpenAI-compatible</a>
+  {% if endpoints_admin and endpoints_admin.enabled %}<a href="#endpoints">User endpoints</a>{% endif %}
   {% if speech %}<a href="#speech">Speech to text</a>{% endif %}
   <a href="#tts">Text to speech</a>
   <a href="#judge">Permission judge</a>
 </nav>
+
+{% if endpoints_admin and endpoints_admin.enabled %}
+<section class="panel" id="endpoints">
+  <h2>User endpoints</h2>
+  <p class="aside">Inference servers users added. {% if endpoints_admin.approval %}Nobody but the owner can use one until you approve it, and every change waits for approval again; a new secret value under an existing header does not.{% else %}Approval is off (USER_ENDPOINTS_REQUIRE_APPROVAL): an endpoint whose checks pass is approved at once.{% endif %} Turn one off or delete it in All sources.</p>
+  <div data-endpoints-mount="admin"></div>
+  <script type="application/json" id="endpoints-data">{{ endpoints_admin|tojson }}</script>
+  <script src="{{ asset('endpoints.js') }}" defer></script>
+</section>
+{% endif %}
 
 <section class="panel" id="providers">
   <h2>All sources</h2>

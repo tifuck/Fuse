@@ -14,7 +14,7 @@ from ..providers.access import Access
 from .base import ChatResult, Source
 from .chatgpt import CHATGPT_MODELS, ChatGPTSource, ensure_chatgpt_source, refresh_due as chatgpt_refresh_due, user_has_chatgpt
 from .grok import GROK_MODELS, GrokSource, ensure_grok_source, grok_access_state, refresh_due, user_has_grok
-from . import keyed as keyed_mod, llama as llama_mod, ollama as ollama_mod, ollama_access
+from . import custom_endpoint, keyed as keyed_mod, llama as llama_mod, ollama as ollama_mod, ollama_access
 from .llama import LlamaSource
 from .openai_compat import OpenAICompatSource
 from .ollama import DEFAULT_BASE as OLLAMA_BASE, OllamaSource
@@ -429,9 +429,10 @@ def choosable_models(user_id: int, type_ids) -> dict[str, list[str]]:
 
     wanted = set(type_ids)
     out: dict[str, list[str]] = {type_id: [] for type_id in wanted}
+    access = Access(user_id)
     for s in all_enabled():
         spec = registry.get(s.type_id)
-        if s.type_id not in wanted or spec is None:
+        if s.type_id not in wanted or spec is None or not access.row_allowed(s.type_id, s.source_id):
             continue
         if s.type_id == "explabs":
             listed = explabs_models(user_id) or []
@@ -480,6 +481,7 @@ def invalidate_model_cache(source_type: str | None = None) -> None:
         _cache.clear()
         _live.clear()
         llama_mod._models_cache.clear()
+        custom_endpoint.forget()
         ollama_mod._tags_cache.clear()
         ollama_mod._own_tags.clear()
         ollama_access.forget()
@@ -493,6 +495,7 @@ def invalidate_model_cache(source_type: str | None = None) -> None:
         # Their own upstream lists: a changed server URL must not keep
         # advertising the previous server's models until the TTL.
         llama_mod._models_cache.pop(sid, None)
+        custom_endpoint.forget(sid)
         ollama_mod._tags_cache.pop(sid, None)
         for key in [k for k in ollama_mod._own_tags if k[0] == sid]:
             ollama_mod._own_tags.pop(key, None)
@@ -517,7 +520,7 @@ def catalog_unavailable_for(model: str) -> bool:
     if not model:
         # No id (an empty /v1/models listing): any catalog outage explains it.
         return bool(_unavailable_types)
-    if model.startswith("explabs/"):
+    if model.startswith(("explabs/", custom_endpoint.PREFIX)):
         return False
     if model.startswith("devin/") or model.startswith("devin-"):
         return "devin" in _unavailable_types
@@ -545,7 +548,8 @@ def catalog_unavailable_for(model: str) -> bool:
 
 
 def _sources(access: Access, enabled: list[Source] | None = None) -> list[Source]:
-    return [s for s in (all_enabled() if enabled is None else enabled) if access.allows(s.type_id)]
+    return [s for s in (all_enabled() if enabled is None else enabled)
+            if access.allows(s.type_id) and access.row_allowed(s.type_id, s.source_id)]
 
 
 def _listing_rows(access: Access) -> tuple[list, dict[int, list]]:
@@ -554,6 +558,7 @@ def _listing_rows(access: Access) -> tuple[list, dict[int, list]]:
     rows, creds = _enabled_rows()
     for row in rows:
         access.allows(row["type"])
+        access.row_allowed(row["type"], row["id"])
     return rows, creds
 
 
@@ -685,6 +690,10 @@ async def _pick(model: str, *, user_id: int | None, access: Access) -> tuple[Sou
     from . import openrouter as openrouter_mod
     from . import explabs as explabs_mod
 
+    if model.startswith(custom_endpoint.PREFIX):
+        from .. import endpoints
+
+        return await endpoints.pick(model, user_id)
     if model.startswith(explabs_mod.PUBLIC_PREFIX):
         for src in await asyncio.to_thread(all_enabled, lazy=True):
             if src.type_id == "explabs":
@@ -785,6 +794,10 @@ def pool_denial(model: str, user_id: int, access: Access) -> str | None:
     pick() resolves such ids to None (a disabled credential must not keep
     serving), so without this a user whose account was disabled mid-session
     saw "Unknown model" with nothing to reconnect."""
+    if model.startswith(custom_endpoint.PREFIX):
+        from .. import endpoints
+
+        return endpoints.denial(model) if endpoints.enabled() else None
     enabled = {s.type_id for s in all_enabled()}
     # Detection order mirrors pick()'s, so an id two pools could claim denies
     # as the one pick would have resolved it to.
@@ -831,6 +844,7 @@ async def models_by_source(*, user_id: int | None = None, access: Access | None 
             "name": s.name,
             "label": PROVIDER_LABELS.get(s.type_id, s.name),
             "models": names,
+            **(s.listing(user_id) if s.type_id == custom_endpoint.TYPE else {}),
         }
         for s, names in zip(sources, results)
     ]

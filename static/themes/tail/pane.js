@@ -24,6 +24,15 @@ export function create(deps) {
   // A call inside another call's output opens in place, not in the pane.
   const paneCalls = () => [...root.querySelectorAll("li.chat-step.is-console-call.is-console-expanded")]
     .filter((li) => !li.parentElement.closest(".chat-console-full"));
+  // The pane shows one call, the one opened last: any other drawn open (a
+  // layout switch, a reply drawn later, both restored open) closes.
+  let current = "";
+  function keepOne() {
+    const open = paneCalls();
+    const keep = open.find((li) => li.dataset.step === current) || open[open.length - 1];
+    open.forEach((li) => { if (li !== keep) closeCall(li); });
+    return keep;
+  }
 
   function closeCall(li) {
     li.classList.remove("is-console-expanded");
@@ -210,7 +219,8 @@ export function create(deps) {
     const li = target.closest("li.chat-step.is-console-call");
     if (!li || !root.contains(li) || li.parentElement.closest(".chat-console-full")) return;
     if (li.classList.contains("is-console-expanded")) {
-      paneCalls().forEach((other) => { if (other !== li) closeCall(other); });
+      current = li.dataset.step;
+      keepOne();
       if (shown() !== "output") show("output", !shown());
     } else if (shown() === "output" && byCall && !paneCalls().length) hide();
   });
@@ -230,7 +240,7 @@ export function create(deps) {
   let queued = false;
   function sync() {
     queued = false;
-    const open = paneCalls().length;
+    const open = Boolean(keepOne());
     if (!shown() && open) show("output", true);
     else if (shown() === "output" && byCall && !open) hide();
     // The list is drawn only where it shows; opening its tab draws it (show).

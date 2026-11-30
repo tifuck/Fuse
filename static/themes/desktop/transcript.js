@@ -244,7 +244,7 @@ function markerBlockHtml(block) {
 // Background results handed to the model mid-reply: the same rows a wake
 // turn shows for them (consoleAutoStepsHtml), at the point they landed.
 function deliveryBlockHtml(block, msg) {
-    const steps = deps.consoleAutoStepsHtml({ id: `${msg.id || ""}-d${block.segmentIndex}`, autoSteps: deps.deliveryTraces(block.text) });
+    const steps = deps.consoleAutoStepsHtml({ id: `${msg.id || ""}-d${block.segmentIndex}`, autoSteps: deps.deliveryTraces(block.text), stepOpen: msg.stepOpen });
     return `<div class="chat-auto-steps is-delivery" data-delivery="${block.segmentIndex}" role="group" aria-label="Background results"${steps ? "" : " hidden"}>` +
       `<ol class="chat-timeline">${steps}</ol></div>`;
   }
@@ -718,7 +718,10 @@ function updateAssistant(article, msg, live) {
     if (turnLine) {
       foot.hidden = false;
       // Focusable so a tap on it shows a touch screen its actions (column.css).
-      meta.innerHTML = `<span class="chat-console-turn" tabindex="-1">${turnLine}</span>`;
+      // Drawn again only when it changed: a new line drops its buttons' state
+      // and a tapped line's focus.
+      const html = `<span class="chat-console-turn" tabindex="-1">${turnLine}</span>`;
+      if (meta._html !== html) { meta._html = html; meta.innerHTML = html; }
     } else if (!foot.hidden) {
       foot.hidden = true;
     }

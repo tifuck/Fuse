@@ -555,6 +555,160 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
 .sources-page section > .panel:has(> .empty:only-child) { padding: 0.55rem 0.85rem; background: transparent; border-style: dashed; }
 .sources-page section > .panel > .empty:only-child { font-size: var(--fs-sm); }
 
+/* —— User endpoints (static/endpoints.js) ——
+   The user's own inference servers as cards (status, checks, sharing,
+   models), the ones others share with them, the setup wizard and the
+   admin's approval queue. */
+.ep-root { display: flex; flex-direction: column; gap: 0.85rem; min-width: 0; }
+.ep-root .callout { margin: 0; }
+.ep-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.ep-bar .pool-sub { margin: 0; }
+.ep-list { display: grid; gap: 0.75rem; min-width: 0; }
+.ep-card { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.ep-card:not(.panel) { padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.ep-card .callout { margin: 0; }
+.ep-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.6rem 1rem; }
+.ep-card-id { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.ep-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.55rem; margin: 0; font: 600 1rem/1.3 var(--mono); overflow-wrap: anywhere; }
+.ep-meta { margin: 0; color: var(--mute); font: 0.74rem/1.45 var(--mono); overflow-wrap: anywhere; }
+.ep-status { margin: 0; font-size: var(--fs-sm); line-height: 1.45; }
+.ep-status.is-fault { color: var(--fault); }
+.ep-note { margin: 0; color: var(--mute); font-size: var(--fs-sm); line-height: 1.45; }
+.ep-dim { color: var(--mute); }
+.ep-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.ep-section { display: grid; gap: 0.5rem; min-width: 0; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.ep-label {
+  margin: 0;
+  color: var(--mute);
+  font: 500 0.66rem/1.2 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ep-checks { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.ep-checks li { display: grid; grid-template-columns: 1rem 4.5rem minmax(0, 1fr); align-items: baseline; gap: 0.5rem; }
+.ep-check-mark { font-weight: 700; text-align: center; }
+.ep-checks .is-ok .ep-check-mark { color: var(--ok); }
+.ep-checks .is-fail .ep-check-mark { color: var(--fault); }
+.ep-checks .is-warn .ep-check-mark { color: var(--brass); }
+.ep-check-detail { color: var(--mute); overflow-wrap: anywhere; }
+.ep-checks-box { display: grid; gap: 0.5rem; }
+/* Who can use it: one choice of three, saved on change. */
+.ep-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.ep-seg label {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0 0.85rem;
+  border-radius: var(--radius-sm);
+  color: var(--mute);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.ep-seg label:hover { color: var(--mist); }
+.ep-seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.ep-seg label:has(input:checked) { background: var(--raise); color: var(--mist); box-shadow: inset 0 -2px 0 var(--brass); }
+.ep-seg label:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ep-seg label:has(input:disabled) { opacity: 0.55; cursor: default; }
+.ep-picked { display: grid; gap: 0.5rem; }
+.ep-invite { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.ep-invite input { flex: 1 1 14rem; width: auto; min-width: 0; }
+.ep-invite .btn { height: auto; min-height: 2.4rem; }
+.ep-people { display: grid; margin: 0; padding: 0; list-style: none; }
+.ep-people li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.75rem; min-height: 2.75rem; padding: 0.3rem 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.ep-people li:first-child { border-top: 0; }
+.ep-person { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; min-width: 0; }
+label.ep-switch { flex-direction: row; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin: 0; padding-right: 0.25rem; color: var(--mist); font-size: var(--fs-sm); cursor: pointer; }
+.ep-models > summary,
+.ep-hidden > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  min-height: 2.75rem;
+  color: var(--mist);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.ep-models > summary::-webkit-details-marker,
+.ep-hidden > summary::-webkit-details-marker { display: none; }
+.ep-models > summary::before,
+.ep-hidden > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 0.15rem;
+  border-right: 1.5px solid var(--mute);
+  border-bottom: 1.5px solid var(--mute);
+  transform: rotate(-45deg);
+  transition: transform var(--dur-1) var(--ease-snap);
+}
+.ep-models[open] > summary::before,
+.ep-hidden[open] > summary::before { transform: rotate(45deg); }
+.ep-models { border-top: 1px solid var(--line); margin-bottom: -0.35rem; }
+.ep-models-body { padding-bottom: 0.5rem; }
+.ep-model-list { display: grid; margin: 0; padding: 0; list-style: none; }
+label.ep-model { flex-direction: row; align-items: center; gap: 0.65rem; min-height: 2.75rem; margin: 0; border-top: 1px solid var(--line); color: var(--mist); cursor: pointer; }
+.ep-model-name { min-width: 0; font: 0.8rem/1.3 var(--mono); overflow-wrap: anywhere; }
+.ep-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 1.25rem; margin: 0; font-size: var(--fs-sm); }
+.ep-facts dt { color: var(--mute); }
+.ep-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ep-facts code { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.ep-plain { margin: 0; padding: 0; list-style: none; }
+/* The wizard and the dialogs endpoints.js opens. */
+.ep-dialog.is-wide { width: min(40rem, calc(100% - 2rem)); }
+.ep-dialog-body { display: flex; flex-direction: column; gap: 0.85rem; margin: 0.95rem 0 1.1rem; }
+.ep-dialog-body .callout { margin: 0; }
+.ep-dialog-body h2:focus { outline: none; }
+.ep-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.45rem; }
+label.ep-tile {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--mist);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+label.ep-tile:hover { background: color-mix(in srgb, var(--mist) 4%, transparent); }
+label.ep-tile:has(input:checked) { border-color: color-mix(in srgb, var(--brass) 55%, transparent); background: color-mix(in srgb, var(--brass) 7%, transparent); }
+.ep-tile input { flex: none; width: 0.95rem; height: 0.95rem; margin: 0; padding: 0; accent-color: var(--brass); }
+.ep-auth-fields { display: flex; flex-direction: column; gap: 0.75rem; }
+.ep-hrows { display: grid; gap: 0.45rem; }
+.ep-hrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto auto; align-items: center; gap: 0.4rem; }
+label.ep-hsecret { margin: 0; font-size: var(--fs-sm); white-space: nowrap; }
+.ep-test-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.ep-test { display: grid; gap: 0.6rem; }
+.ep-warn-text { margin: 0; color: var(--mist); font-size: 0.95rem; line-height: 1.5; }
+label.ep-ack { min-height: 2.75rem; font-size: var(--fs-md); }
+@media (max-width: 36rem) {
+  .ep-hrow { grid-template-columns: minmax(0, 1fr) auto; }
+  .ep-hrow :is(.ep-hname, .ep-hval) { grid-column: 1 / -1; }
+  .ep-facts { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
+  .ep-facts dd { margin-bottom: 0.45rem; }
+}
+@media (pointer: coarse) {
+  :is(.ep-root, .ep-dialog) .btn.sm { height: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.ep-models, .ep-hidden) > summary::before { transition: none; }
+}
+
 /* —— Models ——
    Tabs carry the counts, a finder filters every family, each family folds,
    and long families show twelve ids until asked for the rest. */

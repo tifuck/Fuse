@@ -145,7 +145,8 @@ export function createSpinners(ctx) {
 
     function anyRunningOfKind(kind) {
     const match = (item) => threadIsRunning(item) && (kind === "project" ? item.kind === "project" : item.kind !== "project");
-    return S.threads.some(match) || S.archivedThreads.some(match) || S.searchThreads.some(match) || S.searchArchived.some(match);
+    if (S.threads.some(match) || S.archivedThreads.some(match)) return true;
+    return Boolean(S.historyQuery.trim()) && (S.searchThreads.some(match) || S.searchArchived.some(match));
   }
 
     function stopRunSpinClock() {

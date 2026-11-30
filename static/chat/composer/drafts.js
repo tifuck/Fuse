@@ -57,6 +57,12 @@ export function createDrafts(ctx) {
   // or event can predate it.
   const inflight = new Map();
   const saving = (wire) => pending.has(wire) || inflight.has(wire);
+  // Wire -> when its last save came back (performance.now()): a snapshot
+  // read begun before then can predate it.
+  const landed = new Map();
+  // Wire -> the text of this tab's last save until its own draft.updated
+  // arrives: events come in order, so another device's before it is older.
+  const unechoed = new Map();
 
   function flushDraft(wire, keepalive = false) {
     window.clearTimeout(timers.get(wire));
@@ -68,13 +74,17 @@ export function createDrafts(ctx) {
     const send = (sends.get(wire) || 0) + 1;
     sends.set(wire, send);
     inflight.set(wire, send);
+    unechoed.set(wire, text.trim() ? text : "");
     net.api("/chat/drafts", { method: "PUT", keepalive, body: JSON.stringify({ key: wire, text, origin }) }).catch(() => {
       // Offline or refused: retry unless newer text is queued or was sent
       // since; resending this older text would overwrite it.
       if (pending.has(wire) || sends.get(wire) !== send) return;
       pending.set(wire, text);
       timers.set(wire, window.setTimeout(() => flushDraft(wire), 5000));
-    }).finally(() => { if (inflight.get(wire) === send) inflight.delete(wire); });
+    }).finally(() => {
+      landed.set(wire, performance.now());
+      if (inflight.get(wire) === send) inflight.delete(wire);
+    });
   }
 
   if (S.drafts) {
@@ -107,15 +117,20 @@ export function createDrafts(ctx) {
     input.syncEmptyComposer();
   }
 
-  // Another device changed one draft. A local edit still being saved wins.
-  function applyRemoteDraft(wire, text) {
+  // A draft changed (`from`: the saving tab's origin). A local edit still
+  // being saved, or saved after it, wins.
+  function applyRemoteDraft(wire, text, from) {
+    if (from === origin) {
+      if (unechoed.get(wire) === (text || "")) unechoed.delete(wire);
+      return;
+    }
     if (wire.startsWith(STASH)) {
       if (text) S.stash.set(wire, text);
       else S.stash.delete(wire);
       input.syncComposer();
       return;
     }
-    if (saving(wire)) return;
+    if (saving(wire) || unechoed.has(wire)) return;
     const key = wire === "" ? null : wire;
     S.drafts.remote(key, text || "");
     showDraft(key);
@@ -123,8 +138,9 @@ export function createDrafts(ctx) {
     sidebar.renderHistory();
   }
 
-  // Full snapshot (/chat/sync): the server's set replaces every saved draft.
-  function acceptDrafts(map) {
+  // Full snapshot (/chat/sync, read from `since`, performance.now()): the
+  // server's set replaces every saved draft but those saved since.
+  function acceptDrafts(map, since) {
     if (!map || typeof map !== "object") return;
     S.stash = new Map(Object.entries(map).filter(([wire, text]) => wire.startsWith(STASH) && text));
     input.syncComposer();
@@ -133,7 +149,9 @@ export function createDrafts(ctx) {
     const keys = new Set(["", ...[...S.drafts.keys()].map((key) => key ?? "")]);
     Object.keys(map).forEach((wire) => { if (!wire.startsWith(STASH)) keys.add(wire); });
     keys.forEach((wire) => {
-      if (saving(wire)) return;
+      if (unechoed.get(wire) === String(map[wire] || "")) unechoed.delete(wire);
+      if (saving(wire) || landed.get(wire) > since) return;
+      unechoed.delete(wire);
       const key = wire === "" ? null : wire;
       S.drafts.remote(key, String(map[wire] || ""));
       showDraft(key);
@@ -141,9 +159,21 @@ export function createDrafts(ctx) {
     });
   }
 
+  // A deleted chat's drafts went with it on the server: a save still queued
+  // or retrying for it must not bring one back.
+  function forgetDraft(key) {
+    const wire = String(key ?? "");
+    window.clearTimeout(timers.get(wire));
+    timers.delete(wire);
+    pending.delete(wire);
+    unechoed.delete(wire);
+    sends.set(wire, (sends.get(wire) || 0) + 1);
+  }
+
   return {
     acceptDrafts,
     applyRemoteDraft,
+    forgetDraft,
     persist,
   };
 }

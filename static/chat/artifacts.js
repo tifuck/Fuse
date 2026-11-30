@@ -601,7 +601,7 @@ export function createArtifacts(ctx) {
     if (prior.identifier !== identifier) metaTag = "";
     if (!opts.keepMode || S.artifactMode === "list") S.artifactMode = "preview";
     S.artifactSourceLoaded = "";
-    if (S.artifactSource && S.artifactMode !== "source") S.artifactSource.textContent = "";
+    if (S.artifactSource && (S.artifactMode !== "source" || prior.identifier !== identifier)) S.artifactSource.textContent = "";
     const meta = refreshMeta(gen, false);
     if (!S.artifactOpen) setArtifactOpen(true);
     loadFrame(false);
@@ -685,10 +685,14 @@ export function createArtifacts(ctx) {
     syncArtifactUi();
   }
 
+  // Source and diff loads share the one <pre>: only the newest ask fills it.
+  let sourceSeq = 0;
+
   async function loadArtifactSource(diffFrom) {
     const cur = S.currentArtifact;
     if (!cur || !cur.identifier) return;
     const gen = S.generation;
+    const seq = ++sourceSeq;
     const ver = cur.version || "";
     const key = cur.identifier + ":" + ver + (diffFrom ? ":diff" + diffFrom : "");
     if (S.artifactSourceLoaded === key) return;
@@ -698,7 +702,7 @@ export function createArtifacts(ctx) {
       : `${base}/source${ver ? `?v=${encodeURIComponent(ver)}` : ""}`;
     const res = await fetch(url, { credentials: "same-origin" });
     const text = await res.text();
-    if (gen !== S.generation || !S.currentArtifact || key !== S.currentArtifact.identifier + ":" + (S.currentArtifact.version || "") + (diffFrom ? ":diff" + diffFrom : "")) return;
+    if (seq !== sourceSeq || gen !== S.generation || !S.currentArtifact || key !== S.currentArtifact.identifier + ":" + (S.currentArtifact.version || "") + (diffFrom ? ":diff" + diffFrom : "")) return;
     if (!res.ok) throw new Error("Could not load source");
     S.artifactSourceLoaded = key;
     if (!S.artifactSource) return;

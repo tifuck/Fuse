@@ -45,7 +45,7 @@ function turnActionsHtml(msg, latest) {
     const shown = TURN_ACTIONS.filter(([kind]) => kind === "copy" || (kind === "speak" ? Boolean(window.FuseChatSpeak)
       : !msg.noActions && (kind !== "fork" || latest)));
     const buttons = shown.map(([kind, label, icon]) =>
-      `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${label}" title="${label}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${icon}</svg></button>`).join("");
+      `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${label}" title="${label}"${kind === "speak" ? ` aria-pressed="${Boolean(window.FuseChatSpeak.playing?.(msg.id))}"` : ""}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${icon}</svg></button>`).join("");
     return `<span class="dk-acts">${buttons}</span>`;
   }
 // When the reply ended ("just now", "5m ago"); the full time in its title.
@@ -106,13 +106,9 @@ function ccRunning(trace) {
   }
 
 function ccSince(trace) {
-    if (!trace._since) {
-      const started = Number(trace.started_ms);
-      trace._since = Number.isFinite(started) && started > 0
-        ? started
-        : Date.now() - Math.max(0, Number(trace.elapsed_ms) || 0);
-    }
-    return trace._since;
+    const started = Number(trace.started_ms);
+    if (Number.isFinite(started) && started > 0) return started;
+    return (trace._since ||= Date.now() - Math.max(0, Number(trace.elapsed_ms) || 0));
   }
 
 function ccHeadline(items, msg) {
@@ -187,11 +183,18 @@ function syncWorkClocks() {
 // count remembers when it last changed and a rebuilt line resumes the roll
 // where it was (negative delay) instead of starting it over.
 const ROLL_MS = 420;
+// shortcut: the oldest changed counts go past this many; one that changes
+// again after that draws its new value without the roll.
+const ROLL_KEEP = 500;
 const rolledCounts = new Map();
 function rollingCountHtml(id, n) {
     const now = Date.now();
     const seen = rolledCounts.get(id);
-    if (!seen || seen.n !== n) rolledCounts.set(id, { n, from: seen ? seen.n : null, at: now });
+    if (!seen || seen.n !== n) {
+      rolledCounts.delete(id);
+      rolledCounts.set(id, { n, from: seen ? seen.n : null, at: now });
+      if (rolledCounts.size > ROLL_KEEP) rolledCounts.delete(rolledCounts.keys().next().value);
+    }
     const roll = rolledCounts.get(id);
     const age = now - roll.at;
     if (roll.from === null || age >= ROLL_MS) return `<b>${n}</b>`;

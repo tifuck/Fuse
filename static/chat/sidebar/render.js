@@ -78,7 +78,8 @@ function listUnits(blocks, historyListHtml) {
   const units = [];
   between.forEach((html, k) => {
     if (html) units.push({ key: "html:" + html, sig: "", draw: () => html });
-    if (k < rows.length) units.push({ key: rowKey(rows[k].block), sig: JSON.stringify(rows[k].block), draw: rows[k].draw });
+    // The age clock keeps a drawn row's age text current (refreshAgeChips).
+    if (k < rows.length) units.push({ key: rowKey(rows[k].block), sig: JSON.stringify(rows[k].block, (key, value) => (key === "age" && value ? { ...value, text: "" } : value)), draw: rows[k].draw });
   });
   return units;
 }
@@ -509,6 +510,10 @@ export function createRender(ctx) {
   }
 
     function resetSearchLists() {
+    window.clearTimeout(S.searchTimer);
+    if (searchRead) searchRead.abort();
+    searchRead = null;
+    S.searchGen += 1;
     S.searchActiveQuery = "";
     S.searchThreads = [];
     S.searchArchived = [];

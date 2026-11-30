@@ -41,11 +41,10 @@ function ensureConsoleRound(msg, status, meter = deps.liveMeter) {
     // After a tool round the first new tokens are already on the message
     // when we notice the switch. Keep the origin snapshotted when tools began.
     const keepOrigin = prev && flow === "down" && String(prev.key).startsWith("up|");
-    if (prev) {
-      delete msg.streamOut;
-      delete msg.streamGen;
-      delete msg.streamMs;
-    }
+    // The server sends its count of the streaming call only once it is not
+    // zero: after a call (a new trace) the one on the message is the last
+    // call's until the next call's first tokens replace it.
+    const sameCall = prev && String(prev.key).split("|")[1] === key.split("|")[1];
     const meterUsed = meter && typeof meter.used === "number" ? Math.max(0, Math.round(Number(meter.used) || 0)) : 0;
     msg._consoleRound = {
       key,
@@ -53,6 +52,7 @@ function ensureConsoleRound(msg, status, meter = deps.liveMeter) {
       reasoning: keepOrigin ? prev.reasoning : (prev ? String((msg && msg.reasoning) || "").length : 0),
       usageOut: keepOrigin ? prev.usageOut : (prev && split ? split.out : 0),
       meterUsed: keepOrigin ? prev.meterUsed : meterUsed,
+      staleOut: !prev ? null : sameCall ? prev.staleOut : msg.streamOut,
     };
     return msg._consoleRound;
   }
@@ -70,7 +70,7 @@ function consoleDownTokens(msg, round) {
       String((msg && msg.content) || "").slice(round.content)
       + String((msg && msg.reasoning) || "").slice(round.reasoning)
     );
-    const fromServer = Math.max(0, Math.round(Number(msg && msg.streamOut) || 0));
+    const fromServer = msg && msg.streamOut !== round.staleOut ? Math.max(0, Math.round(Number(msg.streamOut) || 0)) : 0;
     let down = Math.max(grown, fromServer);
     const split = deps.usageInOut(msg && msg.usage);
     if (split && split.out > round.usageOut) down = Math.max(down, split.out - round.usageOut);

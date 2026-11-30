@@ -7,6 +7,9 @@ let permsMenuEl = null;
 
 let threadPermData = null;
 
+// The chat threadPermData was read for.
+let threadPermFor = null;
+
 let permsFilter = "";
 
 const PERMS_ICON_X = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
@@ -37,8 +40,14 @@ function autoJudgeText(judge) {
 
 const PERMS_TAGS = { temp: "temp", work: "workspace", session: "this chat", host: "always" };
 
+// The last read is another chat's until this chat's own lands.
+function permData() {
+  return threadPermFor === S.currentId ? threadPermData : null;
+}
+
 function permHostList() {
-  return Array.isArray(threadPermData && threadPermData.hosts) ? threadPermData.hosts : [];
+  const data = permData();
+  return Array.isArray(data && data.hosts) ? data.hosts : [];
 }
 
 // Middle-truncate paths: the leading directories give way first so the
@@ -65,7 +74,7 @@ function permRowHtml(row) {
 function paintPermsList() {
   const listEl = permsMenuEl && permsMenuEl.querySelector("[data-perms-list]");
   if (!listEl) return;
-  if (!threadPermData) {
+  if (!permData()) {
     listEl.innerHTML = `<p class="chat-perms-empty">${S.currentId ? "Loading…" : "Access appears here once the chat starts."}</p>`;
     return;
   }
@@ -249,7 +258,7 @@ export function createMenu(ctx) {
     async function revokePermGrant(btn) {
     const row = btn.closest("[data-perm-grant]");
     const gid = Number(row && row.getAttribute("data-perm-grant"));
-    if (!gid || !threadPermData) return;
+    if (!gid || !permData()) return;
     // Drop the row at once; a failure reloads the real list.
     const neighbour = (row.nextElementSibling && row.nextElementSibling.matches("[data-perm-grant]") && row.nextElementSibling) ||
       (row.previousElementSibling && row.previousElementSibling.matches("[data-perm-grant]") && row.previousElementSibling);
@@ -282,6 +291,7 @@ export function createMenu(ctx) {
       // Another chat opened meanwhile: its mode and pending asks are its own.
       if (id !== S.currentId) return;
       threadPermData = data;
+      threadPermFor = id;
       S.threadBypass = Boolean(threadPermData.bypass);
       S.threadAuto = Boolean(threadPermData.auto);
       autoAvailable = Boolean(threadPermData.auto_available);
@@ -293,16 +303,53 @@ export function createMenu(ctx) {
     } catch (error) {
       if (id !== S.currentId) return;
       const listEl = permsMenuEl && permsMenuEl.querySelector("[data-perms-list]");
-      if (listEl && !threadPermData) listEl.innerHTML = '<p class="chat-perms-empty">Could not load permissions.</p>';
+      if (listEl && !permData()) listEl.innerHTML = '<p class="chat-perms-empty">Could not load permissions.</p>';
     }
   }
 
     // Picks made while an earlier one is still saving; only the newest shows.
     let modeSeq = 0;
 
+  // The owner of the server the chat's model runs on, when another user
+  // shares it (chat_config families[].shared_by); "" otherwise.
+  function sharedOwner() {
+    const family = S.families.find((item) => (item.models || []).some((model) => model.id === S.modelId));
+    return (family && family.shared_by) || "";
+  }
+
+  // Bypass on a shared server lets its owner's model run anything here:
+  // "auto", "ask" or "bypass" as the user answers, null when closed.
+  function askSharedBypass() {
+    const owner = sharedOwner();
+    if (!owner || typeof window.fuseChoose !== "function") return Promise.resolve("bypass");
+    const model = S.modelsById.get(S.modelId);
+    const choices = autoAvailable ? [{ label: "Use Auto", value: "auto" }] : [];
+    choices.push({ label: "Keep asking", value: "ask" }, { label: "Bypass anyway", value: "bypass", danger: true });
+    return window.fuseChoose(
+      `${model ? model.name : S.modelId} runs on a server shared by ${owner}. With Bypass it can run anything on your machines without asking. ` +
+      (autoAvailable ? "Use Auto instead?" : "Keep asking instead?"),
+      choices,
+    );
+  }
+
+  // A shared model picked while Bypass is on: the same question. The
+  // picker (picker/list.js selectModel) calls this and its send waits.
+  S.askOnModelPick = () => {
+    if (!S.threadBypass || !sharedOwner()) return null;
+    return askSharedBypass().then((pick) => (pick === "auto" || pick === "ask" ? setPermMode(pick) : null));
+  };
+
     async function setPermMode(mode) {
     if (mode === permMode()) return;
     if (mode === "auto" && !autoAvailable) return;
+    if (mode === "bypass" && sharedOwner()) {
+      const pick = await askSharedBypass();
+      if (pick !== "bypass") {
+        if (pick === "auto" || pick === "ask") await setPermMode(pick);
+        return;
+      }
+      if (mode === permMode()) return;
+    }
     if (!S.currentId) {
       S.threadBypass = mode === "bypass";
       S.threadAuto = mode === "auto";
@@ -321,11 +368,18 @@ export function createMenu(ctx) {
     // one left. Sent side by side, a quick Bypass, Ask, Bypass reused a
     // revision: the last was refused (409) and the server kept Ask.
     const task = S.saveChain.then(async () => {
+      // Another chat opened while this waited: S.serverRevision is that
+      // chat's, this one's is on its list row.
+      const row = id === S.currentId ? null : S.threads.concat(S.archivedThreads).find((item) => item.id === id);
+      if (id !== S.currentId && !row) throw new Error("The chat closed before its mode was saved.");
       const data = await net.api(`/chat/threads/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ ...body, expected_revision: S.serverRevision }),
+        body: JSON.stringify({ ...body, expected_revision: row ? row.revision : S.serverRevision }),
       });
-      if (id === S.currentId && data && data.revision != null) S.serverRevision = data.revision;
+      if (data && data.revision != null) {
+        if (id === S.currentId) S.serverRevision = data.revision;
+        else if (row) row.revision = data.revision;
+      }
       return data;
     });
     S.saveChain = task.catch(() => {});
@@ -362,7 +416,7 @@ export function createMenu(ctx) {
     set permsFilter(value) { permsFilter = value; },
     get permsMenuEl() { return permsMenuEl; },
     set permsMenuEl(value) { permsMenuEl = value; },
-    get threadPermData() { return threadPermData; },
+    get threadPermData() { return permData(); },
     set threadPermData(value) { threadPermData = value; },
   };
 }

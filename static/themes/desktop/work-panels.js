@@ -131,10 +131,11 @@ export function create(deps) {
       "</div>";
   }
 
-  // The root of the table: the main agent, its state and clock (the chrome
-  // fills its context and clock), then the Running label. Its fold control
-  // is the panel's All / Running switch.
+  // The root of the table: the main agent, its state, context and clock
+  // (chrome.js keeps the last two current), then the Running label. Its fold
+  // control is the panel's All / Running switch.
   function agentMainRowHtml({ state, live, selected, total, expanded }) {
+    const cells = deps.mainRowCells();
     render = { live, finished: Math.max(0, total - live), labelled: false, ref: Math.floor(Date.now() / 1000) + 86400 };
     const fold = `${total} agent${total === 1 ? "" : "s"}`;
     const doing = live ? `Waiting on ${live} subagent${live === 1 ? "" : "s"}` : state === "working" ? "Working" : "Idle";
@@ -144,8 +145,8 @@ export function create(deps) {
       '<span class="dk-ar-st"><span class="chat-agents-dot" aria-hidden="true"></span></span>' +
       '<span class="dk-ar-main"><span class="chat-agents-name">Main</span>' +
       `<span class="chat-agents-meta"><span class="chat-agents-state">${deps.escapeHtml(doing)}</span></span></span>` +
-      '<span class="dk-ar-ctx" data-theme-main-ctx><b>—</b></span>' +
-      '<span class="chat-agents-time" data-theme-main-time></span>' +
+      `<span class="dk-ar-ctx" data-theme-main-ctx>${cells.ctx}</span>` +
+      `<span class="chat-agents-time" data-theme-main-time>${deps.escapeHtml(cells.time)}</span>` +
       "</button>" +
       `<button type="button" class="chat-agents-fold" data-agents-fold aria-expanded="${expanded ? "true" : "false"}" title="${expanded ? "Hide" : "Show"} finished subagents"><span>${fold}</span></button>` +
       "</div>" +

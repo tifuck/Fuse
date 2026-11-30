@@ -7,8 +7,17 @@ function csrfToken() {
   return (el && el.getAttribute("content")) || "";
 }
 
+// Console and Tail's foot button, Desktop's reply action.
+const BUTTONS = '[data-speak], [data-theme-turn-act="speak"]';
+
 export function createSpeak({ picker }) {
   let current = null;
+
+  // A reading belongs to its reply, not to the button that started it: a
+  // repaint, or a return to the chat, draws a new button for the same reply.
+  const keyOf = (btn) => btn.closest("article")?._message?.id || btn;
+  const buttonOf = (run) => (run.btn.isConnected || run.key === run.btn ? run.btn
+    : [...document.querySelectorAll("article")].find((el) => el._message?.id === run.key)?.querySelector(BUTTONS) || run.btn);
 
   function stop() {
     const run = current;
@@ -17,15 +26,21 @@ export function createSpeak({ picker }) {
     run.abort.abort();
     if (run.audio) run.audio.pause();
     if (run.url) URL.revokeObjectURL(run.url);
-    run.btn.setAttribute("aria-pressed", "false");
-    run.btn.classList.remove("is-loading");
+    const btn = buttonOf(run);
+    btn.setAttribute("aria-pressed", "false");
+    btn.classList.remove("is-loading");
   }
 
+  // Whether this reply is being read: a button drawn for it shows it pressed.
+  const playing = (id) => Boolean(current && id && current.key === id);
+
   async function toggle(btn, text) {
-    const again = current && current.btn === btn;
+    const key = keyOf(btn);
+    const again = current && current.key === key;
+    if (again) current.btn = btn;
     stop();
     if (again || !String(text || "").trim()) return;
-    const run = current = { btn, abort: new AbortController(), audio: null, url: "" };
+    const run = current = { key, btn, abort: new AbortController(), audio: null, url: "" };
     btn.setAttribute("aria-pressed", "true");
     btn.classList.add("is-loading");
     try {
@@ -53,5 +68,5 @@ export function createSpeak({ picker }) {
     }
   }
 
-  return { toggle, stop };
+  return { toggle, stop, playing };
 }

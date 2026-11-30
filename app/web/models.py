@@ -398,7 +398,8 @@ def _families(user, groups: list[dict], access: dict, or_state: dict, catalog: d
         available.append(
             {
                 "type": group["type"],
-                "title": _family_title(group),
+                "title": group.get("title") or _family_title(group),
+                "shared_by": group.get("shared_by", ""),
                 "models": _model_rows(group["type"], names, _family_catalog(group["type"], catalog, explabs_catalog)),
             }
         )

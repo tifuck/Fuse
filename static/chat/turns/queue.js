@@ -170,16 +170,30 @@ export function createQueue(ctx) {
     const cause = causeOf(runId);
     if (runId && (S.sendNowRuns.has(runId) || cause === 'send-now')) return;
     if (fromEvent && runId && (S.locallyStoppedRuns.has(runId) || cause === 'stop')) return;
+    const hold = { thread: S.currentId, runId, stopped: Boolean(runId) && !S.locallyStoppedRuns.has(runId), marked: Boolean(runId) && !cause, ids: [] };
     if (runId) {
       S.locallyStoppedRuns.add(runId);
       markCause(runId, 'stop');
     }
     try { S.queuedTurns = readQueue(S.currentId); } catch (_) {}
     const ids = heldIds();
-    for (const item of S.queuedTurns) if (!inFlight.has(item.id)) ids.add(item.id);
+    for (const item of S.queuedTurns) if (!inFlight.has(item.id) && !ids.has(item.id)) { ids.add(item.id); hold.ids.push(item.id); }
     heldMemory.set(String(S.currentId), [...ids]);
     try { for (const id of ids) localStorage.setItem(queueHoldKey() + '.' + id, '1'); } catch (_) {}
     renderQueue();
+    return hold;
+  }
+
+    // A Stop whose cancel failed stopped nothing: undo exactly what its hold added.
+    function releaseStopHold(hold) {
+    if (!hold) return;
+    if (hold.stopped) S.locallyStoppedRuns.delete(hold.runId);
+    if (hold.marked) try { localStorage.removeItem('fuse.chat.queue.cancel.' + hold.runId); } catch (_) {}
+    const ids = heldIds(hold.thread);
+    for (const id of hold.ids) ids.delete(id);
+    heldMemory.set(String(hold.thread), [...ids]);
+    try { for (const id of hold.ids) localStorage.removeItem(queueHoldKey(hold.thread) + '.' + id); } catch (_) {}
+    if (hold.thread === S.currentId) renderQueue();
   }
 
     function persistQueue(item) {
@@ -311,9 +325,16 @@ export function createQueue(ctx) {
     renderQueue();
     queueDraining = true;
     const origin = S.currentId;
+    const gen = S.generation;
     try {
       // A Cancel the server never saw would still send: confirm it first.
       if (unsyncedDeletes.size) await Promise.allSettled([...unsyncedDeletes.values()].map(([thread, id]) => unmirror(thread, id)));
+      if (origin !== S.currentId || gen !== S.generation) {
+        // Another chat opened meanwhile: this item waits for its own chat.
+        inFlight.delete(item.id);
+        renderQueue();
+        return;
+      }
       if ([...unsyncedDeletes.values()].some(([thread]) => thread === origin)) {
         // Still unconfirmed: hold the queue until unmirror's retry lands.
         inFlight.delete(item.id);
@@ -322,7 +343,7 @@ export function createQueue(ctx) {
         renderQueue();
         return;
       }
-      const ok = await send.completeTurn(item.text, item.attachments || [], { queueId: item.id, queueBody: queueBody(item, { release: Boolean(item.immediate) }), follow: opts?.follow !== false });
+      const ok = await send.completeTurn(item.text, item.attachments || [], { queueId: item.id, origin, queueBody: queueBody(item, { release: Boolean(item.immediate) }), follow: opts?.follow !== false });
       inFlight.delete(item.id);
       if (ok) {
         acknowledgeQueuedTurn(origin, item.id);
@@ -398,17 +419,18 @@ export function createQueue(ctx) {
     renderQueue();
     if (traces.runIsActive(S.activeRun) || S.streaming) {
       const origin = S.currentId;
+      const runId = S.activeRun?.id;
       inFlight.add(item.id);
       renderQueue();
-      if (S.activeRun?.id) {
-        S.sendNowRuns.add(S.activeRun.id);
-        markCause(S.activeRun.id, 'send-now');
+      if (runId) {
+        S.sendNowRuns.add(runId);
+        markCause(runId, 'send-now');
       }
       try {
         // The server starts the next queued item as this run ends: it must
         // already know this one goes first.
         await mirror(origin, item, { release: true }).catch(() => {});
-        await send.stopActiveRun("reply");
+        await send.stopActiveRun("reply", runId);
       } finally { inFlight.delete(item.id); }
       if (origin !== S.currentId) return;
       renderQueue();
@@ -446,6 +468,7 @@ export function createQueue(ctx) {
     queueIncomingTurn,
     queueItemSending,
     queueStoreKey,
+    releaseStopHold,
     removeQueuedTurn,
     renderQueue,
     resumeQueue,

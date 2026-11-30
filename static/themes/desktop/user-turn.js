@@ -4,6 +4,7 @@ function renderAutoSteps(msg) {
     const article = document.createElement("article");
     article.className = "chat-turn is-user is-auto-steps";
     article.setAttribute("aria-label", "Background command results");
+    deps.restoreDisclosures(msg);
     const steps = (deps.consoleAutoStepsHtml(msg));
     article.innerHTML = '<div class="chat-auto-steps"><ol class="chat-timeline">' + steps + "</ol></div>";
     article.hidden = !steps;
@@ -25,6 +26,9 @@ function renderAutoSteps(msg) {
         }, () => { if (!open) hang.classList.remove("is-expanded"); });
       } else deps.setToolReveal(reveal, open);
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
+      if (!msg.stepOpen) msg.stepOpen = {};
+      msg.stepOpen[li.dataset.step] = open;
+      deps.saveDisclosures(msg);
       if (open) deps.tailConsoleOutput(li);
     });
     return article;

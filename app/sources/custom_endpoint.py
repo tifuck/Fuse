@@ -1,0 +1,276 @@
+"""EndpointSource: one inference server a user added on Sources
+(app/endpoints.py keeps their lifecycle and decides who may use them).
+
+Model ids are ep/<slug>/<model>. The owner is served by the newest version of
+the endpoint's settings ("latest"); everyone else only by the version an admin
+approved ("approved"). Each version's secret headers are one credential row,
+labelled with the version. Every request goes through endpoint_net (public
+https only, checked where it connects).
+
+A request from anyone but the owner is "borrowed": it carries only the fields
+pool_policy lets out on another user's account and nothing that names its
+sender, and on a chat-only endpoint no tools and none of the caller's system
+prompt either.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+
+import httpx
+
+from .. import accounts
+from ..proxy import UsageStream, openai_chat
+from ..security import limiter
+from . import endpoint_net
+from .base import ChatResult
+from .llama import _public_model_id
+from .pool_policy import strip_borrowed
+
+TYPE = "endpoint"
+PREFIX = "ep/"
+MODELS_TTL = 300.0
+FAILED_TTL = 60.0
+MAX_MODELS = 200
+CONCURRENCY = 8  # requests in flight per endpoint
+QUEUE_WAIT_S = 30.0
+STREAM_MAX_S = 1800.0
+BORROWED_PER_MINUTE = 120
+CHAT_ONLY_PROMPT = "You are a helpful assistant."
+_MODEL_ID = re.compile(r"^[A-Za-z0-9._:@+/-]{1,128}$")
+_MESSAGE_KEYS = frozenset({"role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content"})
+_IDENTIFYING = ("user", "prompt_cache_key", "safety_identifier", "metadata")
+CATALOG_TIMEOUT = httpx.Timeout(15.0, connect=10.0)
+CHAT_TIMEOUT = httpx.Timeout(300.0, connect=15.0)
+
+# (source id, version) -> (fresh until, public ids, public id -> upstream id)
+_catalogs: dict[tuple[int, str], tuple[float, list[str], dict[str, str]]] = {}
+_gates: dict[tuple[int, int], asyncio.Semaphore] = {}
+
+
+def split(model: str) -> tuple[str, str]:
+    """(slug, model) of an ep/<slug>/<model> id, ("", "") otherwise."""
+    if not isinstance(model, str) or not model.startswith(PREFIX):
+        return "", ""
+    slug, _, rest = model[len(PREFIX):].partition("/")
+    return (slug, rest) if slug and rest else ("", "")
+
+
+def forget(source_id: int | None = None) -> None:
+    for key in [k for k in _catalogs if source_id is None or k[0] == source_id]:
+        _catalogs.pop(key, None)
+
+
+def catalog_facts(row: dict) -> tuple[bool | None, int | None]:
+    """(vision, context window) a /models row states, where it states them:
+    llama.cpp's architecture and n_ctx, vLLM's max_model_len, others'
+    context_length."""
+    arch = row.get("architecture") if isinstance(row.get("architecture"), dict) else {}
+    modalities = arch.get("input_modalities")
+    vision = "image" in modalities if isinstance(modalities, list) else None
+    memory = row.get("memory") if isinstance(row.get("memory"), dict) else {}
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    found = [m.get("n_ctx") for m in (memory.get("effective"), memory.get("max")) if isinstance(m, dict)]
+    found += [row.get("max_model_len"), row.get("context_length"), row.get("context_window"), meta.get("n_ctx_train")]
+    window = next((n for n in found if isinstance(n, int) and not isinstance(n, bool) and n > 0), None)
+    return vision, window
+
+
+def chat_only(payload: dict) -> dict:
+    """The request without tools, tool traffic or the caller's system prompt."""
+    out = {k: v for k, v in payload.items() if k not in ("tools", "tool_choice", "parallel_tool_calls")}
+    kept: list[dict] = [{"role": "system", "content": CHAT_ONLY_PROMPT}]
+    for msg in payload.get("messages") or []:
+        if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant"):
+            continue
+        if msg["role"] == "assistant":
+            msg = {k: v for k, v in msg.items() if k != "tool_calls"}
+            if not msg.get("content"):
+                continue
+        kept.append(msg)
+    out["messages"] = kept
+    return out
+
+
+def _gate(source_id: int) -> asyncio.Semaphore:
+    key = (id(asyncio.get_running_loop()), source_id)
+    gate = _gates.get(key)
+    if gate is None:
+        if len(_gates) > 4096:
+            _gates.clear()
+        gate = _gates[key] = asyncio.Semaphore(CONCURRENCY)
+    return gate
+
+
+class EndpointSource:
+    type_id = TYPE
+
+    def __init__(self, row, cfg: dict, creds):
+        self.source_id = row["id"]
+        self.name = row["name"]
+        self.cfg = cfg
+        self.creds = list(creds)
+        self.owner = int(cfg.get("owner") or 0)
+        self.slug = str(cfg.get("slug") or "")
+
+    def version(self, user_id: int | None) -> str | None:
+        """Which settings serve this user: the owner's newest, else the approved ones."""
+        if user_id is not None and int(user_id) == self.owner:
+            return "latest"
+        return "approved" if isinstance(self.cfg.get("approved"), dict) else None
+
+    def borrowed(self, user_id: int | None) -> bool:
+        return user_id is None or int(user_id) != self.owner
+
+    def settings(self, which: str) -> dict:
+        found = self.cfg.get(which)
+        return found if isinstance(found, dict) else {}
+
+    def base(self, which: str) -> str:
+        return str(self.settings(which).get("url") or "").rstrip("/")
+
+    def headers(self, which: str) -> dict:
+        out = {"Content-Type": "application/json", "User-Agent": "Fuse"}
+        for item in self.settings(which).get("headers") or []:
+            out[item["name"]] = item["value"]
+        cred = next((c for c in self.creds if c["label"] == which), None)
+        if cred is not None:
+            secrets = json.loads(accounts.cred_secret(cred) or "{}")
+            out.update({k: v for k, v in secrets.items() if isinstance(k, str) and isinstance(v, str)})
+        return out
+
+    def listing(self, user_id: int | None) -> dict:
+        """The picker family of this endpoint for one user: its name, and its
+        owner's email when someone else runs it."""
+        which = self.version(user_id) or "approved"
+        title = str(self.settings(which).get("name") or self.name)
+        shared_by = str(self.cfg.get("owner_email") or "") if self.borrowed(user_id) else ""
+        return {"title": f"{title} · shared by {shared_by}" if shared_by else title, "shared_by": shared_by}
+
+    async def fetch_catalog(self, which: str) -> tuple[list[str] | None, dict[str, str]]:
+        """(public ids, public id -> upstream id) from GET /models, (None, {}) on failure."""
+        from .. import context_meter, model_caps
+
+        try:
+            r = await endpoint_net.client(CATALOG_TIMEOUT, max_bytes=endpoint_net.CATALOG_BYTES).get(
+                self.base(which) + "/models", headers=self.headers(which))
+            if r.status_code != 200:
+                return None, {}
+            data = r.json()
+        except (httpx.HTTPError, ValueError):
+            return None, {}
+        rows = data.get("data") if isinstance(data, dict) else None
+        names: list[str] = []
+        aliases: dict[str, str] = {}
+        for row in rows if isinstance(rows, list) else []:
+            raw = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(raw, str) or not raw.strip() or len(raw) > 512:
+                continue
+            raw = raw.strip()
+            public = _public_model_id(raw) if raw.lower().endswith(".gguf") or raw.startswith("/") else raw
+            if not _MODEL_ID.match(public):
+                continue
+            pid = f"{PREFIX}{self.slug}/{public}"
+            if pid in aliases:
+                continue
+            aliases[pid] = raw
+            names.append(pid)
+            vision, window = catalog_facts(row)
+            if vision is not None:
+                model_caps.remember(TYPE, pid, vision)
+            if window:
+                context_meter.remember_window(TYPE, pid, window, source_id=self.source_id)
+            if len(names) >= MAX_MODELS:
+                break
+        return names, aliases
+
+    async def models(self, *, user_id: int | None = None) -> list[str]:
+        which = self.version(user_id)
+        if not which:
+            return []
+        key = (self.source_id, which)
+        hit = _catalogs.get(key)
+        if hit and time.time() < hit[0]:
+            return list(hit[1])
+        names, aliases = await self.fetch_catalog(which)
+        if names is None:
+            names, aliases = (hit[1], hit[2]) if hit else ([], {})
+            ttl = FAILED_TTL
+        else:
+            ttl = MODELS_TTL
+        _catalogs[key] = (time.time() + ttl, names, aliases)
+        return list(names)
+
+    def cached_models(self, user_id: int | None) -> list[str]:
+        which = self.version(user_id)
+        hit = _catalogs.get((self.source_id, which)) if which else None
+        return list(hit[1]) if hit else []
+
+    def prepare(self, body: dict, user_id: int | None) -> dict:
+        payload = {k: v for k, v in body.items() if k not in _IDENTIFYING}
+        if self.borrowed(user_id):
+            payload = {k: v for k, v in strip_borrowed(payload).items() if k not in _IDENTIFYING}
+        messages = payload.get("messages")
+        if isinstance(messages, list):
+            payload["messages"] = [
+                {k: v for k, v in m.items() if k in _MESSAGE_KEYS} if isinstance(m, dict) else m for m in messages
+            ]
+        if self.borrowed(user_id) and self.cfg.get("mode") == "chat_only":
+            payload = chat_only(payload)
+        return payload
+
+    async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None,
+                   affinity_id: str | None = None) -> ChatResult:
+        which = self.version(user_id)
+        if not which:
+            return ChatResult(status=403, body={"error": {"message": f"{self.name} is not available to you."}})
+        model = str(body.get("model") or "")
+        public = model if model.startswith(PREFIX) else f"{PREFIX}{self.slug}/{model}"
+        upstream = (_catalogs.get((self.source_id, which)) or (0, [], {}))[2].get(public)
+        if upstream is None:
+            await self.models(user_id=user_id)
+            upstream = (_catalogs.get((self.source_id, which)) or (0, [], {}))[2].get(public)
+        if upstream is None:
+            return ChatResult(status=404, body={"error": {"message": f"{self.name} does not list {public}."}}, model=public)
+        if self.borrowed(user_id) and not limiter.allow(f"endpoint:{self.source_id}:{user_id}", BORROWED_PER_MINUTE, 60):
+            return ChatResult(status=429, body={"error": {"message": f"Too many requests to {self.name}. Wait a minute."}},
+                              model=public, response_headers={"Retry-After": "60"})
+        payload = {**self.prepare(body, user_id), "model": upstream}
+        gate = _gate(self.source_id)
+        try:
+            await asyncio.wait_for(gate.acquire(), QUEUE_WAIT_S)
+        except asyncio.TimeoutError:
+            return ChatResult(status=429, body={"error": {"message": f"{self.name} is busy. Try again shortly."}}, model=public)
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                gate.release()
+
+        try:
+            status, obj, stream, usage, response_headers = await openai_chat(
+                endpoint_net.client(CHAT_TIMEOUT, max_bytes=endpoint_net.CHAT_BYTES),
+                self.base(which) + "/chat/completions", self.headers(which), payload)
+        except BaseException:
+            release()
+            raise
+        if stream is None:
+            release()
+            return ChatResult(status=status, body=obj, usage=usage, model=public, response_headers=response_headers)
+        deadline = time.monotonic() + STREAM_MAX_S
+
+        async def bounded():
+            try:
+                async for chunk in stream:
+                    yield chunk
+                    if time.monotonic() > deadline:
+                        break
+            finally:
+                release()
+                await stream.aclose()
+
+        return ChatResult(status=200, stream=UsageStream(bounded(), usage, cleanup=(stream.aclose,)), model=public)

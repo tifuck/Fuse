@@ -453,6 +453,9 @@ def delete_user(user_id: int, *, actor_id: int) -> str:
         if target["is_admin"] and len(admins) <= 1:
             raise ValueError("last_admin")
         email = target["email"]
+        from . import endpoints
+
+        endpoints.forget_owner(conn, user_id)
         conn.execute(
             "UPDATE credentials SET donated_by=NULL, disabled=1 WHERE donated_by=?",
             (user_id,),

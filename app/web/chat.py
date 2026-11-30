@@ -41,6 +41,7 @@ async def chat_page(request: Request):
             {
                 "type": group["type"],
                 "title": group["title"],
+                "shared_by": group.get("shared_by", ""),
                 "logo": provider_logo_url(group["type"]),
                 "pool": _pool_family(group["type"]),
                 "models": [

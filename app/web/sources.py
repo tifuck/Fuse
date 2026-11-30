@@ -32,6 +32,7 @@ from .source_routes import (
     admin_pages,
     admin_actions,
     keys,
+    endpoints,
     model_choices,
     sign_in,
 )
@@ -106,6 +107,7 @@ router.include_router(explabs.router)
 router.include_router(admin_pages.router)
 router.include_router(admin_actions.router)
 router.include_router(keys.router)
+router.include_router(endpoints.router)
 router.include_router(model_choices.router)
 sign_in.mount({"grok": grok, "chatgpt": chatgpt, "zai": zai, "devin": devin, "kimi": kimi, "mimo": mimo,
                "claude": claude, "cursor": cursor, "nanogpt": nanogpt, "refuseless": refuseless})

@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     code_only_agents: str = "main,general-purpose,explore,plan"
     # Append raw Devin stream frames to data/devin-stream-debug.log.
     fuse_devin_debug: bool = False
+    # Users add their own inference servers on Sources (app/endpoints.py).
+    # Off hides the feature and stops every user endpoint; stored ones stay.
+    user_endpoints_enabled: bool = False
+    # An admin approves each endpoint, and each change to it, before anyone
+    # but its owner may use it. Off: an endpoint whose checks pass is approved.
+    user_endpoints_require_approval: bool = True
+    # Owners may share an approved endpoint with every user, not only people they pick.
+    user_endpoints_allow_share_all: bool = True
 
     # --- Limits and tunables ---
     max_body_bytes: int = 2_097_152
@@ -79,6 +87,9 @@ class Settings(BaseSettings):
     api_rate_per_minute: int = 90
     # Concurrent /v1/chat/completions per user (open streams count until they end).
     api_max_in_flight: int = 16
+    # User endpoints one account may add, and people one endpoint may be shared with.
+    user_endpoints_max_per_user: int = 3
+    user_endpoints_max_invites: int = 50
     # Web searches and page reads leave through the connectors a user picks
     # (Settings › Web search). On: a user who picked none goes out from this
     # server instead. Off: that user has no web tools.
