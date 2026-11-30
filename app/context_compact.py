@@ -239,7 +239,20 @@ def parse_state(raw) -> dict:
         "window_override": _positive_int(data.get("window_override")),
         # Model and reasoning effort of the newest turn a wake turn may continue.
         "effort": _turn_effort(data.get("effort")),
+        # Server-written auto rows a save removed (Undo, Rewind): id and text
+        # hash, so a Redo that brings the same row back keeps its larger cap.
+        "undone_auto": _undone_auto_rows(data.get("undone_auto")),
     }
+
+UNDONE_AUTO_MAX = 20
+
+def _undone_auto_rows(value) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    rows = [{"id": row["id"], "sha": row["sha"]} for row in value
+            if isinstance(row, dict) and isinstance(row.get("id"), str) and len(row["id"]) <= 200
+            and isinstance(row.get("sha"), str) and re.fullmatch(r"[0-9a-f]{64}", row["sha"])]
+    return rows[-UNDONE_AUTO_MAX:]
 
 def _turn_effort(value) -> dict | None:
     if not isinstance(value, dict) or not isinstance(value.get("model"), str):
