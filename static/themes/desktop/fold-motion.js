@@ -48,8 +48,9 @@ function foldInPlace(li, part, open, apply, settle) {
     li._dkFold = run;
     // Following the bottom already keeps the end where it is; pinning too
     // would fight the follow as new output arrives.
+    // A turn gone from the page (another chat opened mid-fold) holds no place.
     const pin = () => {
-      if (!box || !run.held || (box === deps.thread && deps.stickToBottom)) return;
+      if (!box || !run.held || (owner && !owner.isConnected) || (box === deps.thread && deps.stickToBottom)) return;
       if (run.anchor) {
         if (run.anchor.isConnected) box.scrollTop += run.anchor.getBoundingClientRect().top - run.y;
       } else box.scrollTop = box.scrollHeight - run.gap;

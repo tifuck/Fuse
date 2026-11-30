@@ -409,7 +409,7 @@ function dkReportsHtml(traces) {
     );
   }
 
-function dkFinishLineHtml(trace, key) {
+function dkFinishLineHtml(trace, key, open) {
     const tone = dkLedgerTone(trace);
     const monitor = trace.name === "monitor";
     const name = deps.ccFlat(trace.description) || (monitor ? deps.ccFlat(trace.url) : deps.ccFlat(deps.displayCommand(trace))) || (monitor ? "Monitor" : "Command");
@@ -427,8 +427,8 @@ function dkFinishLineHtml(trace, key) {
     }
     return (
       `<li class="chat-step is-dk-finish is-${tone}" data-step="${deps.escapeHtml(key)}"><div class="chat-step-main">` +
-      `<div class="chat-step-head"><button type="button" class="chat-step-toggle dk-finish-line" data-step-toggle aria-expanded="false">${text}</button></div>` +
-      `<div class="chat-step-reveal"><div class="chat-step-reveal-inner"><pre class="chat-console-out is-stdout">${deps.consoleTailHtml(lines, 12, false).html}</pre></div></div></div></li>`
+      `<div class="chat-step-head"><button type="button" class="chat-step-toggle dk-finish-line" data-step-toggle aria-expanded="${open}">${text}</button></div>` +
+      `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner"><pre class="chat-console-out is-stdout">${deps.consoleTailHtml(lines, 12, false).html}</pre></div></div></div></li>`
     );
   }
 
@@ -437,6 +437,7 @@ function dkFinishLineHtml(trace, key) {
 // delivery renders through here, so the same result always looks the same.
 function consoleAutoStepsHtml(msg) {
     const traces = msg.autoSteps || [];
+    const openMap = msg.stepOpen || {};
     const out = [];
     const reports = [];
     let at = -1;
@@ -456,10 +457,10 @@ function consoleAutoStepsHtml(msg) {
         continue;
       }
       if (trace.backgroundResult) {
-        out.push(dkFinishLineHtml(trace, key));
+        out.push(dkFinishLineHtml(trace, key, deps.stepOpenAt(openMap, key)));
         continue;
       }
-      out.push(deps.toolStepHtml(trace, key, false, false, null, { oneLine: true }));
+      out.push(deps.toolStepHtml(trace, key, false, deps.stepOpenAt(openMap, key), openMap, { oneLine: true }));
     }
     if (reports.length) out[at] = dkReportsHtml(reports);
     return out.join("");
