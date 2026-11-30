@@ -45,7 +45,7 @@ function renderAssistant(msg, live) {
       if (open) deps.pauseThreadFollow();
       activityEl.classList.toggle("is-open", open);
       summaryBtn.setAttribute("aria-expanded", String(open));
-      (msg.stepOpen ||= {})["burst-" + activityEl.dataset.activityBlock] = open;
+      (msg.stepOpen ||= {})[activityEl.dataset.burst] = open;
       deps.saveDisclosures(msg);
       if (open) requestAnimationFrame(() => {
         activityEl.querySelectorAll(".is-live-think .chat-think-preview").forEach(body => deps.followThinking(body, true));

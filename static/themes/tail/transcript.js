@@ -129,7 +129,10 @@ function activityBlockHtml(entries, msg, live, blockIndex, showElapsed, turnLive
     const stepLive = turnLive || Boolean(msg.tools_live);
     const steps = stepsHtml ?? activityEntriesHtml(entries, msg, stepLive, key, live);
     // A burst is folded until its line is opened (assistant-disclosure.js).
-    const open = Boolean(msg.stepOpen?.["burst-" + key]);
+    // It is known by its first call (else its first segment), which stays put
+    // when the blocks before it change; its index does not.
+    const burst = "burst-" + (traces[0]?.id || `seg-${entries[0]?.segmentIndex}`);
+    const open = Boolean(msg.stepOpen?.[burst]);
     const summary = burstHtml(traces, stepLive, open, aid);
     const classes = ["chat-activity"];
     if (open || !summary) classes.push("is-open");
@@ -139,7 +142,7 @@ function activityBlockHtml(entries, msg, live, blockIndex, showElapsed, turnLive
     if (!live && msg.stopped) classes.push("is-stopped");
     if (!live && msg.error) classes.push("is-failed");
     return (
-      `<section class="${classes.join(" ")}" data-activity data-activity-block="${key}">` +
+      `<section class="${classes.join(" ")}" data-activity data-activity-block="${key}" data-burst="${deps.escapeHtml(burst)}">` +
       summary +
       `<div class="chat-activity-panel" id="${aid}" role="region" aria-label="Activity details"><div class="chat-activity-panel-inner"><ol class="chat-timeline">${steps}</ol></div></div>` +
       "</section>"
