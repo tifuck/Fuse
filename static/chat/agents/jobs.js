@@ -93,12 +93,12 @@ export function createJobs(ctx) {
     if (!S.jobsListEl) return;
     const owner = S.agentsOpen ? S.agentViewId : "";
     const rows = jobsFor(owner);
-    const sig = owner + "\u001e" + JSON.stringify(rows.map((job) => [job.id, job.command, job.description, job.host, job.state, job.event_count, job.kind]));
+    // A row change (a monitor's event count) must not close an open detail;
+    // it reopens built from the current job, so its output counts too.
+    const open = new Set([...S.jobsListEl.querySelectorAll("[data-job-detail].is-open")].map((el) => el.dataset.jobDetail));
+    const sig = owner + "\u001e" + JSON.stringify(rows.map((job) => [job.id, job.command, job.description, job.host, job.state, job.event_count, job.kind, open.has(String(job.command_id || job.id)) ? job.output_chars : null]));
     if (sig !== jobsRendered) {
       jobsRendered = sig;
-      // A row change (a monitor's event count) must not close an open detail;
-      // it reopens built from the current job.
-      const open = new Set([...S.jobsListEl.querySelectorAll("[data-job-detail].is-open")].map((el) => el.dataset.jobDetail));
       S.jobsListEl.hidden = !rows.length;
       S.jobsListEl.innerHTML = rows.map((job) => ui.jobRowHtml(job, Date.now())).join("");
       rows.forEach((job) => {

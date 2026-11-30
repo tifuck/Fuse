@@ -315,7 +315,7 @@ export function createPanels(ctx) {
 
     async function saveMemory() {
     window.clearTimeout(S.memoryTimer);
-    if (S.contextSaving) { await S.contextSaving; return saveMemory(); }
+    if (S.contextSaving) { await S.contextSaving.catch(() => {}); return saveMemory(); }
     if (!S.memoryDirty) return;
     if (!net.isLive()) {
       net.markDisconnected();

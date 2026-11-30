@@ -85,6 +85,8 @@ export function createTerminal(ctx) {
   let listed = false;
   let opened = false;
   let activeId = "";
+  // The first shell's POST: a second open while it is out waits for it.
+  let starting = null;
   let empty = null;
   let font = { family: "", size: Math.min(FONT.max, Math.max(FONT.min, Number(readStore().font) || FONT.base)) };
   let palette = null;
@@ -119,10 +121,12 @@ export function createTerminal(ctx) {
       showEmpty(error.message || "Could not load the terminal.");
       return;
     }
+    if (!opened) return;
     if (want && sessions.has(want)) activate(want, focus);
     else if (active()) activate(activeId, focus);
     else if (sessions.size) activate(sessions.keys().next().value, focus);
-    else if (fresh && sidebar.sessionProject()) await start(projectParams(), focus);
+    else if (starting) await starting;
+    else if (fresh && sidebar.sessionProject()) await (starting = start(projectParams(), focus).finally(() => { starting = null; }));
     else showEmpty();
   }
 
@@ -272,31 +276,42 @@ export function createTerminal(ctx) {
     renderTabs();
   }
 
+  // Each session keeps its tab and only its text and state change: a shell
+  // sets its title every prompt, and a rebuilt tab would drop the focus.
   function renderTabs() {
     if (!tabsEl) return;
     tabsEl.setAttribute("role", "tablist");
-    tabsEl.replaceChildren(...[...sessions.values()].map((session) => {
+    const tabs = [...sessions.values()].map((session) => {
       const info = session.info;
-      const wrap = el("div", "term-tab");
+      if (!session.tab) {
+        const wrap = el("div", "term-tab");
+        const btn = el("button", "term-tab-main");
+        btn.type = "button";
+        btn.setAttribute("role", "tab");
+        btn.dataset.termTab = session.id;
+        btn.append(el("span", "term-tab-dot"), el("span", "term-tab-name"));
+        const close = el("button", "term-tab-close", "×");
+        close.type = "button";
+        close.dataset.termTabClose = session.id;
+        close.title = "Close terminal";
+        wrap.append(btn, close);
+        session.tab = wrap;
+      }
+      const wrap = session.tab;
+      const [btn, close] = wrap.children;
       wrap.dataset.state = session.state;
       wrap.classList.toggle("is-active", session.id === activeId);
       wrap.classList.toggle("is-root", Boolean(info.root));
-      const btn = el("button", "term-tab-main");
-      btn.type = "button";
-      btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", String(session.id === activeId));
-      btn.dataset.termTab = session.id;
       btn.title = [`${info.user || "?"}@${info.alias || "machine"}`, info.cwd, info.shell].filter(Boolean).join("  ");
-      btn.append(el("span", "term-tab-dot"), el("span", "term-tab-name", label(session)));
-      if (info.root) btn.append(el("span", "term-tab-root", "root"));
-      const close = el("button", "term-tab-close", "×");
-      close.type = "button";
-      close.dataset.termTabClose = session.id;
+      btn.querySelector(".term-tab-name").textContent = label(session);
+      const rootTag = btn.querySelector(".term-tab-root");
+      if (info.root && !rootTag) btn.append(el("span", "term-tab-root", "root"));
+      else if (!info.root) rootTag?.remove();
       close.setAttribute("aria-label", `Close ${label(session)}`);
-      close.title = "Close terminal";
-      wrap.append(btn, close);
       return wrap;
-    }));
+    });
+    if (tabs.length !== tabsEl.children.length || tabs.some((tab, i) => tabsEl.children[i] !== tab)) tabsEl.replaceChildren(...tabs);
     dock.classList.toggle("has-sessions", sessions.size > 0);
   }
 
