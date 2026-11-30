@@ -9,7 +9,7 @@
 //   node $QA --find ornith                                        the selector of whatever shows that text
 //   node $QA --view all --shot '[data-chat-form]'                 the composer in all three views
 //   node $QA --thread rows --open-rows --shot '.chat-step.is-console-call'   one call row of a QA chat
-//   node $QA --tree dev,/root/worktrees/NAME --shot '[data-chat-form]'   dev next to a worktree
+//   node $QA --tree dev,/tmp/worktrees/NAME --shot '[data-chat-form]'   dev next to a worktree
 //   node $QA --page /usage,/admin/users --size 1440xauto          whole pages that are not the chat
 //   node $QA --click '[data-chat-input]' --type / --shot          type "/" and shoot what opens
 //   node $QA --thread rows --eval 'document.querySelectorAll(".chat-step").length'   measure, no image

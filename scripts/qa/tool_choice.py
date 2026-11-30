@@ -12,7 +12,7 @@ and compare the rates.
 
     cd /root/fuse-dev && ./venv/bin/python -m scripts.qa.tool_choice          # every case, 10 samples each
     ./venv/bin/python -m scripts.qa.tool_choice --repeat 20 fan-out wrap-tip  # chosen cases
-    ./venv/bin/python -m scripts.qa.tool_choice --app /root/worktrees/<name>  # that checkout's prompt and tips
+    ./venv/bin/python -m scripts.qa.tool_choice --app /tmp/worktrees/<name>  # that checkout's prompt and tips
     ./venv/bin/python -m scripts.qa.tool_choice --show wrap-habit            # each step's class and first call
     ./venv/bin/python -m scripts.qa.tool_choice --list
 
