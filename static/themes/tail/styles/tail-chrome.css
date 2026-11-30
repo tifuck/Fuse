@@ -53,6 +53,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-history :is(.chat-history-collapse, .chat-new, .chat-history-iconbtn, .chat-history-search-close):hover { background: var(--tl-soft) !important; color: var(--mist); }
   & .chat-history .chat-history-iconbtn[aria-expanded="true"] { background: var(--tl-on) !important; color: var(--mist); }
   & .chat-history .chat-new { color: var(--tl-ac); }
+  & .chat-history .chat-history-iconbtn.is-filtered { color: var(--tl-ac); }
   & .chat-history-top { padding: 0.5rem !important; gap: 0.5rem !important; }
   & .chat-history-tabs { padding: 2px !important; gap: 2px !important; border: 0 !important; border-radius: var(--tl-r) !important; background: var(--tl-soft) !important; }
   & .chat-history-tab { height: 1.5rem !important; border: 0 !important; border-radius: var(--tl-r-in) !important; background: none !important; color: var(--mute); font-size: var(--tl-fs) !important; }
@@ -63,8 +64,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-history-search:focus-within { border-color: var(--tl-ac) !important; }
   & .chat-history-search input { font-size: var(--tl-fs) !important; }
   & .chat-history-search .chat-history-search-close { width: 1.25rem !important; height: 1.25rem !important; border-radius: var(--tl-r-in) !important; }
-  & .chat-history-filters { margin: 0 !important; padding: 0 0.35rem !important; }
-  & .chat-history-filters select { height: 1.5rem !important; border-radius: var(--tl-r) !important; font-size: var(--tl-fs-sm) !important; color: var(--mute); }
   & .chat-history-kicker { padding: 0.6rem 1.1rem 0.15rem !important; color: var(--mute); font: 0.75rem/1.75rem var(--mono) !important; text-transform: none !important; letter-spacing: 0 !important; }
   & .chat-history-list { --history-row-gap: 0px; padding: 0 0.5rem 0.5rem !important; }
   & .chat-history-item { min-height: var(--tl-row) !important; margin: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; contain-intrinsic-block-size: auto var(--tl-row); }
@@ -523,7 +522,6 @@ html[data-chat-view="tail"] body.is-chat {
     & .chat-history-search { height: 2.25rem !important; }
     & .chat-history-search .chat-history-search-close { width: 2rem !important; height: 2rem !important; }
     & .chat-history-item .more { width: 2.25rem !important; height: 2.25rem !important; margin-right: 0; }
-    & .chat-history-filters select { height: 2.25rem !important; }
     & .chat-todo-dismiss { width: 2.25rem !important; height: 2.25rem !important; }
     & .chat-artifact-tool { min-width: 2.25rem !important; height: 2.25rem !important; }
     & .chat-artifact-pick { min-height: 2.25rem !important; }

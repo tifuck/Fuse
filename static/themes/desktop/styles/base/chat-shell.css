@@ -86,6 +86,8 @@ html:where(.is-chat-root[data-chat-view="desktop"]).is-chat-root,
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button:hover { background: var(--dk-hover); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button.danger { color: var(--fault); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button.danger:hover { background: color-mix(in srgb, var(--fault) 12%, transparent); }
+/* A sort or filter choice marks the one that is on. */
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop button[aria-checked="true"]::after { content: "✓"; float: right; margin-left: auto; padding-left: 1rem; }
 /* Menus open with a short fade and scale from their anchor corner. */
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-pop { transform-origin: top right; animation: chat-pop-in var(--dur-1) var(--ease-snap); }
 @media (min-width: 801px) {

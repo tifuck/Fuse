@@ -19,12 +19,13 @@ html.is-assistant-root[data-chat-view="tail"] {
   @media (pointer: coarse) { --a-ctl: 44px; }
 
   & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
-  & .as-top { padding-left: calc(var(--safe-left) + 8px); }
   & .as-who-t b { font-weight: 600; }
   & .as-tags { display: none; }
+  & .as-back { font-size: 12px; }
+  & .as-tabbar button { font-size: 12.5px; }
 
   & .as-col, & .as-board-in { margin: 0; }
-  & .as-board { padding-top: 22px; padding-left: max(16px, var(--safe-left)); }
+  & .as-board { padding-top: 22px; }
   & .as-greet { font-size: 20px; letter-spacing: 0; }
   & .as-since { font-size: 12px; }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
@@ -73,9 +74,9 @@ html.is-assistant-root[data-chat-view="tail"] {
   /* The prompt line over a status bar, edge to edge, like the chat. */
   & .as-dock { padding: 0; border-top: 1px solid var(--a-line); }
   & .as-dock .as-col { max-width: none; }
-  & .as-sugg { margin: 0; padding: 8px max(12px, var(--safe-right)) 0 max(12px, var(--safe-left)); }
+  & .as-sugg { margin: 0; padding: 8px var(--a-gut-r) 0 var(--a-gut); }
   & .as-chip { min-height: 24px; padding: 0 8px; background: var(--a-raise); border-color: transparent; font-size: 12px; }
-  & .as-comp { min-height: 40px; align-items: center; padding: 0 max(8px, var(--safe-right)) 0 max(14px, var(--safe-left)); border: 0; background: transparent; }
+  & .as-comp { min-height: 40px; align-items: center; padding: 0 var(--a-gut-r) 0 var(--a-gut); border: 0; background: transparent; }
   & .as-comp:focus-within { border-color: transparent; }
   & .as-field::before { content: ">"; margin-right: 10px; color: var(--a-accent); font-weight: 700; }
   & .as-field textarea { font-size: 13px; padding: 8px 0; }

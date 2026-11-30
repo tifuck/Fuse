@@ -42,7 +42,10 @@
   --a-r-bubble: 16px;
   --a-me-text: var(--a-text);
   --a-top-bg: var(--a-bg);
-  --a-gut: max(18px, var(--safe-left));
+  /* One left and right edge on a phone for the overview, the tab bar and
+     the composer, in line with the name in the top bar. */
+  --a-gut: max(16px, var(--safe-left));
+  --a-gut-r: max(16px, var(--safe-right));
   background: var(--a-bg);
 }
 html.is-assistant-root,
@@ -59,8 +62,8 @@ html.is-assistant-root body {
   height: var(--app-h, 100dvh);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "top" "main" "dock";
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "top" "switch" "main" "dock";
   background: var(--a-bg);
   color: var(--a-text);
   font: 400 var(--a-fs)/1.5 var(--a-font);
@@ -91,7 +94,7 @@ html.is-assistant-root body {
   align-items: center;
   gap: 4px;
   height: calc(var(--a-bar-h) + var(--safe-top));
-  padding: var(--safe-top) calc(var(--safe-right) + 8px) 0 calc(var(--safe-left) + 12px);
+  padding: var(--safe-top) calc(var(--safe-right) + 16px) 0 calc(var(--safe-left) + 12px);
   border-bottom: 1px solid color-mix(in srgb, var(--a-line) 70%, transparent);
   background: var(--a-top-bg);
 }
@@ -112,30 +115,43 @@ html.is-assistant-root body {
 @media (hover: hover) { .as-ib:hover { background: var(--a-raise); } }
 .as-ib:active { background: var(--a-raise); transform: scale(0.96); }
 .as-ib svg { width: 18px; height: 18px; }
-.as-chats { display: inline-flex; align-items: center; gap: 8px; }
 .as-set { display: inline-flex; align-items: center; width: auto; min-width: var(--a-ctl); gap: 6px; padding: 0 7px; color: var(--a-muted); font-size: 13px; }
 .as-set span { display: none; }
 @media (hover: hover) { .as-set:hover { color: var(--a-text); } }
 .as-crumb { display: none; }
-/* The name, its avatar (only once the brief has folded into the thread)
-   and what is going on, on one line like the chat's title. */
-.as-who {
-  flex: 0 1 auto;
-  min-width: 0;
-  height: var(--a-ctl);
-  display: flex;
+/* The way back sits where the chat's header toggle to this page sits (the
+   end of the bar) with the same height and shape, so one spot flips
+   between the two pages. */
+.as-back {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 4px;
-  border: 0;
-  border-radius: var(--a-r-xs);
-  background: transparent;
-  text-align: left;
+  gap: 7px;
+  height: 28px;
+  margin-left: 6px;
+  padding: 0 11px 0 8px;
+  border: 1px solid var(--a-line);
+  border-radius: var(--a-r-pill);
+  color: var(--a-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--dur-hover, 120ms);
 }
+.as-back svg { width: 16px; height: 16px; }
+@media (hover: hover) { .as-back:hover { background: var(--a-raise); } }
+.as-back-s { display: none; }
+@media (max-width: 640px) {
+  .as-back-l { display: none; }
+  .as-back-s { display: inline; }
+}
+@media (pointer: coarse) { .as-back { height: 36px; } }
+/* The name, and its avatar once the brief has folded into the thread. */
+.as-who { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 4px; }
 .as-who .as-av.is-sm { width: 20px; height: 20px; }
 .as[data-mode="brief"] .as-who .as-av { display: none; }
-.as[data-mode="brief"] .as-who { pointer-events: none; }
-@media (hover: hover) { .as-who:hover { background: var(--a-raise); } }
 .as-who-t { display: flex; align-items: center; min-width: 0; gap: 10px; }
 /* The counts give way before the name does. */
 .as-who-t b { flex: 0 1 auto; min-width: 3em; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -153,6 +169,38 @@ html.is-assistant-root body {
   white-space: nowrap;
 }
 .as-tag.is-off { color: var(--a-err); }
+/* The counts live in the overview (and Tail's status bar); the bar keeps
+   only a connection problem. */
+.as-tags .as-tag:not(.is-off) { display: none; }
+
+/* ---- phone: Overview or Conversation ---- */
+.as-tabbar {
+  grid-area: switch;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin: 10px var(--a-gut-r) 0 var(--a-gut);
+  padding: 3px;
+  border: 1px solid var(--a-line);
+  border-radius: var(--a-r-m);
+  background: var(--a-surface);
+}
+.as-tabbar button {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: max(0px, calc(var(--a-r-m) - 4px));
+  background: transparent;
+  color: var(--a-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.as-tabbar button[aria-pressed="true"] { background: var(--a-raise); color: var(--a-text); }
+.as-tabbar .as-count { background: color-mix(in srgb, var(--a-wait) 22%, transparent); }
+@media (pointer: coarse) { .as-tabbar button { min-height: 40px; font-size: 14.5px; } }
 .as-spacer { flex: 1; }
 
 /* ---- avatar slots ---- */
@@ -168,7 +216,7 @@ button.as-av { cursor: pointer; border-radius: 16px; }
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 24px max(18px, var(--safe-right)) 24px var(--a-gut);
+  padding: 20px var(--a-gut-r) 24px var(--a-gut);
   scrollbar-width: thin;
   scrollbar-color: var(--a-line) transparent;
   -webkit-overflow-scrolling: touch;
@@ -186,7 +234,7 @@ button.as-av { cursor: pointer; border-radius: 16px; }
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 20px max(18px, var(--safe-right)) 16px var(--a-gut);
+  padding: 20px var(--a-gut-r) 16px var(--a-gut);
   scrollbar-width: thin;
   scrollbar-color: var(--a-line) transparent;
   -webkit-overflow-scrolling: touch;
@@ -207,7 +255,6 @@ button.as-av { cursor: pointer; border-radius: 16px; }
   text-wrap: pretty;
   max-width: 40em;
   margin: 0 0 22px;
-  min-height: 3em;
 }
 .as-btext.is-in > * { animation: as-text-in 0.36s var(--a-ease) both; }
 @keyframes as-text-in { from { opacity: 0; transform: translateY(4px); } }
@@ -293,48 +340,20 @@ button.as-av { cursor: pointer; border-radius: 16px; }
 .as-panel.is-run .as-pb { gap: 0; padding: 4px; }
 .as-empty { display: flex; align-items: center; gap: 10px; padding: 6px; color: var(--a-muted); font-size: 13.5px; }
 .as-empty svg { color: var(--a-ok); }
-.as-panel .as-card, .as-panel .as-row, .as-panel .as-tray { border-radius: var(--a-r-s); }
+.as-panel .as-card, .as-panel .as-row { border-radius: var(--a-r-s); }
 .as-panel .as-card { background: var(--a-bg); }
 
 /* ---- waiting cards ---- */
 .as-row { position: relative; border-radius: var(--a-r-m); transition: height 0.3s var(--a-ease), opacity 0.22s, margin 0.3s var(--a-ease); }
 .as-row.is-gone { opacity: 0; height: 0 !important; margin-top: -10px; overflow: hidden; pointer-events: none; }
-.as-tray {
-  position: absolute;
-  inset: 1px;
-  display: flex;
-  justify-content: flex-end;
-  border-radius: var(--a-r-m);
-  background: var(--a-raise);
-  overflow: hidden;
-}
-.as-tray > * {
-  width: 76px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border: 0;
-  background: none;
-  color: var(--a-muted);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-}
-.as-tray a { color: var(--a-accent); }
 .as-card {
   position: relative;
   padding: 12px 14px 14px;
   border: 1px solid var(--a-line);
   border-radius: var(--a-r-m);
   background: var(--a-surface);
-  touch-action: pan-y;
-  transition: transform 0.32s var(--a-ease), opacity 0.2s;
-  -webkit-user-select: none;
-  user-select: none;
+  transition: opacity 0.2s;
 }
-.as-card.is-drag { transition: none; }
 .as-card.is-busy { opacity: 0.6; pointer-events: none; }
 .as-card.is-question, .as-card.is-proposal { border-color: color-mix(in srgb, var(--a-wait) 45%, var(--a-line)); }
 .as-src { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--a-muted); font-size: 13px; line-height: 1.3; }
@@ -368,7 +387,6 @@ button.as-av { cursor: pointer; border-radius: 16px; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.as-corner { position: absolute; top: 8px; right: 8px; display: none; gap: 2px; }
 .as-mini {
   width: 36px;
   height: 36px;
@@ -380,13 +398,15 @@ button.as-av { cursor: pointer; border-radius: 16px; }
   color: var(--a-muted);
   text-decoration: none;
 }
-.as-mini:hover { background: var(--a-raise); color: var(--a-text); }
-@media (hover: hover) and (pointer: fine) {
-  .as-card:hover .as-corner, .as-card:focus-within .as-corner { display: flex; }
-  .as-card:hover .as-src time, .as-card:focus-within .as-src time { visibility: hidden; }
-  .as-tray { display: none; }
-}
-.as-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+button.as-mini:hover { background: var(--a-raise); color: var(--a-text); }
+@media (pointer: coarse) { .as-dr .as-mini { width: 44px; height: 44px; } }
+.as-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+/* Open and Later, quieter, at the end of the row (on a line of their own
+   when the card's own buttons fill it). */
+.as-acts-end { display: flex; gap: 2px; margin-left: auto; }
+.as-act.is-ghost { gap: 5px; padding: 0 9px; }
+.as-act.is-ghost svg { width: 16px; height: 16px; }
+@media (hover: hover) { .as-act.is-ghost:hover { background: var(--a-raise); color: var(--a-text); } }
 .as-acts.is-options .as-act { flex: 1 1 auto; justify-content: center; }
 .as-act {
   position: relative;
@@ -439,20 +459,6 @@ button.as-av { cursor: pointer; border-radius: 16px; }
 }
 @keyframes as-spin { to { transform: rotate(360deg); } }
 
-.as-resume {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px 0 14px;
-  border: 1px solid var(--a-line);
-  border-radius: var(--a-r-m);
-  background: transparent;
-  color: var(--a-muted);
-  font-size: 14px;
-}
-@media (hover: hover) { .as-resume:hover { color: var(--a-text); background: var(--a-surface); } }
 .as-dr { display: flex; align-items: center; gap: 4px; }
 .as-dr-l { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: var(--a-r-xs); color: inherit; text-decoration: none; }
 a.as-dr-l:hover { background: var(--a-raise); }
@@ -568,15 +574,15 @@ a.as-dr-l:hover { background: var(--a-raise); }
   position: relative;
   z-index: 3;
   min-width: 0;
-  padding: 4px max(12px, var(--safe-right)) calc(10px + var(--safe-bottom)) max(12px, var(--safe-left));
+  padding: 4px var(--a-gut-r) calc(10px + var(--safe-bottom)) var(--a-gut);
   background: var(--a-talk-bg);
 }
 .as.is-keyboard .as-dock { padding-bottom: 8px; }
 .as-sugg {
   display: flex;
   gap: 8px;
-  margin: 0 calc(-1 * max(12px, var(--safe-right))) 0 calc(-1 * max(12px, var(--safe-left)));
-  padding: 4px max(12px, var(--safe-right)) 10px max(12px, var(--safe-left));
+  margin: 0 calc(-1 * var(--a-gut-r)) 0 calc(-1 * var(--a-gut));
+  padding: 4px var(--a-gut-r) 10px var(--a-gut);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -704,7 +710,8 @@ a.as-dr-l:hover { background: var(--a-raise); }
 /* ---- wide: the overview and the conversation side by side ---- */
 @media (min-width: 960px) {
   .is-assistant-root { --a-hero-av: 64px; }
-  .as { grid-template-columns: minmax(0, 1fr) var(--a-talk-w); grid-template-areas: "top top" "board talk" "board dock"; }
+  .as { grid-template-columns: minmax(0, 1fr) var(--a-talk-w); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "top top" "board talk" "board dock"; }
+  .as-tabbar { display: none; }
   .as-board { grid-area: board; padding: 32px; }
   .as-talk { grid-area: talk; }
   .as[data-mode] .as-board { display: block; }
@@ -718,11 +725,9 @@ a.as-dr-l:hover { background: var(--a-raise); }
   .as-panels { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
   .as-panel.is-wait:has(.as-row) { grid-column: 1 / -1; }
   .as-stat { padding-inline: 14px; }
-  .as-resume { display: none; }
   .as-set span { display: inline; }
-  /* The overview is always in view: the bar's avatar and counts would repeat it. */
-  .as-who { pointer-events: none; }
-  .as-who .as-av, .as-tags .as-tag:not(.is-off) { display: none; }
+  /* The overview, and its avatar, are always in view. */
+  .as-who .as-av { display: none; }
 }
 
 /* ---- the brief/thread morph ---- */

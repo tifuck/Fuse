@@ -1,6 +1,6 @@
-// Touch and pointer controls for the assistant page: swipe a card for its
-// tray, hold to confirm, pull down for the brief, haptics, the toast, the
-// keyboard-aware viewport and the brief/thread view transition.
+// Touch and pointer controls for the assistant page: hold to confirm, pull
+// down for the brief, haptics, the toast, the keyboard-aware viewport and the
+// brief/thread view transition.
 
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -8,56 +8,6 @@ export function buzz(ms = 10) {
   try {
     navigator.vibrate && navigator.vibrate(ms);
   } catch (_) {}
-}
-
-// Swipe left to show the tray behind a card (Open, Later); swipe back or
-// tap elsewhere to close it. Vertical drags scroll as usual.
-export function swipeable(card, tray = 152) {
-  let x0 = 0, y0 = 0, x = 0, base = 0, drag = false, down = false;
-  const set = (open) => {
-    card.classList.toggle("is-open", open);
-    card.style.transform = open ? "translateX(" + -tray + "px)" : "";
-    card.closest(".as-row")?.querySelectorAll(".as-tray [data-act]").forEach((b) => (b.tabIndex = open ? 0 : -1));
-  };
-  card.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" || e.target.closest("button, a, input")) return;
-    down = true;
-    drag = false;
-    x0 = e.clientX;
-    y0 = e.clientY;
-    base = card.classList.contains("is-open") ? -tray : 0;
-  });
-  card.addEventListener("pointermove", (e) => {
-    if (!down) return;
-    const dx = e.clientX - x0, dy = e.clientY - y0;
-    if (!drag && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      drag = true;
-      card.classList.add("is-drag");
-      try { card.setPointerCapture(e.pointerId); } catch (_) {}
-    }
-    if (drag) {
-      const raw = base + dx;
-      x = raw < -tray ? -tray + (raw + tray) * 0.25 : Math.min(0, raw);
-      card.style.transform = "translateX(" + x + "px)";
-    }
-  });
-  const up = () => {
-    if (!down) return;
-    down = false;
-    if (!drag) return;
-    card.classList.remove("is-drag");
-    const open = x < -tray * 0.4;
-    if (open && !card.classList.contains("is-open")) buzz(8);
-    set(open);
-  };
-  card.addEventListener("pointerup", up);
-  card.addEventListener("pointercancel", up);
-  card.addEventListener("keydown", (e) => {
-    if (e.target !== card) return;
-    if (e.key === "ArrowLeft") set(true);
-    else if (e.key === "ArrowRight" || e.key === "Escape") set(false);
-  });
-  return { close: () => set(false) };
 }
 
 // Hold to confirm: the fill runs for ms while a pointer or Space/Enter is

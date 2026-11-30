@@ -26,10 +26,10 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 ## Sidebar
 
-- Head (the bar's height and hairline): Chats | Projects segmented tabs (28px, selected = subtle fill), then search and collapse pushed right.
+- Head (the bar's height and hairline): Chats | Projects segmented tabs (28px, selected = subtle fill), then filter (Projects tab only), search and collapse pushed right.
 - Action rows 28px, 14px icons, 13.5px text: New chat · Scheduled · Backdrop.
 - Search opens as a 30px field with one × (no native cancel button); first Esc clears, second closes.
-- Projects-tab filters: one 28px quiet text row ("Recent ▾ · All projects ▾"), transparent, `--dk-mute`, chevron, no border or black fill.
+- Projects-tab sort and filter: the head's filter button opens one menu (Most recent · Group by project · separator · All projects · each project), the current choices checked. The button turns `--dk-link` while the list is not the default.
 - Section headers: 12px/500, sentence case, `--dk-mute`, never two in a row. Pinned (if any), then Recents.
 - Rows 28px (44px at ≤800), radius 7: a fixed 14px lead slot (idle ring, running = pulsing 6px dot, unread = accent dot, or the project mark), the title (one line, ellipsis, full title + date in `title`), selected = `--dk-sel`. No counts. The ⋯ button shows on hover/focus at 24px in a reserved slot; on touch it is always visible at ≥36px.
 - Footer: Archived as a quiet row without a count ("← Back" while on); the account row (avatar 24, name, chevron) plus a 28px sun/moon button. The account menu anchors to the footer and opens upward fully inside the viewport.

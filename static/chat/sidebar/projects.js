@@ -60,14 +60,8 @@ export function createProjects(ctx) {
     } };
   }
 
-    // The filter's options as last written: every list paint asks again, and
-  // the same projects leave the <select> alone.
-  let filledSelect = null;
-  let filledOptions = "";
-
-    function fillProjectFilterOptions() {
-    const select = S.root.querySelector("[data-project-filter]");
-    if (!select) return;
+    // Every project the filter can narrow to, as [key, label], by label.
+  function projectFilterOptions() {
     const seen = new Map();
     S.projects.forEach((item) => {
       if (item.archived) return;
@@ -81,22 +75,35 @@ export function createProjects(ctx) {
         seen.set(key, item.host_alias ? `${item.project_name || "Project"} · ${item.host_alias}` : (item.project_name || "Project"));
       }
     });
-    const current = S.projectFilter;
-    const options = [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-    const html = `<option value="">All projects</option>` +
-      options.map(([key, label]) => `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`).join("");
-    if (select !== filledSelect || html !== filledOptions) {
-      select.innerHTML = html;
-      filledSelect = select;
-      filledOptions = html;
-    }
-    if (current && seen.has(current)) select.value = current;
-    else {
-      S.projectFilter = "";
-      select.value = "";
-    }
-    const sortEl = S.root.querySelector("[data-project-sort]");
-    if (sortEl) sortEl.value = S.projectSort;
+    return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }
+
+    // A filter for a project that is gone falls back to all projects. The
+  // filter button stands out while the list is not the default one.
+  function syncProjectFilter() {
+    if (S.projectFilter && !projectFilterOptions().some(([key]) => key === S.projectFilter)) S.projectFilter = "";
+    const btn = S.root.querySelector("[data-project-filter-toggle]");
+    if (btn) btn.classList.toggle("is-filtered", Boolean(S.projectFilter) || S.projectSort === "project");
+  }
+
+    // Sort and project filter: one menu behind the sidebar's filter button.
+  function projectFilterMenu(anchor) {
+    const set = (sort, filter) => {
+      S.projectSort = sort;
+      S.projectFilter = filter;
+      try {
+        localStorage.setItem(S.STORE_PROJECT_SORT, sort);
+        localStorage.setItem(S.STORE_PROJECT_FILTER, filter);
+      } catch (_) {}
+      render.renderHistory();
+    };
+    overlays.showPop(anchor, [
+      { label: "Most recent", checked: S.projectSort !== "project", run: () => set("recent", S.projectFilter) },
+      { label: "Group by project", checked: S.projectSort === "project", run: () => set("project", S.projectFilter) },
+      { sep: true },
+      { label: "All projects", checked: !S.projectFilter, run: () => set(S.projectSort, "") },
+      ...projectFilterOptions().map(([key, label]) => ({ label, checked: S.projectFilter === key, run: () => set(S.projectSort, key) })),
+    ]);
   }
 
     function projectSessionList(drafts = []) {
@@ -357,7 +364,8 @@ export function createProjects(ctx) {
   return {
     acceptProjects,
     editProject,
-    fillProjectFilterOptions,
+    projectFilterMenu,
+    syncProjectFilter,
     moveToProject,
     openProject,
     openProjectPicker,

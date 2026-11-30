@@ -138,8 +138,8 @@ export function create(deps) {
   }
 
   // The assistant's entry points (static/chat/assistant.js places them and
-  // keeps data-assistant-entry): a row above the Chats/Projects bar and an
-  // avatar at the end of the header. view: {name, status, state, needs, href,
+  // keeps data-assistant-entry): a row above the Chats/Projects bar and a
+  // toggle at the end of the header (avatar, name, what waits or runs). view: {name, status, state, needs, href,
   // avatar}, avatar being the avatar's SVG.
   function assistantRowHtml(view) {
     const name = esc(view.name);
@@ -151,7 +151,8 @@ export function create(deps) {
   function assistantHeadHtml(view) {
     const label = esc(`${view.name}: ${view.status}`);
     return `<a class="chat-assistant-head${view.needs ? " is-needs" : ""}" href="${esc(view.href)}" data-assistant-entry="head" data-state="${esc(view.state)}" aria-label="${label}" title="${label} (Ctrl+J)">` +
-      `<span class="chat-assistant-av" aria-hidden="true">${view.avatar}</span></a>`;
+      `<span class="chat-assistant-av" aria-hidden="true">${view.avatar}</span><span class="chat-assistant-hname" aria-hidden="true">${esc(view.name)}</span>` +
+      `${view.badge ? `<span class="chat-assistant-badge" aria-hidden="true" data-tone="${esc(view.badge.tone)}">${view.badge.n}<span class="chat-assistant-bword"> ${esc(view.badge.word)}</span></span>` : ""}</a>`;
   }
 
   return { assistantHeadHtml, assistantRowHtml, historyListHtml, runSpinHtml };

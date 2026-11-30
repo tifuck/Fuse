@@ -17,6 +17,9 @@
           <span class="dk-tab-unread" data-history-unread hidden></span>
         </button>
       </div>
+      <button type="button" class="dk-ib" data-project-filter-toggle aria-label="Sort and filter project sessions" title="Sort and filter" hidden>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 3.5h11l-4.3 5v4l-2.4-1.2V8.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+      </button>
       <button type="button" class="dk-ib" data-history-search-toggle aria-expanded="false" aria-controls="chat-search" title="Search chats and projects">
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4L13.8 13.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span class="visually-hidden">Search chats and projects</span>
@@ -45,21 +48,6 @@
         <button type="button" class="dk-ib" data-history-search-close aria-label="Close search">
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         </button>
-      </div>
-      <div class="dk-filters" data-project-filters hidden>
-        <label>
-          <span class="visually-hidden">Sort project sessions</span>
-          <select data-project-sort>
-            <option value="recent">Recent</option>
-            <option value="project">By project</option>
-          </select>
-        </label>
-        <label>
-          <span class="visually-hidden">Filter by project</span>
-          <select data-project-filter>
-            <option value="">All projects</option>
-          </select>
-        </label>
       </div>
     </div>
     <h2 class="dk-group" data-history-kicker hidden>Chats</h2>
