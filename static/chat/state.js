@@ -182,6 +182,9 @@ function initState() {
   } catch (_) {
     S.effortByModel = {};
   }
+  // Choose a model first (Settings › Chat defaults): an unsent chat has no
+  // model until the user picks one.
+  S.pickModel = S.config.context?.pick_model === true;
   S.modelId = pickInitialModel();
   // The open chat's saved effort ({model, value}), or null.
   S.threadEffort = null;
@@ -526,6 +529,7 @@ function draftKey() {
     function pickInitialModel() {
     const wanted = resolveListedModel((S.config.preselect || "").trim());
     if (wanted) return wanted;
+    if (S.pickModel) return "";
     try {
       const stored = resolveListedModel(localStorage.getItem(S.STORE_MODEL) || "");
       if (stored) return stored;
@@ -538,4 +542,4 @@ function draftKey() {
     return S.allModels[0] ? S.allModels[0].id : "";
   }
 
-export { S, defaultReasoningFor, draftKey, newSession, resolveListedModel };
+export { S, defaultReasoningFor, draftKey, newSession, pickInitialModel, resolveListedModel };

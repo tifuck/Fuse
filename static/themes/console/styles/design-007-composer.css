@@ -145,6 +145,12 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-pic
   color: var(--mute);
 }
 
+/* Choose a model first: no model is picked yet. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn.is-unset {
+  border-color: color-mix(in srgb, var(--brass) 55%, var(--line));
+  color: var(--brass);
+}
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > small {
   color: color-mix(in srgb, var(--mute) 75%, var(--ink));
   font-size: inherit;

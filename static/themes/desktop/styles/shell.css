@@ -628,6 +628,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-model .chat-picker-btn > small:empty { display: none; }
   & .dk-model .chat-picker-btn > svg { flex: none; }
   & .dk-model .chat-picker-btn .provider-logo { display: block; flex: none; width: 12px; height: 12px; }
+  /* Choose a model first: no model is picked yet. */
+  & .dk-model .chat-picker-btn.is-unset { color: var(--dk-link); }
   & .dk-ring-wrap { position: static; display: flex; flex: none; }
   & .dk-ring-wrap[hidden] { display: none; }
   & .dk-ring-wrap .chat-context-pop:not(.is-sheet) { left: auto !important; right: 0 !important; }

@@ -80,6 +80,7 @@
           recaps: ctx.elements.recaps.checked,
           ...(ctx.elements.artifacts ? { artifacts: ctx.elements.artifacts.checked } : {}),
           ...(ctx.elements.memory ? { memory: ctx.elements.memory.checked } : {}),
+          ...(ctx.elements.pick_model ? { pick_model: ctx.elements.pick_model.checked } : {}),
           expected_revision: revision,
           command_id: `settings-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         });

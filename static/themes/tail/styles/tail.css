@@ -271,6 +271,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-box-bar .chat-picker-btn { padding: 0 0.7rem !important; min-width: 0 !important; max-width: 24rem; line-height: 1.5 !important; }
   & .chat-box-bar .chat-picker-btn small { opacity: 1 !important; color: var(--mute) !important; }
   & .chat-box-bar .chat-picker-btn { color: var(--mist) !important; }
+  /* Choose a model first: no model is picked yet. */
+  & .chat-box-bar .chat-picker-btn.is-unset { color: var(--tl-ac) !important; }
   & .chat-box > .chat-box-bar .chat-send {
     position: absolute; right: 0.4rem; bottom: calc(100% + 0.4rem); width: 1.75rem !important; height: 1.75rem !important; margin: 0 !important;
     border: 0 !important; border-radius: var(--tl-r) !important; background: var(--tl-ac) !important; color: var(--tl-on-ac) !important;

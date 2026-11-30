@@ -274,7 +274,7 @@ export function createInput(ctx) {
     const hasText = Boolean(S.input.value.trim());
     const hasAttach = S.pendingAttachments.length > 0;
     const stop = S.streaming && !(hasText || hasAttach);
-    S.sendBtn.disabled = S.streaming ? false : S.sending || S.loading || !(hasText || hasAttach) || !S.modelId || !net.isLive();
+    S.sendBtn.disabled = S.streaming ? false : S.sending || S.loading || !(hasText || hasAttach) || !S.allModels.length || !net.isLive();
     S.sendBtn.classList.toggle("is-stop", stop);
     S.sendBtn.setAttribute("aria-label", stop ? "Stop" : "Send");
     S.sendBtn.title = stop ? "Stop (Esc twice)" : "";
@@ -293,7 +293,7 @@ export function createInput(ctx) {
       btn.disabled = S.sending;
     });
     S.input.disabled = !S.allModels.length;
-    if (S.attachBtn) S.attachBtn.disabled = S.sending || !S.modelId;
+    if (S.attachBtn) S.attachBtn.disabled = S.sending || !S.allModels.length;
   }
 
     // Mobile wraps the bar onto extra rows; publish its measured height so the

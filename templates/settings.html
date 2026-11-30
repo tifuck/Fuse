@@ -86,6 +86,12 @@
     </div>
   </div>
   <div class="set-row">
+    <div class="set-label"><strong>Choose a model first</strong><span>New chats and project sessions start with no model selected, and Send asks you to pick one. Off: a new chat starts on the model you used last.</span></div>
+    <div class="set-control">
+      <label class="check"><input type="checkbox" name="pick_model"{% if context.pick_model %} checked{% endif %}> Ask for a model in every new chat</label>
+    </div>
+  </div>
+  <div class="set-row">
     <div class="set-label"><strong>About you</strong><span>For example: Berlin, CET. Solo dev on a Rails app.</span></div>
     <div class="set-control">
       <label><span class="visually-hidden">About you</span>

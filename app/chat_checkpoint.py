@@ -10,6 +10,7 @@ import threading
 import time
 
 from . import db, chat_images, chat_schema, chat_tx, chat_pub, chat_views
+from .database_errors import is_lock_conflict
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,8 @@ logger = logging.getLogger(__name__)
 # subagents), so a short cadence made every flush a full row write once
 # flushes slowed under concurrency; replay covers the gap on reconnect.
 STATE_WRITE_SECONDS = 2.0
+# Tries for one state write that loses a lock conflict to a concurrent run write.
+STATE_WRITE_ATTEMPTS = 3
 _state_write_at: dict[str, float] = {}
 _state_cursors: dict[str, int] = {}
 # Runs whose latest flush published events but skipped the durable row
@@ -243,43 +246,53 @@ def checkpoint(run_id, message, events=None, durable=True, future=None):
         # e.g. a repeated heartbeat: rewriting identical bytes is pure cost.
         request_changed = False
     if force_state:
-        with chat_tx.transaction() as conn:
-            # Optimistic concurrency: without the old cross-read row lock, a
-            # concurrent finish/save_turn_progress/seal between our read and
-            # this write must not be clobbered by stale state. updated_at has
-            # second granularity, so the request itself is the version: its
-            # stored digest (or, before that column exists, the blob).
-            # Rowcount 0 means superseded — events still publish, the state
-            # snapshot is simply skipped.
-            # Lock order matches finish_run: chat_runs before chat_threads
-            # before the event cursor.
-            # Only changed columns travel: a token flush leaves the request
-            # alone, a heartbeat or phase change the message too.
-            changes = {}
-            message_json = chat_tx.dumps(message)
-            if _message_changed(row, message_json):
-                changes["message"] = message_json
-            if request_changed:
-                changes["request"] = chat_tx.dumps(request)
-            if activity_changed:
-                changes["activity"] = chat_tx.dumps(activity) if activity is not None else None
-            cur = conn.execute(
-                f"UPDATE chat_runs SET {''.join(f'{column}=?,' for column in changes)}status='running',updated_at=? "
-                "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard),
-                (*changes.values(), db.now(), run_id, guard),
-            )
-            _state_sizes[run_id] = len(message_json)
-            _remember_request(conn, run_id, request if request_changed else stored_request, cur, guard, request_changed)
-            if materialize_thread and getattr(cur, "rowcount", 1):
-                thread = chat_tx.lock_thread(conn, row["thread_id"], row["user_id"])
-                stored = chat_schema.stored_messages(thread["messages"]) if thread else None
-                if thread and stored is None:
-                    logger.error("Thread %s transcript is unreadable; not materializing run %s", row["thread_id"], run_id)
-                elif thread:
-                    materialized = chat_views._project_thread_messages(stored, projected, request)
-                    conn.execute("UPDATE chat_threads SET messages=?,revision=revision+1 WHERE id=?", (chat_tx.dumps(materialized), row["thread_id"]))
-                    chat_tx.thread_event(conn, row["user_id"], row["thread_id"], transcript_changed=True)
-            wrote = bool(getattr(cur, "rowcount", 1))
+        for attempt in range(1, STATE_WRITE_ATTEMPTS + 1):
+            try:
+                with chat_tx.transaction() as conn:
+                    # Optimistic concurrency: without the old cross-read row lock, a
+                    # concurrent finish/save_turn_progress/seal between our read and
+                    # this write must not be clobbered by stale state. updated_at has
+                    # second granularity, so the request itself is the version: its
+                    # stored digest (or, before that column exists, the blob).
+                    # Rowcount 0 means superseded — events still publish, the state
+                    # snapshot is simply skipped.
+                    # Lock order matches finish_run: chat_runs before chat_threads
+                    # before the event cursor.
+                    # Only changed columns travel: a token flush leaves the request
+                    # alone, a heartbeat or phase change the message too.
+                    changes = {}
+                    message_json = chat_tx.dumps(message)
+                    if _message_changed(row, message_json):
+                        changes["message"] = message_json
+                    if request_changed:
+                        changes["request"] = chat_tx.dumps(request)
+                    if activity_changed:
+                        changes["activity"] = chat_tx.dumps(activity) if activity is not None else None
+                    cur = conn.execute(
+                        f"UPDATE chat_runs SET {''.join(f'{column}=?,' for column in changes)}status='running',updated_at=? "
+                        "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard),
+                        (*changes.values(), db.now(), run_id, guard),
+                    )
+                    _state_sizes[run_id] = len(message_json)
+                    _remember_request(conn, run_id, request if request_changed else stored_request, cur, guard, request_changed)
+                    if materialize_thread and getattr(cur, "rowcount", 1):
+                        thread = chat_tx.lock_thread(conn, row["thread_id"], row["user_id"])
+                        stored = chat_schema.stored_messages(thread["messages"]) if thread else None
+                        if thread and stored is None:
+                            logger.error("Thread %s transcript is unreadable; not materializing run %s", row["thread_id"], run_id)
+                        elif thread:
+                            materialized = chat_views._project_thread_messages(stored, projected, request)
+                            conn.execute("UPDATE chat_threads SET messages=?,revision=revision+1 WHERE id=?", (chat_tx.dumps(materialized), row["thread_id"]))
+                            chat_tx.thread_event(conn, row["user_id"], row["thread_id"], transcript_changed=True)
+                    wrote = bool(getattr(cur, "rowcount", 1))
+                break
+            except Exception as exc:
+                # A deadlock victim (1213) or lock wait timeout (1205) rolled the
+                # whole write back: run it again rather than failing the run.
+                if attempt == STATE_WRITE_ATTEMPTS or not is_lock_conflict(exc):
+                    raise
+                logger.warning("Run state checkpoint hit lock contention; retrying (attempt %d)", attempt)
+                time.sleep(random.uniform(0.02, 0.1) * attempt)
         _state_write_at[run_id] = now
         if wrote:
             stamp_state_cursor(run_id, row["user_id"])
