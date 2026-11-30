@@ -51,11 +51,19 @@ function permQueueCardHtml(rec) {
     // artifact and skill asks are answered once. Their caret stays, disabled,
     // so Allow keeps its width from one ask to the next.
     const ungrantable = (shell && !rec.grant_kind) || copy.once;
-    const menu = ungrantable ? "" : `
-            <div class="chat-pop chat-perm-always-menu" data-perm-always-menu hidden>
+    // Asks waiting together from one agent's run (a run_code burst) are answered together from here too;
+    // the server leaves the ones only the user may answer (denylist, secrets) to their own card.
+    const many = rec.batch > 1 && !copy.once;
+    const items = (ungrantable ? "" : `
               <button type="button" data-perm-decide="allow_session">Allow this ${esc(copy.noun)} in this chat</button>
-              <button type="button" data-perm-decide="allow_host">Always allow this ${esc(copy.noun)}</button>
-            </div>`;
+              <button type="button" data-perm-decide="allow_host">Always allow this ${esc(copy.noun)}</button>`)
+      + (many && rec.batch_allow > 1 ? `
+              <button type="button" data-perm-decide="allow_all">Allow all ${rec.batch_allow} waiting from this agent</button>` : "")
+      + (many ? `
+              <button type="button" data-perm-decide="deny_all">Deny all ${rec.batch} waiting from this agent</button>` : "");
+    const menu = items ? `
+            <div class="chat-pop chat-perm-always-menu" data-perm-always-menu hidden>${items}
+            </div>` : "";
     return `<li class="chat-ask${rec.perm_kind === "skill" ? " is-skill" : ""}${left != null && left <= 15 ? " is-low" : ""}" data-perm-card="${esc(rec.id)}" data-perm-sig="${esc(deps.permCardSignature(rec))}" style="--perm-left:${frac}">
       <span class="chat-ask-track" aria-hidden="true"><span class="chat-ask-bar" data-perm-bar></span></span>
       <div class="chat-ask-head">
@@ -68,7 +76,7 @@ function permQueueCardHtml(rec) {
           <button type="button" class="chat-ask-clock mono" data-perm-extend title="More time: restart the countdown" aria-label="More time"><span data-perm-count>${esc(deps.fmtPermCountdown(expires))}</span><span class="chat-ask-plus" aria-hidden="true">+</span></button>
           <button type="button" class="chat-ask-btn" data-perm-decide="deny">Deny</button>
           <span class="chat-perm-always chat-ask-allow">
-            <button type="button" class="chat-ask-btn is-allow" data-perm-decide="allow">Allow</button><button type="button" class="chat-ask-btn is-caret" data-perm-always aria-expanded="false" aria-label="Allow always options"${ungrantable ? ' disabled title="This can only be allowed once"' : ""}>
+            <button type="button" class="chat-ask-btn is-allow" data-perm-decide="allow">Allow</button><button type="button" class="chat-ask-btn is-caret" data-perm-always aria-expanded="false" aria-label="Allow always options"${menu ? "" : ' disabled title="This can only be allowed once"'}>
               <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>${menu}
           </span>

@@ -131,7 +131,7 @@ function fmtPermCountdown(expiresAt) {
 }
 
 function permCardSignature(rec) {
-  return [rec.tool, rec.host, rec.path, rec.cwd, rec.command, rec.description || "", rec.requester, rec.secret ? "1" : "0", rec.grant_kind || "", rec.grant_value || "", (rec.reasons || []).join("|")].join("\0");
+  return [rec.tool, rec.host, rec.path, rec.cwd, rec.command, rec.description || "", rec.requester, rec.secret ? "1" : "0", rec.grant_kind || "", rec.grant_value || "", (rec.reasons || []).join("|"), rec.batch || 0, rec.batch_allow || 0].join("\0");
 }
 
 function mixRgb(a, b, t) {
@@ -346,11 +346,14 @@ export function createQueue(ctx) {
       if (el.getAttribute("data-perm-card") !== permFront) el.remove();
     });
     if (front) {
+      // The other asks waiting from the same run (group): Allow all / Deny all answer them with this one.
+      const group = front.group ? pending.filter((rec) => rec.group === front.group) : [front];
+      const shown = { ...front, batch: group.length, batch_allow: group.filter((rec) => rec.id === front.id || !rec.user_only).length };
       let el = permQueueList.firstElementChild;
-      const sig = permCardSignature(front);
+      const sig = permCardSignature(shown);
       if (!el || el.getAttribute("data-perm-sig") !== sig) {
         const wrap = document.createElement("template");
-        wrap.innerHTML = ui.permQueueCardHtml(front);
+        wrap.innerHTML = ui.permQueueCardHtml(shown);
         const next = wrap.content.firstElementChild;
         if (el) el.replaceWith(next);
         else permQueueList.append(next);
@@ -461,7 +464,13 @@ export function createQueue(ctx) {
         method: "POST",
         body: JSON.stringify({ action }),
       });
+      const rec = S.permCards.get(id);
       S.permCards.delete(id);
+      if (rec && rec.group && (action === "allow_all" || action === "deny_all")) {
+        for (const [other, card] of S.permCards) {
+          if (card.group === rec.group && (action === "deny_all" || !card.user_only)) S.permCards.delete(other);
+        }
+      }
       renderPermQueue();
       if (S.permsOpen && (action === "allow_session" || action === "allow_host")) menu.refreshPerms();
     } catch (error) {
