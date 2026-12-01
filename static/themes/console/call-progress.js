@@ -193,7 +193,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const note = deps.ccTimeoutNote(trace);
       const rows = [...(hint ? hint.split("\n") : []), ...tail].slice(-1);
       if (!rows.length) return { status: "", preview: "", full: "" };
-      const html = rows.map((line, i) => `<div class="chat-console-dim">${deps.escapeHtml(line)}${i === rows.length - 1 && note ? ` <span class="chat-console-timeout">${deps.escapeHtml(note)}</span>` : ""}</div>`).join("");
+      const html = rows.map((line, i) => `<div class="chat-console-dim chat-console-progress-line"><span class="chat-console-progress-text">${deps.escapeHtml(line)}</span>${i === rows.length - 1 && note ? ` <span class="chat-console-timeout">${deps.escapeHtml(note)}</span>` : ""}</div>`).join("");
       return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, full: "" };
     }
     if (name === "spawn_subagent") {
@@ -401,7 +401,7 @@ function consoleAgentNoticeHtml(trace, key) {
     const inline = (line) => deps.escapeHtml(line).replace(/`([^`]+)`/g, "<code>$1</code>");
     const text = (rows) => `<div class="chat-console-report">${rows.map((line) => `<div>${inline(line) || " "}</div>`).join("")}</div>`;
     const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent ↗</span></button>`
+      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent</span>&nbsp;↗</button>`
       : "";
     const headText = `<span class="chat-console-notice-text">${deps.escapeHtml(head)}</span>`;
     const preview = lines.length
@@ -503,6 +503,7 @@ function ccAgentsGroupHtml(agents, live) {
         const outcome = presentation.failed ? `<span class="chat-console-agent-outcome is-error">failed</span>`
           : presentation.interrupted ? `<span class="chat-console-agent-outcome is-stopped">stopped</span>` : "";
         clock = [outcome, took ? deps.escapeHtml(took) : ""].filter(Boolean).join(" ");
+        if (reason) stats = `<span class="chat-console-agent-reason">${stats}</span>`;
       }
       // Where its report stands, once it has one to hand over.
       const wake = { held: "report waits for your next message", retrying: "report pending", dropped: "report not delivered" }[trace.wake_state];
@@ -512,7 +513,7 @@ function ccAgentsGroupHtml(agents, live) {
         `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
         `<span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
         `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(name)}</span>${tags ? `<span class="chat-console-agent-type"> · ${deps.escapeHtml(tags)}</span>` : ""}</span>` +
-        `<span class="chat-console-agent-stats">${stats}</span>` +
+        `<span class="chat-console-agent-stats${stats.includes("chat-console-agent-reason") ? " is-reason" : ""}">${stats}</span>` +
         `<span class="chat-console-agent-clock">${clock}</span></li>`
       );
     }).join("");
@@ -536,7 +537,7 @@ function ccTurnVerb(msg) {
 function ccDoneAt(stamp) {
     const when = new Date(stamp || "");
     if (!stamp || Number.isNaN(when.getTime())) return "";
-    const time = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const time = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s+([AP]M)$/i, "\u00a0$1");
     const days = window.fuseTime.dayNumber(Date.now()) - window.fuseTime.dayNumber(when);
     if (days === 0) return time;
     if (days > 0 && days < 7) return `${when.toLocaleDateString([], { weekday: "long" })} ${time}`;

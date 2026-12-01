@@ -6,13 +6,21 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-cha
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-turn.is-user .chat-bubble { font-size: var(--tty); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-chat-log] :is(.chat-compact-mark, .chat-compact-banner) :is(strong, summary, summary *) { text-transform: none !important; letter-spacing: 0 !important; font-size: var(--tty) !important; }
 
-/* A folded call prints one line under it: long lines end in an ellipsis and
-   the body waits for the open, which turns the row into a grey panel. */
+/* A folded expandable call prints one line under it: long lines end in an
+   ellipsis and the body waits for the open, which turns the row into a grey
+   panel. Non-expandable rows wrap so their single line is never permanently
+   cut off on narrow screens. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body { min-width: 0; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > :is(.chat-console-result-text, .chat-console-preview, .chat-console-progress, .chat-console-progress > *) {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > :is(.chat-console-result-text, .chat-console-preview, .chat-console-progress, .chat-console-progress > :not(.chat-console-progress-line)) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(:has(> .chat-step-main > .chat-step-head [data-step-toggle])) .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text {
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: unset;
+  overflow-wrap: anywhere;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-full { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang:not(.is-expanded) { cursor: pointer; }
@@ -21,7 +29,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-hang.is-running .chat-console-result-text { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
 
 /* "… +N lines" counts what the open adds; opened, every line is there. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-morecount { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-morecount,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button[aria-expanded="true"] :is(.chat-console-morecount, .chat-console-codemeta.is-stdout-preview) { display: none; }
 
 /* The machine and the clock beside a call share one grey. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
@@ -38,8 +47,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
    failure reads red there too. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); }
 
-/* A folded error is one line, cut short; the open prints it whole. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A folded expandable error is one line, cut short; the open prints it whole. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang.is-error:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A thought in an opened line: its clock in grey, its text under it. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-thought .chat-console-thought { font-style: italic; }

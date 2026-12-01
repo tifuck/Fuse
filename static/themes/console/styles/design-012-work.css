@@ -225,21 +225,19 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codeerr { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codeerr.is-stopped { color: var(--status-live); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error .chat-console-codetree :is(.chat-console-out:not(.is-error), .chat-console-nbody) { color: var(--mist); }
-/* A shell row is one line: its description, or its command cut short; the
-   whole command opens under it. */
+/* A shell row is one line while folded: its description, or its command cut
+   short; opened, the header wraps inline with its clock and the whole command
+   opens under it. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle { min-width: 0; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label { display: flex !important; flex: 0 1 auto; column-gap: 1ch; min-width: 0; padding-left: 0; text-indent: 0; white-space: nowrap; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > * { flex: 0 0 auto; margin-left: 0; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-took { white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"]:not(.is-console-expanded) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label { display: flex !important; flex: 0 1 auto; column-gap: 1ch; min-width: 0; padding-left: 0; text-indent: 0; white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"]:not(.is-console-expanded) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > * { flex: 0 0 auto; margin-left: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"]:not(.is-console-expanded) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-took { white-space: nowrap; }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call * { white-space: nowrap; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call wbr { display: none; }
-/* A phone wraps a long command like every other row, and drops the host. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"]:not(.is-console-expanded) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"]:not(.is-console-expanded) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call * { white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"]:not(.is-console-expanded) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call wbr { display: none; }
+/* A phone drops the host tag on narrow rows. */
 @media (max-width: 480px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label { flex-wrap: wrap; white-space: normal; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call,
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-step-label > .chat-console-call * { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host { display: none; }
 }
 /* An opened shell row: the command over its output, "$ " before its first
@@ -248,7 +246,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-cmdline { padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--console-row, 1.25rem); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-cmdpr { display: inline-block; width: 2ch; text-indent: 0; }
 /* An opened call in the tree is not the row opening its own body: the └ line stays. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-codetree) > .chat-console-hang-body > .chat-console-result-text { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-codetree) > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only) { display: block; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main { display: block; min-width: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head { display: block; min-height: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle {
@@ -266,18 +264,29 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   white-space: nowrap;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
-/* One line per call while it fits: the call, its clock, how it ended. A
-   result that does not fit moves to a line of its own under the call, so
-   the two are never cut short side by side; each is cut at its own end. */
+/* One single line per folded tree call at every width: the call and its meta
+   each ellipsize on their own row instead of wrapping onto a fake second line.
+   Opened rows may wrap their full call label. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > * { flex: 0 0 auto; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline { flex: 1 1 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.6ch; min-width: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline { flex: 1 1 0; display: flex; flex-wrap: nowrap; align-items: baseline; column-gap: 0.6ch; min-width: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline:has(> .chat-console-call.is-described) { flex-wrap: wrap; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > * { flex: 0 0 auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) { display: inline-flex; align-items: baseline; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val) > :not(.chat-console-val),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) > :not(.chat-console-val) { flex: 0 0 auto; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val) > .chat-console-val,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) > .chat-console-val { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call * { white-space: nowrap; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call wbr { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 1 auto; min-width: 0; max-width: min(100%, 72ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call wbr,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described) wbr { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 3 auto; min-width: 0; max-width: min(100%, 72ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call,
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call * { white-space: normal; overflow-wrap: anywhere; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call *,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call.is-described,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call.is-described * { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 /* The tree is typed, like every other branch: ├ on a row, └ on its level's
    last, in the branch's grey. A row that is not the last continues the
    tree with │ down the lines it wraps or opens to, so the next ├ always
@@ -322,7 +331,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 /* Everything in the tree sits on its line grid (one row per line, no extra
    gaps), so the │ that continues a row meets the next row's glyph the same
    way after every opened body. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-out, .chat-console-lines, .chat-console-codepart, pre) { margin-block: 0; padding-block: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-out, .chat-console-lines, .chat-console-codepart, .chat-tool-image, pre) { margin-block: 0; padding-block: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-stdout, .chat-console-nline, .chat-console-codepart > span, pre, code, .chat-console-more) { line-height: var(--console-row, 1.25rem); }
 
 /* A run's code: the full palette Desktop gives code blocks (violet keywords,

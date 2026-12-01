@@ -319,3 +319,63 @@ test('desktop agents table: what a subagent did, in words; how a finished one en
   assert.equal(doing({ status: 'running', tool_counts: { web_search: 2 } }), 'Working · 2 web searches');
   assert.equal(doing({ status: 'running' }), 'Working');
 });
+
+test('a failed Console run_code drops its top-line error when opened and skips a duplicate Error row when a child failed', async () => {
+  const { consoleCodeFold } = (await import('../../static/themes/console/tool-results.js')).create({
+    codeRunParts: (trace) => ({ code: trace.code || '', result: trace.output || '', calls: [] }),
+    escapeHtml: String,
+    toolText: (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s),
+    ccNotRun: () => '',
+    ccStartedOnly: () => false,
+    toolBackground: () => false,
+    stepOpenAt: () => false,
+    toolPresentation: (trace) => ({ state: trace.status === 'error' ? 'error' : 'done', running: false, failed: trace.status === 'error', interrupted: false }),
+    consoleCallHtml: (trace) => `<span>${trace.name}</span>`,
+    consoleOnlyFold: () => null,
+    ccExitMeaning: () => ({ isError: false }),
+    shellExitCode: () => null,
+    displayCommand: () => '',
+    ccFailure: (trace) => ({ error: trace.error, output: trace.output || '' }),
+    providerErrorLine: String,
+    ccFlat: String,
+    cleanToolOutput: (_t, s) => s,
+    renderAnsi: String,
+    highlightCode: (_lang, s) => s,
+    consoleTruncationNote: () => '',
+    shortToolPath: (p) => p,
+    isSearchTool: () => false,
+    searchCountFor: () => 0,
+    consoleLineCount: () => 0,
+    consoleMatchCount: () => 0,
+    looksLikeDiff: () => false,
+    consoleOutputText: (t) => t.output || t.error || '',
+    shortToolText: String,
+    executionState: () => 'completed',
+    structuredToolHtml: () => null,
+    consoleNumberedHtml: String,
+    isCodeOutputTool: () => false,
+    ccTokens: String,
+    toolText: (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s),
+  });
+  const base = { name: 'run_code', code: 'await edit()', error: 'search_replace a.py: identical', output: 'Error: identical\n  at line 1' };
+  const failedPres = { state: 'error', running: false, failed: true, interrupted: false };
+  const withFailedChild = consoleCodeFold(base, failedPres, [
+    { key: 'c0', trace: { name: 'search_replace', path: 'a.py', status: 'error', error: 'identical', output: 'Error: identical' } },
+  ], false, {}, 'k0');
+  assert.match(withFailedChild.status, /^Error: .*1 call/);
+  assert.equal(withFailedChild.openStatus, '1 call: edited 1 file');
+  assert.doesNotMatch(withFailedChild.full, />Error<\/span>\(/);
+
+  const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
+  assert.equal(scriptOnly.openStatus, undefined);
+  assert.match(scriptOnly.full, />Error<\/span>\(2 lines\)/);
+});
+
+test('Console Open button keeps the arrow outside the mobile-hidden target word', async () => {
+  const { toolOpenHtml } = (await import('../../static/themes/console/tool-headers.js')).create({ escapeHtml: String });
+  assert.equal(
+    toolOpenHtml('agent', 'a1'),
+    '<button type="button" class="chat-step-open" data-open-agent="a1" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent</span>&nbsp;↗</button>',
+  );
+});
+
