@@ -251,7 +251,12 @@ the text in the wrong place), so the old text is never written out. A
 `search_replace` from code that misses (`not found` or `not unique`) keeps its
 arguments in the REPL global `lastEdit`, and its error names the retry: by line
 number through `replaceLines` when the tool found the closest lines, so the new
-text is not written again. A re-run of code whose edits already landed does not
+text is not written again. A direct `search_replace` whose edits list misses on
+one edit is kept for 30 minutes (`tool_runner._keep_edits`, in memory, per
+user) under an id its error names; `again: id` with only that edit's
+`old_string`/`new_string` runs the list again with it replaced (without them,
+dropped). An edit whose old and new text are identical is skipped, not refused,
+and errors keep the edit numbers of the model's own list. A re-run of code whose edits already landed does not
 fail on them: `edit()` resolves `{already: true}` when every old text is gone and
 every new one (a line of its own, or 20 characters) is there once, and an
 insertion by `replaceLines` already in place is skipped. When the code throws

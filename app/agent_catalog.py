@@ -537,14 +537,17 @@ SCHEMAS = {
         "function": {
             "name": "search_replace",
             "description": (
-                "Replace exact, nonempty text in a host file. No prior read_file call is required: old_string is "
-                "matched against the file's current content, so take it from a recent look at the file (read_file, "
-                "grep, or a command). old_string must match "
+                "Replace exact, nonempty text in a host file. Read the lines you will change first (read_file or grep) "
+                "unless you already saw them in this chat: old_string is matched against the file's current content, "
+                "and edits to a file not yet seen fail far more often. old_string must match "
                 "uniquely unless replace_all=true, which replaces all matches. No fuzzy whitespace matching. Not a regex. "
                 "Include enough surrounding lines in old_string to make it unique, and copy indentation exactly. "
                 "For several changes to one file, pass edits (a list of {old_string, new_string, replace_all}) "
                 "instead of old_string/new_string: they apply in order to the result of the previous edit and "
-                "the file is written once — if any edit fails, none are applied. "
+                "the file is written once — if any edit fails, none are applied; an edit whose old_string and "
+                "new_string are identical is skipped. When one edit of a list misses, the error names an id the list "
+                "is kept under: send search_replace({path, again: id, old_string, new_string}) with only that edit "
+                "corrected (again alone drops it) instead of the whole list. "
                 "old_string/new_string must be exact file text: never include the 'N:' line-number "
                 "prefix or the 'From host X:' label from read_file output. "
                 "Each replacement string is limited to 200000 UTF-8 bytes (not JSON characters). "
@@ -583,6 +586,12 @@ SCHEMAS = {
                             "required": ["old_string", "new_string"],
                             "additionalProperties": False,
                         },
+                    },
+                    "again": {
+                        "type": "string",
+                        "description": "Id of an edits list kept after one of its edits missed: runs the list again "
+                                       "with that edit replaced by old_string/new_string, or without it when they "
+                                       "are left out.",
                     },
                     "host": _HOST,
                 },
