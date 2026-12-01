@@ -125,6 +125,7 @@ export function createHostStats() {
     if (!keep || card.hidden) { hide(); return; }
     window.cancelAnimationFrame(frame);
     frame = 0;
+    shown = null;
     card.classList.add("is-stale");
     for (const node of [el.cpu, el.ram, el.disk, el.rx, el.tx]) set(node, "–", "");
     for (const name of ["cpu", "ram", "disk"]) {
@@ -361,6 +362,7 @@ export function createHostStats() {
     close();
     hostId = next;
     attempts = 0;
+    refused.clear();
     open();
   }
 
@@ -373,6 +375,8 @@ export function createHostStats() {
       if (document.hidden) close();
       else {
         attempts = 0;
+        // A refusal can pass (the machine enabled again, signed in again).
+        refused.clear();
         open();
       }
     });
