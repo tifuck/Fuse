@@ -84,6 +84,11 @@ html[data-chat-console="true"] body.is-settings .settings-bar .chat-history-togg
   html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { font-size: 0.9375rem; }
   html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.6875rem; }
 }
+/* A phone: the rail and the account menu fill the screen, so larger text in tighter rows. */
+@media (max-width: 800px) {
+  html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { min-height: 2.5rem; font-size: 1.0625rem; }
+  html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.8125rem; }
+}
 
 /* —— Page head: the lead and the page's actions share one row, like a sheet
    head; content runs the full width below it. —— */
