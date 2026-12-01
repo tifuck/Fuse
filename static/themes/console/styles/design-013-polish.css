@@ -38,9 +38,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
    failure reads red there too. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); }
 
-/* A long result gives way before the call it belongs to. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-call { flex-shrink: 0; max-width: calc(100% - 12ch); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codemeta { flex-shrink: 1000; }
+/* A folded error is one line, cut short; the open prints it whole. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A thought in an opened line: its clock in grey, its text under it. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-thought .chat-console-thought { font-style: italic; }

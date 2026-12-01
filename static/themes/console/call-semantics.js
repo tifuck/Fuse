@@ -218,13 +218,17 @@ function ccErrorFold(lines, tail = false) {
     const lead = /:\s*$/.test(all[0]);
     const last = tail || lead ? ccFlat((rest.findLast((line) => line.trim()) || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")) : "";
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
+    const said = last ? (lead ? `${all[0].replace(/\s+$/, "")} ${last}` : `${all[0]} — ${last}`) : all[0];
+    // Folded, the error is its first sentence, cut short; the open prints it whole.
+    const status = ccClip(ccFlat(said).replace(/^(.{12,}?[.!?])\s+\S.*$/, "$1"), 80);
+    const cut = status !== ccFlat(said);
     return {
-      status: last ? (lead ? `${all[0].replace(/\s+$/, "")} ${last}` : `${all[0]} — ${last}`) : all[0],
+      status,
       // Opened, a command's output comes first and the error under it; an
       // error line that introduced the lines under it reads as it was.
-      ...(tail || (lead && last) ? { openStatus: all[0] } : {}),
+      ...(tail || (lead && last) ? { openStatus: all[0] } : cut ? { openStatus: ccFlat(all[0]) } : {}),
       preview: "",
-      full: rest.some((line) => line.trim()) ? html(rest) : "",
+      full: rest.some((line) => line.trim()) ? html(rest) : cut ? html([]) : "",
       keep: true,
     };
   }
