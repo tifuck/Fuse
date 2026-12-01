@@ -349,8 +349,8 @@ def test_429_respects_retry_delay_and_fails_over_and_403_tos_disables(pool, monk
 
 
 def test_access_state_grants_owner_and_blocks_without_account(fresh_db):
-    alice = user()
-    bob = user()
+    alice = user("alice@core.test")
+    bob = user("bob@core.test")
     assert antigravity.antigravity_access_state(alice)["ok"] is False
     account("antigravity", alice, {"auth_kind": "oauth", "access_token": "at-a", "expires_at": iso(3600)})
     assert antigravity.user_has_antigravity(alice) is True
