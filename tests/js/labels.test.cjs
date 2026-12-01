@@ -269,6 +269,19 @@ test('a held-back call reads its reason in the user\'s words, in every theme', a
   }
 });
 
+test('a Console folded error is its first sentence, cut short; the open keeps it whole', async () => {
+  const { ccErrorFold } = (await import('../../static/themes/console/call-semantics.js')).create({ providerErrorLine: String, renderAnsi: String });
+  const long = "Unknown tool 'read_result'. read_result is a function inside run_code's code, not a tool: call it there.";
+  const fold = ccErrorFold([long]);
+  assert.equal(fold.status, "Error: Unknown tool 'read_result'.");
+  assert.equal(fold.openStatus, `Error: ${long}`);
+  assert.ok(fold.full, 'the row opens to the whole error');
+  assert.ok(ccErrorFold(['x'.repeat(200)]).status.length <= 80);
+  const short = ccErrorFold(['No such file or directory']);
+  assert.equal(short.status, 'Error: No such file or directory');
+  assert.equal(short.full, '', 'a short error has nothing to open');
+});
+
 test('a Console or Tail todo row says what the call changed, naming a single todo', async () => {
   const list = (...statuses) => statuses.map((status, index) => ({ id: String(index + 1), content: `todo ${index + 1}`, status }));
   const first = { name: 'todo_write', todos: list('pending', 'pending', 'pending') };
