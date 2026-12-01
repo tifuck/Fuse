@@ -387,6 +387,7 @@ export function createHostStats() {
     document.addEventListener("pointerdown", (event) => { if (!card.contains(event.target)) setPop(false); });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || el.pop.hidden) return;
+      event.preventDefault();
       setPop(false);
       el.toggle.focus();
     });
