@@ -259,6 +259,8 @@ export function createMenu(ctx) {
     const row = btn.closest("[data-perm-grant]");
     const gid = Number(row && row.getAttribute("data-perm-grant"));
     if (!gid || !permData()) return;
+    // A read already in flight would bring the row back.
+    permsRead += 1;
     // Drop the row at once; a failure reloads the real list.
     const neighbour = (row.nextElementSibling && row.nextElementSibling.matches("[data-perm-grant]") && row.nextElementSibling) ||
       (row.previousElementSibling && row.previousElementSibling.matches("[data-perm-grant]") && row.previousElementSibling);
@@ -282,18 +284,26 @@ export function createMenu(ctx) {
     }
   }
 
+    // The newest read: an older answer, or one a revoke outdated, is dropped.
+    let permsRead = 0;
+
     async function refreshPerms() {
     const id = S.currentId;
     if (!id) return;
     if (!permsMenuEl) renderPermsMenu();
+    const read = ++permsRead;
+    // A mode pick saving now or made meanwhile: the answer's mode may predate it.
+    const mode = modeSaving ? -1 : modeSeq;
     try {
       const data = await net.api(`/chat/threads/${encodeURIComponent(id)}/permissions`);
       // Another chat opened meanwhile: its mode and pending asks are its own.
-      if (id !== S.currentId) return;
+      if (id !== S.currentId || read !== permsRead) return;
       threadPermData = data;
       threadPermFor = id;
-      S.threadBypass = Boolean(threadPermData.bypass);
-      S.threadAuto = Boolean(threadPermData.auto);
+      if (mode === modeSeq && !modeSaving) {
+        S.threadBypass = Boolean(threadPermData.bypass);
+        S.threadAuto = Boolean(threadPermData.auto);
+      }
       autoAvailable = Boolean(threadPermData.auto_available);
       if ("auto_judge" in threadPermData) S.autoJudge = threadPermData.auto_judge || null;
       if (threadPermData.auto_available === false) S.threadAuto = false;
@@ -301,7 +311,7 @@ export function createMenu(ctx) {
       queue.syncPermChip();
       paintPermsPanel();
     } catch (error) {
-      if (id !== S.currentId) return;
+      if (id !== S.currentId || read !== permsRead) return;
       const listEl = permsMenuEl && permsMenuEl.querySelector("[data-perms-list]");
       if (listEl && !permData()) listEl.innerHTML = '<p class="chat-perms-empty">Could not load permissions.</p>';
     }
@@ -309,6 +319,8 @@ export function createMenu(ctx) {
 
     // Picks made while an earlier one is still saving; only the newest shows.
     let modeSeq = 0;
+    // Mode writes not answered yet.
+    let modeSaving = 0;
 
   // The owner of the server the chat's model runs on, when another user
   // shares it (chat_config families[].shared_by); "" otherwise.
@@ -343,7 +355,10 @@ export function createMenu(ctx) {
     if (mode === permMode()) return;
     if (mode === "auto" && !autoAvailable) return;
     if (mode === "bypass" && sharedOwner()) {
+      const asked = S.currentId;
       const pick = await askSharedBypass();
+      // The answer is for the chat it was asked in.
+      if (S.currentId !== asked) return;
       if (pick !== "bypass") {
         if (pick === "auto" || pick === "ask") await setPermMode(pick);
         return;
@@ -378,13 +393,18 @@ export function createMenu(ctx) {
       });
       if (data && data.revision != null) {
         if (id === S.currentId) S.serverRevision = data.revision;
-        else if (row) row.revision = data.revision;
+        else {
+          // Left during the write: the next one for this chat reads its list row.
+          const listed = row || S.threads.concat(S.archivedThreads).find((item) => item.id === id);
+          if (listed) listed.revision = data.revision;
+        }
       }
       return data;
     });
     S.saveChain = task.catch(() => {});
+    modeSaving += 1;
     try {
-      const data = await task;
+      const data = await task.finally(() => { modeSaving -= 1; });
       // Another chat opened meanwhile, or a newer pick is still saving: this
       // answer's mode is not the one to show.
       if (id !== S.currentId || seq !== modeSeq) return;
