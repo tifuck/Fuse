@@ -88,7 +88,9 @@ export function createWebSetup(ctx) {
     el.querySelectorAll("[data-websetup-check]").forEach((box) => {
       box.checked = on.has(Number(box.closest("[data-websetup-row]").getAttribute("data-websetup-row")));
     });
+    let spot = null;
     if (win) {
+      spot = focusSpot();
       // Redrawn in place: the open modal, its focus trap and listeners stay.
       win.el.replaceChildren(...el.childNodes);
     } else {
@@ -103,7 +105,18 @@ export function createWebSetup(ctx) {
     win.data = data;
     win.rows = rows;
     paint();
-    (part("save") || part("add"))?.focus({ preventScroll: true });
+    (spot?.() || part("save") || part("add"))?.focus({ preventScroll: true });
+  }
+
+  // The control focused in the window, found again after a redraw: a row's
+  // box by its machine, a button or link by its place.
+  function focusSpot() {
+    const node = document.activeElement;
+    if (!node || node === win.el || !win.el.contains(node)) return null;
+    const row = node.closest("[data-websetup-row]")?.getAttribute("data-websetup-row");
+    if (row) return () => win.el.querySelector(`[data-websetup-row="${row}"] [data-websetup-check]`);
+    const at = [...win.el.querySelectorAll("a, button")].indexOf(node);
+    return at < 0 ? null : () => win.el.querySelectorAll("a, button")[at];
   }
 
   // The rows are drawn at once; the public IPs that tell networks apart are
