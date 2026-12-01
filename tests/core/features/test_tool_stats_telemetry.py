@@ -165,6 +165,7 @@ def seeded():
     _put(hour, "tips", "note", 2, kind="page")
     _put(_hour(24 * 8), "run_terminal_command", "ok", 10, total_ms=100, max_ms=10, buckets=(10, 0, 0, 0))
     _put_daily((now - timedelta(days=20)).strftime("%Y-%m-%d"), "old_tool", "ok", 7)
+    db.execute("DELETE FROM schema_meta WHERE key=?", ("deployed:abcdef1234567890",))
     db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?)", ("deployed:abcdef1234567890", _hour(2)))
     for verdict, ms in (("allow", 10), ("deny", 30), ("ask", 20)):
         db.execute(
@@ -172,7 +173,10 @@ def seeded():
                  p_secrets, verdict, ms, cached, answer, action_hash) VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (now.strftime(ISO), "jev", "judge-m", "run_terminal_command", "ls", json.dumps(["why"]), 0.1, 0.0, verdict, ms,
              1 if verdict == "allow" else 0, "", "h" * 64))
-    return hour
+    try:
+        yield hour
+    finally:
+        db.execute("DELETE FROM schema_meta WHERE key=?", ("deployed:abcdef1234567890",))
 
 
 def test_analytics_totals_deltas_and_the_direct_code_split(seeded):
@@ -213,7 +217,7 @@ def test_analytics_models_matrix_groups_issues_and_notes(seeded):
     data = tool_stats.telemetry_analytics()
     models = {m["model"]: m for m in data["models"]}
     assert models["m-a"]["calls"] == 14 and models["m-a"]["run_code_calls"] == 4
-    assert (models["m-a"]["tips"], models["m-a"]["tips_per_100"]) == (2, round(200 / 14, 2))
+    assert (models["m-a"]["tips"], models["m-a"]["tips_per_100"]) == (2, 50.0)
     assert models["m-b"]["family"] == "m-b" and models["m-b"]["tips"] == 0
     matrix = data["tool_model_matrix"]
     assert set(matrix["tools"]) == {"run_terminal_command", "read_file", "run_code"} and "m-a" in matrix["models"]

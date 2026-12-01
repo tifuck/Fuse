@@ -757,10 +757,11 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     run_code = {m: g["calls"] for m, g in _group([r for r in main if r["tool"] == "run_code"], lambda r: r["model"]).items()}
     models = []
     for name, g in sorted(_group(main, lambda r: r["model"]).items(), key=lambda item: -item[1]["calls"]):
+        rc = run_code.get(name, 0)
         models.append({"model": name, "family": family(name), **_pick(_view(g), *_ROW_KEYS[:9], "failure_rate", "exit_rate",
                        "repeats", "repeat_rate", "avg_ms", "p50_ms", "p95_ms", "max_ms"),
-                       "run_code_calls": run_code.get(name, 0), "tips": tips.get(name, 0),
-                       "tips_per_100": round(100 * tips.get(name, 0) / g["calls"], 2) if g["calls"] else None})
+                       "run_code_calls": rc, "tips": tips.get(name, 0),
+                       "tips_per_100": round(100 * tips.get(name, 0) / rc, 2) if rc else None})
     top_tools = [t["tool"] for t in tools[:15]]
     top_models = [m["model"] for m in models[:12]]
     cells: dict = {}
