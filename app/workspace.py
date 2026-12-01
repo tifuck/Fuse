@@ -54,6 +54,7 @@ from .workspace_ops.instructions import (
     unlabel_host,
 )
 from .workspace_ops.previews import (
+    _NO_CLOSE_MATCH,
     _NOT_FOUND_HINT,
     _READ_MAX_LINE,
     _apply_replace,
@@ -321,6 +322,21 @@ async def _agent_read_sample(user_id, host_id, path: str) -> str:
 # lines); a longer file goes without the hint rather than paying for it.
 _CLOSEST_READ_PAGES = 5
 _EDIT_INDEX = re.compile(r"\bedit (\d+) of \d+\b")
+
+
+def _renumbered(exc: WorkspaceError, kept: list[int], total: int) -> WorkspaceError:
+    """A connector's edit error naming the edit by its number in the model's
+    own list, which still counts the no-op edits _parse_edits left out."""
+    if len(kept) == total:
+        return exc
+    match = _EDIT_INDEX.search(exc.detail)
+    if match and 1 <= int(match.group(1)) <= len(kept):
+        detail = f"{exc.detail[:match.start()]}edit {kept[int(match.group(1)) - 1]} of {total}{exc.detail[match.end():]}"
+    elif not match and exc.detail.startswith("old_string"):
+        detail = f"edit {kept[0]} of {total}: {exc.detail}\nNo edits were applied."
+    else:
+        return exc
+    return WorkspaceError(detail, exc.status_code, extra=exc.extra)
 
 
 async def _agent_read_text(user_id, host_id, path: str, pages: int = _CLOSEST_READ_PAGES) -> str:
@@ -3449,8 +3465,12 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
     if not isinstance(args["path"], str) or not args["path"]:
         raise WorkspaceError("path must be a nonempty string")
     path = _confine(str(args.get("path") or ""), root, windows=windows)
-    edits = _parse_edits(args)
+    edits, skipped = _parse_edits(args)
     multi = "edits" in args
+    total = len(edits) + len(skipped)
+    kept = [n for n in range(1, total + 1) if n not in skipped]
+    skip_note = (f"\n(Skipped edit{'s' if len(skipped) > 1 else ''} {', '.join(map(str, skipped))} of {total}: "
+                 "its old_string and new_string are identical.)" if skipped else "")
     if _is_agent(user_id, host_id):
         if multi and len(edits) > 1 and not _connector_supports(user_id, host_id, "multi_edit"):
             raise _outdated_connector(user_id, host_id, "Several edits in one call")
@@ -3524,7 +3544,7 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                 head += ("; first edit:" if count > 1 else ":") + "\n" + snippet
             else:
                 head += ":\n" + (diff if len(diff) <= 4000 else diff[:4000] + "\n… (diff clipped)")
-            return _label(alias, head), {
+            return _label(alias, head + skip_note), {
                 "name": "search_replace",
                 "status": "done",
                 "host": alias,
@@ -3550,10 +3570,10 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                 extra=dict(getattr(base, "extra", None) or {}),
             )
         if "not found" in error:
-            hint = await _connector_closest_match(user_id, host_id, path, edits, error)
-            if hint:
-                base = WorkspaceError(base.detail + hint, extra=dict(getattr(base, "extra", None) or {}))
-        raise await _refine_mutation_error(data, base, user_id, host_id, path, windows=windows, write=False)
+            hint = await _connector_closest_match(user_id, host_id, path, edits, error) or _NO_CLOSE_MATCH
+            base = WorkspaceError(base.detail + hint, extra=dict(getattr(base, "extra", None) or {}))
+        raise _renumbered(await _refine_mutation_error(data, base, user_id, host_id, path, windows=windows, write=False),
+                          kept, total)
     lease = await _sftp(user_id, host_id)
     async with lease as sftp:
         path = await _sftp_expand_home(sftp, path, int(host_id))
@@ -3588,15 +3608,15 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
             raise WorkspaceError("file is not UTF-8 text; apply the change with run_terminal_command") from None
         updated = text
         count = 0
-        for index, (old, new, replace_all) in enumerate(edits, 1):
+        for number, (old, new, replace_all) in zip(kept, edits):
             try:
                 step, n = _apply_replace(updated, old, new, replace_all)
             except WorkspaceError as exc:
                 detail = exc.detail
                 if detail.startswith("old_string not found"):
-                    detail += _closest_match(updated, old)
-                if len(edits) > 1:
-                    detail = f"edit {index} of {len(edits)}: {detail}\nNo edits were applied."
+                    detail += _closest_match(updated, old) or _NO_CLOSE_MATCH
+                if total > 1:
+                    detail = f"edit {number} of {total}: {detail}\nNo edits were applied."
                 raise WorkspaceError(detail) from None
             updated = step
             count += n
@@ -3620,7 +3640,7 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
             label += ":\n" + snippet
         else:
             label += ("; first edit:" if count > 1 else ":") + "\n" + snippet
-    return _label(alias, label), {
+    return _label(alias, label + skip_note), {
         "name": "search_replace",
         "status": "done",
         "host": alias,

@@ -134,6 +134,10 @@ _NOT_FOUND_HINT = (
     "indentation; do not include the 'N:' line-number prefix or the 'From host X:' "
     "label from read_file output."
 )
+_NO_CLOSE_MATCH = (
+    "\nNo text close to old_string is in the file: read the lines you mean to change (read_file or grep) and "
+    "copy old_string from that output."
+)
 
 
 def _eol_pattern(text: str, old: str, new: str) -> re.Pattern | None:
@@ -291,8 +295,11 @@ def _post_edit_snippet(text: str, new: str) -> tuple[str, int | None]:
 _EDITS_MAX = 100
 
 
-def _parse_edits(args: dict) -> list[tuple[str, str, bool]]:
-    """One edit (old_string/new_string/replace_all) or an ordered edits list."""
+def _parse_edits(args: dict) -> tuple[list[tuple[str, str, bool]], list[int]]:
+    """One edit (old_string/new_string/replace_all) or an ordered edits list,
+    and the numbers (from 1) of the list's edits skipped as no-ops: an edit
+    whose old_string and new_string are identical changes nothing, so it is
+    left out instead of failing the edits around it."""
     raw = args.get("edits")
     single = args.get("old_string") not in (None, "")
     # Schema-filling models send every property: an empty edits list next to
@@ -317,6 +324,7 @@ def _parse_edits(args: dict) -> list[tuple[str, str, bool]]:
         _require(args, "old_string", "new_string")
         items = [args]
     edits: list[tuple[str, str, bool]] = []
+    skipped: list[int] = []
     total = 0
     for index, item in enumerate(items, 1):
         where = f"edits[{index - 1}]: " if raw is not None else ""
@@ -328,7 +336,10 @@ def _parse_edits(args: dict) -> list[tuple[str, str, bool]]:
         if not old:
             raise WorkspaceError(f"{where}old_string is empty. Set it to the exact text to replace; use write_file to create a file")
         if old == new:
-            raise WorkspaceError(f"{where}old_string and new_string are identical; nothing to change")
+            if len(items) == 1:
+                raise WorkspaceError(f"{where}old_string and new_string are identical; nothing to change")
+            skipped.append(index)
+            continue
         if "\x00" in old or "\x00" in new:
             raise WorkspaceError(f"{where}replacement strings must not contain NUL bytes")
         size = len(old.encode("utf-8")) + len(new.encode("utf-8"))
@@ -338,7 +349,9 @@ def _parse_edits(args: dict) -> list[tuple[str, str, bool]]:
         edits.append((old, new, _as_bool(item.get("replace_all"))))
     if total > 800_000:
         raise WorkspaceError("edits exceed 800000 UTF-8 bytes in total; split them across calls")
-    return edits
+    if not edits:
+        raise WorkspaceError("every edit's old_string and new_string are identical; nothing to change")
+    return edits, skipped
 
 
 def _multi_diff(path: str, before: str, after: str, limit: int = 4000) -> str:

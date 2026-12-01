@@ -231,6 +231,35 @@ def test_replace_refuses_missing_files_and_no_op_edits(ssh_host):
     assert rec["status"] == "error" and "identical" in text
 
 
+def test_a_no_op_edit_in_a_list_is_skipped(ssh_host):
+    h = ssh_host
+    path = put(h, "n.txt", "a\nb\nc\n")
+
+    body, rec = call(h, "search_replace", path="n.txt", edits=[
+        {"old_string": "a", "new_string": "A"},
+        {"old_string": "b", "new_string": "b"},
+        {"old_string": "c", "new_string": "C"},
+    ])
+    assert rec["status"] == "done"
+    assert h.fs.read(path) == b"A\nb\nC\n"
+    assert "(Skipped edit 2 of 3: its old_string and new_string are identical.)" in body
+
+
+@pytest.mark.parametrize("machine", ["ssh_host", "agent_host"])
+def test_a_miss_after_a_skipped_edit_keeps_the_models_numbers(machine, request):
+    h = request.getfixturevalue(machine)
+    path = put(h, "n.txt", "A\nb\nC\n")
+
+    text, rec = call(h, "search_replace", path="n.txt", edits=[
+        {"old_string": "b", "new_string": "b"},
+        {"old_string": "zzz", "new_string": "Z"},
+    ])
+    assert rec["status"] == "error"
+    assert "edit 2 of 2: old_string not found" in text
+    assert "No text close to old_string is in the file" in text
+    assert h.fs.read(path) == b"A\nb\nC\n"
+
+
 def test_concurrent_edits_of_one_file_are_serialized_and_none_is_lost(ssh_host):
     path = put(ssh_host, "c.txt", "".join(f"k{i} = 0\n" for i in range(6)))
 
