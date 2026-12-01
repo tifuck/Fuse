@@ -299,6 +299,14 @@ async def finish(job):
     await hub.report(job.id, job.result)
 ```
 
+The hand-off, cited by its lines:
+
+```88:90:agent/linux/session.go
+func (s *Session) handOff(next *Conn) {
+	s.old.KeepReading(next.Ready())
+}
+```
+
 > The fix keeps the old socket reading until the new one has taken over.
 
 ### What changed

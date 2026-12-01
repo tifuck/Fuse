@@ -22,6 +22,33 @@ test('backticks inside a line never open a code block', async () => {
   assert.deepEqual(kinds(parseBlocks(`${T} alone on a line opens a code box.\n\nMore text.`)), ['paragraph', 'paragraph']);
 });
 
+test('a fence opens whatever one word follows it: paths, lang:path, line citations', async () => {
+  const { parseBlocks } = await md();
+  // [info, language to highlight as, label shown]
+  const cases = [
+    ['3539:3541:/root/app/manager.py', 'py', '/root/app/manager.py:3539-3541'],
+    ['7:7:src/a.ts', 'ts', 'src/a.ts:7'],
+    ['python:src/a.py', 'python', 'src/a.py'],
+    ['src/app/main.rs', 'rs', 'src/app/main.rs'],
+    ['a.py', 'py', 'a.py'],
+    ['docker/Dockerfile', 'dockerfile', 'docker/Dockerfile'],
+    ['C:\\src\\a.cs', 'cs', 'C:\\src\\a.cs'],
+    ['c++', 'c++', 'c++'],
+    ['{.python}', '{.python}', '{.python}'],
+    ['js:', 'js:', 'js:'],
+    ['', '', ''],
+  ];
+  for (const [info, lang, label] of cases) {
+    const blocks = parseBlocks('before\n\n' + T + info + '\ncode\n' + T + '\n\nafter');
+    assert.deepEqual(kinds(blocks), ['paragraph', 'code', 'paragraph'], info);
+    assert.deepEqual([blocks[1].lang, blocks[1].label, blocks[1].text], [lang, label, 'code'], info);
+  }
+  // A rejected opener made its close an opener: prose became code and code prose.
+  const two = parseBlocks('a\n\n' + T + '1:2:/x.py\none\n' + T + '\n\nprose\n\n' + T + '3:4:/x.py\ntwo\n' + T + '\n\nend');
+  assert.deepEqual(two.map((t) => t.type === 'code' ? t.text : t.type), ['paragraph', 'one', 'paragraph', 'two', 'paragraph']);
+  assert.deepEqual(kinds(parseBlocks('~~~struck~~~ at line start\n\nmore')), ['paragraph', 'paragraph']);
+});
+
 test('fences: languages, tildes, longer fences, quotes, list items, unclosed streams', async () => {
   const { parseBlocks } = await md();
   const [code] = parseBlocks(`${T}py title="a.py"\nx = 1\n${T}`);

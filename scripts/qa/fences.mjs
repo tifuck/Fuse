@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+// Fence audit: where the chat's markdown parser (static/chat/markdown.js)
+// and CommonMark disagree on what is code, over real replies. A disagreement
+// is how a reply draws inside out: code as prose and prose as code.
+//
+//   mysql -N -B --raw fuse_dev -e 'select id, messages from chat_threads' | node scripts/qa/fences.mjs
+//   ... | node scripts/qa/fences.mjs --tree /tmp/worktrees/<name>    # that checkout's parser
+//   ... | node scripts/qa/fences.mjs --all                           # every case, not 3 per shape
+//
+// Reads "id<TAB>messages JSON" lines, prints the disagreements grouped by the
+// shape of the opening line, most frequent first, and changes nothing. Some
+// are meant (a sentence that starts with backticks stays a sentence): read
+// the samples, and turn a real one into a case in tests/js/markdown.test.cjs.
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+const tree = args.includes("--tree") ? args[args.indexOf("--tree") + 1] : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const all = args.includes("--all");
+const { parseBlocks } = await import(path.join(tree, "static/chat/markdown.js"));
+
+const norm = (text) => text.split("\n").map((line) => line.trim()).join("\n").trim();
+
+// CommonMark's fenced code, read line by line. Looser than the spec in one
+// way: any indent and any quote markers may lead, since the chat parser reads
+// fences inside lists and quotes too.
+function specFences(text) {
+  const out = [];
+  let open = null;
+  for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const line = raw.replace(/^(?:\s*>)*\s*/, "");
+    if (open) {
+      const close = line.match(/^(`{3,}|~{3,})\s*$/);
+      if (close && close[1][0] === open.ch && close[1].length >= open.n) { out.push(open); open = null; } else open.body.push(raw);
+      continue;
+    }
+    const m = line.match(/^(`{3,}|~{3,})(.*)$/);
+    if (m && !(m[1][0] === "`" && m[2].includes("`"))) open = { ch: m[1][0], n: m[1].length, opener: line, body: [] };
+  }
+  if (open) out.push(open);
+  return out;
+}
+
+function parserCode(tokens, out = []) {
+  for (const token of tokens || []) {
+    if (token.type === "code") out.push(token.text);
+    parserCode(token.children, out);
+    for (const item of token.items || []) parserCode(item.children, out);
+  }
+  return out;
+}
+
+// The opener with what varies taken out, so cases of one kind count together.
+const shape = (opener) => opener.replace(/[A-Za-z_]+/g, "w").replace(/\d+/g, "N").slice(0, 60);
+
+const groups = new Map();
+let replies = 0;
+let off = 0;
+for await (const row of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+  const tab = row.indexOf("\t");
+  let messages;
+  try { messages = JSON.parse(row.slice(tab + 1)); } catch { continue; }
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message.role !== "assistant" || typeof message.content !== "string" || !/`{3}|~{3}/.test(message.content)) continue;
+    replies += 1;
+    const ours = new Map();
+    for (const text of parserCode(parseBlocks(message.content))) ours.set(norm(text), (ours.get(norm(text)) || 0) + 1);
+    let bad = false;
+    for (const fence of specFences(message.content)) {
+      const key = norm(fence.body.join("\n"));
+      if (ours.get(key)) { ours.set(key, ours.get(key) - 1); continue; }
+      bad = true;
+      const group = groups.get(shape(fence.opener)) || { n: 0, samples: [] };
+      group.n += 1;
+      if (all || group.samples.length < 3) group.samples.push(`thread ${row.slice(0, tab)}: ${fence.opener.slice(0, 120)}`);
+      groups.set(shape(fence.opener), group);
+    }
+    if (bad) off += 1;
+  }
+}
+
+console.log(`${replies} replies with fences, ${off} where the parser and CommonMark disagree`);
+for (const [key, group] of [...groups].sort((a, b) => b[1].n - a[1].n)) {
+  console.log(`\n${group.n} x  ${key}`);
+  for (const sample of group.samples) console.log(`    ${sample}`);
+}
