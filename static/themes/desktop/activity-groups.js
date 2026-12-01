@@ -210,7 +210,7 @@ function failedCall(trace, presentation) {
 
 // rowsHtml: the line's rows as drawn, "" for its own line alone.
 function ccGroupHtml(group, live, openMap, rowsHtml) {
-    const key = "cgroup-" + group.items[0].key;
+    const key = "cgroup-" + (group.lead ?? group.items[0].key);
     const open = group.items.some((item) => deps.stepOpenAt(openMap, "cgroup-" + item.key));
     let search = 0;
     let readOps = 0;
@@ -411,6 +411,9 @@ function consoleActivityRows(entries, msg, live) {
     const phase = deps.runPhase(msg);
     const streamingLast = Boolean(live && lastReasonIndex >= 0 && !segs.some((seg, index) => index > lastReasonIndex) && phase !== "calling" && phase !== "tools");
     const items = [];
+    // The line's key: its first row, a call still running included, so the
+    // line stays one element when that call ends after a later one.
+    let lead = null;
     let i = 0;
     while (i < entries.length) {
       const entry = entries[i];
@@ -427,7 +430,10 @@ function consoleActivityRows(entries, msg, live) {
         if (streamingLast && last.segmentIndex === lastReasonIndex) continue;
         const key = `think-${last.segmentIndex}`;
         const text = run.map((item) => String(item.text || "").trim()).filter(Boolean).join("\n\n");
-        if (text) items.push({ type: "think", key, text, ms: times[key] || 1000, segmentIndex: last.segmentIndex });
+        if (text) {
+          lead ??= key;
+          items.push({ type: "think", key, text, ms: times[key] || 1000, segmentIndex: last.segmentIndex });
+        }
         continue;
       }
       i += 1;
@@ -438,18 +444,22 @@ function consoleActivityRows(entries, msg, live) {
       if (entry.trace.name === "run_code") {
         const calls = [];
         while (i < entries.length && entries[i].type === "tool" && entries[i].trace.parent === entry.trace.id) calls.push(entries[i++]);
-        if (!deps.toolPresentation(entry.trace, live).running) items.push({ type: "tool", entry, cls: null, key: deps.toolKey(entry.trace, entry.index), calls });
+        const key = deps.toolKey(entry.trace, entry.index);
+        lead ??= key;
+        if (!deps.toolPresentation(entry.trace, live).running) items.push({ type: "tool", entry, cls: null, key, calls });
         continue;
       }
-      // The call running now is the status line (live-status.js), not a row:
-      // it joins the summary when it ends. A background one stays counted.
-      // A Wait blocks on its command, so it is the call running now too.
-      if (deps.toolPresentation(entry.trace, live).running && (!deps.toolBackground(entry.trace) || entry.trace.name === "get_command_output")) continue;
       const cls = deps.ccToolClass(entry.trace);
       // A silent call (search_tools) stays hidden unless it was cut short: an
       // interrupted one says what the run was doing.
       if (cls?.kind === "silent" && !deps.toolPresentation(entry.trace, live).interrupted) continue;
-      items.push({ type: "tool", entry, cls, key: deps.toolKey(entry.trace, entry.index) });
+      const key = deps.toolKey(entry.trace, entry.index);
+      lead ??= key;
+      // The call running now is the status line (live-status.js), not a row:
+      // it joins the summary when it ends. A background one stays counted.
+      // A Wait blocks on its command, so it is the call running now too.
+      if (deps.toolPresentation(entry.trace, live).running && (!deps.toolBackground(entry.trace) || entry.trace.name === "get_command_output")) continue;
+      items.push({ type: "tool", entry, cls, key });
     }
     // A call is drawn from its fields and from how it shows now: its state
     // can follow the run's (a stop), not only its own.
@@ -463,11 +473,11 @@ function consoleActivityRows(entries, msg, live) {
     if (!items.some((item) => item.type === "tool")) return rows;
     const shellSig = rows.map((row) => row.sig).join(",");
     return [{
-      key: `cgroup-${items[0].key}`,
+      key: `cgroup-${lead}`,
       sig: shellSig,
       shellSig,
       rows,
-      html: (nested = true) => ccGroupHtml({ items }, live, stepOpen, nested ? rows.map((row) => row.html()).join("") : ""),
+      html: (nested = true) => ccGroupHtml({ items, lead }, live, stepOpen, nested ? rows.map((row) => row.html()).join("") : ""),
       inner: (li) => li.querySelector(":scope > .chat-step-main > .chat-console-bundle > .chat-timeline"),
     }];
   }

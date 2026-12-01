@@ -192,8 +192,7 @@ export function createView(ctx) {
         const prior = S.agentBodyEl._seedSig ? S.agentBodyEl._seedSig.split("\u001e") : [];
         const grown = seedSig.startsWith(S.agentBodyEl._seedSig) && seed.length >= prior.length;
         if (!grown) {
-          ui.disposeThinking(S.agentBodyEl);
-          [...S.agentBodyEl.children].forEach((node) => { if (node !== article) node.remove(); });
+          [...S.agentBodyEl.children].forEach((node) => { if (node !== article) { ui.disposeThinking(node); node.remove(); } });
           seed.forEach((item, index) => S.agentBodyEl.insertBefore(agentSeedArticle(item, index), article));
         } else {
           seed.slice(prior.length).forEach((item, offset) => {
@@ -245,7 +244,8 @@ export function createView(ctx) {
       acceptAgentSnapshot(run);
       renderAgentView();
     } catch (error) {
-      if (gen !== S.agentsViewGen) return;
+      // A poll may have opened it meanwhile.
+      if (gen !== S.agentsViewGen || String(S.agentRun?.id) === id) return;
       S.agentViewFailCount = 3;
       sync.showFailure("Could not open subagent", error);
       markAgentViewUnavailable(error);

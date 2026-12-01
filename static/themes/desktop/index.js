@@ -55,7 +55,10 @@ export function createDesktopTheme(runtime) {
   }));
   Object.assign(theme, createFoldMotion({
     get motionPaints() { return runtime.motionPaints; },
+    get pendingAgentPaint() { return runtime.pendingAgentPaint; },
+    set pendingAgentPaint(value) { runtime.pendingAgentPaint = value; },
     get reduceMotion() { return runtime.reduceMotion; },
+    get renderAgentView() { return runtime.renderAgentView; },
     get stickToBottom() { return runtime.stickToBottom; },
     get thread() { return runtime.thread; },
     get toolMotions() { return runtime.toolMotions; },

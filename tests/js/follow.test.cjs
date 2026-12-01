@@ -146,6 +146,24 @@ test('a reader who scrolled after opening a row is not followed when it folds', 
   assert.equal(S.stickToBottom, false);
 });
 
+test('a row folded after the reader moved the held view, or in another chat, does not jump to the end', () => {
+  const el = mainThread();
+  const f = createFollow({ ui: {}, agents: {} });
+  bindFollow(el, { following: () => S.stickToBottom, pause: f.pauseThreadFollow, resume: f.resumeThreadFollow,
+    ignore: () => false, inner: () => false, scrolled: () => {}, last: el.scrollTop });
+  const row = { closest: () => null };
+  f.disclosureFollow(row, true);
+  el.fire('wheel', { deltaY: -100, deltaX: 0 });
+  el.scrollTo(1200);
+  f.disclosureFollow(row, false);
+  assert.equal(S.stickToBottom, false, 'the reader scrolled up to read');
+  S.stickToBottom = true;
+  f.disclosureFollow(row, true);
+  S.currentId = 'u';
+  f.disclosureFollow(row, false);
+  assert.equal(S.stickToBottom, false, 'another chat is open');
+});
+
 test('a row in a subagent transcript holds that transcript, not the main one', () => {
   mainThread();
   const pinned = [];

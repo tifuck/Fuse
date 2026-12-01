@@ -48,7 +48,7 @@ function renderAssistant(msg, live) {
       (msg.stepOpen ||= {})[activityEl.dataset.burst] = open;
       deps.saveDisclosures(msg);
       if (open) requestAnimationFrame(() => {
-        activityEl.querySelectorAll(".is-live-think .chat-think-preview").forEach(body => deps.followThinking(body, true));
+        activityEl.querySelectorAll(".is-live-think [data-reason-preview]").forEach(body => deps.followThinking(body, true));
       });
     });
     // Tool output that scrolls sideways draws no scrollbar, so a mouse drags it
@@ -70,6 +70,7 @@ function renderAssistant(msg, live) {
       const up = () => {
         removeEventListener("mousemove", move);
         removeEventListener("mouseup", up);
+        removeEventListener("blur", up);
         article.removeEventListener("selectstart", noSelect);
         box.classList.remove("is-dragging");
         // The drag's own click must not fold the row it ended on.
@@ -78,6 +79,8 @@ function renderAssistant(msg, live) {
       article.addEventListener("selectstart", noSelect);
       addEventListener("mousemove", move);
       addEventListener("mouseup", up);
+      // A release the page never hears (the window lost focus mid-drag) ends it too.
+      addEventListener("blur", up);
     });
     function collapseConsoleGroup(group, target) {
       group.classList.remove("is-console-expanded");
@@ -186,6 +189,8 @@ function renderAssistant(msg, live) {
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
       if (!msg.stepOpen) msg.stepOpen = {};
       msg.stepOpen[li.dataset.step] = open;
+      // A live thought's line, once the thought lands, opens by its line's key.
+      if (li.classList.contains("is-console-live-think")) msg.stepOpen["cgroup-" + li.dataset.step] = open;
       if (isConsoleGroup) {
         consoleGroupOpenKeys(li, msg).forEach((key) => { msg.stepOpen[key] = open; });
       }

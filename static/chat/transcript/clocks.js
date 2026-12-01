@@ -87,7 +87,7 @@ export function createClocks(ctx) {
         ui.syncConsoleClocks(S.agentBodyEl);
         agents.syncAgentLiveDock();
       }
-      if (!S.streaming) ui.syncWorkClocks();
+      ui.syncWorkClocks();
     }, 250);
   }
 

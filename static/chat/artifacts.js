@@ -111,7 +111,7 @@ export function createArtifacts(ctx) {
     if (picker && picker.setHint) picker.setHint(text);
   }
 
-  const choices = createChoices({ net, hint, showFailure, saveBackdrop, upsertLocal: (thread) => sidebar.upsertLocal(thread), acceptProjects: (list) => sidebar.acceptProjects(list) });
+  const choices = createChoices({ net, hint, showFailure, saveBackdrop, shows: frameShows, upsertLocal: (thread) => sidebar.upsertLocal(thread), acceptProjects: (list) => sidebar.acceptProjects(list) });
 
   function artifactCalls() {
     const out = [];
@@ -626,11 +626,16 @@ export function createArtifacts(ctx) {
     return { tag: res.headers.get("ETag") || "", meta: await res.json() };
   }
 
+  // A poll or an older ask answered after a newer ask would put back what
+  // the newer answer (after a share, a pin, a revert) replaced.
+  let metaSeq = 0;
+
   async function refreshMeta(gen, poll) {
     const cur = S.currentArtifact;
     if (!cur || !cur.identifier) return;
     const id = cur.identifier;
-    const stale = () => gen !== S.generation || !S.currentArtifact || S.currentArtifact.identifier !== id;
+    const seq = poll ? metaSeq : ++metaSeq;
+    const stale = () => seq !== metaSeq || gen !== S.generation || !S.currentArtifact || S.currentArtifact.identifier !== id;
     if (!poll) resolving = id;
     let got;
     try {
@@ -786,6 +791,16 @@ export function createArtifacts(ctx) {
     return null;
   }
 
+  // The artifact a frame shows now, named as its messages are.
+  function frameShows(source) {
+    if (S.artifactFrame && source === S.artifactFrame.contentWindow) {
+      const cur = S.currentArtifact;
+      return S.artifactOpen && cur && cur.identifier ? { id: cur.identifier, version: viewing(cur) } : null;
+    }
+    const frame = inlineFrame(source);
+    return frame ? { id: frame.dataset.id, version: frame.dataset.version } : null;
+  }
+
   function onInlineMessage(event) {
     const data = event.data;
     if (!data || data.fuseArtifact !== 1 || typeof data.type !== "string") return;
@@ -799,7 +814,6 @@ export function createArtifacts(ctx) {
       inlineHeights.set(`${frame.dataset.id}:${frame.dataset.version}`, h);
       if (frame.style.height === h + "px") return;
       frame.style.height = h + "px";
-      if (S.stickToBottom && S.thread) S.thread.scrollTop = S.thread.scrollHeight - S.thread.clientHeight;
     } else if (data.type === "error") {
       const note = frame.closest("[data-artifact-inline]")?.querySelector("[data-artifact-inline-note]");
       if (note) {
@@ -851,7 +865,7 @@ export function createArtifacts(ctx) {
     } else if (data.type === "backdrop" && clicked) {
       saveBackdrop(data);
     } else if ((data.type === "choices-hello" || data.type === "choose") && cur) {
-      choices.onMessage(event.source, cur.identifier, cur.version, data, clicked);
+      choices.onMessage(event.source, cur.identifier, viewing(cur), data, clicked);
     } else if (data.type === "scroll" && key) {
       scrolls.set(key, Math.max(0, Number(data.y) || 0));
     } else if (data.type === "ready" && key && scrolls.get(key)) {
@@ -989,19 +1003,25 @@ export function createArtifacts(ctx) {
 
   // /artifacts: this chat's artifacts only, oldest first; a new chat has none,
   // even in a project. Other chats' artifacts live on the /artifacts page.
+  // Only the newest list asked for fills the list, and only while it shows.
+  let listSeq = 0;
+
   async function openList() {
     S.artifactMode = "list";
     listItems = null;
+    const seq = ++listSeq;
     if (!S.artifactOpen) setArtifactOpen(true);
     else syncArtifactUi();
     renderList();
+    let items = [];
     try {
       const data = S.currentId ? await net.api(`/artifacts/list?thread=${encodeURIComponent(S.currentId)}`) : { items: [] };
-      listItems = Array.isArray(data.items) ? data.items : [];
+      if (Array.isArray(data.items)) items = data.items;
     } catch (error) {
-      listItems = [];
       showFailure("Could not list artifacts", error);
     }
+    if (seq !== listSeq || S.artifactMode !== "list") return;
+    listItems = items;
     renderList();
     el.list?.querySelector("[data-artifact-pick]")?.focus({ preventScroll: true });
   }
@@ -1030,12 +1050,14 @@ export function createArtifacts(ctx) {
   }
 
   async function pickFromList(id, inThread) {
+    const gen = S.generation;
     if (!inThread && S.currentId) {
       try {
         await net.api("/a/" + encodeURIComponent(id) + "/attach", { method: "POST", body: JSON.stringify({ thread_id: S.currentId }) });
       } catch (error) {
         showFailure("Could not attach the artifact", error);
       }
+      if (gen !== S.generation) return;
     }
     const item = (listItems || []).find((entry) => entry.identifier === id) || {};
     await showArtifact(id, item, { explicit: true });
@@ -1124,12 +1146,14 @@ export function createArtifacts(ctx) {
       const move = (ev) => { width = clamp(right - ev.clientX); applyWidth(width); };
       const up = () => {
         el.resize.removeEventListener("pointermove", move);
+        el.resize.removeEventListener("pointerup", up);
+        el.resize.removeEventListener("pointercancel", up);
         S.root.classList.remove("is-artifact-resizing");
         if (width) save(width);
       };
       el.resize.addEventListener("pointermove", move);
-      el.resize.addEventListener("pointerup", up, { once: true });
-      el.resize.addEventListener("pointercancel", up, { once: true });
+      el.resize.addEventListener("pointerup", up);
+      el.resize.addEventListener("pointercancel", up);
     });
     el.resize.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

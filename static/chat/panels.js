@@ -8,6 +8,8 @@ let viewMenuState = false;
 // The chat whose AGENTS.md body the tab holds: an opened chat reads only
 // whether there is one (?meta=1); the Context sheet reads the body.
 let agentsBodyFor = "";
+// The newest read of it (or save): an older answer is not drawn.
+let agentsRead = 0;
 
 export function createPanels(ctx) {
   const { agents, artifacts, composer, net, overlays, perms, picker, sidebar, sync, transcript } = ctx;
@@ -243,13 +245,16 @@ export function createPanels(ctx) {
     S.agentsSave.disabled = true;
     S.agentsStatus.textContent = "Saving…";
     S.agentsStatus.classList.remove("is-ok");
+    const content = S.agentsBody.value;
     try {
       const data = await net.api("/chat/threads/" + id + "/project-agents", {
         method: "PUT",
-        body: JSON.stringify({ content: S.agentsBody.value }),
+        body: JSON.stringify({ content }),
       });
       if (id !== S.currentId) return;
-      S.agentsDirty = false;
+      // Typed while it saved: still unsaved, and kept in the box.
+      S.agentsDirty = S.agentsBody.value !== content;
+      agentsRead += 1;
       renderProjectAgents(data);
       S.agentsStatus.textContent = "Saved. Applies from the next message.";
       S.agentsStatus.classList.add("is-ok");
@@ -299,6 +304,7 @@ export function createPanels(ctx) {
       renderProjectAgents(null);
       return;
     }
+    const read = ++agentsRead;
     let data;
     try {
       // The body only for the open sheet; opening it reads again.
@@ -307,7 +313,7 @@ export function createPanels(ctx) {
       data = { applicable: true, state: "error", reason: "" };
     }
     // Another chat opened meanwhile renders its own state.
-    if (id === S.currentId) renderProjectAgents(data);
+    if (id === S.currentId && read === agentsRead) renderProjectAgents(data);
   }
 
     function queueMemorySave() {

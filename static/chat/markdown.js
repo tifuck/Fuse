@@ -307,15 +307,14 @@ function detailsTree(lines) {
   const stack = [];
   let fence = null;
   lines.forEach((line, n) => {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      if (isFenceClose(line, fence)) fence = null;
       return;
     }
-    if (marker) {
-      fence = marker[1];
-      return;
-    }
+    // A fence as the blocks read one (fenceStart): ```code``` at a line's
+    // start is inline code, not one.
+    fence = fenceStart(lines, n);
+    if (fence) return;
     const opening = line.match(/^ {0,3}<details(\s+open)?\s*>(?=\s*(?:<summary>|$))/i);
     if (opening && stack.length < 32) {
       const node = { line: n, col: opening[0].length, open: Boolean(opening[1]), children: [] };
