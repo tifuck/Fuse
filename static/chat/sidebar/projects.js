@@ -137,7 +137,9 @@ export function createProjects(ctx) {
     let existing = S.threads.find(session);
     // An archived session reopens rather than starting a new one.
     if (!existing) {
+      const nav = S.navigation;
       await ensureArchive().catch(() => {});
+      if (nav !== S.navigation) return;
       existing = S.archivedThreads.find(session);
     }
     if (existing) {
@@ -318,9 +320,8 @@ export function createProjects(ctx) {
             { confirmLabel: "Delete", danger: true }
           );
           if (!ok) return;
-          const wasBound = boundTo(hostId, projectId);
           await net.api(`/hosts/${hostId}/projects/${projectId}?sessions=delete`, { method: "DELETE" });
-          if (wasBound) chatApi.clearChatState({ keepList: true });
+          if (boundTo(hostId, projectId)) chatApi.clearChatState({ keepList: true });
           await render.refreshThreads();
         },
       },

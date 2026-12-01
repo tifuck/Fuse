@@ -9,6 +9,8 @@
 // phones it is a bottom sheet that drags
 // and whose pages swipe sideways. Hovering the button docks it for a look
 // (dk-insp-peek) until the pointer leaves; a click on it or in it pins it.
+import { holdInert, releaseInert } from '../../chat/overlays.js';
+
 const DOCK = "(min-width: 1100px)";
 const WIDE = "(min-width: 801px)";
 // Hover peek: the pointer rests on the Activity button this long before the
@@ -59,7 +61,6 @@ export function create(deps) {
   let peek = false;
   let peekOpenTimer = 0;
   let peekCloseTimer = 0;
-  const inertSaved = new Map();
   const seen = { output: "" };
   let chromeFrame = 0;
   let watch = null;
@@ -210,7 +211,9 @@ export function create(deps) {
 
   // —— Activity: focus and modality ——
 
-  // Over the chat (a panel or a phone's sheet) it is a modal dialog.
+  // Over the chat (a panel or a phone's sheet) it is a modal dialog. It holds
+  // the page inert with the runtime's own sheets, so whichever closes last
+  // puts it back.
   function setLayer(rail, dialog, modal) {
     if (dialog) {
       rail.setAttribute("role", "dialog");
@@ -219,15 +222,10 @@ export function create(deps) {
     if (modal === rail.hasAttribute("aria-modal")) return;
     if (modal) {
       rail.setAttribute("aria-modal", "true");
-      [...deps.root.children, document.querySelector("[data-fuse-dial]")].forEach((el) => {
-        if (!el || el === rail || inertSaved.has(el)) return;
-        inertSaved.set(el, el.inert);
-        el.inert = true;
-      });
+      holdInert("dk-activity", [...deps.root.children, document.querySelector("[data-fuse-dial]")].filter((el) => el && el !== rail));
     } else {
       rail.removeAttribute("aria-modal");
-      inertSaved.forEach((was, el) => { el.inert = was; });
-      inertSaved.clear();
+      releaseInert("dk-activity");
     }
   }
 
@@ -579,6 +577,8 @@ export function create(deps) {
     document.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") lastOpener = document.activeElement;
       if (event.key !== "Escape") return;
+      // Focus already on <body> was not dropped by this key: nothing to give back.
+      if (!document.activeElement || document.activeElement === document.body) return;
       // The runtime may close its sheet a beat later: watch briefly for the focus landing on <body>.
       const until = Date.now() + 600;
       const check = () => {
@@ -756,17 +756,19 @@ export function create(deps) {
     }
     setText(q("[data-theme-out-name]"), command ? `$ ${command}` : "");
     const output = String(job.output || job.preview || "");
-    const key = `${jobId(job)}:${output.length}`;
     // Drawn only where it shows: the output page (every page, on a phone's sheet).
+    // A running job keeps only its tail, so the text, not its length, says it moved.
     const shown = store.open && (page === "output" || mode() === "sheet");
-    if (shown && key !== seen.output) {
-      seen.output = key;
+    if (shown && (jobId(job) !== seen.job || output !== seen.output)) {
+      seen.job = jobId(job);
+      seen.output = output;
       const pre = q("[data-theme-out-text]");
       if (pre) {
         const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
         pre.innerHTML = deps.renderAnsi(output.split("\n").slice(-400).join("\n")) || '<span class="dk-out-wait">No output yet.</span>';
-        if (stick || !pre._seen) pre.scrollTop = pre.scrollHeight;
-        pre._seen = true;
+        // Another job's output opens at its end.
+        if (stick || pre._jobId !== seen.job) pre.scrollTop = pre.scrollHeight;
+        pre._jobId = seen.job;
       }
     }
     deps.root.querySelectorAll("[data-jobs-list] [data-show-job]").forEach((btn) => {

@@ -186,3 +186,50 @@ test('a script row splits what the model got from its source and counts its call
       `${view}: a read whose stored text was cut counts all it read`);
   }
 });
+
+test('desktop: a summary line keeps its key while an earlier parallel call still runs', async () => {
+  const { consoleActivityRows } = (await import('../../static/themes/desktop/activity-groups.js')).create({
+    consoleFreezeThoughtTimes: () => ({}),
+    assistantSegments: () => [],
+    runPhase: () => 'tools',
+    showThinking: true,
+    toolPresentation: (trace) => ({ running: trace.status === 'running', state: trace.status, interrupted: false }),
+    toolBackground: () => false,
+    ccToolClass: () => ({ kind: 'read' }),
+    toolKey: (trace) => 'tool-' + trace.id,
+    tracesSig: (traces) => traces.map((trace) => trace.id + trace.status).join(),
+  });
+  const entries = (a) => [
+    { type: 'tool', index: 0, trace: { id: 'a', name: 'read_file', status: a } },
+    { type: 'tool', index: 1, trace: { id: 'b', name: 'read_file', status: 'done' } },
+  ];
+  const running = consoleActivityRows(entries('running'), {}, true);
+  const settled = consoleActivityRows(entries('done'), {}, true);
+  assert.deepEqual(running[0].rows.map((row) => row.key), ['tool-b']);
+  assert.equal(running[0].key, 'cgroup-tool-a');
+  assert.equal(settled[0].key, 'cgroup-tool-a');
+});
+
+test('desktop: the Finished divider follows the family, not the row', async () => {
+  const rows = [
+    { id: 'p', status: 'running' },
+    { id: 'c', status: 'completed', parent_run_id: 'p' },
+    { id: 'f', status: 'completed' },
+  ];
+  const panels = (await import('../../static/themes/desktop/work-panels.js')).create({
+    agentsRows: rows,
+    agentLive: (status) => status === 'running',
+    mainRowCells: () => ({ ctx: '', time: '' }),
+    escapeHtml: (text) => String(text),
+    agentDurationSeconds: () => 0,
+    agentStatusText: () => '',
+    ccAgentLastCall: () => '',
+    jobsFor: () => [],
+    agentResumeAvailable: () => false,
+    agentIsStalled: () => false,
+    formatActivityClock: (secs) => String(secs),
+  });
+  panels.agentMainRowHtml({ state: 'idle', live: 1, selected: false, total: 3, expanded: true });
+  const labelled = rows.map((row) => panels.agentRowHtml(row).includes('dk-ar-sec is-finished'));
+  assert.deepEqual(labelled, [false, false, true]);
+});
