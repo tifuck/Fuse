@@ -384,6 +384,7 @@
   ('devin', 'Devin', devin_ok, devin_accounts, devin_pool, 'needs a Devin sign-in'),
   ('kimi', 'Kimi', kimi_ok, kimi_accounts, kimi_pool, 'needs a Kimi membership'),
   ('mimo', 'Xiaomi', mimo_ok, mimo_accounts, mimo_pool, 'needs a Token Plan'),
+  ('antigravity', 'Antigravity', antigravity_ok, antigravity_accounts, antigravity_pool, 'needs an Antigravity sign-in'),
   ('claude', 'Claude', claude_ok, claude_accounts, claude_pool, 'needs a Claude sign-in'),
   ('cursor', 'Cursor', cursor_ok, cursor_accounts, cursor_pool, 'needs a Cursor sign-in'),
   ('nanogpt', 'NanoGPT', nanogpt_ok, nanogpt_accounts, nanogpt_pool, 'needs a NanoGPT sign-in'),
@@ -677,6 +678,46 @@
   </div>
 </dialog>
 
+<dialog class="modal device-modal" id="antigravity-connect-dialog" aria-labelledby="antigravity-connect-title"{% if antigravity_pending or antigravity_flash_kind == 'err' %} data-auto-open{% endif %}>
+  <div class="modal-shell">
+    <header class="modal-head">
+      <div>
+        <p class="metric-label">Google Antigravity · subscription</p>
+        <h2 id="antigravity-connect-title">Connect your Antigravity account</h2>
+      </div>
+      <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Antigravity connection dialog">Close</button>
+    </header>
+    {% if antigravity_flash_kind == 'err' %}
+    <p class="callout fault" role="alert">{{ antigravity_flash_msg }}</p>
+    {% endif %}
+    {% if antigravity_pending %}
+    <p class="aside">Google should have opened in a new tab. Sign in and approve access. When the redirect page shows a code or lands on antigravity.google/oauth-callback, paste either the code or the full URL below.</p>
+    <div class="modal-actions">
+      {% if antigravity_auth_url %}
+      <a class="btn" href="{{ antigravity_auth_url }}" target="_blank" rel="noopener" data-auth-open>Open Google and connect</a>
+      {% endif %}
+      <form method="post" action="/sources/antigravity/cancel">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn ghost">Cancel</button>
+      </form>
+    </div>
+    <form method="post" action="/sources/antigravity/complete" class="stack" style="margin-top:0.85rem">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Code or redirect URL from Google
+        <input name="code" autocomplete="off" required autofocus placeholder="Paste the full callback URL or authorization code">
+      </label>
+      <button type="submit" class="btn">Connect Antigravity account</button>
+    </form>
+    {% else %}
+    <p class="aside">Fuse uses Antigravity’s browser OAuth flow and identifies itself honestly as Fuse. Section 6 of the Antigravity Terms restricts third-party OAuth clients and may result in Antigravity/Gemini CLI access suspension; Google may also reject Fuse directly.</p>
+    <form method="post" action="/sources/antigravity/start" class="modal-actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn">Start Antigravity connection</button>
+    </form>
+    {% endif %}
+  </div>
+</dialog>
+
 <dialog class="modal device-modal" id="claude-connect-dialog" aria-labelledby="claude-connect-title"{% if claude_pending or claude_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
@@ -936,6 +977,7 @@
 {{ pool_share_dialog(devin_ui, devin_accounts) }}
 {{ pool_share_dialog(kimi_ui, kimi_accounts) }}
 {{ pool_share_dialog(mimo_ui, mimo_accounts) }}
+{{ pool_share_dialog(antigravity_ui, antigravity_accounts) }}
 {{ pool_share_dialog(claude_ui, claude_accounts) }}
 {{ pool_share_dialog(cursor_ui, cursor_accounts) }}
 <dialog class="modal" id="refuseless-add-dialog" aria-labelledby="refuseless-add-title"{% if refuseless_flash_kind == 'err' %} data-auto-open{% endif %}>

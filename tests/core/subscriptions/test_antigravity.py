@@ -1,0 +1,357 @@
+"""Antigravity subscription pool: OAuth PKCE paste sign-in, honest identification,
+Cloud Code Assist payload/SSE translation (tools, images, thoughtSignature
+replay, effort/variant mapping), catalog parsing, quota refresh, and errors."""
+import json
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+from app import provider_errors
+from app.config import settings
+from app.sources import (
+    antigravity,
+    antigravity_catalog,
+    antigravity_payload,
+    pool_pick,
+    pool_policy,
+)
+from tests.core.subscriptions._support import (
+    account,
+    drain,
+    extra_of,
+    finish_of,
+    http,
+    iso,
+    reasoning_of,
+    row,
+    run,
+    sse,
+    text_of,
+    tool_calls_of,
+    usage_of,
+    user,
+)
+
+
+def agy_sse(*events, crlf=False):
+    text = "".join(f"data: {json.dumps(e)}\n\n" for e in events)
+    return text.replace("\n", "\r\n") if crlf else text
+
+
+def ok_stream(*events, crlf=False):
+    default = [
+        {
+            "response": {
+                "responseId": "resp_1",
+                "candidates": [{"content": {"role": "model", "parts": [{"text": "hello"}]}, "finishReason": "STOP"}],
+                "usageMetadata": {
+                    "promptTokenCount": 12,
+                    "candidatesTokenCount": 4,
+                    "thoughtsTokenCount": 3,
+                    "cachedContentTokenCount": 5,
+                    "totalTokenCount": 19,
+                },
+            }
+        }
+    ]
+    body = agy_sse(*(events or default), crlf=crlf)
+    return httpx.Response(200, content=sse([body]), headers={"content-type": "text/event-stream"})
+
+
+@pytest.fixture
+def pool(fresh_db, monkeypatch):
+    monkeypatch.setattr(settings, "antigravity_client_secret", "test-agy-secret")
+    owner = user()
+    cred = account(
+        "antigravity",
+        owner,
+        {
+            "auth_kind": "oauth",
+            "access_token": "at-1",
+            "refresh_token": "rt-1",
+            "expires_at": iso(3600),
+            "email": "u@example.test",
+            "project_id": "proj-123",
+            "tier_id": "g1-pro-tier",
+            "plan_type": "Google AI Pro",
+        },
+    )
+    source = antigravity.AntigravitySource(
+        {"id": pool_policy.source_id("antigravity"), "name": "Antigravity"}, {}, []
+    )
+    with patch.object(antigravity, "refresh_due", new_callable=AsyncMock),             patch.object(antigravity, "refresh_pool_quota", new_callable=AsyncMock):
+        yield owner, cred, source
+
+
+def chat(pool, body, **kwargs):
+    async def go():
+        owner, _cred, source = pool
+        result = await source.chat(
+            {"model": "antigravity/gemini-4-neon", "stream": True, **body}, user_id=owner, **kwargs
+        )
+        return result, (await drain(result) if result.stream else [])
+
+    return run(go())
+
+
+def test_oauth_sign_in_accepts_callback_url_checks_state_and_stores_project(fresh_db, monkeypatch):
+    monkeypatch.setattr(settings, "antigravity_client_secret", "test-agy-secret")
+    owner = user()
+    login = antigravity.start_login()
+    assert "accounts.google.com/o/oauth2/auth" in login["auth_url"]
+    assert "antigravity.google%2Foauth-callback" in login["auth_url"]
+
+    def upstream(request):
+        url = str(request.url)
+        if "oauth2.googleapis.com/token" in url:
+            return httpx.Response(200, json={"access_token": "at-new", "refresh_token": "rt-new", "expires_in": 3600})
+        if "oauth2/v2/userinfo" in url:
+            return httpx.Response(200, json={"id": "g-sub-1", "email": "dev@example.test"})
+        if "v1internal:loadCodeAssist" in url:
+            body = json.loads(request.content)
+            assert body["metadata"]["ideName"] == "Fuse"
+            assert request.headers["User-Agent"] == settings.antigravity_user_agent
+            return httpx.Response(
+                200,
+                json={
+                    "cloudaicompanionProject": "proj-abc",
+                    "paidTier": {"id": "g1-pro-tier", "name": "Google AI Pro"},
+                },
+            )
+        if "v1internal:retrieveUserQuotaSummary" in url:
+            return httpx.Response(
+                200,
+                json={"buckets": [{"displayName": "Gemini", "remainingFraction": 0.75, "resetTime": "2026-12-02T00:00:00Z"}]},
+            )
+        return httpx.Response(404)
+
+    with http(upstream, monkeypatch) as calls:
+        # Mismatched state is rejected before hitting Google.
+        bad, err = run(
+            antigravity.complete_login(
+                f"https://antigravity.google/oauth-callback?code=c1&state=wrong",
+                login["verifier"],
+                login["state"],
+                owner,
+            )
+        )
+        assert bad is None and "state" in err.lower()
+        assert calls.requests == []
+
+        pasted = f"https://antigravity.google/oauth-callback?code=c-ok&state={login['state']}"
+        cred, err = run(antigravity.complete_login(pasted, login["verifier"], login["state"], owner))
+        again, _ = run(antigravity.complete_login(pasted, login["verifier"], login["state"], owner))
+
+    assert err == "" and cred == again
+    extra = extra_of(cred)
+    assert (extra["email"], extra["account_id"], extra["project_id"], extra["plan_type"]) == (
+        "dev@example.test",
+        "g-sub-1",
+        "proj-abc",
+        "Google AI Pro",
+    )
+    assert extra["billing"]["windows"][0]["percent"] == 25.0
+
+
+def test_oauth_refuses_unsupported_client_without_linking(fresh_db, monkeypatch):
+    monkeypatch.setattr(settings, "antigravity_client_secret", "test-agy-secret")
+    owner = user()
+    login = antigravity.start_login()
+
+    def upstream(request):
+        url = str(request.url)
+        if "oauth2.googleapis.com/token" in url:
+            return httpx.Response(200, json={"access_token": "at-x", "refresh_token": "rt-x", "expires_in": 3600})
+        if "oauth2/v2/userinfo" in url:
+            return httpx.Response(200, json={"id": "g-sub-2", "email": "x@example.test"})
+        if "v1internal:loadCodeAssist" in url:
+            return httpx.Response(
+                200,
+                json={"ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "reasonMessage": "Client not allowed"}]},
+            )
+        return httpx.Response(404)
+
+    with http(upstream, monkeypatch):
+        cred, err = run(antigravity.complete_login(f"c-ok#{login['state']}", login["verifier"], login["state"], owner))
+    assert cred is None and "UNSUPPORTED_CLIENT" in err
+
+
+def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool, monkeypatch):
+    body = {
+        "model": "antigravity/gemini-4-neon",
+        "reasoning_effort": "high",
+        "messages": [
+            {"role": "system", "content": "Be brief."},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "inspect"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": "",
+                "claude_thinking": [
+                    {"thinking": "plan", "signature": "sig-thought"},
+                    {"thinking": "", "signature": "sig-call", "tool_call_id": "call_1"},
+                ],
+                "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"a.py"}'}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": '{"ok": true}'},
+        ],
+        "tools": [{"type": "function", "function": {"name": "read_file", "description": "Read", "parameters": {"type": "object"}}}],
+        "tool_choice": "required",
+        "temperature": 0.3,
+    }
+    with http(lambda req: ok_stream(), monkeypatch) as calls:
+        result, frames = chat(pool, body)
+
+    assert result.status == 200
+    assert text_of(frames) == "hello"
+    assert usage_of(frames)["prompt_tokens"] == 12
+    assert usage_of(frames)["completion_tokens"] == 7
+    assert usage_of(frames)["prompt_tokens_details"]["cached_tokens"] == 5
+    assert usage_of(frames)["completion_tokens_details"]["reasoning_tokens"] == 3
+
+    req = calls.requests[0]
+    assert req.url.path == "/v1internal:streamGenerateContent"
+    assert req.url.params["alt"] == "sse"
+    assert req.headers["User-Agent"] == settings.antigravity_user_agent
+    sent = json.loads(req.content)
+    assert sent["project"] == "proj-123"
+    assert sent["model"] == "gemini-4-neon"
+    assert sent["userAgent"] == settings.antigravity_user_agent
+    assert sent["requestType"] == "agent"
+    inner = sent["request"]
+    assert inner["systemInstruction"] == {"parts": [{"text": "Be brief."}]}
+    assert inner["generationConfig"]["thinkingConfig"] == {"includeThoughts": True, "thinkingLevel": "HIGH"}
+    assert inner["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"] == {"type": "object"}
+    assert inner["toolConfig"] == {"functionCallingConfig": {"mode": "ANY"}}
+    model_parts = inner["contents"][1]["parts"]
+    assert model_parts[0] == {"text": "plan", "thought": True, "thoughtSignature": "sig-thought"}
+    assert model_parts[1]["thoughtSignature"] == "sig-call"
+    assert model_parts[1]["functionCall"] == {"id": "call_1", "name": "read_file", "args": {"path": "a.py"}}
+    tool_resp = inner["contents"][2]["parts"][0]["functionResponse"]
+    assert tool_resp == {"id": "call_1", "name": "read_file", "response": {"ok": True}}
+
+
+def test_variant_model_picks_wire_id_and_omits_duplicate_thinking_level():
+    payload = antigravity_payload.build_generate_payload(
+        {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"},
+        "gemini-3.1-pro",
+        project_id="p1",
+    )
+    assert payload["model"] == "gemini-3.1-pro-low"
+    assert "thinkingConfig" not in payload["request"].get("generationConfig", {})
+
+
+def test_stream_translates_thinking_tool_calls_and_non_stream_aggregate(pool, monkeypatch):
+    events = [
+        {"response": {"candidates": [{"content": {"parts": [{"text": "hmm", "thought": True, "thoughtSignature": "s1"}]}}]}},
+        {
+            "response": {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "functionCall": {"id": "fc_9", "name": "grep", "args": {"pattern": "foo"}},
+                                    "thoughtSignature": "s2",
+                                }
+                            ]
+                        },
+                        "finishReason": "STOP",
+                    }
+                ],
+                "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "thoughtsTokenCount": 1},
+            }
+        },
+    ]
+    with http(lambda req: ok_stream(*events, crlf=True), monkeypatch):
+        result, frames = chat(pool, {"messages": [{"role": "user", "content": "find"}]})
+    assert result.status == 200
+    assert reasoning_of(frames) == "hmm"
+    assert tool_calls_of(frames) == [{"id": "fc_9", "name": "grep", "arguments": '{"pattern":"foo"}'}]
+    assert finish_of(frames) == ["tool_calls"]
+
+    with http(lambda req: ok_stream(*events), monkeypatch):
+        result2, _ = chat(pool, {"stream": False, "messages": [{"role": "user", "content": "find"}]})
+    assert result2.status == 200
+    msg = result2.body["choices"][0]["message"]
+    assert msg["reasoning_content"] == "hmm"
+    assert msg["tool_calls"][0]["id"] == "fc_9"
+    assert any(b.get("tool_call_id") == "fc_9" and b.get("signature") == "s2" for b in msg["claude_thinking"])
+
+
+def test_catalog_folds_variants_and_filters_non_chat_models():
+    data = {
+        "models": {
+            "gemini-3.1-pro-low": {"displayName": "Gemini 3.1 Pro (Low)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsThinking": True},
+            "gemini-3.1-pro-high": {"displayName": "Gemini 3.1 Pro (High)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsThinking": True},
+            "gemini-3-flash": {"displayName": "Gemini 3 Flash", "maxTokens": 1048576, "supportsImages": True, "supportsThinking": True},
+            "gemini-3.1-flash-image": {"displayName": "Image", "supportsImages": True},
+            "disabled-model": {"displayName": "Off", "disabled": True},
+        },
+        "groupedModels": {"gemini-3.1-pro": {"displayName": "Gemini 3.1 Pro", "defaultThinkingSuffix": "high"}},
+    }
+    rows = antigravity_catalog.parse_available_models(data)
+    ids = [r["id"] for r in rows]
+    assert ids == ["gemini-3.1-pro", "gemini-3-flash"]
+    pro = rows[0]
+    assert pro["efforts"] == ("low", "high")
+    assert pro["default_effort"] == "high"
+    assert pro["variant_map"] == {"low": "gemini-3.1-pro-low", "high": "gemini-3.1-pro-high"}
+
+
+def test_429_respects_retry_delay_and_fails_over_and_403_tos_disables(pool, monkeypatch):
+    owner, cred1, _source = pool
+    cred2 = account(
+        "antigravity",
+        owner,
+        {"auth_kind": "oauth", "access_token": "at-2", "refresh_token": "rt-2", "expires_at": iso(3600), "project_id": "p2"},
+    )
+    err429 = {
+        "error": {
+            "code": 429,
+            "message": "Resource has been exhausted",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "45s"}],
+        }
+    }
+    info = provider_errors.classify("antigravity", 429, err429)
+    assert info["kind"] == "rate_limit"
+    assert info["retry_after"] == 45.0
+    assert 40 <= provider_errors.cooldown(info, 15) <= 50
+
+    seen = []
+
+    def handler(req):
+        seen.append(req.headers["Authorization"])
+        if len(seen) == 1:
+            return httpx.Response(429, json=err429)
+        return ok_stream()
+
+    with http(handler, monkeypatch):
+        res, frames = chat(pool, {"messages": [{"role": "user", "content": "hi"}]})
+    assert res.status == 200 and text_of(frames) == "hello" and len(seen) == 2
+
+    # A 403 ToS block disables the account immediately without retrying.
+    pool_pick.reset_health()
+    tos_err = {"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "Your account is blocked due to a Terms of Service violation."}}
+    with http(lambda req: httpx.Response(403, json=tos_err), monkeypatch):
+        res_ban, _ = chat(pool, {"messages": [{"role": "user", "content": "hi"}]})
+    assert res_ban.status == 403
+    assert row(res_ban.credential_id)["disabled"] == 1
+
+
+def test_access_state_grants_owner_and_blocks_without_account(fresh_db):
+    alice = user("alice@core.test")
+    bob = user("bob@core.test")
+    assert antigravity.antigravity_access_state(alice)["ok"] is False
+    account("antigravity", alice, {"auth_kind": "oauth", "access_token": "at-a", "expires_at": iso(3600)})
+    assert antigravity.user_has_antigravity(alice) is True
+    assert antigravity.antigravity_access_state(bob)["ok"] is False

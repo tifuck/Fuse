@@ -1,0 +1,8 @@
+      {% call pool_head(antigravity_ui, 'Antigravity', 'antigravity', pool_state(antigravity_ok, antigravity_reason, antigravity_ui, 'needs an Antigravity sign-in'), [('Pool usage', antigravity_pool)]) %}{{ add_button('antigravity-connect-dialog', 'Add account', antigravity_pending) }}{% endcall %}
+      {% if antigravity_reason == 'unauthed' %}
+      <p class="callout fault">The linked Antigravity sign-in is no longer valid. Remove it and add the account again.</p>
+      {% endif %}
+      {% if antigravity_flash_kind == 'ok' %}
+      <p class="callout ok" role="alert">{{ antigravity_flash_msg }}</p>
+      {% endif %}
+      {{ pool_accounts(antigravity_accounts, 'Antigravity', '/sources/antigravity', 'Remove this Antigravity account from the shared pool?', 'Optional — Antigravity is already unlocked. Add an account if you want to donate one.' if antigravity_ok and antigravity_reason == 'open' else ('Sign in with the Google account you use for Antigravity.' if antigravity_ui.uses_shared else 'Add an Antigravity account. This pool is limited to accounts you link.'), antigravity_ui) }}

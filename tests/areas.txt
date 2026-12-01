@@ -90,6 +90,7 @@ app/sources/openai_compat.py     usage
 app/sources/ollama_access.py     usage
 
 # pooled subscription backends (before the providers catch-all)
+app/sources/antigravity*.py      subscriptions
 app/sources/claude*.py           subscriptions
 app/sources/devin*.py            subscriptions
 app/sources/cursor*.py           subscriptions

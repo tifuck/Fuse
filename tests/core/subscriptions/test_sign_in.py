@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 
-from app.sources import chatgpt, claude, cursor, devin, kimi
+from app.sources import antigravity, chatgpt, claude, cursor, devin, kimi
 from app.web.deps import _pool_flash
 from app.web.source_routes import chatgpt as chatgpt_routes, grok as grok_routes, kimi as kimi_routes
 from tests.core.subscriptions._support import extra_of, http, run, user
@@ -23,6 +23,7 @@ def _challenge(verifier):
 
 @pytest.mark.parametrize("start,host_path", [
     (lambda: cursor.start_login(), "https://cursor.com/loginDeepControl"),
+    (lambda: antigravity.start_login(), "https://accounts.google.com/o/oauth2/auth"),
     (lambda: claude.start_login(), None),
     (lambda: devin.start_cli_login(), "https://app.devin.ai/auth/cli/continue"),
 ])

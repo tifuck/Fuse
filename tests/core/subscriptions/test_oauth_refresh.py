@@ -13,18 +13,18 @@ import httpx
 import pytest
 
 from app.config import settings
-from app.sources import chatgpt, claude, cursor, grok, kimi, pool_pick, token_store
+from app.sources import antigravity, chatgpt, claude, cursor, grok, kimi, pool_pick, token_store
 from tests.core.helpers import wait_until_async
 from tests.core.subscriptions._support import account, extra_of, http, iso, jwt, row, run, set_extra, user
 
-BACKENDS = {"grok": grok, "kimi": kimi, "chatgpt": chatgpt, "claude": claude}
+BACKENDS = {"grok": grok, "kimi": kimi, "chatgpt": chatgpt, "claude": claude, "antigravity": antigravity}
 
 
 def linked(kind, expires_in=60):
     extra = {"access_token": "at-0", "refresh_token": "rt-0", "expires_at": iso(expires_in), "email": "d@x.test"}
     if kind == "kimi":
         extra.update(auth_kind="oauth", region="global", device_id="dev-1")
-    if kind == "claude":
+    if kind in ("claude", "antigravity"):
         extra.update(auth_kind="oauth")
     return account(kind, user(), extra)
 
@@ -48,6 +48,11 @@ class Rotating:
         self.spent.append(token)
         n = len(self.spent)
         return httpx.Response(200, json={"access_token": f"at-{n}", "refresh_token": f"rt-{n}", "expires_in": 3600})
+
+
+@pytest.fixture(autouse=True)
+def _agy_secret(monkeypatch):
+    monkeypatch.setattr(settings, "antigravity_client_secret", "test-agy-secret")
 
 
 @pytest.mark.parametrize("kind", [*BACKENDS, "cursor"])

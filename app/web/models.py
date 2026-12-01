@@ -15,6 +15,8 @@ from ..sources import openrouter as openrouter_mod
 from ..sources import explabs as explabs_mod
 from ..sources import kimi as kimi_mod
 from ..sources import mimo as mimo_mod
+from ..sources import antigravity as antigravity_mod
+from ..sources import antigravity_catalog as antigravity_catalog_mod
 from ..sources import claude as claude_mod
 from ..sources import claude_catalog as claude_catalog_mod
 from ..sources import cursor as cursor_mod
@@ -35,6 +37,8 @@ def _reasoning_efforts(type_id: str, model: str | None = None, user_id: int | No
 def _reasoning_default(type_id: str, model: str | None = None, user_id: int | None = None) -> str:
     if type_id == "kimi":
         return kimi_mod.default_effort(model)
+    if type_id == "antigravity":
+        return antigravity_mod.default_effort(model)
     if type_id == "claude":
         return claude_mod.default_effort(model)
     if type_id == "cursor":
@@ -274,6 +278,10 @@ def _model_display_name(model: str, type_id: str, openrouter_catalog: dict | Non
         named = _named_model(model) or kimi_mod.model_label(model)
         if named:
             return _standardize_display_name(named)
+    if type_id == "antigravity":
+        named = _named_model(model) or antigravity_mod.model_label(model)
+        if named:
+            return _standardize_display_name(named)
     if type_id == "claude":
         named = _named_model(model) or claude_mod.model_label(model)
         if named:
@@ -327,6 +335,7 @@ def _pool_catalog(type_id: str) -> list[str]:
         "devin": devin_catalog_mod._models_cache,
         "kimi": kimi_mod._models_cache,
         "mimo": mimo_mod._models_cache,
+        "antigravity": antigravity_catalog_mod._models_cache,
         "claude": claude_catalog_mod._models_cache,
         "cursor": cursor_mod._models_cache,
     }.get(type_id)
@@ -405,7 +414,7 @@ def _families(user, groups: list[dict], access: dict, or_state: dict, catalog: d
         )
     have = {g["type"] for g in available}
     locked: list[dict] = []
-    for type_id in ("grok", "chatgpt", "zai", "devin", "kimi", "mimo", "claude", "cursor", "nanogpt", "refuseless"):
+    for type_id in ("grok", "chatgpt", "zai", "devin", "kimi", "mimo", "antigravity", "claude", "cursor", "nanogpt", "refuseless"):
         state = access[type_id]
         if state["ok"] or type_id in have:
             continue

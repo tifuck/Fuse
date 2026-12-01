@@ -19,7 +19,7 @@ from tests.core.helpers import quick_user
 
 from ._support import key, route, source
 
-POOLS = ("grok", "chatgpt", "zai", "devin", "kimi", "mimo", "claude", "cursor", "nanogpt", "refuseless")
+POOLS = ("grok", "chatgpt", "zai", "devin", "kimi", "mimo", "antigravity", "claude", "cursor", "nanogpt", "refuseless")
 
 
 def test_every_derived_list_follows_the_specs():
@@ -32,7 +32,7 @@ def test_every_derived_list_follows_the_specs():
     assert set(pool_policy.DEFAULT_SHARE.values()) <= set(pool_policy.SHARE_LEVELS)
     assert set(sources._SEEDED_MODELS) == {s.id for s in registry.specs() if s.seeds}
     # Claude's usage is read on its own schedule, never by the usage walk (a decision, kept).
-    assert "claude" not in usage_walk.WALK_KINDS and set(usage_walk.WALK_KINDS) <= ids
+    assert "claude" not in usage_walk.WALK_KINDS and "antigravity" not in usage_walk.WALK_KINDS and set(usage_walk.WALK_KINDS) <= ids
     assert admin_actions._BUILTINS == {s.id for s in registry.specs() if s.builtin}
     assert provider_errors._LABELS == {s.id: s.error_label for s in registry.specs() if s.error_label}
     assert context_meter.TYPE_WINDOWS == {s.id: s.context_window for s in registry.specs() if s.context_window}
@@ -43,7 +43,7 @@ def test_every_derived_list_follows_the_specs():
         if spec.probe:
             assert callable(getattr(probe, spec.probe)), spec.id
     # Name guesses never overlap, so their order does not matter.
-    samples = ["grok-4", "gpt-5.5", "glm-5.3", "devin/x", "kimi-k3", "k3", "mimo-v2", "claude/x", "cursor/auto",
+    samples = ["grok-4", "gpt-5.5", "glm-5.3", "devin/x", "kimi-k3", "k3", "mimo-v2", "antigravity/x", "claude/x", "cursor/auto",
                "nanogpt/a/b", "refuseless/x", "explabs/x", "openrouter/a/b"]
     for model in samples:
         assert len([s for s in registry.specs() if s.guess and s.guess(model)]) == 1, model
@@ -82,7 +82,7 @@ def test_every_spec_is_complete():
     # Public prefixes are hyphenated like OpenCode's (opencode-zen/), whatever the spec id.
     assert not [p for p in prefixes if "_" in p] and registry.get("opencode_zen").keyed.public_prefix == "opencode-zen/"
     # No keyed prefix shadows a namespace an existing provider owns.
-    taken = ("devin/", "claude/", "cursor/", "nanogpt/", "refuseless/", "explabs/", "openrouter/")
+    taken = ("devin/", "antigravity/", "claude/", "cursor/", "nanogpt/", "refuseless/", "explabs/", "openrouter/")
     assert not [p for p in prefixes if p.startswith(taken)]
 
 
@@ -102,6 +102,7 @@ CATALOGS = {
     "devin": ["devin/claude-opus-5"],
     "kimi": ["kimi-for-coding"],
     "mimo": ["mimo-v2-pro"],
+    "antigravity": ["antigravity/gemini-4-neon"],
     "claude": ["claude/claude-opus-5"],
     "cursor": ["cursor/auto"],
 }
@@ -145,6 +146,8 @@ GOLDEN = [
     ("kimi-for-coding", ALL, ("kimi", "kimi-for-coding")),
     ("kimi-for-coding", NONE, None),
     ("mimo-v2-pro", ALL, ("mimo", "mimo-v2-pro")),
+    ("antigravity/gemini-4-neon", ALL, ("antigravity", "gemini-4-neon")),
+    ("antigravity/gemini-4-neon", NONE, None),
     ("claude/claude-opus-5", ALL, ("claude", "claude-opus-5")),
     ("claude/claude-opus-5", NONE, None),
     ("cursor/auto", ALL, ("cursor", "auto")),

@@ -250,6 +250,8 @@ def safe_verify_url(url: str) -> str:
         return url
     if host == "nano-gpt.com" or host.endswith(".nano-gpt.com"):
         return url
+    if host == "accounts.google.com":
+        return url
     return ""
 
 

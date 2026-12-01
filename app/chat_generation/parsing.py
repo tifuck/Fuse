@@ -771,9 +771,9 @@ def _take_calls(bucket: dict, raw) -> None:
 
 
 def _claude_position(block: dict) -> dict:
-    """Where a Claude thinking block sat among the text and tool calls
-    (claude_stream), so the payload can replay the turn in received order."""
-    return {key: block[key] for key in ("tool_index", "after_text") if key in block}
+    """Where a Claude or Antigravity thinking block sat among the text and
+    tool calls, so the payload can replay the turn in received order."""
+    return {key: block[key] for key in ("tool_index", "after_text", "tool_call_id") if key in block}
 
 
 def _take_thinking(bucket: list, raw) -> None:
@@ -865,7 +865,7 @@ def _native_reasoning(reasoning, model, thinking=None, source_type=None):
             out["reasoning_content"] = str(reasoning)
             out["_fuse_reasoning_model"] = model
         return out
-    keeps_blocks = model.startswith("claude/") or model.startswith("claude-")
+    keeps_blocks = model.startswith(("claude/", "claude-", "antigravity/"))
     keeps_text = model.startswith("devin/")
     if not keeps_blocks and not keeps_text:
         # ChatGPT (Codex Responses, store=false): its encrypted reasoning

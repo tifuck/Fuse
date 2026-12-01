@@ -13,6 +13,7 @@ from .sources import chatgpt as chatgpt_mod
 from .sources import grok as grok_mod
 from .sources import kimi as kimi_mod
 from .sources import mimo as mimo_mod
+from .sources import antigravity as antigravity_mod
 from .sources import claude as claude_mod
 from .sources import cursor as cursor_mod
 from .sources import nanogpt as nanogpt_mod
@@ -1276,6 +1277,32 @@ def kimi_pool_meter(rows, *, owner_id: int | None = None) -> dict:
             continue
         percents.append(pct)
         plans.append(str(billing.get("plan_type") or extra.get("plan_type") or ""))
+    return _finish_pool_meter(percents, plans, unread)
+
+
+def antigravity_pool_meter(rows, *, owner_id: int | None = None) -> dict:
+    percents: list[float] = []
+    plans: list[str] = []
+    unread = 0
+    for row in rows:
+        if row["disabled"]:
+            continue
+        extra = accounts.cred_extra(row)
+        if _held_from(row, antigravity_mod.is_held, owner_id) or not antigravity_mod.credential_is_authed(row, extra):
+            continue
+        billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
+        pct = _as_float(billing.get("credit_usage_percent"))
+        if pct is None:
+            for win in billing.get("windows") or []:
+                if isinstance(win, dict):
+                    pct = _as_float(win.get("percent"))
+                    if pct is not None:
+                        break
+        if pct is None:
+            unread += 1
+            continue
+        percents.append(pct)
+        plans.append(str(billing.get("plan_type") or extra.get("plan_type") or "Antigravity"))
     return _finish_pool_meter(percents, plans, unread)
 
 

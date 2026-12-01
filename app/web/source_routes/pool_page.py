@@ -19,6 +19,7 @@ from ...sources import keyed as keyed_mod
 from ...providers import directory
 from ...sources import kimi as kimi_mod
 from ...sources import mimo as mimo_mod
+from ...sources import antigravity as antigravity_mod
 from ...sources import claude as claude_mod
 from ...sources import cursor as cursor_mod
 from ...sources import nanogpt as nanogpt_mod
@@ -343,6 +344,43 @@ def user_sources(request: Request):
     _fuse_fill(mimo_visible)
     mimo_pending = logins.get(user["id"], "mimo")
 
+    antigravity_sid = antigravity_mod.ensure_antigravity_source()
+    antigravity_rows = db.fetchall(
+        "SELECT * FROM credentials WHERE source_id=? AND disabled=0 ORDER BY id",
+        (antigravity_sid,),
+    )
+    antigravity_access = antigravity_mod.antigravity_access_state(user["id"])
+    antigravity_ui, antigravity_ids, antigravity_routable = _pool_scope(
+        user, "antigravity", antigravity_rows, antigravity_access["ok"]
+    )
+    antigravity_visible = []
+    batch = _card_batch(user, antigravity_rows, antigravity_ids)
+    for a in antigravity_rows:
+        if not _pool_account_visible(user, a, antigravity_ids):
+            continue
+        extra = accounts.cred_extra(a)
+        billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else None
+        guard = extra.get("guard") if isinstance(extra.get("guard"), dict) else None
+        held = antigravity_mod.is_held(a)
+        authed = antigravity_mod.credential_is_authed(a, extra)
+        subscribed = antigravity_mod.billing_has_subscription(billing if isinstance(billing, dict) else extra.get("billing"))
+        card = _pool_card(user, a, kind="Antigravity", index=len(antigravity_visible) + 1, extra=extra, batch=batch)
+        _pool_card_scope(card, "antigravity", a, user, antigravity_ids)
+        card.update(
+            {
+                "billing": stats.billing_view(billing, last_percent=a["last_usage_percent"]),
+                "held": held,
+                "hold": stats.hold_view(a["pool_held_until"] if held else None, guard, a["last_usage_percent"]),
+                "authed": authed,
+                "subscribed": subscribed,
+            }
+        )
+        antigravity_visible.append(card)
+    _sort_mine_first(antigravity_visible)
+    antigravity_pool = stats.antigravity_pool_meter(antigravity_routable, owner_id=user["id"])
+    _fuse_fill(antigravity_visible)
+    antigravity_pending = logins.get(user["id"], "antigravity")
+
     claude_sid = claude_mod.ensure_claude_source()
     claude_rows = db.fetchall(
         "SELECT * FROM credentials WHERE source_id=? AND disabled=0 ORDER BY id",
@@ -558,6 +596,7 @@ def user_sources(request: Request):
         devin_ui=devin_ui,
         kimi_ui=kimi_ui,
         mimo_ui=mimo_ui,
+        antigravity_ui=antigravity_ui,
         claude_ui=claude_ui,
         cursor_ui=cursor_ui,
         chatgpt_accounts=chatgpt_visible,
@@ -600,6 +639,14 @@ def user_sources(request: Request):
         mimo_auth_url=safe_verify_url((mimo_pending or {}).get("manual_url") or ""),
         mimo_flash_kind=flash[0] if flash and flash[2] == "mimo" else "",
         mimo_flash_msg=flash[1] if flash and flash[2] == "mimo" else "",
+        antigravity_accounts=antigravity_visible,
+        antigravity_ok=antigravity_access["ok"],
+        antigravity_reason=antigravity_access["reason"],
+        antigravity_pool=antigravity_pool,
+        antigravity_pending=antigravity_pending,
+        antigravity_auth_url=safe_verify_url((antigravity_pending or {}).get("auth_url") or ""),
+        antigravity_flash_kind=flash[0] if flash and flash[2] == "antigravity" else "",
+        antigravity_flash_msg=flash[1] if flash and flash[2] == "antigravity" else "",
         claude_accounts=claude_visible,
         claude_ok=claude_access["ok"],
         claude_reason=claude_access["reason"],
