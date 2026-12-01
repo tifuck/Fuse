@@ -11,6 +11,7 @@ import re
 import time
 
 from .. import model_caps
+from .base import map_effort
 
 PREFIX = "antigravity/"
 
@@ -29,48 +30,33 @@ _EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
 _VARIANT_SUFFIX = re.compile(r"^(?P<base>.+)-(?P<effort>extra-low|low|medium|high|xhigh|max)$")
 _NON_CHAT_RE = re.compile(r"(?:-image(?:-preview)?|-tts(?:-preview)?|-transcribe|^lyria-|^veo-|^imagen-)", re.I)
 
+# Seed table, used until the live catalog (`fetchAvailableModels`) is read.
+# Every Antigravity agent model is addressed by an effort-suffixed wire id
+# (`gemini-4-neon-high`) from `groupedModels.supportedThinkingLevels`;
+# `variant_map` maps a Fuse reasoning effort to that wire id.
+_VARIANTS = {
+    "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh",
+}
+
+
+def _seed(name: str, base: str, levels: tuple[str, ...], default: str = "high", window: int = 1_048_576) -> dict:
+    return {
+        "name": name, "window": window, "max_output": 262_144,
+        "efforts": levels, "default_effort": default,
+        "supports_images": True, "supports_thinking": True,
+        "variant_map": {lvl: f"{base}-{lvl}" for lvl in levels},
+    }
+
+
 ANTIGRAVITY_MODEL_META: dict[str, dict] = {
-    "gemini-4-neon": {
-        "name": "Gemini 4 Neon", "window": 1_000_000, "max_output": 65_536,
-        "efforts": ("low", "medium", "high", "xhigh"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
-    "gemini-4-carbon": {
-        "name": "Gemini 4 Carbon", "window": 1_000_000, "max_output": 65_536,
-        "efforts": ("low", "medium", "high"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
-    "gemini-4-hydrogen": {
-        "name": "Gemini 4 Hydrogen", "window": 1_000_000, "max_output": 65_536,
-        "efforts": ("low", "medium", "high", "xhigh"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
-    "gemini-4-argon": {
-        "name": "Gemini 4 Argon", "window": 1_000_000, "max_output": 65_536,
-        "efforts": ("low", "medium", "high"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
-    "gemini-3.1-pro": {
-        "name": "Gemini 3.1 Pro", "window": 1_000_000, "max_output": 65_536,
-        "efforts": ("low", "high"), "default_effort": "high",
-        "supports_images": True, "supports_thinking": True,
-        "variant_map": {"low": "gemini-3.1-pro-low", "high": "gemini-3.1-pro-high"},
-    },
-    "gemini-3-flash": {
-        "name": "Gemini 3 Flash", "window": 1_000_000, "max_output": 65_536,
-        "efforts": ("low", "medium", "high"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
-    "claude-opus-5-5": {
-        "name": "Claude Opus 5.5", "window": 1_000_000, "max_output": 128_000,
-        "efforts": ("low", "medium", "high", "xhigh", "max"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
-    "claude-sonnet-5-5": {
-        "name": "Claude Sonnet 5.5", "window": 1_000_000, "max_output": 128_000,
-        "efforts": ("low", "medium", "high", "xhigh", "max"), "default_effort": "medium",
-        "supports_images": True, "supports_thinking": True,
-    },
+    "gemini-4-neon": _seed("Gemini 4 Neon", "gemini-4-neon", ("low", "medium", "high", "xhigh")),
+    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high")),
+    "gemini-4-hydrogen": _seed("Gemini 4 Hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh")),
+    "gemini-4-argon": _seed("Gemini 4 Argon", "gemini-4-argon", ("low", "medium", "high")),
+    "gemini-3.1-pro": _seed("Gemini 3.1 Pro", "gemini-3.1-pro", ("low", "high")),
+    "gemini-3-flash": _seed("Gemini 3 Flash", "gemini-3-flash", ("low", "medium", "high")),
+    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high")),
+    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high")),
 }
 
 _catalog_meta: dict[str, dict] = {}
@@ -132,25 +118,26 @@ def default_effort(model: str | None = None) -> str:
     return str(_meta_for(model or "").get("default_effort") or "")
 
 
-def resolve_wire_model(model: str, effort: str = "") -> tuple[str, bool]:
-    """Return (wire_model_id, effort_in_model_id).
+def resolve_wire_model(model: str, effort: str = "") -> tuple[str, str]:
+    """Return (wire_model_id, wire_effort).
 
-    When the live catalog exposes per-effort sibling ids (e.g.
-    `gemini-3.1-pro-low` / `gemini-3.1-pro-high`), pick the matching wire
-    id and mark `effort_in_model_id=True` so thinkingLevel is not duplicated.
+    Every Antigravity agent model is addressed by its effort-suffixed wire id
+    (`gemini-4-neon-high`); the same effort also goes into
+    `generationConfig.thinkingConfig.thinkingLevel`. A request without a
+    usable effort gets the model's default.
     """
     slug = upstream_id(model)
     meta = _meta_for(slug)
     variants = meta.get("variant_map")
     if isinstance(variants, dict) and variants:
-        want = (effort or meta.get("default_effort") or "").strip().lower()
-        if want in variants:
-            return str(variants[want]), True
-        for fallback in ("medium", "high", "low", "xhigh", "max"):
-            if fallback in variants:
-                return str(variants[fallback]), True
-        return str(next(iter(variants.values()))), True
-    return slug, False
+        levels = tuple(e for e in _EFFORT_ORDER if e in variants)
+        # A level the model lacks maps to its nearest one (higher on a tie); an
+        # unknown effort to the model's default, else the catalog default (high).
+        picked = map_effort((effort or "").strip().lower(), levels) or (
+            str(meta.get("default_effort") or "").strip().lower() if str(meta.get("default_effort") or "").strip().lower() in variants else ""
+        ) or ("high" if "high" in variants else (levels[0] if levels else next(iter(variants.keys()))))
+        return str(variants[picked]), picked
+    return slug, effort
 
 
 def _norm_effort(raw: str) -> str:
@@ -261,13 +248,24 @@ def parse_available_models(data: dict) -> list[dict]:
         if not raw_name:
             raw_name = _strip_variant_label(str(details.get("displayName") or details.get("display_name") or ""))
 
+        if isinstance(grp, dict):
+            # groupedModels names the base and its thinking suffixes: that list is
+            # authoritative (a level whose id is absent from `models` is still routable).
+            levels = []
+            for lvl in grp.get("supportedThinkingLevels") or grp.get("supported_thinking_levels") or []:
+                eff = _norm_effort(str((lvl or {}).get("thinkingSuffix") or (lvl or {}).get("thinking_suffix") or ""))
+                if eff and eff not in levels:
+                    levels.append(eff)
+            if levels:
+                variants = {eff: f"{base_slug}-{eff}" for eff in levels}
         if variants:
             efforts = _sort_efforts(variants.keys())
             default_eff = ""
             if isinstance(grp, dict):
                 default_eff = _norm_effort(str(grp.get("defaultThinkingSuffix") or grp.get("default_thinking_suffix") or ""))
             if not default_eff or default_eff not in efforts:
-                default_eff = "medium" if "medium" in efforts else ("high" if "high" in efforts else efforts[0])
+                # fetchAvailableModels.defaultAgentModelId is gemini-4-neon-high.
+                default_eff = "high" if "high" in efforts else ("medium" if "medium" in efforts else efforts[0])
         elif supports_thinking:
             efforts = ("low", "medium", "high")
             default_eff = "medium"

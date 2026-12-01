@@ -59,9 +59,11 @@ async def _upstream_events(resp: httpx.Response):
         buf += chunk
         carry = "\r" if buf.endswith("\r") else ""
         buf = buf[: len(buf) - len(carry)].replace("\r\n", "\n").replace("\r", "\n")
-        while "\n\n" in buf:
-            block, buf = buf.split("\n\n", 1)
-            obj = parse(block)
+        # Cloud Code Assist frames one JSON object per `data:` line; events may be
+        # separated by a single newline as well as a blank line.
+        while "\n" in buf:
+            line, buf = buf.split("\n", 1)
+            obj = parse(line)
             if obj is not None:
                 yield obj
         buf += carry
@@ -224,7 +226,9 @@ class _Translator:
                 if sig:
                     self.thinking.append({"thinking": "", "signature": sig, "after_text": True})
             elif sig:
-                self.thinking.append({"thinking": "", "signature": sig, "after_text": self.text_seen})
+                # The last frame of a text answer carries the turn's signature on an
+                # empty-text part; replay it on the final text part next turn.
+                self.thinking.append({"thinking": "", "signature": sig, "after_text": True})
 
         raw_finish = str(cand.get("finishReason") or cand.get("finish_reason") or "").strip().upper()
         if raw_finish:
