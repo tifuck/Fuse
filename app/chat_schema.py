@@ -1064,6 +1064,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "recall",
             "forget",
             "run_code",
+            "read_result",
             "list_work",
             "find_chat",
             "read_chat",
@@ -1073,6 +1074,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "resume_run",
             "answer_ask",
             "ask_user",
+            "recall_conversation",
         ):
             # Unknown calls are still real failed steps, and must survive replay.
             if (not isinstance(name, str) or not name.strip() or len(name) > 64 or _has_surrogate(name)

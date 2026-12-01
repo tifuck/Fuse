@@ -378,6 +378,17 @@ def test_a_real_turn_creates_an_artifact_linked_to_its_chat(fresh_db):
     assert not any("artifact" in t["function"]["name"] for t in provider.bodies[0].get("tools") or [])
 
 
+def test_edit_artifact_takes_one_edit_as_search_replace_does(fresh_db):
+    uid = quick_user()
+    _, made = artifacts.execute_from_tool("create_artifact", {"title": "p", "html": PAGE.format("one")}, user_id=uid, thread_id=None)
+    _, edited = artifacts.execute_from_tool("edit_artifact", {"identifier": made["identifier"], "old_string": "one",
+                                                              "new_string": "two"}, user_id=uid, thread_id=None)
+    assert (edited["status"], edited["version"]) == ("done", 2)
+    text, trace = run_async(execute_tool("create_artifact", '{"title": "p", "html": "<p class="x">"}',
+                                         user_id=uid, allowed_urls=set()))
+    assert trace["kind"] == "invalid_arguments" and "Escape quotes and newlines" in text
+
+
 def test_inline_display_is_stored_traced_and_switchable(fresh_db):
     uid = quick_user()
     spec = {"type": "line", "x": "day", "y": "n", "data": [{"day": "2026-11-01", "n": 3}]}

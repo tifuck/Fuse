@@ -14,6 +14,7 @@ import pytest
 
 from app import command_jobs, db, run_inbox, workspace
 from app.workspace import WorkspaceError
+from app.workspace_ops.common import join_wait_s
 from tests.core.helpers import quick_user, run_async, wait_until_async
 from tests.core.tools._support import FakeConnector, FakeFS, FakeShell, make_host, new_thread
 
@@ -224,6 +225,18 @@ def test_a_valid_host_list_inside_run_code_is_told_to_make_one_call_per_host(ssh
     text, _ = run_async(tool(ssh_host, "run_terminal_command", command="uptime", host=["box", "nowhere"]))
     assert text.startswith("nowhere: unknown host alias")
     assert ssh_host.shell.reached == []
+
+
+def test_a_one_host_list_inside_run_code_runs_on_that_host(ssh_host):
+    ssh_host.shell.on("uptime", out="up\n")
+    _, rec = run_async(tool(ssh_host, "run_terminal_command", command="uptime", host=["box"]))
+    assert rec["state"] == "completed" and ssh_host.shell.reached == ["uptime"]
+
+
+def test_a_join_reads_timeout_as_run_terminal_command_does():
+    waits = [join_wait_s(a) for a in ({}, {"timeout_ms": 0}, {"timeout_ms": 1500}, {"timeout": 30}, {"timeout": 5000},
+                                      {"timeout_ms": 9e9}, {"timeout_ms": "x"})]
+    assert waits == [600, 0, 1.5, 30, 5, 600, 600]
 
 
 def test_empty_and_oversized_commands_are_refused(ssh_host):

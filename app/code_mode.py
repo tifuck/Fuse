@@ -285,7 +285,7 @@ SCHEMA = {
             "characters. "
             "Each function takes the same arguments as the tool of that name (a string is the path, pattern or "
             "command):\n"
-            "declare function read_file(a: {path: string, offset?: number, limit?: number, host?: string} | string): "
+            "declare function read_file(a: {path: string, offset?: number, limit?: number, frame?: number, host?: string} | string): "
             "Promise<string>; // raw text, no line numbers; the whole file (up to 2 MB) unless limit is given\n"
             "declare function grep(a: {pattern: string, path?: string, include?: string, output_mode?: \"content\" | "
             "\"files_with_matches\" | \"count\", case_insensitive?: boolean, context?: number, no_ignore?: boolean, "
@@ -387,7 +387,7 @@ _HELPERS_FULL = (
     "text(): Promise<string>; lines(): Promise<string[]>; json(): Promise<unknown>}\n"
     "/** A step that must succeed: the output text; throws unless the command exits 0 (the exit 1 of a search "
     "above is no failure), and an uncaught throw ends the code there, so the steps after it do not run. */\n"
-    "declare function sh(command: string, a?: {cwd?: string, timeout?: number, host?: string, env?: string[]}): "
+    "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, host?: string, env?: string[]}): "
     "Promise<string>;\n"
     "/** An exact-text edit: throws when old is not in the file, or is there more than once without {all}; {soft} "
     "resolves {ok: false, error} instead. The list form applies its edits in order, each to the text the one before "
@@ -652,7 +652,9 @@ def _value(name: str, text: str, trace: dict):
 _NOT_HERE = frozenset({
     "require", "module", "exports", "process", "Buffer", "__dirname", "__filename", "fs", "path", "os",
     "child_process", "fetch", "setTimeout", "setInterval", "monitor", "get_command_output", "kill_command",
-    "todo_write", "scratch", "load_skill", "search_tools",
+    "todo_write", "scratch", "load_skill", "search_tools", "propose_skill", "search_models", "list_subagents",
+    "kill_subagent", "create_artifact", "update_artifact", "read_artifact", "edit_artifact", "remember", "recall",
+    "forget",
 })
 
 

@@ -428,6 +428,8 @@ def test_a_run_code_helper_called_as_a_tool_is_told_to_call_it_in_code(monkeypat
     monkeypatch.setattr(code_mode, "available", lambda: True)
     text, trace = chat_tools.unknown_tool_reply("sh", '{"command": "ls"}', coding=True)
     assert "sh is a function inside run_code's code, not a tool" in text and trace["kind"] == "unknown_tool"
+    text, _ = chat_tools.unknown_tool_reply("replaceLines", '{}', coding=True)
+    assert "replaceLines is a function inside run_code's code" in text
 
 
 def test_read_result_called_as_a_tool_reads_the_kept_text_and_says_where_the_rest_starts(ssh_host, monkeypatch):

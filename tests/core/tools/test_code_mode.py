@@ -605,6 +605,8 @@ def test_a_shell_variable_left_in_a_template_string_gets_the_template_hint_not_t
 
     text, _ = run_code("return await monitor({command: 'x'});", Runner())
     assert "run_code provides only" in text and "backtick" not in text
+    text, _ = run_code("return await remember({name: 'x'});", Runner())
+    assert "run_code provides only" in text and "backtick" not in text
 
 
 def test_a_cut_run_code_result_says_the_calls_already_ran(small_code_result):

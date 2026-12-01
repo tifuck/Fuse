@@ -39,6 +39,7 @@ from .workspace_ops.common import (
     _pipe_ok_exit,
     _quote_host_path,
     _require,
+    join_wait_s,
 )
 from .workspace_ops.instructions import (
     AGENTS_MAX,
@@ -721,6 +722,10 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         args = _args(arguments)
     except WorkspaceError as exc:
         return exc.detail, _error_rec(name, exc.detail, kind="invalid_arguments")
+    host = args.get("host")
+    if isinstance(host, list) and len(host) == 1 and isinstance(host[0], str):
+        # One host in a list, as a direct run_terminal_command takes it (run_code's calls are not split).
+        args["host"] = host[0]
     if name == "get_command_output":
         return await _job_output(user_id, args, thread_id=thread_id, run_id=run_id)
     mode, row, row_error = await asyncio.to_thread(
@@ -2026,13 +2031,8 @@ async def _job_output(user_id: int, args: dict, *, thread_id: int | None = None,
     from . import command_jobs
 
     job_id = str(args.get("id") or args.get("child_id") or "")
-    timeout_ms = args.get("timeout_ms")
-    try:
-        # One wait covers a build. The old 30s/120s cap made the model re-poll.
-        wait = min(max(int(timeout_ms), 0), 600_000) / 1000 if timeout_ms is not None else 600
-    except (TypeError, ValueError, OverflowError):
-        wait = 600
-    text, trace = await command_jobs.join(job_id, user_id, wait, thread_id=thread_id, run_id=run_id or None)
+    # One wait covers a build. The old 30s/120s cap made the model re-poll.
+    text, trace = await command_jobs.join(job_id, user_id, join_wait_s(args), thread_id=thread_id, run_id=run_id or None)
     if trace.pop("early_return", False):
         from .run_inbox import EARLY_RETURN_NOTE
 

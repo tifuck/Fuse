@@ -1316,7 +1316,11 @@ def execute_from_tool(name: str, args: dict, *, user_id: int, thread_id: int | N
         if name == "edit_artifact":
             if not ident:
                 raise ArtifactError("identifier is required")
-            art = edit(user_id, ident, parsed.get("edits"), base_version=base, note=note, thread_id=thread_id)
+            edits = parsed.get("edits")
+            if edits is None and "old_string" in parsed:
+                # One edit, as search_replace takes it.
+                edits = [{k: parsed[k] for k in ("old_string", "new_string", "replace_all") if k in parsed}]
+            art = edit(user_id, ident, edits, base_version=base, note=note, thread_id=thread_id)
             action = "edited"
         elif name == "update_artifact" or (name == "create_artifact" and ident and get_owned(user_id, ident)):
             if not ident:

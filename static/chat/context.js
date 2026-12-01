@@ -39,6 +39,10 @@ const TOOL_FAMILIES = {
   propose_skill: "skills",
   todo_write: "todos",
   read_transcript: "transcript",
+  read_result: "run code",
+  remember: "memory",
+  recall: "memory",
+  forget: "memory",
 };
 
 function estimateChars(text) {
