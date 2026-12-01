@@ -702,6 +702,12 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-backdrop]:not([dat
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-think-preview:focus-visible { outline: 1px solid var(--dk-link, var(--steel)); outline-offset: -1px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-thread,
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-agent-scroll { overflow-anchor: none; }
+/* Following its end, a transcript is pinned by the runtime. Read back, the
+   browser holds the lines on screen still as replies above it draw in (an
+   older reply loading, a turn laid out at its real height); never on a
+   placeholder about to be replaced, so its content grows into the scrollback. */
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-thread.is-reading { overflow-anchor: auto; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-deferred-message { overflow-anchor: none; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-thread { scrollbar-gutter: stable; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-turn[hidden],
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-queue-action[hidden] { display: none !important; }

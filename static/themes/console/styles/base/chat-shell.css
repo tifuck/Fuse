@@ -163,6 +163,9 @@ html:where(.is-chat-root[data-chat-view="console"]).is-chat-root,
 /* So does a call's row: one turn can hold hundreds, most of them off screen.
    Its paint is clipped to its box; the margin keeps a focus ring whole. */
 :where(html.is-chat-root[data-chat-view="console"]) [data-chat-log] .chat-timeline > .chat-step { content-visibility: auto; contain-intrinsic-size: auto 28px; overflow-clip-margin: 0.5rem; }
+/* A row in a scrolling transcript is drawn only once it is on screen, so its
+   placeholder is what it first shows: a folded summary line is one line. */
+:where(html.is-chat-root[data-chat-view="console"]) [data-chat-log] .chat-timeline > .chat-step.is-console-group:not(.is-console-expanded) { contain-intrinsic-size: auto calc(17px * var(--chat-text-scale, 1)); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-turn.is-user {
   display: flex;
   flex-direction: column;

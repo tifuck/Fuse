@@ -42,7 +42,7 @@ function renderAssistant(msg, live) {
       const activityEl = summaryBtn.closest("[data-activity]");
       if (activityEl.classList.contains("is-waiting") || activityEl.classList.contains("is-bare")) return;
       const open = !activityEl.classList.contains("is-open");
-      if (open) deps.pauseThreadFollow();
+      deps.disclosureFollow(activityEl, open);
       activityEl.classList.toggle("is-open", open);
       summaryBtn.setAttribute("aria-expanded", String(open));
       (msg.stepOpen ||= {})[activityEl.dataset.burst] = open;
@@ -81,6 +81,7 @@ function renderAssistant(msg, live) {
     });
     function collapseConsoleGroup(group, target) {
       group.classList.remove("is-console-expanded");
+      deps.disclosureFollow(group, false);
       group.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", "false"));
       if (!target.stepOpen) target.stepOpen = {};
       target.stepOpen[group.dataset.step] = false;
@@ -171,7 +172,8 @@ function renderAssistant(msg, live) {
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
             : !reveal.classList.contains("is-open");
-      if (open && !isThink) deps.pauseThreadFollow();
+      // A call's output opens in the pane, not in the transcript.
+      if (!isThink && !isConsoleCall) deps.disclosureFollow(li, open);
       if (isConsoleCall && hang) {
         hang.classList.toggle("is-expanded", open);
         li.classList.toggle("is-console-expanded", open);

@@ -428,8 +428,14 @@ export function createLive(ctx) {
     if (!next && S.thread) {
       const saved = S.mainScroll;
       S.mainScroll = null;
-      if (!saved || saved.stick) transcript.scrollThread();
-      else S.thread.scrollTop = saved.top;
+      if (!saved || saved.stick) {
+        S.stickToBottom = true;
+        transcript.scrollThread();
+      } else {
+        transcript.pauseThreadFollow();
+        S.thread.scrollTop = saved.top;
+        S.lastThreadScrollTop = S.thread.scrollTop;
+      }
       transcript.syncLatest();
     }
     composer.scheduleFitChatBar();

@@ -320,7 +320,11 @@ function initState() {
   // Stashed prompts, synced like drafts: draft key "stash:<id>" -> text.
   S.stash = new Map();
   S.draftFiles = new Map();
-  S.stickToBottom = true;
+  // Following a transcript's end (the main one, a subagent's). Reading back,
+  // the transcript lets the browser hold the lines on screen (is-reading).
+  let following = true;
+  Object.defineProperty(S, "stickToBottom", { configurable: true, enumerable: true, get: () => following,
+    set: (value) => { following = Boolean(value); S.thread?.classList.toggle("is-reading", !following); } });
   S.pickerOpen = false;
   S.pickerFilter = "";
   S.pickerIndex = 0;
@@ -400,12 +404,13 @@ function initState() {
   S.agentTraceRenderAt = 0;
   S.agentsFailCount = 0;
   S.agentViewFailCount = 0;
-  S.agentStick = true;
+  let agentFollowing = true;
+  Object.defineProperty(S, "agentStick", { configurable: true, enumerable: true, get: () => agentFollowing,
+    set: (value) => { agentFollowing = Boolean(value); S.agentLogEl?.classList.toggle("is-reading", !agentFollowing); } });
   S.agentIgnoreScroll = false;
   S.agentFollowFrame = 0;
   S.agentTailInitialized = false;
   S.agentLastScrollTop = 0;
-  S.agentResumeOnScroll = true;
   S.detailProbe = false;
   S.REVEAL_MS = 200;
   S.REVEAL_CALM = 28;
@@ -445,6 +450,8 @@ function initState() {
   };
   S.todoButton = S.root.querySelector("[data-todo-header]");
   S.toolGestureOwner = null;
+  // A press on a transcript control: following waits until it lands.
+  S.followHeld = false;
   S.pendingFullPaint = false;
   S.pendingAgentPaint = false;
   S.pendingAgentListPaint = false;

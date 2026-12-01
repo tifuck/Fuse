@@ -99,7 +99,6 @@ export function createBoot(ctx) {
         if (saved.main) S.mainScroll = saved.main;
         if (saved.agentTop != null) {
           S.agentStick = false;
-          S.agentResumeOnScroll = false;
           window.fuseHold(() => agents.restoreAgentScroll(false, saved.agentTop), () => S.agentViewId === saved.agent && !S.agentStick);
         }
       }

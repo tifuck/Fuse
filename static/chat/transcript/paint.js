@@ -214,7 +214,7 @@ export function createPaint(ctx) {
     const near = far.findIndex(entry => distance(entry) <= RETIRE_MIN);
     far.length = Math.min(near < 0 ? far.length : near, drawn - DRAWN_BUDGET);
     if (!far.length) return;
-    const viewport = far.some(([article]) => boxes.get(article).bottom <= view.top) ? follow.captureThreadViewport() : null;
+    const viewport = far.some(([article]) => boxes.get(article).bottom <= view.top) ? follow.captureThreadViewport(undefined, new Set(far.map(([article]) => article))) : null;
     far.forEach(([article, msg]) => {
       forgetArticle(article);
       ui.disposeThinking(article);
@@ -261,8 +261,7 @@ export function createPaint(ctx) {
       if (msg) ready.push([shell, msg]);
     }
     if (!ready.length) return [];
-    const viewport = follow.captureThreadViewport();
-    const previousHeight = ready.reduce((sum, [shell]) => sum + shell.offsetHeight, 0);
+    const viewport = follow.captureThreadViewport(undefined, new Set(ready.map(([shell]) => shell)));
     const articles = ready.map(([shell, msg]) => {
       historyObserver?.unobserve(shell);
       const article = ui.renderAssistant(msg, false);
@@ -275,13 +274,10 @@ export function createPaint(ctx) {
       paintRecaps(articles[i]);
       retireWhenFar(articles[i]);
     });
-    if (viewport.following && S.stickToBottom) {
-      // Loading older history is not new model output. Compensate its height
-      // immediately instead of animating through pages of newly mounted text.
-      S.thread.scrollTop = viewport.top + articles.reduce((sum, article) => sum + article.offsetHeight, 0) - previousHeight;
-      S.lastThreadScrollTop = S.thread.scrollTop;
-      follow.scrollThread();
-    } else follow.restoreThreadViewport(viewport);
+    // Loading older history is not new model output: a followed view snaps to
+    // the end, a read one keeps its lines where they were.
+    if (viewport.following && S.stickToBottom) follow.scrollThread();
+    else follow.restoreThreadViewport(viewport);
     return articles;
   }
 
@@ -349,7 +345,8 @@ export function createPaint(ctx) {
     return msg.role === "user" ? ui.renderUser(msg, index) : ui.renderAssistant(msg, live);
   }
 
-    // An opened chat draws only its newest messages. Shells still in view are
+    // An opened chat draws only its newest messages, and a long one's older
+  // messages arrive after (sidebar/threads.js). Shells still in view are
   // drawn before the first frame is painted, so nothing pops in at the
   // bottom. Turns off screen lay out at a placeholder size until rendered
   // (content-visibility), so the view is measured once the frame's layout has
@@ -472,7 +469,7 @@ export function createPaint(ctx) {
     ui.syncLiveDock();
     follow.restoreThreadViewport(viewport);
     if (viewport.threadId !== S.currentId) follow.scrollThread();
-    if (opened) fillView();
+    fillView();
   }
 
     function schedulePaintLast() {

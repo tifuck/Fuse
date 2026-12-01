@@ -124,6 +124,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     get deliveryTraces() { return traces.deliveryTraces; },
     get currentRunSpin() { return sidebar.currentRunSpin; },
     get detailProbe() { return S.detailProbe; },
+    get disclosureFollow() { return transcript.disclosureFollow; },
     get escapeHtml() { return escapeHtml; },
     get estimateChars() { return context.estimateChars; },
     get estimateTrace() { return context.estimateTrace; },
@@ -162,7 +163,6 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     get normalizeTodos() { return transcript.normalizeTodos; },
     get parseBlocks() { return parseBlocks; },
     get parseInline() { return parseInline; },
-    get pauseThreadFollow() { return transcript.pauseThreadFollow; },
     get pendingFullPaint() { return S.pendingFullPaint; },
     set pendingFullPaint(value) { S.pendingFullPaint = value; },
     get pendingToolPaint() { return transcript.pendingToolPaint; },
@@ -946,22 +946,20 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     S.log.addEventListener("touchend", () => { codeTouch = null; }, { passive: true });
 
-    S.thread.addEventListener("wheel", event => {
-    // Pinch/ctrl-zoom and sideways swipes are not a request to stop following.
-    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || picker.innerScrolls(event.target, event.deltaY)) return;
-    if (event.deltaY < 0) transcript.pauseThreadFollow();
-    else if (event.deltaY > 0) transcript.resumeFollowOnScroll = true;
-  }, { passive: true });
+    transcript.bindFollow(S.thread, {
+    following: () => S.stickToBottom,
+    pause: transcript.pauseThreadFollow,
+    resume: transcript.resumeThreadFollow,
+    ignore: () => S.ignoreScroll,
+    inner: (target, dy) => picker.innerScrolls(target, dy),
+    scrolled: transcript.syncLatest,
+    get last() { return S.lastThreadScrollTop; },
+    set last(top) { S.lastThreadScrollTop = top; },
+  });
 
     let threadPressed = false;
 
-    S.thread.addEventListener("pointerdown", event => {
-    threadPressed = true;
-    if (event.target === S.thread && event.clientX >= S.thread.getBoundingClientRect().right - 18) {
-      transcript.pauseThreadFollow();
-      transcript.resumeFollowOnScroll = true;
-    }
-  }, { passive: true });
+    S.thread.addEventListener("pointerdown", () => { threadPressed = true; }, { passive: true });
 
     ["pointerup", "pointercancel"].forEach(type => document.addEventListener(type, () => { threadPressed = false; }, { passive: true }));
 
@@ -973,54 +971,16 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (threadPressed && S.stickToBottom && selection && !selection.isCollapsed) transcript.pauseThreadFollow();
   });
 
-    let threadTouchY = null;
-
-    S.thread.addEventListener("touchstart", event => { threadTouchY = event.touches[0]?.clientY ?? null; }, { passive: true });
-
-    S.thread.addEventListener("touchmove", event => {
-    const y = event.touches[0]?.clientY;
-    if (y != null && threadTouchY != null && picker.innerScrolls(event.target, threadTouchY - y)) { threadTouchY = y; return; }
-    if (y != null && threadTouchY != null && y > threadTouchY + 1) transcript.pauseThreadFollow();
-    else if (y != null && threadTouchY != null && y < threadTouchY - 1) transcript.resumeFollowOnScroll = true;
-    // Measure from the last decision, not the last event: a slow drag can
-    // report sub-pixel steps that never cross the threshold one by one.
-    else if (y != null && threadTouchY != null) return;
-    threadTouchY = y ?? null;
-  }, { passive: true });
-
-    S.thread.addEventListener("keydown", event => {
-    if (["ArrowUp", "PageUp", "Home"].includes(event.key) && !event.target.closest("input, textarea, [contenteditable]")) transcript.pauseThreadFollow();
-    else if (["ArrowDown", "PageDown", "End"].includes(event.key)) transcript.resumeFollowOnScroll = true;
-  });
-
-    S.thread.addEventListener("scroll", () => {
-    if (S.ignoreScroll) return;
-    const top = S.thread.scrollTop;
-    if (transcript.threadFollowFrame && S.stickToBottom) {
-      S.lastThreadScrollTop = top;
-      return;
-    }
-    // A scroll toward the bottom never ends following: the transcript's own
-    // snap can be read a frame late, after the view shrank again (a dock
-    // opening under a slow frame), and look like a reader far from the end.
-    S.stickToBottom = (S.stickToBottom && top >= S.lastThreadScrollTop) || (transcript.nearBottom() && (S.stickToBottom || (transcript.resumeFollowOnScroll && top > S.lastThreadScrollTop)));
-    S.lastThreadScrollTop = top;
-    transcript.syncLatest();
-  });
-
     S.root.querySelector("[data-chat-latest]")?.addEventListener("click", () => {
     S.stickToBottom = true;
-    if (S.streaming || S.reduceMotion.matches) {
-      transcript.scrollThread(true);
-      return;
-    }
-    // Idle: glide the last stretch instead of teleporting. Far jumps first
-    // snap to a screen above the end so the glide stays short. The glide's
-    // first frames are far from the end and drop the follow; arriving resumes it.
-    transcript.resumeFollowOnScroll = true;
+    // Glide the last stretch; a far jump first lands a screen and a half short
+    // of the end, so the glide stays short.
     const target = transcript.threadFollowTarget();
-    if (target - S.thread.scrollTop > S.thread.clientHeight * 3) S.thread.scrollTop = target - S.thread.clientHeight * 1.5;
-    S.thread.scrollTo({ top: target, behavior: "smooth" });
+    if (target - S.thread.scrollTop > S.thread.clientHeight * 3) {
+      S.thread.scrollTop = target - S.thread.clientHeight * 1.5;
+      S.lastThreadScrollTop = S.thread.scrollTop;
+    }
+    transcript.scrollThread(true);
   });
 
     window.addEventListener("storage", (event) => {
@@ -1558,35 +1518,16 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     try { await sync.reconcileThread(); } catch (_) {} finally { runReconcilePending = false; }
   }, 5000);
 
-    if (S.agentLogEl)
-    S.agentLogEl.addEventListener("scroll", () => {
-      if (S.agentIgnoreScroll) return;
-      const top = S.agentLogEl.scrollTop;
-      S.agentStick = agents.agentNearBottom() && (S.agentStick || S.agentResumeOnScroll && top > S.agentLastScrollTop);
-      S.agentLastScrollTop = top;
-    });
-
-    if (S.agentLogEl) {
-    const pause = () => {
-      S.agentStick = false; S.agentIgnoreScroll = false; S.agentResumeOnScroll = false;
-      if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);
-      S.agentFollowFrame = 0;
-    };
-    S.agentLogEl.addEventListener("wheel", event => {
-      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || picker.innerScrolls(event.target, event.deltaY, S.agentLogEl)) return;
-      if (event.deltaY < 0) pause(); else if (event.deltaY > 0) S.agentResumeOnScroll = true;
-    }, { passive: true });
-    let y = null;
-    S.agentLogEl.addEventListener("touchstart", event => { y = event.touches[0]?.clientY ?? null; }, { passive: true });
-    S.agentLogEl.addEventListener("touchmove", event => {
-      const next = event.touches[0]?.clientY;
-      if (next != null && y != null && picker.innerScrolls(event.target, y - next, S.agentLogEl)) { y = next; return; }
-      if (next != null && y != null && next > y) pause();
-      else if (next != null && y != null && next < y) S.agentResumeOnScroll = true;
-      y = next ?? null;
-    }, { passive: true });
-    S.agentLogEl.addEventListener("keydown", event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) pause(); else if (["ArrowDown", "PageDown", "End"].includes(event.key)) S.agentResumeOnScroll = true; });
-  }
+    if (S.agentLogEl) transcript.bindFollow(S.agentLogEl, {
+    following: () => S.agentStick,
+    pause: transcript.pauseAgentFollow,
+    resume: () => agents.restoreAgentScroll(true, 0),
+    ignore: () => S.agentIgnoreScroll,
+    inner: (target, dy) => picker.innerScrolls(target, dy, S.agentLogEl),
+    scrolled: () => {},
+    get last() { return S.agentLastScrollTop; },
+    set last(top) { S.agentLastScrollTop = top; },
+  });
 
     if (S.agentBodyEl)
     S.agentBodyEl.addEventListener("click", (event) => {
@@ -2407,7 +2348,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     // would otherwise be left with the last reply hidden under the dock.
     if (S.thread) {
       const threadResizeObserver = new ResizeObserver(() => {
-        if (S.stickToBottom && !transcript.threadFollowFrame) transcript.snapThread();
+        // A press on a row holds the view still until it lands (transcript/reveal.js).
+        if (S.stickToBottom && !transcript.threadFollowFrame && !S.followHeld) transcript.snapThread();
         // Growth without a scroll event (an image, a late layout) still
         // brings up Jump to latest for a reader who scrolled away.
         else if (!S.stickToBottom) transcript.syncLatest();
@@ -2428,7 +2370,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     const chatBar = S.root.querySelector("[data-chat-bar]");
     if (chatBar) new ResizeObserver(() => composer.scheduleFitChatBar()).observe(chatBar);
     if (S.agentBodyEl) {
-      const agentResizeObserver = new ResizeObserver(() => { if (S.agentStick) agents.pinAgentLog(); });
+      const agentResizeObserver = new ResizeObserver(() => { if (S.agentStick && !S.followHeld) agents.pinAgentLog(); });
       [S.agentBodyEl, S.agentLogEl].forEach((el) => el && agentResizeObserver.observe(el));
     }
     // The work strip sits above the transcript on screen: when it appears,
