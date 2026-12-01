@@ -3,111 +3,11 @@
 {% block page_title %}Tool telemetry{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ asset('usage.css') }}"><link rel="stylesheet" href="{{ asset('telemetry.css') }}">{% endblock %}
 {% block body %}
+{# telemetry.js builds the whole dashboard inside this element: header, filters,
+   summary, chart, phases, breakdown tabs and the cause/dimension panels. #}
 <div class="uz uz-dash tm-dash" data-telemetry-dashboard>
-
-  <header class="uz-bar">
-    <p class="uz-caption" data-tm-caption>Loading telemetry…</p>
-    <div class="uz-controls">
-      <div class="uz-seg uz-range tm-range" role="group" aria-label="Time range" data-tm-range>
-        {% for r in ["6h", "24h", "7d", "30d", "90d", "1y"] %}
-        <button type="button" data-range="{{ r }}" class="{{ 'on' if r == '7d' }}" aria-pressed="{{ 'true' if r == '7d' else 'false' }}">{{ r }}</button>
-        {% endfor %}
-      </div>
-    </div>
-  </header>
-
-  <div class="tm-filters" role="group" aria-label="Filters">
-    {% for id, label in [("tool", "Tool"), ("phase", "Phase"), ("model", "Model"), ("mode", "Mode"), ("agent", "Agent"), ("os", "OS"), ("cause", "Cause")] %}
-    <label class="uz-select">
-      <span class="visually-hidden">{{ label }}</span>
-      <select data-tm-filter="{{ id }}" aria-label="{{ label }}"><option value="">All {{ label|lower if label != 'OS' else 'OS' }}</option></select>
-    </label>
-    {% endfor %}
-    <button type="button" class="btn ghost sm" data-tm-reset hidden>Reset filters</button>
-    <a class="tm-json" href="/admin/telemetry.json" data-tm-json target="_blank" rel="noopener">Raw JSON</a>
-  </div>
-
-  <p class="callout fault" role="alert" data-tm-error hidden></p>
-
-  <section class="uz-stats tm-stats" aria-label="Summary" aria-live="polite">
-    {% for id, label in [("calls", "Calls"), ("failure", "Failure rate"), ("exit", "Exit rate"), ("repeat", "Repeat rate"), ("p95", "Est. p95 latency")] %}
-    <div class="uz-stat" data-kpi="{{ id }}">
-      <p class="uz-stat-top"><span>{{ label }}</span><span class="uz-badge" data-kpi-delta></span></p>
-      <p class="uz-stat-value" data-kpi-value>—</p>
-      <p class="uz-stat-sub" data-kpi-sub>&nbsp;</p>
-    </div>
-    {% endfor %}
-  </section>
-
-  <section class="uz-panel uz-chart-card" aria-labelledby="tm-chart-title">
-    <header class="uz-panel-head">
-      <div>
-        <h2 id="tm-chart-title" data-chart-title>Calls by outcome</h2>
-        <p class="uz-sub" data-chart-sub>&nbsp;</p>
-      </div>
-      <div class="uz-panel-tools">
-        <label class="tm-check"><input type="checkbox" data-tm-line> <span>Failure rate line</span></label>
-        <div class="uz-seg uz-seg-sm" role="group" aria-label="Chart view" data-chart-mode>
-          <button type="button" class="on" data-mode="volume" aria-pressed="true">Volume</button>
-          <button type="button" data-mode="failures" aria-pressed="false">Failures only</button>
-          <button type="button" data-mode="rate" aria-pressed="false">Failure rate %</button>
-        </div>
-      </div>
-    </header>
-    <div class="uz-plot-wrap">
-      <div class="uz-plot" data-plot aria-busy="true"></div>
-      <div class="uz-tip" data-tip hidden></div>
-    </div>
-    <div class="uz-legend" data-legend></div>
-    <details class="uz-facts-box" data-facts-box>
-      <summary>Latency, size and truncation</summary>
-      <div class="uz-facts-body">
-        <div>
-          <div class="uz-mixbar" data-lat-bar></div>
-          <dl class="uz-mix" data-lat></dl>
-        </div>
-        <dl class="uz-facts" data-facts></dl>
-      </div>
-    </details>
-  </section>
-
-  <section class="tm-phases" aria-label="Direct calls versus run_code">
-    <div class="tm-phase-grid" data-phases></div>
-  </section>
-
-  <section class="uz-panel uz-breakdown" aria-label="Breakdown">
-    <div class="uz-tabs" role="tablist" aria-label="Break down by" data-tabs>
-      <button type="button" role="tab" data-tab="tools" aria-selected="true" class="on">Tools <span data-tab-count></span></button>
-      <button type="button" role="tab" data-tab="models" aria-selected="false">Models <span data-tab-count></span></button>
-      <button type="button" role="tab" data-tab="matrix" aria-selected="false">Tool × Model</button>
-      <button type="button" role="tab" data-tab="issues" aria-selected="false">Issues <span data-tab-count></span></button>
-      <button type="button" role="tab" data-tab="code" aria-selected="false">run_code health <span data-tab-count></span></button>
-      <button type="button" role="tab" data-tab="jobs" aria-selected="false">Jobs &amp; subagents <span data-tab-count></span></button>
-      <button type="button" role="tab" data-tab="judge" aria-selected="false">Judge (Jev) <span data-tab-count></span></button>
-    </div>
-    <div class="uz-table-wrap tm-panel" role="tabpanel" data-panel></div>
-  </section>
-
-  <div class="uz-pair tm-pair">
-    <section class="uz-panel" aria-labelledby="tm-cause-title">
-      <header class="uz-panel-head">
-        <div><h2 id="tm-cause-title">Causes and kinds</h2><p class="uz-sub" data-cause-sub>Failed calls in this window</p></div>
-      </header>
-      <div class="tm-bars" data-causes></div>
-    </section>
-    <section class="uz-panel" aria-labelledby="tm-dim-title">
-      <header class="uz-panel-head">
-        <div><h2 id="tm-dim-title">Other dimensions</h2><p class="uz-sub" data-dim-sub>&nbsp;</p></div>
-        <div class="uz-seg uz-seg-sm" role="group" aria-label="Dimension" data-dims>
-          <button type="button" class="on" data-dim="mode" aria-pressed="true">Mode</button>
-          <button type="button" data-dim="agent" aria-pressed="false">Agent</button>
-          <button type="button" data-dim="os" aria-pressed="false">OS</button>
-          <button type="button" data-dim="source" aria-pressed="false">Source</button>
-        </div>
-      </header>
-      <div class="uz-table-wrap" data-dim-body></div>
-    </section>
-  </div>
+  <p class="uz-empty" role="status">Loading telemetry…</p>
+  <noscript><p class="callout fault">Tool telemetry needs JavaScript. The raw numbers are at <a href="/admin/telemetry.json">/admin/telemetry.json</a>.</p></noscript>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ asset('telemetry.js') }}"></script>{% endblock %}
