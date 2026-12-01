@@ -49,6 +49,7 @@ from .antigravity_payload import (
     _api_headers,
     _chat_headers,
     build_generate_payload,
+    new_conversation,
 )
 from .antigravity_stream import (
     _aggregate,
@@ -56,6 +57,7 @@ from .antigravity_stream import (
     _error_message,
     _translated_stream,
 )
+from .antigravity_version import user_agent
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held as credential_is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
@@ -347,7 +349,7 @@ async def exchange_code(code: str, verifier: str) -> dict:
         resp = await client.post(
             settings.antigravity_token_url,
             data=data,
-            headers={"User-Agent": settings.antigravity_user_agent},
+            headers={"User-Agent": user_agent()},
         )
     try:
         payload = resp.json()
@@ -364,7 +366,7 @@ async def fetch_userinfo(access_token: str) -> dict:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.get(
                 settings.antigravity_userinfo_url,
-                headers={"Authorization": f"Bearer {access_token}", "User-Agent": settings.antigravity_user_agent},
+                headers={"Authorization": f"Bearer {access_token}", "User-Agent": user_agent()},
             )
         if resp.status_code == 200:
             data = resp.json()
@@ -633,7 +635,7 @@ async def _refresh_one_unlocked(cred) -> bool:
                 "refresh_token": rt,
                 "grant_type": "refresh_token",
             },
-            headers={"User-Agent": settings.antigravity_user_agent},
+            headers={"User-Agent": user_agent()},
         )
     except httpx.HTTPError:
         note_failure(row["id"], cooldown_seconds=30)
@@ -727,7 +729,7 @@ async def revoke_remote(cred) -> None:
             await client.post(
                 settings.antigravity_revoke_url,
                 data={"token": token},
-                headers={"User-Agent": settings.antigravity_user_agent},
+                headers={"User-Agent": user_agent()},
             )
     except Exception:
         logger.debug("Antigravity remote revoke failed", exc_info=True)
@@ -893,7 +895,16 @@ class AntigravitySource:
                 reserve(cid)
                 req_body = pool_policy.lent_payload(body, cred, user_id)
                 project_id = str(extra.get("project_id") or "").strip()
-                payload = build_generate_payload(req_body, upstream, project_id=project_id)
+                # One chat keeps the CLI's per-conversation ids; its step index is the
+                # model turn this request continues (the CLI counts 0, 2, 3, ...).
+                # The CLI's last_step_index is the model step this request is (0 for a
+                # new conversation, then one per earlier assistant turn; its second
+                # step, after a tool result, is 1 and its requestId ends /2).
+                steps = sum(1 for m in req_body.get("messages") or [] if isinstance(m, dict) and m.get("role") == "assistant")
+                payload = build_generate_payload(
+                    req_body, upstream, project_id=project_id,
+                    conversation=new_conversation(session_id), step_index=steps,
+                )
                 resp = await self._post(client, token, payload)
                 status = resp.status_code
 

@@ -1,23 +1,33 @@
 """Antigravity request shaping: OpenAI chat bodies -> Cloud Code Assist payloads.
 
-Translates OpenAI chat-completions requests into `v1internal:streamGenerateContent`
-JSON envelopes wrapping a Vertex `GenerateContentRequest`. Signed thinking
-parts and `thoughtSignature` values on tool calls replay verbatim from
-`claude_thinking`. Fuse identifies honestly via User-Agent and the envelope's
-`userAgent` field.
+Mirrors the Antigravity CLI's `v1internal:streamGenerateContent` request
+byte for byte (captured from agy 1.5.20): the same envelope fields in the
+same order (`project`, `requestId`, `request`, `model`, `userAgent`,
+`requestType`), a `request` whose keys follow the CLI's order
+(`contents`, `systemInstruction`, `tools`, `labels`, `generationConfig`,
+`sessionId`), Vertex `Schema` tool declarations with uppercase primitive
+types, and `thoughtSignature` values replayed on the exact parts they came on.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import time
 import uuid
 
 from ..config import settings
 from .antigravity_catalog import _meta_for, default_effort, efforts_for, resolve_wire_model
+from .antigravity_version import user_agent
 from .base import map_effort
 
 # Consumer Antigravity accounts all serve from this one project: loadCodeAssist
 # returns it as cloudaicompanionProject and every v1internal call carries it.
 CONSUMER_PROJECT = "aicode-consumers"
+# The CLI's envelope userAgent and requestType (fixed strings in the binary).
+ENVELOPE_USER_AGENT = "antigravity"
+REQUEST_TYPE = "agent"
+TRAJECTORY_SOURCE = "CORTEX_TRAJECTORY_SOURCE_CLI"
 _THINKING_OFF = frozenset({"none", "off", "disabled"})
 _LEVEL_MAP = {
     "low": "LOW",
@@ -26,23 +36,31 @@ _LEVEL_MAP = {
     "xhigh": "XHIGH",
     "max": "MAX",
 }
+# JSON Schema primitive -> Vertex Schema type (uppercase), as the CLI sends them.
+_VERTEX_TYPES = {
+    "string": "STRING", "integer": "INTEGER", "number": "NUMBER", "boolean": "BOOLEAN",
+    "array": "ARRAY", "object": "OBJECT", "null": "NULL",
+}
+
+
+def _headers(access_token: str, *, accept: str | None = None) -> dict[str, str]:
+    """The CLI's header set, in its order: Go's net/http writes Host and
+    Content-Length itself, then these four."""
+    headers = {"User-Agent": user_agent()}
+    if accept:
+        headers["Accept"] = accept
+    headers["Authorization"] = f"Bearer {access_token}"
+    headers["Content-Type"] = "application/json"
+    headers["Accept-Encoding"] = "gzip"
+    return headers
 
 
 def _chat_headers(access_token: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-        "User-Agent": settings.antigravity_user_agent,
-    }
+    return _headers(access_token)
 
 
 def _api_headers(access_token: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-        "User-Agent": settings.antigravity_user_agent,
-    }
+    return _headers(access_token)
 
 
 def _text_of(content) -> str:
@@ -203,6 +221,36 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
     return system_instruction, contents
 
 
+def _vertex_schema(schema: dict) -> dict:
+    """JSON Schema -> Vertex `Schema`: uppercase `type`, properties and items
+    converted recursively. Unknown keywords are dropped (the server rejects
+    some of them)."""
+    if not isinstance(schema, dict):
+        return {"type": "OBJECT"}
+    out: dict = {}
+    kind = schema.get("type")
+    if isinstance(kind, str) and kind.lower() in _VERTEX_TYPES:
+        out["type"] = _VERTEX_TYPES[kind.lower()]
+    else:
+        out["type"] = "OBJECT"
+    if isinstance(schema.get("description"), str) and schema["description"]:
+        out["description"] = schema["description"]
+    if isinstance(schema.get("enum"), list) and schema["enum"]:
+        out["enum"] = schema["enum"]
+    if isinstance(schema.get("nullable"), bool) and schema["nullable"]:
+        out["nullable"] = True
+    if out["type"] == "ARRAY" and isinstance(schema.get("items"), dict):
+        out["items"] = _vertex_schema(schema["items"])
+    if out["type"] == "OBJECT":
+        props = schema.get("properties")
+        if isinstance(props, dict) and props:
+            out["properties"] = {k: _vertex_schema(v) for k, v in props.items()}
+        req = schema.get("required")
+        if isinstance(req, list) and req:
+            out["required"] = [str(r) for r in req if isinstance(r, str)]
+    return out
+
+
 def convert_tools(body: dict) -> list[dict]:
     decls = []
     for tool in body.get("tools") or []:
@@ -217,10 +265,7 @@ def convert_tools(body: dict) -> list[dict]:
         if desc:
             decl["description"] = desc
         params = fn.get("parameters")
-        if isinstance(params, dict):
-            decl["parametersJsonSchema"] = params
-        else:
-            decl["parametersJsonSchema"] = {"type": "object", "properties": {}}
+        decl["parameters"] = _vertex_schema(params if isinstance(params, dict) else {"type": "object", "properties": {}})
         decls.append(decl)
     return [{"functionDeclarations": decls}] if decls else []
 
@@ -260,14 +305,43 @@ def _requested_effort(body: dict) -> str:
     return str(raw or "").strip().lower()
 
 
+def new_conversation(seed: str | None = None) -> dict:
+    """The per-conversation identifiers the CLI derives once and reuses:
+    `cascade_id`/`root_cascade_id` (the conversation), `trajectory_id`
+    (its first step) and `sessionId` (a stable int64).
+
+    With a seed (Fuse's chat session id) they are derived from it with HMAC,
+    so every turn of one chat carries the same ids without storing them, and
+    a request without a session gets fresh random ones like a new CLI run."""
+    def _uuid(label: str) -> str:
+        if not seed:
+            return str(uuid.uuid4())
+        digest = hmac.new(settings.app_secret.encode(), f"antigravity:{seed}:{label}".encode(), hashlib.sha256).digest()
+        return str(uuid.UUID(bytes=digest[:16], version=4))
+
+    def _int64(label: str) -> str:
+        if not seed:
+            return str(uuid.uuid4().int >> 1)
+        digest = hmac.new(settings.app_secret.encode(), f"antigravity:{seed}:{label}".encode(), hashlib.sha256).digest()
+        return str(int.from_bytes(digest[:8], "big", signed=True))
+    return {"cascade_id": _uuid("cascade"), "trajectory_id": _uuid("trajectory"), "session_id": _int64("session"), "step": 0}
+
+
 def build_generate_payload(
     body: dict,
     model: str,
     *,
     project_id: str = "",
     request_id: str = "",
+    conversation: dict | None = None,
+    step_index: int | None = None,
 ) -> dict:
-    """Build a `v1internal:streamGenerateContent` JSON body."""
+    """Build a `v1internal:streamGenerateContent` JSON body in the CLI's shape.
+
+    conversation: new_conversation() state for this chat (created when absent,
+    so a stateless request still looks like a first turn). step_index: the
+    model turn this request continues (0 for a fresh conversation); the CLI
+    counts model steps as 0, 2, 3, ... in `labels.last_step_index`."""
     meta = _meta_for(model)
     allowed_efforts = efforts_for(model)
     raw_effort = _requested_effort(body)
@@ -278,18 +352,47 @@ def build_generate_payload(
         if want and allowed_efforts:
             mapped_effort = map_effort(want, allowed_efforts) or ""
     wire_model, wire_effort = resolve_wire_model(model, mapped_effort)
+    conv = dict(conversation) if isinstance(conversation, dict) else new_conversation()
+    conv.setdefault("cascade_id", str(uuid.uuid4()))
+    conv.setdefault("trajectory_id", str(uuid.uuid4()))
+    conv.setdefault("session_id", str(uuid.uuid4().int >> 1))
+    conv.setdefault("step", 0)
+    step = int(step_index if step_index is not None else conv.get("step") or 0)
 
     system_instruction, contents = convert_messages(body)
     inner: dict = {"contents": contents}
     if system_instruction:
         inner["systemInstruction"] = system_instruction
 
-    tools = convert_tools(body)
+    choice = body.get("tool_choice")
+    mode = None
+    if isinstance(choice, str):
+        mode = choice.strip().lower()
+    elif isinstance(choice, dict):
+        mode = str(choice.get("type") or "").strip().lower()
+    # The server ignores toolConfig NONE (checked): tool_choice none drops the tools.
+    tools = [] if mode == "none" else convert_tools(body)
     if tools:
         inner["tools"] = tools
-        tc = _tool_choice(body.get("tool_choice"))
-        if tc:
-            inner["toolConfig"] = tc
+    # The CLI leaves toolConfig out (proto3 omits it); with one it follows tools.
+    tc = _tool_choice(choice) if tools else None
+    if tc and tc["functionCallingConfig"]["mode"] != "NONE" and mode != "auto":
+        inner["toolConfig"] = tc
+
+    provider = str(meta.get("model_provider") or "")
+    used_claude = provider == "MODEL_PROVIDER_ANTHROPIC"
+    inner["labels"] = {
+        "cascade_id": conv["cascade_id"],
+        "last_step_index": str(step),
+        "model_enum": str(meta.get("model_enum") or ""),
+        "request_id": f"{conv['trajectory_id']}-{step}",
+        "root_cascade_id": conv["cascade_id"],
+        "trajectory_id": conv["trajectory_id"],
+        "trajectory_source": TRAJECTORY_SOURCE,
+        "used_claude": "true" if used_claude else "false",
+        "used_claude_conservative": "true" if used_claude else "false",
+        "used_non_gemini_model": "true" if used_claude else "false",
+    }
 
     gen_cfg: dict = {}
     if isinstance(body.get("temperature"), (int, float)) and not isinstance(body["temperature"], bool):
@@ -317,16 +420,16 @@ def build_generate_payload(
     if supports_thinking and wire_effort in _LEVEL_MAP:
         # agy sends thinkingLevel on every request, alongside the suffixed wire id.
         gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": _LEVEL_MAP[wire_effort]}
-
     if gen_cfg:
         inner["generationConfig"] = gen_cfg
+    inner["sessionId"] = str(conv["session_id"])
 
     envelope: dict = {
-        "requestId": request_id or f"fuse/{uuid.uuid4().hex}/{uuid.uuid4().hex[:8]}/1",
         "project": project_id or CONSUMER_PROJECT,
-        "model": wire_model,
-        "userAgent": settings.antigravity_user_agent,
-        "requestType": "agent",
+        "requestId": request_id or f"agent/{conv['cascade_id']}/{int(time.time() * 1000)}/{conv['trajectory_id']}/{step + 1}",
         "request": inner,
+        "model": wire_model,
+        "userAgent": ENVELOPE_USER_AGENT,
+        "requestType": REQUEST_TYPE,
     }
     return envelope

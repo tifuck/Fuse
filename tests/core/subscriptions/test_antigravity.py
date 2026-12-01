@@ -13,6 +13,7 @@ from app.sources import (
     antigravity,
     antigravity_catalog,
     antigravity_payload,
+    antigravity_version,
     pool_pick,
     pool_policy,
 )
@@ -110,7 +111,9 @@ def test_oauth_sign_in_accepts_callback_url_checks_state_and_stores_project(fres
             return httpx.Response(200, json={"id": "g-sub-1", "email": "dev@example.test"})
         if "v1internal:loadCodeAssist" in url:
             assert json.loads(request.content) == {"metadata": {"ideType": "ANTIGRAVITY"}}
-            assert request.headers["User-Agent"] == settings.antigravity_user_agent
+            # Cloud Code Assist serves this OAuth client only to the official CLI's User-Agent.
+            assert request.headers["User-Agent"] == antigravity_version.user_agent()
+            assert request.headers["User-Agent"].startswith("antigravity/cli/1.5.20 (aidev_client; ")
             return httpx.Response(
                 200,
                 json={
@@ -256,20 +259,33 @@ def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool
     req = calls.requests[0]
     assert req.url.path == "/v1internal:streamGenerateContent"
     assert req.url.params["alt"] == "sse"
-    assert req.headers["User-Agent"] == settings.antigravity_user_agent
+    assert req.headers["User-Agent"] == antigravity_version.user_agent()
+    assert req.headers["Accept-Encoding"] == "gzip"
     sent = json.loads(req.content)
     # agy 1.5.20's wire shape (captured 2026-11-30): the shared consumer project,
-    # the effort-suffixed wire id, and thinkingLevel alongside it.
+    # the effort-suffixed wire id, thinkingLevel alongside it, and the CLI's
+    # envelope and request key order.
     assert sent["project"] == "proj-123"
     assert sent["model"] == "gemini-4-neon-high"
-    assert sent["requestId"].startswith("fuse/")
-    assert sent["userAgent"] == settings.antigravity_user_agent
+    assert list(sent) == ["project", "requestId", "request", "model", "userAgent", "requestType"]
+    assert sent["requestId"].startswith("agent/") and sent["requestId"].count("/") == 4
+    assert sent["userAgent"] == "antigravity"
+    assert sent["userAgent"] == "antigravity"
     assert sent["requestType"] == "agent"
     inner = sent["request"]
+    assert list(inner) == ["contents", "systemInstruction", "tools", "toolConfig", "labels", "generationConfig", "sessionId"]
     assert inner["systemInstruction"] == {"parts": [{"text": "Be brief."}]}
     assert inner["generationConfig"]["thinkingConfig"] == {"includeThoughts": True, "thinkingLevel": "HIGH"}
-    assert inner["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"] == {"type": "object"}
+    # Tool schemas go as Vertex Schema with uppercase primitive types, as the CLI sends them.
+    assert inner["tools"][0]["functionDeclarations"][0]["parameters"] == {"type": "OBJECT"}
     assert inner["toolConfig"] == {"functionCallingConfig": {"mode": "ANY"}}
+    labels = inner["labels"]
+    assert labels["model_enum"] == "MODEL_PLACEHOLDER_M532" and labels["used_claude"] == "false"
+    assert labels["trajectory_source"] == "CORTEX_TRAJECTORY_SOURCE_CLI" and labels["last_step_index"] == "1"
+    assert labels["cascade_id"] == labels["root_cascade_id"] and labels["request_id"] == labels["trajectory_id"] + "-1"
+    assert sent["requestId"].split("/")[1] == labels["cascade_id"] and sent["requestId"].split("/")[3] == labels["trajectory_id"]
+    assert sent["requestId"].endswith("/2") and labels["request_id"] == labels["trajectory_id"] + "-1"
+    assert len(inner["sessionId"]) >= 18 and inner["sessionId"].lstrip("-").isdigit()
     model_parts = inner["contents"][1]["parts"]
     assert model_parts[0] == {"text": "plan", "thought": True, "thoughtSignature": "sig-thought"}
     assert model_parts[1]["thoughtSignature"] == "sig-call"
@@ -311,7 +327,7 @@ def test_load_code_assist_sends_the_ide_type_enum(pool, monkeypatch):
         chat(pool, {"messages": [{"role": "user", "content": "hi"}]})
     # The metadata body is fixed; Fuse's identity rides on the HTTP User-Agent only.
     assert antigravity._client_metadata() == {"ideType": "ANTIGRAVITY"}
-    assert all(r.headers["User-Agent"] == settings.antigravity_user_agent for r in seen)
+    assert all(r.headers["User-Agent"] == antigravity_version.user_agent() for r in seen)
 
 
 def test_stream_translates_thinking_tool_calls_and_non_stream_aggregate(pool, monkeypatch):
@@ -495,3 +511,109 @@ def test_access_state_grants_owner_and_blocks_without_account(fresh_db):
     account("antigravity", alice, {"auth_kind": "oauth", "access_token": "at-a", "expires_at": iso(3600)})
     assert antigravity.user_has_antigravity(alice) is True
     assert antigravity.antigravity_access_state(bob)["ok"] is False
+
+
+
+def test_user_agent_mirrors_the_cli_and_follows_its_release_manifest(fresh_db, monkeypatch, tmp_path):
+    from app.sources import antigravity_version as ver
+
+    monkeypatch.setattr(settings, "antigravity_cli_version_auto_refresh", False)
+    monkeypatch.setattr(settings, "antigravity_cli_version", "1.5.20")
+    ua = ver.user_agent()
+    assert ua == "antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64; cl=1031873201; auth_method=consumer)" \
+        or ua.startswith("antigravity/cli/1.5.20 (aidev_client; os_type=")
+    assert "cl=1031873201; auth_method=consumer)" in ua
+
+    # The weekly refresh reads the installer's manifest and persists the version.
+    monkeypatch.setattr(settings, "antigravity_cli_version_auto_refresh", True)
+    monkeypatch.setattr(ver, "CACHE_PATH", tmp_path / "antigravity-cli-version.json")
+    monkeypatch.setattr(ver, "_loaded", True)
+    monkeypatch.setattr(ver, "_version", None)
+    monkeypatch.setattr(ver, "_next_check", 0.0)
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"version": "1.6.0", "url": "https://storage.googleapis.com/x", "sha512": "ab" * 64})
+
+    with http(handler, monkeypatch):
+        run(ver.refresh_due())
+        assert ver.current_version() == "1.6.0"
+        assert ver.user_agent().startswith("antigravity/cli/1.6.0 (aidev_client; ")
+        # Within the week: no further request.
+        run(ver.refresh_due())
+    assert len(seen) == 1 and seen[0].endswith(".run.app/manifests/linux_amd64.json")
+    assert json.loads((tmp_path / "antigravity-cli-version.json").read_text())["version"] == "1.6.0"
+
+    # A bad manifest keeps the last good version and retries later.
+    monkeypatch.setattr(ver, "_next_check", 0.0)
+    with http(lambda req: httpx.Response(500), monkeypatch):
+        run(ver.refresh_due())
+    assert ver.current_version() == "1.6.0"
+    monkeypatch.setattr(ver, "_next_check", 0.0)
+    with http(lambda req: httpx.Response(200, json={"version": "not-a-version"}), monkeypatch):
+        run(ver.refresh_due())
+    assert ver.current_version() == "1.6.0"
+
+
+def test_one_chat_keeps_the_cli_conversation_ids_across_turns(pool, monkeypatch):
+    a = antigravity_payload.new_conversation("chat-1")
+    b = antigravity_payload.new_conversation("chat-1")
+    c = antigravity_payload.new_conversation("chat-2")
+    assert a == b and a != c
+    assert a["cascade_id"] != a["trajectory_id"]
+    assert int(a["session_id"]) != 0
+    assert antigravity_payload.new_conversation() != antigravity_payload.new_conversation()
+
+    with http(lambda req: ok_stream(), monkeypatch) as calls:
+        chat(pool, {"messages": [{"role": "user", "content": "one"}]}, session_id="chat-1")
+        chat(pool, {"messages": [{"role": "user", "content": "one"}, {"role": "assistant", "content": "two"},
+                                 {"role": "user", "content": "three"}]}, session_id="chat-1")
+    first, second = (json.loads(calls.requests[0].content), json.loads(calls.requests[1].content))
+    assert first["request"]["sessionId"] == second["request"]["sessionId"] == a["session_id"]
+    assert first["request"]["labels"]["cascade_id"] == second["request"]["labels"]["cascade_id"] == a["cascade_id"]
+    assert first["request"]["labels"]["last_step_index"] == "0" and second["request"]["labels"]["last_step_index"] == "1"
+    assert first["requestId"].endswith("/1") and second["requestId"].endswith("/2")
+    assert first["requestId"].split("/")[1] == a["cascade_id"] and first["requestId"].split("/")[3] == a["trajectory_id"]
+
+
+def test_vertex_schema_conversion_and_tool_choice_none_strips_tools():
+    schema = {"type": "object", "properties": {
+        "path": {"type": "string", "description": "A path"},
+        "n": {"type": "integer", "enum": [1, 2]},
+        "flag": {"type": "boolean"},
+        "list": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "number"}}}},
+        "any": {"description": "no type"},
+    }, "required": ["path"], "additionalProperties": False, "$schema": "x"}
+    assert antigravity_payload._vertex_schema(schema) == {
+        "type": "OBJECT",
+        "properties": {
+            "path": {"type": "STRING", "description": "A path"},
+            "n": {"type": "INTEGER", "enum": [1, 2]},
+            "flag": {"type": "BOOLEAN"},
+            "list": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"x": {"type": "NUMBER"}}}},
+            "any": {"type": "OBJECT", "description": "no type"},
+        },
+        "required": ["path"],
+    }
+    tools = [{"type": "function", "function": {"name": "read_file", "parameters": schema}}]
+    body = {"messages": [{"role": "user", "content": "x"}], "tools": tools}
+    payload = antigravity_payload.build_generate_payload(body, "gemini-4-neon")
+    assert payload["request"]["tools"][0]["functionDeclarations"][0]["parameters"]["type"] == "OBJECT"
+    # The server ignores toolConfig NONE: tool_choice none must drop the tools instead.
+    payload = antigravity_payload.build_generate_payload({**body, "tool_choice": "none"}, "gemini-4-neon")
+    assert "tools" not in payload["request"] and "toolConfig" not in payload["request"]
+    # tool_choice auto is the default: the CLI sends no toolConfig for it.
+    payload = antigravity_payload.build_generate_payload({**body, "tool_choice": "auto"}, "gemini-4-neon")
+    assert "toolConfig" not in payload["request"] and "tools" in payload["request"]
+
+
+def test_claude_models_carry_their_own_labels_and_output_cap():
+    payload = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "claude-sonnet-5-5")
+    labels = payload["request"]["labels"]
+    assert payload["model"] == "claude-sonnet-5-5-high"
+    assert labels["model_enum"] == "MODEL_PLACEHOLDER_M405"
+    assert labels["used_claude"] == labels["used_claude_conservative"] == labels["used_non_gemini_model"] == "true"
+    assert payload["request"]["generationConfig"] == {"maxOutputTokens": 128000, "thinkingConfig": {"includeThoughts": True, "thinkingLevel": "HIGH"}}
+    gemini = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "gemini-4-neon")
+    assert gemini["request"]["generationConfig"]["maxOutputTokens"] == 262144

@@ -27,6 +27,7 @@ from .sources.grok import refresh_due
 from .sources.grok_version import refresh_due as grok_version_refresh_due
 from .sources.kimi import refresh_due as kimi_refresh_due
 from .sources.antigravity import refresh_due as antigravity_refresh_due
+from .sources.antigravity_version import refresh_due as antigravity_version_refresh_due
 from .sources.claude import refresh_due as claude_refresh_due
 from .sources.cursor import refresh_due as cursor_refresh_due
 from .sources.nanogpt import refresh_due as nanogpt_refresh_due
@@ -199,6 +200,7 @@ async def _refresh_loop(app: FastAPI):
         ("grok credentials", refresh_due),
         ("chatgpt credentials", chatgpt_refresh_due),
         ("kimi credentials", kimi_refresh_due),
+        ("antigravity client version", antigravity_version_refresh_due),
         ("antigravity credentials", antigravity_refresh_due),
         ("claude credentials", claude_refresh_due),
         ("cursor credentials", cursor_refresh_due),

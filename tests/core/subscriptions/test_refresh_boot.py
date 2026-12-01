@@ -15,9 +15,9 @@ from app.sources import http_pool, token_store
 from tests.core.helpers import wait_until_async
 from tests.core.subscriptions._support import run
 
-JOBS = ("grok_version_refresh_due", "refresh_due", "chatgpt_refresh_due", "kimi_refresh_due", "antigravity_refresh_due", "claude_refresh_due",
-        "cursor_refresh_due", "openrouter_refresh_due", "nanogpt_refresh_due", "refuseless_refresh_due",
-        "refresh_due_catalogs", "auto_price_due")
+JOBS = ("grok_version_refresh_due", "refresh_due", "chatgpt_refresh_due", "kimi_refresh_due", "antigravity_version_refresh_due",
+        "antigravity_refresh_due", "claude_refresh_due", "cursor_refresh_due", "openrouter_refresh_due", "nanogpt_refresh_due",
+        "refuseless_refresh_due", "refresh_due_catalogs", "auto_price_due")
 
 
 def _stub_startup(monkeypatch, tmp_path):
