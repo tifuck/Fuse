@@ -3,14 +3,17 @@
 // and CommonMark disagree on what is code, over real replies. A disagreement
 // is how a reply draws inside out: code as prose and prose as code.
 //
-//   mysql -N -B --raw fuse_dev -e 'select id, messages from chat_threads' | node scripts/qa/fences.mjs
-//   ... | node scripts/qa/fences.mjs --tree /tmp/worktrees/<name>    # that checkout's parser
-//   ... | node scripts/qa/fences.mjs --all                           # every case, not 3 per shape
+//   node scripts/qa/fences.mjs                                # every reply in fuse_dev
+//   node scripts/qa/fences.mjs --tree /tmp/worktrees/<name>   # with that checkout's parser
+//   node scripts/qa/fences.mjs --all                          # every case, not 3 per shape
+//   ... | node scripts/qa/fences.mjs --stdin                  # "id<TAB>messages JSON" lines instead
 //
-// Reads "id<TAB>messages JSON" lines, prints the disagreements grouped by the
-// shape of the opening line, most frequent first, and changes nothing. Some
-// are meant (a sentence that starts with backticks stays a sentence): read
-// the samples, and turn a real one into a case in tests/js/markdown.test.cjs.
+// Reads the chats of fuse_dev, and only those: no other database is ever
+// named here. Prints the disagreements grouped by the shape of the opening
+// line, most frequent first, and changes nothing. Some are meant (a sentence
+// that starts with backticks stays a sentence): read the samples, and turn a
+// real one into a case in tests/js/markdown.test.cjs.
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -32,7 +35,7 @@ function specFences(text) {
     const line = raw.replace(/^(?:\s*>)*\s*/, "");
     if (open) {
       const close = line.match(/^(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === open.ch && close[1].length >= open.n) { out.push(open); open = null; } else open.body.push(raw);
+      if (close && close[1][0] === open.ch && close[1].length >= open.n) { out.push(open); open = null; } else open.body.push(line);
       continue;
     }
     const m = line.match(/^(`{3,}|~{3,})(.*)$/);
@@ -57,7 +60,9 @@ const shape = (opener) => opener.replace(/[A-Za-z_]+/g, "w").replace(/\d+/g, "N"
 const groups = new Map();
 let replies = 0;
 let off = 0;
-for await (const row of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+const input = args.includes("--stdin") ? process.stdin
+  : spawn("mysql", ["-N", "-B", "--raw", "--quick", "fuse_dev", "-e", "select id, messages from chat_threads"], { stdio: ["ignore", "pipe", "inherit"] }).stdout;
+for await (const row of createInterface({ input, crlfDelay: Infinity })) {
   const tab = row.indexOf("\t");
   let messages;
   try { messages = JSON.parse(row.slice(tab + 1)); } catch { continue; }
