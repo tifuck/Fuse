@@ -7,8 +7,9 @@ let threadFollowFrame = 0;
 
 let threadFollowThread = null;
 
-// "main" or "agent": the transcript a row was opened in while it followed its
-// end, and so stopped following (see disclosureFollow).
+// The transcript a row was opened in while it followed its end, and so
+// stopped following (see disclosureFollow): which ("main" or "agent") and
+// the chat or subagent it showed.
 let held = null;
 
 // Within this many pixels of its end, a transcript is at its end.
@@ -75,7 +76,11 @@ export function bindFollow(box, ctl) {
     if (!ctl.ignore()) {
       // Up, and not just clamped to an end that came closer.
       if (ctl.following()) { if (top < ctl.last - 1 && (grabbed || gap() > AT_END)) ctl.pause(); }
-      else if (top >= ctl.last - 0.5 && gap() <= AT_END && (grabbed || performance.now() < readerUntil)) ctl.resume();
+      else if (grabbed || performance.now() < readerUntil) {
+        if (top >= ctl.last - 0.5 && gap() <= AT_END) ctl.resume();
+        // The reader moved a held view: a row folded later leaves it there.
+        else if (held && Math.abs(top - ctl.last) >= 1) ctl.pause();
+      }
     }
     ctl.last = top;
     ctl.scrolled();
@@ -199,7 +204,7 @@ export function createFollow(ctx) {
     function pauseThreadFollow() {
     S.stickToBottom = false;
     S.ignoreScroll = false;
-    if (held === "main") held = null;
+    if (held?.which === "main") held = null;
     if (threadFollowFrame) cancelAnimationFrame(threadFollowFrame);
     if (S.liveDockFollowFrame) cancelAnimationFrame(S.liveDockFollowFrame);
     threadFollowFrame = S.liveDockFollowFrame = 0;
@@ -209,7 +214,7 @@ export function createFollow(ctx) {
 
     // The reader came back to the end: follow it, gliding the last stretch.
     function resumeThreadFollow() {
-    if (held === "main") held = null;
+    if (held?.which === "main") held = null;
     S.stickToBottom = true;
     scrollThread(true);
   }
@@ -217,7 +222,7 @@ export function createFollow(ctx) {
     function pauseAgentFollow() {
     S.agentStick = false;
     S.agentIgnoreScroll = false;
-    if (held === "agent") held = null;
+    if (held?.which === "agent") held = null;
     if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);
     S.agentFollowFrame = 0;
   }
@@ -228,14 +233,16 @@ export function createFollow(ctx) {
     function disclosureFollow(el, open) {
     const which = el?.closest?.("[data-agent-log]") ? "agent" : "main";
     const following = which === "agent" ? S.agentStick : S.stickToBottom;
+    const view = which === "agent" ? S.agentViewId : S.currentId;
     if (open) {
       if (!following) return;
       if (which === "agent") pauseAgentFollow();
       else pauseThreadFollow();
-      held = which;
-    } else if (held === which) {
+      held = { which, view };
+    } else if (held?.which === which) {
+      const same = held.view === view;
       held = null;
-      if (following) return;
+      if (following || !same) return;
       if (which === "agent") agents.restoreAgentScroll(true, 0);
       else resumeThreadFollow();
     }
