@@ -67,23 +67,47 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-wor
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents > .chat-agents-row.is-main[aria-current="true"] {
   background: var(--work-pick), var(--work-bg);
 }
-/* A running command: a gleam runs through its text (not its row), the
-   strip's one moving thing besides the blinking squares. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd {
+/* A running command: one gleam sweeps left to right across the whole line
+   (command, host/meta and clock), the strip's one moving thing besides the
+   blinking squares. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) {
   background-image: linear-gradient(
     108deg,
-    var(--mute) 0 36%,
+    var(--mute) 0 42%,
     var(--mist) 50%,
-    var(--mute) 64% 100%
+    var(--mute) 58% 100%
   );
-  background-size: 220% 100%;
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
   background-clip: text;
   -webkit-background-clip: text;
+  animation: chat-shimmer 2.2s linear infinite;
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling):hover {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--mist) 5%, transparent);
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-time),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before {
   color: transparent;
-  animation: chat-shimmer 1.8s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd { animation: none; background: none; color: color-mix(in srgb, var(--mist) 86%, var(--ink)); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) {
+    animation: none;
+    background: none;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+  }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling):hover {
+    background: color-mix(in srgb, var(--mist) 5%, transparent);
+    box-shadow: none;
+  }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd {
+    color: color-mix(in srgb, var(--mist) 86%, var(--ink));
+  }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) :is(.chat-jobs-meta, .chat-agents-time),
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before {
+    color: var(--mute);
+  }
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents::-webkit-scrollbar-track { margin-top: var(--work-main); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-name {
