@@ -194,6 +194,16 @@ def lift_cooldown(cid: int) -> None:
         _bench_errors.pop(int(cid), None)
 
 
+def lift_limit(cid: int) -> None:
+    """Clear only a limit cooldown (the user picked this account)."""
+    with _failure_lock:
+        deadlines = _cooldown_until.get(int(cid))
+        if deadlines:
+            deadlines.pop("limit", None)
+            if not deadlines:
+                _cooldown_until.pop(int(cid), None)
+
+
 def cooling_down(cid: int) -> bool:
     """Whether a credential row is in a failure cooldown."""
     return _cooling_down(int(cid))

@@ -445,6 +445,7 @@ async def switch(user_id: int, model: str, thread_id: str | None, cred_id: int, 
     usable = await asyncio.to_thread(pool_policy.filter_credentials, rows, kind, user_id)
     if int(cred_id) not in {int(r["id"]) for r in usable}:
         return None
+    pool_pick.lift_limit(int(cred_id))
     if not thread_id:
         view = await asyncio.to_thread(public, user_id, {"cred": int(cred_id), "source": kind, "model": model})
         if view is not None:
