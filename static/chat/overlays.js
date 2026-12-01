@@ -58,20 +58,34 @@ function dropDrawerLayers() {
   for (const kind of ["pop", "search", "history"]) overlayDrop(kind);
 }
 
-// A modal sheet makes everything else on the chat root inert (its backdrop
-// stays clickable) and puts back whatever inert state the drawer had set.
-const inertSaved = new Map();
-function modalInert(dialog, on) {
-  if (!on) {
-    inertSaved.forEach((was, el) => { el.inert = was; });
-    inertSaved.clear();
-    return;
-  }
-  [...S.root.children, document.querySelector("[data-fuse-dial]")].forEach((el) => {
-    if (!el || el === dialog || el.contains(dialog) || /backdrop/.test(el.className)) return;
-    if (!inertSaved.has(el)) inertSaved.set(el, el.inert);
+// Modal layers (the sheets here, a theme's dialog) make elements inert. Each
+// element gets back the inert state it had before the first layer took it
+// once the last layer holding it lets go, in whatever order they close.
+const inertHolds = new Map();
+function holdInert(layer, els) {
+  els.forEach((el) => {
+    if (!inertHolds.has(el)) inertHolds.set(el, { was: el.inert, by: new Set() });
+    inertHolds.get(el).by.add(layer);
     el.inert = true;
   });
+}
+function releaseInert(layer) {
+  inertHolds.forEach((hold, el) => {
+    if (!hold.by.delete(layer) || hold.by.size) return;
+    el.inert = hold.was;
+    inertHolds.delete(el);
+  });
+}
+
+// A modal sheet makes everything else on the chat root inert (its backdrop
+// stays clickable) and puts back whatever inert state the drawer had set.
+function modalInert(dialog, on) {
+  if (!on) {
+    releaseInert(dialog);
+    return;
+  }
+  holdInert(dialog, [...S.root.children, document.querySelector("[data-fuse-dial]")].filter((el) =>
+    el && el !== dialog && !el.contains(dialog) && !/backdrop/.test(el.className)));
 }
 
 // After a sheet closes, focus goes back to the control that opened it when
@@ -248,4 +262,4 @@ export function createOverlays(ctx) {
   };
 }
 
-export { attachSheetSwipe, dropDrawerLayers, modalInert, overlayDrop, returnFocus };
+export { attachSheetSwipe, dropDrawerLayers, holdInert, modalInert, overlayDrop, releaseInert, returnFocus };
