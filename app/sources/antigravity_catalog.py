@@ -39,24 +39,29 @@ _VARIANTS = {
 }
 
 
-def _seed(name: str, base: str, levels: tuple[str, ...], default: str = "high", window: int = 1_048_576) -> dict:
+def _seed(name: str, base: str, levels: tuple[str, ...], default: str = "high", window: int = 1_048_576,
+           model_enum: str = "", provider: str = "MODEL_PROVIDER_GOOGLE", max_output: int = 262_144) -> dict:
     return {
-        "name": name, "window": window, "max_output": 262_144,
+        "name": name, "window": window, "max_output": max_output,
         "efforts": levels, "default_effort": default,
         "supports_images": True, "supports_thinking": True,
         "variant_map": {lvl: f"{base}-{lvl}" for lvl in levels},
+        # fetchAvailableModels names each model this way; the CLI sends it as labels.model_enum.
+        "model_enum": model_enum, "model_provider": provider,
     }
 
 
 ANTIGRAVITY_MODEL_META: dict[str, dict] = {
-    "gemini-4-neon": _seed("Gemini 4 Neon", "gemini-4-neon", ("low", "medium", "high", "xhigh")),
-    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high")),
-    "gemini-4-hydrogen": _seed("Gemini 4 Hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh")),
-    "gemini-4-argon": _seed("Gemini 4 Argon", "gemini-4-argon", ("low", "medium", "high")),
+    "gemini-4-neon": _seed("Gemini 4 Neon", "gemini-4-neon", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M532"),
+    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M427"),
+    "gemini-4-hydrogen": _seed("Gemini 4 Hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M525"),
+    "gemini-4-argon": _seed("Gemini 4 Argon", "gemini-4-argon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M417"),
     "gemini-3.1-pro": _seed("Gemini 3.1 Pro", "gemini-3.1-pro", ("low", "high")),
-    "gemini-3-flash": _seed("Gemini 3 Flash", "gemini-3-flash", ("low", "medium", "high")),
-    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high")),
-    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high")),
+    "gemini-3-flash": _seed("Gemini 3 Flash", "gemini-3-flash", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M18", max_output=65_536),
+    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M402",
+                           provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
+    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M405",
+                             provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
 }
 
 _catalog_meta: dict[str, dict] = {}
@@ -283,6 +288,8 @@ def parse_available_models(data: dict) -> list[dict]:
             "supports_thinking": supports_thinking or bool(variants),
             "thinking_budget": thinking_budget,
             "variant_map": dict(variants or {}),
+            "model_enum": str(details.get("model") or ""),
+            "model_provider": str(details.get("modelProvider") or details.get("model_provider") or ""),
         }
 
     for slug in eligible_order:

@@ -554,6 +554,11 @@ async def run_tools(
                         row = await asyncio.to_thread(_command_row, trace["child_id"])
                         if row:
                             stored_trace = store.command_trace(row, job.name)
+                            if (row["status"] in ("running", "cancelling") and trace.get("status") != "running"
+                                    and job.name != "kill_command"):
+                                # The command ended before its row's final write: the row's live state is stale.
+                                for key in ("state", "execution_status", "elapsed_ms"):
+                                    stored_trace.pop(key, None)
                             trace = {**stored_trace, **trace} if row["status"] in ("running", "cancelling") else {**trace, **stored_trace}
                 if job.name == "kill_command":
                     from .. import chat_store as store

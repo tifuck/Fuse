@@ -238,8 +238,10 @@ class Settings(BaseSettings):
 
     # Google Antigravity / Cloud Code Assist OAuth pool. Browser PKCE paste
     # mirrors `agy acp --login`. The paired client secret lives in .env
-    # (ANTIGRAVITY_CLIENT_SECRET). Fuse identifies honestly via User-Agent
-    # and ClientMetadata.
+    # (ANTIGRAVITY_CLIENT_SECRET). Cloud Code Assist serves this OAuth client
+    # only to the official CLI, so requests carry the CLI's User-Agent; the
+    # version follows the CLI's release manifest, checked weekly, and the
+    # setting is the fallback, and the one sent when auto refresh is off.
     antigravity_client_id: str = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
     antigravity_authorize_url: str = "https://accounts.google.com/o/oauth2/auth"
     antigravity_token_url: str = "https://oauth2.googleapis.com/token"
@@ -247,7 +249,10 @@ class Settings(BaseSettings):
     antigravity_userinfo_url: str = "https://www.googleapis.com/oauth2/v2/userinfo"
     antigravity_redirect_uri: str = "https://antigravity.google/oauth-callback"
     antigravity_api_base: str = "https://daily-cloudcode-pa.googleapis.com"
-    antigravity_user_agent: str = "Fuse/1.0"
+    antigravity_cli_version: str = "1.5.20"
+    antigravity_cli_version_auto_refresh: bool = True
+    # The CLI binary's build id (cl= in its User-Agent); not checked by the server.
+    antigravity_cli_build: str = "1031873201"
 
     @field_validator("app_secret")
     @classmethod
