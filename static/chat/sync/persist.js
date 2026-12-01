@@ -4,6 +4,10 @@ import { newSession } from '../state.js';
 
 export function createPersist(ctx) {
   const { apply, net, overlays, panels, picker, sidebar, status, traces } = ctx;
+  // Model, tools, context or effort changed here and not saved yet. Only
+  // such a change queues a save from outside (composer/drafts.js persist);
+  // a transcript edit saves at once.
+  S.settingsDirty = false;
     // Clearing names the thread whose send settled. The open chat is only the
     // default, for callers that have not awaited since reading it.
     function setPendingTurn(value, id = S.currentId) {
@@ -24,6 +28,11 @@ export function createPersist(ctx) {
   }
 
     function queueSave() {
+    S.settingsDirty = true;
+    saveSoon();
+  }
+
+    function saveSoon() {
     window.clearTimeout(S.saveTimer);
     const gen = S.generation;
     S.saveTimer = window.setTimeout(() => {
@@ -69,7 +78,7 @@ export function createPersist(ctx) {
       context: S.threadContext,
       tools: panels.enabledTools(),
     };
-    if (S.transcriptDirty && !S.streaming) payload.messages = traces.serialMessages();
+    if (S.transcriptDirty && !traces.runIsActive(S.activeRun)) payload.messages = traces.serialMessages();
     if (targetId) {
       payload.reasoning_effort = picker.currentEffort();
       payload.expected_revision = S.serverRevision;
@@ -102,12 +111,15 @@ export function createPersist(ctx) {
         sidebar.upsertLocal(updated);
         sidebar.renderHistory();
       }
-      // A transcript edit withheld during streaming is still unsaved.
+      // A transcript edit withheld while a run is active is still unsaved.
       // It stays dirty (no requeue loop mid-run) and is flushed once the run
       // reaches a terminal event.
       const transcriptSent = Boolean(payload.messages) || !S.transcriptDirty;
-      if (S.revision !== savedRevision) queueSave();
-      else if (transcriptSent) { S.dirty = false; S.transcriptDirty = false; }
+      if (S.revision !== savedRevision) saveSoon();
+      else {
+        S.settingsDirty = false;
+        if (transcriptSent) { S.dirty = false; S.transcriptDirty = false; }
+      }
       // Only a save error is this save's to clear; other toasts keep their time.
       if (!S.dirty) picker.releaseHint("save");
       status.syncStatus();
@@ -126,6 +138,7 @@ export function createPersist(ctx) {
         // stays dirty so the snapshot keeps the user's choice and re-saves it.
         if (payload.messages) {
           S.dirty = false;
+          S.settingsDirty = false;
           picker.setHint("This chat changed elsewhere; your edit was not saved.", true);
         }
         S.transcriptDirty = false;
@@ -169,6 +182,7 @@ export function createPersist(ctx) {
     flushPending,
     flushSave,
     queueSave,
+    saveSoon,
     setPendingTurn,
     setThreadUrl,
   };

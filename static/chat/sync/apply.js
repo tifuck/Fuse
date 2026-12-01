@@ -222,7 +222,8 @@ export function createApply(ctx) {
     // Unsaved local settings (model, search, thread context) outrank the
     // snapshot: it predates them. Keep them and re-save against the new
     // revision instead of silently reverting what the user just changed.
-    const keepLocalSettings = S.dirty;
+    // A transcript edit alone keeps none: they are the server's already.
+    const keepLocalSettings = S.dirty && S.settingsDirty;
     if (Object.prototype.hasOwnProperty.call(data, "memory_off")) S.threadMemoryOff = Boolean(data.memory_off);
     if (!keepLocalSettings) {
       S.threadContext = data.context || "";
@@ -241,7 +242,8 @@ export function createApply(ctx) {
     else context.syncContextMeter();
     S.transcriptDirty = keepLocalTranscript;
     S.pendingSave = null;
-    if (keepLocalSettings || keepLocalTranscript) persist.queueSave();
+    S.settingsDirty = keepLocalSettings;
+    if (keepLocalSettings || keepLocalTranscript) persist.saveSoon();
     else S.dirty = false;
     panels.syncMemoryUi();
     // The fast path patches the articles of S.messages in place. A compacted
@@ -409,39 +411,47 @@ export function createApply(ctx) {
       return;
     }
     if (event.event === "message.patch") {
+      // Every part is checked before any is applied: a patch that does not
+      // fit leaves the message as it was, for the replay to patch again.
       for (const field of ["content", "reasoning"]) {
         const patch = event[field];
         if (!patch || !Number.isInteger(patch.from) || patch.from < 0 || patch.from > (msg[field] || "").length) {
           throw gapError("Output checkpoint mismatch; replaying missed patches.");
         }
-        msg[field] = (msg[field] || "").slice(0, patch.from) + patch.text;
       }
-      if (event.segments) {
-        if (!Array.isArray(msg.segments)) msg.segments = [];
-        const change = event.segments;
-        if (Number.isInteger(change.from)) {
-          if (change.from < 0 || change.from > msg.segments.length || !Array.isArray(change.items)) {
+      const change = event.segments;
+      const segments = Array.isArray(msg.segments) ? msg.segments : [];
+      if (change && Number.isInteger(change.from)) {
+        if (change.from < 0 || change.from > segments.length || !Array.isArray(change.items)) {
+          throw gapError("Segment checkpoint mismatch; replaying missed patches.");
+        }
+      } else if (change) {
+        for (const patch of change.texts || []) {
+          const segment = segments[patch.index];
+          if (!segment || (segment.type !== "content" && segment.type !== "reasoning") ||
+              !Number.isInteger(patch.from) || patch.from < 0 || patch.from > segment.text.length) {
             throw gapError("Segment checkpoint mismatch; replaying missed patches.");
           }
+        }
+        // A resend may carry a thought's newer duration; only content must match.
+        if (Array.isArray(change.append) && Number.isInteger(change.base) && change.base !== segments.length &&
+            (change.base < 0 || JSON.stringify(segments.slice(change.base, change.base + change.append.length).map(untimed)) !== JSON.stringify(change.append.map(untimed)))) {
+          throw gapError("Segment append base mismatch; replaying missed patches.");
+        }
+      }
+      for (const field of ["content", "reasoning"]) msg[field] = (msg[field] || "").slice(0, event[field].from) + event[field].text;
+      if (change) {
+        if (!Array.isArray(msg.segments)) msg.segments = segments;
+        if (Number.isInteger(change.from)) {
           msg.segments.splice(change.from, msg.segments.length - change.from, ...change.items);
         } else {
           for (const patch of change.texts || []) {
             const segment = msg.segments[patch.index];
-            if (!segment || (segment.type !== "content" && segment.type !== "reasoning") ||
-                !Number.isInteger(patch.from) || patch.from < 0 || patch.from > segment.text.length) {
-              throw gapError("Segment checkpoint mismatch; replaying missed patches.");
-            }
             segment.text = segment.text.slice(0, patch.from) + patch.text;
             if (segment.type === "reasoning" && Number.isInteger(patch.ms)) segment.ms = patch.ms;
           }
           if (Array.isArray(change.append)) {
-            if (Number.isInteger(change.base)) {
-              if (change.base === msg.segments.length) msg.segments.push(...change.append);
-              // A resend may carry a thought's newer duration; only content must match.
-              else if (change.base < 0 || JSON.stringify(msg.segments.slice(change.base, change.base + change.append.length).map(untimed)) !== JSON.stringify(change.append.map(untimed))) {
-                throw gapError("Segment append base mismatch; replaying missed patches.");
-              }
-            } else msg.segments.push(...change.append); // pre-upgrade replay
+            if (!Number.isInteger(change.base) || change.base === msg.segments.length) msg.segments.push(...change.append); // no base: pre-upgrade replay
           }
         }
       }
@@ -523,18 +533,19 @@ export function createApply(ctx) {
           };
           if (event.expires_at) rec.expires_at = String(event.expires_at).slice(0, 40);
           if (event.description) rec.description = String(event.description).slice(0, 200);
+          // What it asks for (permissions.review_*), the run whose asks are
+          // answered together, and whether only the user may answer it.
+          if (event.perm_kind) rec.perm_kind = String(event.perm_kind).slice(0, 20);
+          if (event.group) rec.group = String(event.group).slice(0, 64);
+          if (event.user_only) rec.user_only = true;
         if (["allow_session", "allow_host"].includes(event.grant_scope)) rec.grant_scope = event.grant_scope;
         if (event.grant_kind === "dir" || event.grant_kind === "file") rec.grant_kind = event.grant_kind;
         if (event.grant_value) rec.grant_value = String(event.grant_value).slice(0, 400);
         const pidx = msg.permissions.findIndex((p) => p.id === ident);
         if (pidx >= 0) msg.permissions[pidx] = { ...msg.permissions[pidx], ...rec };
         else msg.permissions.push(rec);
-        if (rec.status === "pending") perms.upsertPermCard({ ...rec });
-        else {
-          S.permCards.delete(ident);
-          perms.renderPermQueue();
-          if (S.permsOpen && (rec.grant_scope === "allow_session" || rec.grant_scope === "allow_host")) perms.refreshPerms();
-        }
+        perms.upsertPermCard({ ...rec });
+        if (rec.status !== "pending" && S.permsOpen && (rec.grant_scope === "allow_session" || rec.grant_scope === "allow_host")) perms.refreshPerms();
         return;
       }
       const rec = {

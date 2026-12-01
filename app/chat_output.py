@@ -590,6 +590,14 @@ class Output:
                         description = event.get("description")
                         if description:
                             rec["description"] = str(description)[:200]
+                        # What it asks for, the run whose asks are answered together,
+                        # and whether only the user may answer (permissions._public_payload).
+                        if event.get("perm_kind"):
+                            rec["perm_kind"] = str(event.get("perm_kind"))[:20]
+                        if event.get("group"):
+                            rec["group"] = str(event.get("group"))[:64]
+                        if event.get("user_only"):
+                            rec["user_only"] = True
                         clean = chats._parse_permissions([rec])
                         if clean:
                             if old is not None:

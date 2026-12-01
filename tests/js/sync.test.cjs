@@ -19,6 +19,7 @@ const { createSnapshotCache } = require('../../static/chat/snapshots.js');
 const { createView } = require('../../static/chat/agents/view.js');
 const { createJobs } = require('../../static/chat/agents/jobs.js');
 const { createStatus } = require('../../static/chat/sync/status.js');
+const { createQueue: createPermQueue } = require('../../static/chat/perms/queue.js');
 
 const noop = () => {};
 const stub = (named = {}) => new Proxy(named, { get: (t, k) => (k in t ? t[k] : k === 'then' ? undefined : noop) });
@@ -46,7 +47,7 @@ const deps = (named) => Object.assign(Object.fromEntries(COLLABORATORS.map((k) =
 
 function baseState(overrides = {}) {
   Object.assign(S, {
-    currentId: 't', generation: 1, navigation: 0, transcriptDirty: false, dirty: false,
+    currentId: 't', generation: 1, navigation: 0, transcriptDirty: false, dirty: false, settingsDirty: false,
     streaming: false, sending: false, loading: false, stoppingRunId: '', serverRevision: 3, viewCursor: 0, threadWatermark: 0,
     cursor: 0, replayedThrough: 0, gapReplayFrom: 0, activeRun: null, messages: [], contextCut: null,
     completedJobs: new Map(), agentLifecycle: new Map(), agentLifecycleEpoch: 0, modelsById: new Map(), modelId: 'offline',
@@ -791,4 +792,55 @@ test('a reconcile while a chat is opening is left to the open\'s catch-up read',
   S.loading = false;
   await apply.reconcileThread(true);
   assert.equal(asked.length, 1);
+});
+
+test('a snapshot after a lost transcript edit takes the settings it carries, unless they changed here', () => {
+  const snapshot = { id: 't', revision: 4, event_cursor: 10, run: null, context: 'theirs', messages: [{ id: 'u', role: 'user', content: 'Hi' }] };
+  for (const [settingsDirty, context] of [[false, 'theirs'], [true, 'mine']]) {
+    baseState({ messages: [{ id: 'u', role: 'user', content: 'Hi' }], dirty: true, transcriptDirty: true, settingsDirty, threadContext: 'mine' });
+    makeApply().acceptThread({ ...snapshot });
+    assert.equal(S.threadContext, context);
+    assert.equal(S.dirty, settingsDirty, 'only unsaved settings are saved again');
+  }
+});
+
+test('a patch that does not fit leaves the message as it was', () => {
+  baseState();
+  const apply = makeApply();
+  const msg = { id: 'm', role: 'assistant', content: 'Hel', reasoning: 'ab', segments: [{ type: 'content', text: 'Hel' }] };
+  const patch = (extra) => ({ event: 'message.patch', content: { from: 3, text: 'lo' }, reasoning: { from: 2, text: 'c' }, ...extra });
+  assert.throws(() => apply.applyFuseEvent(msg, patch({ reasoning: { from: 5, text: 'c' } })), { gap: true });
+  assert.throws(() => apply.applyFuseEvent(msg, patch({ segments: { texts: [{ index: 1, from: 0, text: 'x' }] } })), { gap: true });
+  assert.deepEqual([msg.content, msg.reasoning, msg.segments[0].text], ['Hel', 'ab', 'Hel']);
+  apply.applyFuseEvent(msg, patch({ segments: { texts: [{ index: 0, from: 3, text: 'lo' }] } }));
+  assert.deepEqual([msg.content, msg.reasoning, msg.segments[0].text], ['Hello', 'abc', 'Hello']);
+});
+
+test('a stopping run is healed only once stale, and the heal holds nothing queued', async () => {
+  baseState();
+  const fresh = new Date().toISOString();
+  const stale = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+  let server = { status: 'running', cancel_requested: true, updated_at: fresh };
+  const calls = [];
+  const status = createStatus(deps({ apply: stub({ reconcileThread: async () => {} }),
+    net: stub({ api: async (path, opts) => { calls.push(opts?.body || 'GET'); return path.endsWith('/cancel') ? {} : server; } }) }));
+  status.healStuckRun({ id: 'r', status: 'running', cancel_requested: true, updated_at: fresh });
+  await tick();
+  assert.deepEqual(calls, [], 'a Stop in progress is the server\'s to finish');
+  server = { ...server, updated_at: stale };
+  status.healStuckRun({ id: 'r', status: 'running', cancel_requested: true, updated_at: stale });
+  await tick();
+  assert.deepEqual(calls, ['GET', JSON.stringify({ held_before: 0 })]);
+});
+
+test('an answered ask stays answered when an older read still lists it as waiting', () => {
+  S.root = { querySelector: () => null };
+  S.permCards = new Map();
+  const perms = createPermQueue({ menu: stub(), net: stub(), sync: stub(), ui: stub() });
+  const ask = { id: 'pa_1', kind: 'tool_permission', status: 'pending', expires_at: new Date(Date.now() + 60000).toISOString() };
+  perms.upsertPermCard(ask);
+  assert.equal(S.permCards.has('pa_1'), true);
+  perms.upsertPermCard({ ...ask, status: 'allowed' });
+  perms.seedPendingPermCards({ pending: [ask] });
+  assert.equal(S.permCards.has('pa_1'), false);
 });
