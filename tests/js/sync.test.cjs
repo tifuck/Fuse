@@ -163,7 +163,7 @@ test('a snapshot redraws a settled reply only when it, or what is drawn around i
   const drawn = [];
   const shell = (msg) => ({ dataset: { messageId: msg.id || '' }, hasAttribute: () => false, querySelector: () => null });
   const ui = stub({
-    updateAssistant: (el, msg) => { drawn.push(msg.id); el._message = msg; el._paintKey = null; },
+    updateAssistant: (el, msg) => { drawn.push(msg.id); el._message = msg; el._paintKey = null; return true; },
     visibleAssistantError: (msg) => (msg.error && !S.messages.slice(S.messages.indexOf(msg) + 1).some((row) => row.role === 'user') ? msg.error : ''),
     renderUser: shell, renderAssistant: shell,
   });
