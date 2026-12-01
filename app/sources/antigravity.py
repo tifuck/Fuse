@@ -6,8 +6,8 @@ Every request to Cloud Code Assist and Google's OAuth endpoints carries the
 CLI's own headers in its wire order (see antigravity_payload); chat posts to
 `v1internal:streamGenerateContent?alt=sse`. Probes read quota and catalog
 only — never a completion. Beside chat, an account sends what an open CLI
-sends and nothing else: its start, a quota read after each turn and its
-6-minute heartbeat (see _start_burst).
+sends and nothing else: its start, a title request per conversation, a
+quota read after a turn and its 60-second ticker (see TICK).
 """
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ from .antigravity_payload import (
     _api_headers,
     _chat_headers,
     build_generate_payload,
+    build_title_payload,
     new_conversation,
     trajectory_steps,
     wire_headers,
@@ -74,7 +75,9 @@ from .token_store import (
 
 logger = logging.getLogger(__name__)
 
-USAGE_TTL = 300
+# How long agy's quota cache holds a read (captured: a turn ending 57 s after
+# a read skips it, one ending 79 s after rereads).
+USAGE_TTL = 60
 REFRESH_WINDOW = timedelta(minutes=5)
 _refresh_locks: dict[int, asyncio.Lock] = {}
 
@@ -465,12 +468,21 @@ def _extract_load_info(data: dict) -> tuple[dict, str]:
 
 QUOTA_PATH = "v1internal:retrieveUserQuotaSummary"
 AICODE_CONFIG_URL = "https://aicode.googleapis.com/v1alpha:fetchConfig"
-# The CLI's traffic beside its chat (captured from agy 1.5.21, 2026-12-01):
-# the start burst before its first request, a quota read after each turn and,
-# while it stays open, loadCodeAssist with fetchAvailableModels every 6
-# minutes; nothing else, and no quota read while idle. A pool account runs as
-# one open CLI from its first request until it has been idle SESSION_IDLE.
-HEARTBEAT = 360.0
+CASCADE_NUXES_PATH = "v1internal/cascadeNuxes?page_size=1000"
+MARKETPLACE_URLS = (
+    "https://www.gstatic.com/antigravity/plugins/marketplace.json",
+    "https://www.gstatic.com/antigravity/plugins-partners/marketplace.json",
+)
+# The interactive CLI's traffic beside its chat (captured from agy 1.5.21,
+# 2026-12-01): the start burst before its first request; a title request
+# beside each conversation's first model request; a quota read after a turn
+# once the last one is USAGE_TTL old; and, while it stays open, a 60-second
+# ticker sending fetchConfig, with fetchAvailableModels and loadCodeAssist on
+# every sixth tick. Quitting sends one fetchUserInfo. No quota read while idle.
+# A pool account runs as one open CLI from its first request until it has
+# been idle SESSION_IDLE.
+TICK = 60.0
+HEARTBEAT_TICKS = 6
 # shortcut: agy runs until its user quits it and a pool account never quits,
 # so idleness ends its session; revisit once real session lengths are measured.
 SESSION_IDLE = 30 * 60.0
@@ -478,6 +490,8 @@ _sessions: dict[int, float] = {}  # credential id -> monotonic time of its last 
 _session_tasks: dict[int, asyncio.Task] = {}
 _session_locks: dict[int, asyncio.Lock] = {}
 _background: set[asyncio.Task] = set()
+# Last-Modified of each marketplace file, sent back as agy does from its cache.
+_marketplace_modified: dict[str, str] = {}
 
 
 async def _quietly(call) -> tuple[int, dict]:
@@ -492,6 +506,22 @@ async def _quietly(call) -> tuple[int, dict]:
     except ValueError:
         data = {}
     return resp.status_code, data if isinstance(data, dict) else {}
+
+
+async def _marketplace_get(client: httpx.AsyncClient, url: str) -> None:
+    """agy's plugin marketplace read: unauthenticated, its User-Agent without
+    auth_method, revalidated against the copy it holds."""
+    headers = {"User-Agent": user_agent(auth_method=""), "Cache-Control": "no-cache"}
+    if url in _marketplace_modified:
+        headers["If-Modified-Since"] = _marketplace_modified[url]
+    req = client.build_request("GET", url, headers=headers)
+    req.headers = httpx.Headers(wire_headers(headers, _host_of(url), None))
+    try:
+        resp = await client.send(req)
+    except httpx.HTTPError:
+        return
+    if resp.headers.get("last-modified"):
+        _marketplace_modified[url] = resp.headers["last-modified"]
 
 
 def _avatar_url(userinfo: dict) -> str:
@@ -528,6 +558,10 @@ async def _start_burst(client: httpx.AsyncClient, token: str, project: str) -> t
         userinfo_then_avatar(), experiments_then_config(), post("v1internal:fetchUserInfo", scoped), post(QUOTA_PATH, scoped),
     )
     _, last = await asyncio.gather(post("v1internal:loadCodeAssist", lca), post(QUOTA_PATH, scoped))
+    await asyncio.gather(
+        _quietly(_cli_get(client, f"{_api_base()}/{CASCADE_NUXES_PATH}", token)),
+        *(_marketplace_get(client, url) for url in MARKETPLACE_URLS),
+    )
     if models[0] == 200 and (rows := parse_available_models(models[1])):
         _remember_models(rows)
     return next((q for q in (last, second, first) if q[0] == 200), last)
@@ -547,6 +581,9 @@ async def _session_start(cred_id: int, token: str, project: str) -> bool:
         if _session_live(cred_id, now):
             _sessions[cred_id] = now
             return False
+        stale = _session_tasks.get(cred_id)
+        if stale is not None and not stale.done() and stale.get_loop() is asyncio.get_running_loop():
+            stale.cancel()  # idle past SESSION_IDLE but not yet woken to quit
         async with httpx.AsyncClient(timeout=20) as client:
             status, quota = await _start_burst(client, token, project or CONSUMER_PROJECT)
         if status == 200:
@@ -562,13 +599,14 @@ async def _session_start(cred_id: int, token: str, project: str) -> bool:
 
 
 async def _heartbeat(cred_id: int) -> None:
-    """The CLI's 6-minute model-config refresh (loadCodeAssist with
-    fetchAvailableModels) for as long as the session stays open."""
+    """The open CLI's 60-second ticker: fetchConfig every tick, its
+    model-config refresh (fetchAvailableModels with loadCodeAssist) every
+    sixth; an idle session quits as agy does, with one fetchUserInfo."""
+    tick = 0
     try:
         while True:
-            await asyncio.sleep(HEARTBEAT)
-            if time.monotonic() - _sessions.get(cred_id, 0.0) > SESSION_IDLE:
-                return
+            await asyncio.sleep(TICK)
+            tick += 1
             row = await asyncio.to_thread(db.fetchone, "SELECT * FROM credentials WHERE id=?", (cred_id,))
             extra = accounts.cred_extra(row) if row else {}
             if not row or not credential_is_authed(row, extra):
@@ -576,15 +614,42 @@ async def _heartbeat(cred_id: int) -> None:
             token = _bearer(row, extra)
             project = str(extra.get("project_id") or "") or CONSUMER_PROJECT
             async with httpx.AsyncClient(timeout=20) as client:
-                _, models = await asyncio.gather(
-                    _quietly(_api_post(client, "v1internal:loadCodeAssist", token, {"metadata": _client_metadata()})),
-                    _quietly(_api_post(client, "v1internal:fetchAvailableModels", token, {"project": project})),
-                )
-            if models[0] == 200 and (rows := parse_available_models(models[1])):
+                if time.monotonic() - _sessions.get(cred_id, 0.0) > SESSION_IDLE:
+                    await _quietly(_api_post(client, "v1internal:fetchUserInfo", token, {"project": project}))
+                    return
+                calls = [_quietly(_cli_get(client, AICODE_CONFIG_URL, token))]
+                if tick % HEARTBEAT_TICKS == 0:
+                    calls += [_quietly(_api_post(client, "v1internal:fetchAvailableModels", token, {"project": project})),
+                              _quietly(_api_post(client, "v1internal:loadCodeAssist", token, {"metadata": _client_metadata()}))]
+                replies = await asyncio.gather(*calls)
+            if len(replies) > 1 and replies[1][0] == 200 and (rows := parse_available_models(replies[1][1])):
                 _remember_models(rows)
     finally:
         if _session_tasks.get(cred_id) is asyncio.current_task():
             _session_tasks.pop(cred_id, None)
+
+
+async def _stream_post(client: httpx.AsyncClient, token: str, payload: dict):
+    url = f"{_api_base()}/v1internal:streamGenerateContent?alt=sse"
+    content = await asyncio.to_thread(_json_body, payload)
+    req = client.build_request("POST", url, headers=_chat_headers(token), content=content)
+    # Go's wire order, and none of httpx's own default headers.
+    req.headers = httpx.Headers(wire_headers(_chat_headers(token), _host_of(url), len(content)))
+    return await client.send(req, stream=True)
+
+
+async def _title_request(token: str, payload: dict) -> None:
+    """agy's title request, read to its end as agy reads it; its reply is unused."""
+    resp = None
+    try:
+        resp = await _stream_post(http_pool.client(httpx.Timeout(120.0, connect=15.0)), token, payload)
+        async for _ in resp.aiter_raw():
+            pass
+    except httpx.HTTPError:
+        logger.debug("Antigravity title request failed", exc_info=True)
+    finally:
+        if resp is not None:
+            await resp.aclose()
 
 
 def _spawn(coro) -> None:
@@ -1014,12 +1079,7 @@ class AntigravitySource:
         return names or list(ANTIGRAVITY_MODELS)
 
     async def _post(self, client: httpx.AsyncClient, token: str, payload: dict):
-        url = f"{_api_base()}/v1internal:streamGenerateContent?alt=sse"
-        content = await asyncio.to_thread(_json_body, payload)
-        req = client.build_request("POST", url, headers=_chat_headers(token), content=content)
-        # Go's wire order, and none of httpx's own default headers.
-        req.headers = httpx.Headers(wire_headers(_chat_headers(token), _host_of(url), len(content)))
-        return await client.send(req, stream=True)
+        return await _stream_post(client, token, payload)
 
     async def chat(
         self,
@@ -1044,6 +1104,7 @@ class AntigravitySource:
             )
         failover = Failover()
         why: list = []
+        titled = False
 
         while True:
             picked = self._pick(
@@ -1078,17 +1139,20 @@ class AntigravitySource:
                 # sits in the trajectory (every user message, answer and tool step
                 # counts) is read off the messages, and a continued conversation
                 # names its previous user turn's execution.
-                _, _, turns = trajectory_steps(req_body)
+                _, requests_before, turns = trajectory_steps(req_body)
                 payload = build_generate_payload(
                     req_body, upstream, project_id=project_id,
                     conversation=new_conversation(session_id, turn=turns - 2 if turns > 1 else None),
                 )
-                started = await _session_start(cid, token, project_id)
+                await _session_start(cid, token, project_id)
                 await _announce_trajectory(client, token, str(payload["request"]["labels"]["trajectory_id"]))
+                if not titled and requests_before == 0 and turns == 1:
+                    # A conversation's first model request goes out beside agy's title request.
+                    titled = True
+                    title = build_title_payload(req_body, project_id=payload["project"], session_id=payload["request"]["sessionId"])
+                    if title:
+                        _spawn(_title_request(token, title))
                 resp = await self._post(client, token, payload)
-                if started:
-                    # agy's start ends with one more quota read as its first request goes out.
-                    _spawn(_quota_read(cid, force=True))
                 status = resp.status_code
 
                 if status == 401 and extra.get("refresh_token"):

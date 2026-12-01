@@ -90,6 +90,7 @@ def pool(fresh_db, monkeypatch):
         {"id": pool_policy.source_id("antigravity"), "name": "Antigravity"}, {}, []
     )
     with patch.object(antigravity, "refresh_due", new_callable=AsyncMock),             patch.object(antigravity, "_session_start", new=AsyncMock(return_value=False)), \
+            patch.object(antigravity, "_title_request", new_callable=AsyncMock), \
             patch.object(antigravity, "refresh_quota", new_callable=AsyncMock):
         yield owner, cred, source
 
@@ -273,6 +274,10 @@ def _call_name(request) -> str:
         return "avatar"
     if host == "aicode.googleapis.com":
         return "fetchConfig"
+    if host == "www.gstatic.com":
+        return "marketplace"
+    if "cascadeNuxes" in request.url.path:
+        return "cascadeNuxes"
     return request.url.path.split(":")[-1]
 
 
@@ -301,11 +306,17 @@ def test_session_start_sends_the_cli_start_once_phase_by_phase(fresh_db, monkeyp
     # first, loadCodeAssist with a quota read last, and an open session sends no second start.
     names = [_call_name(r) for r in calls.requests]
     assert set(names[:3]) == {"userinfo", "avatar", "loadCodeAssist"}
-    assert set(names[-2:]) == {"loadCodeAssist", "retrieveUserQuotaSummary"}
+    assert set(names[-5:-3]) == {"loadCodeAssist", "retrieveUserQuotaSummary"}
+    assert sorted(names[-3:]) == ["cascadeNuxes", "marketplace", "marketplace"]
     assert Counter(names) == Counter({
         "userinfo": 2, "avatar": 2, "loadCodeAssist": 3, "retrieveUserQuotaSummary": 3, "fetchAdminControls": 1,
-        "fetchUserInfo": 2, "fetchAvailableModels": 1, "listExperiments": 1, "fetchConfig": 2})
-    scoped = [r for r in calls.requests if _call_name(r) not in ("userinfo", "avatar", "fetchConfig", "loadCodeAssist")]
+        "fetchUserInfo": 2, "fetchAvailableModels": 1, "listExperiments": 1, "fetchConfig": 2, "cascadeNuxes": 1,
+        "marketplace": 2})
+    market = next(r for r in calls.requests if _call_name(r) == "marketplace")
+    assert wire(market) == ["Host", "User-Agent", "Cache-Control", "Accept-Encoding"]
+    assert "auth_method" not in market.headers["User-Agent"] and market.headers["User-Agent"].startswith("antigravity/cli/")
+    scoped = [r for r in calls.requests
+              if _call_name(r) not in ("userinfo", "avatar", "fetchConfig", "loadCodeAssist", "marketplace", "cascadeNuxes")]
     assert all(json.loads(r.content) == {"project": "aicode-consumers"} for r in scoped)
     config = next(r for r in calls.requests if _call_name(r) == "fetchConfig")
     assert config.method == "GET" and wire(config) == ["Host", "User-Agent", "Authorization", "Accept-Encoding"]
@@ -315,21 +326,52 @@ def test_session_start_sends_the_cli_start_once_phase_by_phase(fresh_db, monkeyp
     assert extra_of(cred)["billing"]["windows"][0]["percent"] == 40.0
 
 
-def test_heartbeat_reads_model_config_until_the_session_goes_idle(fresh_db, monkeypatch):
+def test_ticker_polls_config_refreshes_models_and_quits_once_idle(fresh_db, monkeypatch):
     owner = user()
     cred = account("antigravity", owner, {"auth_kind": "oauth", "access_token": "at-1", "expires_at": iso(3600),
                                           "project_id": "proj-123"})
-    monkeypatch.setattr(antigravity, "HEARTBEAT", 0)
+    monkeypatch.setattr(antigravity, "TICK", 0)
+    monkeypatch.setattr(antigravity, "HEARTBEAT_TICKS", 2)
     antigravity._sessions[cred] = time.monotonic()
+    ticks = []
 
     def upstream(request):
-        antigravity._sessions[cred] = float("-inf")  # idle from here on: this is the last beat
+        if "fetchAvailableModels" in request.url.path:
+            antigravity._sessions[cred] = float("-inf")  # idle from here on: the next tick quits
+        if "fetchConfig" in request.url.path:
+            ticks.append(request)
         return httpx.Response(200, json={})
 
     with http(upstream, monkeypatch) as calls:
         run(antigravity._heartbeat(cred))
-    assert sorted(r.url.path for r in calls.requests) == ["/v1internal:fetchAvailableModels", "/v1internal:loadCodeAssist"]
+    # Tick 1: fetchConfig; tick 2: fetchConfig with the model refresh; tick 3: quit.
+    assert [_call_name(r) for r in calls.requests] == [
+        "fetchConfig", "fetchConfig", "fetchAvailableModels", "loadCodeAssist", "fetchUserInfo"]
     assert calls.json_bodies("fetchAvailableModels") == [{"project": "proj-123"}]
+    assert calls.json_bodies("fetchUserInfo") == [{"project": "proj-123"}]
+    assert all(r.method == "GET" for r in ticks)
+
+
+def test_first_model_request_of_a_conversation_goes_with_agys_title_request(pool, monkeypatch):
+    owner, _cred, source = pool
+    first = {"messages": [{"role": "user", "content": "Fix the login bug"}]}
+    later = {"messages": [{"role": "user", "content": "Fix the login bug"}, {"role": "assistant", "content": "Done."},
+                          {"role": "user", "content": "Thanks"}]}
+    with patch.object(antigravity, "_title_request", new_callable=AsyncMock) as title:
+        with http(lambda req: ok_stream(), monkeypatch) as calls:
+            result, _ = chat(pool, first, session_id="s-title")
+            chat(pool, later, session_id="s-title")
+    assert result.status == 200 and title.await_count == 1
+    token, payload = title.await_args.args
+    main = calls.json_bodies("streamGenerateContent")[0]
+    assert token == "at-1" and list(payload) == ["project", "requestId", "request", "model", "userAgent", "requestType"]
+    assert (payload["model"], payload["requestType"], payload["userAgent"]) == ("gemini-3.5-flash-lite", "checkpoint", "antigravity")
+    assert payload["requestId"].startswith("checkpoint/") and payload["project"] == main["project"]
+    assert list(payload["request"]) == ["contents", "systemInstruction", "generationConfig", "sessionId"]
+    assert payload["request"]["contents"] == [{"role": "user", "parts": [{"text": "Fix the login bug"}]}]
+    assert payload["request"]["sessionId"] == main["request"]["sessionId"]
+    assert payload["request"]["generationConfig"] == {"thinkingConfig": {"includeThoughts": True, "thinkingLevel": "LOW"}}
+    assert payload["request"]["systemInstruction"]["parts"][0]["text"].startswith("You are a conversation title generator.")
 
 
 def test_quota_is_reread_after_a_turn_ends_not_after_a_tool_step(pool, monkeypatch):
