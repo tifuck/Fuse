@@ -35,7 +35,7 @@ export function createReveal(ctx) {
     if (full) paint.paint();
     else if (pending?.article.isConnected) ui.updateAssistant(pending.article, pending.msg, pending.live);
     if (agent && S.agentsOpen) agents.renderAgentView();
-    if (list && S.agentsOpen) agents.renderAgentsList();
+    if (list) agents.renderAgentsList();
     if (S.followHeld) {
       S.followHeld = false;
       if (S.stickToBottom && !follow.threadFollowFrame) follow.snapThread();
