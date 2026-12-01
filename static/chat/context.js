@@ -491,7 +491,8 @@ export function createContext(ctx) {
       S.contextWarned = true;
       return;
     }
-    if (!S.contextWarned) {
+    // Shown once; while it shows, its number keeps up.
+    if (!S.contextWarned || (S.contextAlert && !S.contextAlert.hidden)) {
       S.contextWarned = true;
       showContextAlert(`Context is ${pct}% full. Compaction starts at ${autoPct}%.`);
     }
@@ -579,6 +580,7 @@ export function createContext(ctx) {
         }
       }
     } catch (error) {
+      picker.releaseHint("compact");
       sync.showFailure("Could not compact this chat", error);
     } finally {
       if (S.compactingRequest === id) S.compactingRequest = false;
