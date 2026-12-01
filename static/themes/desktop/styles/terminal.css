@@ -130,3 +130,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .term-doc
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .term-dock { transition: none; }
 }
+
+/* A phone: the tab keeps room for its name; the text size buttons give way. */
+@media (max-width: 480px) {
+  html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
+    & .term-tabs { flex: 1 1 auto; }
+    & .term-zoom { display: none; }
+  }
+}

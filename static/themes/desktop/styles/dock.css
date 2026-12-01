@@ -76,7 +76,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-doc
 @media (hover: hover) { html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn:hover { background: var(--dk-hover); } }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-allow { position: relative; display: inline-flex; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret) { border-color: var(--brass); background: var(--brass); color: var(--on-brass); }
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):hover { background: color-mix(in srgb, var(--on-brass) 12%, var(--brass)); }
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):not(:disabled):hover { background: color-mix(in srgb, var(--on-brass) 12%, var(--brass)); }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn.is-allow { border-radius: var(--ask-btn-r) 0 0 var(--ask-btn-r); }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn.is-caret { padding: 0 7px; border-left-color: color-mix(in srgb, var(--on-brass) 30%, var(--brass)); border-radius: 0 var(--ask-btn-r) var(--ask-btn-r) 0; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn.is-caret:disabled { opacity: var(--dk-disabled); cursor: default; }
@@ -187,6 +187,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-doc
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn { height: 2.25rem; }
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-btn.is-caret { min-width: 2.25rem; }
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-step button { width: 2.25rem; height: 2.25rem; }
+  html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-clock { height: 2.25rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-dock .chat-ask-dot { animation: none; }

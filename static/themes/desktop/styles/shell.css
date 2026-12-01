@@ -217,6 +217,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     color: var(--dk-mute);
   }
   & .dk-search:focus-within { box-shadow: 0 0 0 2px var(--dk-link); }
+  & .dk-search input:focus-visible { box-shadow: none; }
   & .dk-search[hidden] { display: none; }
   & .dk-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--dk-text); font: 0.8125rem var(--sans); }
   & .dk-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }

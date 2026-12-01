@@ -252,7 +252,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   }
   & :is(.chat-ask-step > button, .chat-ask-clock, .chat-qrow-btn, .chat-todo-dismiss) { width: auto !important; padding: 0 0.4rem !important; border-color: transparent !important; color: var(--mute) !important; }
   & :is(.chat-ask-step > button, .chat-qrow-btn, .chat-todo-dismiss) { width: 1.75rem !important; padding: 0 !important; }
-  & :is(.chat-ask-step > button, .chat-ask-clock, .chat-ask-btn, .chat-qrow-btn, .chat-todo-dismiss, .chat-queue-hold > button, .chat-context-alert > button):hover { background: var(--tl-soft) !important; color: var(--mist) !important; }
+  & :is(.chat-ask-step > button, .chat-ask-clock, .chat-ask-btn:not(:disabled), .chat-qrow-btn, .chat-todo-dismiss, .chat-queue-hold > button, .chat-context-alert > button):hover { background: var(--tl-soft) !important; color: var(--mist) !important; }
   & :is(.chat-ask-step > button, .chat-ask-clock, .chat-ask-btn, .chat-qrow-btn, .chat-todo-dismiss, .chat-queue-hold > button, .chat-context-alert > button):focus-visible { outline: 2px solid var(--tl-ac) !important; outline-offset: 2px; }
   & :is(.chat-ask-btn, .chat-qrow-btn):disabled { opacity: 0.5; cursor: default; }
   & .chat-ask-btn.is-caret:disabled { border-color: var(--tl-line2) !important; background: var(--tl-soft) !important; color: var(--tl-dim) !important; opacity: 1; }
@@ -262,7 +262,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & :is(.chat-ask-btn.is-allow, .chat-ask-btn.is-caret, .chat-context-alert > [data-context-alert-compact], .chat-skill-card [data-perm-save]) {
     border-color: var(--tl-ac) !important; background: var(--tl-ac) !important; color: var(--tl-on-ac) !important; font-weight: 600 !important;
   }
-  & :is(.chat-ask-btn.is-allow, .chat-ask-btn.is-caret, .chat-context-alert > [data-context-alert-compact], .chat-skill-card [data-perm-save]):hover { border-color: color-mix(in srgb, var(--tl-ac) 86%, var(--mist)) !important; background: color-mix(in srgb, var(--tl-ac) 86%, var(--mist)) !important; color: var(--tl-on-ac) !important; }
+  & :is(.chat-ask-btn.is-allow, .chat-ask-btn.is-caret:not(:disabled), .chat-context-alert > [data-context-alert-compact], .chat-skill-card [data-perm-save]):hover { border-color: color-mix(in srgb, var(--tl-ac) 86%, var(--mist)) !important; background: color-mix(in srgb, var(--tl-ac) 86%, var(--mist)) !important; color: var(--tl-on-ac) !important; }
   & .chat-ask-btn.is-allow { border-radius: var(--tl-r) 0 0 var(--tl-r) !important; }
   & .chat-ask-btn.is-caret { width: 1.75rem !important; padding: 0 !important; border-radius: 0 var(--tl-r) var(--tl-r) 0 !important; border-left: 1px solid color-mix(in srgb, var(--tl-on-ac) 30%, var(--tl-ac)) !important; }
   & .chat-perm-always-menu { border: 1px solid var(--line) !important; border-radius: var(--tl-r) var(--tl-r) 0 0 !important; background: var(--raise) !important; overflow: hidden; }

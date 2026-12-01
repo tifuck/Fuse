@@ -342,6 +342,13 @@ html[data-chat-console="true"] body.is-settings .settings-shell label:not(.check
   font-size: 0.75rem;
 }
 html[data-chat-console="true"] body:is(.is-settings, .is-chat) :is(.settings-shell, dialog.modal) .btn:not(.sm) { height: 2.05rem; padding: 0 0.85rem; font-size: 0.8rem; }
+/* Touch: buttons, fields and segment tabs are one 40px tap, as .btn.sm already is. */
+@media (pointer: coarse) {
+  html[data-chat-console="true"] body:is(.is-settings, .is-chat) :is(.settings-shell, dialog.modal) .btn:not(.sm) { height: 2.5rem; }
+  html[data-chat-console="true"] body:is(.is-settings, .is-chat) :is(.settings-shell, dialog.modal, .fp-dialog) :is(input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])), select) { min-height: 2.5rem; }
+  html[data-chat-console="true"] body.is-settings .settings-shell .uz-seg { height: auto; }
+  html[data-chat-console="true"] body.is-settings .settings-shell :is(.usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs) :is(a, button) { height: 2.5rem; }
+}
 /* Long single-line fields in stacked forms stop at a readable width. */
 html[data-chat-console="true"] body.is-settings .settings-shell form.stack :is(input:where(:not([type="checkbox"], [type="radio"])), select) { max-width: 44rem; }
 /* A panel's form starts a step below its description. */

@@ -75,7 +75,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .cha
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:hover { background: color-mix(in srgb, var(--mist) 8%, transparent); }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-allow { display: inline-flex; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret) { border-color: var(--brass); background: var(--brass); color: var(--on-brass); }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):hover { background: color-mix(in srgb, var(--on-brass) 12%, var(--brass)); }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):not(:disabled):hover { background: color-mix(in srgb, var(--on-brass) 12%, var(--brass)); }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn.is-allow { border-radius: var(--ask-btn-r) 0 0 var(--ask-btn-r); }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn.is-caret { padding: 0 7px; border-left-color: color-mix(in srgb, var(--on-brass) 30%, var(--brass)); border-radius: 0 var(--ask-btn-r) var(--ask-btn-r) 0; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn.is-caret:disabled { opacity: var(--tl-disabled); cursor: default; }
@@ -171,7 +171,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .cha
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn { height: 26px; background: transparent; color: var(--mute); font-weight: 400; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:hover { border-color: var(--mute); color: var(--mist); background: transparent; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret) { border-color: color-mix(in srgb, var(--brass) 60%, var(--line)); background: transparent; color: var(--brass); }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):hover { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 12%, transparent); }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):not(:disabled):hover { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 12%, transparent); }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn.is-caret { border-left-color: color-mix(in srgb, var(--brass) 30%, var(--line)); }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-pay { padding: 0 0 0 15px; border: 0; background: transparent; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-why { padding-left: calc(15px + 2ch); text-indent: -2ch; }

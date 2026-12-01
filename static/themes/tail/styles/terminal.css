@@ -142,3 +142,11 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane=
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .tail-pane-view[data-tail-view="terminal"] { transition: none; }
 }
+
+/* A phone: the tab keeps room for its name; the text size buttons give way. */
+@media (max-width: 480px) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
+    & .term-tabs { flex: 1 1 auto; }
+    & .term-zoom { display: none; }
+  }
+}

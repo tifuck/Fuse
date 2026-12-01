@@ -23,7 +23,7 @@ html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item) { height: auto; min-height: var(--con-menu-row); padding-block: 0; }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-slash-item { align-items: center; }
 @media (pointer: coarse) {
-  html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-picker-row > [role="option"] { min-height: 2.75rem; }
+  html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item) { min-height: 2.75rem; }
 }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-context-tab, .chat-context-pop-foot .btn, .chat-sheet .btn.sm) { font-size: var(--con-menu); }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.ap-note, .chat-context-desc, .chat-sheet .skills-desc, .chat-sheet-note) { font-size: var(--con-note); }
@@ -131,6 +131,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-his
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock { position: static; flex: 1; min-width: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock-btn { min-height: 1.75rem; height: 1.75rem; padding: 0 0.5rem 0 0.625rem; }
+@media (pointer: coarse) { html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock-btn { min-height: 2.75rem; height: 2.75rem; } }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock-btn .user-dock-avatar { width: 1.375rem; height: 1.375rem; font-size: 0.6875rem; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-history-foot {
   order: 1;
