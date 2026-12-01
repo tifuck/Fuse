@@ -481,7 +481,8 @@ html[data-chat-view="tail"] body.is-chat {
     & .chat-perms-modes { border-radius: var(--tl-r) !important; }
     & .chat-perms-menu.is-sheet .chat-perms-x { border-radius: var(--tl-r-in) !important; }
     /* The account menu fills the screen: larger text in the same rows. */
-    & .user-dock-menu :is(.user-dock-nav > a, .user-dock-out > button) { font-size: calc(0.9375rem * var(--chat-text-scale, 1)) !important; }
+    & .user-dock-menu :is(.user-dock-nav > a, .user-dock-out > button) { min-height: 2.5rem !important; font-size: calc(1.125rem * var(--chat-text-scale, 1)) !important; }
+    & .user-dock-menu .user-dock-label { font-size: calc(0.875rem * var(--chat-text-scale, 1)) !important; }
   }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .chat-bar { gap: 0 !important; padding-inline: 0.25rem !important; }
