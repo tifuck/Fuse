@@ -107,25 +107,43 @@ function interrupts(lines, i) {
   return Boolean(marker && marker.text.trim() && (!marker.ordered || marker.number === 1));
 }
 
-// The fence opened on line i, or null. A bare opener or one naming a
-// language always opens (a streamed block has no close yet). Longer info
-// ("``` like this" in prose) needs a close below and must read like
-// attributes, so a sentence that starts with backticks stays a sentence.
+// The fence opened on line i, or null. A bare opener or one followed by a
+// single word always opens (a streamed block has no close yet), whatever the
+// word's punctuation: a language, a path, "python:src/a.py", a citation like
+// "12:14:src/a.py". Rejecting one turns its close into an opener, and every
+// fence after it inside out. Longer info ("``` like this" in prose) needs a
+// close below and must read like attributes, so a sentence that starts with
+// backticks stays a sentence.
 function fenceStart(lines, i) {
   const fence = fenceOpen(lines[i]);
   if (!fence) return null;
   const words = fence.info.split(/\s+/).filter(Boolean);
-  if (words.length <= 1) return words[0] && !/^[\w+#.-]+$/.test(words[0]) ? null : fence;
-  if (!/^[\w+#.-]+$/.test(words[0]) || findClose(lines, i + 1, fence) < 0) return null;
+  if (words.some((word) => word.includes(fence.ch))) return null; // "~~~struck~~~"
+  if (words.length <= 1) return fence;
+  if (findClose(lines, i + 1, fence) < 0) return null;
   return words.length <= 3 || /[={]/.test(fence.info) ? fence : null;
+}
+
+// What a fence's first word names: the language to highlight as and the
+// label to show. A language is both. A file ("src/a.py", "python:src/a.py")
+// or lines of one ("12:14:src/a.py") is labelled by its path, and highlighted
+// by its extension when no language is given.
+function fenceNames(word) {
+  const cite = word.match(/^(\d+):(\d+):(.+)$/);
+  const named = !cite && word.match(/^([\w+#-]{2,}):(.+)$/);
+  const path = cite ? cite[3] : named ? named[2] : /[\\/]|[^.]\.\w+$/.test(word) ? word : "";
+  if (!path) return { lang: word, label: word };
+  const name = path.split(/[\\/]/).pop();
+  const lang = named ? named[1] : (name.match(/\.(\w+)$/) || ["", name])[1].toLowerCase();
+  return { lang, label: cite ? `${path}:${cite[1]}${cite[2] === cite[1] ? "" : `-${cite[2]}`}` : path };
 }
 
 function readFence(lines, i, fence) {
   const close = findClose(lines, i + 1, fence);
   const end = close < 0 ? lines.length : close;
   const body = lines.slice(i + 1, end).map((line) => dedent(line, fence.indent));
-  const lang = fence.info.split(/\s+/)[0] || "";
-  return { token: { type: "code", lang, info: fence.info, text: body.join("\n"), closed: close >= 0 }, next: end + (close < 0 ? 0 : 1) };
+  const names = fenceNames(fence.info.split(/\s+/)[0] || "");
+  return { token: { type: "code", ...names, info: fence.info, text: body.join("\n"), closed: close >= 0 }, next: end + (close < 0 ? 0 : 1) };
 }
 
 function readList(lines, i, offsets) {
