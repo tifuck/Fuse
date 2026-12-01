@@ -729,12 +729,15 @@ async def revoke_remote(cred) -> None:
 
 
 def antigravity_own_access(user_id: int) -> dict:
-    sid = ensure_antigravity_source()
-    return creds.own_access(sid, user_id, credential_is_authed)
+    return creds.own_access(ensure_antigravity_source(), user_id, credential_is_authed)
+
+
+def _antigravity_live(row) -> bool:
+    return creds.live_row(row, credential_is_authed)
 
 
 def antigravity_access_state(user_id: int) -> dict:
-    return pool_policy.with_open_access("antigravity", user_id, antigravity_own_access(user_id))
+    return pool_policy.with_open_access(user_id, "antigravity", antigravity_own_access(user_id), _antigravity_live)
 
 
 def user_has_antigravity(user_id: int) -> bool:

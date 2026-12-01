@@ -346,3 +346,12 @@ def test_429_respects_retry_delay_and_fails_over_and_403_tos_disables(pool, monk
         res_ban, _ = chat(pool, {"messages": [{"role": "user", "content": "hi"}]})
     assert res_ban.status == 403
     assert row(res_ban.credential_id)["disabled"] == 1
+
+
+def test_access_state_grants_owner_and_blocks_without_account(fresh_db):
+    alice = user()
+    bob = user()
+    assert antigravity.antigravity_access_state(alice)["ok"] is False
+    account("antigravity", alice, {"auth_kind": "oauth", "access_token": "at-a", "expires_at": iso(3600)})
+    assert antigravity.user_has_antigravity(alice) is True
+    assert antigravity.antigravity_access_state(bob)["ok"] is False
