@@ -383,6 +383,27 @@ test('background polling settles a run_code moved to the background and keeps it
   assert.equal(m.hasRunningBgTraces(), false);
 });
 
+test('background polling repaints only the replies whose calls a job changed', () => {
+  const trace = (id) => ({ name: 'run_terminal_command', child_id: id, status: 'running', execution_status: 'running', background: true });
+  const a = trace('ja');
+  const b = trace('jb');
+  const painted = [];
+  reset({
+    messages: [{ id: 'a', role: 'assistant', tools: [a] }, { id: 'b', role: 'assistant', tools: [b] }],
+    log: { children: [{ dataset: { messageId: 'a' } }, { dataset: { messageId: 'b' } }] },
+  });
+  const m = createMerge({ agents: stub(), transcript: stub(), ui: stub({ workClocksLive: () => false, updateAssistant: (article) => painted.push(article.dataset.messageId) }) });
+  const running = (output) => ({ id: 'ja', state: 'running', output, output_mode: 'full', output_chars: output.length });
+  m.reconcileBgTraces([running('line 1')]);
+  assert.deepEqual(painted, ['a'], 'only the reply that ran it');
+  m.reconcileBgTraces([running('line 1')]);
+  assert.deepEqual(painted, ['a'], 'an unchanged read repaints nothing');
+  m.reconcileBgTraces([running('line 1\nline 2')]);
+  assert.deepEqual(painted, ['a', 'a']);
+  assert.equal(a.output, 'line 1\nline 2');
+  assert.equal(b.output, undefined);
+});
+
 test('background polling settles nested-agent calls and never rewrites Waits', () => {
   const trace = { name: 'run_terminal_command', child_id: 'job', status: 'done', execution_status: 'running', background: true };
   let paints = 0;
