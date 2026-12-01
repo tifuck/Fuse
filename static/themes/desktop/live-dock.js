@@ -731,6 +731,11 @@ function syncLiveDock() {
       if (!wasShown) deps.syncLatest();
       return;
     }
+    // A slide-in still waiting for its frame must not show the line now gone.
+    if (deps.liveDockShowFrame) {
+      cancelAnimationFrame(deps.liveDockShowFrame);
+      deps.liveDockShowFrame = 0;
+    }
     if (!deps.root.classList.contains("is-live-dock") && deps.liveDock.hidden) return;
     if (instant) {
       clearTimeout(deps.liveDockHideTimer);

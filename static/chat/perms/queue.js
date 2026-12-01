@@ -14,6 +14,9 @@ let permFront = "";
 // Cards already announced, and those already warned at 15 seconds left.
 const permSpoken = new Set();
 const permWarned = new Set();
+// Asks answered or otherwise settled. One never waits again, so a read that
+// started before its answer must not bring its card back.
+const permSettled = new Set();
 
 function speakPerm(rec) {
   if (permSpoken.has(rec.id)) return;
@@ -224,9 +227,11 @@ export function createQueue(ctx) {
     function upsertPermCard(rec, paint = true) {
     if (!rec || !rec.id) return;
     if (rec.status && rec.status !== "pending") {
+      permSettled.add(rec.id);
       if (S.permCards.delete(rec.id) && paint) renderPermQueue();
       return;
     }
+    if (permSettled.has(rec.id)) return;
     const prev = S.permCards.get(rec.id) || {};
     const next = { ...prev, ...rec, status: "pending" };
     if (!(next.expires_at || next.expiresAt) && (prev.expires_at || prev.expiresAt)) {
@@ -257,9 +262,9 @@ export function createQueue(ctx) {
         }
         upsertPermCard(perm, false);
         changed = true;
-      } else if (S.permCards.has(perm.id)) {
-        S.permCards.delete(perm.id);
-        changed = true;
+      } else {
+        permSettled.add(perm.id);
+        if (S.permCards.delete(perm.id)) changed = true;
       }
     });
     if (changed) renderPermQueue();
@@ -442,14 +447,16 @@ export function createQueue(ctx) {
     // "More time" restarts the card's minute (the server caps how long one
   // request may be held).
   async function extendPermCard(id) {
-    if (!S.currentId) return;
+    const thread = S.currentId;
+    if (!thread) return;
     const before = S.permCards.get(id)?.expires_at;
     try {
-      const data = await net.api(`/chat/threads/${encodeURIComponent(S.currentId)}/permissions/${encodeURIComponent(id)}`, {
+      const data = await net.api(`/chat/threads/${encodeURIComponent(thread)}/permissions/${encodeURIComponent(id)}`, {
         method: "POST",
         body: JSON.stringify({ action: "extend" }),
       });
-      if (data.status !== "pending") return;
+      // Another chat opened meanwhile: the card is not its own.
+      if (data.status !== "pending" || thread !== S.currentId) return;
       permWarned.delete(id);
       upsertPermCard(data);
       globalThis.fuseAnnounce?.(data.expires_at === before ? "This request cannot be extended further." : "One more minute to answer.");
@@ -467,9 +474,13 @@ export function createQueue(ctx) {
       });
       const rec = S.permCards.get(id);
       S.permCards.delete(id);
+      permSettled.add(id);
       if (rec && rec.group && (action === "allow_all" || action === "deny_all")) {
         for (const [other, card] of S.permCards) {
-          if (card.group === rec.group && (action === "deny_all" || !card.user_only)) S.permCards.delete(other);
+          if (card.group === rec.group && (action === "deny_all" || !card.user_only)) {
+            S.permCards.delete(other);
+            permSettled.add(other);
+          }
         }
       }
       renderPermQueue();

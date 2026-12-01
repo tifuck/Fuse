@@ -275,6 +275,7 @@ export function createSend(ctx) {
         sidebar.upsertLocal(created);
         sync.setThreadUrl(S.currentId);
         await claimPoolChoice();
+        if (gen !== S.generation) return;
       }
       if (S.pendingTurn && (S.pendingTurn.id !== S.currentId || S.pendingTurn.body.text !== text || (opts?.truncatedTo != null && S.pendingTurn.body.replace_from !== opts.truncatedTo))) {
         throw Object.assign(new Error("A previous send is unconfirmed. Retry its original text before sending another message."), { local: true });
@@ -348,6 +349,8 @@ export function createSend(ctx) {
       // applied later progress of this run, acceptThread keeps that reply.
       return true;
     } catch (error) {
+      // Refused for good: no longer unconfirmed, even with another chat open now.
+      if (!error.local && error.status && error.status < 500 && !opts?.queueBody) sync.setPendingTurn(null, S.sendingThread || origin);
       if (gen !== S.generation) return false;
       window.fuseSound?.play("error");
       if (opts?.undoSnap && !S.input.value.trim() && !S.pendingAttachments.length) {
@@ -362,11 +365,9 @@ export function createSend(ctx) {
       if (error.local) {
         sync.showFailure("Could not confirm the send; your draft is kept", error);
       } else if (error.status === 409) {
-        if (!opts?.queueBody) sync.setPendingTurn(null);
         await sync.reconcileThread().catch(() => {});
         sync.showFailure("Could not confirm the send; your draft is kept", error);
       } else if (error.status && error.status < 500) {
-        if (!opts?.queueBody) sync.setPendingTurn(null);
         sync.showFailure("Could not confirm the send; your draft is kept", error);
       } else {
         net.markDisconnected();

@@ -345,9 +345,11 @@ export function createLive(ctx) {
     syncStripTimer();
   }
 
-    // One clock for the strip: live rows tick, and an open subagent polls.
+    // One clock for the strip: live rows tick, and an open subagent polls
+  // until it is seen finished (or has failed three reads in a row).
   function syncStripTimer() {
-    const need = S.agentsOpen || S.agentsRows.some((row) => agentLive(row.status)) || S.jobsRows.length > 0;
+    const polling = S.agentsOpen && S.agentViewFailCount < 3 && (!S.agentRun || agentLive(S.agentRun.status) || S.agentViewFailCount > 0);
+    const need = polling || S.agentsRows.some((row) => agentLive(row.status)) || S.jobsRows.length > 0;
     if (need && !S.agentsTimer) S.agentsTimer = setInterval(agentsTick, 1000);
     else if (!need && S.agentsTimer) {
       clearInterval(S.agentsTimer);
@@ -370,6 +372,7 @@ export function createLive(ctx) {
       return;
     }
     syncAgentLiveDock();
+    syncStripTimer();
     if (S.agentsPollTick < 2) return;
     S.agentsPollTick = 0;
     // A hidden tab reads nothing; chat.js catches up when it shows again.

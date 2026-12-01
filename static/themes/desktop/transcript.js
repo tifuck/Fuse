@@ -210,7 +210,16 @@ function replyParts(article) {
 // text was written, it forced a layout on every streamed frame.
 let clipObserver = null;
 function watchClip(peek) {
-    if (!peek._live) { peek.classList.remove("is-clipped"); return; }
+    if (!peek._live) {
+      peek.classList.remove("is-clipped");
+      // A settled thought is not watched: the observer would keep it after it leaves.
+      if (peek._clipWatched) {
+        peek._clipWatched = false;
+        clipObserver.unobserve(peek);
+        if (peek.firstElementChild) clipObserver.unobserve(peek.firstElementChild);
+      }
+      return;
+    }
     if (peek._clipWatched) return;
     peek._clipWatched = true;
     clipObserver ||= new ResizeObserver((entries) => entries.forEach(({ target }) => {
@@ -435,11 +444,12 @@ function updateAssistant(article, msg, live) {
     const consoleLive = (live);
     const phase = consoleLive ? deps.runPhase(msg) : "";
     const streamingReason = consoleLive && phase !== "calling" && segments.length && segments[segments.length - 1]?.type === "reasoning" ? segments.length - 1 : -1;
+    const stepLive = live || Boolean(msg.tools_live);
     const entrySigs = (block, blockIndex) => {
       const sigs = block.entries.map((entry) => {
         if (entry.type !== "tool") return `r:${entry.segmentIndex}:${entry.segmentIndex === streamingReason ? "" : entry.text || ""}`;
         const trace = entry.trace;
-        const running = Boolean(trace && deps.toolPresentation(trace, live).running);
+        const running = Boolean(trace && deps.toolPresentation(trace, stepLive).running);
         return `t:${trace && trace.id}:${deps.tracesSig([trace])}:${running}`;
       });
       if (consoleLive && blockIndex === blocks.length - 1) sigs.push(`ph:${phase}`);
@@ -455,7 +465,7 @@ function updateAssistant(article, msg, live) {
     };
     // showThinking changes which blocks exist without changing the segment
     // structure, so it belongs to the shape: a toggle must reach the rebuild.
-    const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${permSig}|${runNotices.length}`;
+    const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${permSig}|${runNotices.length}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
     // What else a block is drawn from: a block whose key reads the same keeps
     // its node through a change of shape.
     const blockKey = (block, blockIndex, blockSigNow = blockSig(block, blockIndex)) => `${blockSigNow}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
@@ -466,7 +476,6 @@ function updateAssistant(article, msg, live) {
     const activityParts = (block, blockIndex) => {
       const blockLive = live && blockIndex === blocks.length - 1;
       const showElapsed = !live && blockIndex === lastActivity;
-      const stepLive = live || Boolean(msg.tools_live);
       const rows = deps.consoleActivityRows(block.entries, msg, stepLive, blockLive);
       return {
         rows,
@@ -650,10 +659,11 @@ function updateAssistant(article, msg, live) {
       if (!md) return;
       const text = dropCardLinks(block.entries.map((entry) => entry.text).join(""), cardIds);
       const writing = live && blockIndex === blocks.length - 1;
-      const srcKey = text + "\0" + catalog.join("\n");
+      // Drawn while writing, it is drawn again once settled: a fence the
+      // reply left open was streamed plain, and the settled draw highlights it.
+      const srcKey = text + "\0" + catalog.join("\n") + "\0" + writing;
       md.classList.toggle("is-writing", writing);
-      // A fence the reply left open was streamed plain: the settled draw highlights it.
-      if (md._src === srcKey && (writing || !md.querySelector("[data-code-open]"))) return;
+      if (md._src === srcKey) return;
       // Re-rendered code blocks keep a position the reader scrolled them to,
       // recorded as they scroll (the list the paced reveal in markdown-stream.js
       // keeps): reading every block's offsets on each update forced a layout.
@@ -725,6 +735,8 @@ function updateAssistant(article, msg, live) {
     } else if (!foot.hidden) {
       foot.hidden = true;
     }
+    // Drawn: the runtime's unchanged-reply skip may trust its key now.
+    return true;
   }
 
   return { activityEntriesHtml, activityBlockHtml, visibleAssistantError, updateAssistant };

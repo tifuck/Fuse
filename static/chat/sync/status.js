@@ -123,11 +123,13 @@ export function createStatus(ctx) {
     // The server checkpoints a live run constantly, so updated_at is the
     // liveness signal; creation age says nothing because agent turns may
     // legitimately run for hours. Only heal a run whose checkpoints have
-    // gone stale (or one already asked to stop). 30 min is well past the
-    // server 180s stall reaper, so this only fires on a truly dead row.
+    // gone stale. 30 min is well past the server 180s stall reaper, so this
+    // only fires on a truly dead row; one asked to stop is force-finished by
+    // the server within seconds (chat_runs FORCE_CANCEL_SECONDS), so 2 min.
+    const staleMs = (row) => (row.cancel_requested ? 2 : 30) * 60 * 1000;
     const stamp = Date.parse(run.updated_at || run.created_at || "");
     const idleMs = Number.isFinite(stamp) ? Date.now() - stamp : Infinity;
-    if (!run.cancel_requested && idleMs < 30 * 60 * 1000) return;
+    if (idleMs < staleMs(run)) return;
     if (S.healRunId === run.id) return;
     S.healRunId = run.id;
     const runId = run.id;
@@ -137,8 +139,9 @@ export function createStatus(ctx) {
         if (!["queued", "running"].includes(fr.status)) return null;
         const freshStamp = Date.parse(fr.updated_at || fr.created_at || "");
         const freshIdle = Number.isFinite(freshStamp) ? Date.now() - freshStamp : Infinity;
-        if (!fr.cancel_requested && freshIdle < 30 * 60 * 1000) return null;
-        return net.api("/chat/runs/" + encodeURIComponent(runId) + "/cancel", { method: "POST", body: "{}" });
+        if (freshIdle < staleMs(fr)) return null;
+        // No user Stop: nothing queued is held (held_before 0 holds none).
+        return net.api("/chat/runs/" + encodeURIComponent(runId) + "/cancel", { method: "POST", body: JSON.stringify({ held_before: 0 }) });
       })
       .then((data) => { if (data) applyCancelResult(data, runId); })
       .then(() => apply.reconcileThread().catch(() => {}))

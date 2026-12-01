@@ -101,6 +101,11 @@ function foldInPlace(li, part, open, apply, settle) {
         deps.updateAssistant(owner, paint.msg, paint.live);
         pin();
       }
+      // A subagent's view held its repaint for the motion (agents/view.js).
+      if (deps.pendingAgentPaint) {
+        deps.pendingAgentPaint = false;
+        deps.renderAgentView();
+      }
     };
     run.cancel = () => {
       if (motion) { motion.onfinish = null; motion.cancel(); }

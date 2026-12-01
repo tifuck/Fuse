@@ -114,7 +114,8 @@ export function create(deps) {
       ? `<span class="chat-agents-sum">${deps.escapeHtml(alert.slice(0, 180))}</span>`
       : `<span class="chat-agents-doing">${deps.escapeHtml(doing)}</span>`;
     let label = "";
-    if (!live && !render.labelled) {
+    // A finished row under a live parent sits with its family, in Running.
+    if (!deps.agentLive(familyHead(row).status) && !render.labelled) {
       render.labelled = true;
       label = sectionHtml("finished", "Finished", render.finished);
     }

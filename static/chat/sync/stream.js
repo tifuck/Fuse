@@ -83,6 +83,10 @@ export function createStream(ctx) {
   S.archivedCounts = null;
   // The run.tick that last reopened the socket (receiveEvent).
   let tickReopened = 0;
+  // The cursor a view answer rewound from while it replays (receiveView).
+  let viewThrough = 0;
+  // The newest connect: one a later connect superseded answers with it.
+  let syncing = null;
   // When the open thread last had an agent event: its timer polls wait
   // while these keep coming (agents/view.js refreshAgents).
   S.agentEventAt = 0;
@@ -405,12 +409,16 @@ export function createStream(ctx) {
       return;
     }
     const through = S.cursor;
+    const epoch = S.syncEpoch;
     S.replayedThrough = Math.max(S.replayedThrough, through);
     S.cursor = Math.min(S.cursor, S.viewCursor);
+    viewThrough = through;
     try {
       await receive(data.events);
     } finally {
-      S.cursor = Math.max(S.cursor, through);
+      viewThrough = 0;
+      // A socket reopened meanwhile (replayGap) resends from its own cursor.
+      if (epoch === S.syncEpoch) S.cursor = Math.max(S.cursor, through);
     }
   }
 
@@ -421,7 +429,7 @@ export function createStream(ctx) {
     // so a gap a replay cannot close falls back to a snapshot instead of looping.
     function replayGap() {
     const from = S.viewCursor;
-    if (!Number.isSafeInteger(from) || from <= 0 || from >= S.cursor || from === S.gapReplayFrom) return false;
+    if (!Number.isSafeInteger(from) || from <= 0 || from >= Math.max(S.cursor, viewThrough) || from === S.gapReplayFrom) return false;
     S.gapReplayFrom = from;
     S.replayedThrough = Math.max(S.replayedThrough, S.cursor);
     S.cursor = from;
@@ -472,9 +480,15 @@ export function createStream(ctx) {
   };
 
     // onHistory runs once the thread list of a resync is in, before the
-    // socket: the page's linked thread opens from there.
-    async function connectSync(resync = !S.syncInitialized, reopen = false, onHistory = null) {
-    if (!resync && !reopen && net.isLive()) return;
+    // socket: the page's linked thread opens from there. A connect that a
+    // later one replaces resolves with that one, so whoever waits on it
+    // (boot.js) waits for the history it loads.
+    function connectSync(resync = !S.syncInitialized, reopen = false, onHistory = null) {
+    if (!resync && !reopen && net.isLive()) return Promise.resolve();
+    return syncing = openSync(resync, reopen, onHistory);
+  }
+
+    async function openSync(resync, reopen, onHistory) {
     const epoch = ++S.syncEpoch;
     window.clearTimeout(S.reconnectTimer);
     window.clearTimeout(S.heartbeatTimer);
@@ -496,7 +510,7 @@ export function createStream(ctx) {
         const handled = S.cursor;
         const asked = performance.now();
         const data = await net.api("/chat/sync");
-        if (epoch !== S.syncEpoch) return;
+        if (epoch !== S.syncEpoch) return syncing;
         S.cursor = data.cursor;
         S.syncInitialized = true;
         S.historyLoaded = true;
@@ -516,7 +530,7 @@ export function createStream(ctx) {
         // An archive list this page has (or is loading) is read again.
         if (S.archiveLoaded || archiveTouched || !S.archivedCounts) loadArchive().catch(() => {});
         await apply.reconcileThread();
-        if (epoch !== S.syncEpoch) return;
+        if (epoch !== S.syncEpoch) return syncing;
         // The socket must not start ahead of the thread snapshot's durable
         // cursor, or patches between the two would never be replayed.
         // Events this tab handled before the drop must not fire their side

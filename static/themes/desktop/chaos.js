@@ -101,10 +101,16 @@ function advance(st, now, dt) {
 
 const rgb = (css) => (css.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
 
-// Colours are read once and again only when the appearance changes.
+// Colours are read once and again only when the appearance changes; a still
+// canvas (reduced motion) is drawn again in the new ones.
 let inkEpoch = 0;
 let lift = null;
-const repaint = () => { inkEpoch += 1; lift = null; };
+const repaint = () => {
+  inkEpoch += 1;
+  lift = null;
+  mounted.forEach((c) => { delete c.dataset.drawn; });
+  wake();
+};
 document.addEventListener("fuse-appearance", repaint);
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", repaint);
 

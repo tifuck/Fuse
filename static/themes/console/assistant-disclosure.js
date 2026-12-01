@@ -71,6 +71,7 @@ function renderAssistant(msg, live) {
       const up = () => {
         removeEventListener("mousemove", move);
         removeEventListener("mouseup", up);
+        removeEventListener("blur", up);
         article.removeEventListener("selectstart", noSelect);
         box.classList.remove("is-dragging");
         // The drag's own click must not fold the row it ended on.
@@ -79,6 +80,8 @@ function renderAssistant(msg, live) {
       article.addEventListener("selectstart", noSelect);
       addEventListener("mousemove", move);
       addEventListener("mouseup", up);
+      // A release the page never hears (the window lost focus mid-drag) ends it too.
+      addEventListener("blur", up);
     });
     article.addEventListener("click", (event) => {
       const thinkingSize = event.target.closest("[data-think-size]");
@@ -169,6 +172,8 @@ function renderAssistant(msg, live) {
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
       if (!msg.stepOpen) msg.stepOpen = {};
       msg.stepOpen[li.dataset.step] = open;
+      // A live thought's line, once the thought lands, opens by its line's key.
+      if (li.classList.contains("is-console-live-think")) msg.stepOpen["cgroup-" + li.dataset.step] = open;
       if (isConsoleGroup) {
         consoleGroupOpenKeys(li, msg).forEach((key) => { msg.stepOpen[key] = open; });
       }

@@ -70,6 +70,7 @@ function renderAssistant(msg, live) {
       const up = () => {
         removeEventListener("mousemove", move);
         removeEventListener("mouseup", up);
+        removeEventListener("blur", up);
         article.removeEventListener("selectstart", noSelect);
         box.classList.remove("is-dragging");
         // The drag's own click must not fold the row it ended on.
@@ -78,6 +79,8 @@ function renderAssistant(msg, live) {
       article.addEventListener("selectstart", noSelect);
       addEventListener("mousemove", move);
       addEventListener("mouseup", up);
+      // A release the page never hears (the window lost focus mid-drag) ends it too.
+      addEventListener("blur", up);
     });
     article.addEventListener("click", (event) => {
       const thinkingSize = event.target.closest("[data-think-size]");

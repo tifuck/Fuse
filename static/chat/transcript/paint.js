@@ -312,8 +312,10 @@ export function createPaint(ctx) {
       const key = assistantKey(article, msg);
       if (kept.length === key.length && kept.every((value, i) => value === key[i])) return;
     }
-    ui.updateAssistant(article, msg, live);
-    article._paintKey = settled ? assistantKey(article, msg) : null;
+    // The theme says whether it drew: one that only queued the draw (a fold
+    // animating, a press on a row) leaves the key to that later draw.
+    const drawn = ui.updateAssistant(article, msg, live);
+    article._paintKey = settled && drawn ? assistantKey(article, msg) : null;
   }
 
     // One parse of the theme's shell markup, cloned for every older reply.
@@ -356,12 +358,13 @@ export function createPaint(ctx) {
     const thread = S.currentId;
     let passes = 0;
     const filler = new ResizeObserver(() => {
-      const top = S.thread.getBoundingClientRect().top;
+      const view = S.thread.getBoundingClientRect();
       const shells = [];
       for (let el = S.log.lastElementChild; el && thread === S.currentId; el = el.previousElementSibling) {
         if (el.hidden) continue;
-        if (el.getBoundingClientRect().bottom <= top) break;
-        if (el.hasAttribute("data-deferred-message")) shells.push(el);
+        const box = el.getBoundingClientRect();
+        if (box.bottom <= view.top) break;
+        if (box.top < view.bottom && el.hasAttribute("data-deferred-message")) shells.push(el);
       }
       if (!shells.length || ++passes > 4) filler.disconnect();
       else hydrateHistoricalMessages(shells);

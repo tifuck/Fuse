@@ -294,7 +294,7 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
     // keeps it pinned to the newest line (thinking-disclosure.js).
     if (!group.items.length && group.liveThought !== undefined) {
       return (
-        `<li class="chat-step is-console-group is-console-live-think ${state}" data-step="think-${group.liveThought}">` +
+        `<li class="chat-step is-console-group is-console-live-think ${state}" data-step="think-${group.liveThought}"${group.reasonIds?.length > 1 ? ` data-reason-ids="${group.reasonIds.join(",")}"` : ""}>` +
         `<span class="chat-step-node" aria-hidden="true"></span>` +
         `<div class="chat-step-main">` +
         `<div class="chat-step-head"><button type="button" class="chat-step-toggle" data-step-toggle aria-expanded="false"><span class="chat-step-label">${label}</span></button></div>` +
@@ -395,7 +395,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
           // clock runs on a line of its own (Claude Code runs it on the
           // live line, which a thought does not end there).
           // Also after a call on its own row (running, or the newest one).
-          if (endsLine || ((!group))) rows.push({ items: [], liveThought: last.segmentIndex });
+          if (endsLine || ((!group))) rows.push({ items: [], liveThought: last.segmentIndex, reasonIds: run.map((item) => item.segmentIndex) });
           continue;
         }
         const text = run.map((item) => String(item.text || "").trim()).filter(Boolean).join("\n\n");

@@ -75,8 +75,10 @@ function initThinking(peek) {
     state.observer = observer;
   }
 
+// The container may be a thought window itself (a patch dropping it alone).
 function disposeThinking(container) {
-    container?.querySelectorAll("[data-reason-preview]").forEach(peek => {
+    const peeks = container?.matches?.("[data-reason-preview]") ? [container] : container?.querySelectorAll("[data-reason-preview]") || [];
+    peeks.forEach(peek => {
       stopThinkingFollow(peek);
       peek._thinking?.observer?.disconnect();
     });
