@@ -29,6 +29,8 @@ from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, t
     # A missing file or path is not_found, not a generic tool_error.
     ("cat: notes.txt: No such file or directory", "not_found"),
     ("Cannot find path 'C:\\app\\x' because it does not exist.", "not_found"),
+    ("GetFileAttributesEx C:\\app\\x: The system cannot find the path specified. (exit 1)", "not_found"),
+    ("open C:\\app\\x.txt: The system cannot find the file specified. (exit 1)", "not_found"),
     ("unknown host alias", "not_found"),
     ("vault locked", "vault_locked"),
     ("agent is offline", "unavailable"),

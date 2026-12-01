@@ -113,6 +113,9 @@ _TEXT_HINTS = (
     ("no such file", "not_found"),
     ("does not exist", "not_found"),
     ("cannot find path", "not_found"),
+    # Windows: "The system cannot find the path specified." / "... the file specified."
+    ("cannot find the path", "not_found"),
+    ("cannot find the file", "not_found"),
     ("spawn is not available", "unavailable"),
     ("agent is offline", "unavailable"),
     ("unknown skill", "unknown_skill"),
