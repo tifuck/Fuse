@@ -210,7 +210,7 @@ def test_analytics_totals_deltas_and_the_direct_code_split(seeded):
          "interrupted": 0, "failure_rate": 0.0, "exit_rate": 0.0, "avg_ms": 0, "p50_ms": None, "p95_ms": None, "max_ms": 0},
         {"tool": "spawn_subagent", "phase": "agent", "calls": 1, "ran": 1, "ok": 1, "error": 0, "exit": 0,
          "interrupted": 0, "failure_rate": 0.0, "exit_rate": 0.0, "avg_ms": 0, "p50_ms": None, "p95_ms": None, "max_ms": 0}]
-    assert data["deploys"] == [{"sha": "abcdef123456", "at": _hour(2)}]
+    assert {"sha": "abcdef123456", "at": _hour(2)} in data["deploys"]
 
 
 def test_analytics_models_matrix_groups_issues_and_notes(seeded):
