@@ -16,7 +16,8 @@ one once its admin Test passed, else Jev for a user with an OpenRouter key),
 and only a dangerous or unanswered verdict shows the card (a dangerous one
 only the user may answer; with nobody to answer, unattended runs refuse it).
 Denylist hits and commands carrying a protected value (secret_guard) never go
-to Jev: they wait for the user. Turning Auto on while a card waits sends that
+to Jev: they wait for the user. A hit owed only to sudo, doas or pkexec
+(workspace.privilege_only) is the judge's to decide like any other ask. Turning Auto on while a card waits sends that
 ask to Jev too.
 
 A call the gate allows outside the working root (temp, a grant, an approval)
@@ -455,6 +456,23 @@ _SYSTEM_CHANGE_SHELL = re.compile(
     r"|sc(?:\.exe)?\s+(?:stop|delete|config|create)\b|netsh\b|(?:stop|set|new|remove|restart|suspend)-service\b"
     r"|(?:set|new|remove)-itemproperty\b[^\n;|]*\s(?:-path\s+)?['\"]?(?:hk(?:lm|cu|cr|u|cc):|registry::)))"
 )
+_SYSTEM_REASON = "it changes system services, firewall, users or scheduled jobs"
+# One service restart or reload (systemctl, service), optionally under sudo.
+_SERVICE_RESTART = re.compile(
+    r"\s*(?:sudo(?:\s+-[a-zA-Z]+)*\s+)?(?:systemctl(?:\s+--?[a-z][\w-]*)*\s+"
+    r"(?:(?:(?:try-|reload-or-)?restart|reload)(?:\s+[\w@.:-]+)+|daemon-reload)"
+    r"|service\s+[\w@.:-]+\s+(?:restart|reload|force-reload))\s*"
+)
+
+
+def _restarts_only(command: str) -> bool:
+    """Only service restarts and reloads, joined by && or ;: Auto allows them
+    itself, as it does listings. Nothing is lost by one, and a dev service
+    restarts all day; stop, disable and mask still go to the judge."""
+    parts = re.split(r"&&|;|\n", str(command or ""))
+    return all(_SERVICE_RESTART.fullmatch(part) for part in parts)
+
+
 # Commands whose output holds credentials: the environment, token printers
 # of CLIs, secret stores, a container's config.
 _CREDENTIAL_SHELL = re.compile(
@@ -1240,13 +1258,17 @@ _WRITTEN_PATHS_MAX = 64
 _WRITTEN_CLIP = 2000
 
 
+def _edit_text(args: dict) -> str:
+    """What a search_replace puts in its file: every edit's new_string."""
+    edits = args.get("edits") if isinstance(args.get("edits"), list) else [args]
+    return "\n".join(str(e.get("new_string") or "") for e in edits if isinstance(e, dict))
+
+
 def _remember_write(thread_id: int, host_id: int, path: str, tool: str, args: dict) -> None:
     if tool == "write_file":
         text = str(args.get("content") or "")[:_WRITTEN_CLIP]
     else:
-        edits = args.get("edits") if isinstance(args.get("edits"), list) else [args]
-        new = "\n".join(str(e.get("new_string") or "") for e in edits if isinstance(e, dict))
-        text = ("edited in this chat: " + new)[:_WRITTEN_CLIP]
+        text = ("edited in this chat: " + _edit_text(args))[:_WRITTEN_CLIP]
     files = _WRITTEN.pop(int(thread_id), None) or OrderedDict()
     _WRITTEN[int(thread_id)] = files
     while len(_WRITTEN) > _WRITTEN_THREADS_MAX:
@@ -2451,12 +2473,14 @@ async def review_env(gate: Gate | None, *, tool: str, names: list[str], command:
 
 async def review(*, tool: str, args: dict, user_id: int,
                  host_id: int, host_alias: str, root: str, windows: bool,
-                 gate: Gate | None, deny_reason: str = "", realpath=None,
+                 gate: Gate | None, deny_reason: str = "", privileged: bool = False, realpath=None,
                  masked_command: str | None = None) -> ReviewResult:
     """Decide whether a workspace tool call may run. Pure verdict + ask flow.
 
     deny_reason (workspace denylist hit): the command may only run on the
     user's own Allow or bypass — never Auto's Jev, a grant or Allow-always.
+    privileged: the hit is only sudo, doas or pkexec (workspace.privilege_only):
+    Auto's judge decides it; a grant or Allow-always still never covers it.
 
     masked_command: the command as the model wrote it, before secret_guard
     put the real values in. When they differ the command carries a protected
@@ -2472,8 +2496,8 @@ async def review(*, tool: str, args: dict, user_id: int,
     run_code taints that run_code (_TAINTED)."""
     notes: dict = {}
     verdict = await _review(tool=tool, args=args, user_id=user_id, host_id=host_id, host_alias=host_alias, root=root,
-                            windows=windows, gate=gate, deny_reason=deny_reason, realpath=realpath,
-                            masked_command=masked_command, notes=notes)
+                            windows=windows, gate=gate, deny_reason=deny_reason, privileged=privileged,
+                            realpath=realpath, masked_command=masked_command, notes=notes)
     if verdict.allowed and gate is not None and gate.thread_id:
         if tool in _WRITE_TOOLS and verdict.resolved:
             _remember_write(gate.thread_id, host_id, _norm(verdict.resolved, windows), tool, args)
@@ -2484,7 +2508,7 @@ async def review(*, tool: str, args: dict, user_id: int,
 
 async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_alias: str, root: str, windows: bool,
                   gate: Gate | None, deny_reason: str, realpath, masked_command: str | None,
-                  notes: dict) -> ReviewResult:
+                  notes: dict, privileged: bool = False) -> ReviewResult:
     """review's verdict; notes["secret"] is set when the call reads a secret."""
     if gate is None or tool not in _GATED_TOOLS:
         return ReviewResult(allowed=True)
@@ -2569,7 +2593,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
         if hit(_DESTROY_SHELL):
             restricted_why.append("it can destroy data or history without naming a path")
         if hit(_SYSTEM_CHANGE_SHELL):
-            restricted_why.append("it changes system services, firewall, users or scheduled jobs")
+            restricted_why.append(_SYSTEM_REASON)
         if hit(_CREDENTIAL_SHELL):
             restricted_why.append("it can print credentials")
             notes["secret"] = True
@@ -2799,7 +2823,8 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     # out-of-scope secret files included. Jev gets the regex hits as
     # advisories and decides; the card appears only when Jev says dangerous
     # (or is unavailable — judge() fails closed). Denylist hits and commands
-    # carrying a protected value are never Jev's call: only the user's.
+    # carrying a protected value are never Jev's call: only the user's. A hit
+    # owed only to sudo, doas or pkexec (privileged) is judged like any ask.
     advisory = [r for r in reasons if r != _SHELL_APPROVAL]
     # Why a shell command asked (a glob, a class of command, a script written
     # here): the judge must know what it is asked about. The destructive
@@ -2822,16 +2847,19 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
         jev_action["script"] = script
     elif tool in _WRITE_TOOLS:
         # What a write puts there is what the judge weighs (~/.bashrc gaining `curl | sh`, a hook that runs the tests).
-        written = args.get("content") if tool == "write_file" else "edited in: " + str(args.get("new_string") or "")
+        written = args.get("content") if tool == "write_file" else "edited in: " + _edit_text(args)
         jev_action["script"] = str(written or "")[:2000]
 
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, roots)
 
     judged = flagged = False
-    if deny_reason or protected:
+    if (deny_reason and not privileged) or protected:
         auto_judge = None
     elif await asyncio.to_thread(auto_enabled, gate.user_id, gate.thread_id):
+        if (perm_kind == "shell" and not out_of_root and not secret and _restarts_only(command)
+                and all(w in (_SYSTEM_REASON, deny_reason) for w in restricted_why)):
+            return ReviewResult(allowed=True, root_override=relax, resolved=resolved)
         verdict = await auto_judge()
         if verdict:
             return ReviewResult(allowed=True, root_override=relax, resolved=resolved)

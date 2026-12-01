@@ -63,6 +63,8 @@ html[data-chat-view="tail"] body.is-settings .settings-shell .app-rail-nav a.on 
 html[data-chat-view="tail"] body.is-settings .settings-shell .app-rail-nav a:focus-visible { outline: 1px solid var(--brass); outline-offset: -1px; }
 @media (max-width: 800px), (pointer: coarse) {
   html[data-chat-view="tail"] body.is-settings .settings-shell .app-rail-nav a { min-height: 44px; }
+  html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { font-size: 0.9375rem; }
+  html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.6875rem; }
 }
 
 /* —— Header line = chat header —— */

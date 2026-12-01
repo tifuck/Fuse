@@ -632,6 +632,18 @@ def denied(command: str, *, windows: bool = False) -> str | None:
     return None
 
 
+_PRIVILEGE_WORD = re.compile(r"(?<![\w.-])(?:sudo|doas|pkexec)(?:\.exe)?(?!\w|[.-]\w|/)", re.I)
+PRIVILEGE_REASON = "it runs a command with sudo, doas or pkexec"
+
+
+def privilege_only(command: str, *, windows: bool = False) -> bool:
+    """A denylist hit owed only to sudo, doas or pkexec: with those words taken
+    out nothing on the denylist is left (sudo rm -rf / still has rm -rf /).
+    Auto's judge may decide such a command; any other hit is the user's alone."""
+    rest = _PRIVILEGE_WORD.sub(" ", command or "")
+    return not (denied(rest, windows=windows) or names_denied(rest, windows=windows))
+
+
 def names_denied(command: str, *, windows: bool = False) -> str | None:
     """A denylisted word anywhere in the command. Only for gated callers, where
     it raises the ask card like a denylist hit; denied() stays the block."""
@@ -815,6 +827,7 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
     if writes or name == "grep" or (name == "read_file" and secret_scan.is_env_name(str(args.get("path") or ""))):
         secret_scan.mark_dirty(user_id, host_id)
     deny_reason = ""
+    privileged = False
     if name in ("run_terminal_command", "monitor"):
         command = str(args.get("command") or "")
         too_long = _command_too_long(command.strip() if name == "monitor" else command)
@@ -825,6 +838,8 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
             deny_reason = names_denied(command, windows=windows) or ""
     if deny_reason and gate is None:
         return deny_reason, _error_rec(name, deny_reason, host=alias)
+    if deny_reason and privilege_only(str(args.get("command") or ""), windows=windows):
+        deny_reason, privileged = PRIVILEGE_REASON, True
     if env_names:
         from . import permissions as permissions_mod
 
@@ -839,7 +854,7 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
 
         verdict = await permissions_mod.review(
             tool=name, args=args, user_id=user_id, host_id=host_id, host_alias=alias,
-            root=root, windows=windows, gate=gate, deny_reason=deny_reason,
+            root=root, windows=windows, gate=gate, deny_reason=deny_reason, privileged=privileged,
             realpath=lambda paths: _realpaths(user_id, host_id, paths), masked_command=masked_command,
         )
         if not verdict.allowed:
