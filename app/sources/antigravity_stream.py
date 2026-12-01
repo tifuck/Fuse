@@ -183,7 +183,7 @@ class _Translator:
                 if sig:
                     self.thinking.append({"thinking": t, "signature": sig, "after_text": self.text_seen})
                 elif t:
-                    chunks.append(THINKING_MARK)
+                    chunks.append(THINKING_MARK + b"\n\n")
                 continue
 
             if isinstance(fc, dict):

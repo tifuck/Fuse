@@ -393,6 +393,22 @@ def test_stream_translates_thinking_tool_calls_and_non_stream_aggregate(pool, mo
     assert any(b.get("tool_call_id") == "fc_9" and b.get("signature") == "s2" for b in msg["claude_thinking"])
 
 
+def test_unsigned_thought_does_not_swallow_the_next_frame(pool, monkeypatch):
+    def part(p):
+        return {"response": {"candidates": [{"content": {"parts": [p]}}]}}
+
+    events = [
+        part({"text": "plan", "thought": True}),
+        part({"text": "I'll start the audit."}),
+        part({"text": "next", "thought": True}),
+        part({"functionCall": {"id": "fc_1", "name": "grep", "args": {"pattern": "x"}}}),
+    ]
+    with http(lambda req: ok_stream(*events), monkeypatch):
+        _result, frames = chat(pool, {"messages": [{"role": "user", "content": "go"}]})
+    assert text_of(frames) == "I'll start the audit."
+    assert tool_calls_of(frames) == [{"id": "fc_1", "name": "grep", "arguments": '{"pattern":"x"}'}]
+
+
 def test_real_agy_frames_single_newline_framing_and_turn_signature_replay(pool, monkeypatch):
     """The exact frame shapes agy 1.5.20 received for a Gemini 4 Neon tool turn
     (captured 2026-11-30; signatures shortened). Cloud Code Assist separates
