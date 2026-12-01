@@ -35,6 +35,11 @@ from tests.core.subscriptions._support import (
 )
 
 
+def wire(request) -> list[str]:
+    """The header names of a sent request, in wire order."""
+    return [key.decode() for key, _ in request.headers.raw]
+
+
 def agy_sse(*events, crlf=False):
     text = "".join(f"data: {json.dumps(e)}\n\n" for e in events)
     return text.replace("\n", "\r\n") if crlf else text
@@ -98,6 +103,8 @@ def chat(pool, body, **kwargs):
 
 def test_oauth_sign_in_accepts_callback_url_checks_state_and_stores_project(fresh_db, monkeypatch):
     monkeypatch.setattr(settings, "antigravity_client_secret", "test-agy-secret")
+    monkeypatch.setattr(settings, "antigravity_cli_version_auto_refresh", False)
+    monkeypatch.setattr(settings, "antigravity_cli_version", "1.5.20")
     owner = user()
     login = antigravity.start_login()
     assert "accounts.google.com/o/oauth2/auth" in login["auth_url"]
@@ -106,14 +113,26 @@ def test_oauth_sign_in_accepts_callback_url_checks_state_and_stores_project(fres
     def upstream(request):
         url = str(request.url)
         if "oauth2.googleapis.com/token" in url:
+            # The CLI's Go oauth2 client: Go's own User-Agent, sorted form fields, nothing else.
+            assert wire(request) == ["Host", "User-Agent", "Content-Length", "Content-Type", "Accept-Encoding"]
+            assert request.headers["User-Agent"] == "Go-http-client/1.1"
+            assert request.headers["Content-Type"] == "application/x-www-form-urlencoded"
+            assert [part.split("=")[0] for part in request.content.decode().split("&")] == [
+                "client_id", "client_secret", "code", "code_verifier", "grant_type", "redirect_uri"]
             return httpx.Response(200, json={"access_token": "at-new", "refresh_token": "rt-new", "expires_in": 3600})
         if "oauth2/v2/userinfo" in url:
+            assert wire(request) == ["Host", "User-Agent", "Authorization", "Accept-Encoding"]
+            assert request.headers["User-Agent"] == "Go-http-client/1.1"
             return httpx.Response(200, json={"id": "g-sub-1", "email": "dev@example.test"})
         if "v1internal:loadCodeAssist" in url:
             assert json.loads(request.content) == {"metadata": {"ideType": "ANTIGRAVITY"}}
-            # Cloud Code Assist serves this OAuth client only to the official CLI's User-Agent.
+            # Cloud Code Assist serves this OAuth client only to the official CLI's User-Agent,
+            # with the build id of that release, and in Go's header order.
             assert request.headers["User-Agent"] == antigravity_version.user_agent()
             assert request.headers["User-Agent"].startswith("antigravity/cli/1.5.20 (aidev_client; ")
+            assert "cl=1031873201; auth_method=consumer)" in request.headers["User-Agent"]
+            assert wire(request) == ["Host", "User-Agent", "Content-Length", "Authorization", "Content-Type", "Accept-Encoding"]
+            assert request.headers["Accept-Encoding"] == "gzip"
             return httpx.Response(
                 200,
                 json={
@@ -154,6 +173,11 @@ def test_oauth_sign_in_accepts_callback_url_checks_state_and_stores_project(fres
         "Google AI Pro",
     )
     assert extra["billing"]["windows"][0]["percent"] == 25.0
+    # The reads the CLI makes at every start follow the link, naming the project.
+    startup = [r for r in calls.requests if any(p in str(r.url) for p in ("fetchUserInfo", "fetchAdminControls", "listExperiments"))]
+    assert sorted({r.url.path for r in startup}) == [
+        "/v1internal:fetchAdminControls", "/v1internal:fetchUserInfo", "/v1internal:listExperiments"]
+    assert len(startup) == 6 and all(json.loads(r.content) == {"project": "proj-abc"} for r in startup)
 
 
 def test_oauth_refuses_unsupported_client_without_linking(fresh_db, monkeypatch):
@@ -277,13 +301,20 @@ def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool
     assert usage_of(frames)["prompt_tokens_details"]["cached_tokens"] == 5
     assert usage_of(frames)["completion_tokens_details"]["reasoning_tokens"] == 3
 
-    req = calls.requests[0]
+    req = next(r for r in calls.requests if "streamGenerateContent" in r.url.path)
     assert req.url.path == "/v1internal:streamGenerateContent"
     assert req.url.params["alt"] == "sse"
     assert req.headers["User-Agent"] == antigravity_version.user_agent()
     assert req.headers["Accept-Encoding"] == "gzip"
+    # Go's net/http wire order, and none of httpx's own default headers.
+    assert wire(req) == ["Host", "User-Agent", "Content-Length", "Authorization", "Content-Type", "Accept-Encoding"]
+    assert req.headers["Host"] and req.headers["Content-Length"] == str(len(req.content))
+    # The CLI posts the trajectory's ACLs before a conversation's first stream.
+    acl = next(r for r in calls.requests if "writeTrajectoryAcls" in r.url.path)
+    assert calls.requests.index(acl) < calls.requests.index(req)
+    assert wire(acl) == wire(req)
     sent = json.loads(req.content)
-    # agy 1.5.20's wire shape (captured 2026-11-30): the shared consumer project,
+    # agy 1.5.21's wire shape (captured 2026-12-01): the shared consumer project,
     # the effort-suffixed wire id, thinkingLevel alongside it, and the CLI's
     # envelope and request key order.
     assert sent["project"] == "proj-123"
@@ -291,30 +322,37 @@ def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool
     assert list(sent) == ["project", "requestId", "request", "model", "userAgent", "requestType"]
     assert sent["requestId"].startswith("agent/") and sent["requestId"].count("/") == 4
     assert sent["userAgent"] == "antigravity"
-    assert sent["userAgent"] == "antigravity"
     assert sent["requestType"] == "agent"
     inner = sent["request"]
     assert list(inner) == ["contents", "systemInstruction", "tools", "toolConfig", "labels", "generationConfig", "sessionId"]
-    assert inner["systemInstruction"] == {"parts": [{"text": "Be brief."}]}
+    # The CLI's systemInstruction is a user-role content.
+    assert inner["systemInstruction"] == {"role": "user", "parts": [{"text": "Be brief."}]}
     assert inner["generationConfig"]["thinkingConfig"] == {"includeThoughts": True, "thinkingLevel": "HIGH"}
     # Tool schemas go as Vertex Schema with uppercase primitive types, as the CLI sends them.
     assert inner["tools"][0]["functionDeclarations"][0]["parameters"] == {"type": "OBJECT"}
     assert inner["toolConfig"] == {"functionCallingConfig": {"mode": "ANY"}}
     labels = inner["labels"]
     assert labels["model_enum"] == "MODEL_PLACEHOLDER_M532" and labels["used_claude"] == "false"
-    assert labels["trajectory_source"] == "CORTEX_TRAJECTORY_SOURCE_CLI" and labels["last_step_index"] == "1"
+    assert labels["trajectory_source"] == "CORTEX_TRAJECTORY_SOURCE_CLI"
+    # Every user message, answer and tool step is one trajectory step: the
+    # request after a tool result continues at step 2 and its requestId ends /3.
+    assert labels["last_step_index"] == "2"
     assert labels["cascade_id"] == labels["root_cascade_id"] and labels["request_id"] == labels["trajectory_id"] + "-1"
+    assert json.loads(acl.content) == {"trajectoryId": labels["trajectory_id"]}
+    assert "last_execution_id" not in labels
     assert sent["requestId"].split("/")[1] == labels["cascade_id"] and sent["requestId"].split("/")[3] == labels["trajectory_id"]
-    assert sent["requestId"].endswith("/2") and labels["request_id"] == labels["trajectory_id"] + "-1"
+    assert sent["requestId"].endswith("/3")
     assert len(inner["sessionId"]) >= 18 and inner["sessionId"].lstrip("-").isdigit()
     model_parts = inner["contents"][1]["parts"]
     assert model_parts[0] == {"text": "plan", "thought": True, "thoughtSignature": "sig-thought"}
     assert model_parts[1]["thoughtSignature"] == "sig-call"
     assert model_parts[1]["functionCall"] == {"id": "call_1", "name": "read_file", "args": {"path": "a.py"}}
-    # Tool results are a model-role turn, as agy replays them.
+    # Tool results are a model-role turn, as agy replays them: id, name and
+    # the output-wrapped text, whatever that text is.
     assert inner["contents"][2]["role"] == "model"
     tool_resp = inner["contents"][2]["parts"][0]["functionResponse"]
-    assert tool_resp == {"id": "call_1", "name": "read_file", "response": {"ok": True}}
+    assert tool_resp == {"id": "call_1", "name": "read_file", "response": {"output": '{"ok": true}'}}
+    assert list(tool_resp) == ["id", "name", "response"]
 
 
 def test_variant_model_picks_suffixed_wire_id_and_matching_thinking_level():
@@ -338,7 +376,14 @@ def test_variant_model_picks_suffixed_wire_id_and_matching_thinking_level():
         {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "max"}, "gemini-4-neon"
     )
     assert payload["model"] == "gemini-4-neon-xhigh"
-    assert payload["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "XHIGH"
+    # The CLI sends xhigh as its numeric enum value; every other level by name.
+    assert payload["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == 100
+    assert payload["request"]["labels"]["model_enum"] == "MODEL_PLACEHOLDER_M535"
+    # Each effort variant carries its own enum.
+    low = antigravity_payload.build_generate_payload(
+        {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"}, "gemini-4-neon"
+    )
+    assert low["request"]["labels"]["model_enum"] == "MODEL_PLACEHOLDER_M534"
 
 
 def test_load_code_assist_sends_the_ide_type_enum(pool, monkeypatch):
@@ -434,6 +479,8 @@ def test_real_agy_frames_single_newline_framing_and_turn_signature_replay(pool, 
     ])
 
     def handler(req):
+        if "writeTrajectoryAcls" in str(req.url):
+            return httpx.Response(200, json={})
         body = json.loads(req.content)
         return httpx.Response(200, content=(answer_turn if body["request"]["contents"][-1]["role"] == "model" and
                                             "functionResponse" in body["request"]["contents"][-1]["parts"][0] else call_turn).encode(),
@@ -455,19 +502,37 @@ def test_real_agy_frames_single_newline_framing_and_turn_signature_replay(pool, 
             {"id": "call_476", "type": "function", "function": {"name": "read_file", "arguments": '{"Path":"/x/note.txt"}'}}]}
         body2 = {**body, "messages": body["messages"] + [assistant, {"role": "tool", "tool_call_id": "call_476", "content": "hello from a file"}]}
         result2, frames2 = chat(pool, body2)
+        # The answer turn's own signature is kept for the turn after it.
+        thinking2 = next(f["choices"][0]["delta"]["claude_thinking"] for f in frames2 if "claude_thinking" in f["choices"][0]["delta"])
 
-    assert result2.status == 200
+        # A third user turn: the answer's signature rides on the answer text part,
+        # the trajectory continues after that answer and the new message (step 2,
+        # requestId /3), and the labels name the previous turn's execution.
+        answer = {"role": "assistant", "content": "The contents are: hello", "claude_thinking": thinking2}
+        body3 = {**body, "messages": body2["messages"] + [answer, {"role": "user", "content": "thanks"}]}
+        result3, _frames3 = chat(pool, body3)
+
+    assert result2.status == 200 and result3.status == 200
     assert text_of(frames2) == "The contents are: hello"
-    sent = json.loads(calls.requests[1].content)["request"]
+    sent = calls.json_bodies("streamGenerateContent")[1]["request"]
     assert sent["contents"][1]["role"] == "model"
     assert sent["contents"][1]["parts"][0]["functionCall"]["id"] == "call_476"
     assert sent["contents"][1]["parts"][0]["thoughtSignature"] == "SIG-CALL"
     assert sent["contents"][2]["role"] == "model"
-    assert sent["contents"][2]["parts"][0]["functionResponse"]["response"] == {"output": "hello from a file"}
+    assert sent["contents"][2]["parts"][0]["functionResponse"] == {
+        "id": "call_476", "name": "read_file", "response": {"output": "hello from a file"}}
     # The answer turn's own signature is kept for the turn after it.
-    thinking2 = next(f["choices"][0]["delta"]["claude_thinking"] for f in frames2 if "claude_thinking" in f["choices"][0]["delta"])
     assert thinking2 == [{"thinking": "", "signature": "SIG-ANSWER", "after_text": True}]
     assert usage_of(frames2)["completion_tokens"] == 35 + 51
+    sent3 = calls.json_bodies("streamGenerateContent")[2]
+    assert sent3["request"]["contents"][-2] == {"role": "model", "parts": [{"text": "The contents are: hello", "thoughtSignature": "SIG-ANSWER"}]}
+    assert sent3["request"]["contents"][-1]["role"] == "user"
+    labels3 = sent3["request"]["labels"]
+    assert list(labels3)[:3] == ["cascade_id", "last_execution_id", "last_step_index"]
+    # user, tool call, tool result, answer, user: the request is step 5 of the trajectory.
+    assert labels3["last_step_index"] == "4" and labels3["request_id"].endswith("-2") and sent3["requestId"].endswith("/5")
+    # Without a session each request is its own conversation, each preceded by its ACL post.
+    assert [r.url.path for r in calls.requests].count("/v1internal:writeTrajectoryAcls") == 3
 
 
 def test_catalog_folds_variants_from_grouped_models_like_the_live_reply():
@@ -481,8 +546,8 @@ def test_catalog_folds_variants_from_grouped_models_like_the_live_reply():
             "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-low", "claude-opus-5-5-low", "claude-opus-5-5-high"]}]}],
         "models": {
             "gemini-4-neon-high": {"displayName": "Gemini 4 Neon (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 3, "model": "MODEL_PLACEHOLDER_M532"},
-            "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 100, "model": "MODEL_PLACEHOLDER_M532"},
-            "gemini-4-neon-low": {"displayName": "Gemini 4 Neon (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 1, "model": "MODEL_PLACEHOLDER_M532"},
+            "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 100, "model": "MODEL_PLACEHOLDER_M535"},
+            "gemini-4-neon-low": {"displayName": "Gemini 4 Neon (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 1, "model": "MODEL_PLACEHOLDER_M534"},
             "claude-opus-5-5-low": {"displayName": "Claude Opus 5.5 (Low)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsImages": True, "model": "MODEL_PLACEHOLDER_M400", "modelProvider": "MODEL_PROVIDER_ANTHROPIC"},
             "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsImages": True, "model": "MODEL_PLACEHOLDER_M400", "modelProvider": "MODEL_PROVIDER_ANTHROPIC"},
             # In `models` but never offered to the agent: left out.
@@ -510,6 +575,15 @@ def test_catalog_folds_variants_from_grouped_models_like_the_live_reply():
     assert neon["default_effort"] == "high"
     assert neon["max_output"] == 262144 and neon["window"] == 1048576 and neon["name"] == "Gemini 4 Neon"
     assert neon["model_enum"] == "MODEL_PLACEHOLDER_M532" and neon["model_provider"] == "MODEL_PROVIDER_GOOGLE"
+    # Each effort variant carries its own enum, which the CLI sends as labels.model_enum.
+    assert neon["variant_enum"] == {"gemini-4-neon-low": "MODEL_PLACEHOLDER_M534", "gemini-4-neon-high": "MODEL_PLACEHOLDER_M532",
+                                    "gemini-4-neon-xhigh": "MODEL_PLACEHOLDER_M535"}
+    assert by_id["claude-opus-5-5"]["variant_enum"] == {"claude-opus-5-5-low": "MODEL_PLACEHOLDER_M400", "claude-opus-5-5-high": "MODEL_PLACEHOLDER_M400"}
+    antigravity_catalog._remember_models(rows)
+    low = antigravity_payload.build_generate_payload(
+        {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"}, "gemini-4-neon"
+    )
+    assert low["request"]["labels"]["model_enum"] == "MODEL_PLACEHOLDER_M534"
     assert by_id["claude-opus-5-5"]["variant_map"] == {"low": "claude-opus-5-5-low", "medium": "claude-opus-5-5-medium", "high": "claude-opus-5-5-high"}
     assert by_id["claude-opus-5-5"]["model_enum"] == "MODEL_PLACEHOLDER_M400" and by_id["claude-opus-5-5"]["model_provider"] == "MODEL_PROVIDER_ANTHROPIC"
     assert [r["id"] for r in rows] == ["gemini-4-neon", "claude-opus-5-5"]
@@ -539,6 +613,8 @@ def test_429_respects_retry_delay_and_fails_over_and_403_tos_disables(pool, monk
     seen = []
 
     def handler(req):
+        if "streamGenerateContent" not in str(req.url):
+            return ok_stream()
         seen.append(req.headers["Authorization"])
         if len(seen) == 1:
             return httpx.Response(429, json=err429)
@@ -555,6 +631,36 @@ def test_429_respects_retry_delay_and_fails_over_and_403_tos_disables(pool, monk
         res_ban, _ = chat(pool, {"messages": [{"role": "user", "content": "hi"}]})
     assert res_ban.status == 403
     assert row(res_ban.credential_id)["disabled"] == 1
+
+
+def test_token_refresh_and_catalog_carry_the_cli_identity(pool, monkeypatch):
+    owner, _cred, _source = pool
+    stale = account("antigravity", owner, {"auth_kind": "oauth", "access_token": "at-old", "refresh_token": "rt-old",
+                                         "expires_at": iso(-60), "project_id": ""})
+
+    def handler(req):
+        url = str(req.url)
+        if "oauth2.googleapis.com/token" in url:
+            # The CLI's Go oauth2 client: Go's User-Agent, fields in sorted order.
+            assert wire(req) == ["Host", "User-Agent", "Content-Length", "Content-Type", "Accept-Encoding"]
+            assert req.headers["User-Agent"] == "Go-http-client/1.1"
+            assert [part.split("=")[0] for part in req.content.decode().split("&")] == [
+                "client_id", "client_secret", "grant_type", "refresh_token"]
+            return httpx.Response(200, json={"access_token": "at-new", "refresh_token": "rt-new", "expires_in": 3600})
+        if "fetchAvailableModels" in url:
+            assert wire(req) == ["Host", "User-Agent", "Content-Length", "Authorization", "Content-Type", "Accept-Encoding"]
+            assert req.headers["User-Agent"] == antigravity_version.user_agent()
+            # The CLI's fetchAvailableModels always names the project.
+            assert json.loads(req.content)["project"]
+            return httpx.Response(200, json={"models": {}})
+        return httpx.Response(404)
+
+    with http(handler, monkeypatch) as calls:
+        assert run(antigravity.refresh_one(row(stale)))
+        assert run(antigravity.fetch_catalog()) == list(antigravity_catalog.ANTIGRAVITY_MODELS)
+    assert extra_of(stale)["refresh_token"] == "rt-new" and extra_of(stale)["access_token"] == "at-new"
+    catalog = calls.json_bodies("fetchAvailableModels")
+    assert catalog[0] == {"project": "proj-123"} and catalog[-1] == {"project": "aicode-consumers"}
 
 
 def test_access_state_grants_owner_and_blocks_without_account(fresh_db):
@@ -622,12 +728,22 @@ def test_one_chat_keeps_the_cli_conversation_ids_across_turns(pool, monkeypatch)
         chat(pool, {"messages": [{"role": "user", "content": "one"}]}, session_id="chat-1")
         chat(pool, {"messages": [{"role": "user", "content": "one"}, {"role": "assistant", "content": "two"},
                                  {"role": "user", "content": "three"}]}, session_id="chat-1")
-    first, second = (json.loads(calls.requests[0].content), json.loads(calls.requests[1].content))
+    first, second = calls.json_bodies("streamGenerateContent")
     assert first["request"]["sessionId"] == second["request"]["sessionId"] == a["session_id"]
     assert first["request"]["labels"]["cascade_id"] == second["request"]["labels"]["cascade_id"] == a["cascade_id"]
-    assert first["request"]["labels"]["last_step_index"] == "0" and second["request"]["labels"]["last_step_index"] == "1"
-    assert first["requestId"].endswith("/1") and second["requestId"].endswith("/2")
+    assert first["request"]["labels"]["trajectory_id"] == second["request"]["labels"]["trajectory_id"] == a["trajectory_id"]
+    # The second user turn continues the trajectory after the answer and the
+    # message (agy 1.5.21: step 2, requestId /3) and names the first turn's execution.
+    assert first["request"]["labels"]["last_step_index"] == "0" and second["request"]["labels"]["last_step_index"] == "2"
+    assert first["requestId"].endswith("/1") and second["requestId"].endswith("/3")
+    execution = antigravity_payload.new_conversation("chat-1", turn=0)["execution_id"]
+    assert second["request"]["labels"]["last_execution_id"] == execution
+    assert antigravity_payload.new_conversation("chat-1", turn=1)["execution_id"] != execution
+    assert antigravity_payload.new_conversation("chat-2", turn=0)["execution_id"] != execution
     assert first["requestId"].split("/")[1] == a["cascade_id"] and first["requestId"].split("/")[3] == a["trajectory_id"]
+    # The CLI posts a trajectory's ACLs once per conversation, before its first stream.
+    assert [r.url.path for r in calls.requests] == ["/v1internal:writeTrajectoryAcls", "/v1internal:streamGenerateContent",
+                                                   "/v1internal:streamGenerateContent"]
 
 
 def test_vertex_schema_conversion_and_tool_choice_none_strips_tools():
@@ -649,6 +765,13 @@ def test_vertex_schema_conversion_and_tool_choice_none_strips_tools():
         },
         "required": ["path"],
     }
+    # Bounds pass through as Vertex Schema types them: counts as strings, numbers as numbers.
+    assert antigravity_payload._vertex_schema({"type": "string", "minLength": 1, "maxLength": 40, "pattern": "[a-z]+"}) == {
+        "type": "STRING", "minLength": "1", "maxLength": "40"}
+    assert antigravity_payload._vertex_schema({"type": "integer", "minimum": 500, "maximum": 10_000, "default": 1}) == {
+        "type": "INTEGER", "minimum": 500, "maximum": 10000}
+    assert antigravity_payload._vertex_schema({"type": "array", "minItems": 2, "maxItems": 0, "items": {"type": "string"}}) == {
+        "type": "ARRAY", "minItems": "2", "items": {"type": "STRING"}}
     tools = [{"type": "function", "function": {"name": "read_file", "parameters": schema}}]
     body = {"messages": [{"role": "user", "content": "x"}], "tools": tools}
     payload = antigravity_payload.build_generate_payload(body, "gemini-4-neon")
@@ -665,8 +788,12 @@ def test_claude_models_carry_their_own_labels_and_output_cap():
     payload = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "claude-sonnet-5-5")
     labels = payload["request"]["labels"]
     assert payload["model"] == "claude-sonnet-5-5-high"
-    assert labels["model_enum"] == "MODEL_PLACEHOLDER_M403"
+    assert labels["model_enum"] == "MODEL_PLACEHOLDER_M405"
     assert labels["used_claude"] == labels["used_claude_conservative"] == labels["used_non_gemini_model"] == "true"
     assert payload["request"]["generationConfig"] == {"maxOutputTokens": 128000, "thinkingConfig": {"includeThoughts": True, "thinkingLevel": "HIGH"}}
+    low = antigravity_payload.build_generate_payload(
+        {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"}, "claude-sonnet-5-5"
+    )
+    assert low["model"] == "claude-sonnet-5-5-low" and low["request"]["labels"]["model_enum"] == "MODEL_PLACEHOLDER_M403"
     gemini = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "gemini-4-neon")
     assert gemini["request"]["generationConfig"]["maxOutputTokens"] == 262144

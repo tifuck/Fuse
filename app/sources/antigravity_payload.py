@@ -1,7 +1,7 @@
 """Antigravity request shaping: OpenAI chat bodies -> Cloud Code Assist payloads.
 
 Mirrors the Antigravity CLI's `v1internal:streamGenerateContent` request
-byte for byte (captured from agy 1.5.20): the same envelope fields in the
+byte for byte (captured from agy 1.5.21): the same envelope fields in the
 same order (`project`, `requestId`, `request`, `model`, `userAgent`,
 `requestType`), a `request` whose keys follow the CLI's order
 (`contents`, `systemInstruction`, `tools`, `labels`, `generationConfig`,
@@ -29,11 +29,13 @@ ENVELOPE_USER_AGENT = "antigravity"
 REQUEST_TYPE = "agent"
 TRAJECTORY_SOURCE = "CORTEX_TRAJECTORY_SOURCE_CLI"
 _THINKING_OFF = frozenset({"none", "off", "disabled"})
+# The CLI sends the named levels as strings and xhigh as its numeric enum
+# value (100), the one its own proto has no name for.
 _LEVEL_MAP = {
     "low": "LOW",
     "medium": "MEDIUM",
     "high": "HIGH",
-    "xhigh": "XHIGH",
+    "xhigh": 100,
     "max": "MAX",
 }
 # JSON Schema primitive -> Vertex Schema type (uppercase), as the CLI sends them.
@@ -44,8 +46,8 @@ _VERTEX_TYPES = {
 
 
 def _headers(access_token: str, *, accept: str | None = None) -> dict[str, str]:
-    """The CLI's header set, in its order: Go's net/http writes Host and
-    Content-Length itself, then these four."""
+    """The CLI's header set. `wire_headers` puts it on the request in Go's
+    net/http order (Host, User-Agent, Content-Length, then the rest)."""
     headers = {"User-Agent": user_agent()}
     if accept:
         headers["Accept"] = accept
@@ -53,6 +55,21 @@ def _headers(access_token: str, *, accept: str | None = None) -> dict[str, str]:
     headers["Content-Type"] = "application/json"
     headers["Accept-Encoding"] = "gzip"
     return headers
+
+
+def wire_headers(headers, host: str, body_len: int | None) -> list[tuple[str, str]]:
+    """The exact header list Go's net/http puts on the wire for this request:
+    `Host`, `User-Agent`, `Content-Length` (when there is a body), then the
+    remaining headers as set, then `Accept-Encoding`, which the transport adds
+    last. Assigning this to `request.headers` replaces httpx's own defaults
+    (`Accept: */*`, `Connection: keep-alive`) that the CLI never sends."""
+    pairs = [(k, v) for k, v in headers.items() if k.lower() not in ("host", "user-agent", "content-length", "accept-encoding")]
+    out = [("Host", host), ("User-Agent", headers["User-Agent"])]
+    if body_len is not None:
+        out.append(("Content-Length", str(body_len)))
+    out.extend(pairs)
+    out.append(("Accept-Encoding", "gzip"))
+    return out
 
 
 def _chat_headers(access_token: str) -> dict[str, str]:
@@ -130,18 +147,8 @@ def _parse_args(raw) -> dict:
 
 
 def _tool_response_object(content) -> dict:
-    if isinstance(content, dict):
-        return content
-    text = _text_of(content)
-    if text:
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                return parsed
-            return {"result": parsed}
-        except json.JSONDecodeError:
-            return {"output": text}
-    return {"output": ""}
+    """The CLI wraps every tool result as `{"output": <text>}`, whatever the text is."""
+    return {"output": _text_of(content)}
 
 
 def _append_turn(contents: list[dict], role: str, parts: list[dict], *, merge: bool = True) -> None:
@@ -159,6 +166,15 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
     contents: list[dict] = []
     # Map tool_call_id -> function name so tool responses always carry a name.
     tool_names: dict[str, str] = {}
+    responses: list[dict] | None = None
+
+    def flush_responses() -> None:
+        # The CLI's tool step is one model turn holding every functionResponse of
+        # that step, so consecutive tool results share a turn.
+        nonlocal responses
+        if responses:
+            _append_turn(contents, "model", responses, merge=False)
+        responses = None
 
     for msg in body.get("messages") or []:
         if not isinstance(msg, dict):
@@ -170,13 +186,17 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
                 system_parts.append({"text": txt})
             continue
         if role == "user":
+            flush_responses()
             parts = _user_parts(msg.get("content"))
             _append_turn(contents, "user", parts or [{"text": ""}])
             continue
         if role == "assistant":
+            flush_responses()
             parts: list[dict] = []
+            text_at: list[int] = []
             stored = msg.get("claude_thinking") if isinstance(msg.get("claude_thinking"), list) else []
             call_sigs: dict[str, str] = {}
+            answer_sig = ""
             for block in stored:
                 if not isinstance(block, dict):
                     continue
@@ -186,10 +206,16 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
                     call_sigs[cid] = sig
                     continue
                 txt = str(block.get("thinking") or block.get("text") or "")
-                if sig:
+                if not sig:
+                    continue
+                if txt:
                     parts.append({"text": txt, "thought": True, "thoughtSignature": sig})
+                else:
+                    # The answer turn's signature rides on its last text part.
+                    answer_sig = sig
             text = _text_of(msg.get("content"))
             if text:
+                text_at.append(len(parts))
                 parts.append({"text": text})
             for idx, tc in enumerate(msg.get("tool_calls") or []):
                 if not isinstance(tc, dict):
@@ -205,7 +231,14 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
                     # The signature rides on the functionCall part itself (agy's replay shape).
                     fc_part["thoughtSignature"] = call_sigs[cid]
                 parts.append(fc_part)
-            _append_turn(contents, "model", parts)
+            if answer_sig:
+                if text_at:
+                    parts[text_at[-1]]["thoughtSignature"] = answer_sig
+                else:
+                    parts.append({"text": "", "thoughtSignature": answer_sig})
+            # The CLI keeps the tool-result turn and the answer after it as two model turns.
+            after_responses = bool(contents) and contents[-1]["role"] == "model" and all("functionResponse" in p for p in contents[-1]["parts"])
+            _append_turn(contents, "model", parts, merge=not after_responses)
             continue
         if role == "tool":
             # Tool results go back as a model-role turn holding functionResponse parts.
@@ -213,11 +246,12 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
             name = str(msg.get("name") or tool_names.get(cid) or "tool").strip()
             fr: dict = {"name": name, "response": _tool_response_object(msg.get("content"))}
             if cid:
-                fr["id"] = cid
-            # agy keeps the function call and its response as separate model turns.
-            _append_turn(contents, "model", [{"functionResponse": fr}], merge=False)
+                fr = {"id": cid, **fr}
+            responses = (responses or []) + [{"functionResponse": fr}]
 
-    system_instruction = {"parts": system_parts} if system_parts else None
+    flush_responses()
+    # The CLI's systemInstruction is a user-role content with one text part.
+    system_instruction = {"role": "user", "parts": system_parts} if system_parts else None
     return system_instruction, contents
 
 
@@ -241,6 +275,14 @@ def _vertex_schema(schema: dict) -> dict:
         out["nullable"] = True
     if out["type"] == "ARRAY" and isinstance(schema.get("items"), dict):
         out["items"] = _vertex_schema(schema["items"])
+    # Bounds as Vertex Schema types them: counts are strings, numbers stay numbers.
+    for key, name in (("minimum", "minimum"), ("maximum", "maximum")):
+        if isinstance(schema.get(key), (int, float)) and not isinstance(schema[key], bool):
+            out[name] = schema[key]
+    for key, name in (("minLength", "minLength"), ("maxLength", "maxLength"), ("minItems", "minItems"), ("maxItems", "maxItems")):
+        raw = schema.get(key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            out[name] = str(int(raw))
     if out["type"] == "OBJECT":
         props = schema.get("properties")
         if isinstance(props, dict) and props:
@@ -305,26 +347,63 @@ def _requested_effort(body: dict) -> str:
     return str(raw or "").strip().lower()
 
 
-def new_conversation(seed: str | None = None) -> dict:
+def new_conversation(seed: str | None = None, *, turn: int | None = None) -> dict:
     """The per-conversation identifiers the CLI derives once and reuses:
     `cascade_id`/`root_cascade_id` (the conversation), `trajectory_id`
-    (its first step) and `sessionId` (a stable int64).
+    (its first step) and `sessionId` (a stable int64). `execution_id` names
+    one user turn (`turn`, 0-based) of that conversation: from the second
+    user turn on, the CLI's labels carry the previous turn's id as
+    `last_execution_id`.
 
     With a seed (Fuse's chat session id) they are derived from it with HMAC,
     so every turn of one chat carries the same ids without storing them, and
     a request without a session gets fresh random ones like a new CLI run."""
+    def _derive(label: str) -> bytes:
+        return hmac.new(settings.app_secret.encode(), f"antigravity:{seed}:{label}".encode(), hashlib.sha256).digest()
+
     def _uuid(label: str) -> str:
         if not seed:
             return str(uuid.uuid4())
-        digest = hmac.new(settings.app_secret.encode(), f"antigravity:{seed}:{label}".encode(), hashlib.sha256).digest()
-        return str(uuid.UUID(bytes=digest[:16], version=4))
+        return str(uuid.UUID(bytes=_derive(label)[:16], version=4))
 
     def _int64(label: str) -> str:
         if not seed:
             return str(uuid.uuid4().int >> 1)
-        digest = hmac.new(settings.app_secret.encode(), f"antigravity:{seed}:{label}".encode(), hashlib.sha256).digest()
-        return str(int.from_bytes(digest[:8], "big", signed=True))
-    return {"cascade_id": _uuid("cascade"), "trajectory_id": _uuid("trajectory"), "session_id": _int64("session"), "step": 0}
+        return str(int.from_bytes(_derive(label)[:8], "big", signed=True))
+
+    conv = {"cascade_id": _uuid("cascade"), "trajectory_id": _uuid("trajectory"), "session_id": _int64("session"), "step": 0}
+    if turn is not None:
+        conv["execution_id"] = _uuid(f"execution:{turn}")
+    return conv
+
+
+def trajectory_steps(body: dict) -> tuple[int, int, int]:
+    """Where this request sits in the CLI's trajectory: every user message,
+    model answer and tool step is one step, so the model request comes after
+    the last of them (`last_step_index`); `requests` counts the earlier model
+    requests (`request_id` suffix) and `turns` the user turns so far.
+
+    Captured from agy 1.5.21: first request 0/0, after one tool step 2/1,
+    after two 4/2; the second user turn of a conversation continues at 2/1."""
+    step = -1
+    requests = turns = 0
+    pending_tool_step = False
+    for msg in body.get("messages") or []:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or "").strip().lower()
+        if role == "user":
+            step += 1
+            turns += 1
+            pending_tool_step = False
+        elif role == "assistant":
+            step += 1
+            requests += 1
+            pending_tool_step = False
+        elif role == "tool" and not pending_tool_step:
+            step += 1
+            pending_tool_step = True
+    return max(step, 0), requests, turns
 
 
 def build_generate_payload(
@@ -340,8 +419,9 @@ def build_generate_payload(
 
     conversation: new_conversation() state for this chat (created when absent,
     so a stateless request still looks like a first turn). step_index: the
-    model turn this request continues (0 for a fresh conversation); the CLI
-    counts model steps as 0, 2, 3, ... in `labels.last_step_index`."""
+    trajectory step this request follows (0 for a fresh conversation), else
+    it is read off the messages; the CLI's `last_step_index` is that step and
+    its requestId ends one past it."""
     meta = _meta_for(model)
     allowed_efforts = efforts_for(model)
     raw_effort = _requested_effort(body)
@@ -357,7 +437,9 @@ def build_generate_payload(
     conv.setdefault("trajectory_id", str(uuid.uuid4()))
     conv.setdefault("session_id", str(uuid.uuid4().int >> 1))
     conv.setdefault("step", 0)
-    step = int(step_index if step_index is not None else conv.get("step") or 0)
+    step, requests, turns = trajectory_steps(body)
+    if step_index is not None:
+        step = int(step_index)
 
     system_instruction, contents = convert_messages(body)
     inner: dict = {"contents": contents}
@@ -381,18 +463,25 @@ def build_generate_payload(
 
     provider = str(meta.get("model_provider") or "")
     used_claude = provider == "MODEL_PROVIDER_ANTHROPIC"
-    inner["labels"] = {
-        "cascade_id": conv["cascade_id"],
+    # fetchAvailableModels names each effort variant with its own enum.
+    variant_enums = meta.get("variant_enum") if isinstance(meta.get("variant_enum"), dict) else {}
+    model_enum = str(variant_enums.get(wire_model) or meta.get("model_enum") or "")
+    labels: dict = {"cascade_id": conv["cascade_id"]}
+    if turns > 1 and conv.get("execution_id"):
+        # A continued conversation names the previous user turn's execution.
+        labels["last_execution_id"] = str(conv["execution_id"])
+    labels.update({
         "last_step_index": str(step),
-        "model_enum": str(meta.get("model_enum") or ""),
-        "request_id": f"{conv['trajectory_id']}-{step}",
+        "model_enum": model_enum,
+        "request_id": f"{conv['trajectory_id']}-{requests}",
         "root_cascade_id": conv["cascade_id"],
         "trajectory_id": conv["trajectory_id"],
         "trajectory_source": TRAJECTORY_SOURCE,
         "used_claude": "true" if used_claude else "false",
         "used_claude_conservative": "true" if used_claude else "false",
         "used_non_gemini_model": "true" if used_claude else "false",
-    }
+    })
+    inner["labels"] = labels
 
     gen_cfg: dict = {}
     if isinstance(body.get("temperature"), (int, float)) and not isinstance(body["temperature"], bool):

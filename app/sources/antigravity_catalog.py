@@ -40,27 +40,40 @@ _VARIANTS = {
 
 
 def _seed(name: str, base: str, levels: tuple[str, ...], default: str = "high", window: int = 1_048_576,
-           model_enum: str = "", provider: str = "MODEL_PROVIDER_GOOGLE", max_output: int = 262_144) -> dict:
+           model_enum: str = "", provider: str = "MODEL_PROVIDER_GOOGLE", max_output: int = 262_144,
+           variant_enums: dict[str, str] | None = None) -> dict:
     return {
         "name": name, "window": window, "max_output": max_output,
         "efforts": levels, "default_effort": default,
         "supports_images": True, "supports_thinking": True,
         "variant_map": {lvl: f"{base}-{lvl}" for lvl in levels},
-        # fetchAvailableModels names each model this way; the CLI sends it as labels.model_enum.
+        # fetchAvailableModels names each variant with its own enum (the CLI's labels.model_enum).
+        "variant_enum": dict(variant_enums or {}),
+        # The base's enum: the variant the catalog row was read from.
         "model_enum": model_enum, "model_provider": provider,
     }
 
 
 ANTIGRAVITY_MODEL_META: dict[str, dict] = {
-    "gemini-4-neon": _seed("Gemini 4 Neon", "gemini-4-neon", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M532"),
-    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M437"),
-    "gemini-4-hydrogen": _seed("Gemini 4 Hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M525"),
+    "gemini-4-neon": _seed("Gemini 4 Neon", "gemini-4-neon", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M532",
+                           variant_enums={"gemini-4-neon-low": "MODEL_PLACEHOLDER_M534", "gemini-4-neon-medium": "MODEL_PLACEHOLDER_M533",
+                                          "gemini-4-neon-high": "MODEL_PLACEHOLDER_M532", "gemini-4-neon-xhigh": "MODEL_PLACEHOLDER_M535"}),
+    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M427",
+                            variant_enums={"gemini-4-carbon-low": "MODEL_PLACEHOLDER_M438", "gemini-4-carbon-medium": "MODEL_PLACEHOLDER_M437",
+                                           "gemini-4-carbon-high": "MODEL_PLACEHOLDER_M427"}),
+    "gemini-4-hydrogen": _seed("Gemini 4 Hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M525",
+                              variant_enums={"gemini-4-hydrogen-low": "MODEL_PLACEHOLDER_M527", "gemini-4-hydrogen-medium": "MODEL_PLACEHOLDER_M526",
+                                             "gemini-4-hydrogen-high": "MODEL_PLACEHOLDER_M525", "gemini-4-hydrogen-xhigh": "MODEL_PLACEHOLDER_M528"}),
     "gemini-4-argon": _seed("Gemini 4 Argon", "gemini-4-argon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M419", max_output=65_536),
     "gemini-3.8-flash": _seed("Gemini 3.8 Flash", "gemini-3.8-flash", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M318", max_output=65_536),
-    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M400",
-                           provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
-    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M403",
-                             provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
+    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high"),
+                           variant_enums={"claude-opus-5-5-low": "MODEL_PLACEHOLDER_M400", "claude-opus-5-5-medium": "MODEL_PLACEHOLDER_M401",
+                                          "claude-opus-5-5-high": "MODEL_PLACEHOLDER_M402"},
+                           model_enum="MODEL_PLACEHOLDER_M400", provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
+    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high"),
+                             variant_enums={"claude-sonnet-5-5-low": "MODEL_PLACEHOLDER_M403", "claude-sonnet-5-5-medium": "MODEL_PLACEHOLDER_M404",
+                                            "claude-sonnet-5-5-high": "MODEL_PLACEHOLDER_M405"},
+                             model_enum="MODEL_PLACEHOLDER_M403", provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
 }
 
 _catalog_meta: dict[str, dict] = {}
@@ -286,6 +299,9 @@ def parse_available_models(data: dict) -> list[dict]:
             "supports_thinking": supports_thinking or bool(variants),
             "thinking_budget": thinking_budget,
             "variant_map": dict(variants or {}),
+            # The CLI sends the effort variant's own enum as labels.model_enum.
+            "variant_enum": {wire: str((eligible.get(wire) or {}).get("model") or "") for wire in (variants or {}).values()
+                             if isinstance(eligible.get(wire), dict) and (eligible[wire].get("model") or eligible[wire].get("model_enum"))},
             "model_enum": str(details.get("model") or ""),
             # Only non-Google entries carry modelProvider (Anthropic for Claude).
             "model_provider": str(details.get("modelProvider") or details.get("model_provider") or "MODEL_PROVIDER_GOOGLE"),

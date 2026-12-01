@@ -29,6 +29,7 @@ def _backend_state(monkeypatch):
         monkeypatch.setattr(mod, "_models_cache", None)
     monkeypatch.setattr(kimi, "_catalog_meta", {})
     monkeypatch.setattr(antigravity_catalog, "_catalog_meta", {})
+    monkeypatch.setattr(antigravity, "_announced", {})
     monkeypatch.setattr(claude_catalog, "_catalog_meta", {})
     monkeypatch.setattr(chatgpt_catalog, "_levels", {})
     monkeypatch.setattr(chatgpt_catalog, "_all_turns", set())

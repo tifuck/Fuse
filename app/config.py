@@ -254,10 +254,11 @@ class Settings(BaseSettings):
     antigravity_userinfo_url: str = "https://www.googleapis.com/oauth2/v2/userinfo"
     antigravity_redirect_uri: str = "https://antigravity.google/oauth-callback"
     antigravity_api_base: str = "https://daily-cloudcode-pa.googleapis.com"
-    antigravity_cli_version: str = "1.5.20"
+    antigravity_cli_version: str = "1.5.21"
     antigravity_cli_version_auto_refresh: bool = True
-    # The CLI binary's build id (cl= in its User-Agent); not checked by the server.
-    antigravity_cli_build: str = "1031873201"
+    # Fallback build id (cl= in the User-Agent) for a release without a known one;
+    # antigravity_version.BUILDS maps each known version to its own.
+    antigravity_cli_build: str = "1033148117"
 
     @field_validator("app_secret")
     @classmethod
