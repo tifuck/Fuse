@@ -86,7 +86,7 @@ html[data-chat-console="true"] body.is-settings .settings-bar .chat-history-togg
 }
 /* A phone: the rail and the account menu fill the screen, so larger text in tighter rows. */
 @media (max-width: 800px) {
-  html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { min-height: 2.25rem; font-size: 1.25rem; }
+  html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { min-height: 1.875rem; font-size: 1.25rem; line-height: 1.2; }
   html[data-chat-console="true"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.875rem; }
 }
 
