@@ -433,7 +433,7 @@ function fillUsage(pool) {
     // Another usable account: a click moves the chat there. While a switch
     // waits, a click on the account in use cancels it.
     const stay = a.status === "current" && pool.next;
-    const pick = !saving && (a.status === "ready" || a.status === "full" || stay)
+    const pick = !saving && (a.status === "ready" || a.status === "full" || a.status === "limit" || stay)
       ? ` data-pool-switch="${Number(a.id)}" role="button" tabindex="0" title="${stay ? "Stay on this account" : "Use this account for this chat (its prompt cache starts cold)"}"` : "";
     return line(who, pct, meta, ` data-status="${escapeHtml(a.status)}"${pick}`, money(a.balance));
   };

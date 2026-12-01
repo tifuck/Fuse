@@ -449,3 +449,36 @@ def test_the_chat_page_asks_for_a_meter_only_for_providers_that_can_have_one():
     # A pool, OpenRouter's key, a key preset with a balance route: preview answers.
     assert [_pool_family(kind) for kind in ("claude", "openrouter", "deepseek")] == [True, True, True]
     assert _pool_family("llama") is False
+
+
+def test_switching_to_a_limit_cooled_account_lifts_only_its_limit_cooldown(fresh_db, monkeypatch):
+    from app import chats
+
+    me = user("me@core.test")
+    first = pool_account("claude", me, _claude(0, 100))
+    second = pool_account("claude", me, _claude(0, 28))
+    src = claude.ClaudeSource({"id": pool_policy.source_id("claude"), "name": "Claude"}, {}, [])
+
+    async def pick(model, *, user_id=None, access=None, ignore_prefs=False):
+        return src, "claude-opus-5-5"
+
+    import app.sources as sources
+    monkeypatch.setattr(sources, "pick", pick)
+    monkeypatch.setattr(pool_session, "persist", False)
+    model = "claude/claude-opus-5-5"
+    pool_pick.note_failure(second, cooldown_seconds=3600, limit=True)
+    # Before switching, the limit cooldown benches second behind first.
+    assert asyncio.run(pool_badge.preview(me, model))["id"] == first
+
+    # Switching in an unsent chat lifts the limit cooldown so preview and the next pick use second.
+    view = asyncio.run(pool_badge.switch(me, model, None, second))
+    assert view["id"] == second and view["preview"] is True
+    assert not pool_pick._limit_cooldown(second)
+    assert asyncio.run(pool_badge.preview(me, model))["id"] == second
+
+    # Same on an existing thread, while a hard cooldown stays intact.
+    thread = chats.create_thread(me, model=model)["id"]
+    pool_pick.note_failure(second, cooldown_seconds=3600, limit=True)
+    pool_pick.note_failure(second, cooldown_seconds=120)
+    asyncio.run(pool_badge.switch(me, model, thread, second))
+    assert not pool_pick._limit_cooldown(second) and pool_pick._hard_cooldown(second)
