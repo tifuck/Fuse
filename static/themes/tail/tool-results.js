@@ -302,9 +302,28 @@ function consoleCommandHtml(trace) {
 // A failed run's error, short enough for its row: a syntax error names its
 // line, anything else is its first line, cut.
 function codeErrorShort(text) {
-    const line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
-    const at = line.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
-    return at ? `${at[2]} on line ${at[1]}` : deps.toolText(line.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
+    let line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
+    line = line.replace(/^Error:\s*/i, "").trim();
+    const at = line.match(/^line (\d+): (\w*Error)\b/);
+    if (at) return `${at[2]} on line ${at[1]}`;
+    const shExit = line.match(/^sh\s+[\s\S]*?:\s*exited\s+(-?\d+)\b/i);
+    if (shExit) return `exit ${shExit[1]}`;
+    const shStatus = line.match(/^sh\s+[\s\S]*?:\s*ended with status (\S+)/i);
+    if (shStatus) return shStatus[1] === "timed_out" ? "timed out" : shStatus[1].replaceAll("_", " ");
+    const toolLead = line.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|scratch|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
+    if (toolLead) {
+      const arg = toolLead[1].trim();
+      line = toolLead[2].trim();
+      if (arg && line.startsWith(`${arg}:`)) line = line.slice(arg.length + 1).trim();
+    }
+    const onlyExit = line.match(/^\(?exit(?:ed|\s+code)?\s+(-?\d+)\)?$/i);
+    if (onlyExit) return `exit ${onlyExit[1]}`;
+    line = line.replace(/\s*\(exit\s+-?\d+\)\s*$/i, "").trim();
+    if (line.length > 48) {
+      const semi = line.indexOf("; ");
+      if (semi >= 12 && semi <= 48) line = line.slice(0, semi);
+    }
+    return deps.toolText(line, 48);
   }
 
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {

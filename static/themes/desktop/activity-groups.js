@@ -484,9 +484,29 @@ function scriptRowHtml(item, live, openMap) {
     // Steps, as the summary line counts them; a syntax error names its line.
     const steps = `${total} ${total === 1 ? "step" : "steps"}`;
     const notRun = deps.ccNotRun(trace);
-    const error = String(notRun.replace(/^Not run: /, "") || trace.error || "failed").split("\n")[0];
-    const at = error.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
-    const why = at ? `${at[2]} on line ${at[1]}` : deps.ccClip(error.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
+    const error = String(notRun.replace(/^Not run: /, "") || trace.error || "failed").split("\n")[0].replace(/^Error:\s*/i, "").trim();
+    const at = error.match(/^line (\d+): (\w*Error)\b/);
+    const shExit = error.match(/^sh\s+[\s\S]*?:\s*exited\s+(-?\d+)\b/i);
+    const shStatus = error.match(/^sh\s+[\s\S]*?:\s*ended with status (\S+)/i);
+    let why = at ? `${at[2]} on line ${at[1]}`
+      : shExit ? `exit ${shExit[1]}`
+      : shStatus ? (shStatus[1] === "timed_out" ? "timed out" : shStatus[1].replaceAll("_", " "))
+      : error;
+    if (!at && !shExit && !shStatus) {
+      const toolLead = why.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|scratch|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
+      if (toolLead) {
+        const arg = toolLead[1].trim();
+        why = toolLead[2].trim();
+        if (arg && why.startsWith(`${arg}:`)) why = why.slice(arg.length + 1).trim();
+      }
+      const onlyExit = why.match(/^\(?exit(?:ed|\s+code)?\s+(-?\d+)\)?$/i);
+      why = onlyExit ? `exit ${onlyExit[1]}` : why.replace(/\s*\(exit\s+-?\d+\)\s*$/i, "").trim();
+      if (why.length > 48) {
+        const semi = why.indexOf("; ");
+        if (semi >= 12 && semi <= 48) why = why.slice(0, semi);
+      }
+      why = deps.ccClip(why, 48);
+    }
     const end = presentation.failed ? `failed: ${why}` : presentation.interrupted ? "stopped" : "";
     const result = `${presentation.failed && !total ? "" : `<span>${deps.escapeHtml(steps)}</span>`}${end ? `<span class="dk-script-end">${deps.escapeHtml(end)}</span>` : ""}`;
     // No description: the code's first line says what it is, as in Console.

@@ -357,16 +357,37 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     ccTokens: String,
     toolText: (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s),
   });
-  const base = { name: 'run_code', code: 'await edit()', error: 'search_replace a.py: identical', output: 'Error: identical\n  at line 1' };
+  const base = { name: 'run_code', code: 'await edit()', error: 'search_replace a.py: old_string and new_string are identical; nothing changed', output: 'Error: identical\n  at line 1' };
   const failedPres = { state: 'error', running: false, failed: true, interrupted: false };
   const withFailedChild = consoleCodeFold(base, failedPres, [
     { key: 'c0', trace: { name: 'search_replace', path: 'a.py', status: 'error', error: 'identical', output: 'Error: identical' } },
   ], false, {}, 'k0');
-  assert.match(withFailedChild.status, /^Error: .*1 call/);
+  assert.equal(withFailedChild.status, '1 call: edited 1 file · Error: old_string and new_string are identical');
   assert.equal(withFailedChild.openStatus, '1 call: edited 1 file');
   assert.doesNotMatch(withFailedChild.full, />Error<\/span>\(/);
 
+  const grepMissing = consoleCodeFold(
+    { ...base, error: 'Error: grep /tmp/fuse/c-1/js.log: /tmp/fuse/c-1/js.log: No such file or directory (exit 2)' },
+    failedPres,
+    [
+      { key: 'c0', trace: { name: 'run_terminal_command', status: 'done', command: 'echo hi' } },
+      { key: 'c1', trace: { name: 'grep', path: '/tmp/fuse/c-1/js.log', status: 'error', error: '/tmp/fuse/c-1/js.log: No such file or directory (exit 2)' } },
+    ],
+    false, {}, 'k2',
+  );
+  assert.equal(grepMissing.status, '2 calls: ran 1 shell command, searched for 1 pattern · Error: No such file or directory');
+  assert.equal(grepMissing.openStatus, '2 calls: ran 1 shell command, searched for 1 pattern');
+
+  const shFailed = consoleCodeFold(
+    { ...base, error: 'Error: sh scripts/test.sh js: exited 1' },
+    failedPres,
+    [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'error', command: 'scripts/test.sh js', exit_code: 1 } }],
+    false, {}, 'k3',
+  );
+  assert.equal(shFailed.status, '1 call: ran 1 shell command · Error: exit 1');
+
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
+  assert.equal(scriptOnly.status, 'Error: SyntaxError on line 1');
   assert.equal(scriptOnly.openStatus, undefined);
   assert.match(scriptOnly.full, />Error<\/span>\(2 lines\)/);
 });

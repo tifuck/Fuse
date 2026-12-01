@@ -315,8 +315,12 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const errorLine = String(notRun || trace.error || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
     const moved = `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`;
-    // How it ended comes first, as on every other row, so a cut line keeps it.
-    const ended = (cls, text) => `<span class="chat-console-codeerr${cls}">${text}</span>${callsHtml ? `<span class="chat-console-dim"> · </span>${callsHtml}` : ""}`;
+    // Calls come first, then a short summarized error/stopped tag behind them;
+    // CSS keeps the trailing tag visible on narrow screens while the call list
+    // ellipsizes.
+    const ended = (cls, text) => callsHtml
+      ? `<span class="chat-console-codesum">${callsHtml}</span><span class="chat-console-codeend"><span class="chat-console-dim"> · </span><span class="chat-console-codeerr${cls}">${text}</span></span>`
+      : `<span class="chat-console-codeerr${cls}">${text}</span>`;
     const statusHtml = deps.ccStartedOnly(trace, presentation) ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? ended("", `Error: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
@@ -374,9 +378,10 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       (value && !failed ? `<div class="chat-console-codetree is-value">${value}</div>` : "") +
       (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>`,
         `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`, "done")}</div>` : "");
-    // Opened, a failed script drops its top-line Error prefix so the error
-    // shows only on the failing call's own line.
-    const openStatusHtml = failed && callsHtml && items.length ? callsHtml : "";
+    // Opened, a failed or interrupted script drops its top-line outcome tag
+    // when the calls underneath carry it.
+    const interruptedCall = interrupted && items.some((item) => item.state === "interrupted");
+    const openStatusHtml = ((failed && items.length) || interruptedCall) && callsHtml ? callsHtml : "";
     return {
       status: statusHtml.replace(/<[^>]*>/g, ""),
       statusHtml,
@@ -386,12 +391,32 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     };
   }
 
-// A failed run's error, short enough for its row: a syntax error names its
-// line, anything else is its first line, cut.
+// A failed run's error, short enough to sit after the call summary: a syntax
+// error names its line, shell exits read "exit N", tool errors drop their
+// leading tool/path prefix and trailing "(exit N)".
 function codeErrorShort(text) {
-    const line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
-    const at = line.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
-    return at ? `${at[2]} on line ${at[1]}` : deps.toolText(line.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 160);
+    let line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
+    line = line.replace(/^Error:\s*/i, "").trim();
+    const at = line.match(/^line (\d+): (\w*Error)\b/);
+    if (at) return `${at[2]} on line ${at[1]}`;
+    const shExit = line.match(/^sh\s+[\s\S]*?:\s*exited\s+(-?\d+)\b/i);
+    if (shExit) return `exit ${shExit[1]}`;
+    const shStatus = line.match(/^sh\s+[\s\S]*?:\s*ended with status (\S+)/i);
+    if (shStatus) return shStatus[1] === "timed_out" ? "timed out" : shStatus[1].replaceAll("_", " ");
+    const toolLead = line.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|scratch|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
+    if (toolLead) {
+      const arg = toolLead[1].trim();
+      line = toolLead[2].trim();
+      if (arg && line.startsWith(`${arg}:`)) line = line.slice(arg.length + 1).trim();
+    }
+    const onlyExit = line.match(/^\(?exit(?:ed|\s+code)?\s+(-?\d+)\)?$/i);
+    if (onlyExit) return `exit ${onlyExit[1]}`;
+    line = line.replace(/\s*\(exit\s+-?\d+\)\s*$/i, "").trim();
+    if (line.length > 48) {
+      const semi = line.indexOf("; ");
+      if (semi >= 12 && semi <= 48) line = line.slice(0, semi);
+    }
+    return deps.toolText(line, 48);
   }
 
 // One row of a tree of calls (run_code's, or a summary line's once opened):
