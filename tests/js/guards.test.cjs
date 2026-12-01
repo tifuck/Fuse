@@ -396,7 +396,7 @@ test('a context edit queued behind a failed save is still saved', async () => {
 
 test('a redo started before switching chats does not rewrite the chat opened meanwhile', async () => {
   let patched = 0;
-  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null,
+  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null, saveChain: Promise.resolve(),
     redoStack: [[{ id: 'u', role: 'user', content: 'b redo' }]] });
   const undo = createUndo(deps({
     net: stub({ requireLive: () => true, api: async () => { patched += 1; return {}; } }),
@@ -410,7 +410,7 @@ test('a redo started before switching chats does not rewrite the chat opened mea
 
 test('a redo with no chat switch rewrites its own chat', async () => {
   let patched = 0;
-  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null,
+  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null, saveChain: Promise.resolve(),
     redoStack: [[{ id: 'u', role: 'user', content: 'a redo' }]], undoStack: [] });
   const undo = createUndo(deps({
     net: stub({ requireLive: () => true, api: async () => { patched += 1; return {}; } }),
@@ -424,7 +424,7 @@ test('a redo with no chat switch rewrites its own chat', async () => {
 
 test('a redo drains a turn queued while it was in flight', async () => {
   let drained = 0;
-  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null, streaming: false,
+  Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null, saveChain: Promise.resolve(), streaming: false,
     redoStack: [[{ id: 'u', role: 'user', content: 'a redo' }]], undoStack: [] });
   const undo = createUndo(deps({
     net: stub({ requireLive: () => true, api: async () => ({}) }),
@@ -471,7 +471,7 @@ test('the transcript flushes only the newest queued tool paint, once, and only i
 
 
 const undoRows = (...ids) => ids.map((id) => ({ id, role: id.startsWith('a') || id === 'wa' ? 'assistant' : 'user', content: id, ...(id === 'wu' ? { auto: true } : {}) }));
-const undoState = (rows) => Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null,
+const undoState = (rows) => Object.assign(S, { currentId: 'a', generation: 1, sending: false, loading: false, partialTranscript: false, activeRun: null, saveChain: Promise.resolve(),
   streaming: false, undoStack: [], redoStack: [], messages: rows, input: { value: '' }, drafts: new Map(), composerVersion: 0, serverRevision: 7,
   saveChain: Promise.resolve() });
 
