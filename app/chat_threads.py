@@ -450,10 +450,15 @@ def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
         )
     running = {int(r["thread_id"]) for r in db.fetchall(_THREAD_RUNNING_IDS_SQL, (user_id, user_id))
                if r["thread_id"] is not None} if rows else set()
+    # A permission card waiting for the user: the sidebar marks its row.
+    waiting = {int(r["thread_id"]) for r in db.fetchall(
+        "SELECT DISTINCT thread_id FROM chat_permission_asks WHERE user_id=? AND status='pending' AND expires_at>?",
+        (user_id, db.now()))} if rows else set()
     views = []
     for r in rows:
         view = _view(r)
         view["running"] = int(r["id"]) in running
+        view["waiting"] = int(r["id"]) in waiting
         views.append(view)
     return views
 # A search preview reads as prose: markdown syntax, table pipes, tags and ids

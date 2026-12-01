@@ -86,6 +86,33 @@ def test_the_list_marks_a_chat_with_a_live_background_job_running(fresh_db):
     assert {t["title"]: t["running"] for t in chats.list_threads(uid, archived=None)} == {"Job": True, "Idle": False}
 
 
+def test_the_list_and_its_event_mark_a_chat_with_a_permission_card_waiting(fresh_db):
+    from app import permissions
+
+    uid = quick_user()
+    asking = chats.create_thread(uid, model="offline", title="Asking")
+    chats.create_thread(uid, model="offline", title="Quiet")
+    expired = chats.create_thread(uid, model="offline", title="Expired")
+
+    def ask(thread, expires_at):
+        db.execute(
+            "INSERT INTO chat_permission_asks(id,user_id,thread_id,run_id,status,kind,tool,path,cwd,command,secret,"
+            "created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (uuid4().hex[:12], uid, pk(uid, thread["id"]), "r", "pending", "path", "read_file", "/etc/x", "", "", 0,
+             db.now(), expires_at),
+        )
+    ask(asking, "2999-01-01T00:00:00Z")
+    ask(expired, "2000-01-01T00:00:00Z")
+
+    assert {t["title"]: t["waiting"] for t in chats.list_threads(uid)} == {"Asking": True, "Quiet": False, "Expired": False}
+
+    permissions._publish_waiting(uid, pk(uid, asking["id"]))
+    db.execute("UPDATE chat_permission_asks SET status='allowed' WHERE thread_id=?", (pk(uid, asking["id"]),))
+    permissions._publish_waiting(uid, pk(uid, asking["id"]))
+    sent = [(e["thread_id"], e["payload"]["waiting"]) for e in events(uid) if e["type"] == "permission.waiting"]
+    assert sent == [(asking["id"], True), (asking["id"], False)]
+
+
 def test_pruning_in_chunks_moves_the_floor_past_a_cached_one(fresh_db):
     uid = make_user()
     old = [_publish(uid) for _ in range(5)]

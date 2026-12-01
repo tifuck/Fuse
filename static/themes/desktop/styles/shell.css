@@ -270,6 +270,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-open > :is(svg, img) { flex: none; width: 14px; height: 14px; }
   & .dk-group.is-project > :is(svg, img) { width: 12px; height: 12px; }
   & .dk-unread { display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--dk-link); }
+  & .dk-wait { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--status-live); box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-live) 28%, transparent); }
   /* The running spinner (chaos.js); a row's tints it with its project colour. */
   & .dk-chaos { display: block; flex: none; width: 14px; height: 14px; color: var(--dk-link); }
   & .dk-live { display: none; }

@@ -108,6 +108,12 @@ export function createStream(ctx) {
       if (Array.isArray(payload.projects)) sidebar.acceptProjects(payload.projects);
     } else if (event.type === "notice.updated" || event.type === "notice.dismissed") {
       notices.receive(event.type, payload, event.thread_id);
+    } else if (event.type === "permission.waiting") {
+      const item = sidebar.threadById(event.thread_id);
+      if (item && Boolean(item.waiting) !== Boolean(payload.waiting)) {
+        item.waiting = Boolean(payload.waiting);
+        sidebar.renderHistory();
+      }
     } else if (event.type === "assistant.board" || event.type === "assistant.updated") {
       assistant.receive(event.type, payload);
     } else if (event.type === "favorites.updated") {

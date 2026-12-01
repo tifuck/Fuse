@@ -242,6 +242,7 @@ export function createRender(ctx) {
     if (project && item.project_name && title === item.project_name) title = "New chat";
     return { type: "thread", item, row: {
       on: item.id === S.currentId, project, running, unread, grouped, title,
+      waiting: Boolean(item.waiting),
       chip: searchingChip(item),
       meta: project && !grouped ? { name: item.project_name || "Project", host: item.host_alias || "" } : null,
       spin: "h-" + item.id,

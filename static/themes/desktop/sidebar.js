@@ -23,6 +23,7 @@ export function create(deps) {
   // runtime keeps [data-age-stamp] current). A running row shows the Chaos
   // spinner (chaos.js), tinted with its project colour.
   function whenHtml(row, color) {
+    if (row.waiting) return '<i class="dk-wait" role="img" aria-label="Waiting for permission" title="Waiting for permission"></i>';
     if (row.running) return chaosHtml(row.spin, color) + runSpinHtml(row.spin);
     if (row.unread) return '<i class="dk-unread" role="img" aria-label="Unread"></i>';
     const age = row.age;
@@ -46,7 +47,7 @@ export function create(deps) {
     const where = row.meta ? `<span class="dk-sub" data-row-meta>${esc(row.meta.name)}</span>` : "";
     const chip = row.chip ? `<span class="dk-chip">${esc(row.chip)}</span>` : "";
     const snip = item.snippet ? `<span class="dk-snip">${esc(item.snippet)}</span>` : "";
-    const cls = (row.on ? " is-on" : "") + (row.running ? " is-running" : "") + (row.unread ? " is-unread" : "") +
+    const cls = (row.on ? " is-on" : "") + (row.running ? " is-running" : "") + (row.waiting ? " is-waiting" : "") + (row.unread ? " is-unread" : "") +
       (item.pinned ? " is-pinned" : "") + (item.schedule_id ? " is-task" : "") + (row.grouped ? " is-grouped" : "") + (snip ? " has-snip" : "");
     const attrs = (item.pinned ? " data-pinned" : "") + ` data-thread="${esc(String(item.id))}"` + (row.running ? ' aria-busy="true"' : "");
     const working = row.running ? '<span class="visually-hidden">Working</span>' : "";
@@ -69,7 +70,7 @@ export function create(deps) {
     const host = item.remote_path ? `<span class="dk-sub" data-row-meta>${esc(item.remote_path)}</span>` : item.host_alias ? `<span class="dk-sub">${esc(item.host_alias)}</span>` : "";
     const chip = row.archived ? '<span class="dk-chip">Archived</span>' : "";
     return rowHtml({
-      cls: " is-project" + (row.on ? " is-on" : "") + (row.running ? " is-running" : ""),
+      cls: " is-project" + (row.on ? " is-on" : "") + (row.running ? " is-running" : "") + (row.waiting ? " is-waiting" : ""),
       attrs: ` data-project="${item.host_id}:${item.id}"` + (item.thread_id ? ` data-thread="${esc(String(item.thread_id))}"` : "") + (row.running ? ' aria-busy="true"' : ""),
       title: tip(item.name || "Project", row, item), label: name, lead: row.icon, extra: host + chip, when: whenHtml(row, item.color),
       menu: `Actions for project ${name}`, on: row.on,

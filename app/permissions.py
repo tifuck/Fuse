@@ -2022,6 +2022,7 @@ async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bo
     from . import assistant_brain
 
     assistant_brain.board_changed(gate.user_id)
+    await asyncio.to_thread(_publish_waiting, gate.user_id, gate.thread_id)
     if payload.get("description"):
         while len(_ASK_DESCRIPTIONS) >= _ASK_DESCRIPTIONS_MAX:
             _ASK_DESCRIPTIONS.pop(next(iter(_ASK_DESCRIPTIONS)))
@@ -2099,12 +2100,32 @@ async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bo
     finally:
         _USER_ONLY_ASKS.discard(ask_id)
         assistant_brain.board_changed(gate.user_id)
+        # Not awaited: this runs while the task may be cancelled.
+        asyncio.get_running_loop().run_in_executor(None, _publish_waiting, gate.user_id, gate.thread_id)
         with _ask_waiters_lock:
             group = _ask_waiters.get(gate.thread_id)
             if group is not None:
                 group.discard(waiter)
                 if not group:
                     _ask_waiters.pop(gate.thread_id, None)
+
+
+def _publish_waiting(user_id: int, thread_id: int | None) -> None:
+    """Tell the user's pages whether this thread still has a card waiting
+    (the sidebar marks its row; chat_threads.list_threads seeds it)."""
+    if not thread_id:
+        return
+    from . import chat_tx
+
+    try:
+        with chat_tx.transaction() as conn:
+            n = conn.execute(
+                "SELECT COUNT(*) FROM chat_permission_asks WHERE thread_id=? AND status='pending' AND expires_at > ?",
+                (thread_id, db.now()),
+            ).fetchone()[0]
+            chat_tx.event(conn, user_id, "permission.waiting", thread_id, {"waiting": bool(n)}, watermark=False)
+    except Exception:
+        logger.warning("permission.waiting event for thread %s failed", thread_id, exc_info=True)
 
 
 def _finish_ask(ask_id: str, status: str) -> None:

@@ -381,6 +381,15 @@
   background: var(--ok);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-item.is-unread .chat-history-name { color: var(--mist); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-history-wait-dot {
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: 0.125rem 0 0 calc((0.82rem - 7px) / 2);
+  border-radius: 50% !important;
+  background: var(--status-live);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-live) 28%, transparent);
+}
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-history-sep {
   height: 1px;
   margin: 0.35rem 0.625rem 0.25rem;

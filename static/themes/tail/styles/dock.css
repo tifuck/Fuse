@@ -80,7 +80,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .cha
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn.is-caret { padding: 0 7px; border-left-color: color-mix(in srgb, var(--on-brass) 30%, var(--brass)); border-radius: 0 var(--ask-btn-r) var(--ask-btn-r) 0; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn.is-caret:disabled { opacity: var(--tl-disabled); cursor: default; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-btn:focus-visible, html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-clock:focus-visible, html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-step button:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: 2px; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask .chat-perm-always-menu { position: absolute; top: calc(100% + 4px); right: 0; bottom: auto; left: auto; z-index: 30; min-width: 230px; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask .chat-perm-always-menu { position: absolute; top: auto; right: 0; bottom: calc(100% + 4px); left: auto; z-index: 30; min-width: 230px; }
+/* One row height at every width and in every view. */
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask .chat-perm-always-menu > button { display: flex; align-items: center; height: 1.625rem !important; min-height: 1.625rem !important; padding-block: 0 !important; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock .chat-ask-pay {
   display: flex;
   align-items: baseline;
