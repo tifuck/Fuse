@@ -29,7 +29,7 @@
   ("Pools", "/admin/pools", ["/admin/pools"]),
   ("Pricing", "/admin/pricing", ["/admin/pricing"]),
   ("Web access", "/admin/web", ["/admin/web"]),
-]) %}
+] + ([("Telemetry", "/admin/telemetry", ["/admin/telemetry"])] if tool_telemetry_enabled() else [])) %}
 {% macro nav_links(path, user, label_class, item_attrs='') %}
   {% set groups = nav_groups + ([admin_group] if user['is_admin'] else []) %}
   {% for group, items in groups %}
