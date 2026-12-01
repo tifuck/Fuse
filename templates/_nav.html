@@ -23,14 +23,14 @@
     ("Settings", "/settings", ["/settings"]),
   ]),
 ] %}
-{% set admin_group = ("Admin", [
-  ("Users", "/admin/users", ["/admin/users"]),
-  ("Sources", "/admin/sources", ["/admin/sources"]),
-  ("Pools", "/admin/pools", ["/admin/pools"]),
-  ("Pricing", "/admin/pricing", ["/admin/pricing"]),
-  ("Web access", "/admin/web", ["/admin/web"]),
-]) %}
 {% macro nav_links(path, user, label_class, item_attrs='') %}
+  {% set admin_group = ("Admin", [
+    ("Users", "/admin/users", ["/admin/users"]),
+    ("Sources", "/admin/sources", ["/admin/sources"]),
+    ("Pools", "/admin/pools", ["/admin/pools"]),
+    ("Pricing", "/admin/pricing", ["/admin/pricing"]),
+    ("Web access", "/admin/web", ["/admin/web"]),
+  ] + ([("Telemetry", "/admin/telemetry", ["/admin/telemetry"])] if tool_telemetry_enabled() else [])) %}
   {% set groups = nav_groups + ([admin_group] if user['is_admin'] else []) %}
   {% for group, items in groups %}
   <p class="{{ label_class }}">{{ group }}</p>

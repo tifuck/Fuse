@@ -28,9 +28,28 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   min-width: 0;
   color: color-mix(in srgb, var(--mist) 58%, var(--ink));
   font: var(--console-type)/var(--console-leading) var(--mono);
-  /* Terminal-style wrap: a long unbroken argument fills the line after "$ "
-     instead of dropping below it and leaving the "$" alone. */
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-progress-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6ch;
+  min-width: 0;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-progress-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-progress-line {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-progress .chat-console-lines,
@@ -124,7 +143,16 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable:hover .chat-console-agent-label { text-decoration: underline; text-underline-offset: 2px; }
 
 @media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    padding-left: 0;
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--fault);
+  }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {
@@ -157,6 +185,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose) {
   background: var(--console-open);
   padding-block: 0.2rem;
+  padding-inline-end: 0.45rem;
 }
 
 html body.is-chat .chat:is([data-view="console"]) .chat-run-spin[data-run-spin] {

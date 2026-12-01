@@ -28,6 +28,7 @@ export function createJobs(ctx) {
     const tpl = document.createElement("template");
     tpl.innerHTML = ui.jobDetailHtml(job).trim();
     const details = tpl.content.firstElementChild;
+    details.dataset.outputChars = String(job.output_chars ?? "");
     details.classList.toggle("is-open", open);
     return details;
   }
@@ -96,7 +97,7 @@ export function createJobs(ctx) {
     // A row change (a monitor's event count) must not close an open detail;
     // it reopens built from the current job, so its output counts too.
     const open = new Set([...S.jobsListEl.querySelectorAll("[data-job-detail].is-open")].map((el) => el.dataset.jobDetail));
-    const sig = owner + "\u001e" + JSON.stringify(rows.map((job) => [job.id, job.command, job.description, job.host, job.state, job.event_count, job.kind, open.has(String(job.command_id || job.id)) ? job.output_chars : null]));
+    const sig = owner + "\u001e" + JSON.stringify(rows.map((job) => [job.id, job.command, job.description, job.host, job.state, job.event_count, job.kind]));
     if (sig !== jobsRendered) {
       jobsRendered = sig;
       S.jobsListEl.hidden = !rows.length;
@@ -106,6 +107,14 @@ export function createJobs(ctx) {
         if (open.has(id)) jobRow(id)?.after(jobDetail(job, true));
       });
       live.syncWorkStrip();
+    } else if (open.size) {
+      rows.forEach((job) => {
+        const id = String(job.command_id || job.id);
+        if (!open.has(id)) return;
+        const cur = jobDetailEl(id);
+        const chars = String(job.output_chars ?? "");
+        if (cur && cur.dataset.outputChars !== chars) cur.replaceWith(jobDetail(job, true));
+      });
     }
     tickJobTimes();
   }

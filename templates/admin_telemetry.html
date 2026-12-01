@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Tool telemetry · Fuse{% endblock %}
+{% block page_title %}Tool telemetry{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ asset('usage.css') }}"><link rel="stylesheet" href="{{ asset('telemetry.css') }}">{% endblock %}
+{% block body %}
+{# telemetry.js builds the whole dashboard inside this element: header, filters,
+   summary, chart, phases, breakdown tabs and the cause/dimension panels. #}
+<div class="uz uz-dash tm-dash" data-telemetry-dashboard>
+  <p class="uz-empty" role="status">Loading telemetry…</p>
+  <noscript><p class="callout fault">Tool telemetry needs JavaScript. The raw numbers are at <a href="/admin/telemetry.json">/admin/telemetry.json</a>.</p></noscript>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ asset('telemetry.js') }}"></script>{% endblock %}

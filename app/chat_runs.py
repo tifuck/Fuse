@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from fastapi import Request
 
-from . import chat_queue, chat_runtime, chat_store, chats, db
+from . import chat_queue, chat_runtime, chat_store, chats, db, tool_stats
 from .async_work import durable_call
 from .chat_generation.tool_runner import CheckpointFailed
 from .chat_output import Output
@@ -1437,6 +1437,12 @@ async def _run(request, user, run):
                 if status in ("completed", "failed") and parent and run.get("thread_id") and not _stopping:
                     await asyncio.to_thread(_limit_notice, user["id"], run["thread_id"], ident, status, output)
                 if current and current.get("parent_run_id"):
+                    try:
+                        started = datetime.strptime(str(current.get("created_at") or ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                        elapsed = max(0, int((datetime.now(timezone.utc) - started).total_seconds() * 1000))
+                    except (TypeError, ValueError):
+                        elapsed = 0
+                    tool_stats.subagent(current, status, duration_ms=elapsed, error=output.message.get("error") or "")
                     # A cancelled/interrupted background child still owes the
                     # parent a report; so does one that finished with queued
                     # follow-ups it never consumed.

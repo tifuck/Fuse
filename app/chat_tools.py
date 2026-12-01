@@ -678,6 +678,7 @@ def _tool_universe(coding: bool) -> list[str]:
         *agent_catalog.ARTIFACT_NAMES,
         *agent_catalog.SPAWN_NAMES,
         "propose_skill",
+        "read_result",
         "web_search",
         "read_url",
     ]
@@ -746,7 +747,7 @@ def suggest_tool(bad_name: str, arguments: str = "", *, coding: bool = False) ->
 
 
 # Functions only run_code's code has (app/code_worker.py); the rest share a tool's name.
-_CODE_ONLY = frozenset({"sh", "$", "edit", "write", "file", "preview", "sleep", "log"})
+_CODE_ONLY = frozenset({"sh", "$", "edit", "replaceLines", "write", "file", "preview", "sleep", "log"})
 
 
 def unknown_tool_reply(name: str, arguments: str = "", *, coding: bool = False, loaded=None,
@@ -1069,7 +1070,9 @@ async def execute_tool(
         if not isinstance(args, dict):
             raise ValueError("arguments must be an object")
     except (ValueError, TypeError, RecursionError):
-        msg = "Tool error: arguments must be a valid JSON object. The call was not executed."
+        # An artifact's page is one long JSON string: its quotes and newlines are what break it.
+        hint = " Escape quotes and newlines inside the HTML string." if name in ARTIFACT_TOOL_IDS else ""
+        msg = f"Tool error: arguments must be a valid JSON object. The call was not executed.{hint}"
         return msg, {"name": name, "status": "error", "kind": "invalid_arguments", "error": msg}
     if enabled is not None and name in TOOL_IDS and name not in enabled and not (name == "read_url" and "web_search" in enabled):
         msg = "Search is off for this turn."
@@ -1091,12 +1094,6 @@ async def execute_tool(
             return unknown_tool_reply(name, arguments, coding=False)
         from . import agent_catalog, code_mode
 
-        try:
-            args = json.loads(arguments or "{}")
-            if not isinstance(args, dict):
-                args = {}
-        except json.JSONDecodeError:
-            args = {}
         if name == "search_models":
             from . import agents as agents_mod
 
@@ -1548,19 +1545,6 @@ async def execute_tool(
     if name not in TOOL_IDS and name not in ARTIFACT_TOOL_IDS:
         return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded,
                                   code=(session or {}).get("code_mode") is not False)
-    try:
-        args = json.loads(arguments or "{}")
-        if not isinstance(args, dict):
-            args = {}
-    except (json.JSONDecodeError, RecursionError):
-        # Running the tool with {} instead told the model "no valid query".
-        hint = "; escape quotes and newlines inside the HTML string" if name in ARTIFACT_TOOL_IDS else ""
-        return f"Tool error: arguments were invalid JSON. Call again with a valid JSON object{hint}.", {
-            "name": name,
-            "status": "error",
-            "kind": "invalid_arguments",
-            "error": "arguments were invalid JSON",
-        }
     if name in ARTIFACT_TOOL_IDS:
         if (session or {}).get("artifacts") is False:
             msg = "Artifacts are turned off (Settings › Chat defaults, or by the site admin)."

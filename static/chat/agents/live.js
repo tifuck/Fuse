@@ -68,6 +68,8 @@ const AGENT_ACTIVITY_LABELS = {
   read_artifact: "artifact",
   search_tools: "tools",
   read_transcript: "transcript",
+  run_code: "snippet",
+  read_result: "result",
 };
 
 // "2 files", "3 searches", "1 memory": a label already plural ("tools") stays.

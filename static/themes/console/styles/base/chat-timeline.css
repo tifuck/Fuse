@@ -286,11 +286,12 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-step.is-running .chat-step-label {
   background-image: linear-gradient(
     108deg,
-    var(--chat-secondary) 0 36%,
+    var(--chat-secondary) 0 40%,
     var(--mist) 50%,
-    var(--chat-secondary) 64% 100%
+    var(--chat-secondary) 60% 100%
   );
-  background-size: 220% 100%;
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
@@ -465,11 +466,12 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-query.is-running .chat-query-label {
   background-image: linear-gradient(
     108deg,
-    var(--mute) 0 36%,
+    var(--mute) 0 40%,
     var(--mist) 50%,
-    var(--mute) 64% 100%
+    var(--mute) 60% 100%
   );
-  background-size: 220% 100%;
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
@@ -477,7 +479,7 @@
 }
 @keyframes chat-shimmer {
   0% { background-position: 100% 0; }
-  100% { background-position: -120% 0; }
+  100% { background-position: 0% 0; }
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-step.is-running:has(.chat-step-reveal.is-open) .chat-step-label {
   background: none;

@@ -305,6 +305,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   text-indent: calc(-1 * var(--console-hang, 0));
 }
 
+@media (max-width: 600px) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded > .chat-step-main > .chat-step-head .chat-step-label {
+    padding-left: 0;
+    text-indent: 0;
+  }
+}
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-notice {
   display: grid !important;
   grid-template-columns: var(--console-col) minmax(0, 1fr);

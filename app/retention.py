@@ -32,7 +32,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import db
+from . import db, tool_stats
 from .config import settings
 
 logger = logging.getLogger(__name__)
@@ -356,7 +356,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
 def prune_history(*, now: datetime | None = None) -> dict:
     """Age out terminal fire/command history and the judge's verdict log older than HISTORY_DAYS."""
     cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(days=HISTORY_DAYS))
-    counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0, "judge_verdicts": 0}
+    counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0, "judge_verdicts": 0,
+              "tool_stats_rolled": 0, "tool_stats_pruned": 0}
     fires = "status NOT IN ('queued','running') AND finished_at IS NOT NULL AND finished_at < ?"
     counts["fires"] = _delete_ids("schedule_fires", db.fetchall(f"SELECT id FROM schedule_fires WHERE {fires}", (cutoff,)),
                                   fires, (cutoff,))
@@ -385,6 +386,12 @@ def prune_history(*, now: datetime | None = None) -> dict:
         counts["judge_verdicts"] = _delete_ids(
             "judge_verdicts", db.fetchall("SELECT id FROM judge_verdicts WHERE created_at < ?", (cutoff,)),
             "created_at < ?", (cutoff,))
+    try:
+        rolled = tool_stats.rollup_and_prune(now=now)
+        counts["tool_stats_rolled"] = rolled["rolled_rows"]
+        counts["tool_stats_pruned"] = rolled["deleted_hourly"] + rolled["deleted_daily"]
+    except Exception:
+        logger.exception("tool stats rollup failed")
     # chat_runs has no foreign key to its thread: runs some old path left
     # behind when it deleted the thread. Their threads come from a loose
     # scan of the thread index; a plain read, so nothing is locked.

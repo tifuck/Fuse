@@ -128,6 +128,11 @@ class Settings(BaseSettings):
     # ended. The chat and its model history are kept.
     chat_agent_transcript_days: int = 1
     chat_run_transcript_days: int = 1
+    # Tool-call telemetry (app/tool_stats.py): counting on/off, and how long
+    # hourly rows are kept before they roll into daily ones, and daily rows.
+    tool_telemetry_enabled: bool = True
+    tool_stats_hourly_days: int = 30
+    tool_stats_daily_days: int = 365
 
     # Dashboard context meter + compaction. Ratios are of the model window.
     # Strategy is a name in app.context_compact.STRATEGIES so a later summarizer can

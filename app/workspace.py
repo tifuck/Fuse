@@ -39,6 +39,7 @@ from .workspace_ops.common import (
     _pipe_ok_exit,
     _quote_host_path,
     _require,
+    join_wait_s,
 )
 from .workspace_ops.instructions import (
     AGENTS_MAX,
@@ -2026,13 +2027,8 @@ async def _job_output(user_id: int, args: dict, *, thread_id: int | None = None,
     from . import command_jobs
 
     job_id = str(args.get("id") or args.get("child_id") or "")
-    timeout_ms = args.get("timeout_ms")
-    try:
-        # One wait covers a build. The old 30s/120s cap made the model re-poll.
-        wait = min(max(int(timeout_ms), 0), 600_000) / 1000 if timeout_ms is not None else 600
-    except (TypeError, ValueError, OverflowError):
-        wait = 600
-    text, trace = await command_jobs.join(job_id, user_id, wait, thread_id=thread_id, run_id=run_id or None)
+    # One wait covers a build. The old 30s/120s cap made the model re-poll.
+    text, trace = await command_jobs.join(job_id, user_id, join_wait_s(args), thread_id=thread_id, run_id=run_id or None)
     if trace.pop("early_return", False):
         from .run_inbox import EARLY_RETURN_NOTE
 

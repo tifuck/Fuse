@@ -14,6 +14,7 @@ const RECEIPTS = {
   stop_run: "Stopped a run",
   resume_run: "Resumed a run",
   answer_ask: "Answered a permission ask",
+  recall_conversation: "Looked back at your conversation",
   web_search: "Searched the web",
   read_url: "Read a page",
 };

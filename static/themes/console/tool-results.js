@@ -125,8 +125,10 @@ function consoleLastLine(lines) {
     const at = lines.findLastIndex((line) => line.trim());
     const last = at < 0 ? "" : lines[at];
     const more = lines.filter((line) => line.trim()).length - 1;
+    const trim = last.trim();
+    const preview = trim.length > 160 ? trim.slice(0, 159) + "…" : trim;
     const count = more > 0 ? ` <span class="chat-console-dim chat-console-morecount">… +${more} ${more === 1 ? "line" : "lines"}</span>` : "";
-    return { text: deps.ccFlat(last.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")), html: deps.renderAnsi(last.trim()) + count, more: more > 0 || last.length > 120 };
+    return { text: deps.ccFlat(preview.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")), html: deps.renderAnsi(preview) + count, more: more > 0 || last.length > 120 };
   }
 
 function consoleTruncationNote(trace, extra = "") {
@@ -350,22 +352,38 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
         body: `<div class="chat-console-codetree">${tree(group.map(callRow))}</div>` });
       at = end;
     }
+    const failedCall = failed ? [...items].reverse().find((item) => item.state === "error") : null;
     // A failed run's text is its error, the calls that finished before it
     // and its console output: shown, not dropped, as the tree's last row. A
     // run with no calls drawn (none made, or made after it moved to the
-    // background) opens straight to what it returned.
+    // background) opens straight to what it returned. When a child call itself
+    // failed, the error stays on that call's line instead of adding a second
+    // Error row.
     const value = (parts.code || trace.backgroundResult) && out && (failed || !calls.length)
       ? `<pre class="chat-console-out is-stdout${failed ? " is-error" : ""}">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` : "";
     if (value && failed) {
-      const lines = out.split("\n");
-      items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">Error</span>(${deps.escapeHtml(lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`)})</span>`, body: value });
+      if (failedCall) {
+        if (!failedCall.body) failedCall.body = value;
+      } else {
+        const lines = out.split("\n");
+        items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">Error</span>(${deps.escapeHtml(lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`)})</span>`, body: value });
+      }
     }
     const n = parts.code ? parts.code.split("\n").length : 0;
     const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
       (value && !failed ? `<div class="chat-console-codetree is-value">${value}</div>` : "") +
       (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>`,
         `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`, "done")}</div>` : "");
-    return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full };
+    // Opened, a failed script drops its top-line Error prefix so the error
+    // shows only on the failing call's own line.
+    const openStatusHtml = failed && callsHtml && items.length ? callsHtml : "";
+    return {
+      status: statusHtml.replace(/<[^>]*>/g, ""),
+      statusHtml,
+      ...(openStatusHtml ? { openStatus: openStatusHtml.replace(/<[^>]*>/g, ""), openStatusHtml } : {}),
+      preview: "",
+      full,
+    };
   }
 
 // A failed run's error, short enough for its row: a syntax error names its
@@ -373,7 +391,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
 function codeErrorShort(text) {
     const line = String(text || "").split("\n").find((l) => l.trim()) || "run_code failed";
     const at = line.match(/^(?:Error: )?line (\d+): (\w*Error)\b/);
-    return at ? `${at[2]} on line ${at[1]}` : deps.toolText(line.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 60);
+    return at ? `${at[2]} on line ${at[1]}` : deps.toolText(line.replace(/^Error: /, "").replace(/^sh (.+): exited (\d+)$/, "$1 exited $2"), 160);
   }
 
 // One row of a tree of calls (run_code's, or a summary line's once opened):
@@ -417,7 +435,8 @@ function consoleTreeCall(trace, live) {
     const fold = p.running ? null : consoleFold(trace, p, false);
     const metaHtml = p.running ? "running…" : fold.statusHtml ?? consoleStatusHtml(fold.status);
     const meta = p.running ? metaHtml : fold.status;
-    const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
+    const stdoutPreview = trace.name === "run_terminal_command" && !p.running && !fold.keep && Boolean(fold.full);
+    const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta${stdoutPreview ? " is-stdout-preview" : ""}">${metaHtml}</span>` : ""}`;
     const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
     // The command opens above its output only when the line shows its
     // description, or cuts it short.

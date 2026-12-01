@@ -49,6 +49,7 @@ templates.env.globals["asset_preloads"] = static_assets.preloads
 templates.env.globals["build_id"] = static_assets.build_id
 templates.env.globals["chat_themes"] = chat_themes.chat_themes
 templates.env.globals["chat_view_for"] = chat_themes.chat_view
+templates.env.globals["tool_telemetry_enabled"] = lambda: bool(getattr(settings, "tool_telemetry_enabled", True))
 # A stored UTC timestamp in the viewer's time zone (stats.display_zone).
 templates.env.filters["when"] = stats.format_when
 logger = logging.getLogger("app.web")

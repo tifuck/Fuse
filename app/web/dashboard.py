@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
-from .. import accounts, db, pricing as pricing_mod, stats, tool_failures
+from .. import accounts, db, pricing as pricing_mod, stats, tool_failures, tool_stats
 from .. import opencode as opencode_mod
 from ..config import settings
 from ..sources import TYPES, models_by_source
@@ -140,6 +140,45 @@ def admin_tool_failures(request: Request):
         tool_failures.analysis_pack(limit=limit, hours=hours, kind=kind, tool=tool, model=model),
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get("/admin/telemetry", response_class=HTMLResponse)
+def telemetry_page(request: Request):
+    user, redir = require_admin(request)
+    if redir:
+        return redir
+    if not getattr(settings, "tool_telemetry_enabled", True):
+        raise HTTPException(404)
+    return render(request, "admin_telemetry.html", user)
+
+
+_TELEMETRY_RANGES = ("6h", "24h", "7d", "30d", "90d", "1y")
+
+
+@router.get("/admin/telemetry.json")
+async def telemetry_json(request: Request):
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if redir:
+        return JSONResponse({"error": "auth"}, status_code=401)
+    if not getattr(settings, "tool_telemetry_enabled", True):
+        return JSONResponse({"error": "disabled"}, status_code=404)
+    q = request.query_params
+    range_id = q.get("range", "7d")
+    if range_id not in _TELEMETRY_RANGES:
+        range_id = "7d"
+    phase = q.get("phase", "").strip()[:16]
+    data = await asyncio.to_thread(
+        tool_stats.telemetry_analytics,
+        range_id=range_id,
+        tool=q.get("tool", "").strip()[:64],
+        phase=phase,
+        mode=q.get("mode", "").strip()[:32],
+        agent=q.get("agent", "").strip()[:64],
+        os=q.get("os", "").strip()[:32],
+        model=q.get("model", "").strip()[:200],
+        cause=q.get("cause", "").strip()[:64],
+    )
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
 def _price_rate(value: str, *, optional: bool = False) -> int | None:

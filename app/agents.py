@@ -13,6 +13,7 @@ from .providers import registry
 from .chat_store import SpawnCapError
 from .hosts import host_by_alias
 from .workspace import RESERVED
+from .workspace_ops.common import join_wait_s
 
 logger = logging.getLogger(__name__)
 
@@ -794,15 +795,11 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     except json.JSONDecodeError:
         args = {}
     child_id = str(args.get("id") or args.get("child_id") or "")
-    timeout_ms = args.get("timeout_ms")
-    try:
-        # Join blocks until the child finishes. The old 60s default forced the
-        # model into a re-poll loop against long background agents; tools run
-        # concurrently in the parent's TaskGroup now, so a long join is cheap
-        # and the default is the full 600s cap.
-        wait = min(max(int(timeout_ms), 0), 600_000) / 1000 if timeout_ms is not None else 600
-    except (TypeError, ValueError, OverflowError):
-        wait = 600
+    # Join blocks until the child finishes. The old 60s default forced the
+    # model into a re-poll loop against long background agents; tools run
+    # concurrently in the parent's TaskGroup now, so a long join is cheap
+    # and the default is the full 600s cap.
+    wait = join_wait_s(args)
     deadline = time.monotonic() + wait
     row = None
     misses = 0

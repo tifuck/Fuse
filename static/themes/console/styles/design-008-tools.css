@@ -87,6 +87,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   white-space: pre-wrap;
   overflow: visible;
   text-overflow: unset;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-assistant {
@@ -267,7 +269,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   color: color-mix(in srgb, var(--mist) 58%, var(--ink));
 }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label:has(> .chat-console-took) {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label:has(> :is(.chat-console-took, .chat-tool-host)) {
   display: flex;
   align-items: baseline;
   gap: 0;
@@ -275,7 +277,30 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tool-host:has(+ .chat-console-took) { margin-inline-start: 0.75ch; }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label:has(> .chat-console-took) > .chat-console-call {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label:has(> :is(.chat-console-took, .chat-tool-host)) > .chat-console-call {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Folded Verb(arg) rows truncate inside the parentheses so the closing ")"
+   stays visible at every width. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label > .chat-console-call:has(> .chat-console-val) {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label > .chat-console-call:has(> .chat-console-val) > :not(.chat-console-val) {
+  flex: 0 0 auto;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label > .chat-console-call:has(> .chat-console-val) > .chat-console-val {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;

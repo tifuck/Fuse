@@ -49,6 +49,19 @@ def _as_bool(value, default=False) -> bool:
     return bool(value)
 
 
+def join_wait_s(args: dict) -> float:
+    """How long get_command_output or get_subagent_output waits, in seconds:
+    timeout_ms, or timeout as run_terminal_command reads it (under 1000 is
+    seconds); at most 600, the default."""
+    raw = args.get("timeout_ms")
+    if raw is None and type(args.get("timeout")) in (int, float):
+        raw = args["timeout"] * 1000 if 0 < args["timeout"] < 1000 else args["timeout"]
+    try:
+        return min(max(int(raw), 0), 600_000) / 1000 if raw is not None else 600
+    except (TypeError, ValueError, OverflowError):
+        return 600
+
+
 def _int_arg(args: dict, key: str, default: int, lo: int, hi: int) -> int:
     raw = args.get(key)
     if raw is None or raw == "":

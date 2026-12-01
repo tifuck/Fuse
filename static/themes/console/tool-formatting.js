@@ -330,25 +330,25 @@ function consoleCallHtml(trace, presentation, full = false) {
       inner = consoleArgText(compactPath(deps.ccSedEdit(displayCommand(trace)).file, trace, 88), 88);
     } else if (name === "run_terminal_command") {
       described = full ? "" : deps.ccFlat(trace.description);
-      inner = described ? consoleArgText(described, 140) : full ? displayCommand(trace) || "command" : consoleArgText(displayCommand(trace) || "command", 140);
+      inner = described ? consoleArgText(described, 280) : full ? displayCommand(trace) || "command" : consoleArgText(displayCommand(trace) || "command", 280);
     } else if (name === "get_command_output" || name === "kill_command") {
       // Wait and Stop Task name their target: the command's description, else
       // the command itself (an interrupted call carries only the job id).
       const id = trace.command_id || trace.child_id || trace.job_id;
       const described = name === "kill_command" ? deps.ccFlat(trace.description) : "";
-      inner = consoleArgText(described || commandOrigin(trace)?.description || commandFor(trace) || (id ? `job ${id}` : "command"), 140);
+      inner = consoleArgText(described || commandOrigin(trace)?.description || commandFor(trace) || (id ? `job ${id}` : "command"), 280);
     } else if (name === "monitor") {
-      inner = consoleArgText(trace.description || trace.url || displayCommand(trace) || "watch", 100);
+      inner = consoleArgText(trace.description || trace.url || displayCommand(trace) || "watch", 240);
     } else if ((name === "grep" || name === "glob")) {
       // Claude Code: Search(pattern: "x", path: "src")
-      const pattern = consoleArgText(trace.pattern || trace.query || "", 80);
+      const pattern = consoleArgText(trace.pattern || trace.query || "", 160);
       const where = String(trace.path || "").trim();
       inner = `pattern: "${pattern}"` + (where ? `, path: "${consoleArgText(compactPath(where, trace, 60), 60)}"` : "");
     } else if (name === "read_url") {
-      inner = consoleArgText(trace.url || "page", 100);
+      inner = consoleArgText(trace.url || "page", 240);
     } else if (isSearchTool(name)) {
       const queries = searchQueries(trace);
-      inner = queries.length ? `"${consoleArgText(queries[0], 80)}"${queries.length > 1 ? ` +${queries.length - 1}` : ""}` : "";
+      inner = queries.length ? `"${consoleArgText(queries[0], 200)}"${queries.length > 1 ? ` +${queries.length - 1}` : ""}` : "";
     } else if (["spawn_subagent", "get_subagent_output"].includes(name)) {
       inner = consoleArgText(agentSubject(trace) || "subagent", 90);
     } else if (name === "kill_subagent") {
@@ -371,7 +371,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     } else if (name === "run_code") {
       // A run saved before description was required shows its first line of
       // code, the way Bash(…) shows its command.
-      inner = consoleArgText(trace.description || codeRunParts(trace).code.split("\n").map((line) => line.trim()).find(Boolean) || "", 140);
+      inner = consoleArgText(trace.description || codeRunParts(trace).code.split("\n").map((line) => line.trim()).find(Boolean) || "", 280);
     } else if (name === "load_skill") {
       // Skill(name), or Skill(name / file) for a supporting file; the line
       // under it says what the skill is for.
