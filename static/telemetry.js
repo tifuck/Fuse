@@ -428,26 +428,29 @@
         svg += `<path class="rate-line" d="${d}" aria-hidden="true"/>`;
         if (step > 9) pts.forEach((pt) => (svg += pt ? `<circle class="rate-dot" cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="2.2" aria-hidden="true"/>` : ""));
       }
-      svg += deployMarks(points, left, step, top, plotH);
+      svg += deployMarks(points, left, step, top, plotH, width - right);
       svg += "</svg>";
       el.innerHTML = svg;
       if (width > w) el.scrollLeft = el.scrollWidth;
     }
 
-    function deployMarks(points, left, step, top, plotH) {
+    function deployMarks(points, left, step, top, plotH, maxX) {
       const first = new Date(points[0].at).getTime();
       const size = bucketMs();
       let svg = "";
-      let lastX = -1e9;
+      let lastLineX = -1e9;
+      let lastLabelX = -1e9;
       (data.deploys || []).forEach((dep) => {
         const t = new Date(dep.at).getTime();
         if (!(t >= first)) return;
         const pos = (t - first) / size;
         if (pos > points.length) return;
         const x = left + Math.min(pos, points.length) * step;
+        if (x - lastLineX < 6) return;
+        lastLineX = x;
         const sha = String(dep.sha || "").slice(0, 7);
-        const showLabel = x - lastX > 54;
-        if (showLabel) lastX = x;
+        const showLabel = x - lastLabelX > 68 && x + 52 <= maxX;
+        if (showLabel) lastLabelX = x;
         svg += `<g class="dep" data-sha="${esc(sha)}" data-at="${esc(dep.at)}" tabindex="0" role="img" aria-label="Deploy ${esc(sha)} at ${esc(when(dep.at))}">` +
           `<rect x="${x - 4}" y="${top - 12}" width="8" height="${plotH + 12}" fill="transparent"/>` +
           `<line x1="${x}" x2="${x}" y1="${top - 4}" y2="${top + plotH}"/>` +
