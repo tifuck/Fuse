@@ -687,6 +687,7 @@ def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions")
         "files", "origin_existing", "error",
         "tool", "host", "path", "cwd", "command", "secret", "requester",
         "reasons", "grant_scope", "grant_kind", "grant_value", "expires_at",
+        "perm_kind", "group", "user_only",
     }
     for index, item in enumerate(raw[:TOOL_TRACE_MAX]):
         if not isinstance(item, dict):
@@ -735,6 +736,14 @@ def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions")
             gval = item.get("grant_value")
             if gval:
                 rec["grant_value"] = _legacy_text(gval, 400)
+            # What it asks for, the run whose asks are answered together, and
+            # whether only the user may answer (permissions._public_payload).
+            if isinstance(item.get("perm_kind"), str) and item["perm_kind"]:
+                rec["perm_kind"] = _legacy_text(item["perm_kind"], 20)
+            if isinstance(item.get("group"), str) and item["group"]:
+                rec["group"] = _legacy_text(item["group"], 64)
+            if item.get("user_only"):
+                rec["user_only"] = True
             seen.add(ident)
             out.append(rec)
             continue
