@@ -28,7 +28,7 @@ async def antigravity_start(request: Request):
     if not settings.antigravity_client_secret:
         _pool_flash[user["id"]] = (
             "err",
-            "Antigravity OAuth is not configured: set ANTIGRAVITY_CLIENT_SECRET in config.env.",
+            "Antigravity OAuth is not configured: set ANTIGRAVITY_CLIENT_SECRET in .env.",
             "antigravity",
         )
         return RedirectResponse("/sources", status_code=303)

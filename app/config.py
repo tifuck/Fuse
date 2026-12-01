@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     # existing values when moving them here: new keys break every subscription.
     vapid_private_key: str = ""
     vapid_public_key: str = ""
+    # Google Antigravity Desktop OAuth client secret paired with antigravity_client_id.
+    antigravity_client_secret: str = ""
 
     # --- Deployment ---
     database_pool_size: int = 48
@@ -235,11 +237,10 @@ class Settings(BaseSettings):
     nanogpt_invitation_code: str = ""
 
     # Google Antigravity / Cloud Code Assist OAuth pool. Browser PKCE paste
-    # mirrors `agy acp --login`. The OAuth client secret must stay in
-    # config.env (never committed). Fuse identifies honestly via User-Agent
+    # mirrors `agy acp --login`. The paired client secret lives in .env
+    # (ANTIGRAVITY_CLIENT_SECRET). Fuse identifies honestly via User-Agent
     # and ClientMetadata.
     antigravity_client_id: str = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
-    antigravity_client_secret: str = ""
     antigravity_authorize_url: str = "https://accounts.google.com/o/oauth2/auth"
     antigravity_token_url: str = "https://oauth2.googleapis.com/token"
     antigravity_revoke_url: str = "https://oauth2.googleapis.com/revoke"
