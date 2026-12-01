@@ -32,9 +32,10 @@ function swap(fromHtml, toHtml) {
 }
 
 export function createChoices(ctx) {
-  const { net, hint, showFailure, saveBackdrop, upsertLocal, acceptProjects } = ctx;
+  const { net, hint, showFailure, saveBackdrop, shows, upsertLocal, acceptProjects } = ctx;
   const specs = new Map();
-  // "id:field" -> the option applied from that artifact in this page.
+  // "id:version:field" -> the option applied from that version in this page
+  // (another version may list other options).
   const applied = new Map();
   const logos = new Map();
   // Frames that said hello, so a change refreshes every card showing it.
@@ -89,7 +90,12 @@ export function createChoices(ctx) {
           reader.onerror = () => resolve("");
           reader.readAsDataURL(blob);
         }))
-        .catch(() => ""));
+        .catch(() => "")
+        .then((data) => {
+          // A failed load is asked again next time.
+          if (!data) logos.delete(url);
+          return data || "";
+        }));
     }
     return logos.get(url);
   }
@@ -102,10 +108,10 @@ export function createChoices(ctx) {
     return assistant;
   }
 
-  async function stateFor(id, spec) {
+  async function stateFor(id, version, spec) {
     const state = { applied: {} };
     FIELDS.forEach((field) => {
-      const index = applied.get(`${id}:${field}`);
+      const index = applied.get(`${id}:${version || ""}:${field}`);
       if (index != null) state.applied[field] = index;
     });
     if (spec.project) {
@@ -125,19 +131,27 @@ export function createChoices(ctx) {
     return state;
   }
 
+  // A frame keeps its window when it loads another page (the pane opening
+  // another artifact): only a frame still showing this one hears about it.
+  function showing(source, id, version) {
+    const now = shows(source);
+    return Boolean(now) && now.id === id && `${now.version || ""}` === `${version || ""}`;
+  }
+
   async function post(source, id, version) {
+    let state;
     try {
       const spec = await load(id, version);
-      const state = await stateFor(id, spec);
-      source.postMessage({ fuseArtifact: 1, type: "choices-state", state }, "*");
+      state = await stateFor(id, version, spec);
     } catch (_) {
-      source.postMessage({ fuseArtifact: 1, type: "choices-state", state: { unavailable: true } }, "*");
+      state = { unavailable: true };
     }
+    if (showing(source, id, version)) source.postMessage({ fuseArtifact: 1, type: "choices-state", state }, "*");
   }
 
   function refresh() {
     frames.forEach((info, source) => {
-      if (source.closed) frames.delete(source);
+      if (source.closed || !showing(source, info.id, info.version)) frames.delete(source);
       else post(source, info.id, info.version);
     });
   }
@@ -150,14 +164,16 @@ export function createChoices(ctx) {
 
   // The saved project, into the list and every row showing it at once;
   // projects.updated brings the same.
-  function keep(project, saved) {
-    if (!saved || Number(saved.id) !== Number(project.id)) return;
+  // S.projects may have been replaced while the confirm was open.
+  function keep(saved) {
+    const project = saved && (S.projects || []).find((item) => Number(item.id) === Number(saved.id));
+    if (!project) return;
     Object.assign(project, { name: saved.name, color: saved.color, logo_url: saved.logo_url });
     acceptProjects(S.projects);
   }
 
   async function patchProject(project, body) {
-    keep(project, await net.api(`/hosts/${project.host_id}/projects/${project.id}`, { method: "PATCH", body: JSON.stringify(body) }));
+    keep(await net.api(`/hosts/${project.host_id}/projects/${project.id}`, { method: "PATCH", body: JSON.stringify(body) }));
   }
 
   const apply = {
@@ -170,7 +186,7 @@ export function createChoices(ctx) {
       const media = swap(window.FuseProjects.icon(project, { size: 48 }), `<img src="${src}" width="48" height="48" alt="">`);
       if (!(await window.fuseConfirm(`Use “${option.name}” as the logo for ${project.name}?`, { confirmLabel: "Use logo", media }))) return false;
       const data = await window.FuseProjects.rasterLogoUrl(src);
-      keep(project, await net.api(`/hosts/${project.host_id}/projects/${project.id}/logo`, { method: "PUT", body: JSON.stringify({ data }) }));
+      keep(await net.api(`/hosts/${project.host_id}/projects/${project.id}/logo`, { method: "PUT", body: JSON.stringify({ data }) }));
       hint(`${project.name} now uses the “${option.name}” logo.`);
       return true;
     },
@@ -226,7 +242,7 @@ export function createChoices(ctx) {
       try {
         const spec = await load(id, version);
         const option = Array.isArray(spec[field]) ? spec[field][index] : null;
-        if (option != null && (await apply[field](spec, option))) applied.set(`${id}:${field}`, index);
+        if (option != null && (await apply[field](spec, option))) applied.set(`${id}:${version || ""}:${field}`, index);
       } catch (error) {
         showFailure(FAILED[field], error);
       } finally {

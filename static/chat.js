@@ -692,9 +692,11 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         pre.querySelector(".chat-tool-cmd")?.remove();
         text = pre.textContent.replace(/^\n/, "");
       }
-      const idle = copy.textContent;
-      try { await navigator.clipboard.writeText(text); copy.textContent = "Copied."; setTimeout(() => { if (copy.isConnected) copy.textContent = idle; }, 1400); }
+      copy._idle ??= copy.textContent;
+      clearTimeout(copy._idleTimer);
+      try { await navigator.clipboard.writeText(text); copy.textContent = "Copied."; }
       catch { copy.textContent = "Could not copy"; }
+      copy._idleTimer = setTimeout(() => { if (copy.isConnected) copy.textContent = copy._idle; }, 1400);
     }
   });
 
@@ -1039,7 +1041,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.queueEl?.querySelector("[data-queue-resume]")?.addEventListener("click", () => turns.resumeQueue());
     const closeQueueMenu = () => { if (S.queueMenuId) { S.queueMenuId = ""; turns.renderQueue(); } };
     document.addEventListener("pointerdown", (event) => { if (!event.target.closest?.(".chat-queue-more-wrap")) closeQueueMenu(); });
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && S.queueMenuId) closeQueueMenu(); });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && S.queueMenuId) { event.preventDefault(); closeQueueMenu(); } });
 
     function clearChatState({ keepList = false } = {}) {
     const stayOnList = keepList && S.historyMobile.matches && S.root.classList.contains("is-history");
@@ -1485,7 +1487,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     // None of the polls below read anything in a hidden tab; the tab catches
   // up once when it shows again.
-  const jobsDue = () => Boolean(S.currentId && (S.agentsOpen || S.jobsRows.length || traces.hasRunningBgTraces()));
+  const jobsDue = () => Boolean(S.currentId && ((S.agentsOpen && S.agentRun && agents.agentLive(S.agentRun.status)) || S.jobsRows.length || traces.hasRunningBgTraces()));
   const agentTraceLive = () => S.messages.some((msg) =>
     (msg.tools || []).some((trace) => ["spawn_subagent", "get_subagent_output"].includes(trace.name) && trace.child_id && traces.toolRunning(trace, false)));
 
@@ -1566,6 +1568,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         if (S.agentViewId === id) await agents.pollAgentView();
         agents.refreshAgents();
       } catch (error) {
+        picker.releaseHint("agent-stop:" + id);
         sync.showFailure(force ? "Could not force-stop subagent" : "Could not stop subagent", error);
       }
     }
@@ -1575,10 +1578,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       window.fuseSound?.play("send");
       try {
         const data = await net.api("/chat/runs/" + encodeURIComponent(id) + "/resume", { method: "POST", body: "{}" });
-        if (data && data.run && S.agentViewId === id) {
-          agents.acceptAgentSnapshot(await net.api("/chat/runs/" + encodeURIComponent(id)));
-          agents.renderAgentView();
-        }
+        if (data && data.run && S.agentViewId === id) await agents.pollAgentView();
         picker.setHint("Resumed subagent.");
         agents.refreshAgents();
       } catch (error) {
@@ -2222,7 +2222,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
       controls[next]?.focus({ preventScroll: true });
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.defaultPrevented) {
       const confirmOpen = document.querySelector("dialog.modal[data-confirm][open], dialog.fp-dialog[open]");
       if (confirmOpen) return;
       const popOpen = Boolean(S.pop);
@@ -2247,7 +2247,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         return;
       }
       sidebar.setHistoryOpen(false);
-      if (!event.defaultPrevented && !popOpen) sidebar.setHistoryPeek(false);
+      if (!popOpen) sidebar.setHistoryPeek(false);
       if (S.artifactOpen) {
         artifacts.setArtifactOpen(false);
         return;

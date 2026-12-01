@@ -24,11 +24,14 @@ export function create(deps) {
   // A call inside another call's output opens in place, not in the pane.
   const paneCalls = () => [...root.querySelectorAll("li.chat-step.is-console-call.is-console-expanded")]
     .filter((li) => !li.parentElement.closest(".chat-console-full"));
+  // Only a call on screen can show there: a folded burst, or the transcript
+  // not being read (main or a subagent's), hides one that is open.
+  const shownCalls = () => paneCalls().filter((li) => li.getClientRects().length);
   // The pane shows one call, the one opened last: any other drawn open (a
   // layout switch, a reply drawn later, both restored open) closes.
   let current = "";
   function keepOne() {
-    const open = paneCalls();
+    const open = shownCalls();
     const keep = open.find((li) => li.dataset.step === current) || open[open.length - 1];
     open.forEach((li) => { if (li !== keep) closeCall(li); });
     return keep;
@@ -216,13 +219,14 @@ export function create(deps) {
     if (tab) { show(tab.dataset.tailTab); return; }
     const change = target.closest("[data-tail-change]");
     if (change) { showStep(change.dataset.tailChange, change.dataset.tailMessage); return; }
+    if (target.closest("[data-activity-summary]")) later();
     const li = target.closest("li.chat-step.is-console-call");
     if (!li || !root.contains(li) || li.parentElement.closest(".chat-console-full")) return;
     if (li.classList.contains("is-console-expanded")) {
       current = li.dataset.step;
       keepOne();
       if (shown() !== "output") show("output", !shown());
-    } else if (shown() === "output" && byCall && !paneCalls().length) hide();
+    } else if (shown() === "output" && byCall && !shownCalls().length) hide();
   });
 
   document.addEventListener("keydown", (event) => {
@@ -243,12 +247,13 @@ export function create(deps) {
     const open = Boolean(keepOne());
     if (!shown() && open) show("output", true);
     else if (shown() === "output" && byCall && !open) hide();
-    // The list is drawn only where it shows; opening its tab draws it (show).
-    if (shown() === "changes") renderChanges();
+    // The tabs, the Changes count with them, show only with the pane; opening it draws them (show).
+    if (shown()) renderChanges();
     syncAgents();
   }
   const later = () => { if (!queued) { queued = true; requestAnimationFrame(sync); } };
-  if (log) new MutationObserver(later).observe(log, { childList: true, subtree: true });
+  const drawn = new MutationObserver(later);
+  [log, root.querySelector("[data-agent-log-body]")].forEach((el) => { if (el) drawn.observe(el, { childList: true, subtree: true }); });
   const strip = root.querySelector("[data-work-strip]");
   if (strip) new MutationObserver(later).observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
 
@@ -256,6 +261,7 @@ export function create(deps) {
   let inAgent = root.classList.contains("is-agent-view");
   new MutationObserver(() => {
     const now = root.classList.contains("is-agent-view");
+    if (now !== inAgent) later();
     if (now && !inAgent) show("agents");
     inAgent = now;
   }).observe(root, { attributes: true, attributeFilter: ["class"] });
