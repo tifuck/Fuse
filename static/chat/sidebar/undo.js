@@ -265,6 +265,7 @@ export function createUndo(ctx) {
     // Captured before the flush: a chat opened meanwhile has its own stack.
     const origin = S.currentId, gen = S.generation;
     S.sending = true;
+    composer.syncComposer();
     try {
       await sync.flushPending();
       if (origin !== S.currentId || gen !== S.generation) return;
@@ -283,9 +284,11 @@ export function createUndo(ctx) {
           return;
         }
         try {
-          updated = await net.api('/chat/threads/' + origin + '?pack=1', { method: 'PATCH', body: JSON.stringify({
+          const task = S.saveChain.then(() => net.api('/chat/threads/' + origin + '?pack=1', { method: 'PATCH', body: JSON.stringify({
             messages: next, expected_revision: S.serverRevision, command_id: newSession(),
-          }) });
+          }) }));
+          S.saveChain = task.catch(() => {});
+          updated = await task;
           break;
         } catch (error) {
           // As in undoConversation: one retry against the latest state.
