@@ -97,3 +97,62 @@ test('a queued turn for a chat no longer open is refused before anything is sent
   assert.deepEqual(calls, []);
   assert.equal(S.sending, false);
 });
+
+test('a Cancel goes out after the copy of its message still being written', async () => {
+  baseState();
+  const calls = [];
+  const posts = [];
+  const { queue } = makeTurns(async (url, opts) => {
+    calls.push(opts?.method);
+    if (opts?.method !== 'POST') return {};
+    const reply = deferred();
+    posts.push(reply);
+    return reply.promise;
+  });
+  assert.equal(queue.enqueueTurn('cancel me', []), true);
+  await tick();
+  queue.removeQueuedTurn(0);
+  await tick();
+  assert.deepEqual(calls, ['POST'], 'the server would queue it again after the Cancel');
+  posts[0].resolve({});
+  await tick();
+  assert.deepEqual(calls, ['POST', 'DELETE']);
+});
+
+test('a reopened chat hands its unsent queue to the server one item at a time, in order', async () => {
+  baseState();
+  let offline = true;
+  const posts = [];
+  const { queue } = makeTurns(async (url, opts) => {
+    if (offline) throw new Error('offline');
+    const reply = deferred();
+    posts.push([JSON.parse(opts.body).text, reply]);
+    return reply.promise;
+  });
+  assert.equal(queue.enqueueTurn('first', []), true);
+  assert.equal(queue.enqueueTurn('second', []), true);
+  await tick();
+  offline = false;
+  queue.loadQueue();
+  const order = S.queuedTurns.map((item) => item.text);
+  await tick();
+  assert.deepEqual(posts.map(([text]) => text), order.slice(0, 1));
+  posts[0][1].resolve({});
+  await tick();
+  assert.deepEqual(posts.map(([text]) => text), order);
+  posts[1][1].resolve({});
+  await tick();
+});
+
+test('the queue waits while a send in this chat is unconfirmed', async () => {
+  baseState({ pendingTurn: { id: 't', body: { text: 'earlier' } } });
+  const sent = [];
+  const { queue } = makeTurns(async () => ({}), async (text) => { sent.push(text); return true; });
+  assert.equal(queue.enqueueTurn('later', []), true);
+  await tick();
+  await queue.drainQueue();
+  assert.deepEqual(sent, [], 'its retry is the next turn');
+  S.pendingTurn = null;
+  await queue.drainQueue();
+  assert.deepEqual(sent, ['later']);
+});
