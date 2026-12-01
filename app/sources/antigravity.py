@@ -5,7 +5,9 @@ browser consent screen and pastes back the landing URL or authorization code.
 Every request to Cloud Code Assist and Google's OAuth endpoints carries the
 CLI's own headers in its wire order (see antigravity_payload); chat posts to
 `v1internal:streamGenerateContent?alt=sse`. Probes read quota and catalog
-only — never a completion.
+only — never a completion. Beside chat, an account sends what an open CLI
+sends and nothing else: its start, a quota read after each turn and its
+6-minute heartbeat (see _start_burst).
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import hmac
 import json
 import logging
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -34,9 +37,9 @@ from .antigravity_catalog import (
     _meta_for,
     _remember_models,
     cached_models,
+    catalog_read,
     default_effort,
     efforts_for,
-    extract_model_quotas,
     fuse_id,
     is_antigravity_model,
     model_label,
@@ -60,7 +63,7 @@ from .antigravity_stream import (
     _error_message,
     _translated_stream,
 )
-from .antigravity_version import GO_USER_AGENT
+from .antigravity_version import GO_USER_AGENT, user_agent
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held as credential_is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
@@ -128,8 +131,18 @@ async def _go_post(client: httpx.AsyncClient, url: str, fields: dict) -> httpx.R
     return await client.send(req)
 
 
-async def _go_get(client: httpx.AsyncClient, url: str, token: str) -> httpx.Response:
-    headers = {"User-Agent": GO_USER_AGENT, "Authorization": f"Bearer {token}"}
+async def _go_get(client: httpx.AsyncClient, url: str, token: str = "") -> httpx.Response:
+    headers = {"User-Agent": GO_USER_AGENT}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = client.build_request("GET", url, headers=headers)
+    req.headers = httpx.Headers(wire_headers(headers, _host_of(url), None))
+    return await client.send(req)
+
+
+async def _cli_get(client: httpx.AsyncClient, url: str, token: str) -> httpx.Response:
+    """A GET as the CLI's own client sends it (its User-Agent, no body headers)."""
+    headers = {"User-Agent": user_agent(), "Authorization": f"Bearer {token}"}
     req = client.build_request("GET", url, headers=headers)
     req.headers = httpx.Headers(wire_headers(headers, _host_of(url), None))
     return await client.send(req)
@@ -450,18 +463,152 @@ def _extract_load_info(data: dict) -> tuple[dict, str]:
     }, ""
 
 
-async def _startup_calls(access_token: str, project_id: str) -> None:
-    """The reads the CLI makes at every start (fetchUserInfo, fetchAdminControls,
-    listExperiments), so a linked account's first traffic looks like a CLI
-    session's. Their answers are not used; failures are not sign-in failures."""
-    async with httpx.AsyncClient(timeout=20) as client:
-        for path in ("v1internal:fetchUserInfo", "v1internal:fetchAdminControls", "v1internal:listExperiments"):
+QUOTA_PATH = "v1internal:retrieveUserQuotaSummary"
+AICODE_CONFIG_URL = "https://aicode.googleapis.com/v1alpha:fetchConfig"
+# The CLI's traffic beside its chat (captured from agy 1.5.21, 2026-12-01):
+# the start burst before its first request, a quota read after each turn and,
+# while it stays open, loadCodeAssist with fetchAvailableModels every 6
+# minutes; nothing else, and no quota read while idle. A pool account runs as
+# one open CLI from its first request until it has been idle SESSION_IDLE.
+HEARTBEAT = 360.0
+# shortcut: agy runs until its user quits it and a pool account never quits,
+# so idleness ends its session; revisit once real session lengths are measured.
+SESSION_IDLE = 30 * 60.0
+_sessions: dict[int, float] = {}  # credential id -> monotonic time of its last request
+_session_tasks: dict[int, asyncio.Task] = {}
+_session_locks: dict[int, asyncio.Lock] = {}
+_background: set[asyncio.Task] = set()
+
+
+async def _quietly(call) -> tuple[int, dict]:
+    """(status, JSON body) of a call the CLI makes beside its chat; a failure
+    is status 0 and never the chat's failure."""
+    try:
+        resp = await call
+    except httpx.HTTPError:
+        return 0, {}
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    return resp.status_code, data if isinstance(data, dict) else {}
+
+
+def _avatar_url(userinfo: dict) -> str:
+    url = str(userinfo.get("picture") or "")
+    host = urlparse(url).hostname or ""
+    return url if url.startswith("https://") and host.endswith(".googleusercontent.com") else ""
+
+
+async def _start_burst(client: httpx.AsyncClient, token: str, project: str) -> tuple[int, dict]:
+    """The CLI's start, call for call and phase by phase (a phase's calls go
+    out together, as agy sends them). Returns the last good quota reply."""
+    scoped = {"project": project}
+    lca = {"metadata": _client_metadata()}
+
+    def post(path: str, body: dict):
+        return _quietly(_api_post(client, path, token, body))
+
+    async def userinfo_then_avatar():
+        _, info = await _quietly(_go_get(client, settings.antigravity_userinfo_url, token))
+        if _avatar_url(info):
+            await _quietly(_go_get(client, _avatar_url(info)))
+
+    async def experiments_then_config():
+        await post("v1internal:listExperiments", scoped)
+        await asyncio.gather(*(_quietly(_cli_get(client, AICODE_CONFIG_URL, token)) for _ in range(2)))
+
+    await asyncio.gather(userinfo_then_avatar(), post("v1internal:loadCodeAssist", lca))
+    first, _, _, models = await asyncio.gather(
+        post(QUOTA_PATH, scoped), post("v1internal:fetchAdminControls", scoped),
+        post("v1internal:fetchUserInfo", scoped), post("v1internal:fetchAvailableModels", scoped),
+    )
+    await post("v1internal:loadCodeAssist", lca)
+    *_, second = await asyncio.gather(
+        userinfo_then_avatar(), experiments_then_config(), post("v1internal:fetchUserInfo", scoped), post(QUOTA_PATH, scoped),
+    )
+    _, last = await asyncio.gather(post("v1internal:loadCodeAssist", lca), post(QUOTA_PATH, scoped))
+    if models[0] == 200 and (rows := parse_available_models(models[1])):
+        _remember_models(rows)
+    return next((q for q in (last, second, first) if q[0] == 200), last)
+
+
+def _session_live(cred_id: int, now: float) -> bool:
+    task = _session_tasks.get(cred_id)
+    return (task is not None and not task.done() and task.get_loop() is asyncio.get_running_loop()
+            and now - _sessions.get(cred_id, 0.0) <= SESSION_IDLE)
+
+
+async def _session_start(cred_id: int, token: str, project: str) -> bool:
+    """Open this account's CLI session unless it has one: the start burst now,
+    the heartbeat from then on. True when it opened one."""
+    async with _session_locks.setdefault(cred_id, asyncio.Lock()):
+        now = time.monotonic()
+        if _session_live(cred_id, now):
+            _sessions[cred_id] = now
+            return False
+        async with httpx.AsyncClient(timeout=20) as client:
+            status, quota = await _start_burst(client, token, project or CONSUMER_PROJECT)
+        if status == 200:
             try:
-                resp = await _api_post(client, path, access_token, {"project": project_id})
-                await http_pool.read_error_body(resp)
-                await resp.aclose()
-            except httpx.HTTPError:
-                logger.debug("Antigravity %s failed", path, exc_info=True)
+                row = await asyncio.to_thread(db.fetchone, "SELECT * FROM credentials WHERE id=?", (cred_id,))
+                if row:
+                    await asyncio.to_thread(_save_quota, row, _parse_quota_summary(quota), "")
+            except Exception:
+                logger.warning("Antigravity start quota could not be stored for credential %s", cred_id, exc_info=True)
+        _sessions[cred_id] = time.monotonic()
+        _session_tasks[cred_id] = asyncio.get_running_loop().create_task(_heartbeat(cred_id), name=f"antigravity-session-{cred_id}")
+        return True
+
+
+async def _heartbeat(cred_id: int) -> None:
+    """The CLI's 6-minute model-config refresh (loadCodeAssist with
+    fetchAvailableModels) for as long as the session stays open."""
+    try:
+        while True:
+            await asyncio.sleep(HEARTBEAT)
+            if time.monotonic() - _sessions.get(cred_id, 0.0) > SESSION_IDLE:
+                return
+            row = await asyncio.to_thread(db.fetchone, "SELECT * FROM credentials WHERE id=?", (cred_id,))
+            extra = accounts.cred_extra(row) if row else {}
+            if not row or not credential_is_authed(row, extra):
+                return
+            token = _bearer(row, extra)
+            project = str(extra.get("project_id") or "") or CONSUMER_PROJECT
+            async with httpx.AsyncClient(timeout=20) as client:
+                _, models = await asyncio.gather(
+                    _quietly(_api_post(client, "v1internal:loadCodeAssist", token, {"metadata": _client_metadata()})),
+                    _quietly(_api_post(client, "v1internal:fetchAvailableModels", token, {"project": project})),
+                )
+            if models[0] == 200 and (rows := parse_available_models(models[1])):
+                _remember_models(rows)
+    finally:
+        if _session_tasks.get(cred_id) is asyncio.current_task():
+            _session_tasks.pop(cred_id, None)
+
+
+def _spawn(coro) -> None:
+    task = asyncio.get_running_loop().create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _quota_read(cred_id: int, *, force: bool) -> None:
+    try:
+        row = await asyncio.to_thread(db.fetchone, "SELECT * FROM credentials WHERE id=?", (cred_id,))
+        if row:
+            await refresh_quota(row, force=force)
+    except Exception:
+        logger.warning("Antigravity quota read failed for credential %s", cred_id, exc_info=True)
+
+
+def _turn_done(cred_id: int, reply: dict) -> None:
+    """A served request keeps the session open; a reply that ends the turn (no
+    tool calls) rereads the quota as agy does after a turn (doRefreshQuota
+    force=false: only when the stored read is older than USAGE_TTL)."""
+    _sessions[cred_id] = time.monotonic()
+    if not reply.get("tool_calls"):
+        _spawn(_quota_read(cred_id, force=False))
 
 
 # Trajectories whose ACLs were posted in this process (the CLI posts them
@@ -515,13 +662,8 @@ async def complete_login(raw_input: str, verifier: str, expected_state: str, don
     }
     sid = ensure_antigravity_source()
     cred_id = store_tokens(sid, tokens, donated_by=donated_by, label=profile["email"] or "Antigravity account", profile=profile)
-    await _startup_calls(access, str(lca_info.get("project_id") or ""))
-    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred_id,))
-    if row:
-        try:
-            await refresh_quota(row, force=True)
-        except Exception:
-            logger.debug("Antigravity initial quota read failed", exc_info=True)
+    # The CLI starts right after its sign-in: its start burst reads the quota too.
+    await _session_start(cred_id, access, str(lca_info.get("project_id") or ""))
     return cred_id, ""
 
 
@@ -549,22 +691,33 @@ def _parse_quota_summary(data: dict) -> list[dict]:
         rem = b.get("remainingFraction")
         if rem is None:
             rem = b.get("remaining_fraction")
-        if rem is None:
+        amount = b.get("remainingAmount", b.get("remaining_amount"))
+        if rem is None and amount is None:
             continue
         try:
-            frac = max(0.0, min(1.0, float(rem)))
+            frac = None if rem is None else max(0.0, min(1.0, float(rem)))
+            left = None if amount is None else int(amount)
         except (TypeError, ValueError):
             continue
-        pct = round((1.0 - frac) * 100.0, 1)
+        # A bucket reports the share left (remainingFraction) or a count left
+        # (remainingAmount, e.g. credits); a count has no limit to measure
+        # against, so only an empty one has a percentage.
+        if frac is not None:
+            pct = round((1.0 - frac) * 100.0, 1)
+        else:
+            pct = 100.0 if left <= 0 else None
         window = str(b.get("window") or "").strip().lower()
         span = {"5h": "5-hour", "weekly": "Weekly"}.get(window, window or "Quota")
         group = str(b.get("_group") or "").strip()
         group = {"Gemini Models": "Gemini", "Claude and GPT models": "Claude & GPT"}.get(group, group)
         label = f"{group} · {span}" if group else (b.get("displayName") or b.get("display_name") or span)
         reset = str(b.get("resetTime") or b.get("reset_time") or "").strip()
-        windows.append({"id": str(b.get("bucketId") or b.get("bucket_id") or label), "label": label, "group": group,
-                        "window": window, "percent": pct, "resets_at": reset})
-    windows.sort(key=lambda w: w["percent"], reverse=True)
+        win = {"id": str(b.get("bucketId") or b.get("bucket_id") or label), "label": label, "group": group,
+               "window": window, "percent": pct, "resets_at": reset}
+        if left is not None:
+            win["remaining"] = left
+        windows.append(win)
+    windows.sort(key=lambda w: -1.0 if w["percent"] is None else w["percent"], reverse=True)
     return windows
 
 
@@ -605,62 +758,45 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
                 pass
         project_id = project_id or CONSUMER_PROJECT
 
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         windows: list[dict] = []
         last_error = ""
         try:
             async with httpx.AsyncClient(timeout=20) as client:
-                req_body = {"project": project_id}
-                resp = await _api_post(client, "v1internal:retrieveUserQuotaSummary", token, req_body)
+                resp = await _api_post(client, QUOTA_PATH, token, {"project": project_id})
                 if resp.status_code == 200:
                     windows = _parse_quota_summary(resp.json())
                 elif resp.status_code == 429:
                     last_error = "rate limited"
                 else:
                     last_error = f"HTTP {resp.status_code}"
-                if not windows and resp.status_code not in (401, 429):
-                    mresp = await _api_post(client, "v1internal:fetchAvailableModels", token, req_body)
-                    if mresp.status_code == 200:
-                        mdata = mresp.json()
-                        windows = extract_model_quotas(mdata)
-                        rows = parse_available_models(mdata)
-                        if rows:
-                            _remember_models(rows)
-                        last_error = ""
         except Exception as exc:
             last_error = type(exc).__name__
-
-        effective_windows = windows if windows else list(billing.get("windows") or [])
-        peak = max((w["percent"] for w in effective_windows if isinstance(w, dict) and w.get("percent") is not None), default=None)
-        merged = {
-            **billing,
-            "plan_type": plan_type,
-            "tier_id": tier_id,
-            "project_id": project_id,
-            "windows": effective_windows,
-            "credit_usage_percent": peak,
-            "resets_at": next((w["resets_at"] for w in effective_windows if isinstance(w, dict) and w.get("resets_at")), ""),
-            "checked_at": now_iso,
-            "fetched_at": now_iso if not last_error else billing.get("fetched_at") or "",
-            "last_error": last_error,
-        }
-        return _store_billing(int(row["id"]), merged, plan_type=plan_type, project_id=project_id, tier_id=tier_id)
+        return _save_quota(row, windows, last_error, plan_type=plan_type, project_id=project_id, tier_id=tier_id)
 
 
-async def refresh_pool_quota(*, force: bool = False) -> None:
-    rows = await asyncio.to_thread(
-        db.fetchall,
-        "SELECT c.* FROM credentials c JOIN sources s ON s.id=c.source_id WHERE s.type='antigravity' AND c.disabled=0",
-    )
-    if rows:
-        await pool_refresh.sweep(
-            "antigravity",
-            rows,
-            lambda c: refresh_quota(c, force=force),
-            "Antigravity quota refresh",
-            ttl=USAGE_TTL,
-            force=force,
-        )
+def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "", project_id: str = "", tier_id: str = "") -> dict:
+    """Store one quota read on the account; a failed read keeps the last windows."""
+    extra = accounts.cred_extra(row)
+    billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
+    plan_type = plan_type or str(extra.get("plan_type") or billing.get("plan_type") or "Antigravity")
+    project_id = project_id or str(extra.get("project_id") or billing.get("project_id") or "") or CONSUMER_PROJECT
+    tier_id = tier_id or str(extra.get("tier_id") or billing.get("tier_id") or "")
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    effective_windows = windows if windows else list(billing.get("windows") or [])
+    peak = max((w["percent"] for w in effective_windows if isinstance(w, dict) and w.get("percent") is not None), default=None)
+    merged = {
+        **billing,
+        "plan_type": plan_type,
+        "tier_id": tier_id,
+        "project_id": project_id,
+        "windows": effective_windows,
+        "credit_usage_percent": peak,
+        "resets_at": next((w["resets_at"] for w in effective_windows if isinstance(w, dict) and w.get("resets_at")), ""),
+        "checked_at": now_iso,
+        "fetched_at": now_iso if not last_error else billing.get("fetched_at") or "",
+        "last_error": last_error,
+    }
+    return _store_billing(int(row["id"]), merged, plan_type=plan_type, project_id=project_id, tier_id=tier_id)
 
 
 async def _refresh_one_unlocked(cred) -> bool:
@@ -797,6 +933,10 @@ def user_has_antigravity(user_id: int) -> bool:
 
 
 async def fetch_catalog() -> list[str]:
+    # The CLI reads the catalog as it starts and on its heartbeat, which keep
+    # the cache current; a read of its own happens only before either has.
+    if catalog_read():
+        return cached_models()
     sid = ensure_antigravity_source()
     rows = await asyncio.to_thread(
         db.fetchall,
@@ -890,7 +1030,6 @@ class AntigravitySource:
         affinity_id: str | None = None,
     ) -> ChatResult:
         rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
-        pool_refresh.start("antigravity", refresh_pool_quota)
         with db.read_memo():
             self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "antigravity", user_id)
             tried: set[int] = set()
@@ -944,8 +1083,12 @@ class AntigravitySource:
                     req_body, upstream, project_id=project_id,
                     conversation=new_conversation(session_id, turn=turns - 2 if turns > 1 else None),
                 )
+                started = await _session_start(cid, token, project_id)
                 await _announce_trajectory(client, token, str(payload["request"]["labels"]["trajectory_id"]))
                 resp = await self._post(client, token, payload)
+                if started:
+                    # agy's start ends with one more quota read as its first request goes out.
+                    _spawn(_quota_read(cid, force=True))
                 status = resp.status_code
 
                 if status == 401 and extra.get("refresh_token"):
@@ -1016,7 +1159,7 @@ class AntigravitySource:
                     )
                     stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, collected, cred, session_id, public_id, attempts)
+                    return self._stream_result(stream, collected, reply, cred, session_id, public_id, attempts)
 
                 agg_status, agg_body, agg_usage = await _aggregate(resp, upstream, reply, public_id=public_id)
                 await resp.aclose()
@@ -1029,6 +1172,7 @@ class AntigravitySource:
                     return last
                 failover.served()
                 await asyncio.to_thread(bind, "antigravity", session_id, cid)
+                _turn_done(cid, reply)
                 last = ChatResult(status=200, body=agg_body, usage=agg_usage, credential_id=cid, model=public_id)
                 last.attempts = attempts
                 return last
@@ -1056,7 +1200,7 @@ class AntigravitySource:
                 if not stream_reserved:
                     release(cid)
 
-    def _stream_result(self, stream, collected: dict, cred, session_id: str | None, model: str, attempts: list[dict]) -> ChatResult:
+    def _stream_result(self, stream, collected: dict, reply: dict, cred, session_id: str | None, model: str, attempts: list[dict]) -> ChatResult:
         cid = int(cred["id"])
 
         async def _bind_on_finish():
@@ -1070,6 +1214,7 @@ class AntigravitySource:
                 status = (collected or {}).get("stream_status")
                 if status == "complete":
                     await asyncio.to_thread(bind, "antigravity", session_id, cid)
+                    _turn_done(cid, reply)
                 elif status == "failed":
                     note_failure(cid, cooldown_seconds=5, affinity_safe=True)
 

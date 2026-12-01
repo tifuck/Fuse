@@ -1,7 +1,10 @@
 """Antigravity subscription pool: OAuth PKCE paste sign-in, honest identification,
 Cloud Code Assist payload/SSE translation (tools, images, thoughtSignature
 replay, effort/variant mapping), catalog parsing, quota refresh, and errors."""
+import asyncio
 import json
+import time
+from collections import Counter
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -86,7 +89,8 @@ def pool(fresh_db, monkeypatch):
     source = antigravity.AntigravitySource(
         {"id": pool_policy.source_id("antigravity"), "name": "Antigravity"}, {}, []
     )
-    with patch.object(antigravity, "refresh_due", new_callable=AsyncMock),             patch.object(antigravity, "refresh_pool_quota", new_callable=AsyncMock):
+    with patch.object(antigravity, "refresh_due", new_callable=AsyncMock),             patch.object(antigravity, "_session_start", new=AsyncMock(return_value=False)), \
+            patch.object(antigravity, "refresh_quota", new_callable=AsyncMock):
         yield owner, cred, source
 
 
@@ -173,11 +177,11 @@ def test_oauth_sign_in_accepts_callback_url_checks_state_and_stores_project(fres
         "Google AI Pro",
     )
     assert extra["billing"]["windows"][0]["percent"] == 25.0
-    # The reads the CLI makes at every start follow the link, naming the project.
+    # The CLI starts right after its sign-in: its start reads name the project.
     startup = [r for r in calls.requests if any(p in str(r.url) for p in ("fetchUserInfo", "fetchAdminControls", "listExperiments"))]
     assert sorted({r.url.path for r in startup}) == [
         "/v1internal:fetchAdminControls", "/v1internal:fetchUserInfo", "/v1internal:listExperiments"]
-    assert len(startup) == 6 and all(json.loads(r.content) == {"project": "proj-abc"} for r in startup)
+    assert all(json.loads(r.content) == {"project": "proj-abc"} for r in startup)
 
 
 def test_oauth_refuses_unsupported_client_without_linking(fresh_db, monkeypatch):
@@ -259,6 +263,111 @@ def test_quota_windows_are_named_by_their_group_so_two_pools_do_not_look_duplica
         ("3p-5h", "Claude & GPT · 5-hour", "Claude & GPT"),
         ("3p-weekly", "Claude & GPT · Weekly", "Claude & GPT"),
     ]
+
+
+def _call_name(request) -> str:
+    host = request.url.host
+    if host == "www.googleapis.com":
+        return "userinfo"
+    if host == "lh3.googleusercontent.com":
+        return "avatar"
+    if host == "aicode.googleapis.com":
+        return "fetchConfig"
+    return request.url.path.split(":")[-1]
+
+
+def test_session_start_sends_the_cli_start_once_phase_by_phase(fresh_db, monkeypatch):
+    owner = user()
+    cred = account("antigravity", owner, {"auth_kind": "oauth", "access_token": "at-1", "expires_at": iso(3600),
+                                          "project_id": "aicode-consumers"})
+
+    def upstream(request):
+        name = _call_name(request)
+        if name == "userinfo":
+            return httpx.Response(200, json={"id": "g-1", "picture": "https://lh3.googleusercontent.com/a/pic=s96-c"})
+        if name == "avatar":
+            return httpx.Response(200, content=b"\x89PNG", headers={"content-type": "image/png"})
+        if name == "retrieveUserQuotaSummary":
+            return httpx.Response(200, json={"buckets": [{"bucketId": "b-5h", "window": "5h", "remainingFraction": 0.6}]})
+        return httpx.Response(200, json={})
+
+    async def go():
+        return (await antigravity._session_start(cred, "at-1", "aicode-consumers"),
+                await antigravity._session_start(cred, "at-1", "aicode-consumers"))
+
+    with http(upstream, monkeypatch) as calls:
+        assert run(go()) == (True, False)
+    # agy 1.5.21's start (captured): userinfo (then its avatar) beside loadCodeAssist
+    # first, loadCodeAssist with a quota read last, and an open session sends no second start.
+    names = [_call_name(r) for r in calls.requests]
+    assert set(names[:3]) == {"userinfo", "avatar", "loadCodeAssist"}
+    assert set(names[-2:]) == {"loadCodeAssist", "retrieveUserQuotaSummary"}
+    assert Counter(names) == Counter({
+        "userinfo": 2, "avatar": 2, "loadCodeAssist": 3, "retrieveUserQuotaSummary": 3, "fetchAdminControls": 1,
+        "fetchUserInfo": 2, "fetchAvailableModels": 1, "listExperiments": 1, "fetchConfig": 2})
+    scoped = [r for r in calls.requests if _call_name(r) not in ("userinfo", "avatar", "fetchConfig", "loadCodeAssist")]
+    assert all(json.loads(r.content) == {"project": "aicode-consumers"} for r in scoped)
+    config = next(r for r in calls.requests if _call_name(r) == "fetchConfig")
+    assert config.method == "GET" and wire(config) == ["Host", "User-Agent", "Authorization", "Accept-Encoding"]
+    assert config.headers["User-Agent"] == antigravity_version.user_agent()
+    avatar = next(r for r in calls.requests if _call_name(r) == "avatar")
+    assert wire(avatar) == ["Host", "User-Agent", "Accept-Encoding"] and avatar.headers["User-Agent"] == "Go-http-client/1.1"
+    assert extra_of(cred)["billing"]["windows"][0]["percent"] == 40.0
+
+
+def test_heartbeat_reads_model_config_until_the_session_goes_idle(fresh_db, monkeypatch):
+    owner = user()
+    cred = account("antigravity", owner, {"auth_kind": "oauth", "access_token": "at-1", "expires_at": iso(3600),
+                                          "project_id": "proj-123"})
+    monkeypatch.setattr(antigravity, "HEARTBEAT", 0)
+    antigravity._sessions[cred] = time.monotonic()
+
+    def upstream(request):
+        antigravity._sessions[cred] = float("-inf")  # idle from here on: this is the last beat
+        return httpx.Response(200, json={})
+
+    with http(upstream, monkeypatch) as calls:
+        run(antigravity._heartbeat(cred))
+    assert sorted(r.url.path for r in calls.requests) == ["/v1internal:fetchAvailableModels", "/v1internal:loadCodeAssist"]
+    assert calls.json_bodies("fetchAvailableModels") == [{"project": "proj-123"}]
+
+
+def test_quota_is_reread_after_a_turn_ends_not_after_a_tool_step(pool, monkeypatch):
+    owner, cred, source = pool
+    tool_step = {"response": {"candidates": [{"content": {"role": "model", "parts": [
+        {"functionCall": {"id": "fc_1", "name": "grep", "args": {"pattern": "x"}}}]}, "finishReason": "STOP"}]}}
+
+    async def go():
+        result = await source.chat({"model": "antigravity/gemini-4-neon", "stream": True,
+                                    "messages": [{"role": "user", "content": "hi"}]}, user_id=owner)
+        await drain(result)
+        await asyncio.gather(*antigravity._background)
+
+    with patch.object(antigravity, "refresh_quota", new_callable=AsyncMock) as quota:
+        with http(lambda req: ok_stream(tool_step), monkeypatch):
+            run(go())
+        assert quota.await_count == 0
+        with http(lambda req: ok_stream(), monkeypatch):
+            run(go())
+    assert quota.await_count == 1 and quota.await_args.kwargs == {"force": False}
+    assert quota.await_args.args[0]["id"] == cred
+
+
+def test_quota_buckets_that_count_what_is_left():
+    windows = antigravity._parse_quota_summary({"buckets": [
+        {"bucketId": "credits", "displayName": "Credits", "remainingAmount": "12"},
+        {"bucketId": "spent", "displayName": "Spent", "remainingAmount": "0"},
+        {"bucketId": "b-5h", "window": "5h", "remainingFraction": 0.5},
+    ]})
+    assert [(w["id"], w["percent"], w.get("remaining")) for w in windows] == [
+        ("spent", 100.0, 0), ("b-5h", 50.0, None), ("credits", None, 12)]
+
+
+def test_catalog_is_read_upstream_only_before_cli_traffic_filled_it(fresh_db, monkeypatch):
+    antigravity_catalog._remember_models([{"id": "gemini-4-neon"}])
+    with http(lambda req: httpx.Response(500), monkeypatch) as calls:
+        assert run(antigravity.fetch_catalog()) == [antigravity_catalog.fuse_id("gemini-4-neon")]
+    assert calls.requests == []
 
 
 def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool, monkeypatch):

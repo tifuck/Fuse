@@ -332,35 +332,6 @@ def parse_available_models(data: dict) -> list[dict]:
     return [rows_by_slug[s] for s in row_order]
 
 
-def extract_model_quotas(data: dict) -> list[dict]:
-    """Fallback quota windows from `fetchAvailableModels` per-model `quotaInfo`."""
-    if not isinstance(data, dict) or not isinstance(data.get("models"), dict):
-        return []
-    worst: dict[str, dict] = {}
-    for mid, details in data["models"].items():
-        if not isinstance(details, dict):
-            continue
-        q = details.get("quotaInfo") or details.get("quota_info")
-        if not isinstance(q, dict):
-            continue
-        rem = q.get("remainingFraction")
-        if rem is None:
-            rem = q.get("remaining_fraction")
-        if rem is None:
-            continue
-        try:
-            frac = max(0.0, min(1.0, float(rem)))
-        except (TypeError, ValueError):
-            continue
-        pct = round((1.0 - frac) * 100.0, 1)
-        reset = str(q.get("resetTime") or q.get("reset_time") or "").strip()
-        label = "Claude" if "claude" in str(mid).lower() else "Gemini"
-        prev = worst.get(label)
-        if prev is None or pct > prev["percent"]:
-            worst[label] = {"label": label, "percent": pct, "resets_at": reset}
-    return sorted(worst.values(), key=lambda w: w["percent"], reverse=True)
-
-
 def _remember_models(rows: list[dict]) -> list[str]:
     global _models_cache
     names: list[str] = []
@@ -377,6 +348,11 @@ def _remember_models(rows: list[dict]) -> list[str]:
     if names:
         _models_cache = (time.time(), names)
     return names
+
+
+def catalog_read() -> bool:
+    """Whether a live fetchAvailableModels reply filled the catalog."""
+    return bool(_models_cache and _models_cache[1])
 
 
 def cached_models() -> list[str]:

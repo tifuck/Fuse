@@ -38,8 +38,9 @@ MAX_ACCOUNTS = 40
 PRODUCT_NAMES = {"GrokBuild": "Build", "GrokChat": "Chat", "GrokVoice": "Voice", "GrokImagine": "Imagine", "GrokAPI": "API"}
 # The usage refresh a chat request starts for its pool (pool_refresh), by
 # module and function. An idle chat's meter starts it too, so its numbers do
-# not wait for a reply; each skips accounts read within their TTL.
-POOL_REFRESH = {"antigravity": "refresh_pool_quota", "chatgpt": "refresh_pool_usage", "claude": "refresh_pool_quota", "cursor": "refresh_pool_quota",
+# not wait for a reply; each skips accounts read within their TTL. Antigravity
+# has none: it reads quota only as the CLI does (antigravity._start_burst).
+POOL_REFRESH = {"chatgpt": "refresh_pool_usage", "claude": "refresh_pool_quota", "cursor": "refresh_pool_quota",
                 "devin": "refresh_pool_status", "grok": "refresh_pool_billing", "kimi": "refresh_pool_quota",
                 "mimo": "refresh_pool_quota", "nanogpt": "refresh_pool_usage", "refuseless": "refresh_pool_usage",
                 "zai": "refresh_pool_quota"}
