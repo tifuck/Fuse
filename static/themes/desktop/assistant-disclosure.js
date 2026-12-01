@@ -41,7 +41,7 @@ function renderAssistant(msg, live) {
       const activityEl = summaryBtn.closest("[data-activity]");
       if (activityEl.classList.contains("is-waiting") || activityEl.classList.contains("is-bare")) return;
       const open = !activityEl.classList.contains("is-open");
-      if (open) deps.pauseThreadFollow();
+      deps.disclosureFollow(activityEl, open);
       activityEl.classList.toggle("is-open", open);
       summaryBtn.setAttribute("aria-expanded", String(open));
       if (!msg.activityOpenMap) msg.activityOpenMap = {};
@@ -156,7 +156,7 @@ function renderAssistant(msg, live) {
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
             : !reveal.classList.contains("is-open");
-      if (open && !isThink) deps.pauseThreadFollow();
+      if (!isThink) deps.disclosureFollow(li, open);
       // A call or a summary line opens and folds upward: what is under it
       // stays put. A folding call keeps its box drawn until it has shrunk.
       if (isConsoleCall && hang) {

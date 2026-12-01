@@ -916,7 +916,28 @@ def _choices_project(uid: int) -> tuple[int, int]:
     return host_id, int(project["id"])
 
 
+def history_thread() -> list[dict]:
+    """A long chat: its older replies are drawn as the reader scrolls back,
+    for checking that the transcript holds still while they come in."""
+    messages = []
+    for i in range(36):
+        messages.append(user(f"Step {i + 1}: check the reconnect path again and say what changed."))
+        if i % 3 == 0:
+            parts = [MARKDOWN]
+        elif i % 3 == 1:
+            parts = [tool("read_file", path=f"{PROJECT}/agent/windows/session.go", output=numbered(86, SESSION_GO)),
+                     tool("run_terminal_command", command="scripts/test.sh agents -- -q", cwd=PROJECT, exit_code=0,
+                          execution_duration_ms=6400, output=PYTEST),
+                     f"Pass {i + 1}: the suite still passes and the reader loop is unchanged."]
+        else:
+            parts = [("think", "**Comparing with the last pass**\nNothing in the hub moved since the previous check.", 2100),
+                     " ".join(["The socket swap still drops nothing."] * (i % 7 + 2))]
+        messages.append(reply(*parts, minutes_ago=900 - i * 20, elapsed_s=20 + i))
+    return messages
+
+
 THREADS = [
+    ("QA · Long history", history_thread),
     ("QA · Long markdown", lambda: [user("Why did the background command never report back?"), reply(MARKDOWN, minutes_ago=300, elapsed_s=48)]),
     ("QA · Summary lines", summary_thread),
     ("QA · Live command", live_thread),

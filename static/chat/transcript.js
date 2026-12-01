@@ -24,8 +24,6 @@ export function createTranscript(ctx) {
   });
   return {
     ...follow, ...todos, ...paint, ...clocks, ...reveal,
-    get resumeFollowOnScroll() { return follow.resumeFollowOnScroll; },
-    set resumeFollowOnScroll(value) { follow.resumeFollowOnScroll = value; },
     get threadFollowFrame() { return follow.threadFollowFrame; },
     get pendingToolPaint() { return reveal.pendingToolPaint; },
     set pendingToolPaint(value) { reveal.pendingToolPaint = value; },

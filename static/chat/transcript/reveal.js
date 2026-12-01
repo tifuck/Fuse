@@ -36,14 +36,21 @@ export function createReveal(ctx) {
     else if (pending?.article.isConnected) ui.updateAssistant(pending.article, pending.msg, pending.live);
     if (agent && S.agentsOpen) agents.renderAgentView();
     if (list && S.agentsOpen) agents.renderAgentsList();
+    if (S.followHeld) {
+      S.followHeld = false;
+      if (S.stickToBottom && !follow.threadFollowFrame) follow.snapThread();
+      if (S.agentStick && S.agentsOpen) agents.restoreAgentScroll(true, 0);
+    }
   }
 
     function beginToolGesture(event) {
     const control = event.target.closest?.("[data-step-toggle], [data-think-size], [data-activity-summary], .chat-step-open, [data-open-agent], [data-agent-id]");
     if (!control) return;
     flushToolGesture();
-    // Opening the live thought (the newest line) keeps a pinned reader pinned.
-    if (S.log.contains(control) && !control.closest(".is-live-think")) follow.pauseThreadFollow();
+    // A followed transcript holds still under the press: new output moving
+    // the row away would land the click elsewhere. Whether the row's opening
+    // stops following is the theme's call (follow.js disclosureFollow).
+    S.followHeld = true;
     S.toolGestureOwner = control.closest(".chat-turn") || S.agentsListEl;
   }
 

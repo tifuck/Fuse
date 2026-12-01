@@ -280,8 +280,8 @@ export function createTailTheme(runtime) {
   }));
   Object.assign(theme, createAssistantDisclosure({
     get ccToolClass() { return theme.ccToolClass; },
+    get disclosureFollow() { return runtime.disclosureFollow; },
     get followThinking() { return theme.followThinking; },
-    get pauseThreadFollow() { return runtime.pauseThreadFollow; },
     get restoreDisclosures() { return runtime.restoreDisclosures; },
     get saveDisclosures() { return runtime.saveDisclosures; },
     get setToolReveal() { return runtime.setToolReveal; },

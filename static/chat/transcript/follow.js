@@ -1,14 +1,89 @@
-// Scroll capture, follow/pause, snap, restore.
+// Scroll capture, follow/pause, snap, restore, and the reader input that
+// moves a transcript (the main one, a subagent's) between following its end
+// and staying where the reader put it.
 import { S } from '../state.js';
 
 let threadFollowFrame = 0;
 
 let threadFollowThread = null;
 
-let resumeFollowOnScroll = true;
+// "main" or "agent": the transcript a row was opened in while it followed its
+// end, and so stopped following (see disclosureFollow).
+let held = null;
+
+// Within this many pixels of its end, a transcript is at its end.
+const AT_END = 8;
+
+// A transcript's reader input. Only the reader moving the view up stops
+// following: the wheel, a finger, the keys, the scrollbar, or the page moving
+// it for them (find, focus, a jump to a row). Content shrinking under a view
+// at its end, or the runtime placing the view, never does. The reader
+// scrolling into the end follows again, as does a step down that reaches it;
+// the runtime placing the view there (a row folding open upward) does not.
+// ctl:
+// following(), pause(), resume(), ignore(), inner(target, dy), scrolled(), and
+// `last`, where the view was last seen or put.
+export function bindFollow(box, ctl) {
+  const gap = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+  // A chat shorter than its view has nothing above to scroll to.
+  const up = () => { if (ctl.following() && box.scrollTop > 0) ctl.pause(); };
+  const down = (px) => { if (!ctl.following() && gap() - px <= AT_END) ctl.resume(); };
+  let grabbed = false;
+  let touchY = null;
+  // A scroll before this is the reader's: a wheel's or a key's eased scroll,
+  // a flick's momentum after the finger lifts.
+  let readerUntil = 0;
+  const reading = (ms) => { readerUntil = Math.max(readerUntil, performance.now() + ms); };
+  box.addEventListener("wheel", (event) => {
+    // Pinch/ctrl-zoom and sideways swipes are not a request to stop following.
+    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || ctl.inner(event.target, event.deltaY)) return;
+    const px = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? box.clientHeight : 1);
+    reading(400);
+    if (px < 0) up();
+    else if (px > 0) down(px);
+  }, { passive: true });
+  // The scrollbar sits outside the content box; the middle button drags the view.
+  box.addEventListener("pointerdown", (event) => {
+    grabbed = event.button === 1 || (event.target === box && event.offsetX >= box.clientWidth);
+  }, { passive: true });
+  ["pointerup", "pointercancel"].forEach((type) => box.ownerDocument.addEventListener(type, () => { grabbed = false; }, { passive: true }));
+  box.addEventListener("touchstart", (event) => { touchY = event.touches[0]?.clientY ?? null; reading(1500); }, { passive: true });
+  box.addEventListener("touchend", () => reading(1500), { passive: true });
+  box.addEventListener("touchmove", (event) => {
+    const y = event.touches[0]?.clientY;
+    if (y == null || touchY == null) { touchY = y ?? null; return; }
+    if (ctl.inner(event.target, touchY - y)) { touchY = y; return; }
+    reading(1500);
+    if (y > touchY + 1) up();
+    else if (y < touchY - 1) down(0);
+    // Measured from the last decision: a slow drag reports sub-pixel steps.
+    else return;
+    touchY = y;
+  }, { passive: true });
+  box.addEventListener("keydown", (event) => {
+    if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    // Space on a control presses it.
+    const space = event.key === " " && !event.target.closest?.("button, a, summary, [role='button']");
+    if (space || ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) reading(600);
+    if (["ArrowUp", "PageUp", "Home"].includes(event.key) || (space && event.shiftKey)) up();
+    else if (event.key === "End") down(Infinity);
+    else if (event.key === "PageDown" || space) down(box.clientHeight * 0.85);
+    else if (event.key === "ArrowDown") down(40);
+  });
+  box.addEventListener("scroll", () => {
+    const top = box.scrollTop;
+    if (!ctl.ignore()) {
+      // Up, and not just clamped to an end that came closer.
+      if (ctl.following()) { if (top < ctl.last - 1 && (grabbed || gap() > AT_END)) ctl.pause(); }
+      else if (top >= ctl.last - 0.5 && gap() <= AT_END && (grabbed || performance.now() < readerUntil)) ctl.resume();
+    }
+    ctl.last = top;
+    ctl.scrolled();
+  }, { passive: true });
+}
 
 export function createFollow(ctx) {
-  const { ui } = ctx;
+  const { agents, ui } = ctx;
     function restoreThreadScroll(wasAtBottom, savedTop) {
     if (!S.thread) return;
     S.ignoreScroll = true;
@@ -34,12 +109,15 @@ export function createFollow(ctx) {
     // threadId: whose transcript the log shows. A chat created in this page
     // keeps the unsent chat's log id until its next full paint; a caller that
     // knows the log is the current chat's (boot.js, leaving the page) says so.
-    function captureThreadViewport(threadId = S.log._threadId === undefined ? S.currentId : S.log._threadId) {
+    // skip: children about to be replaced. The first line on screen holds the
+    // place unless it is one of them; then what follows it does, so what they
+    // become grows into the scrollback instead of pushing the reading down.
+    function captureThreadViewport(threadId = S.log._threadId === undefined ? S.currentId : S.log._threadId, skip = null) {
     // Another thread's reading position is never restored (see
     // restoreThreadViewport), so do not force a layout to measure it.
     if (threadId !== S.currentId) return { threadId, top: S.lastThreadScrollTop || 0, following: S.stickToBottom };
     const edge = S.thread.getBoundingClientRect().top;
-    const anchor = [...S.log.children].find(el => !el.hidden && el.getBoundingClientRect().bottom > edge);
+    const anchor = [...S.log.children].find(el => !el.hidden && !skip?.has(el) && el.getBoundingClientRect().bottom > edge);
     return { threadId, top: S.thread.scrollTop, following: S.stickToBottom,
       anchorId: anchor?.dataset.messageId, offset: anchor ? anchor.getBoundingClientRect().top - edge : 0 };
   }
@@ -49,20 +127,24 @@ export function createFollow(ctx) {
     const anchor = saved.anchorId && [...S.log.children].find(el => el.dataset.messageId === saved.anchorId && !el.hidden);
     // Restore the reading anchor synchronously, before a follow animation can
     // start. Never animate from the temporary zero caused by replacing nodes.
-    const target = anchor ? S.thread.scrollTop + anchor.getBoundingClientRect().top - S.thread.getBoundingClientRect().top - saved.offset : saved.top;
-    S.thread.scrollTop = Math.max(0, target);
+    // A view already in place is not written: a write ends the reader's
+    // smooth scroll in progress.
+    const target = Math.max(0, anchor ? S.thread.scrollTop + anchor.getBoundingClientRect().top - S.thread.getBoundingClientRect().top - saved.offset : saved.top);
+    if (Math.abs(target - S.thread.scrollTop) >= 1) S.thread.scrollTop = target;
     S.lastThreadScrollTop = S.thread.scrollTop;
     if (saved.following && S.stickToBottom) scrollThread();
     else syncLatest();
   }
 
     // The scroll gap at which the running reply's status line slips out of
-  // view: its spinner's middle reaches the composer laid over the transcript,
-  // or the transcript's bottom edge where the composer sits below it. Null
-  // while no status line is showing.
+  // view: its spinner's middle (or its text's, in a view without one)
+  // reaches the composer laid over the transcript, or the transcript's
+  // bottom edge where the composer sits below it. Never the whole line: its
+  // padding holds the room under the composer. Null while no status line is
+  // showing.
   function liveStatusEdge(gap) {
     if (!S.liveDock || S.liveDock.hidden || S.liveDock.getAttribute("aria-hidden") === "true") return null;
-    const mark = (S.liveDockSpin?.getClientRects().length ? S.liveDockSpin : S.liveDock).getBoundingClientRect();
+    const mark = (S.liveDockSpin?.getClientRects().length ? S.liveDockSpin : S.liveDock.querySelector("[data-dock-status]") || S.liveDock).getBoundingClientRect();
     const view = S.thread.getBoundingClientRect();
     const dockTop = S.form ? S.form.getBoundingClientRect().top : view.bottom;
     return gap - (mark.top + mark.height / 2 - Math.min(view.bottom, dockTop));
@@ -116,8 +198,8 @@ export function createFollow(ctx) {
 
     function pauseThreadFollow() {
     S.stickToBottom = false;
-    resumeFollowOnScroll = false;
     S.ignoreScroll = false;
+    if (held === "main") held = null;
     if (threadFollowFrame) cancelAnimationFrame(threadFollowFrame);
     if (S.liveDockFollowFrame) cancelAnimationFrame(S.liveDockFollowFrame);
     threadFollowFrame = S.liveDockFollowFrame = 0;
@@ -125,12 +207,47 @@ export function createFollow(ctx) {
     syncLatest();
   }
 
+    // The reader came back to the end: follow it, gliding the last stretch.
+    function resumeThreadFollow() {
+    if (held === "main") held = null;
+    S.stickToBottom = true;
+    scrollThread(true);
+  }
+
+    function pauseAgentFollow() {
+    S.agentStick = false;
+    S.agentIgnoreScroll = false;
+    if (held === "agent") held = null;
+    if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);
+    S.agentFollowFrame = 0;
+  }
+
+    // A row opened in a transcript that follows its end holds the view where
+    // it is, so the row does not scroll away under new output. Folded again
+    // before the reader scrolled, the transcript follows its end again.
+    function disclosureFollow(el, open) {
+    const which = el?.closest?.("[data-agent-log]") ? "agent" : "main";
+    const following = which === "agent" ? S.agentStick : S.stickToBottom;
+    if (open) {
+      if (!following) return;
+      if (which === "agent") pauseAgentFollow();
+      else pauseThreadFollow();
+      held = which;
+    } else if (held === which) {
+      held = null;
+      if (following) return;
+      if (which === "agent") agents.restoreAgentScroll(true, 0);
+      else resumeThreadFollow();
+    }
+  }
+
     // Following the bottom is pinning, not scrolling: the content grows and the
   // viewport moves with it in the same frame, so the newest text and the status
   // line hold one screen position while text fills in above them. An eased
   // follow (the old behavior) let each chunk land below the view first and
   // glide up a few frames later, which read as text popping in under the
-  // composer. Only the "Jump to latest" pill glides, from a real distance.
+  // composer. Only a return to the end glides (Jump to latest, the reader
+  // scrolling back), tracking the end as it grows.
   function scrollThread(glide = false) {
     const entering = threadFollowThread !== S.currentId;
     threadFollowThread = S.currentId;
@@ -140,7 +257,7 @@ export function createFollow(ctx) {
     }
     const target = threadFollowTarget();
     const gap = target - S.thread.scrollTop;
-    if (entering || !glide || S.reduceMotion.matches || !S.streaming || Math.abs(gap) <= 1) {
+    if (entering || !glide || S.reduceMotion.matches || Math.abs(gap) <= 1) {
       if (threadFollowFrame) {
         cancelAnimationFrame(threadFollowFrame);
         threadFollowFrame = 0;
@@ -154,14 +271,15 @@ export function createFollow(ctx) {
       if (!S.stickToBottom) { threadFollowFrame = 0; return; }
       const next = threadFollowTarget();
       const remain = next - S.thread.scrollTop;
-      if (S.reduceMotion.matches || !S.streaming || Math.abs(remain) <= 1) {
-        snapThread();
+      if (S.reduceMotion.matches || Math.abs(remain) <= 1) {
         threadFollowFrame = 0;
+        snapThread();
         return;
       }
       const dt = Math.min(48, Math.max(8, now - lastTime));
       lastTime = now;
       S.thread.scrollTop += Math.sign(remain) * Math.max(1, Math.abs(remain) * (1 - Math.exp(-dt / 48)));
+      S.lastThreadScrollTop = S.thread.scrollTop;
       threadFollowFrame = requestAnimationFrame(step);
     };
     threadFollowFrame = requestAnimationFrame(step);
@@ -169,19 +287,21 @@ export function createFollow(ctx) {
   }
 
   return {
+    bindFollow,
     captureThreadViewport,
+    disclosureFollow,
     nearBottom,
+    pauseAgentFollow,
     pauseThreadFollow,
     restoreThreadScroll,
     restoreThreadViewport,
+    resumeThreadFollow,
     scrollThread,
     snapThread,
     syncLatest,
     threadFollowTarget,
-    get resumeFollowOnScroll() { return resumeFollowOnScroll; },
-    set resumeFollowOnScroll(value) { resumeFollowOnScroll = value; },
     get threadFollowFrame() { return threadFollowFrame; },
   };
 }
 
-export { resumeFollowOnScroll, threadFollowFrame };
+export { threadFollowFrame };

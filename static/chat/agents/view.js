@@ -80,12 +80,6 @@ export function createView(ctx) {
     };
   }
 
-    function agentNearBottom() {
-    if (!S.agentLogEl) return true;
-    const gap = S.agentLogEl.scrollHeight - S.agentLogEl.scrollTop - S.agentLogEl.clientHeight;
-    return gap < 96;
-  }
-
     function restoreAgentScroll(wasAtBottom, savedTop) {
     if (!S.agentLogEl) return;
     if (!wasAtBottom) {
@@ -401,7 +395,6 @@ export function createView(ctx) {
 
   return {
     acceptAgentSnapshot,
-    agentNearBottom,
     agentSeedArticle,
     closeAgentView,
     messageAgent,
