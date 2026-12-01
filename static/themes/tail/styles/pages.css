@@ -66,6 +66,11 @@ html[data-chat-view="tail"] body.is-settings .settings-shell .app-rail-nav a:foc
   html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { font-size: 0.9375rem; }
   html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.6875rem; }
 }
+/* A phone: the rail and the account menu fill the screen, so larger text. */
+@media (max-width: 800px) {
+  html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { min-height: 1.75rem; font-size: 1.125rem; line-height: 1.2; }
+  html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.875rem; }
+}
 
 /* —— Header line = chat header —— */
 html[data-chat-view="tail"] body.is-settings .settings-bar.chat-bar {

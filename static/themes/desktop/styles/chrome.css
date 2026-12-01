@@ -51,7 +51,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-his
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .dk-row { content-visibility: auto; }
 
 @media (min-width: 801px) {
-  html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.75rem; }
+  html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.5rem; }
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .user-dock-label { margin: 0.5rem 0.625rem 0.15rem; }
 }
 

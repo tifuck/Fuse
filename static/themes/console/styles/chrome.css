@@ -28,6 +28,12 @@ html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-slash-item { a
   html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item, .chat-slash-item :is(kbd, span)) { font-size: calc(0.9375rem * var(--chat-text-scale, 1)); }
   html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.user-dock-label, .chat-slash-kicker, .chat-picker-group > p, .chat-perms-group > p, .chat-picker-thinking-label, .chat-context-pop-kicker, .chat-perms-mode-label) { font-size: calc(0.75rem * var(--chat-text-scale, 1)); }
 }
+/* The account menu: tight rows. It fills a phone's screen, so larger text there. */
+html[data-chat-console="true"] body.is-chat.is-chat.is-chat .user-dock-menu :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.5rem; }
+@media (max-width: 800px) {
+  html[data-chat-console="true"] body.is-chat.is-chat.is-chat .user-dock-menu :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.875rem; font-size: calc(1.25rem * var(--chat-text-scale, 1)); line-height: 1.2; }
+  html[data-chat-console="true"] body.is-chat.is-chat.is-chat .user-dock-menu .user-dock-label { font-size: calc(0.875rem * var(--chat-text-scale, 1)); }
+}
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-context-tab, .chat-context-pop-foot .btn, .chat-sheet .btn.sm) { font-size: var(--con-menu); }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.ap-note, .chat-context-desc, .chat-sheet .skills-desc, .chat-sheet-note) { font-size: var(--con-note); }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-view-sheet-close { color: color-mix(in srgb, var(--mist) 76%, var(--mute)); }
