@@ -427,6 +427,15 @@ def archived_counts(user_id: int, conn=None) -> dict:
     sql = f"SELECT COUNT(*) AS n, COALESCE(SUM(kind='project'),0) AS project FROM chat_threads t WHERE user_id=? AND archived=1 AND {LISTED_SQL}"
     row = conn.execute(sql, (user_id,)).fetchone() if conn is not None else db.fetchone(sql, (user_id,))
     return {"chat": int(row["n"]) - int(row["project"]), "project": int(row["project"])}
+def waiting_thread_ids(user_id: int, conn=None) -> set[int]:
+    """Threads with a permission card waiting for the user: the sidebar marks
+    their rows. Asks a dead process left pending are cancelled at startup
+    (permissions.recover)."""
+    sql = "SELECT DISTINCT thread_id FROM chat_permission_asks WHERE user_id=? AND status='pending'"
+    rows = conn.execute(sql, (user_id,)).fetchall() if conn is not None else db.fetchall(sql, (user_id,))
+    return {int(r["thread_id"]) for r in rows}
+
+
 def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
     if archived is None:
         rows = db.fetchall(
@@ -450,10 +459,7 @@ def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
         )
     running = {int(r["thread_id"]) for r in db.fetchall(_THREAD_RUNNING_IDS_SQL, (user_id, user_id))
                if r["thread_id"] is not None} if rows else set()
-    # A permission card waiting for the user: the sidebar marks its row.
-    waiting = {int(r["thread_id"]) for r in db.fetchall(
-        "SELECT DISTINCT thread_id FROM chat_permission_asks WHERE user_id=? AND status='pending' AND expires_at>?",
-        (user_id, db.now()))} if rows else set()
+    waiting = waiting_thread_ids(user_id) if rows else set()
     views = []
     for r in rows:
         view = _view(r)
@@ -652,11 +658,13 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
             if found != needed[row["id"]]:
                 needed[row["id"]] = None
     out = ([], [])
+    waiting = waiting_thread_ids(user_id) if rows else set()
     for row in rows:
         # The words matched only an automated turn: nothing the row could show.
         if needed[row["id"]] is None:
             continue
         view = _view(row)
+        view["waiting"] = int(row["id"]) in waiting
         view["snippet"] = snippets.get(row["id"]) or ""
         out[1 if row["archived"] else 0].append(view)
     return out

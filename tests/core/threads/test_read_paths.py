@@ -88,23 +88,29 @@ def test_the_list_marks_a_chat_with_a_live_background_job_running(fresh_db):
 
 def test_the_list_and_its_event_mark_a_chat_with_a_permission_card_waiting(fresh_db):
     from app import permissions
+    from tests.core.auth._support import sign_in, web_client
 
     uid = quick_user()
     asking = chats.create_thread(uid, model="offline", title="Asking")
     chats.create_thread(uid, model="offline", title="Quiet")
-    expired = chats.create_thread(uid, model="offline", title="Expired")
+    answered = chats.create_thread(uid, model="offline", title="Answered")
 
-    def ask(thread, expires_at):
+    def ask(thread, status):
         db.execute(
             "INSERT INTO chat_permission_asks(id,user_id,thread_id,run_id,status,kind,tool,path,cwd,command,secret,"
             "created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (uuid4().hex[:12], uid, pk(uid, thread["id"]), "r", "pending", "path", "read_file", "/etc/x", "", "", 0,
-             db.now(), expires_at),
+            (uuid4().hex[:12], uid, pk(uid, thread["id"]), "r", status, "path", "read_file", "/etc/x", "", "", 0,
+             db.now(), "2999-01-01T00:00:00Z"),
         )
-    ask(asking, "2999-01-01T00:00:00Z")
-    ask(expired, "2000-01-01T00:00:00Z")
+    ask(asking, "pending")
+    ask(answered, "allowed")
 
-    assert {t["title"]: t["waiting"] for t in chats.list_threads(uid)} == {"Asking": True, "Quiet": False, "Expired": False}
+    assert {t["title"]: t["waiting"] for t in chats.list_threads(uid)} == {"Asking": True, "Quiet": False, "Answered": False}
+    assert [t["title"] for t in chat_threads.search_thread_lists(uid, "Asking")[0] if t["waiting"]] == ["Asking"]
+    with web_client() as web:
+        sign_in(web, uid)
+        synced = web.get("/chat/sync").json()["threads"]
+    assert {t["title"]: t["waiting"] for t in synced} == {"Asking": True, "Quiet": False, "Answered": False}
 
     permissions._publish_waiting(uid, pk(uid, asking["id"]))
     db.execute("UPDATE chat_permission_asks SET status='allowed' WHERE thread_id=?", (pk(uid, asking["id"]),))
