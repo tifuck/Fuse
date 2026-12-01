@@ -129,11 +129,12 @@ function askPool(refresh = false) {
     .then((data) => (data?.pool?.name ? data.pool : null));
 }
 
-// Rereads a shown meter older than REFRESH_MS, unless the page is hidden or
-// a reply is streaming. A failed read keeps what is shown.
-export function refreshPool() {
+// Rereads a shown meter older than REFRESH_MS (any age with force), unless
+// the page is hidden or a reply is streaming. A failed read keeps what is shown.
+export function refreshPool(force = false) {
   const pool = current();
-  if (!pool || saving || document.hidden || S.streaming || S.sending || Date.now() - shownAt < REFRESH_MS) return null;
+  // A pending pick (next) is not in the preview: kept until a reply settles it.
+  if (!pool || pool.next || saving || document.hidden || S.streaming || S.sending || (!force && Date.now() - shownAt < REFRESH_MS)) return null;
   const key = previewKey();
   if (choice?.key === key) return null;
   shownAt = Date.now();
@@ -159,10 +160,12 @@ export function placePool() {
   if (menu && !menu.hidden) placeMenu();
 }
 
+// A record served by another model (the chat's model changed since, or a
+// reply of the model before) is not this model's meter: the preview answers.
 export function acceptPool(pool) {
   const before = current();
   shownAt = Date.now();
-  S.pool = pool && typeof pool === "object" && pool.name ? pool : null;
+  S.pool = pool && typeof pool === "object" && pool.name && (!pool.model || pool.model === S.modelId) ? pool : null;
   S.poolThread = S.currentId;
   S.poolModel = S.modelId;
   renderPool(Boolean(before && S.pool && before.id !== S.pool.id));
@@ -173,16 +176,26 @@ function cells(pct) {
   return Array.from({ length: CELLS }, (_, i) => `<i${i < on ? ' class="is-on"' : ""}></i>`).join("");
 }
 
+// A subagent on screen that runs on another model than the chat: the picker
+// names the subagent's model (picker/sheet.js agentModel), and the chat's
+// meter would sit beside it.
+function agentOnOtherModel() {
+  if (!S.agentsOpen || !S.agentViewId) return false;
+  const row = S.agentRun || S.agentsRows?.find((item) => String(item.id) === S.agentViewId);
+  return Boolean(row?.model) && String(row.model) !== S.modelId;
+}
+
 export function renderPool(hopped = false) {
   const host = S.root?.querySelector("[data-pool-badge]");
   if (!host) return;
   const btn = host.querySelector("[data-pool-toggle]");
   wire(host, btn);
-  const pool = current() || previewed();
+  const away = agentOnOtherModel();
+  const pool = away ? null : current() || previewed();
   host.hidden = !pool;
   if (!pool) {
     setOpen(false);
-    requestPreview();
+    if (!away) requestPreview();
     return;
   }
   // Up to three rows: the plan's windows (5-hour, weekly), then model or

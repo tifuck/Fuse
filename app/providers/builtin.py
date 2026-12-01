@@ -194,6 +194,22 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         },
     ),
     _pool(
+        "antigravity", "Antigravity", "Antigravity pool", "antigravity:AntigravitySource",
+        pool_label="Antigravity", error_label="Antigravity",
+        seeds=lambda: _m("antigravity").ANTIGRAVITY_MODELS, efforts=_model_efforts("antigravity"),
+        claim="hard", claims=_fn("antigravity", "is_antigravity_model"), upstream=_fn("antigravity", "upstream_id"),
+        public_id=lambda upstream: _m("antigravity_catalog").fuse_id(upstream),
+        revoke_upstream=_fn("antigravity", "revoke_remote"), removed_copy="Antigravity account removed.",
+        connect_copy="Connect a Google Antigravity account to use Antigravity models", guard=True,
+        title="Antigravity", context_window=1_000_000, guess=_starts("antigravity/"),
+        aliases=("antigravity", "agy"), probe="_probe_antigravity", reseller=True,
+        lock_copy={
+            "none": "You need to link an Antigravity account.",
+            "no_sub": "The linked Antigravity account needs an active plan.",
+            "unauthed": "The linked Antigravity sign-in is no longer valid.",
+        },
+    ),
+    _pool(
         "claude", "Anthropic", "Claude pool", "claude:ClaudeSource", pool_label="Claude", error_label="Claude",
         seeds=lambda: _m("claude").CLAUDE_MODELS, efforts=_model_efforts("claude"),
         claim="hard", claims=_fn("claude", "is_claude_model"), upstream=_fn("claude", "upstream_id"),

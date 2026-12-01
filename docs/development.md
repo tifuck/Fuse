@@ -96,8 +96,9 @@ complete and pins routing with a golden table.
   running a file this chat wrote (the judge gets its text as `action.script`).
   Patterns also see the command with its `\n` escapes made real, and the judge
   gets every reason in `action.reasons`. Inside a run_code (`Gate.scope`, the
-  run_code's job), an allowed secret read taints it: its later network
-  commands, `read_url` and `web_search` ask (`review_egress`). Both memories
+  chat's persistent REPL via `code_mode.taint_scope`, or the job for a one-shot
+  run), an allowed secret read taints that REPL until its kernel restarts: its
+  later network commands, `read_url` and `web_search` ask (`review_egress`). Both memories
   are in-process and bounded; a restart forgets them.
 - User endpoints (`app/endpoints.py`, `app/sources/custom_endpoint.py`): one
   `sources` row of type `endpoint` per server a user adds, ids
@@ -242,8 +243,21 @@ a string (the path, pattern, command, query, url, prompt or id) and an
 optional options object, merged as `sh` merges them; and on top of them `$`
 (a tagged template that quotes each `${}` value for the host's shell, bash or
 PowerShell from `code_mode.shells`, or escapes it for the quotes it sits in;
-only `$.raw(s)` is spliced as written), `sh`, `edit`, `write`, `file`,
-`preview`, `sleep` and `log`. `$` and `sh` treat exit 1 from grep, rg, find,
+only `$.raw(s)` is spliced as written), `sh`, `edit`, `replaceLines`, `write`,
+`file`, `preview`, `sleep` and `log`. `replaceLines(path, start, end, text)` reads
+the file and sends an exact `search_replace` of those lines, widened with
+neighbouring lines until it is unique (a file that changed fails, never takes
+the text in the wrong place), so the old text is never written out. A
+`search_replace` from code that misses (`not found` or `not unique`) keeps its
+arguments in the REPL global `lastEdit`, and its error names the retry: by line
+number through `replaceLines` when the tool found the closest lines, so the new
+text is not written again. A re-run of code whose edits already landed does not
+fail on them: `edit()` resolves `{already: true}` when every old text is gone and
+every new one (a line of its own, or 20 characters) is there once, and an
+insertion by `replaceLines` already in place is skipped. When the code throws
+after calls finished, their results stay in the REPL global `lastCalls` (up to
+`LAST_CALLS_CHARS` of values) until a later run succeeds, and the error says
+so, so the retry reuses them instead of calling again. `$` and `sh` treat exit 1 from grep, rg, find,
 diff or test as no match, not a failure. A background command
 (`background: true`) is allowed and answers `running` with its id.
 run_terminal_command's result also takes `exitCode` (left out of its JSON), as
@@ -301,9 +315,12 @@ with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
 Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
 models matching `CODE_ONLY_MODELS` (a regex on the model id; every model by
 default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
-and plan by default), the direct file and
+and plan by default), the direct read, search and
 shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
-the loaded check, but are not offered: the prompt's Code mode section takes its
+the loaded check, but are not offered (`search_replace` and `write_file` are: a
+long edit written as a JavaScript string carries two layers of escaping and
+fails whole when one slips, so the section's `_CODE_EDITS` sends long or literal
+edits and new files direct): the prompt's Code mode section takes its
 code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
 helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
 tool-choice eval), a direct call to one is answered with

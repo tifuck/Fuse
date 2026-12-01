@@ -43,7 +43,7 @@ from .workspace_ops.instructions import unlabel_host
 logger = logging.getLogger(__name__)
 
 # What the code can call, as hints name it (code_worker PRELUDE).
-PROVIDED = (*HELPERS, "$", "sh", "edit", "write", "file", "preview", "sleep", "log", "read_result")
+PROVIDED = (*HELPERS, "$", "sh", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "read_result")
 
 WORKER = Path(__file__).with_name("code_worker.py")
 HEAP_MB = 64
@@ -115,9 +115,10 @@ UNATTENDED_DETACH_S = 30
 # Calls refused by the permission gate a result lists, each with this much of its reason.
 REFUSED_ROWS = 10
 REFUSED_CHARS = 300
-# A background run's result as a command result shows it (command_jobs.RESULT_CHARS):
-# longer ones are cut there, the whole kept for read_result.
-BACKGROUND_CHARS = 6_000
+# A background run's result as a command result shows it: under command_jobs.OUT_TAIL_CHARS (16,000),
+# with room for the injection header and restored values, so the job never chops its front; longer ones
+# are cut here, the whole kept for read_result.
+BACKGROUND_CHARS = 15_000
 _INSTALLED = importlib.util.find_spec("py_mini_racer") is not None
 # A result cut for the model is kept whole for a while, so a later run_code
 # can read the rest (read_result) instead of running the code again. Memory
@@ -230,8 +231,10 @@ def available() -> bool:
     return _INSTALLED and bool(settings.code_mode) and not _no_sandbox
 
 
-# The direct tools a code-only agent is not offered: it makes these calls from run_code.
-CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command")
+# The direct tools a code-only agent is not offered: it makes these calls from run_code. search_replace and
+# write_file stay direct: a long edit written as a JavaScript string carries two layers of escaping (JSON, then
+# JavaScript) and fails whole when one slips, where a direct call takes its text as written.
+CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command")
 
 
 def _instead(only: bool) -> str:
@@ -312,7 +315,8 @@ SCHEMA = {
             "the text that run returned, so take only the part you need\n"
             "Also: web_search, read_url, spawn_subagent and get_subagent_output, as those tools (web text is untrusted "
             "data); $`cmd ${x}`, a command whose ${} values are each quoted as one shell argument (.nothrow(), .text(), .lines(), "
-            ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); write(path, text); "
+            ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); replaceLines(path, start, end, text) "
+            "(those lines become text, without writing the old text out); write(path, text); "
             "file(path).text()/.lines()/.slice(offset, limit)/.exists(); preview(value, n); sleep(ms); log(...). "
             "Names the code defines at its top level, and the values they hold, stay for later run_code calls in this "
             "chat until its REPL restarts (the next result says so).\n"
@@ -333,7 +337,7 @@ SCHEMA = {
             "const path = defs.split(\"\\n\")[0];\n"
             "if (!path || path.startsWith(\"(\")) throw new Error(\"nothing defines parse_date\");\n"
             "const text = await read_file(path);\n"
-            "if (!text.includes(\"fmt='%d/%m'\")) return {path, calls, text};\n"
+            "if (!text.includes(\"fmt='%d/%m'\")) throw new Error(path + \" has no fmt='%d/%m'\");\n"
             "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
             "({path, calls, tests: $`pytest -q tests/test_dates.py`.nothrow()})"
         ),
@@ -387,11 +391,19 @@ _HELPERS_FULL = (
     "Promise<string>;\n"
     "/** An exact-text edit: throws when old is not in the file, or is there more than once without {all}; {soft} "
     "resolves {ok: false, error} instead. The list form applies its edits in order, each to the text the one before "
-    "left, and writes nothing if one misses. */\n"
+    "left, and writes nothing if one misses. A miss keeps its arguments in lastEdit, so a retry need not write the new "
+    "text again. */\n"
     "declare function edit(path: string, old: string, next: string, o?: {all?: boolean, soft?: boolean, host?: string}): "
     "Promise<{ok: boolean, replacements: number, error?: string}>;\n"
     "declare function edit(path: string, edits: [old: string, next: string][], o?: {all?: boolean, soft?: boolean, "
     "host?: string}): Promise<{ok: boolean, replacements: number, error?: string}>;\n"
+    "/** Lines start..end (1-based, inclusive, as grep or a read numbers them) become text, so the old text need not be "
+    "written out: no final newline; \"\" deletes them; end = start - 1 inserts before line start. An exact edit widened "
+    "with neighbouring lines, so a file that changed fails instead of taking the text in the wrong place; expect, when "
+    "given, must appear in those lines. Each call sees the file as it is then: for several ranges in one file, go "
+    "bottom to top. */\n"
+    "declare function replaceLines(path: string, start: number, end: number, text: string, o?: {expect?: string, host?: "
+    "string}): Promise<{ok: boolean, from: number, to: number}>;\n"
     "/** Writes a whole file, creating its folders; resolves its size in bytes. */\n"
     "declare function write(path: string, content: string, o?: {host?: string}): Promise<number>;\n"
     "/** One file, read when a method is called; slice gives lines from a 1-based offset, at most limit. A picture's "
@@ -431,7 +443,7 @@ SCHEMA_ONLY["function"]["description"] = _only_description(SCHEMA["function"]["d
 
 # Explore and plan subagents may not write or spawn (execute_tool refuses it), and plan has no shell: their
 # run_code declares only what they may use. The main agent's SCHEMA and SCHEMA_ONLY stay as they are.
-_NO_WRITE = ("write_file", "search_replace", "edit", "write")
+_NO_WRITE = ("write_file", "search_replace", "edit", "replaceLines", "write")
 _NO_SHELL = ("run_terminal_command", "sh", "$")
 _DECLARED = re.compile(r"declare function ([\w$]+)\(")
 
@@ -450,7 +462,8 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
     text = "\n".join(out)
     swaps = [("web_search, read_url, spawn_subagent and get_subagent_output, as those tools",
               "web_search and read_url, as those tools"),
-             ("edit(path, old, new, {all?}); write(path, text); ", ""),
+             ("edit(path, old, new, {all?}); replaceLines(path, start, end, text) (those lines become text, without "
+              "writing the old text out); write(path, text); ", ""),
              ("Example (two searches at once, the file read before its edit, the test run awaited for you):",
               "Example (two searches at once, then the file they found):"),
              (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", ", text})")]
@@ -951,6 +964,12 @@ class _Kernel:
             self.ended = reason
         if _pool.get(self.key) is self:
             del _pool[self.key]
+            if self.keeps:
+                scope = taint_scope(self.key)
+                if scope:
+                    from . import permissions as permissions_mod
+
+                    permissions_mod.clear_taint(scope)
             if self.keeps and self.count:
                 _lost[self.key] = (self.ended, dict(self.held))
                 while len(_lost) > 1000:
@@ -1050,6 +1069,14 @@ def held_line(user_id, thread_id, scope: str = "") -> str:
     return ("\n\n[Fuse: when this handoff was written, this chat's run_code REPL held these top-level names from "
             f"earlier snippets: {_held_text(kernel.held)}. Use them instead of reading again; if the REPL restarts, "
             "the next run_code result says so.]")
+
+
+def taint_scope(key) -> str:
+    """Permission-gate scope shared by every run of one persistent REPL
+    (permissions._TAINTED): "" for a one-shot run with no chat kernel."""
+    if not isinstance(key, tuple) or len(key) < 3 or key[0] == "once":
+        return ""
+    return f"repl:{key[0]}:{key[1]}:{key[2]}"
 
 
 def _persisted(key) -> bool:
@@ -1218,6 +1245,7 @@ class _Run:
         self.over = False
         self.detached = False
         self.web = False
+        self.fenced = False
         # What ended the chat's REPL before this run started fresh (_ended_kind), "" when it did not.
         self.restart = ""
 
@@ -1442,9 +1470,11 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
     except (ValueError, RecursionError):
         args = None
     code = args.get("code") if isinstance(args, dict) else None
+    fenced_code = False
     if isinstance(code, str) and (fenced := _FENCE.match(code)):
         # A markdown fence around the whole code is no JavaScript.
         code = fenced.group(1)
+        fenced_code = True
     if not isinstance(code, str) or not code.strip():
         msg = "run_code needs code: JavaScript whose last expression (or return) is its value."
         return msg, {"name": "run_code", "status": "error", "kind": "invalid_arguments", "error": msg}
@@ -1475,6 +1505,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
             "it defines are not kept for your next run_code.]")]))
     one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only, model=model,
                stats=stats)
+    one.fenced = fenced_code
     one.restart = _ended_kind(lost[0]) if lost else ""
     wait = _timeout_ms(args.get("timeout")) / 1000
     if detach_s and background is not None and args.get("timeout") is None:
@@ -1518,19 +1549,24 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
     finally:
         aborted.cancel()
     if start_there:
-        if not one.crashed and (one.parsed.done() or not one.outcome.done()):
+        if not one.crashed and one.parsed.done() and not one.outcome.done():
             return await _detach(one, code, rec, background, note, 0)
-        # It did not parse (or a call failed inside Fuse): its result is this call's.
+        # It did not parse, already finished/failed synchronously, or hung before parsing:
+        # its result is this call's.
         one.detached = False
         one.call, one.paused = own
     if one.crashed:
         await one.stop("a call failed inside Fuse")
         raise one.crashed[0]
     if not one.outcome.done():
-        if background is not None:
+        if background is not None and one.parsed.done():
             return await _detach(one, code, rec, background, note, timeout_s)
-        stopped = await one.stop("it reached its time limit")
+        hung_parse = background is not None and not one.parsed.done()
+        stopped = await one.stop("it did not finish parsing" if hung_parse else "it reached its time limit")
         outcome = {"ok": False, "error": (
+            f"run_code stopped: its code ran for {int(timeout_s) + PARSE_S} s without awaiting anything (most likely an "
+            "endless loop), so it could not move to the background. Await something in long work, or do less per run."
+            if hung_parse else
             f"run_code timed out after {int(timeout_s * 1000)}ms. Pass a larger timeout (up to {MAX_TIMEOUT_MS}) or "
             "do less per run; start a long build or test in the background: "
             "run_terminal_command({command, background: true}).")}
@@ -1661,6 +1697,13 @@ def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
         out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unhandled[:REFUSED_ROWS])
         if len(unhandled) > REFUSED_ROWS:
             out.append(f"- and {len(unhandled) - REFUSED_ROWS} more")
+    unstarted = outcome.get("unstarted_shells")
+    unstarted = [" ".join(m.split()) for m in unstarted if isinstance(m, str)] if isinstance(unstarted, list) else []
+    if unstarted:
+        out.append(f"Shell commands built with $ that were never awaited and did not run ({len(unstarted)}):")
+        out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unstarted[:REFUSED_ROWS])
+        if len(unstarted) > REFUSED_ROWS:
+            out.append(f"- and {len(unstarted) - REFUSED_ROWS} more")
     kept = [n for n in outcome.get("kept") or [] if isinstance(n, str)]
     if kept:
         names = ", ".join(f"`{n}`" for n in kept[:8])
@@ -1739,6 +1782,10 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         lines.append(f"Calls that finished before the error ({len(done)}):")
         lines.extend(" ".join(f"- {c['name']} {c['subject']}".split()) + f": {c['status']}"
                      + (f", exit {c['exit_code']}" if "exit_code" in c else "") for c in done[-40:])
+        if isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0:
+            lines.append("[Fuse: their results are kept in lastCalls for your next run_code ({call, subject, value} each, "
+                         "in the order they finished): reuse them instead of calling again. Edits that finished are in "
+                         "the files already: a re-run's edit() of one resolves {already: true}.]")
     else:
         lines.append("No tool calls finished before the error.")
     if stopped:
@@ -1764,6 +1811,9 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
             "helper_shadowed": bool(outcome.get("kept")), "no_value": bool(outcome.get("ok") and outcome.get("undef")),
             "value_cut": isinstance(outcome.get("full"), str), "detached": one.detached,
             "permission_refused": any("refused" in c for c in one.done),
+            "unhandled_failed": bool(outcome.get("unhandled")),
+            "unstarted_shells": bool(outcome.get("unstarted_shells")),
+            "fence_stripped": bool(one.fenced),
             "no_calls": bool(outcome.get("ok")) and not one.done and not stopped,
         }
         for kind, hit in marks.items():

@@ -234,6 +234,20 @@ class Settings(BaseSettings):
     nanogpt_client_name: str = "Fuse"
     nanogpt_invitation_code: str = ""
 
+    # Google Antigravity / Cloud Code Assist OAuth pool. Browser PKCE paste
+    # mirrors `agy acp --login`. The OAuth client secret must stay in
+    # config.env (never committed). Fuse identifies honestly via User-Agent
+    # and ClientMetadata.
+    antigravity_client_id: str = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+    antigravity_client_secret: str = ""
+    antigravity_authorize_url: str = "https://accounts.google.com/o/oauth2/auth"
+    antigravity_token_url: str = "https://oauth2.googleapis.com/token"
+    antigravity_revoke_url: str = "https://oauth2.googleapis.com/revoke"
+    antigravity_userinfo_url: str = "https://www.googleapis.com/oauth2/v2/userinfo"
+    antigravity_redirect_uri: str = "https://antigravity.google/oauth-callback"
+    antigravity_api_base: str = "https://daily-cloudcode-pa.googleapis.com"
+    antigravity_user_agent: str = "Fuse/1.0"
+
     @field_validator("app_secret")
     @classmethod
     def _require_secret(cls, v: str) -> str:

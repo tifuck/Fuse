@@ -43,7 +43,8 @@ _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob
                "spawn_subagent": "prompt", "get_subagent_output": "id"}
 # Every name a run's code gets from its helpers. A top-level declaration of
 # one of these stays local to its run instead of replacing the helper for good.
-LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "write", "file", "preview", "sleep", "log", "self", "console")
+LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "self",
+         "console")
 # One call's arguments, as for a direct call (chat_generation.parsing._ARG_LIMIT_FILE).
 ARG_CHARS = 400_000
 # A line the worker sends: a call's arguments (JSON-escaped) or the outcome.
@@ -58,6 +59,8 @@ RESULT_CHARS = 300_000
 LOG_CHARS = 10_000
 # The output an sh failure carries: its tail, so its message and stack fit LOG_CHARS.
 SH_TAIL = 8_000
+# What a failed run keeps of its calls' results for the next run (lastCalls), in characters.
+LAST_CALLS_CHARS = 8_000_000
 # CPU seconds per run (time spent awaiting helpers costs none), and for the
 # kernel's whole life: past that it ends and the chat's next run starts fresh.
 CPU_SECONDS = 120
@@ -223,10 +226,17 @@ const shError = (command, what, out) => {
   return e;
 };
 
-const shell = (h, shells) => {
+const shell = (h, shells, unstarted, track) => {
   const shellOf = (host) => (shells[String(host || "").trim().toLowerCase()] || shells[""]) === "powershell" ? "powershell" : "bash";
   class ShellPromise {
-    constructor(build, opts) { this.build = build; this.opts = Object.assign({}, opts); this.throwing = true; this.started = null; }
+    constructor(build, opts) {
+      this.build = build; this.opts = Object.assign({}, opts); this.throwing = true; this.started = null;
+      this.stack = stackNow(20);
+      if (unstarted) unstarted.add(this);
+    }
+    preview() {
+      try { return String(this.build(shellOf(this.opts.host))).split(/\s+/).join(" ").trim().slice(0, 120); } catch (_) { return "$(...)"; }
+    }
     nothrow() { this.throwing = false; return this; }
     throws(on) { this.throwing = on !== false; return this; }
     quiet() { return this; }
@@ -235,19 +245,22 @@ const shell = (h, shells) => {
     host(name) { this.opts.host = name; return this; }
     env(names) { this.opts.env = names; return this; }
     start() {
-      if (!this.started) this.started = (async () => {
-        const command = this.build(shellOf(this.opts.host));
-        const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}));
-        const code = typeof r.exit_code === "number" ? r.exit_code : null;
-        const note = r.status === "running"
-          ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
-          : noMatch(command, code) ? "exit 1 here means no match (or a difference), not an error" : "";
-        const out = new ShellOutput(r, command, note);
-        if (r.status === "running" || code === 0 || note || !this.throwing) return out;
-        const e = shError(command, code === null ? `ended with status ${r.status} and no exit code` : `exited ${code}`, out.stdout);
-        Object.assign(e, {stdout: out.stdout, exitCode: code});
-        throw e;
-      })();
+      if (!this.started) {
+        if (unstarted) unstarted.delete(this);
+        this.started = track(() => (async () => {
+          const command = this.build(shellOf(this.opts.host));
+          const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}));
+          const code = typeof r.exit_code === "number" ? r.exit_code : null;
+          const note = r.status === "running"
+            ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
+            : noMatch(command, code) ? "exit 1 here means no match (or a difference), not an error" : "";
+          const out = new ShellOutput(r, command, note);
+          if (r.status === "running" || code === 0 || note || !this.throwing) return out;
+          const e = shError(command, code === null ? `ended with status ${r.status} and no exit code` : `exited ${code}`, out.stdout);
+          Object.assign(e, {stdout: out.stdout, exitCode: code});
+          throw e;
+        })(), this.stack);
+      }
       return this.started;
     }
     then(a, b) { return this.start().then(a, b); }
@@ -305,7 +318,8 @@ const owner = () => {
 // marks it handled, so a call that failed with no handler can be named when its run ends.
 // Awaiting one runs through its then(), off V8's async stack, so its error gets the frames of the code that
 // made the call (once: an edit's search_replace failure is the edit's too).
-const seen = new WeakSet(), sited = new WeakSet();
+const seen = new WeakSet(), sited = new WeakSet(), parentOf = new WeakMap();
+const mark = (p) => { for (let x = p; x && !seen.has(x); x = parentOf.get(x)) seen.add(x); };
 const site = (e, stack) => {
   if (e instanceof Error && !sited.has(e)) {
     sited.add(e);
@@ -315,7 +329,12 @@ const site = (e, stack) => {
 };
 class Tracked extends Promise {
   static get [Symbol.species]() { return Promise; }
-  then(a, b) { seen.add(this); return super.then(a, b); }
+  then(a, b) {
+    if (typeof b === "function") { mark(this); return super.then(a, b); }
+    const next = new Tracked((res, rej) => super.then(a).then(res, rej));
+    parentOf.set(next, this);
+    return next;
+  }
 }
 // Runs that turned a promise into text ("[object Promise]" in a string or a call's arguments): a missing await.
 const coerced = new Set();
@@ -324,6 +343,20 @@ Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
   if (run >= 0) coerced.add(run);
   return "[object Promise]";
 }});
+// How to retry a missed edit from lastEdit (the search_replace arguments it kept), so the retry need not
+// write the new text out again: the closest lines the tool found, when it found some, take it by number.
+const editHint = (args, message) => {
+  const host = args.host ? ", {host: lastEdit.host}" : "";
+  const near = /Closest text in the file \(lines (\d+)-(\d+)/.exec(message);
+  let how;
+  if (Array.isArray(args.edits)) how = "fix the old_string that missed in lastEdit.edits, then await search_replace(lastEdit)";
+  else if (/not unique/.test(message)) how = "await edit(lastEdit.path, \"<old text with more context>\", lastEdit.new_string" + host
+    + "), or await search_replace({...lastEdit, replace_all: true}) if every occurrence should change";
+  else how = (near ? "if lines " + near[1] + "-" + near[2] + " are the ones you meant, await replaceLines(lastEdit.path, " + near[1]
+    + ", " + near[2] + ", lastEdit.new_string" + host + "); else " : "")
+    + "await edit(lastEdit.path, \"<exact old text>\", lastEdit.new_string" + host + ")";
+  return "\n(Its arguments are kept in lastEdit, so the retry need not write the new text again: " + how + ".)";
+};
 hidden("__fuse_helpers", (run, shells) => {
   // Once per run, for its own script's head: code cannot take another run's helpers.
   if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
@@ -354,13 +387,25 @@ hidden("__fuse_helpers", (run, shells) => {
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => call(via(), String(name), String(raw));
   h.__run = run;
+  // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
+  h.__prev = globalThis.lastCalls;
   for (const [name, key] of HELPERS) {
     h[name] = async (args, more) => {
       // A string and options, merged as sh merges them: grep("TODO", {path: "src"}).
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
       else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
-      const value = await send(name, args);
+      let value;
+      try {
+        value = await send(name, args);
+      } catch (e) {
+        // A missed edit keeps its arguments, for a retry that does not write the new text out again.
+        if (name === "search_replace" && plain(args) && /not found|not unique/.test(e.message)) {
+          globalThis.lastEdit = args;
+          throw new Error(e.message + editHint(args, e.message));
+        }
+        throw e;
+      }
       // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
       if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
       return value;
@@ -382,7 +427,13 @@ hidden("__fuse_helpers", (run, shells) => {
       ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
       : typeof r.exit_code === "number" ? `exited ${r.exit_code}` : `ended with status ${r.status} and no exit code`, r.output || "");
   };
-  h.$ = shell(h, shells || {});
+  const failed = [], unstarted = new Set();
+  const track = (fn, at) => {
+    const stack = at || stackNow(20), p = fn(), t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
+    p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
+    return t;
+  };
+  h.$ = shell(h, shells || {}, unstarted, track);
   h.edit = async (path, a, b, c) => {
     const opts = (Array.isArray(a) ? b : c) || {};
     const args = Array.isArray(a)
@@ -394,9 +445,76 @@ hidden("__fuse_helpers", (run, shells) => {
       const m = /\((\d+) replacements?/.exec(receipt);
       return {ok: true, replacements: m ? Number(m[1]) : (args.edits ? args.edits.length : 1)};
     } catch (e) {
+      // A re-run of code whose edit already landed: every old text is gone and every new one is there once.
+      if (/not found/.test(e.message) && !opts.all && await applied(path, args.edits || [args], opts.host))
+        return {ok: true, replacements: 0, already: true};
       if (opts.soft) return {ok: false, replacements: 0, error: e.message};
       throw e;
     }
+  };
+  // Only a new text long enough not to sit there by chance counts (a line of its own, or 20 characters).
+  const applied = async (path, pairs, host) => {
+    if (!pairs.every((p) => typeof p.old_string === "string" && typeof p.new_string === "string" && p.old_string
+        && (p.new_string.includes("\n") || p.new_string.length >= 20))) return false;
+    let text;
+    try { text = String(await h.read_file(Object.assign({path}, host ? {host} : {}))); } catch (_) { return false; }
+    const once = (s) => { const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0; };
+    return pairs.every((p) => !text.includes(p.old_string) && once(p.new_string));
+  };
+  // Lines start..end (1-based, inclusive) become text; end = start - 1 inserts before line start. Sent as an
+  // exact search_replace of those lines, widened with neighbouring lines until it is unique, so a file that
+  // changed fails instead of taking the text in the wrong place, and the old text is never written out.
+  h.replaceLines = async (path, start, end, text, opts) => {
+    opts = opts || {};
+    const host = opts.host ? {host: opts.host} : {};
+    start = Number(start);
+    end = Number(end);
+    if (typeof path !== "string" || !Number.isInteger(start) || !Number.isInteger(end) || typeof text !== "string")
+      throw new Error("replaceLines takes (path, start, end, text, {expect?, host?}): whole line numbers from grep or a read, "
+        + "and the new lines as one string, e.g. await replaceLines(\"a.py\", 10, 12, \"new lines\").");
+    const body = String(await h.read_file(Object.assign({path}, host)));
+    const lines = body.split("\n");
+    const n = body === "" ? 0 : body.endsWith("\n") ? lines.length - 1 : lines.length;
+    const shown = (a, b) => lines.slice(Math.max(0, a - 1), Math.min(n, b)).map((l, i) => (Math.max(1, a) + i) + ": " + l.replace(/\r$/, "")).join("\n");
+    if (start < 1 || start > n + 1 || end < start - 1 || end > n)
+      throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " are outside its " + n
+        + " lines (end = start - 1 inserts before line start).");
+    if (opts.expect !== undefined) {
+      const region = end >= start ? lines.slice(start - 1, end) : lines.slice(Math.max(0, start - 2), start);
+      if (!region.join("\n").includes(String(opts.expect)))
+        throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " do not contain " + JSON.stringify(String(opts.expect))
+          + "; the file changed or the numbers are off. Lines " + Math.max(1, start - 2) + "-" + Math.min(n, end + 2) + " now:\n"
+          + shown(start - 2, end + 2));
+    }
+    const eol = body.includes("\r\n") ? "\r" : "";
+    const fresh = text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").map((l) => l + eol);
+    // A re-run of an insertion that already landed: those lines are already there, right at that spot.
+    if (end === start - 1 && fresh.length && fresh.every((l, i) => lines[start - 1 + i] === l)
+        && start - 1 + fresh.length <= n) return {ok: true, from: start, to: start + fresh.length - 1, already: true};
+    const count = (s) => { let c = 0; for (let i = body.indexOf(s); i >= 0 && c < 2; i = body.indexOf(s, i + 1)) c++; return c; };
+    let lo = start - 1, hi = end, steps = 0;
+    const old = () => lines.slice(lo, hi).join("\n");
+    // Context: a line at least when lines go in or out (so their newline goes with them), more until the old text is unique.
+    while ((hi === lo || (!fresh.length && lo === start - 1 && hi === end) || count(old()) !== 1) && (lo > 0 || hi < lines.length)) {
+      if (++steps > 200) throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " are not unique enough to place safely; "
+        + "use edit() with more context.");
+      if (lo > 0) lo--;
+      if (hi < lines.length) hi++;
+    }
+    const before = old(), after = [...lines.slice(lo, start - 1), ...fresh, ...lines.slice(end, hi)].join("\n");
+    const done = {ok: true, from: start, to: start + fresh.length - 1};
+    if (before === after) return done;
+    if (before === "") {
+      await h.write_file(Object.assign({path, content: after}, host));
+      return done;
+    }
+    try {
+      await h.search_replace(Object.assign({path, old_string: before, new_string: after}, host));
+    } catch (e) {
+      throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
+        + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
+    }
+    return done;
   };
   h.write = async (path, content, opts) => {
     await h.write_file(Object.assign({path, content: String(content)}, opts && opts.host ? {host: opts.host} : {}));
@@ -411,10 +529,10 @@ hidden("__fuse_helpers", (run, shells) => {
     return {
       name: path,
       text,
-      lines: async () => { const l = (await text()).split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; },
-      json: async () => JSON.parse(await text()),
+      lines: () => track(async () => { const l = (await text()).split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; }),
+      json: () => track(async () => JSON.parse(await text())),
       slice: (offset, limit) => h.read_file(Object.assign({path, offset: offset || 1}, limit ? {limit} : {}, host)),
-      exists: () => send("exists", Object.assign({path}, host)),
+      exists: () => track(() => send("exists", Object.assign({path}, host))),
     };
   };
   h.preview = (value, n) => {
@@ -423,17 +541,32 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
-  const failed = [];
-  for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "write", "read_result"]) {
+  // The results of this run's tool calls as they finish: kept as lastCalls when the code then throws, so the
+  // retry reuses them instead of calling again. Values past LAST_CALLS_CHARS are not kept.
+  const results = [];
+  let kept = 0;
+  const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
+    || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.id || a.prompt || "").slice(0, 200);
+  for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "replaceLines", "write", "read_result"]) {
     const made = h[name];
-    h[name] = (...args) => {
-      const stack = stackNow(20), p = made(...args), t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
-      p.catch((e) => failed.push([t, String((e && e.message) || e).split("\n")[0]]));
-      return t;
-    };
+    const record = name === "read_result" || HELPERS.some(([n]) => n === name);
+    h[name] = (...args) => track(() => record ? made(...args).then((value) => {
+      const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
+      kept += size;
+      results.push(kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args[0]), value}
+        : {call: name, subject: subject(args[0]), value: undefined, dropped: true});
+      return value;
+    }) : made(...args));
   }
+  h.__keep = () => {
+    if (!results.length) return undefined;
+    globalThis.lastCalls = results;
+    return results.length;
+  };
   // The calls of this run that failed while nothing awaited them: their first lines.
   h.__unhandled = () => { const out = failed.filter(([t]) => !seen.has(t)).map(([, m]) => m); return out.length ? out : undefined; };
+  // $ commands constructed in this run whose start() never ran (never awaited or returned).
+  h.__unstarted = () => { const out = [...unstarted].map((sp) => sp.preview()); return out.length ? out : undefined; };
   return h;
 });
 
@@ -518,14 +651,15 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
-  const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled();
+  if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
+  const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled(), unstarted_shells = h.__unstarted();
   try {
-    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled});
+    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled, unstarted_shells});
     const [value, full] = shape(v, budget, part || budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
-    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled});
+    return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled, unstarted_shells});
   } catch (e) {
-    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text, unhandled});
+    return JSON.stringify({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text, unhandled, unstarted_shells});
   }
 });
 
@@ -534,10 +668,11 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
      "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled()}))));
+  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled(), unstarted_shells: h.__unstarted(),
+   kept_calls: h.__keep()}))));
 })();
 //# sourceURL=fuse-prelude.js
-""".replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(
+""".replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%LAST_CALLS_CHARS%", str(LAST_CALLS_CHARS)).replace("%RETURN%", json.dumps(RETURN)).replace(
     "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL)).replace(
     "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE)
 
@@ -671,9 +806,16 @@ async def _main() -> None:
     reader = asyncio.StreamReader(limit=REPLY_LIMIT)
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
     waiting: dict[int, tuple[int, asyncio.Future]] = {}
+    parsed_sent: set[int] = set()
+    call_started: dict[int, asyncio.Event] = {}
     runs: set[asyncio.Task] = set()
     active: set[int] = set()
     count = 0
+
+    def emit_parsed(run_id: int) -> None:
+        if run_id not in parsed_sent:
+            parsed_sent.add(run_id)
+            _write({"parsed": run_id})
 
     async def bridge(run, name, args_json):
         nonlocal count
@@ -683,12 +825,16 @@ async def _main() -> None:
         if len(args_json) > ARG_CHARS:
             return json.dumps({"ok": False, "error": f"{name}'s arguments are over {ARG_CHARS} characters; split the "
                                                      "work (for example, write the file in parts)."})
+        run_id = int(run)
+        if ev := call_started.get(run_id):
+            ev.set()
+        emit_parsed(run_id)
         count += 1
         fut = loop.create_future()
         # This run's calls the code sent before it saw their results.
-        pending = sorted(k for k, (r, _) in waiting.items() if r == int(run))
-        waiting[count] = (int(run), fut)
-        _write({"call": count, "run": int(run), "name": str(name), "args": args_json, "pending": pending})
+        pending = sorted(k for k, (r, _) in waiting.items() if r == run_id)
+        waiting[count] = (run_id, fut)
+        _write({"call": count, "run": run_id, "name": str(name), "args": args_json, "pending": pending})
         return await fut
 
     with mini_racer() as ctx:
@@ -716,10 +862,19 @@ async def _main() -> None:
                     if made.get("ok"):
                         head = head.removesuffix("\n") + " " + made["head"] + "\n"
                     script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
+                    ev = call_started[run] = asyncio.Event()
                     settled = asyncio.ensure_future(ctx.eval(script))
-                    # V8 took the code (a syntax error raises above): the parent may now move the run
-                    # to the background.
-                    _write({"parsed": run})
+                    # If the run starts a helper call, bridge() signals "parsed" right before the call.
+                    # Otherwise let a synchronous throw or instant return finish first, so
+                    # background:true returns it here instead of spawning a job for an already-settled run.
+                    if not ev.is_set() and not settled.done():
+                        woke = asyncio.ensure_future(ev.wait())
+                        try:
+                            await asyncio.wait({settled, woke}, timeout=0.05, return_when=asyncio.FIRST_COMPLETED)
+                        finally:
+                            woke.cancel()
+                    if not settled.done():
+                        emit_parsed(run)
                     # Memory exhausted after an await leaves the promise unsettled.
                     while not settled.done() and not ctx.was_hard_memory_limit_reached():
                         await asyncio.wait({settled}, timeout=0.1)
@@ -749,6 +904,8 @@ async def _main() -> None:
                         outcome["held"] = json.loads(ctx.eval(f"__fuse_held({json.dumps(made['names'])})"))
                     except Exception:  # noqa: BLE001 - the list is a hint: the run's outcome stands without it
                         pass
+                call_started.pop(run, None)
+                parsed_sent.discard(run)
                 active.discard(run)
                 _write({"done": _clip(outcome), "run": run})
                 if outcome.get("kind") == "memory":

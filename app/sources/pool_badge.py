@@ -39,7 +39,7 @@ PRODUCT_NAMES = {"GrokBuild": "Build", "GrokChat": "Chat", "GrokVoice": "Voice",
 # The usage refresh a chat request starts for its pool (pool_refresh), by
 # module and function. An idle chat's meter starts it too, so its numbers do
 # not wait for a reply; each skips accounts read within their TTL.
-POOL_REFRESH = {"chatgpt": "refresh_pool_usage", "claude": "refresh_pool_quota", "cursor": "refresh_pool_quota",
+POOL_REFRESH = {"antigravity": "refresh_pool_quota", "chatgpt": "refresh_pool_usage", "claude": "refresh_pool_quota", "cursor": "refresh_pool_quota",
                 "devin": "refresh_pool_status", "grok": "refresh_pool_billing", "kimi": "refresh_pool_quota",
                 "mimo": "refresh_pool_quota", "nanogpt": "refresh_pool_usage", "refuseless": "refresh_pool_usage",
                 "zai": "refresh_pool_quota"}
@@ -105,9 +105,9 @@ def _reason(cred_id: int) -> str:
 
 def _emails(kind: str):
     """The provider's account_email(extra), for pools whose accounts have one."""
-    from . import chatgpt, claude, cursor, devin, grok, kimi
+    from . import antigravity, chatgpt, claude, cursor, devin, grok, kimi
 
-    mod = {"chatgpt": chatgpt, "claude": claude, "cursor": cursor, "devin": devin, "grok": grok, "kimi": kimi}.get(kind)
+    mod = {"antigravity": antigravity, "chatgpt": chatgpt, "claude": claude, "cursor": cursor, "devin": devin, "grok": grok, "kimi": kimi}.get(kind)
     return getattr(mod, "account_email", None)
 
 

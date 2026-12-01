@@ -24,6 +24,7 @@ from .zai import ZAI_MODELS, ZaiSource, ensure_zai_source, user_has_zai
 from .devin import DEVIN_MODELS, DevinSource, ensure_devin_source, user_has_devin
 from .kimi import KIMI_MODELS, KimiSource, ensure_kimi_source, user_has_kimi
 from .mimo import MIMO_MODELS, MimoSource, ensure_mimo_source, user_has_mimo
+from .antigravity import ANTIGRAVITY_MODELS, AntigravitySource, ensure_antigravity_source, user_has_antigravity
 from .claude import CLAUDE_MODELS, ClaudeSource, ensure_claude_source, user_has_claude
 from .cursor import CURSOR_MODELS, CursorSource, ensure_cursor_source, user_has_cursor
 from .nanogpt import NanoGPTSource, ensure_nanogpt_source, user_has_nanogpt
@@ -524,6 +525,8 @@ def catalog_unavailable_for(model: str) -> bool:
         return False
     if model.startswith("devin/") or model.startswith("devin-"):
         return "devin" in _unavailable_types
+    if model.startswith("antigravity/"):
+        return "antigravity" in _unavailable_types
     if model.startswith("claude/"):
         return "claude" in _unavailable_types
     if model.startswith("cursor/"):

@@ -1275,8 +1275,14 @@ _TAINTED_MAX = 1024
 _EGRESS_REASON = "it can send data out after this run_code read a secret"
 
 
+def _taint_key(gate: Gate) -> tuple[str, str]:
+    # A persistent REPL's scope ("repl:...") spans turns until its kernel restarts
+    # (clear_taint); a single-call scope is bounded to its run_id.
+    return ("repl", gate.scope) if gate.scope.startswith("repl:") else (gate.run_id, gate.scope)
+
+
 def _taint(gate: Gate) -> None:
-    key = (gate.run_id, gate.scope)
+    key = _taint_key(gate)
     _TAINTED.pop(key, None)
     _TAINTED[key] = None
     while len(_TAINTED) > _TAINTED_MAX:
@@ -1284,7 +1290,13 @@ def _taint(gate: Gate) -> None:
 
 
 def _tainted(gate: Gate) -> bool:
-    return bool(getattr(gate, "scope", "")) and (gate.run_id, gate.scope) in _TAINTED
+    return bool(getattr(gate, "scope", "")) and _taint_key(gate) in _TAINTED
+
+
+def clear_taint(scope: str) -> None:
+    """Clear a persistent REPL's secret taint once its kernel ends."""
+    if scope:
+        _TAINTED.pop(("repl", str(scope)), None)
 
 
 # --- persistence ---

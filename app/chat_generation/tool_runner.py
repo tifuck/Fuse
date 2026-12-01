@@ -314,6 +314,7 @@ async def run_tools(
     # run_code's calls: event_id -> the run_code row's event_id; the reads
     # past _CHILD_READ_ROWS draw no row (unshown).
     parents: dict[str, str] = {}
+    parent_scopes: dict[str, str] = {}
     child_counts: dict[str, int] = {}
     child_reads: dict[str, int] = {}
     unshown: set[str] = set()
@@ -472,12 +473,14 @@ async def run_tools(
                 subagent = (session.get("requester") or {}).get("role") == "subagent"
                 kernel = None if not thread_id or (subagent and not agent_run) else (
                     user_id, thread_id, f"agent:{agent_run}" if subagent else "")
+                scope = code_mode.taint_scope(kernel) or job.event_id
+                parent_scopes[job.event_id] = scope
                 bound = session.get("bound_host_id") if session else bound_host_id
                 text, trace = await code_mode.run(
                     arguments, call=lambda name, args, probe=False: run_child(job, name, args, probe),
                     paused=lambda: bool(asking),
                     owner=(user_id, thread_id), kernel=kernel,
-                    background=code_background(job, run_coding) if thread_id else None,
+                    background=code_background(job, run_coding, scope) if thread_id else None,
                     shells=await asyncio.to_thread(code_mode.shells, user_id, bound),
                     detach_s=code_mode.UNATTENDED_DETACH_S if session and session.get("unattended") else None,
                     bound=await asyncio.to_thread(_bound_alias, user_id, bound),
@@ -513,7 +516,7 @@ async def run_tools(
                     on_output=on_output,
                     # A run_code's calls share its scope: a secret one of them reads
                     # makes the network ask for the others (permissions._TAINTED).
-                    gate=perm_gate.scoped(job.parent) if job.parent else perm_gate,
+                    gate=perm_gate.scoped(parent_scopes.get(job.parent, job.parent)) if job.parent else perm_gate,
                     **({"raw": True} if job.parent and job.name in _RAW_FOR_CODE else {}),
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
@@ -696,7 +699,7 @@ async def run_tools(
         child.arguments = json.dumps({k: args[k] for k in ("path", "pattern", "command") if k in args}, ensure_ascii=False)
         return text, child.trace
 
-    def code_background(job: ToolJob, run_coding: bool) -> code_mode.Background:
+    def code_background(job: ToolJob, run_coding: bool, scope: str = "") -> code_mode.Background:
         """How a run_code of this round moves to the background: the calls it
         makes there run here, without rows and with an unattended gate (a call
         that would ask is refused), and a command job carries its result."""
@@ -708,7 +711,7 @@ async def run_tools(
             unattended=True,
             notify=lambda obj: None,
             cancel=None,
-            scope=job.event_id,
+            scope=scope or job.event_id,
         )
         made = itertools.count(1)
 

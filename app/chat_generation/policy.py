@@ -127,7 +127,7 @@ def _model_type_guess(model: str) -> str | None:
     from ..context_meter import type_id_for_model
 
     kind = type_id_for_model(model)
-    return None if kind in ("mimo", "claude") else kind
+    return None if kind in ("mimo", "claude", "antigravity") else kind
 
 
 def _error_obj(status: int, body) -> dict:

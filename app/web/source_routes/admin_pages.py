@@ -17,6 +17,7 @@ from ...sources import keyed as keyed_mod
 from ...providers import directory
 from ...sources import kimi as kimi_mod
 from ...sources import mimo as mimo_mod
+from ...sources import antigravity as antigravity_mod
 from ...sources import claude as claude_mod
 from ...sources import cursor as cursor_mod
 from ...sources import nanogpt as nanogpt_mod
@@ -195,6 +196,7 @@ def _admin_pools_ctx(notice: str | None = None) -> dict:
         "devin": devin_mod.ensure_devin_source,
         "kimi": kimi_mod.ensure_kimi_source,
         "mimo": mimo_mod.ensure_mimo_source,
+        "antigravity": antigravity_mod.ensure_antigravity_source,
         "claude": claude_mod.ensure_claude_source,
         "cursor": cursor_mod.ensure_cursor_source,
         "nanogpt": nanogpt_mod.ensure_nanogpt_source,
