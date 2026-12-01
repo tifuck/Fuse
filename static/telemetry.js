@@ -692,7 +692,7 @@
       <h3 class="tm-sub-h">Recent verdicts</h3>
       <table class="uz-table tm-table"><thead><tr><th scope="col">When</th><th scope="col">Tool</th><th scope="col">Verdict</th><th scope="col">Model</th><th scope="col" class="num">Dangerous</th><th scope="col" class="num">Secrets</th><th scope="col" class="num">Time</th><th scope="col">Reasons</th></tr></thead><tbody>${
         recent.length
-          ? recent.map((r) => `<tr><td title="${esc(r.created_at)}">${esc(ago(r.created_at))}</td><td>${esc(r.tool)}</td><td>${verdict(r.verdict)}${r.answer ? `<small>${esc(r.answer)}</small>` : ""}</td><td>${esc(r.model)}</td><td class="num">${esc(pct(r.p_dangerous, 0))}</td><td class="num">${esc(pct(r.p_secrets, 0))}</td><td class="num">${ms(r.ms)}</td><td class="wrap">${esc(r.reasons)}</td></tr>`).join("")
+          ? recent.map((r) => `<tr><td title="${esc(r.created_at)}">${esc(ago(r.created_at))}</td><td>${esc(r.tool)}</td><td>${verdict(r.verdict)}${r.answer ? `<small>${esc(r.answer)}</small>` : ""}</td><td>${esc(r.model)}</td><td class="num">${esc(pct(r.p_dangerous, 0))}</td><td class="num">${esc(pct(r.p_secrets, 0))}</td><td class="num">${ms(r.ms)}</td><td class="wrap">${esc(Array.isArray(r.reasons) ? r.reasons.join("; ") : r.reasons)}</td></tr>`).join("")
           : empty(8, "No recent verdicts.")
       }</tbody></table>`;
   }
@@ -761,7 +761,7 @@
   function renderDims() {
     const rows = data["by_" + state.dim] || [];
     const filterable = state.dim !== "source";
-    $("[data-dim-sub]").textContent = { mode: "Interactive, background or other run modes", agent: "Which agent made the calls", os: "Operating system of the machine", source: "Where the telemetry came from" }[state.dim];
+    $("[data-dim-sub]").textContent = { mode: "Interactive, background or other run modes", agent: "Which agent made the calls", os: "Operating system of the machine", source: "Model source or provider" }[state.dim];
     $("[data-dim-body]").innerHTML = rows.length
       ? `<table class="uz-table tm-table"><thead><tr><th scope="col">${esc(label(state.dim))}</th><th scope="col" class="num">Calls</th><th scope="col" class="num">Failure</th><th scope="col" class="num">Exit</th><th scope="col" class="num">Avg</th></tr></thead><tbody>${rows
           .map((r) => `<tr><td>${filterable ? filterLink(state.dim, r.key, label(r.key)) : esc(label(r.key))}</td><td class="num">${int(r.calls)}</td><td class="num">${rateCell(r.failure_rate)}</td><td class="num">${pct(r.exit_rate)}</td><td class="num">${ms(r.avg_ms)}</td></tr>`)
