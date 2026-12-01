@@ -122,7 +122,7 @@ html[data-chat-view="desktop"] body.is-settings {
     & .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.875rem; }
   }
   @media (max-width: 800px) {
-    & .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { font-size: 1.1875rem; }
+    & .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { min-height: 38px; font-size: 1.1875rem; }
     & .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.9375rem; }
   }
 

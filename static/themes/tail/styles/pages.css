@@ -68,7 +68,7 @@ html[data-chat-view="tail"] body.is-settings .settings-shell .app-rail-nav a:foc
 }
 /* A phone: the rail and the account menu fill the screen, so larger text. */
 @media (max-width: 800px) {
-  html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { font-size: 1.125rem; }
+  html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { min-height: 2.125rem; font-size: 1.125rem; }
   html[data-chat-view="tail"] body.is-settings .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.875rem; }
 }
 

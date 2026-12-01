@@ -30,7 +30,7 @@ html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-slash-item { a
 }
 /* The account menu fills a phone's screen: larger text in tighter rows. */
 @media (max-width: 800px) {
-  html[data-chat-console="true"] body.is-chat.is-chat.is-chat .user-dock-menu :is(.user-dock-nav a, .user-dock-out button) { min-height: 2.75rem; font-size: calc(1.25rem * var(--chat-text-scale, 1)); }
+  html[data-chat-console="true"] body.is-chat.is-chat.is-chat .user-dock-menu :is(.user-dock-nav a, .user-dock-out button) { min-height: 2.25rem; font-size: calc(1.25rem * var(--chat-text-scale, 1)); }
   html[data-chat-console="true"] body.is-chat.is-chat.is-chat .user-dock-menu .user-dock-label { font-size: calc(0.875rem * var(--chat-text-scale, 1)); }
 }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-context-tab, .chat-context-pop-foot .btn, .chat-sheet .btn.sm) { font-size: var(--con-menu); }
