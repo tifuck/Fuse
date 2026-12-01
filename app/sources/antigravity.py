@@ -1,0 +1,1020 @@
+"""Google Antigravity subscription pool.
+
+Browser PKCE mirrors `agy acp --login`: the user authorizes in Google's
+browser consent screen and pastes back the landing URL or authorization code.
+Chat posts to Cloud Code Assist's `v1internal:streamGenerateContent?alt=sse`
+with honest Fuse identification (User-Agent and ClientMetadata). Probes read
+quota and catalog only — never a completion.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import secrets
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlencode, urlparse
+
+import httpx
+
+from .. import accounts, db, provider_errors
+from ..async_work import durable_call
+from ..config import settings
+from ..crypto import encrypt
+from ..providers import auth_flows, creds
+from ..proxy import UsageStream
+from . import http_pool, pool_policy, pool_refresh
+from .antigravity_catalog import (
+    ANTIGRAVITY_MODELS,
+    ANTIGRAVITY_MODEL_META,
+    _meta_for,
+    _remember_models,
+    cached_models,
+    default_effort,
+    efforts_for,
+    extract_model_quotas,
+    fuse_id,
+    is_antigravity_model,
+    model_label,
+    model_window,
+    parse_available_models,
+    resolve_wire_model,
+    upstream_id,
+)
+from .antigravity_payload import (
+    _api_headers,
+    _chat_headers,
+    build_generate_payload,
+)
+from .antigravity_stream import (
+    _aggregate,
+    _error_fields,
+    _error_message,
+    _translated_stream,
+)
+from .base import ChatResult
+from .grok import apply_usage_guard, is_held as credential_is_held
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
+from .pool_session import bind
+from .token_store import (
+    dead_grant, oauth_reason, persist_rotated, reread, revoked_grant, shield_refresh,
+)
+
+logger = logging.getLogger(__name__)
+
+USAGE_TTL = 300
+REFRESH_WINDOW = timedelta(minutes=5)
+_refresh_locks: dict[int, asyncio.Lock] = {}
+
+SCOPES = (
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "https://www.googleapis.com/auth/cclog",
+    "https://www.googleapis.com/auth/experimentsandconfigs",
+    "https://www.googleapis.com/auth/aicode",
+    "openid",
+)
+
+_TOS_REASONS = frozenset({"UNSUPPORTED_CLIENT", "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT"})
+
+
+def _refresh_lock(cred_id: int) -> asyncio.Lock:
+    return creds.refresh_lock(_refresh_locks, cred_id)
+
+
+disable_credential = creds.disable_credential
+note_pool_invoke = creds.note_pool_invoke
+
+
+def ensure_antigravity_source() -> int:
+    return creds.ensure_source("antigravity", "Antigravity")
+
+
+def _api_base() -> str:
+    return (settings.antigravity_api_base or "https://daily-cloudcode-pa.googleapis.com").rstrip("/")
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = _b64url(secrets.token_bytes(32))
+    challenge = _b64url(hashlib.sha256(verifier.encode()).digest())
+    return verifier, challenge
+
+
+def authorize_url(*, challenge: str, state: str) -> str:
+    query = urlencode(
+        {
+            "access_type": "offline",
+            "client_id": settings.antigravity_client_id,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "prompt": "consent",
+            "redirect_uri": settings.antigravity_redirect_uri,
+            "response_type": "code",
+            "scope": " ".join(SCOPES),
+            "state": state,
+        }
+    )
+    return f"{settings.antigravity_authorize_url}?{query}"
+
+
+def start_login() -> dict:
+    verifier, challenge = _pkce_pair()
+    state = _b64url(secrets.token_bytes(32))
+    return {
+        "auth_url": authorize_url(challenge=challenge, state=state),
+        "verifier": verifier,
+        "state": state,
+    }
+
+
+def parse_callback_input(raw: str) -> tuple[str, str]:
+    """Extract (code, state) from a pasted redirect URL, query string, code#state, or bare code."""
+    text = (raw or "").strip()
+    if not text:
+        return "", ""
+    if "://" in text:
+        parsed = urlparse(text)
+        qs = parse_qs(parsed.query)
+        code = (qs.get("code") or [""])[0].strip()
+        state = (qs.get("state") or [""])[0].strip()
+        return code, state
+    if "code=" in text:
+        qs = parse_qs(text.lstrip("?"))
+        code = (qs.get("code") or [""])[0].strip()
+        state = (qs.get("state") or [""])[0].strip()
+        return code, state
+    if "#" in text:
+        code, _, state = text.partition("#")
+        return code.strip(), state.strip()
+    return text, ""
+
+
+def _parse_ts(ts: str) -> datetime | None:
+    return creds.parse_ts(ts, strip_offset=False)
+
+
+def _expires_at(expires_in) -> str:
+    try:
+        secs = max(60, int(expires_in))
+    except (TypeError, ValueError):
+        secs = 3600
+    return (datetime.now(timezone.utc) + timedelta(seconds=secs)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _client_metadata() -> dict:
+    return {"ideName": "Fuse", "ideVersion": "1.0"}
+
+
+def _json_body(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _bearer(cred, extra: dict | None = None) -> str:
+    ex = extra if isinstance(extra, dict) else accounts.cred_extra(cred)
+    tok = str(ex.get("access_token") or "").strip()
+    if tok:
+        return tok
+    return accounts.cred_secret(cred)
+
+
+def account_email(extra: dict) -> str:
+    if not isinstance(extra, dict):
+        return ""
+    return str(extra.get("email") or "").strip()
+
+
+def credential_is_authed(cred, extra: dict | None = None) -> bool:
+    if not cred or cred["disabled"]:
+        return False
+    ex = extra if isinstance(extra, dict) else accounts.cred_extra(cred)
+    if not _bearer(cred, ex):
+        return False
+    if ex.get("refresh_revoked"):
+        exp = _parse_ts(str(ex.get("expires_at") or ""))
+        if exp and exp <= datetime.now(timezone.utc):
+            return False
+    return True
+
+
+def is_held(cred, now: datetime | None = None) -> bool:
+    return credential_is_held(cred, now)
+
+
+def billing_has_subscription(billing) -> bool:
+    if not isinstance(billing, dict):
+        return False
+    if billing.get("tier_id") or billing.get("project_id") or billing.get("plan_type"):
+        return True
+    return bool(billing.get("windows"))
+
+
+def _oauth_revoked(status: int, data: dict) -> bool:
+    if status not in (400, 401):
+        return False
+    err = data.get("error")
+    code = str(err.get("code") or err.get("type") or "") if isinstance(err, dict) else str(err or "")
+    message = str((err.get("message") if isinstance(err, dict) else "") or data.get("error_description") or "")
+    text = f"{code} {message}".lower()
+    return "invalid_grant" in text or "revoked" in text
+
+
+def _cas_update_tokens(cred_id: int, old_extra_raw: str, new_secret: str, new_extra: dict) -> bool:
+    with db.tx() as conn:
+        cur = conn.execute(
+            "UPDATE credentials SET secret=?, extra=? WHERE id=? AND extra=?",
+            (new_secret, encrypt(json.dumps(new_extra)), cred_id, old_extra_raw),
+        )
+        return cur.rowcount > 0
+
+
+def _store_billing(cred_id: int, billing: dict, *, plan_type: str = "", project_id: str = "", tier_id: str = "") -> dict:
+    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred_id,))
+    if not row:
+        return billing
+    extra = accounts.cred_extra(row)
+    extra["billing"] = billing
+    if plan_type:
+        extra["plan_type"] = plan_type
+    if project_id:
+        extra["project_id"] = project_id
+    if tier_id:
+        extra["tier_id"] = tier_id
+    source = db.fetchone("SELECT config FROM sources WHERE id=?", (row["source_id"],))
+    try:
+        cfg = json.loads((source["config"] if source else None) or "{}")
+    except json.JSONDecodeError:
+        cfg = {}
+    guard_enabled = cfg.get("offpool_usage_guard", True) is not False
+    extra, held_until, last_pct = apply_usage_guard(row, extra, billing, enabled=guard_enabled)
+    extra["billing"] = billing
+    accounts.update_extra(cred_id, extra, last_usage_percent=last_pct, usage_percent_at=db.now(), pool_held_until=held_until)
+    return billing
+
+
+def store_tokens(
+    source_id: int,
+    tokens: dict,
+    donated_by: int | None,
+    label: str = "",
+    *,
+    profile: dict | None = None,
+) -> int:
+    profile = profile if isinstance(profile, dict) else {}
+    access = str(tokens.get("access_token") or "").strip()
+    refresh = str(tokens.get("refresh_token") or "").strip()
+    expires_at = _expires_at(tokens.get("expires_in"))
+    email = str(profile.get("email") or "").strip()
+    account_id = str(profile.get("account_id") or profile.get("sub") or profile.get("id") or email or "").strip()
+    project_id = str(profile.get("project_id") or "").strip()
+    tier_id = str(profile.get("tier_id") or "").strip()
+    plan_type = str(profile.get("plan_type") or "").strip()
+
+    extra = {
+        "auth_kind": "oauth",
+        "access_token": access,
+        "refresh_token": refresh,
+        "expires_at": expires_at,
+        "scope": str(tokens.get("scope") or " ".join(SCOPES)),
+        "account_id": account_id,
+        "email": email,
+        "project_id": project_id,
+        "tier_id": tier_id,
+        "plan_type": plan_type,
+        "billing": {
+            "plan_type": plan_type or "Antigravity",
+            "tier_id": tier_id,
+            "project_id": project_id,
+            "windows": [],
+            "checked_at": db.now(),
+        },
+    }
+    chosen_label = (label or email or "Antigravity account")[:80]
+
+    existing_id = None
+    if account_id or email:
+        for row in db.fetchall("SELECT * FROM credentials WHERE source_id=?", (source_id,)):
+            prev = accounts.cred_extra(row)
+            prev_aid = str(prev.get("account_id") or "").strip()
+            prev_email = str(prev.get("email") or "").strip()
+            if (account_id and prev_aid and prev_aid == account_id) or (
+                email and prev_email and prev_email.lower() == email.lower()
+            ):
+                existing_id = int(row["id"])
+                if not refresh and prev.get("refresh_token"):
+                    extra["refresh_token"] = prev["refresh_token"]
+                break
+
+    if existing_id is not None:
+        with db.tx() as conn:
+            conn.execute(
+                "UPDATE credentials SET label=?, secret=?, extra=?, disabled=0, donated_by=? WHERE id=?",
+                (chosen_label, encrypt(access), encrypt(json.dumps(extra)), donated_by, existing_id),
+            )
+        return existing_id
+
+    return accounts.add_credential(
+        source_id,
+        chosen_label,
+        access,
+        donated_by=donated_by,
+        extra=extra,
+    )
+
+
+async def exchange_code(code: str, verifier: str) -> dict:
+    if not settings.antigravity_client_secret:
+        raise ValueError("Antigravity OAuth is not configured: set ANTIGRAVITY_CLIENT_SECRET in config.env.")
+    data = {
+        "client_id": settings.antigravity_client_id,
+        "client_secret": settings.antigravity_client_secret,
+        "code": code,
+        "code_verifier": verifier,
+        "grant_type": "authorization_code",
+        "redirect_uri": settings.antigravity_redirect_uri,
+    }
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(
+            settings.antigravity_token_url,
+            data=data,
+            headers={"User-Agent": settings.antigravity_user_agent},
+        )
+    try:
+        payload = resp.json()
+    except Exception:
+        payload = {"error": f"http_{resp.status_code}", "error_description": resp.text[:200]}
+    if resp.status_code >= 400:
+        msg = str(payload.get("error_description") or payload.get("error") or f"HTTP {resp.status_code}")
+        raise ValueError(f"Google rejected the authorization code: {msg}")
+    return auth_flows.oauth_tokens(payload)
+
+
+async def fetch_userinfo(access_token: str) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(
+                settings.antigravity_userinfo_url,
+                headers={"Authorization": f"Bearer {access_token}", "User-Agent": settings.antigravity_user_agent},
+            )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        logger.debug("Antigravity userinfo read failed", exc_info=True)
+    return {}
+
+
+async def load_code_assist(access_token: str, project_id: str = "") -> tuple[int, dict]:
+    body: dict = {"metadata": _client_metadata()}
+    if project_id:
+        body["cloudaicompanionProject"] = project_id
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.post(
+            f"{_api_base()}/v1internal:loadCodeAssist",
+            json=body,
+            headers=_api_headers(access_token),
+        )
+    try:
+        data = resp.json()
+    except Exception:
+        data = {"error": {"message": resp.text[:300]}}
+    return resp.status_code, data if isinstance(data, dict) else {}
+
+
+def _extract_load_info(data: dict) -> tuple[dict, str]:
+    project = str(data.get("cloudaicompanionProject") or data.get("cloudaicompanion_project") or "").strip()
+    paid = data.get("paidTier") or data.get("paid_tier")
+    cur = data.get("currentTier") or data.get("current_tier")
+    tier = paid if isinstance(paid, dict) and (paid.get("id") or paid.get("name")) else (cur if isinstance(cur, dict) else {})
+    tier_id = str(tier.get("id") or "").strip()
+    plan_name = str(tier.get("name") or data.get("g1Tier") or data.get("g1_tier") or tier_id or "").strip()
+
+    ineligible = data.get("ineligibleTiers") or data.get("ineligible_tiers") or []
+    reasons: list[tuple[str, str]] = []
+    for item in ineligible if isinstance(ineligible, list) else []:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("reasonCode") or item.get("reason_code") or "").strip().upper()
+        msg = str(item.get("reasonMessage") or item.get("reason_message") or item.get("validationErrorMessage") or "").strip()
+        if code or msg:
+            reasons.append((code, msg))
+
+    for code, msg in reasons:
+        if code in _TOS_REASONS:
+            return {}, f"Google rejected Fuse ({code}): {msg or 'client not supported'}."
+    if not tier_id and not project and reasons:
+        code, msg = reasons[0]
+        return {}, f"This Google account is not eligible for Antigravity ({code or 'ineligible'}): {msg or 'finish onboarding in the official Antigravity app first'}."
+
+    return {
+        "project_id": project,
+        "tier_id": tier_id,
+        "plan_type": plan_name or "Antigravity",
+    }, ""
+
+
+async def complete_login(raw_input: str, verifier: str, expected_state: str, donated_by: int) -> tuple[int | None, str]:
+    code, state = parse_callback_input(raw_input)
+    if not code:
+        return None, "Paste the authorization code or the full redirect URL from Google."
+    if state and expected_state and not hmac.compare_digest(state, expected_state):
+        return None, "The state parameter did not match this sign-in attempt. Start again."
+    try:
+        tokens = await exchange_code(code, verifier)
+    except ValueError as exc:
+        return None, str(exc) or "Could not exchange the authorization code with Google."
+    except httpx.HTTPError:
+        return None, "Could not reach Google. Try again shortly."
+
+    access = tokens["access_token"]
+    userinfo = await fetch_userinfo(access)
+    try:
+        status, lca = await load_code_assist(access)
+    except httpx.HTTPError:
+        return None, "Could not reach Google Cloud Code Assist. Try again shortly."
+    if status >= 400:
+        msg = _error_message(lca) or f"HTTP {status}"
+        return None, f"Google rejected Antigravity sign-in: {msg}"
+
+    lca_info, err = _extract_load_info(lca)
+    if err:
+        return None, err
+
+    profile = {
+        "email": str(userinfo.get("email") or "").strip(),
+        "account_id": str(userinfo.get("id") or userinfo.get("sub") or userinfo.get("email") or "").strip(),
+        **lca_info,
+    }
+    sid = ensure_antigravity_source()
+    cred_id = store_tokens(sid, tokens, donated_by=donated_by, label=profile["email"] or "Antigravity account", profile=profile)
+    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred_id,))
+    if row:
+        try:
+            await refresh_quota(row, force=True)
+        except Exception:
+            logger.debug("Antigravity initial quota read failed", exc_info=True)
+    return cred_id, ""
+
+
+def _parse_quota_summary(data: dict) -> list[dict]:
+    if not isinstance(data, dict):
+        return []
+    buckets: list[dict] = []
+    for item in data.get("buckets") or []:
+        if isinstance(item, dict):
+            buckets.append(item)
+    for grp in data.get("groups") or []:
+        if isinstance(grp, dict):
+            gname = str(grp.get("displayName") or grp.get("display_name") or "").strip()
+            for item in grp.get("buckets") or []:
+                if isinstance(item, dict):
+                    b = dict(item)
+                    if gname and not (b.get("displayName") or b.get("display_name")):
+                        b["displayName"] = gname
+                    buckets.append(b)
+    windows: list[dict] = []
+    for b in buckets:
+        if b.get("disabled"):
+            continue
+        rem = b.get("remainingFraction")
+        if rem is None:
+            rem = b.get("remaining_fraction")
+        if rem is None:
+            continue
+        try:
+            frac = max(0.0, min(1.0, float(rem)))
+        except (TypeError, ValueError):
+            continue
+        pct = round((1.0 - frac) * 100.0, 1)
+        label = str(b.get("displayName") or b.get("display_name") or b.get("window") or b.get("bucketId") or "Quota").strip()
+        reset = str(b.get("resetTime") or b.get("reset_time") or "").strip()
+        windows.append({"label": label, "percent": pct, "resets_at": reset})
+    windows.sort(key=lambda w: w["percent"], reverse=True)
+    return windows
+
+
+async def refresh_quota(cred, *, force: bool = False) -> dict | None:
+    async with _refresh_lock(int(cred["id"])):
+        row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+        if not row or row["disabled"]:
+            return None
+        extra = accounts.cred_extra(row)
+        billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
+        if not force and creds.usage_fresh(billing, USAGE_TTL):
+            return billing
+        if extra.get("refresh_token"):
+            when = _parse_ts(str(extra.get("expires_at") or ""))
+            if not when or when <= datetime.now(timezone.utc) + REFRESH_WINDOW:
+                if await _refresh_one_unlocked(row):
+                    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+                    if not row or row["disabled"]:
+                        return None
+                    extra = accounts.cred_extra(row)
+
+        token = _bearer(row, extra)
+        if not token:
+            return None
+        project_id = str(extra.get("project_id") or billing.get("project_id") or "").strip()
+        plan_type = str(extra.get("plan_type") or billing.get("plan_type") or "Antigravity").strip()
+        tier_id = str(extra.get("tier_id") or billing.get("tier_id") or "").strip()
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        windows: list[dict] = []
+        last_error = ""
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                if not project_id:
+                    lca_resp = await client.post(
+                        f"{_api_base()}/v1internal:loadCodeAssist",
+                        json={"metadata": _client_metadata()},
+                        headers=_api_headers(token),
+                    )
+                    if lca_resp.status_code == 200:
+                        info, _ = _extract_load_info(lca_resp.json())
+                        project_id = info.get("project_id") or project_id
+                        plan_type = info.get("plan_type") or plan_type
+                        tier_id = info.get("tier_id") or tier_id
+                req_body = {"project": project_id} if project_id else {}
+                resp = await client.post(
+                    f"{_api_base()}/v1internal:retrieveUserQuotaSummary",
+                    json=req_body,
+                    headers=_api_headers(token),
+                )
+                if resp.status_code == 200:
+                    windows = _parse_quota_summary(resp.json())
+                elif resp.status_code == 429:
+                    last_error = "rate limited"
+                else:
+                    last_error = f"HTTP {resp.status_code}"
+                if not windows and resp.status_code not in (401, 429):
+                    mresp = await client.post(
+                        f"{_api_base()}/v1internal:fetchAvailableModels",
+                        json=req_body,
+                        headers=_api_headers(token),
+                    )
+                    if mresp.status_code == 200:
+                        mdata = mresp.json()
+                        windows = extract_model_quotas(mdata)
+                        rows = parse_available_models(mdata)
+                        if rows:
+                            _remember_models(rows)
+                        last_error = ""
+        except Exception as exc:
+            last_error = type(exc).__name__
+
+        effective_windows = windows if windows else list(billing.get("windows") or [])
+        peak = max((w["percent"] for w in effective_windows if isinstance(w, dict) and w.get("percent") is not None), default=None)
+        merged = {
+            **billing,
+            "plan_type": plan_type,
+            "tier_id": tier_id,
+            "project_id": project_id,
+            "windows": effective_windows,
+            "credit_usage_percent": peak,
+            "resets_at": next((w["resets_at"] for w in effective_windows if isinstance(w, dict) and w.get("resets_at")), ""),
+            "checked_at": now_iso,
+            "fetched_at": now_iso if not last_error else billing.get("fetched_at") or "",
+            "last_error": last_error,
+        }
+        return _store_billing(int(row["id"]), merged, plan_type=plan_type, project_id=project_id, tier_id=tier_id)
+
+
+async def refresh_pool_quota(*, force: bool = False) -> None:
+    rows = await asyncio.to_thread(
+        db.fetchall,
+        "SELECT c.* FROM credentials c JOIN sources s ON s.id=c.source_id WHERE s.type='antigravity' AND c.disabled=0",
+    )
+    if rows:
+        await pool_refresh.sweep(
+            "antigravity",
+            rows,
+            lambda c: refresh_quota(c, force=force),
+            "Antigravity quota refresh",
+            ttl=USAGE_TTL,
+            force=force,
+        )
+
+
+async def _refresh_one_unlocked(cred) -> bool:
+    if not settings.oauth_refresh_enabled:
+        return False
+    if not settings.antigravity_client_secret:
+        return False
+    row, extra, renewed = await asyncio.to_thread(reread, cred, REFRESH_WINDOW)
+    if not row:
+        return False
+    if renewed:
+        return True
+    rt = extra.get("refresh_token")
+    if not rt:
+        return False
+    if dead_grant(row["id"], rt):
+        revoked_grant(row, extra, "antigravity", disable_credential)
+        return False
+    try:
+        r = await http_pool.client(30).post(
+            settings.antigravity_token_url,
+            data={
+                "client_id": settings.antigravity_client_id,
+                "client_secret": settings.antigravity_client_secret,
+                "refresh_token": rt,
+                "grant_type": "refresh_token",
+            },
+            headers={"User-Agent": settings.antigravity_user_agent},
+        )
+    except httpx.HTTPError:
+        note_failure(row["id"], cooldown_seconds=30)
+        return False
+    try:
+        data = r.json()
+    except json.JSONDecodeError:
+        note_failure(row["id"], cooldown_seconds=30)
+        return False
+    if not isinstance(data, dict) or r.status_code != 200 or not isinstance(data.get("access_token"), str) or not data["access_token"]:
+        if _oauth_revoked(r.status_code, data if isinstance(data, dict) else {}):
+            revoked_grant(row, extra, "antigravity", disable_credential, oauth_reason(r.status_code, data))
+        else:
+            note_failure(row["id"], cooldown_seconds=60 if r.status_code == 429 else 30)
+        return False
+    new_rt = data["refresh_token"] if isinstance(data.get("refresh_token"), str) and data["refresh_token"] else rt
+    extra["access_token"] = data["access_token"]
+    extra["refresh_token"] = new_rt
+    extra["expires_at"] = _expires_at(data.get("expires_in"))
+    extra["auth_kind"] = "oauth"
+    if data.get("scope"):
+        extra["scope"] = str(data["scope"])
+    return await durable_call(
+        persist_rotated,
+        _cas_update_tokens,
+        int(row["id"]),
+        row["extra"],
+        encrypt(data["access_token"]),
+        extra,
+        {
+            "access_token": extra["access_token"],
+            "refresh_token": extra["refresh_token"],
+            "expires_at": extra["expires_at"],
+            "auth_kind": "oauth",
+        },
+    )
+
+
+async def refresh_one(cred) -> bool:
+    async def run():
+        async with _refresh_lock(int(cred["id"])):
+            return await _refresh_one_unlocked(cred)
+
+    return await shield_refresh(run())
+
+
+def _due_accounts(rows) -> tuple[list, list, list[float]]:
+    now = datetime.now(timezone.utc)
+    soon, urgent_by = now + REFRESH_WINDOW, now + pool_refresh.URGENT
+    due, urgent, due_at = [], [], []
+    for cred in rows:
+        extra = accounts.cred_extra(cred)
+        if not extra.get("refresh_token"):
+            continue
+        when = _parse_ts(str(extra.get("expires_at") or ""))
+        if not when or when <= soon:
+            due.append(cred)
+            if not when or when <= urgent_by:
+                urgent.append(cred)
+        due_at.append((when - REFRESH_WINDOW).timestamp() if when else 0.0)
+    return due, urgent, due_at
+
+
+async def refresh_due(rows=None) -> bool:
+    if rows is not None:
+        if not pool_refresh.scan_due("antigravity", rows):
+            return False
+        due, urgent, due_at = await asyncio.to_thread(_due_accounts, rows)
+        pool_refresh.scanned("antigravity", rows, due_at)
+        return await pool_refresh.refresh_tokens("antigravity", due, urgent, refresh_one, "Antigravity OAuth refresh")
+    rows = await asyncio.to_thread(
+        db.fetchall,
+        "SELECT c.* FROM credentials c JOIN sources s ON s.id=c.source_id WHERE s.type='antigravity' AND c.disabled=0",
+    )
+    due, _urgent, due_at = await asyncio.to_thread(_due_accounts, rows)
+    pool_refresh.scanned("antigravity", rows, due_at)
+    if due:
+        await pool_refresh.each(due, refresh_one, "Antigravity OAuth refresh", limit=pool_refresh.TOKEN_CONCURRENCY)
+    return bool(due)
+
+
+async def revoke_remote(cred) -> None:
+    if not settings.oauth_refresh_enabled:
+        return
+    extra = accounts.cred_extra(cred)
+    token = str(extra.get("refresh_token") or _bearer(cred, extra)).strip()
+    if not token:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post(
+                settings.antigravity_revoke_url,
+                data={"token": token},
+                headers={"User-Agent": settings.antigravity_user_agent},
+            )
+    except Exception:
+        logger.debug("Antigravity remote revoke failed", exc_info=True)
+
+
+def antigravity_own_access(user_id: int) -> dict:
+    sid = ensure_antigravity_source()
+    return creds.own_access(sid, user_id, credential_is_authed)
+
+
+def antigravity_access_state(user_id: int) -> dict:
+    return pool_policy.with_open_access("antigravity", user_id, antigravity_own_access(user_id))
+
+
+def user_has_antigravity(user_id: int) -> bool:
+    return bool(antigravity_access_state(user_id)["ok"])
+
+
+async def fetch_catalog() -> list[str]:
+    sid = ensure_antigravity_source()
+    rows = await asyncio.to_thread(
+        db.fetchall,
+        "SELECT * FROM credentials WHERE source_id=? AND disabled=0 ORDER BY id",
+        (sid,),
+    )
+    for cred in rows:
+        extra = accounts.cred_extra(cred)
+        if not credential_is_authed(cred, extra):
+            continue
+        token = _bearer(cred, extra)
+        project_id = str(extra.get("project_id") or "").strip()
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                resp = await client.post(
+                    f"{_api_base()}/v1internal:fetchAvailableModels",
+                    json={"project": project_id} if project_id else {},
+                    headers=_api_headers(token),
+                )
+            if resp.status_code == 200:
+                parsed = parse_available_models(resp.json())
+                if parsed:
+                    return _remember_models(parsed)
+        except Exception:
+            logger.debug("Antigravity fetchAvailableModels failed", exc_info=True)
+    return cached_models()
+
+
+def _is_tos_block(status: int, body) -> bool:
+    if status != 403:
+        return False
+    msg = _error_message(body).lower()
+    if "terms of service" in msg or "account is blocked" in msg or "suspended" in msg:
+        return True
+    err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    for item in err.get("details") if isinstance(err.get("details"), list) else []:
+        if isinstance(item, dict):
+            reason = str(item.get("reason") or "").strip().upper()
+            if reason in _TOS_REASONS or "TOS" in reason or "SUSPEND" in reason:
+                return True
+    return False
+
+
+class AntigravitySource:
+    type_id = "antigravity"
+
+    def __init__(self, row, cfg: dict, credentials: list):
+        self.source_id = int(row["id"])
+        self.name = row["name"]
+        self.cfg = cfg
+        self.creds = credentials
+
+    def _pick(
+        self,
+        exclude: set[int] | None = None,
+        prefer_id: int | None = None,
+        owner_id: int | None = None,
+        hint_id: int | None = None,
+        primary_id: int | None = None,
+        why: list | None = None,
+    ):
+        now = datetime.now(timezone.utc)
+        return pick_account(
+            self.creds,
+            kind="antigravity",
+            exclude=exclude,
+            is_held=lambda c: is_held(c, now),
+            is_authed=credential_is_authed,
+            prefer_id=prefer_id,
+            owner_id=owner_id,
+            hint_id=hint_id,
+            primary_id=primary_id,
+            why=why,
+        )
+
+    async def models(self, *, user_id: int | None = None) -> list[str]:
+        names = await fetch_catalog()
+        return names or list(ANTIGRAVITY_MODELS)
+
+    async def _post(self, client: httpx.AsyncClient, token: str, payload: dict):
+        url = f"{_api_base()}/v1internal:streamGenerateContent?alt=sse"
+        req = client.build_request(
+            "POST",
+            url,
+            headers=_chat_headers(token),
+            content=await asyncio.to_thread(_json_body, payload),
+        )
+        return await client.send(req, stream=True)
+
+    async def chat(
+        self,
+        body: dict,
+        *,
+        session_id: str | None = None,
+        user_id: int | None = None,
+        affinity_id: str | None = None,
+    ) -> ChatResult:
+        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
+        pool_refresh.start("antigravity", refresh_pool_quota)
+        with db.read_memo():
+            self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "antigravity", user_id)
+            tried: set[int] = set()
+            attempts: list[dict] = []
+            last = ChatResult(status=503, body={"error": {"message": "No Antigravity accounts in the pool"}})
+            requested = str(body.get("model") or ANTIGRAVITY_MODELS[0])
+            upstream = upstream_id(requested)
+            public_id = fuse_id(upstream)
+            want_stream = bool(body.get("stream"))
+            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+                pool_refresh.pins, "antigravity", session_id, affinity_id, user_id
+            )
+        failover = Failover()
+        why: list = []
+
+        while True:
+            picked = self._pick(
+                exclude=tried,
+                prefer_id=prefer_id,
+                owner_id=user_id,
+                hint_id=hint_id,
+                primary_id=primary_id,
+                why=why,
+            )
+            if not picked:
+                if not tried:
+                    last = explain_empty("antigravity", why, user_id=user_id)
+                if attempts and last.credential_id == attempts[-1].get("credential_id"):
+                    attempts.pop()
+                last.attempts = attempts
+                return last
+
+            cred, extra = picked
+            cid = int(cred["id"])
+            tried.add(cid)
+            pool_refresh.note_invoke(note_pool_invoke, cid)
+            token = _bearer(cred, extra)
+            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
+            resp = None
+            stream_reserved = False
+            try:
+                reserve(cid)
+                req_body = pool_policy.lent_payload(body, cred, user_id)
+                project_id = str(extra.get("project_id") or "").strip()
+                payload = build_generate_payload(req_body, upstream, project_id=project_id)
+                resp = await self._post(client, token, payload)
+                status = resp.status_code
+
+                if status == 401 and extra.get("refresh_token"):
+                    await http_pool.read_error_body(resp)
+                    await resp.aclose()
+                    ok = await refresh_one(cred)
+                    if ok:
+                        attempts.append({"credential_id": cid, "status": 401, "usage": {}})
+                        row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cid,))
+                        if row is None:
+                            continue
+                        extra = accounts.cred_extra(row)
+                        token = _bearer(row, extra)
+                        resp = await self._post(client, token, payload)
+                        status = resp.status_code
+
+                if status >= 400:
+                    raw_bytes = await http_pool.read_error_body(resp)
+                    raw_text = raw_bytes.decode("utf-8", errors="replace")
+                    retry_after = str(resp.headers.get("retry-after") or "").strip()
+                    resp_headers = provider_errors.keep_headers(getattr(resp, "headers", None))
+                    await resp.aclose()
+                    try:
+                        parsed_err = json.loads(raw_text)
+                    except Exception:
+                        parsed_err = None
+                    if isinstance(parsed_err, dict) and isinstance(parsed_err.get("error"), dict):
+                        err_obj = dict(parsed_err["error"])
+                    else:
+                        err_obj = {"message": f"Antigravity request failed ({status})" + (f": {raw_text[:300]}" if raw_text else "")}
+                    last = ChatResult(
+                        status=status,
+                        body={"error": err_obj, "_fuse_headers": resp_headers},
+                        credential_id=cid,
+                        model=public_id,
+                        response_headers={"Retry-After": retry_after} if retry_after else {},
+                    )
+                    if status == 401:
+                        if auth_failure_confirmed(cid):
+                            disable_credential(cid, extra=cred.get("extra"))
+                        last.status = 502
+                        detail = _error_message(parsed_err) or raw_text[:300]
+                        last.body = {"error": {"message": "Antigravity rejected the configured account" + (f": {detail}" if detail else "")}}
+                        attempts.append({"credential_id": cid, "status": status, "usage": {}})
+                        last.attempts = attempts
+                        continue
+                    if _is_tos_block(status, parsed_err or last.body):
+                        disable_credential(cid, extra=cred.get("extra"))
+                        last.attempts = attempts
+                        return last
+                    if status == 429 or (status in (500, 502, 503, 529) and failover.server_error(cid, status, 15)):
+                        if status == 429:
+                            info = provider_errors.classify("antigravity", status, last.body)
+                            note_failure(cid, cooldown_seconds=provider_errors.cooldown(info, 60), limit=True)
+                        attempts.append({"credential_id": cid, "status": status, "usage": {}})
+                        last.attempts = attempts
+                        continue
+                    last.attempts = attempts
+                    return last
+
+                reply: dict = {}
+                if want_stream:
+                    collected: dict = {}
+                    stream = UsageStream(
+                        _translated_stream(resp, upstream, collected, reply, public_id=public_id),
+                        collected,
+                        cleanup=(resp.aclose,),
+                    )
+                    stream_reserved = True
+                    failover.served()
+                    return self._stream_result(stream, collected, cred, session_id, public_id, attempts)
+
+                agg_status, agg_body, agg_usage = await _aggregate(resp, upstream, reply, public_id=public_id)
+                await resp.aclose()
+                if agg_status != 200:
+                    last = ChatResult(status=502, body=agg_body, usage=agg_usage, credential_id=cid, model=public_id)
+                    if failover.server_error(cid, 502, 60):
+                        attempts.append({"credential_id": cid, "status": 502, "usage": agg_usage})
+                        continue
+                    last.attempts = attempts
+                    return last
+                failover.served()
+                await asyncio.to_thread(bind, "antigravity", session_id, cid)
+                last = ChatResult(status=200, body=agg_body, usage=agg_usage, credential_id=cid, model=public_id)
+                last.attempts = attempts
+                return last
+            except httpx.HTTPError as exc:
+                failed = 504 if isinstance(exc, httpx.TimeoutException) else 502
+                retry = failover.server_error(cid, failed, 15)
+                if retry:
+                    attempts.append({"credential_id": cid, "status": failed, "usage": {}})
+                last = ChatResult(
+                    status=failed,
+                    body={"error": {"message": f"Antigravity request failed ({type(exc).__name__})"}},
+                    credential_id=cid,
+                    model=public_id,
+                )
+                last.attempts = attempts
+                if resp is not None:
+                    try:
+                        await resp.aclose()
+                    except Exception:
+                        pass
+                if retry:
+                    continue
+                return last
+            finally:
+                if not stream_reserved:
+                    release(cid)
+
+    def _stream_result(self, stream, collected: dict, cred, session_id: str | None, model: str, attempts: list[dict]) -> ChatResult:
+        cid = int(cred["id"])
+
+        async def _bind_on_finish():
+            try:
+                async for chunk in stream:
+                    yield chunk
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    await close()
+                status = (collected or {}).get("stream_status")
+                if status == "complete":
+                    await asyncio.to_thread(bind, "antigravity", session_id, cid)
+                elif status == "failed":
+                    note_failure(cid, cooldown_seconds=5, affinity_safe=True)
+
+        wrapped = UsageStream(_bind_on_finish(), collected, on_close=lambda: release(cid), cleanup=(stream.aclose,))
+        result = ChatResult(status=200, stream=wrapped, credential_id=cid, model=model)
+        result.attempts = attempts
+        return result

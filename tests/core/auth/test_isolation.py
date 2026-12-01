@@ -497,7 +497,7 @@ def _revoke_paths():
 
 def test_every_pool_has_a_revoke_route():
     kinds = {_REVOKE.match(path).group(1) for path in _revoke_paths()}
-    assert {"grok", "chatgpt", "claude", "cursor", "devin", "kimi", "mimo", "nanogpt", "openrouter",
+    assert {"antigravity", "grok", "chatgpt", "claude", "cursor", "devin", "kimi", "mimo", "nanogpt", "openrouter",
             "refuseless", "zai", "explabs", "keys/{pid}", "p/{pid}"} <= kinds
 
 
@@ -521,7 +521,7 @@ def test_only_the_donor_or_an_admin_can_remove_a_pool_credential(web, path, alic
     def revoke(cred_id):
         return web.post(path.format(pid=pid, cred_id=cred_id), follow_redirects=False)
 
-    with patch("app.sources.claude.revoke_remote", new=AsyncMock()):
+    with patch("app.sources.claude.revoke_remote", new=AsyncMock()), patch("app.sources.antigravity.revoke_remote", new=AsyncMock()):
         sign_in(web, bob)
         refused = revoke(creds[0])
         assert refused.status_code == (404 if personal else 403), refused.text

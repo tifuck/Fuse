@@ -9,7 +9,7 @@ import pytest
 
 from app.config import settings
 from app.sources import (
-    chatgpt, chatgpt_catalog, claude, claude_catalog, claude_thread, cursor, cursor_agent, devin, devin_catalog,
+    antigravity, antigravity_catalog, chatgpt, chatgpt_catalog, claude, claude_catalog, claude_thread, cursor, cursor_agent, devin, devin_catalog,
     grok, grok_version, kimi, mimo, pool_pick, pool_policy, pool_refresh, pool_session, token_store, zai,
 )
 
@@ -25,9 +25,10 @@ def _backend_state(monkeypatch):
     monkeypatch.setattr(pool_refresh, "_refreshing", {})
     monkeypatch.setattr(pool_refresh, "_retry_at", {})
     monkeypatch.setattr(settings, "oauth_refresh_enabled", True)
-    for mod in (grok, kimi, zai, mimo, cursor, chatgpt_catalog, claude_catalog, devin_catalog):
+    for mod in (grok, kimi, zai, mimo, cursor, antigravity_catalog, chatgpt_catalog, claude_catalog, devin_catalog):
         monkeypatch.setattr(mod, "_models_cache", None)
     monkeypatch.setattr(kimi, "_catalog_meta", {})
+    monkeypatch.setattr(antigravity_catalog, "_catalog_meta", {})
     monkeypatch.setattr(claude_catalog, "_catalog_meta", {})
     monkeypatch.setattr(chatgpt_catalog, "_levels", {})
     monkeypatch.setattr(chatgpt_catalog, "_all_turns", set())
@@ -43,7 +44,7 @@ def _backend_state(monkeypatch):
     # The Grok client version must never come from data/ or the network.
     monkeypatch.setattr(settings, "grok_client_version_auto_refresh", False)
     monkeypatch.setattr(grok_version, "_loaded", True)
-    for mod in (grok, kimi, zai, mimo, chatgpt, claude, cursor):
+    for mod in (grok, kimi, zai, mimo, antigravity, chatgpt, claude, cursor):
         monkeypatch.setattr(mod, "_refresh_locks", {})
     yield
     pool_pick.reset_health()

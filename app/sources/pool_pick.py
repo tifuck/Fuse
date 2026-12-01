@@ -526,7 +526,7 @@ def pick_account(
             pct = kimi_usage_percent(extra)
         elif kind == "mimo":
             pct = mimo_usage_percent(extra)
-        elif kind in ("claude", "cursor", "nanogpt", "refuseless"):
+        elif kind in ("antigravity", "claude", "cursor", "nanogpt", "refuseless"):
             pct = kimi_usage_percent(extra)
         else:
             pct = grok_usage_percent(cred, extra)

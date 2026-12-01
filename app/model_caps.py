@@ -36,6 +36,7 @@ _seen: dict[tuple[str, str], bool] = {}
 # natively multimodal); Devin carries
 # images natively to its Claude/GPT SKUs.
 _RULES = (
+    ("antigravity", re.compile(r"^(gemini|claude)-"), True),
     ("claude", re.compile(r"^claude-"), True),
     ("grok", re.compile(r"^grok-4"), True),
     ("zai", re.compile(r"^glm-[\d.]+v"), True),
@@ -55,7 +56,7 @@ def remember(type_id: str, model: str, value) -> None:
 
 def _bare(type_id: str, model: str) -> str:
     mid = (model or "").strip()
-    prefix = {"devin": "devin/", "claude": "claude/", "cursor": "cursor/", "openrouter": "openrouter/", "explabs": "explabs/", "nanogpt": "nanogpt/", "refuseless": "refuseless/"}.get(type_id)
+    prefix = {"antigravity": "antigravity/", "devin": "devin/", "claude": "claude/", "cursor": "cursor/", "openrouter": "openrouter/", "explabs": "explabs/", "nanogpt": "nanogpt/", "refuseless": "refuseless/"}.get(type_id)
     if prefix and mid.startswith(prefix):
         mid = mid[len(prefix):]
     return mid.replace(".", "-") if type_id == "devin" else mid

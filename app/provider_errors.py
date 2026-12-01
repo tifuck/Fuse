@@ -379,6 +379,21 @@ def _structured(provider, err, code, etype, meta, h, message) -> str | None:
         return _ZAI[code]
     if provider == "mimo" and code in _MIMO:
         return _MIMO[code]
+    if provider == "antigravity":
+        gstatus = _text(err.get("status")).lower()
+        gdetails = err.get("details") if isinstance(err.get("details"), list) else []
+        for item in gdetails:
+            if not isinstance(item, dict):
+                continue
+            reason = _text(item.get("reason")).upper()
+            if reason in ("UNSUPPORTED_CLIENT", "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT", "VALIDATION_REQUIRED"):
+                return "permission"
+            if reason in ("QUOTA_EXHAUSTED", "RATE_LIMIT_EXCEEDED"):
+                return "usage_exhausted" if reason == "QUOTA_EXHAUSTED" else "rate_limit"
+        if gstatus == "resource_exhausted":
+            return _from_message(provider, message, 0) or "rate_limit"
+        if gstatus in _CONNECT:
+            return _CONNECT[gstatus]
     if provider in ("devin", "cursor"):
         # Connect code, as error.code (unary) or error.type (Fuse's trailer frame).
         connect = next((v for v in (code, etype) if v in _CONNECT or v == "resource_exhausted"), "")
@@ -505,6 +520,21 @@ def _reset_at(provider, err, meta, h, message, now) -> float | None:
         unit = hit.group(2).lower()
         scale = 0.001 if unit.startswith("ms") or unit.startswith("milli") else 60.0 if unit.startswith("m") else 1.0
         return now + float(hit.group(1)) * scale
+    if provider == "antigravity" and isinstance(err.get("details"), list):
+        for item in err["details"]:
+            if not isinstance(item, dict):
+                continue
+            for key in ("retryDelay", "retry_delay"):
+                wait = _duration(_text(item.get(key)).lower())
+                if wait:
+                    return now + min(wait, MAX_WAIT)
+            dmeta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            wait = _duration(_text(dmeta.get("quotaResetDelay")).lower())
+            if wait:
+                return now + min(wait, MAX_WAIT)
+            at = _epoch(dmeta.get("quotaResetTimeStamp"))
+            if at:
+                return at
     hit = _ZAI_RESET.search(message) if provider == "zai" else None
     if hit:
         try:

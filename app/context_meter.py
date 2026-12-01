@@ -289,6 +289,15 @@ def window_for(
         got = chatgpt_window(mid)
         if got:
             return _clamp_window(got, cfg.default_window)
+    if kind == "antigravity":
+        try:
+            from .sources.antigravity import model_window as agy_window
+
+            got = agy_window(mid)
+            if got:
+                return _clamp_window(got, cfg.default_window)
+        except Exception:
+            pass
     if kind == "claude":
         try:
             from .sources.claude import model_window as claude_window

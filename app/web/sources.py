@@ -23,6 +23,7 @@ from .source_routes import (
     devin,
     kimi,
     mimo,
+    antigravity,
     claude,
     cursor,
     nanogpt,
@@ -98,6 +99,7 @@ router.include_router(zai.router)
 router.include_router(devin.router)
 router.include_router(kimi.router)
 router.include_router(mimo.router)
+router.include_router(antigravity.router)
 router.include_router(claude.router)
 router.include_router(cursor.router)
 router.include_router(nanogpt.router)
@@ -109,6 +111,6 @@ router.include_router(admin_actions.router)
 router.include_router(keys.router)
 router.include_router(endpoints.router)
 router.include_router(model_choices.router)
-sign_in.mount({"grok": grok, "chatgpt": chatgpt, "zai": zai, "devin": devin, "kimi": kimi, "mimo": mimo,
-               "claude": claude, "cursor": cursor, "nanogpt": nanogpt, "refuseless": refuseless})
+sign_in.mount({"antigravity": antigravity, "grok": grok, "chatgpt": chatgpt, "zai": zai, "devin": devin,
+               "kimi": kimi, "mimo": mimo, "claude": claude, "cursor": cursor, "nanogpt": nanogpt, "refuseless": refuseless})
 router.include_router(sign_in.router)

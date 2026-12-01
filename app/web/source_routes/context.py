@@ -9,6 +9,7 @@ from ...sources import grok as grok_mod
 from ...sources import chatgpt as chatgpt_mod
 from ...sources import devin as devin_mod
 from ...sources import kimi as kimi_mod
+from ...sources import antigravity as antigravity_mod
 from ...sources import claude as claude_mod
 from ...sources import cursor as cursor_mod
 from ...providers.auth_flows import oauth_tokens as _oauth_tokens, terminal_error as _terminal_oauth_error  # noqa: F401
@@ -45,6 +46,8 @@ def _pool_card(user, row, *, kind: str, index: int, extra: dict | None = None, b
             email = devin_mod.account_email(extra)
         elif kind == "Kimi":
             email = kimi_mod.account_email(extra)
+        elif kind == "Antigravity":
+            email = antigravity_mod.account_email(extra)
         elif kind == "Claude":
             email = claude_mod.account_email(extra)
         elif kind == "Cursor":

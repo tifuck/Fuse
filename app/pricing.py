@@ -20,6 +20,7 @@ ZAI_PROVIDER = "zai"
 DEVIN_PROVIDER = "devin"
 KIMI_PROVIDER = "kimi"
 MIMO_PROVIDER = "mimo"
+ANTIGRAVITY_PROVIDER = "antigravity"
 CLAUDE_PROVIDER = "claude"
 CURSOR_PROVIDER = "cursor"
 NANOGPT_PROVIDER = "nanogpt"
@@ -651,7 +652,7 @@ def _expected_columns(values: dict) -> dict:
 
 def _listed_pool_models() -> set[tuple[str, str]]:
     """(provider, recorded model) for every id the pool catalogs list now."""
-    from .sources import chatgpt, chatgpt_catalog, claude, claude_catalog, cursor, grok, kimi, mimo, zai
+    from .sources import antigravity, antigravity_catalog, chatgpt, chatgpt_catalog, claude, claude_catalog, cursor, grok, kimi, mimo, zai
 
     out: set[tuple[str, str]] = set()
     for provider, mod in (
@@ -660,6 +661,8 @@ def _listed_pool_models() -> set[tuple[str, str]]:
     ):
         cache = chatgpt_catalog._models_cache if mod is chatgpt else mod._models_cache
         out.update((provider, mid) for mid in (cache[1] if cache else []))
+    cache = antigravity_catalog._models_cache
+    out.update((ANTIGRAVITY_PROVIDER, mid) for mid in (cache[1] if cache else []))
     cache = claude_catalog._models_cache
     # The Claude pool records the upstream slug, not the claude/ Fuse id.
     out.update((CLAUDE_PROVIDER, claude.upstream_id(mid)) for mid in (cache[1] if cache else []))
