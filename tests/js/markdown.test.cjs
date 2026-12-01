@@ -138,6 +138,13 @@ test('details: a closed block holds blocks of its own; tags in code or still ope
   assert.equal(parseBlocks('<details><summary>A</summary>one line</details>')[0].children[0].text, 'one line');
 });
 
+test('details: inline code or prose that starts a line with backticks opens no fence before them', async () => {
+  const { parseBlocks } = await md();
+  const details = '<details><summary>Log</summary>\nok\n</details>';
+  assert.deepEqual(kinds(parseBlocks(`${T}npm test${T} runs it.\n\n${details}`)), ['paragraph', 'details']);
+  assert.deepEqual(kinds(parseBlocks(`${T} alone on a line opens a code box.\n\n${details}`)), ['paragraph', 'details']);
+});
+
 // A stream as markdown-stream.js drives it: whole lines, the cuts it got
 // last time given back.
 function streamCuts(stableBoundary, text, step = 1) {
