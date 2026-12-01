@@ -214,6 +214,27 @@ def test_sign_in_reads_the_shared_consumer_project(fresh_db, monkeypatch):
     assert extra["plan_type"] == "Google AI Pro"
     assert extra["tier_id"] == "g1-pro-tier"
     assert [(w["id"], w["percent"]) for w in extra["billing"]["windows"]] == [("gemini-5h", 50.0), ("gemini-weekly", 1.0)]
+    assert [w["label"] for w in extra["billing"]["windows"]] == ["Gemini · 5-hour", "Gemini · Weekly"]
+
+
+def test_quota_windows_are_named_by_their_group_so_two_pools_do_not_look_duplicated():
+    # The live reply (2026-12-01): two groups, each with a 5-hour and a weekly
+    # window, both named identically by Google.
+    data = {"groups": [
+        {"displayName": "Gemini Models", "buckets": [
+            {"bucketId": "gemini-weekly", "displayName": "Weekly Limit Remaining", "window": "weekly", "remainingFraction": 0.978},
+            {"bucketId": "gemini-5h", "displayName": "Five Hour Limit Remaining", "window": "5h", "remainingFraction": 0.973}]},
+        {"displayName": "Claude and GPT models", "buckets": [
+            {"bucketId": "3p-weekly", "displayName": "Weekly Limit Remaining", "window": "weekly", "remainingFraction": 0.996},
+            {"bucketId": "3p-5h", "displayName": "Five Hour Limit Remaining", "window": "5h", "remainingFraction": 0.993}]},
+    ]}
+    windows = antigravity._parse_quota_summary(data)
+    assert [(w["id"], w["label"], w["group"]) for w in windows] == [
+        ("gemini-5h", "Gemini · 5-hour", "Gemini"),
+        ("gemini-weekly", "Gemini · Weekly", "Gemini"),
+        ("3p-5h", "Claude & GPT · 5-hour", "Claude & GPT"),
+        ("3p-weekly", "Claude & GPT · Weekly", "Claude & GPT"),
+    ]
 
 
 def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool, monkeypatch):
@@ -299,11 +320,15 @@ def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool
 def test_variant_model_picks_suffixed_wire_id_and_matching_thinking_level():
     payload = antigravity_payload.build_generate_payload(
         {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"},
-        "gemini-3.1-pro",
+        "claude-sonnet-5-5",
         project_id="p1",
     )
-    assert payload["model"] == "gemini-3.1-pro-low"
+    assert payload["model"] == "claude-sonnet-5-5-low"
     assert payload["request"]["generationConfig"]["thinkingConfig"] == {"includeThoughts": True, "thinkingLevel": "LOW"}
+    # max maps to the nearest level a model has (Claude: high).
+    payload = antigravity_payload.build_generate_payload(
+        {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "max"}, "claude-sonnet-5-5")
+    assert payload["model"] == "claude-sonnet-5-5-high"
     # No effort given: the model's default (agy: gemini-4-neon-high).
     payload = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "gemini-4-neon")
     assert payload["model"] == "gemini-4-neon-high"
@@ -434,12 +459,21 @@ def test_catalog_folds_variants_from_grouped_models_like_the_live_reply():
     # suffixed id; groupedModels names the base and its thinking suffixes.
     data = {
         "defaultAgentModelId": "gemini-4-neon-high",
+        # The CLI offers exactly agentModelSorts; the rest of `models` is not
+        # addressable on the agent wire (checked 2026-12-01 against the live reply).
+        "agentModelSorts": [{"displayName": "Recommended", "groups": [{"modelIds": [
+            "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-low", "claude-opus-5-5-low", "claude-opus-5-5-high"]}]}],
         "models": {
-            "gemini-4-neon-high": {"displayName": "Gemini 4 Neon (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 3},
-            "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 100},
-            "gemini-4-neon-low": {"displayName": "Gemini 4 Neon (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 1},
-            "claude-opus-5-5-low": {"displayName": "Claude Opus 5.5 (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True},
-            "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True},
+            "gemini-4-neon-high": {"displayName": "Gemini 4 Neon (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 3, "model": "MODEL_PLACEHOLDER_M532"},
+            "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 100, "model": "MODEL_PLACEHOLDER_M532"},
+            "gemini-4-neon-low": {"displayName": "Gemini 4 Neon (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsThinking": True, "thinkingLevel": 1, "model": "MODEL_PLACEHOLDER_M532"},
+            "claude-opus-5-5-low": {"displayName": "Claude Opus 5.5 (Low)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsImages": True, "model": "MODEL_PLACEHOLDER_M400", "modelProvider": "MODEL_PROVIDER_ANTHROPIC"},
+            "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsImages": True, "model": "MODEL_PLACEHOLDER_M400", "modelProvider": "MODEL_PROVIDER_ANTHROPIC"},
+            # In `models` but never offered to the agent: left out.
+            "gemini-2.5-flash": {"displayName": "Gemini 2.5 Flash", "maxTokens": 1048576, "supportsImages": True, "model": "MODEL_GOOGLE_GEMINI_2_5_FLASH"},
+            "tab_flash_lite_preview": {"displayName": "Tab", "maxTokens": 8192, "maxOutputTokens": 4096},
+            "gemini-flash-worker-agy": {"displayName": "Worker", "maxTokens": 1048576},
+            "gemini-pro-orchestrator": {"displayName": "Orchestrator", "maxTokens": 1048576},
             "gemini-3.1-flash-image": {"displayName": "Image", "supportsImages": True},
             "disabled-model": {"displayName": "Off", "disabled": True},
         },
@@ -459,7 +493,10 @@ def test_catalog_folds_variants_from_grouped_models_like_the_live_reply():
     assert neon["variant_map"]["xhigh"] == "gemini-4-neon-xhigh"
     assert neon["default_effort"] == "high"
     assert neon["max_output"] == 262144 and neon["window"] == 1048576 and neon["name"] == "Gemini 4 Neon"
+    assert neon["model_enum"] == "MODEL_PLACEHOLDER_M532" and neon["model_provider"] == "MODEL_PROVIDER_GOOGLE"
     assert by_id["claude-opus-5-5"]["variant_map"] == {"low": "claude-opus-5-5-low", "medium": "claude-opus-5-5-medium", "high": "claude-opus-5-5-high"}
+    assert by_id["claude-opus-5-5"]["model_enum"] == "MODEL_PLACEHOLDER_M400" and by_id["claude-opus-5-5"]["model_provider"] == "MODEL_PROVIDER_ANTHROPIC"
+    assert [r["id"] for r in rows] == ["gemini-4-neon", "claude-opus-5-5"]
     assert antigravity_catalog.resolve_wire_model("gemini-4-neon", "max") == ("gemini-4-neon-xhigh", "xhigh")
 
 
@@ -612,7 +649,7 @@ def test_claude_models_carry_their_own_labels_and_output_cap():
     payload = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "claude-sonnet-5-5")
     labels = payload["request"]["labels"]
     assert payload["model"] == "claude-sonnet-5-5-high"
-    assert labels["model_enum"] == "MODEL_PLACEHOLDER_M405"
+    assert labels["model_enum"] == "MODEL_PLACEHOLDER_M403"
     assert labels["used_claude"] == labels["used_claude_conservative"] == labels["used_non_gemini_model"] == "true"
     assert payload["request"]["generationConfig"] == {"maxOutputTokens": 128000, "thinkingConfig": {"includeThoughts": True, "thinkingLevel": "HIGH"}}
     gemini = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "gemini-4-neon")
