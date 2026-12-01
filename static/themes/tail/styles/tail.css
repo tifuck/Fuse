@@ -253,6 +253,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     height: auto !important; min-height: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: none; color: var(--mute); font-size: inherit !important;
   }
   & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2rem !important; }
+  & .chat-box-bar .chat-search-btn.is-on { color: var(--brass); }
   & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-context, .chat-picker-btn):hover { background: var(--tl-soft); color: var(--mist); }
   & .chat-box-bar :is(.chat-perm-host, .chat-model, .chat-context-wrap) { display: flex; align-items: stretch; max-width: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; order: 0 !important; }
   & .chat-box-bar :is(.chat-box-left, .chat-box-right) > * { align-self: stretch !important; }

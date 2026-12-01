@@ -129,3 +129,11 @@ html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .term-doc
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .term-dock { transition: none; }
 }
+
+/* A phone: the tab keeps room for its name; the text size buttons give way. */
+@media (max-width: 480px) {
+  html[data-chat-view="console"] body.is-chat .chat[data-view="console"] {
+    & .term-tabs { flex: 1 1 auto; }
+    & .term-zoom { display: none; }
+  }
+}

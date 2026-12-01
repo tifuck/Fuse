@@ -237,7 +237,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-que
    phone: the stats give way before the clock and tokens, ram first (a slice
    that does not fit wraps out of the one-row box). */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-live-dock .chat-host-stats {
-  display: flex; flex-wrap: wrap; flex: 0 1000 auto; min-width: 0; height: var(--console-row);
+  display: flex; flex-wrap: wrap; flex: 0 1000 auto; min-width: min-content; height: var(--console-row);
   margin-left: auto; padding-left: 1ch; column-gap: 1ch; overflow: hidden;
   font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap;
   color: var(--mute); cursor: default; user-select: none;

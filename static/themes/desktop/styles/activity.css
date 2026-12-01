@@ -648,6 +648,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-fold { height: 34px; }
     & .dk-th-num { height: 28px; }
     & .dk-btn { height: 36px; }
+    & .dk-art-head .chat-artifact-pick { height: 36px; }
   }
 
   /* ---- Phones ---- */

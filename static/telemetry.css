@@ -171,7 +171,7 @@ button.tm-act { min-width: 7.6rem; }
 .tm-plot-wrap { height: 19rem; }
 .tm-check { display: inline-flex; flex-direction: row; align-items: center; gap: 0.4rem; min-height: 2rem; width: auto; color: var(--uz-sub); font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
 .tm-check[hidden] { display: none; }
-.tm-check input { width: auto; flex: none; margin: 0; accent-color: var(--brass); }
+.tm-check input { width: 1.05rem; height: 1.05rem; flex: none; margin: 0; accent-color: var(--brass); }
 .tm-check:hover { color: var(--mist); }
 .tm-dash .uz-plot .bar { fill: var(--k); }
 .tm-dash .uz-plot .tick { stroke: var(--line); stroke-width: 1; shape-rendering: crispEdges; }

@@ -2,9 +2,10 @@
 
 Browser PKCE mirrors `agy acp --login`: the user authorizes in Google's
 browser consent screen and pastes back the landing URL or authorization code.
-Chat posts to Cloud Code Assist's `v1internal:streamGenerateContent?alt=sse`
-with honest Fuse identification (User-Agent and ClientMetadata). Probes read
-quota and catalog only — never a completion.
+Every request to Cloud Code Assist and Google's OAuth endpoints carries the
+CLI's own headers in its wire order (see antigravity_payload); chat posts to
+`v1internal:streamGenerateContent?alt=sse`. Probes read quota and catalog
+only — never a completion.
 """
 from __future__ import annotations
 
@@ -50,6 +51,8 @@ from .antigravity_payload import (
     _chat_headers,
     build_generate_payload,
     new_conversation,
+    trajectory_steps,
+    wire_headers,
 )
 from .antigravity_stream import (
     _aggregate,
@@ -57,7 +60,7 @@ from .antigravity_stream import (
     _error_message,
     _translated_stream,
 )
-from .antigravity_version import user_agent
+from .antigravity_version import GO_USER_AGENT
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held as credential_is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
@@ -99,6 +102,37 @@ def ensure_antigravity_source() -> int:
 
 def _api_base() -> str:
     return (settings.antigravity_api_base or "https://daily-cloudcode-pa.googleapis.com").rstrip("/")
+
+
+def _host_of(url: str) -> str:
+    return urlparse(url).netloc
+
+
+async def _api_post(client: httpx.AsyncClient, path: str, token: str, payload: dict) -> httpx.Response:
+    """A Cloud Code Assist JSON POST with exactly the CLI's header set in
+    Go's wire order (no httpx defaults such as `Accept: */*`)."""
+    url = f"{_api_base()}/{path}"
+    content = _json_body(payload)
+    req = client.build_request("POST", url, headers=_api_headers(token), content=content)
+    req.headers = httpx.Headers(wire_headers(_api_headers(token), _host_of(url), len(content)))
+    return await client.send(req)
+
+
+async def _go_post(client: httpx.AsyncClient, url: str, fields: dict) -> httpx.Response:
+    """A form POST as the CLI's Go oauth2 client sends it: Go's own
+    User-Agent, the fields in Go's sorted order, nothing else."""
+    content = urlencode(sorted(fields.items())).encode()
+    headers = {"User-Agent": GO_USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"}
+    req = client.build_request("POST", url, headers=headers, content=content)
+    req.headers = httpx.Headers(wire_headers(headers, _host_of(url), len(content)))
+    return await client.send(req)
+
+
+async def _go_get(client: httpx.AsyncClient, url: str, token: str) -> httpx.Response:
+    headers = {"User-Agent": GO_USER_AGENT, "Authorization": f"Bearer {token}"}
+    req = client.build_request("GET", url, headers=headers)
+    req.headers = httpx.Headers(wire_headers(headers, _host_of(url), None))
+    return await client.send(req)
 
 
 def _b64url(raw: bytes) -> str:
@@ -346,11 +380,7 @@ async def exchange_code(code: str, verifier: str) -> dict:
         "redirect_uri": settings.antigravity_redirect_uri,
     }
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(
-            settings.antigravity_token_url,
-            data=data,
-            headers={"User-Agent": user_agent()},
-        )
+        resp = await _go_post(client, settings.antigravity_token_url, data)
     try:
         payload = resp.json()
     except Exception:
@@ -364,10 +394,7 @@ async def exchange_code(code: str, verifier: str) -> dict:
 async def fetch_userinfo(access_token: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                settings.antigravity_userinfo_url,
-                headers={"Authorization": f"Bearer {access_token}", "User-Agent": user_agent()},
-            )
+            resp = await _go_get(client, settings.antigravity_userinfo_url, access_token)
         if resp.status_code == 200:
             data = resp.json()
             if isinstance(data, dict):
@@ -382,11 +409,7 @@ async def load_code_assist(access_token: str, project_id: str = "") -> tuple[int
     if project_id:
         body["cloudaicompanionProject"] = project_id
     async with httpx.AsyncClient(timeout=20) as client:
-        resp = await client.post(
-            f"{_api_base()}/v1internal:loadCodeAssist",
-            json=body,
-            headers=_api_headers(access_token),
-        )
+        resp = await _api_post(client, "v1internal:loadCodeAssist", access_token, body)
     try:
         data = resp.json()
     except Exception:
@@ -427,6 +450,37 @@ def _extract_load_info(data: dict) -> tuple[dict, str]:
     }, ""
 
 
+async def _startup_calls(access_token: str, project_id: str) -> None:
+    """The reads the CLI makes at every start (fetchUserInfo, fetchAdminControls,
+    listExperiments), so a linked account's first traffic looks like a CLI
+    session's. Their answers are not used; failures are not sign-in failures."""
+    async with httpx.AsyncClient(timeout=20) as client:
+        for path in ("v1internal:fetchUserInfo", "v1internal:fetchAdminControls", "v1internal:listExperiments"):
+            try:
+                resp = await _api_post(client, path, access_token, {"project": project_id})
+                await http_pool.read_error_body(resp)
+                await resp.aclose()
+            except httpx.HTTPError:
+                logger.debug("Antigravity %s failed", path, exc_info=True)
+
+
+# Trajectories whose ACLs were posted in this process (the CLI posts them
+# before a conversation's first stream and again when it resumes one).
+_announced: dict[str, None] = {}
+
+
+async def _announce_trajectory(client: httpx.AsyncClient, token: str, trajectory_id: str) -> None:
+    if trajectory_id in _announced:
+        return
+    _announced[trajectory_id] = None
+    while len(_announced) > 4096:
+        _announced.pop(next(iter(_announced)))
+    try:
+        resp = await _api_post(client, "v1internal:writeTrajectoryAcls", token, {"trajectoryId": trajectory_id})
+        await http_pool.read_error_body(resp)
+        await resp.aclose()
+    except httpx.HTTPError:
+        logger.debug("Antigravity writeTrajectoryAcls failed", exc_info=True)
 async def complete_login(raw_input: str, verifier: str, expected_state: str, donated_by: int) -> tuple[int | None, str]:
     code, state = parse_callback_input(raw_input)
     if not code:
@@ -461,6 +515,7 @@ async def complete_login(raw_input: str, verifier: str, expected_state: str, don
     }
     sid = ensure_antigravity_source()
     cred_id = store_tokens(sid, tokens, donated_by=donated_by, label=profile["email"] or "Antigravity account", profile=profile)
+    await _startup_calls(access, str(lca_info.get("project_id") or ""))
     row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred_id,))
     if row:
         try:
@@ -556,11 +611,7 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
         try:
             async with httpx.AsyncClient(timeout=20) as client:
                 req_body = {"project": project_id}
-                resp = await client.post(
-                    f"{_api_base()}/v1internal:retrieveUserQuotaSummary",
-                    json=req_body,
-                    headers=_api_headers(token),
-                )
+                resp = await _api_post(client, "v1internal:retrieveUserQuotaSummary", token, req_body)
                 if resp.status_code == 200:
                     windows = _parse_quota_summary(resp.json())
                 elif resp.status_code == 429:
@@ -568,11 +619,7 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
                 else:
                     last_error = f"HTTP {resp.status_code}"
                 if not windows and resp.status_code not in (401, 429):
-                    mresp = await client.post(
-                        f"{_api_base()}/v1internal:fetchAvailableModels",
-                        json=req_body,
-                        headers=_api_headers(token),
-                    )
+                    mresp = await _api_post(client, "v1internal:fetchAvailableModels", token, req_body)
                     if mresp.status_code == 200:
                         mdata = mresp.json()
                         windows = extract_model_quotas(mdata)
@@ -633,16 +680,12 @@ async def _refresh_one_unlocked(cred) -> bool:
         revoked_grant(row, extra, "antigravity", disable_credential)
         return False
     try:
-        r = await http_pool.client(30).post(
-            settings.antigravity_token_url,
-            data={
-                "client_id": settings.antigravity_client_id,
-                "client_secret": settings.antigravity_client_secret,
-                "refresh_token": rt,
-                "grant_type": "refresh_token",
-            },
-            headers={"User-Agent": user_agent()},
-        )
+        r = await _go_post(http_pool.client(30), settings.antigravity_token_url, {
+            "client_id": settings.antigravity_client_id,
+            "client_secret": settings.antigravity_client_secret,
+            "refresh_token": rt,
+            "grant_type": "refresh_token",
+        })
     except httpx.HTTPError:
         note_failure(row["id"], cooldown_seconds=30)
         return False
@@ -732,11 +775,7 @@ async def revoke_remote(cred) -> None:
         return
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(
-                settings.antigravity_revoke_url,
-                data={"token": token},
-                headers={"User-Agent": user_agent()},
-            )
+            await _go_post(client, settings.antigravity_revoke_url, {"token": token})
     except Exception:
         logger.debug("Antigravity remote revoke failed", exc_info=True)
 
@@ -772,11 +811,8 @@ async def fetch_catalog() -> list[str]:
         project_id = str(extra.get("project_id") or "").strip()
         try:
             async with httpx.AsyncClient(timeout=20) as client:
-                resp = await client.post(
-                    f"{_api_base()}/v1internal:fetchAvailableModels",
-                    json={"project": project_id} if project_id else {},
-                    headers=_api_headers(token),
-                )
+                # The CLI's fetchAvailableModels always names the project.
+                resp = await _api_post(client, "v1internal:fetchAvailableModels", token, {"project": project_id or CONSUMER_PROJECT})
             if resp.status_code == 200:
                 parsed = parse_available_models(resp.json())
                 if parsed:
@@ -839,12 +875,10 @@ class AntigravitySource:
 
     async def _post(self, client: httpx.AsyncClient, token: str, payload: dict):
         url = f"{_api_base()}/v1internal:streamGenerateContent?alt=sse"
-        req = client.build_request(
-            "POST",
-            url,
-            headers=_chat_headers(token),
-            content=await asyncio.to_thread(_json_body, payload),
-        )
+        content = await asyncio.to_thread(_json_body, payload)
+        req = client.build_request("POST", url, headers=_chat_headers(token), content=content)
+        # Go's wire order, and none of httpx's own default headers.
+        req.headers = httpx.Headers(wire_headers(_chat_headers(token), _host_of(url), len(content)))
         return await client.send(req, stream=True)
 
     async def chat(
@@ -901,16 +935,16 @@ class AntigravitySource:
                 reserve(cid)
                 req_body = pool_policy.lent_payload(body, cred, user_id)
                 project_id = str(extra.get("project_id") or "").strip()
-                # One chat keeps the CLI's per-conversation ids; its step index is the
-                # model turn this request continues (the CLI counts 0, 2, 3, ...).
-                # The CLI's last_step_index is the model step this request is (0 for a
-                # new conversation, then one per earlier assistant turn; its second
-                # step, after a tool result, is 1 and its requestId ends /2).
-                steps = sum(1 for m in req_body.get("messages") or [] if isinstance(m, dict) and m.get("role") == "assistant")
+                # One chat keeps the CLI's per-conversation ids; where the request
+                # sits in the trajectory (every user message, answer and tool step
+                # counts) is read off the messages, and a continued conversation
+                # names its previous user turn's execution.
+                _, _, turns = trajectory_steps(req_body)
                 payload = build_generate_payload(
                     req_body, upstream, project_id=project_id,
-                    conversation=new_conversation(session_id), step_index=steps,
+                    conversation=new_conversation(session_id, turn=turns - 2 if turns > 1 else None),
                 )
+                await _announce_trajectory(client, token, str(payload["request"]["labels"]["trajectory_id"]))
                 resp = await self._post(client, token, payload)
                 status = resp.status_code
 

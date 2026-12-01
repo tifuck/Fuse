@@ -122,7 +122,7 @@ async def chat_sync_snapshot(request: Request):
         return err
 
     def _snapshot():
-        from ..chat_threads import LISTED_SQL, archived_counts
+        from ..chat_threads import LISTED_SQL, archived_counts, waiting_thread_ids
 
         changelog.announce(user["id"])
         with db.tx() as conn:
@@ -143,9 +143,10 @@ async def chat_sync_snapshot(request: Request):
                    WHERE user_id=? AND parent_run_id IS NOT NULL AND status IN ('queued','running')""",
                 (user["id"],),
             ).fetchone()[0]
+            waiting = waiting_thread_ids(user["id"], conn)
             data = {
                 "cursor": int(high[0]) if high else 0,
-                "threads": [chats._view(row) for row in rows],
+                "threads": [{**chats._view(row), "waiting": int(row["id"]) in waiting} for row in rows],
                 "context": chats._context_view(account),
                 "live_agents": int(live_agents),
                 "drafts": chat_drafts.list_drafts(user["id"], conn),

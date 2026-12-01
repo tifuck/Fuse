@@ -163,12 +163,13 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-dock .chat-ask-btn:is(.is-allow, .is-caret),
   & :is(.chat-sheet, .chat-context-pop) .btn:not(.ghost, .danger),
   & .chat-skill-card .btn:not(.ghost) { border-color: var(--dk-text, var(--mist)); background: var(--dk-text, var(--mist)); color: var(--dk-canvas, var(--ink)); font-weight: 500; }
-  & .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):hover,
+  & .chat-dock .chat-ask-btn:is(.is-allow, .is-caret):not(:disabled):hover,
   & :is(.chat-sheet, .chat-context-pop) .btn:not(.ghost, .danger):hover,
   & .chat-skill-card .btn:not(.ghost):hover { filter: none; background: color-mix(in srgb, var(--dk-text, var(--mist)) 88%, var(--dk-canvas, var(--ink))); }
   & .chat-dock .chat-ask-btn.is-caret { border-left-color: color-mix(in srgb, var(--dk-canvas, var(--ink)) 25%, var(--dk-text, var(--mist))); }
   /* Every button in a sheet or a popover is the ask's size. */
   & :is(.chat-sheet, .chat-context-pop) .btn { min-height: 28px; padding: 0 12px; border-radius: var(--dk-ctl-r); font-size: var(--console-type); }
+  @media (max-width: 480px) { & :is(.chat-sheet, .chat-context-pop) .btn { min-height: 40px; } }
 }
 
 /* ---- The window around the transcript: the same fill and the same tints. ---- */

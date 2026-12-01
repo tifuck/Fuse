@@ -89,6 +89,7 @@ export function createThreads(ctx) {
       pinned: thread.pinned ?? prior?.pinned ?? false,
       pin_order: thread.pin_order ?? prior?.pin_order ?? 0,
       unread: thread.unread ?? prior?.unread ?? false,
+      waiting: thread.waiting ?? prior?.waiting ?? false,
       running,
     };
     if (idx >= 0) bucket[idx] = lite;

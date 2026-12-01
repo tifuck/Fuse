@@ -6,6 +6,8 @@ request must carry a `antigravity/cli/<version>` User-Agent (checked
 alone; version, build id, OS and auth method in it are not validated). The
 version here keeps the string current without a release: a weekly read of the
 manifest the CLI's own installer uses (`antigravity.google/cli/install.sh`).
+The build id (`cl=`) is a constant of each release's binary, so it is looked
+up per version; a version without a known build keeps the configured one.
 """
 from __future__ import annotations
 
@@ -27,6 +29,11 @@ RETRY = 6 * 60 * 60
 # The CLI installer's release repository (DOWNLOAD_BASE_URL in install.sh).
 MANIFEST_BASE = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
 CACHE_PATH = ROOT / "data" / "antigravity-cli-version.json"
+# The build id each release's binary sends as `cl=` (read off the live CLI).
+BUILDS = {"1.5.20": "1031873201", "1.5.21": "1033148117"}
+# The CLI's Go oauth2 client sends Go's default User-Agent to Google's OAuth
+# endpoints (token, userinfo); only Cloud Code Assist sees the antigravity UA.
+GO_USER_AGENT = "Go-http-client/1.1"
 _version: str | None = None
 _next_check = 0.0
 _loaded = False
@@ -74,17 +81,20 @@ def current_version() -> str:
     return _version or settings.antigravity_cli_version
 
 
+def build_id(version: str | None = None) -> str:
+    return BUILDS.get(version or current_version(), settings.antigravity_cli_build)
+
+
 def user_agent(version: str | None = None, *, auth_method: str = "consumer") -> str:
     """The CLI's User-Agent, byte for byte: `antigravity/cli/<v> (aidev_client;
-    os_type=<os>; arch=<arch>; cl=<build>; auth_method=<method>)`. The build id
-    (`cl=`) is a constant of the binary the server does not check."""
+    os_type=<os>; arch=<arch>; cl=<build>; auth_method=<method>)`."""
     system = platform.system().lower()
     os_type = {"linux": "linux", "darwin": "darwin", "windows": "windows"}.get(system, system or "linux")
     machine = platform.machine().lower()
     arch = "arm64" if machine in ("aarch64", "arm64") else "amd64"
     return (
         f"antigravity/cli/{version or current_version()} (aidev_client; os_type={os_type}; arch={arch}; "
-        f"cl={settings.antigravity_cli_build}; auth_method={auth_method})"
+        f"cl={build_id(version)}; auth_method={auth_method})"
     )
 
 

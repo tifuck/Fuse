@@ -276,7 +276,8 @@
   }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat.is-history .user-dock-who { min-height: calc(3.5rem + var(--safe-top)); padding: max(0.75rem, var(--safe-top)) 0.85rem 0.75rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat.is-history .user-dock-nav { padding: 0.5rem 0.85rem 1.25rem; }
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat.is-history .user-dock-out { padding-bottom: max(0.85rem, var(--safe-bottom)); }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat.is-history :is(.user-dock-nav a, .user-dock-out button) { min-height: 2.5rem; }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat.is-history .user-dock-out { padding-inline: 0.85rem; padding-bottom: max(0.85rem, var(--safe-bottom)); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-history-top { padding-top: 0.375rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-history-bar :is(.chat-new, .chat-history-iconbtn) { width: 2.75rem; height: 2.75rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-history-tabs { height: 2.25rem; }

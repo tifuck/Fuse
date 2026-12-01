@@ -35,6 +35,7 @@
 .log tbody tr:hover {
   background: color-mix(in srgb, var(--mist) 3%, transparent);
 }
+.log td[data-label="Email"] { overflow-wrap: anywhere; }
 .log td[data-label="Actions"] {
   text-align: right;
   vertical-align: middle;

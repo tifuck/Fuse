@@ -54,26 +54,38 @@ function permQueueCardHtml(rec) {
     // Asks waiting together from one agent's run (a run_code burst) are answered together from here too;
     // the server leaves the ones only the user may answer (denylist, secrets) to their own card.
     const many = rec.batch > 1 && !copy.once;
-    const items = (ungrantable ? "" : `
-              <button type="button" data-perm-decide="allow_session">Allow this ${esc(copy.noun)} in this chat</button>
-              <button type="button" data-perm-decide="allow_host">Always allow this ${esc(copy.noun)}</button>`)
-      + (many && rec.batch_allow > 1 ? `
-              <button type="button" data-perm-decide="allow_all">Allow all ${rec.batch_allow} waiting from this agent</button>` : "")
-      + (many ? `
-              <button type="button" data-perm-decide="deny_all">Deny all ${rec.batch} waiting from this agent</button>` : "");
+    // Two groups: grants for this one target, then answers for the agent's whole batch.
+    const scope = ungrantable ? "" : `
+              <span class="chat-ask-menu-group">This ${esc(copy.noun)}</span>
+              <button type="button" data-perm-decide="allow_session">Allow this ${esc(copy.noun)} in this chat<span class="chat-ask-menu-hint">until the chat ends</span></button>
+              <button type="button" data-perm-decide="allow_host">Always allow this ${esc(copy.noun)}<span class="chat-ask-menu-hint">every chat${copy.host ? ` on ${esc(copy.host)}` : ""}</span></button>`;
+    const batch = many ? `
+              <span class="chat-ask-menu-group">${rec.batch} waiting from this agent</span>`
+      + (rec.batch_allow > 1 ? `
+              <button type="button" data-perm-decide="allow_all">Allow all ${rec.batch_allow} waiting from this agent</button>` : "") + `
+              <button type="button" class="danger" data-perm-decide="deny_all">Deny all ${rec.batch} waiting from this agent</button>` : "";
+    const items = scope + (scope && batch ? `
+              <span class="chat-pop-sep" aria-hidden="true"></span>` : "") + batch;
     const menu = items ? `
             <div class="chat-pop chat-perm-always-menu" data-perm-always-menu hidden>${items}
             </div>` : "";
+    // Read, then decide: title, the payload with its folder under it, why,
+    // then a strip like the status bar with the step, the clock and the buttons.
     return `<li class="chat-ask${rec.perm_kind === "skill" ? " is-skill" : ""}${left != null && left <= 15 ? " is-low" : ""}" data-perm-card="${esc(rec.id)}" data-perm-sig="${esc(deps.permCardSignature(rec))}" style="--perm-left:${frac}">
       <span class="chat-ask-track" aria-hidden="true"><span class="chat-ask-bar" data-perm-bar></span></span>
       <div class="chat-ask-head">
         <span class="chat-ask-dot" aria-hidden="true"></span>
         <span class="chat-ask-title" title="${esc([sub, copy.action, copy.host].filter(Boolean).join(" "))}">${title}</span>
+      </div>
+      <p class="chat-ask-pay"><span class="chat-ask-glyph" aria-hidden="true">${glyph}</span><span class="chat-ask-value mono">${esc(value)}</span>${note ? `<span class="chat-ask-note mono${!shell && outside ? " is-warn" : ""}">${esc(note)}</span>` : ""}</p>
+      ${why ? `<p class="chat-ask-why">${esc(why)}</p>` : ""}
+      <div class="chat-ask-strip">
+        <span class="chat-ask-label" aria-hidden="true">ask</span>
         <span class="chat-ask-step" data-perm-step hidden>
           <button type="button" data-perm-step-btn="-1" aria-label="Previous request">‹</button><span class="mono" data-perm-step-text></span><button type="button" data-perm-step-btn="1" aria-label="Next request">›</button>
         </span>
+        <button type="button" class="chat-ask-clock mono" data-perm-extend title="More time: restart the countdown" aria-label="More time"><span data-perm-count>${esc(deps.fmtPermCountdown(expires))}</span><span class="chat-ask-plus" aria-hidden="true">+</span></button>
         <div class="chat-ask-actions">
-          <button type="button" class="chat-ask-clock mono" data-perm-extend title="More time: restart the countdown" aria-label="More time"><span data-perm-count>${esc(deps.fmtPermCountdown(expires))}</span><span class="chat-ask-plus" aria-hidden="true">+</span></button>
           <button type="button" class="chat-ask-btn" data-perm-decide="deny">Deny</button>
           <span class="chat-perm-always chat-ask-allow">
             <button type="button" class="chat-ask-btn is-allow" data-perm-decide="allow">Allow</button><button type="button" class="chat-ask-btn is-caret" data-perm-always aria-expanded="false" aria-label="Allow always options"${menu ? "" : ' disabled title="This can only be allowed once"'}>
@@ -82,8 +94,6 @@ function permQueueCardHtml(rec) {
           </span>
         </div>
       </div>
-      <p class="chat-ask-pay"><span class="chat-ask-glyph" aria-hidden="true">${glyph}</span><span class="chat-ask-value mono">${esc(value)}</span>${note ? `<span class="chat-ask-note mono">${esc(note)}</span>` : ""}</p>
-      ${why ? `<p class="chat-ask-why">${esc(why)}</p>` : ""}
     </li>`;
   }
 

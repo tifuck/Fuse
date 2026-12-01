@@ -26,6 +26,11 @@ export function create(deps) {
     return `<span class="chat-history-age" data-age-stamp="${esc(String(age.at))}"${title}>${esc(age.text)}</span>`;
   }
 
+  // A permission card waits in this chat: a steady yellow dot in the age slot.
+  function waitHtml() {
+    return '<span class="chat-history-age" title="Waiting for permission"><span class="chat-history-wait-dot" role="img" aria-label="Waiting for permission"></span></span>';
+  }
+
   function metaHtml(meta) {
     if (!meta) return "";
     const hostLabel = meta.host ? `<span class="chat-history-host-label">${esc(meta.host)}</span>` : "";
@@ -39,7 +44,7 @@ export function create(deps) {
     const snip = item.snippet ? `<span class="chat-history-snip">${esc(item.snippet)}</span>` : "";
     const chip = row.chip ? `<span class="chat-history-chip">${esc(row.chip)}</span>` : "";
     const meta = metaHtml(row.meta);
-    const age = row.running ? runSpinHtml(row.spin) : ageHtml(row.age);
+    const age = row.waiting ? waitHtml() : row.running ? runSpinHtml(row.spin) : ageHtml(row.age);
     const lead = project
       ? age + `<span class="chat-history-indicator is-folder" data-project-color="${esc(item.project_color || "")}">${row.icon}</span>`
       : `<span class="chat-history-indicator">${age}</span>`;
@@ -51,7 +56,8 @@ export function create(deps) {
     const scheduledClass = item.schedule_id ? " is-task" : "";
     const pinClass = item.pinned ? " is-pinned" : "";
     const unreadClass = row.unread ? " is-unread" : "";
-    return `<div class="chat-history-item${on}${twoLine ? " has-snip" : ""}${project ? " is-project" : ""}${groupedClass}${runningClass}${scheduledClass}${pinClass}${unreadClass}" data-history-item${item.pinned ? " data-pinned" : ""} data-thread="${esc(String(item.id))}"${busy}><button type="button" class="open" data-row-open title="${title}"${on ? ' aria-current="true"' : ""}>${working}<span class="chat-history-title">${lead}<span class="chat-history-copy"><span class="chat-history-name" data-row-name>${title}</span>${meta}${snip}</span></span>${chip}</button><button type="button" class="more" data-row-more aria-label="Actions for ${title}" aria-haspopup="menu" aria-expanded="false">⋯</button></div>`;
+    const waitingClass = row.waiting ? " is-waiting" : "";
+    return `<div class="chat-history-item${on}${twoLine ? " has-snip" : ""}${project ? " is-project" : ""}${groupedClass}${runningClass}${waitingClass}${scheduledClass}${pinClass}${unreadClass}" data-history-item${item.pinned ? " data-pinned" : ""} data-thread="${esc(String(item.id))}"${busy}><button type="button" class="open" data-row-open title="${title}"${on ? ' aria-current="true"' : ""}>${working}<span class="chat-history-title">${lead}<span class="chat-history-copy"><span class="chat-history-name" data-row-name>${title}</span>${meta}${snip}</span></span>${chip}</button><button type="button" class="more" data-row-more aria-label="Actions for ${title}" aria-haspopup="menu" aria-expanded="false">⋯</button></div>`;
   }
 
   function draftRowHtml(item, row) {
@@ -78,8 +84,8 @@ export function create(deps) {
       : "";
     const chip = row.archived ? '<span class="chat-history-chip">Archived</span>' : "";
     const threadAttr = item.thread_id ? ` data-thread="${esc(String(item.thread_id))}"` : "";
-    const lead = (row.running ? runSpinHtml(row.spin) : ageHtml(row.age)) + row.icon;
-    const runningClass = row.running ? " is-running" : "";
+    const lead = (row.waiting ? waitHtml() : row.running ? runSpinHtml(row.spin) : ageHtml(row.age)) + row.icon;
+    const runningClass = (row.running ? " is-running" : "") + (row.waiting ? " is-waiting" : "");
     const busy = row.running ? ' aria-busy="true"' : "";
     const working = row.running ? '<span class="visually-hidden">Working</span>' : "";
     const twoLine = Boolean(item.remote_path);
