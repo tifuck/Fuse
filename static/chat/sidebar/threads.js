@@ -239,7 +239,7 @@ export function createThreads(ctx) {
       sync.showFailure("Could not start a project session", new Error("project not found"));
       return;
     }
-    const nav = S.navigation;
+    const nav = ++S.navigation;
     transcript.dismissRecaps(false);
     try {
       await sync.flushPending();
@@ -261,6 +261,12 @@ export function createThreads(ctx) {
       syncTitle();
       render.renderHistory();
     } catch (error) {
+      // An open this superseded no longer ends its own loading state.
+      if (nav === S.navigation) {
+        S.loading = false;
+        composer.syncComposer();
+        if (!S.streaming) turns.drainQueue();
+      }
       sync.showFailure("Could not start a project session", error);
     }
   }
@@ -328,7 +334,8 @@ export function createThreads(ctx) {
     }
     composer.refreshProjectListing();
     // An archived chat: its row (title, menu) is in the archive list.
-    if (!threadById(id)) ensureArchive().catch(() => {});
+    // A project session's instructions are read through that row.
+    if (!threadById(id)) ensureArchive().then(() => { if (current() && data.kind === "project") panels.refreshProjectAgents(); }).catch(() => {});
     // Covers events consumed while the navigation snapshot was in flight
     // (reconcileThread skips them while loading): none when the snapshot is
     // as new as everything this tab has consumed.
@@ -469,6 +476,8 @@ export function createThreads(ctx) {
     // A detached row never takes focus, so finish() would never run and
     // S.renaming would freeze the list.
     if (!row?.isConnected) return;
+    // One edit at a time: the end of one still saving redraws every row.
+    if (S.renaming) return;
     // Started from the header with the list closed (Desktop's title menu, a
     // phone): the list opens, and its row takes focus once it is drawn.
     const opening = !row.getClientRects().length;
