@@ -118,6 +118,8 @@ html[data-chat-view="desktop"] body.is-settings {
     & :is(.settings-bar.chat-bar, .app-rail .chat-history-head) { min-height: calc(2.75rem + var(--safe-top)); padding-top: var(--safe-top); }
     & .settings-bar .chat-history-toggle { height: 44px; min-width: 44px; }
     & .settings-shell .app-rail-nav a { min-height: 44px; }
+    & .settings-shell :is(.app-rail-nav a, .user-dock-nav a, .user-dock-out button) { font-size: 1rem; }
+    & .settings-shell :is(.app-rail-label, .user-dock-label) { font-size: 0.875rem; }
   }
 
   /* —— Page = the centered transcript column —— */

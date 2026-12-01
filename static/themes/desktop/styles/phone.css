@@ -55,5 +55,12 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-foot .user-dock-btn { height: 52px; gap: 12px; font-size: 1rem; }
     & .dk-foot .user-dock-btn .user-dock-avatar { width: 36px; height: 36px; font-size: 0.9375rem; }
     & .dk-foot .user-dock-btn .user-dock-copy strong { font-size: 1rem; }
+    /* The account menu fills the screen: its rows read like the drawer's. */
+    & :is(.user-dock-nav a, .user-dock-out button) { min-height: 46px; font-size: 1rem; }
+    & .user-dock-menu .user-dock-label { margin: 14px 10px 4px; font-size: 0.875rem; }
   }
+}
+/* Row menus are drawn outside .chat. */
+@media (max-width: 800px) {
+  html[data-chat-view="desktop"] body.is-chat .chat-pop button { font-size: 0.9375rem; }
 }

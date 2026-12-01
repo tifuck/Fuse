@@ -480,6 +480,8 @@ html[data-chat-view="tail"] body.is-chat {
     & :is(.chat-sheet, .chat-view-menu, dialog.modal) :is(textarea, select, input:is([type="text"], [type="search"], [type="url"], :not([type]))) { font-size: 16px !important; }
     & .chat-perms-modes { border-radius: var(--tl-r) !important; }
     & .chat-perms-menu.is-sheet .chat-perms-x { border-radius: var(--tl-r-in) !important; }
+    /* The account menu fills the screen: larger text in the same rows. */
+    & .user-dock-menu :is(.user-dock-nav > a, .user-dock-out > button) { font-size: calc(0.9375rem * var(--chat-text-scale, 1)) !important; }
   }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .chat-bar { gap: 0 !important; padding-inline: 0.25rem !important; }

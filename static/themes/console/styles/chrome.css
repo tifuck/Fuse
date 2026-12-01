@@ -22,8 +22,11 @@ html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.user-dock-label
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item, .chat-slash-item :is(kbd, span)) { font-size: var(--con-menu); }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item) { height: auto; min-height: var(--con-menu-row); padding-block: 0; }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-slash-item { align-items: center; }
+/* Touch: rows grow to 44px taps, so their text grows with them. */
 @media (pointer: coarse) {
   html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item) { min-height: 2.75rem; }
+  html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-pop button, .user-dock-nav a, .user-dock-out button, .chat-picker-row > [role="option"], .chat-slash-item, .chat-slash-item :is(kbd, span)) { font-size: calc(0.9375rem * var(--chat-text-scale, 1)); }
+  html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.user-dock-label, .chat-slash-kicker, .chat-picker-group > p, .chat-perms-group > p, .chat-picker-thinking-label, .chat-context-pop-kicker, .chat-perms-mode-label) { font-size: calc(0.75rem * var(--chat-text-scale, 1)); }
 }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.chat-context-tab, .chat-context-pop-foot .btn, .chat-sheet .btn.sm) { font-size: var(--con-menu); }
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.ap-note, .chat-context-desc, .chat-sheet .skills-desc, .chat-sheet-note) { font-size: var(--con-note); }
