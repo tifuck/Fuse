@@ -251,7 +251,13 @@ the text in the wrong place), so the old text is never written out. A
 `search_replace` from code that misses (`not found` or `not unique`) keeps its
 arguments in the REPL global `lastEdit`, and its error names the retry: by line
 number through `replaceLines` when the tool found the closest lines, so the new
-text is not written again. `$` and `sh` treat exit 1 from grep, rg, find,
+text is not written again. A re-run of code whose edits already landed does not
+fail on them: `edit()` resolves `{already: true}` when every old text is gone and
+every new one (a line of its own, or 20 characters) is there once, and an
+insertion by `replaceLines` already in place is skipped. When the code throws
+after calls finished, their results stay in the REPL global `lastCalls` (up to
+`LAST_CALLS_CHARS` of values) until a later run succeeds, and the error says
+so, so the retry reuses them instead of calling again. `$` and `sh` treat exit 1 from grep, rg, find,
 diff or test as no match, not a failure. A background command
 (`background: true`) is allowed and answers `running` with its id.
 run_terminal_command's result also takes `exitCode` (left out of its JSON), as

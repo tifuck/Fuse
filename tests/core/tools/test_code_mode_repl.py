@@ -548,3 +548,22 @@ def test_a_run_stopped_while_its_kernel_starts_frees_the_slot_and_a_run_waiting_
 
     assert asyncio.run(go()) == (NOT_STARTED, False)
     assert len(procs) == 1 and procs[0].returncode == -9
+
+
+def test_a_run_that_throws_after_its_reads_keeps_their_results_for_the_retry():
+    runner = Runner(lambda name, args: (f"From host box:\nbody of {args['path']}", {"name": name, "status": "done", "host": "box"}))
+
+    async def go():
+        out = []
+        for code in ("({a: await read_file('a.py'), b: await read_file('b.py'), c: typo})",
+                     "lastCalls.map((c) => c.call + ' ' + c.subject + ' = ' + c.value).join('|')",
+                     "typeof lastCalls"):
+            out.append(await code_mode.run(json.dumps({"code": code, "description": "Read"}), call=runner,
+                                           kernel=("u", 41, "")))
+        return out
+
+    (failed, f_trace), (reused, _), (after, _) = asyncio.run(go())
+    assert f_trace["status"] == "error" and "typo is not defined" in failed and "kept in lastCalls" in failed
+    assert reused.startswith("read_file a.py = body of a.py|read_file b.py = body of b.py")
+    # The retry read nothing again; once a run succeeded, the kept results are gone.
+    assert len(runner.calls) == 2 and after.startswith("undefined")

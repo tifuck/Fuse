@@ -59,6 +59,8 @@ RESULT_CHARS = 300_000
 LOG_CHARS = 10_000
 # The output an sh failure carries: its tail, so its message and stack fit LOG_CHARS.
 SH_TAIL = 8_000
+# What a failed run keeps of its calls' results for the next run (lastCalls), in characters.
+LAST_CALLS_CHARS = 8_000_000
 # CPU seconds per run (time spent awaiting helpers costs none), and for the
 # kernel's whole life: past that it ends and the chat's next run starts fresh.
 CPU_SECONDS = 120
@@ -385,6 +387,8 @@ hidden("__fuse_helpers", (run, shells) => {
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => call(via(), String(name), String(raw));
   h.__run = run;
+  // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
+  h.__prev = globalThis.lastCalls;
   for (const [name, key] of HELPERS) {
     h[name] = async (args, more) => {
       // A string and options, merged as sh merges them: grep("TODO", {path: "src"}).
@@ -441,9 +445,21 @@ hidden("__fuse_helpers", (run, shells) => {
       const m = /\((\d+) replacements?/.exec(receipt);
       return {ok: true, replacements: m ? Number(m[1]) : (args.edits ? args.edits.length : 1)};
     } catch (e) {
+      // A re-run of code whose edit already landed: every old text is gone and every new one is there once.
+      if (/not found/.test(e.message) && !opts.all && await applied(path, args.edits || [args], opts.host))
+        return {ok: true, replacements: 0, already: true};
       if (opts.soft) return {ok: false, replacements: 0, error: e.message};
       throw e;
     }
+  };
+  // Only a new text long enough not to sit there by chance counts (a line of its own, or 20 characters).
+  const applied = async (path, pairs, host) => {
+    if (!pairs.every((p) => typeof p.old_string === "string" && typeof p.new_string === "string" && p.old_string
+        && (p.new_string.includes("\n") || p.new_string.length >= 20))) return false;
+    let text;
+    try { text = String(await h.read_file(Object.assign({path}, host ? {host} : {}))); } catch (_) { return false; }
+    const once = (s) => { const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0; };
+    return pairs.every((p) => !text.includes(p.old_string) && once(p.new_string));
   };
   // Lines start..end (1-based, inclusive) become text; end = start - 1 inserts before line start. Sent as an
   // exact search_replace of those lines, widened with neighbouring lines until it is unique, so a file that
@@ -472,6 +488,9 @@ hidden("__fuse_helpers", (run, shells) => {
     }
     const eol = body.includes("\r\n") ? "\r" : "";
     const fresh = text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").map((l) => l + eol);
+    // A re-run of an insertion that already landed: those lines are already there, right at that spot.
+    if (end === start - 1 && fresh.length && fresh.every((l, i) => lines[start - 1 + i] === l)
+        && start - 1 + fresh.length <= n) return {ok: true, from: start, to: start + fresh.length - 1, already: true};
     const count = (s) => { let c = 0; for (let i = body.indexOf(s); i >= 0 && c < 2; i = body.indexOf(s, i + 1)) c++; return c; };
     let lo = start - 1, hi = end, steps = 0;
     const old = () => lines.slice(lo, hi).join("\n");
@@ -522,10 +541,28 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
+  // The results of this run's tool calls as they finish: kept as lastCalls when the code then throws, so the
+  // retry reuses them instead of calling again. Values past LAST_CALLS_CHARS are not kept.
+  const results = [];
+  let kept = 0;
+  const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
+    || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.id || a.prompt || "").slice(0, 200);
   for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "replaceLines", "write", "read_result"]) {
     const made = h[name];
-    h[name] = (...args) => track(() => made(...args));
+    const record = name === "read_result" || HELPERS.some(([n]) => n === name);
+    h[name] = (...args) => track(() => record ? made(...args).then((value) => {
+      const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
+      kept += size;
+      results.push(kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args[0]), value}
+        : {call: name, subject: subject(args[0]), value: undefined, dropped: true});
+      return value;
+    }) : made(...args));
   }
+  h.__keep = () => {
+    if (!results.length) return undefined;
+    globalThis.lastCalls = results;
+    return results.length;
+  };
   // The calls of this run that failed while nothing awaited them: their first lines.
   h.__unhandled = () => { const out = failed.filter(([t]) => !seen.has(t)).map(([, m]) => m); return out.length ? out : undefined; };
   // $ commands constructed in this run whose start() never ran (never awaited or returned).
@@ -614,6 +651,7 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
       [k, flat(x !== null && typeof x === "object" && typeof x.then === "function" ? await x : x)])));
   }
   live.delete(h.__run);
+  if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
   const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled(), unstarted_shells = h.__unstarted();
   try {
     if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled, unstarted_shells});
@@ -630,10 +668,11 @@ hidden("__fuse_fail", (e, h) => (live.delete(h.__run), JSON.stringify(Object.ass
   ? {ok: false, error: e.message, frames: String(e.stack).startsWith(String(e)) ? String(e.stack).slice(String(e).length) : "", logs: h.__logs}
   : {ok: false, error: String((e && e.stack) || e) ||
      "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled(), unstarted_shells: h.__unstarted()}))));
+  {promise_text: coerced.delete(h.__run) || undefined, unhandled: h.__unhandled(), unstarted_shells: h.__unstarted(),
+   kept_calls: h.__keep()}))));
 })();
 //# sourceURL=fuse-prelude.js
-""".replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%RETURN%", json.dumps(RETURN)).replace(
+""".replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%LAST_CALLS_CHARS%", str(LAST_CALLS_CHARS)).replace("%RETURN%", json.dumps(RETURN)).replace(
     "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL)).replace(
     "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE)
 

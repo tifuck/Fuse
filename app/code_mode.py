@@ -400,7 +400,8 @@ _HELPERS_FULL = (
     "/** Lines start..end (1-based, inclusive, as grep or a read numbers them) become text, so the old text need not be "
     "written out: no final newline; \"\" deletes them; end = start - 1 inserts before line start. An exact edit widened "
     "with neighbouring lines, so a file that changed fails instead of taking the text in the wrong place; expect, when "
-    "given, must appear in those lines. */\n"
+    "given, must appear in those lines. Each call sees the file as it is then: for several ranges in one file, go "
+    "bottom to top. */\n"
     "declare function replaceLines(path: string, start: number, end: number, text: string, o?: {expect?: string, host?: "
     "string}): Promise<{ok: boolean, from: number, to: number}>;\n"
     "/** Writes a whole file, creating its folders; resolves its size in bytes. */\n"
@@ -1781,6 +1782,10 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         lines.append(f"Calls that finished before the error ({len(done)}):")
         lines.extend(" ".join(f"- {c['name']} {c['subject']}".split()) + f": {c['status']}"
                      + (f", exit {c['exit_code']}" if "exit_code" in c else "") for c in done[-40:])
+        if isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0:
+            lines.append("[Fuse: their results are kept in lastCalls for your next run_code ({call, subject, value} each, "
+                         "in the order they finished): reuse them instead of calling again. Edits that finished are in "
+                         "the files already: a re-run's edit() of one resolves {already: true}.]")
     else:
         lines.append("No tool calls finished before the error.")
     if stopped:
