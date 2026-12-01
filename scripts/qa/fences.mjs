@@ -35,11 +35,11 @@ function specFences(text) {
     const line = raw.replace(/^(?:\s*>)*\s*/, "");
     if (open) {
       const close = line.match(/^(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === open.ch && close[1].length >= open.n) { out.push(open); open = null; } else open.body.push(line);
+      if (close && close[1][0] === open.ch && close[1].length >= open.n) { out.push(open); open = null; } else open.body.push(open.quoted ? line : raw);
       continue;
     }
     const m = line.match(/^(`{3,}|~{3,})(.*)$/);
-    if (m && !(m[1][0] === "`" && m[2].includes("`"))) open = { ch: m[1][0], n: m[1].length, opener: line, body: [] };
+    if (m && !(m[1][0] === "`" && m[2].includes("`"))) open = { ch: m[1][0], n: m[1].length, opener: line, quoted: /^\s*>/.test(raw), body: [] };
   }
   if (open) out.push(open);
   return out;
