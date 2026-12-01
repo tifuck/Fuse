@@ -264,7 +264,13 @@ function consoleOnlyFold(trace, presentation, verbose) {
       return { status: `Stopped ${deps.ccTimeoutNote(trace) || "at its timeout"}`.trim(), preview: "", full: "" };
     }
     if (failed && name !== "run_terminal_command" && name !== "get_command_output") {
-      return deps.ccErrorFold(ccFailure(trace).error.split("\n"));
+      const lines = ccFailure(trace).error.split("\n");
+      const target = String(trace.path || "").trim();
+      if (target && lines[0]) {
+        const clean = lines[0].replace(/^Error:\s*/i, "");
+        if (clean.startsWith(`${target}:`)) lines[0] = clean.slice(target.length + 1).trim() || lines[0];
+      }
+      return deps.ccErrorFold(lines);
     }
     return null;
   }
