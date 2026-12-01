@@ -481,9 +481,9 @@ export function createMerge(ctx) {
     function reconcileBgTraces(recent, repaint = true) {
     if (!recent.length) return;
     const done = new Map(recent.map((job) => [String(job.command_id || job.id || job.child_id), job]));
-    let changed = false;
-    const targets = [...S.messages, ...(S.agentRun?.messages || []), ...(S.agentRun?.message ? [S.agentRun.message] : [])];
-    targets.forEach((msg) => {
+    const touched = new Set();
+    const agentMessages = [...(S.agentRun?.messages || []), ...(S.agentRun?.message ? [S.agentRun.message] : [])];
+    [...S.messages, ...agentMessages].forEach((msg) => {
       if (msg.role !== "assistant" || !Array.isArray(msg.tools)) return;
       msg.tools.forEach((trace) => {
         if (!trace || (!executionPending(trace) && !["running", "progress", "queued"].includes(trace.status)) || !executionIdentity(trace)) return;
@@ -494,6 +494,7 @@ export function createMerge(ctx) {
         // A run_code moved to the background keeps its own code, calls and
         // output; its job settles only how it ended.
         const own = trace.name === "run_code" ? { id: job.id, command_id: job.command_id, child_id: job.child_id, state: job.state, exit_code: job.exit_code, duration_ms: job.duration_ms, error: job.error } : job;
+        const before = { ...trace };
         applyCommandResult(trace, {
           ...own,
           state: job.state === "completed" ? "completed" : job.state,
@@ -502,14 +503,15 @@ export function createMerge(ctx) {
           error: job.error || "",
           output: typeof job.output === "string" ? job.output : "",
         });
-        changed = true;
+        // A running job is read every few seconds: only a call it changed repaints.
+        if (Object.keys({ ...before, ...trace }).some((key) => before[key] !== trace[key])) touched.add(msg);
       });
     });
-    if (changed && repaint) {
-      if (S.agentsOpen && S.agentRun) agents.scheduleAgentView();
+    if (touched.size && repaint) {
+      if (S.agentsOpen && S.agentRun && agentMessages.some((msg) => touched.has(msg))) agents.scheduleAgentView();
       const articles = new Map([...S.log.children].map((el) => [el.dataset.messageId, el]));
       S.messages.forEach((msg) => {
-        const article = msg.id ? articles.get(msg.id) : null;
+        const article = msg.id && touched.has(msg) ? articles.get(msg.id) : null;
         if (article && msg.role === "assistant") {
           ui.updateAssistant(article, msg, messageRunLive(msg));
         }

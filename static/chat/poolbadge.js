@@ -243,6 +243,7 @@ function wire(host, btn) {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !menu || menu.hidden) return;
+    event.preventDefault();
     setOpen(false);
     btn.focus();
   });
