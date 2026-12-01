@@ -331,7 +331,7 @@ def store_tokens(
 
 async def exchange_code(code: str, verifier: str) -> dict:
     if not settings.antigravity_client_secret:
-        raise ValueError("Antigravity OAuth is not configured: set ANTIGRAVITY_CLIENT_SECRET in config.env.")
+        raise ValueError("Antigravity OAuth is not configured: set ANTIGRAVITY_CLIENT_SECRET in .env.")
     data = {
         "client_id": settings.antigravity_client_id,
         "client_secret": settings.antigravity_client_secret,
