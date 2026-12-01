@@ -83,6 +83,7 @@
 .tm-pill {
   display: inline-flex;
   align-items: center;
+  gap: 0.35rem;
   padding: 0.05rem 0.5rem;
   border-radius: var(--radius-pill);
   background: var(--uz-track);
