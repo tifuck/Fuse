@@ -45,6 +45,7 @@ from .antigravity_catalog import (
     upstream_id,
 )
 from .antigravity_payload import (
+    CONSUMER_PROJECT,
     _api_headers,
     _chat_headers,
     build_generate_payload,
@@ -170,7 +171,9 @@ def _expires_at(expires_in) -> str:
 
 
 def _client_metadata() -> dict:
-    return {"ideName": "Fuse", "ideVersion": "1.0"}
+    # The body agy sends: ClientMetadata.ideType (the ANTIGRAVITY enum). Fuse
+    # identifies itself in the HTTP User-Agent, not here.
+    return {"ideType": "ANTIGRAVITY"}
 
 
 def _json_body(payload: dict) -> bytes:
@@ -415,7 +418,8 @@ def _extract_load_info(data: dict) -> tuple[dict, str]:
         return {}, f"This Google account is not eligible for Antigravity ({code or 'ineligible'}): {msg or 'finish onboarding in the official Antigravity app first'}."
 
     return {
-        "project_id": project,
+        # Consumer accounts all serve from this project (what agy sends on every call).
+        "project_id": project or CONSUMER_PROJECT,
         "tier_id": tier_id,
         "plan_type": plan_name or "Antigravity",
     }, ""
@@ -496,7 +500,7 @@ def _parse_quota_summary(data: dict) -> list[dict]:
         pct = round((1.0 - frac) * 100.0, 1)
         label = str(b.get("displayName") or b.get("display_name") or b.get("window") or b.get("bucketId") or "Quota").strip()
         reset = str(b.get("resetTime") or b.get("reset_time") or "").strip()
-        windows.append({"label": label, "percent": pct, "resets_at": reset})
+        windows.append({"id": str(b.get("bucketId") or b.get("bucket_id") or label), "label": label, "percent": pct, "resets_at": reset})
     windows.sort(key=lambda w: w["percent"], reverse=True)
     return windows
 
@@ -525,24 +529,25 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
         project_id = str(extra.get("project_id") or billing.get("project_id") or "").strip()
         plan_type = str(extra.get("plan_type") or billing.get("plan_type") or "Antigravity").strip()
         tier_id = str(extra.get("tier_id") or billing.get("tier_id") or "").strip()
+        # Consumer accounts have no per-user project: loadCodeAssist names the one
+        # they share, so it is read once at link time and falls back to that.
+        if not tier_id or not plan_type:
+            try:
+                lstatus, ldata = await load_code_assist(token)
+                info, _ = _extract_load_info(ldata) if lstatus == 200 else ({}, "")
+                project_id = info.get("project_id") or project_id
+                plan_type = info.get("plan_type") or plan_type
+                tier_id = info.get("tier_id") or tier_id
+            except httpx.HTTPError:
+                pass
+        project_id = project_id or CONSUMER_PROJECT
 
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         windows: list[dict] = []
         last_error = ""
         try:
             async with httpx.AsyncClient(timeout=20) as client:
-                if not project_id:
-                    lca_resp = await client.post(
-                        f"{_api_base()}/v1internal:loadCodeAssist",
-                        json={"metadata": _client_metadata()},
-                        headers=_api_headers(token),
-                    )
-                    if lca_resp.status_code == 200:
-                        info, _ = _extract_load_info(lca_resp.json())
-                        project_id = info.get("project_id") or project_id
-                        plan_type = info.get("plan_type") or plan_type
-                        tier_id = info.get("tier_id") or tier_id
-                req_body = {"project": project_id} if project_id else {}
+                req_body = {"project": project_id}
                 resp = await client.post(
                     f"{_api_base()}/v1internal:retrieveUserQuotaSummary",
                     json=req_body,

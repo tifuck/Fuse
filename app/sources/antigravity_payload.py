@@ -15,6 +15,9 @@ from ..config import settings
 from .antigravity_catalog import _meta_for, default_effort, efforts_for, resolve_wire_model
 from .base import map_effort
 
+# Consumer Antigravity accounts all serve from this one project: loadCodeAssist
+# returns it as cloudaicompanionProject and every v1internal call carries it.
+CONSUMER_PROJECT = "aicode-consumers"
 _THINKING_OFF = frozenset({"none", "off", "disabled"})
 _LEVEL_MAP = {
     "low": "LOW",
@@ -123,10 +126,10 @@ def _tool_response_object(content) -> dict:
     return {"output": ""}
 
 
-def _append_turn(contents: list[dict], role: str, parts: list[dict]) -> None:
+def _append_turn(contents: list[dict], role: str, parts: list[dict], *, merge: bool = True) -> None:
     if not parts:
         return
-    if contents and contents[-1]["role"] == role:
+    if merge and contents and contents[-1]["role"] == role:
         contents[-1]["parts"].extend(parts)
     else:
         contents.append({"role": role, "parts": list(parts)})
@@ -166,8 +169,7 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
                     continue
                 txt = str(block.get("thinking") or block.get("text") or "")
                 if sig:
-                    thought_part: dict = {"text": txt, "thought": True, "thoughtSignature": sig}
-                    parts.append(thought_part)
+                    parts.append({"text": txt, "thought": True, "thoughtSignature": sig})
             text = _text_of(msg.get("content"))
             if text:
                 parts.append({"text": text})
@@ -180,28 +182,22 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
                     continue
                 cid = str(tc.get("id") or f"call_{idx}")
                 tool_names[cid] = name
-                fc_part: dict = {
-                    "functionCall": {
-                        "id": cid,
-                        "name": name,
-                        "args": _parse_args(fn.get("arguments")),
-                    }
-                }
+                fc_part: dict = {"functionCall": {"id": cid, "name": name, "args": _parse_args(fn.get("arguments"))}}
                 if cid in call_sigs:
+                    # The signature rides on the functionCall part itself (agy's replay shape).
                     fc_part["thoughtSignature"] = call_sigs[cid]
                 parts.append(fc_part)
             _append_turn(contents, "model", parts)
             continue
         if role == "tool":
+            # Tool results go back as a model-role turn holding functionResponse parts.
             cid = str(msg.get("tool_call_id") or "").strip()
             name = str(msg.get("name") or tool_names.get(cid) or "tool").strip()
-            fr: dict = {
-                "name": name,
-                "response": _tool_response_object(msg.get("content")),
-            }
+            fr: dict = {"name": name, "response": _tool_response_object(msg.get("content"))}
             if cid:
                 fr["id"] = cid
-            _append_turn(contents, "user", [{"functionResponse": fr}])
+            # agy keeps the function call and its response as separate model turns.
+            _append_turn(contents, "model", [{"functionResponse": fr}], merge=False)
 
     system_instruction = {"parts": system_parts} if system_parts else None
     return system_instruction, contents
@@ -281,7 +277,7 @@ def build_generate_payload(
         want = raw_effort or default_effort(model)
         if want and allowed_efforts:
             mapped_effort = map_effort(want, allowed_efforts) or ""
-    wire_model, effort_in_id = resolve_wire_model(model, mapped_effort)
+    wire_model, wire_effort = resolve_wire_model(model, mapped_effort)
 
     system_instruction, contents = convert_messages(body)
     inner: dict = {"contents": contents}
@@ -318,25 +314,19 @@ def build_generate_payload(
         gen_cfg["maxOutputTokens"] = cap
 
     supports_thinking = bool(meta.get("supports_thinking", True))
-    if supports_thinking and not effort_in_id:
-        if thinking_off:
-            gen_cfg["thinkingConfig"] = {"includeThoughts": False, "thinkingBudget": 0}
-        elif mapped_effort and mapped_effort in _LEVEL_MAP:
-            gen_cfg["thinkingConfig"] = {
-                "includeThoughts": True,
-                "thinkingLevel": _LEVEL_MAP[mapped_effort],
-            }
+    if supports_thinking and wire_effort in _LEVEL_MAP:
+        # agy sends thinkingLevel on every request, alongside the suffixed wire id.
+        gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": _LEVEL_MAP[wire_effort]}
 
     if gen_cfg:
         inner["generationConfig"] = gen_cfg
 
     envelope: dict = {
-        "requestId": request_id or f"fuse-{uuid.uuid4().hex}",
+        "requestId": request_id or f"fuse/{uuid.uuid4().hex}/{uuid.uuid4().hex[:8]}/1",
+        "project": project_id or CONSUMER_PROJECT,
         "model": wire_model,
         "userAgent": settings.antigravity_user_agent,
         "requestType": "agent",
         "request": inner,
     }
-    if project_id:
-        envelope["project"] = project_id
     return envelope
