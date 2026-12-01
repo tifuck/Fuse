@@ -479,12 +479,13 @@ def _parse_quota_summary(data: dict) -> list[dict]:
             buckets.append(item)
     for grp in data.get("groups") or []:
         if isinstance(grp, dict):
+            # Each group is its own quota pool (Gemini; Claude and GPT models)
+            # with its own 5-hour and weekly window, so the group names the label.
             gname = str(grp.get("displayName") or grp.get("display_name") or "").strip()
             for item in grp.get("buckets") or []:
                 if isinstance(item, dict):
                     b = dict(item)
-                    if gname and not (b.get("displayName") or b.get("display_name")):
-                        b["displayName"] = gname
+                    b["_group"] = gname
                     buckets.append(b)
     windows: list[dict] = []
     for b in buckets:
@@ -500,9 +501,14 @@ def _parse_quota_summary(data: dict) -> list[dict]:
         except (TypeError, ValueError):
             continue
         pct = round((1.0 - frac) * 100.0, 1)
-        label = str(b.get("displayName") or b.get("display_name") or b.get("window") or b.get("bucketId") or "Quota").strip()
+        window = str(b.get("window") or "").strip().lower()
+        span = {"5h": "5-hour", "weekly": "Weekly"}.get(window, window or "Quota")
+        group = str(b.get("_group") or "").strip()
+        group = {"Gemini Models": "Gemini", "Claude and GPT models": "Claude & GPT"}.get(group, group)
+        label = f"{group} · {span}" if group else (b.get("displayName") or b.get("display_name") or span)
         reset = str(b.get("resetTime") or b.get("reset_time") or "").strip()
-        windows.append({"id": str(b.get("bucketId") or b.get("bucket_id") or label), "label": label, "percent": pct, "resets_at": reset})
+        windows.append({"id": str(b.get("bucketId") or b.get("bucket_id") or label), "label": label, "group": group,
+                        "window": window, "percent": pct, "resets_at": reset})
     windows.sort(key=lambda w: w["percent"], reverse=True)
     return windows
 

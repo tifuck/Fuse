@@ -15,13 +15,13 @@ from .base import map_effort
 
 PREFIX = "antigravity/"
 
+# The CLI's agent list (agentModelSorts), as last captured 2026-12-01.
 ANTIGRAVITY_MODELS = [
     "antigravity/gemini-4-neon",
     "antigravity/gemini-4-carbon",
     "antigravity/gemini-4-hydrogen",
     "antigravity/gemini-4-argon",
-    "antigravity/gemini-3.1-pro",
-    "antigravity/gemini-3-flash",
+    "antigravity/gemini-3.8-flash",
     "antigravity/claude-opus-5-5",
     "antigravity/claude-sonnet-5-5",
 ]
@@ -53,14 +53,13 @@ def _seed(name: str, base: str, levels: tuple[str, ...], default: str = "high", 
 
 ANTIGRAVITY_MODEL_META: dict[str, dict] = {
     "gemini-4-neon": _seed("Gemini 4 Neon", "gemini-4-neon", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M532"),
-    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M427"),
+    "gemini-4-carbon": _seed("Gemini 4 Carbon", "gemini-4-carbon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M437"),
     "gemini-4-hydrogen": _seed("Gemini 4 Hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh"), model_enum="MODEL_PLACEHOLDER_M525"),
-    "gemini-4-argon": _seed("Gemini 4 Argon", "gemini-4-argon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M417"),
-    "gemini-3.1-pro": _seed("Gemini 3.1 Pro", "gemini-3.1-pro", ("low", "high")),
-    "gemini-3-flash": _seed("Gemini 3 Flash", "gemini-3-flash", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M18", max_output=65_536),
-    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M402",
+    "gemini-4-argon": _seed("Gemini 4 Argon", "gemini-4-argon", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M419", max_output=65_536),
+    "gemini-3.8-flash": _seed("Gemini 3.8 Flash", "gemini-3.8-flash", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M318", max_output=65_536),
+    "claude-opus-5-5": _seed("Claude Opus 5.5", "claude-opus-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M400",
                            provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
-    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M405",
+    "claude-sonnet-5-5": _seed("Claude Sonnet 5.5", "claude-sonnet-5-5", ("low", "medium", "high"), model_enum="MODEL_PLACEHOLDER_M403",
                              provider="MODEL_PROVIDER_ANTHROPIC", max_output=128_000, window=1_000_000),
 }
 
@@ -191,7 +190,9 @@ def parse_available_models(data: dict) -> list[dict]:
     if isinstance(deprecated, dict):
         skip_ids.update(str(k).strip() for k in deprecated.keys())
 
-    # Collect eligible chat models in response order (preferring agentModelSorts order if present).
+    # The CLI offers exactly the ids agentModelSorts lists, in that order; the
+    # rest of `models` (tab completion, image, worker and legacy entries) is
+    # not addressable on the agent wire and is left out.
     ordered_ids: list[str] = []
     for sort_entry in data.get("agentModelSorts") or data.get("agent_model_sorts") or []:
         if not isinstance(sort_entry, dict):
@@ -202,9 +203,6 @@ def parse_available_models(data: dict) -> list[dict]:
             for mid in grp.get("modelIds") or grp.get("model_ids") or []:
                 if isinstance(mid, str) and mid in raw_models and mid not in ordered_ids:
                     ordered_ids.append(mid)
-    for mid in raw_models.keys():
-        if isinstance(mid, str) and mid not in ordered_ids:
-            ordered_ids.append(mid)
 
     eligible: dict[str, dict] = {}
     eligible_order: list[str] = []
@@ -289,7 +287,8 @@ def parse_available_models(data: dict) -> list[dict]:
             "thinking_budget": thinking_budget,
             "variant_map": dict(variants or {}),
             "model_enum": str(details.get("model") or ""),
-            "model_provider": str(details.get("modelProvider") or details.get("model_provider") or ""),
+            # Only non-Google entries carry modelProvider (Anthropic for Claude).
+            "model_provider": str(details.get("modelProvider") or details.get("model_provider") or "MODEL_PROVIDER_GOOGLE"),
         }
 
     for slug in eligible_order:
