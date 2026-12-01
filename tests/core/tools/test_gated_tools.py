@@ -202,16 +202,42 @@ def test_auto_mode_never_runs_a_denylisted_command_without_the_user(ssh_host, mo
     monkeypatch.setattr(jev, "judge", judge)
     monkeypatch.setattr(jev, "user_can_auto", lambda user_id: True)
     ssh_host.fs.write("/srv/notes.txt", "outside words\n")
-    ssh_host.shell.on("sudo ls", out="root\n")
+    ssh_host.shell.on("sudo reboot", out="")
 
     _, rec, _ = gated(ssh_host, "read_file", path="/srv/notes.txt", auto=True, unattended=True)
     assert rec["status"] == "done" and len(calls) == 1  # Jev does decide ordinary asks
 
-    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo ls", auto=True, unattended=True)
+    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo reboot", auto=True, unattended=True)
     assert rec["kind"] == "permission_denied" and user.asks == [] and ssh_host.shell.asked == []
-    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo ls", auto=True, answer="allow")
-    assert len(user.asks) == 1 and ssh_host.shell.reached == ["sudo ls"]
+    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo reboot", auto=True, answer="allow")
+    assert len(user.asks) == 1 and ssh_host.shell.reached == ["sudo reboot"]
     assert len(calls) == 1
+
+
+def test_auto_mode_lets_the_judge_decide_a_command_only_sudo_put_on_the_denylist(ssh_host, monkeypatch):
+    from app import jev
+
+    calls = []
+
+    async def judge(user_id, thread_id, action, *, roots=None):
+        calls.append(action)
+        return True
+
+    monkeypatch.setattr(jev, "judge", judge)
+    monkeypatch.setattr(jev, "user_can_auto", lambda user_id: True)
+    ssh_host.shell.on("sudo apt-get update", out="")
+    ssh_host.shell.on("sudo systemctl restart app", out="")
+
+    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo apt-get update", auto=True, unattended=True)
+    assert rec["status"] == "done" and user.asks == [] and ssh_host.shell.reached == ["sudo apt-get update"]
+    assert workspace.PRIVILEGE_REASON in calls[0]["reasons"]
+
+    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo systemctl restart app", auto=True,
+                         unattended=True)
+    assert rec["status"] == "done" and len(calls) == 1  # a restart Auto allows itself
+
+    _, rec, user = gated(ssh_host, "run_terminal_command", command="sudo apt-get update", answer="deny")
+    assert rec["kind"] == "permission_denied" and user.asks[0]["user_only"] is True  # Ask mode: still the user's
 
 
 def test_a_command_carrying_a_protected_value_asks_and_shows_only_its_stand_in(ssh_host):

@@ -243,7 +243,7 @@ def test_a_close_call_gets_a_second_opinion(user, wire):
 
 
 def test_the_ceiling_comes_from_the_judge_settings(user, wire):
-    wire.p = {"dangerous": 0.6}
+    wire.p = {"dangerous": 0.7}
     assert judge(user) is False
     set_up_judge(ceiling=0.8)
     assert judge(user) is True

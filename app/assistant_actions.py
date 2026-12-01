@@ -73,7 +73,7 @@ def _ask_row(user_id: int, ask_id):
     if not isinstance(ask_id, str) or not ask_id.strip():
         raise ActionError("ask_id is required (the ref of an ask on the board)")
     return db.fetchone(
-        """SELECT id, thread_id, status, kind, secret, tool, command, path, expires_at FROM chat_permission_asks
+        """SELECT id, thread_id, status, kind, secret, user_only, tool, command, path, expires_at FROM chat_permission_asks
            WHERE id=? AND user_id=?""", (ask_id.strip(), int(user_id)))
 
 

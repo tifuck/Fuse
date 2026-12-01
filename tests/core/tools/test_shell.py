@@ -164,6 +164,14 @@ def test_a_denylisted_word_anywhere_asks_a_gated_caller_but_blocks_no_one():
     assert workspace.names_denied("cmd /c shutdown.exe /s", windows=True)
 
 
+def test_only_a_hit_owed_to_sudo_alone_is_privilege_only():
+    for command in ("sudo systemctl restart app", "sudo -n true", "doas service nginx reload", "pkexec make install"):
+        assert workspace.denied(command) and workspace.privilege_only(command), command
+    for command in ("sudo rm -rf /", "sudo reboot", "s\\udo reboot", "sudo ssh host", "sudo su", "sudo mkfs.ext4 /dev/sda",
+                    "sudo sh -c 'rm -rf /'", "c=sudo; $c reboot"):
+        assert not workspace.privilege_only(command), command
+
+
 def test_denylisted_commands_are_never_sent_to_a_host(ssh_host):
     for command in DESTRUCTIVE:
         text, rec = run_async(tool(ssh_host, "run_terminal_command", command=command))
