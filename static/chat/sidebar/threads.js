@@ -1,6 +1,6 @@
 // Thread navigation: open, list mutation, rename, session project.
 import { S } from '../state.js';
-import { acceptPool } from '../poolbadge.js';
+import { acceptPool, refreshPool } from '../poolbadge.js';
 import { draftKey, newSession, resolveListedModel } from '../state.js';
 import { archiveMayHaveChanged, ensureArchive, sendThreadView } from '../sync/stream.js';
 
@@ -313,6 +313,9 @@ export function createThreads(ctx) {
       if (S.partialTranscript) sync.acceptThread(data);
       if (workLeft) loadWork(data);
     }
+    // A kept snapshot's meter is up to its TTL old, and the account it names
+    // may have lost its pin since: read the account the next request uses.
+    refreshPool(true);
     if (window.FuseComposerSpell) {
       // Learning from every earlier prompt is not needed for the first paint.
       const prompts = S.messages.filter((m) => m.role === "user" && !m.auto).map((m) => m.content);
