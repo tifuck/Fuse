@@ -599,6 +599,13 @@ def test_a_call_run_code_made_is_placed_under_it_even_when_another_call_ran_mean
     assert [part["id"] for part in out.message["segments"] if part["type"] == "tool"] == ["ts_0_0", "ts_0_0_c1", "ts_0_0_c2", "ts_0_1"]
 
 
+def test_a_one_host_list_in_code_is_that_host_and_an_empty_one_is_not():
+    runner = Runner()
+    run_code("await run_terminal_command({command: 'uptime', host: ['web']});\n"
+             "await run_terminal_command({command: 'uptime', host: ['']});", runner)
+    assert [args["host"] for _, args in runner.calls] == ["web", [""]]
+
+
 def test_a_shell_variable_left_in_a_template_string_gets_the_template_hint_not_the_helpers_hint():
     text, _ = run_code("return await run_terminal_command(`grep -n x ${sel}`);", Runner())
     assert "sel is not defined" in text and "write \\${sel}" in text and "run_code provides only" not in text

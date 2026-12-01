@@ -1317,9 +1317,14 @@ def execute_from_tool(name: str, args: dict, *, user_id: int, thread_id: int | N
             if not ident:
                 raise ArtifactError("identifier is required")
             edits = parsed.get("edits")
-            if edits is None and "old_string" in parsed:
-                # One edit, as search_replace takes it.
-                edits = [{k: parsed[k] for k in ("old_string", "new_string", "replace_all") if k in parsed}]
+            if parsed.get("old_string") not in (None, ""):
+                # One edit, as search_replace takes it (schema-filling models also send an empty edits).
+                one = {k: parsed[k] for k in ("old_string", "new_string", "replace_all") if k in parsed}
+                if edits in (None, [], ""):
+                    edits = [one]
+                elif not (isinstance(edits, list) and len(edits) == 1 and isinstance(edits[0], dict)
+                          and all(edits[0].get(k) == one.get(k) for k in ("old_string", "new_string"))):
+                    raise ArtifactError("pass either edits or old_string/new_string, not both")
             art = edit(user_id, ident, edits, base_version=base, note=note, thread_id=thread_id)
             action = "edited"
         elif name == "update_artifact" or (name == "create_artifact" and ident and get_owned(user_id, ident)):

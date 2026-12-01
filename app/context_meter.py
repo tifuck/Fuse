@@ -507,8 +507,9 @@ _TOOL_FAMILY = {
     "remember": "memory",
     "recall": "memory",
     "forget": "memory",
+    "read_result": "run code",
     **dict.fromkeys(("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
-                     "answer_ask", "ask_user"), "assistant"),
+                     "answer_ask", "ask_user", "recall_conversation"), "assistant"),
 }
 
 

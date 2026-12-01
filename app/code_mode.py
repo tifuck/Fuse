@@ -654,7 +654,7 @@ _NOT_HERE = frozenset({
     "child_process", "fetch", "setTimeout", "setInterval", "monitor", "get_command_output", "kill_command",
     "todo_write", "scratch", "load_skill", "search_tools", "propose_skill", "search_models", "list_subagents",
     "kill_subagent", "create_artifact", "update_artifact", "read_artifact", "edit_artifact", "remember", "recall",
-    "forget",
+    "forget", "run_code",
 })
 
 
@@ -1312,6 +1312,11 @@ class _Run:
                 call_args = json.loads(raw)
             except (ValueError, RecursionError):
                 call_args = None
+            one = call_args.get("host") if isinstance(call_args, dict) else None
+            if isinstance(one, list) and len(one) == 1 and isinstance(one[0], str) and one[0].strip():
+                # One host in a list, as a direct run_terminal_command takes it: that host, for its ordering too
+                # (only direct calls are split per host).
+                call_args["host"] = one[0]
             if not isinstance(call_args, dict):
                 self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
                             name)

@@ -722,10 +722,6 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         args = _args(arguments)
     except WorkspaceError as exc:
         return exc.detail, _error_rec(name, exc.detail, kind="invalid_arguments")
-    host = args.get("host")
-    if isinstance(host, list) and len(host) == 1 and isinstance(host[0], str):
-        # One host in a list, as a direct run_terminal_command takes it (run_code's calls are not split).
-        args["host"] = host[0]
     if name == "get_command_output":
         return await _job_output(user_id, args, thread_id=thread_id, run_id=run_id)
     mode, row, row_error = await asyncio.to_thread(

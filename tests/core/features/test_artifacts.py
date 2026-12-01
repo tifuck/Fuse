@@ -384,6 +384,13 @@ def test_edit_artifact_takes_one_edit_as_search_replace_does(fresh_db):
     _, edited = artifacts.execute_from_tool("edit_artifact", {"identifier": made["identifier"], "old_string": "one",
                                                               "new_string": "two"}, user_id=uid, thread_id=None)
     assert (edited["status"], edited["version"]) == ("done", 2)
+    _, edited = artifacts.execute_from_tool("edit_artifact", {"identifier": made["identifier"], "edits": [], "old_string": "two",
+                                                              "new_string": "three"}, user_id=uid, thread_id=None)
+    assert edited["version"] == 3
+    _, both = artifacts.execute_from_tool("edit_artifact", {"identifier": made["identifier"], "old_string": "three",
+                                                            "new_string": "four", "edits": [{"old_string": "p", "new_string": "q"}]},
+                                          user_id=uid, thread_id=None)
+    assert both["status"] == "error" and "not both" in both["error"]
     text, trace = run_async(execute_tool("create_artifact", '{"title": "p", "html": "<p class="x">"}',
                                          user_id=uid, allowed_urls=set()))
     assert trace["kind"] == "invalid_arguments" and "Escape quotes and newlines" in text
