@@ -128,11 +128,7 @@ function base(s, x0, y0, x1, y1) {
   ctx.beginPath();
   ctx.rect(a, b, c - a, d - b);
   ctx.clip();
-  for (const [img, x, y, w, h, op = "source-over", a = 1] of s.layers) {
-    ctx.globalCompositeOperation = op;
-    ctx.globalAlpha = a;
-    ctx.drawImage(img, x, y, w, h);
-  }
+  for (const [img, x, y, w, h] of s.layers) ctx.drawImage(img, x, y, w, h);
   ctx.restore();
 }
 
@@ -272,7 +268,7 @@ const ring = ({ r, a0, a1, fold = 0, ff = 1, fv = 0, wave = 0, wf = 1, wv = 0, p
   return [s.w * pole[0] + rr * Math.cos(a), s.h * pole[1] + rr * Math.sin(a)];
 };
 
-// Only segments reaching rows lo..hi (CSS px) are drawn.
+// Only segments reaching rows lo..hi (CSS px) are drawn: the screen.
 function curtain(s, g, c, k, t, o, lo, hi) {
   const { w, h, bx, by, xs, ys } = s;
   const n = c.n || 72;
@@ -414,9 +410,7 @@ function auroraScene(o) {
         if (o.milky) milkyWay(g, s, o.milky);
         starfield(g, s, o.seed, o.stars, o.milky);
       }, 0.03);
-      // raw: the curtains; buf: raw plus its halo, what the screen shows.
-      s.raw = buffer(s, Math.max(1.5, Math.min(w, h) / 450));
-      s.buf = buffer(s, Math.max(1.5, Math.min(w, h) / 450));
+      s.raw = buffer(s, Math.max(2, Math.min(w, h) / 300));
       s.bx = s.raw.c.width / w;
       s.by = s.raw.c.height / h;
       s.bloom = document.createElement("canvas");
@@ -427,42 +421,33 @@ function auroraScene(o) {
       s.rays = rayTexture(o.pal, o.seed);
       s.twinkle = edgePoints(o.seed + 1, 8, 0.7);
       glow("#eef2ff");
-      settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h, "lighter"]]);
     },
-    // present() repaints one band of the screen per frame, so only that
-    // band's rows of the light are redrawn; the halo follows once a cycle.
+    // Unlike the other soft scenes, every frame repaints the whole screen:
+    // the rays move too much for a banded repaint. The light and its halo are
+    // painted small, so a frame is three full-size drawImage calls.
     draw(s, t) {
+      const { ctx, w, h } = s;
       const { g, c } = s.raw;
-      const lo = s.full ? 0 : (s.h * s.band) / s.bands;
-      const hi = s.full ? s.h : (s.h * (s.band + 1)) / s.bands;
-      const r0 = Math.max(0, Math.floor(lo * s.by) - 1);
-      const r1 = Math.min(c.height, Math.ceil(hi * s.by) + 1);
-      g.save();
       g.setTransform(1, 0, 0, 1, 0, 0);
-      g.beginPath();
-      g.rect(0, r0, c.width, r1 - r0);
-      g.clip();
-      g.clearRect(0, r0, c.width, r1 - r0);
+      g.clearRect(0, 0, c.width, c.height);
       g.globalCompositeOperation = "lighter";
-      o.curtains.forEach((cu, k) => curtain(s, g, cu, k, t, o, r0 / s.by, r1 / s.by));
-      g.restore();
-      if (s.full || s.band === 0) {
-        const b = s.bloom.getContext("2d");
-        b.clearRect(0, 0, s.bloom.width, s.bloom.height);
-        b.imageSmoothingQuality = "high";
-        b.drawImage(c, 0, 0, s.bloom.width, s.bloom.height);
-      }
-      const v = s.buf.g;
-      v.save();
-      v.setTransform(1, 0, 0, 1, 0, 0);
-      v.clearRect(0, r0, c.width, r1 - r0);
-      v.drawImage(c, 0, r0, c.width, r1 - r0, 0, r0, c.width, r1 - r0);
-      v.globalCompositeOperation = "lighter";
-      v.globalAlpha = o.bloom;
-      const by = s.bloom.height / c.height;
-      v.drawImage(s.bloom, 0, r0 * by, s.bloom.width, (r1 - r0) * by, 0, r0, c.width, r1 - r0);
-      v.restore();
-      present(s, twinkles(s, t, glow("#eef2ff"), s.twinkle, 3 * Math.max(0.6, unitOf(s))));
+      o.curtains.forEach((cu, k) => curtain(s, g, cu, k, t, o, 0, h));
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      const b = s.bloom.getContext("2d");
+      b.clearRect(0, 0, s.bloom.width, s.bloom.height);
+      b.imageSmoothingQuality = "high";
+      b.drawImage(c, 0, 0, s.bloom.width, s.bloom.height);
+      g.globalAlpha = o.bloom;
+      g.drawImage(s.bloom, 0, 0, c.width, c.height);
+      g.globalAlpha = 1;
+      g.globalCompositeOperation = "source-over";
+      ctx.drawImage(s.ground, 0, 0, w, h);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(c, 0, 0, w, h);
+      const img = glow("#eef2ff");
+      for (const [, x, y, r, a] of twinkles(s, t, img, s.twinkle, 3 * Math.max(0.6, unitOf(s)))) sprite(img, ctx, x, y, r, a);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
     },
   };
 }
