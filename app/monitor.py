@@ -76,10 +76,58 @@ def is_batch_note(line: str) -> bool:
     return _BATCH_NOTE.fullmatch(str(line)) is not None
 
 
+# regex compiles a counted repeat by copying what it repeats, so 26 characters,
+# (?:(?:a{1000}){1000}){1000}, are gigabytes of memory. A pattern may be this
+# long and may expand to this many pieces (about 300 bytes each).
+PATTERN_CHARS = 2000
+PATTERN_PIECES = 50_000
+_COUNTED = re.compile(r"\{(\d*)(?:,(\d*))?\}")
+
+
+def _pieces(text: str) -> int:
+    """About how many pieces the pattern compiles to: each character one, a
+    group the sum of its own, a counted repeat that many copies of what it follows."""
+    sizes, last, i = [0], 0, 0
+    while i < len(text):
+        ch = text[i]
+        counted = _COUNTED.match(text, i) if ch == "{" else None
+        if counted and (counted[1] or counted[2]):
+            times = max(int(counted[2] or counted[1] or 1), 1)
+            sizes[-1] += last * (times - 1)
+            last *= times
+            i = counted.end()
+            continue
+        if ch == "(":
+            sizes.append(0)
+        elif ch == ")" and len(sizes) > 1:
+            last = sizes.pop() + 1
+            sizes[-1] += last
+        else:
+            if ch == "\\":
+                i += 1
+            elif ch == "[":
+                # A set is one piece; ] first in it, or escaped, is a member.
+                end = i + 2
+                while end < len(text) and text[end] != "]":
+                    end += 2 if text[end] == "\\" else 1
+                i = end
+            last = 1
+            sizes[-1] += 1
+        if sizes[0] > PATTERN_PIECES or last > PATTERN_PIECES:
+            break
+        i += 1
+    return max(sum(sizes), last)
+
+
 def compile_pattern(raw: str):
     text = str(raw or "")
     if not text.strip():
         return None
+    if len(text) > PATTERN_CHARS:
+        raise ValueError(f"monitor pattern is over {PATTERN_CHARS} characters")
+    if _pieces(text) > PATTERN_PIECES:
+        raise ValueError("monitor pattern repeats too much: its counted repeats ({n}) multiply to too large a pattern; "
+                         "use * or + instead")
     try:
         return regex.compile(text)
     except regex.error:

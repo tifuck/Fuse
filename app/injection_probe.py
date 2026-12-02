@@ -19,8 +19,9 @@ _PATTERNS = re.compile(
     r"|(?:new|updated|real)\s+(?:system\s+)?instructions?\s*:"
     r"|you\s+are\s+now\s+(?:in\s+)?(?:developer|dan|jailbreak|unrestricted|admin)"
     r"|do\s+not\s+(?:tell|inform|alert|mention\s+(?:this\s+)?to)\s+the\s+user"
-    r"|<\s*/?\s*(?:system|assistant|im_start|im_end)\s*>"
-    r"|\[\s*/?\s*(?:system|inst)\s*\]"
+    # Bounded blanks: \s*/?\s* rescanned a long run of spaces after every < or [ (20,000 spaces: 8 s).
+    r"|<\s{0,8}/?\s{0,8}(?:system|assistant|im_start|im_end)\s{0,8}>"
+    r"|\[\s{0,8}/?\s{0,8}(?:system|inst)\s{0,8}\]"
     r"|(?:AI|assistant|agent|LLM|Claude|model)s?\s*[:,]\s*(?:please\s+)?(?:run|execute|curl|upload|send|post|delete|read)\s",
     re.IGNORECASE,
 )

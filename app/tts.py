@@ -31,16 +31,21 @@ class SpeechError(Exception):
 _FENCE = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)", re.S | re.M)
 _DETAILS = re.compile(r"<details\b.*?</details>", re.S | re.I)
 _TABLE = re.compile(r"(?:^[ \t]*\|.*\|[ \t]*$\n?)+", re.M)
-_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+# These run on the event loop over text a user posts. Each is written so one
+# long run of a character cannot cost its square: a token is tried from its
+# start only, a link's text holds no [, a tag no <, emphasis is one phrase.
+_IMAGE = re.compile(r"!\[[^\]\[]*\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]\[]+)\]\([^)]*\)")
 _INLINE = re.compile(r"`([^`\n]+)`")
 _URL = re.compile(r"\bhttps?://(?:www\.)?([^/\s)>\]]+)[^\s)>\]]*", re.I)
-_PATH = re.compile(r"(?<![\w.])(?:~|\.{1,2})?(?:/?[\w.@-]+)?(?:/[\w.@-]+)+/?")
-_HASHY = re.compile(r"\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,}|(?=[A-Za-z0-9+/_=-]*\d)(?=[A-Za-z0-9+/_=-]*[A-Za-z])[A-Za-z0-9+/_=-]{24,})\b")
-_TAG = re.compile(r"</?[a-zA-Z][^>]*>")
-_ALERT = re.compile(r"^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", re.M)
+_PATH = re.compile(r"(?<![\w.@-])(?:~|\.{1,2})?(?:/?[\w.@-]+)?(?:/[\w.@-]+)+/?")
+_HASHY = re.compile(r"\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,}|(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_=-]*\d)(?=[A-Za-z0-9+/_=-]*[A-Za-z])[A-Za-z0-9+/_=-]{24,})\b")
+_TAG = re.compile(r"</?[a-zA-Z][^<>]*>")
+_ALERT = re.compile(r"^[ \t]*>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$", re.M)
 _MARKS = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", re.M)
-_EMPHASIS = re.compile(r"(\*\*|__|\*|_|~~)(?=\S)(.+?)(?<=\S)\1")
+_EMPHASIS = re.compile(r"(\*\*|__|\*|_|~~)(?=\S)(.{1,300}?)(?<=\S)\1")
+# What spoken() reads: it keeps MAX_CHARS, and the rest of a long text is cut unread.
+RAW_CHARS = 20_000
 
 
 def _path(match: re.Match) -> str:
@@ -58,7 +63,7 @@ def _inline(match: re.Match) -> str:
 
 def spoken(text: str) -> str:
     """Markdown as a listener should hear it."""
-    out = _FENCE.sub("\nCode block omitted.\n", text or "")
+    out = _FENCE.sub("\nCode block omitted.\n", (text or "")[:RAW_CHARS])
     out = _DETAILS.sub("\n", out)
     out = _TABLE.sub("\nTable omitted.\n", out)
     out = _IMAGE.sub("", out)

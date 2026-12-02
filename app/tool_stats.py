@@ -100,6 +100,7 @@ _SCRUB = (
     (re.compile(r"\S{41,}"), "<long>"),
 )
 _helper_call: re.Pattern | None = None
+SIGNATURE_SCAN = 400
 # Commands around the one that failed: cd, set, a pipe's tail (PowerShell's too). The program is the last other one.
 _PLUMBING = frozenset({"cd", "set", "export", "source", ".", "echo", "true", "sleep", "tail", "head", "tee", "cat", "exit",
                        "out-string", "out-null", "out-host", "select-object", "sort-object", "where-object",
@@ -131,7 +132,8 @@ def signature(text) -> str:
 
         _helper_call = re.compile(r"^(?:Error: )?(" + "|".join(map(re.escape, HELPERS)) + r") [^:\n]*: ")
     line = next((part.strip() for part in str(text or "").splitlines() if part.strip()), "")
-    line = _helper_call.sub(r"\1: ", line, count=1)
+    # Only its start is kept (128 characters): the scrub patterns cost the square of a long line.
+    line = _helper_call.sub(r"\1: ", line, count=1)[:SIGNATURE_SCAN]
     for pattern, replacement in _SCRUB:
         line = pattern.sub(replacement, line)
     return " ".join(line.split())[:128]

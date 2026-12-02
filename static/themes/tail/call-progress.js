@@ -197,7 +197,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
       if (failed || meaning.isError) {
         if (exit !== null && exit !== 0) return deps.ccErrorFold([`Exit code ${exit}`, ...(empty ? [] : lines)], true);
         const failure = ccFailure(trace);
-        return deps.ccErrorFold([deps.ccFlat(failure.error), ...(failure.output ? failure.output.split("\n") : [])], true);
+        return deps.ccErrorFold([deps.ccFlat(failure.error).replace(/^timed_out$/, "Timed out"), ...(failure.output ? failure.output.split("\n") : [])], true);
       }
       // No file diff here: a working-tree snapshot around the call cannot tell
       // its edits from another agent's in the same repository.

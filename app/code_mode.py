@@ -1453,7 +1453,16 @@ class _Run:
         return stopped
 
 
-_FENCE = re.compile(r"\A\s*```(?:js|javascript)?[ \t]*\n(.*?)\n?[ \t]*```\s*\Z", re.S | re.I)
+def _unfenced(code: str) -> str | None:
+    """The code inside a markdown fence (```, ```js, ```javascript) that wraps
+    all of it, or None. By hand: one regex for it cost the square of any long
+    run of spaces in the code (80,000 spaces: 4 s on the event loop)."""
+    text = code.strip()
+    head, newline, body = text[3:].partition("\n")
+    if not (text.startswith("```") and newline and body.endswith("```")
+            and head.rstrip(" \t").lower() in ("", "js", "javascript")):
+        return None
+    return body[:-3].rstrip(" \t").removesuffix("\n")
 
 
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
@@ -1481,9 +1490,9 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
         args = None
     code = args.get("code") if isinstance(args, dict) else None
     fenced_code = False
-    if isinstance(code, str) and (fenced := _FENCE.match(code)):
+    if isinstance(code, str) and (inner := _unfenced(code)) is not None:
         # A markdown fence around the whole code is no JavaScript.
-        code = fenced.group(1)
+        code = inner
         fenced_code = True
     if not isinstance(code, str) or not code.strip():
         msg = "run_code needs code: JavaScript whose last expression (or return) is its value."

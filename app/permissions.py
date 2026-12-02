@@ -172,13 +172,15 @@ _EMBEDDED_PATH = re.compile(
 # Where a shell starts a command word: line start, after a separator, ( or
 # $( or a backtick, past keywords and wrappers that run the rest (sudo, env,
 # nohup, timeout N, xargs, VAR=x, then). A word inside an argument (git merge
-# judge-eval, grep -rn eval src) is no command.
+# judge-eval, grep -rn eval src) is no command. The blanks before the command
+# never cross a newline ([^\S\n], not \s): a newline starts its own command, and
+# \s there rescanned the rest of the text from every line (8000 newlines: minutes).
 _CMD_WRAPPERS = (
-    r"(?:(?:sudo|doas)(?:\s+-\S+)*\s+|env(?:\s+-\S+|\s+[A-Za-z_]\w*=\S*)*\s+|nohup\s+|exec\s+|command\s+|time\s+"
-    r"|nice(?:\s+-n)?(?:\s+-?\d+)?\s+|timeout(?:\s+-\S+)*\s+\d\S*\s+|xargs(?:\s+-\S+)*\s+|[A-Za-z_]\w*=\S*\s+"
-    r"|(?:then|do|else|elif|if|while|until|!)\s+)*"
+    r"(?:(?:sudo|doas)(?:[^\S\n]+-\S+)*[^\S\n]+|env(?:[^\S\n]+-\S+)*[^\S\n]+|nohup[^\S\n]+|exec[^\S\n]+|command[^\S\n]+|time[^\S\n]+"
+    r"|nice(?:[^\S\n]+-n)?(?:[^\S\n]+-?\d+)?[^\S\n]+|timeout(?:[^\S\n]+-\S+)*[^\S\n]+\d\S*[^\S\n]+|xargs(?:[^\S\n]+-\S+)*[^\S\n]+|[A-Za-z_]\w*=\S*[^\S\n]+"
+    r"|(?:then|do|else|elif|if|while|until|!)[^\S\n]+)*"
 )
-_CMD_POS = rf"(?:^|[;&|(\n`])\s*{_CMD_WRAPPERS}"
+_CMD_POS = rf"(?:^|[;&|(\n`])[^\S\n]*{_CMD_WRAPPERS}"
 # A program named by its path (/usr/bin/x, ./bin/x) or escaped (\rm) is still that program.
 _PROG = r"\\?(?:[^\s;&|()'\"`]*/)?"
 # A command that hands quoted text to a shell (sh -c '…', ssh host '…',
@@ -206,12 +208,12 @@ _INTERPRETER_SHELL = re.compile(
     # PowerShell's -e/-ec/-enc/-EncodedCommand (any prefix, - or /) runs base64 code;
     # Start-Process (saps, start) launches a program with its own arguments.
     r"|\b(?:pwsh|powershell)(?:\.exe)?\b[^;|&\n]*\s[-/](?:e|ec|en[a-z]*)(?![\w-])"
-    r"|\b(?:start-process|saps)\b|(?:^|[;&|(\n])\s*start(?=\s)"
+    r"|\b(?:start-process|saps)\b|(?:^|[;&|(\n])[^\S\n]*start(?=\s)"
     r"|(?-i:(?<![^\s;&|(])(?:[^\s;&|()]*[/\\])?(?:python[\d.]*|pypy[\d.]*|node|nodejs|bun|perl|ruby|php|lua(?:jit)?|Rscript)"
     r"(?:\.exe)?(?:\s+-\S*)*?\s+(?:-[A-Za-z]*[ceE]|-r|-p|--eval|--print)(?![^\s'\"=]))"
     # PowerShell runs a computed string or name: iex, the call operator on an
     # expression (& ('Get-'+'Date'), & $x) and dot-sourcing one.
-    r"|(?:^|[;&|(\n{])\s*(?:iex|invoke-expression)\b"
+    r"|(?:^|[;&|(\n{])[^\S\n]*(?:iex|invoke-expression)\b"
     r"|(?:^|[;|(\n{])\s*[&.]\s*[('\"$]"
     # A script read from stdin: piped into a shell or interpreter (echo x | sh,
     # | bash -s), a here-string for a shell, a heredoc or `-` for an interpreter.
@@ -222,7 +224,7 @@ _INTERPRETER_SHELL = re.compile(
     r"|(?-i:(?<![\w.-])(?:python[\d.]*|pypy[\d.]*|node|nodejs|bun|deno|perl|ruby|php|lua(?:jit)?)(?:\.exe)?"
     r"(?:\s+-\S*)*?\s*(?:<<|\s-(?=\s|$)))"
     # A script read from a pipe or a computed file: bash <(...), source /dev/stdin.
-    r"|(?:(?<![\w.-])(?:ba|z|da|k|a|c|tc|fi|mk)?sh(?:\.exe)?|(?:^|[;&|(\n{])\s*(?:source|\.))"
+    r"|(?:(?<![\w.-])(?:ba|z|da|k|a|c|tc|fi|mk)?sh(?:\.exe)?|(?:^|[;&|(\n{])[^\S\n]*(?:source|\.))"
     r"(?:\s+-\S*)*\s+(?:<\(|/dev/stdin\b|/dev/fd/|/proc/self/fd/)"
 )
 _FETCH_EXEC_SHELL = re.compile(
@@ -232,7 +234,7 @@ _FETCH_EXEC_SHELL = re.compile(
     r"|\b(?:iex|invoke-expression)\b[^\n;]*\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b"
 )
 # Where a shell starts a command: line start, after a separator or (, past sudo.
-_CMD_AT = r"(?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?"
+_CMD_AT = r"(?:^|[;&|(\n])[^\S\n]*(?:sudo[^\S\n]+(?:-\S+[^\S\n]+)*)?"
 # Commands that send this machine's data elsewhere: a file or stdin as a
 # request body or upload, raw sockets, remote copies and remote shells. Their
 # operands can all sit inside the roots, so scope alone ran them silently and

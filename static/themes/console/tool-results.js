@@ -365,23 +365,31 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // Error row.
     const value = (parts.code || trace.backgroundResult) && out && (failed || !calls.length)
       ? `<pre class="chat-console-out is-stdout${failed ? " is-error" : ""}">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` : "";
-    if (value && failed) {
-      if (failedCall) {
-        if (!failedCall.body) failedCall.body = value;
-      } else {
-        const lines = out.split("\n");
-        items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">Error</span>(${deps.escapeHtml(lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`)})</span>`, body: value });
-      }
+    // Without one, the error is one red line, whole: the tree's last row
+    // (the └ line itself when no call ran), opening to the lines under it.
+    let ownError = "";
+    let ownRest = "";
+    if (value && failed && !failedCall) {
+      const lines = out.split("\n");
+      const at = Math.max(0, lines.findIndex((line) => line.startsWith("Error: ")));
+      // Not the notes written for the model, nor the list of calls the tree above already is.
+      const listed = lines.findIndex((line) => line.startsWith("Calls that finished before the error"));
+      const rest = lines.filter((line, i) => i !== at && line !== "No tool calls finished before the error." && !line.startsWith("[Fuse: ") &&
+        !(listed >= 0 && (i === listed || (i > listed && line.startsWith("- ") && lines.slice(listed + 1, i).every((l) => l.startsWith("- ")))))).join("\n");
+      ownError = `<span class="chat-console-codeerr is-whole">${deps.escapeHtml(lines[at])}</span>`;
+      ownRest = rest.trim() ? `<pre class="chat-console-out is-stdout is-error">${deps.escapeHtml(rest)}</pre>${consoleTruncationNote(trace)}` : "";
+      if (items.length) items.push({ key: `${key}:out`, state: "done", head: ownError, body: ownRest });
     }
     const n = parts.code ? parts.code.split("\n").length : 0;
     const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
       (value && !failed ? `<div class="chat-console-codetree is-value">${value}</div>` : "") +
+      (ownRest && !items.length ? `<div class="chat-console-codetree is-value">${ownRest}</div>` : "") +
       (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>`,
         `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`, "done")}</div>` : "");
     // Opened, a failed or interrupted script drops its top-line outcome tag
     // when the calls underneath carry it.
     const interruptedCall = interrupted && items.some((item) => item.state === "interrupted");
-    const openStatusHtml = ((failed && items.length) || interruptedCall) && callsHtml ? callsHtml : "";
+    const openStatusHtml = ((failed && items.length) || interruptedCall) && callsHtml ? callsHtml : ownError && !items.length ? ownError : "";
     return {
       status: statusHtml.replace(/<[^>]*>/g, ""),
       statusHtml,
@@ -460,15 +468,22 @@ function consoleTreeCall(trace, live) {
     const fold = p.running ? null : consoleFold(trace, p, false);
     const metaHtml = p.running ? "running…" : fold.statusHtml ?? consoleStatusHtml(fold.status);
     const meta = p.running ? metaHtml : fold.status;
-    const stdoutPreview = trace.name === "run_terminal_command" && !p.running && !fold.keep && Boolean(fold.full);
+    // A failed call opens to its error once, whole and red, in place of the
+    // one on its line, which a narrow screen cuts however short it is.
+    const errorFold = p.failed && !["run_terminal_command", "get_command_output"].includes(trace.name) && /^(Error|Cancelled|Not run): /.test(fold.status);
+    const errorBody = errorFold
+      ? `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(fold.openStatus || fold.status)}</div></div>${fold.full}` : "";
+    const stdoutPreview = errorBody ? true : trace.name === "run_terminal_command" && !p.running && !fold.keep && Boolean(fold.full);
     const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta${stdoutPreview ? " is-stdout-preview" : ""}">${metaHtml}</span>` : ""}`;
     const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
     // The command opens above its output only when the line shows its
     // description, or cuts it short.
     const shown = command && !trace.description && !command.includes("\n") && command.length <= 80;
-    const detail = consoleDetailHtml(command ? { ...trace, command: "" } : trace, p.failed, p.running);
-    const output = consoleLooseSame(detail, meta) ? "" : detail;
-    const body = consoleWithTruncNote(trace, (command && !shown ? consoleCommandHtml(trace) : "") + output);
+    // A failed command opens to its output: its line already says how it failed.
+    const detail = consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : p.failed, p.running);
+    // A failed command's one line of output stays under it when its line is too long to show it all.
+    const output = consoleLooseSame(detail, meta) && !(fold?.keep && command.length + String(meta).length > 90) ? "" : detail;
+    const body = errorFold ? errorBody : consoleWithTruncNote(trace, (command && !shown ? consoleCommandHtml(trace) : "") + output);
     return { head, body, state, tool: trace.name, title: command || trace.path || "" };
   }
 

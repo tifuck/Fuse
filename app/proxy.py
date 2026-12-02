@@ -28,7 +28,8 @@ UPSTREAM_STREAM_ERRORS = (httpx.HTTPError, OSError, EOFError, UpstreamProtocolEr
 _SECRET_PATTERNS = (
     (re.compile(r"sk-[A-Za-z0-9_-]{8,}"), "sk-***"),
     (re.compile(r"(?i:bearer)\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer ***"),
-    (re.compile(r"://[^/\s:@]+:[^@\s]+@"), "://***@"),
+    # Bounded: without a limit, upstream text full of "://a:" cost its square (a 1 MB line: minutes).
+    (re.compile(r"://[^/\s:@]{1,128}:[^@\s]{1,256}@"), "://***@"),
 )
 
 

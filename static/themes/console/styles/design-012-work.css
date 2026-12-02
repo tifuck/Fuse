@@ -224,6 +224,12 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codeerr { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codeerr.is-stopped { color: var(--status-live); }
+/* A failed call's opened error wraps at the row's edge; folded, a long call gives way to its error, not the reverse. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-lines.is-error { display: block; overflow: visible; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-lines.is-error .chat-console-stdout { width: auto; min-width: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex-shrink: 1; min-width: min(30ch, 45%); }
+/* A run's own error as a tree row: whole, wrapping under itself. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codeerr.is-whole { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) {
   display: flex;
   align-items: baseline;
