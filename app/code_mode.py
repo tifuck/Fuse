@@ -1547,16 +1547,16 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         own = one.call, one.paused
         _lane(one, background)
     one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells})
-    loop = asyncio.get_running_loop()
     aborted = asyncio.ensure_future(one.abort.wait())
     left = 0 if start_there else timeout_s
     try:
-        # The clock stops while a permission prompt waits for the user.
+        # The clock stops while a permission prompt waits for the user. Short slices: one that
+        # ends after the prompt closed counts whole, the time the prompt was open included.
         while left > 0 and not one.outcome.done() and not aborted.done():
-            start = loop.time()
-            await asyncio.wait({one.outcome, aborted}, timeout=min(left, 1.0), return_when=asyncio.FIRST_COMPLETED)
+            start = _clock()
+            await asyncio.wait({one.outcome, aborted}, timeout=min(left, 0.1), return_when=asyncio.FIRST_COMPLETED)
             if not one.paused():
-                left -= loop.time() - start
+                left -= _clock() - start
         if background is not None and not (one.outcome.done() or one.parsed.done() or aborted.done()):
             # Before it moves to the background, the worker's word that the code parsed: code that does
             # not fails here, in this call, not later as a failed background job.

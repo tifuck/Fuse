@@ -210,6 +210,13 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall:is([data-tool="search_replace"], [data-tool="write_file"]):not(.is-error) > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
   /* Opened, a failed call's error is the red text under it, not the cut copy on its line too. */
   & .chat-console-codecall.is-error:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { display: none; }
+  /* A failed script's source: numbered, the lines its trace passed through tinted, what was thrown in red under the line that threw it. */
+  & .chat-console-codecall .chat-console-lines.is-errsrc { display: block; overflow: visible; }
+  & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline { background: none; width: auto; min-width: 0; }
+  & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline .chat-console-nbody { color: var(--mist); white-space: pre-wrap; overflow-wrap: anywhere; }
+  & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline.is-errline { background: color-mix(in srgb, var(--fault) 14%, transparent); }
+  & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline.is-errnote .chat-console-nbody { color: var(--fault); }
+  & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline.is-errnote.is-quiet .chat-console-nbody { color: var(--tl-dim); }
   /* A failed call's error wraps at the pane's edge. */
   & .chat-console-codecall .chat-console-lines.is-error { display: block; overflow: visible; }
   & .chat-console-codecall .chat-console-lines.is-error .chat-console-stdout { width: auto; min-width: 0; }
