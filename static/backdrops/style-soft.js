@@ -186,9 +186,6 @@ function edgePoints(seed, n, yMax = 1) {
 // blurred copies, one tight and one wide, are the glow that fills the sky
 // around a curtain; stars are baked sharp.
 
-const RAY_W = 2048;
-const RAY_H = 256;
-const RAY_PAD = 96;
 
 // Periodic 1D value noise over [0, 1): `cells` lattice points, wrapping.
 function loop1(x, cells, seed) {
@@ -202,24 +199,30 @@ function loop1(x, cells, seed) {
 
 // Light at height p (0 at the lower edge, 1 at the top of the texture).
 // Channels may pass 1: the texture clips them, which whitens the hot foot.
+// A palette may add a third colour between foot and crown (mid).
 function emission(pal, p) {
   const on = ease(clamp01(p / 0.07));
   const body = on * (0.85 * Math.exp(-p * 12) + 0.85 * Math.exp(-p * pal.decay));
   const core = on * 0.9 * Math.exp(-p * 24);
   const crown = pal.crownA * Math.exp(-(((p - pal.crownAt) / pal.crownW) ** 2));
   const hem = (pal.hemA || 0) * Math.exp(-(((p - 0.012) / 0.02) ** 2));
+  const mid = (pal.midA || 0) * Math.exp(-(((p - pal.midAt) / pal.midW) ** 2));
   const hot = pal.core || [0.55, 1, 0.8];
-  return [0, 1, 2].map((i) => pal.foot[i] * body + hot[i] * core + pal.crown[i] * crown + pal.hem[i] * hem);
+  return [0, 1, 2].map((i) => pal.foot[i] * body + hot[i] * core + pal.crown[i] * crown + (pal.hem ? pal.hem[i] * hem : 0) + (pal.mid ? pal.mid[i] * mid : 0));
 }
 
-// Rays of varying strength and length across the texture, which wraps: the
-// last RAY_PAD columns repeat the first, so any slice up to that wide is whole.
+// Rays of varying strength and length across the texture, which wraps: its
+// last columns repeat the first, so any slice up to that pad wide is whole.
+// c.rw is the width that wraps. A picker card takes a quarter-size one.
 const rayTextures = new Map();
-function rayTexture(pal, seed) {
-  const id = JSON.stringify(pal) + seed;
+function rayTexture(pal, seed, small) {
+  const id = JSON.stringify(pal) + seed + (small ? "s" : "");
   if (rayTextures.has(id)) return rayTextures.get(id);
+  const RAY_W = small ? 1024 : 2048;
+  const RAY_H = small ? 128 : 256;
   const c = document.createElement("canvas");
-  c.width = RAY_W + RAY_PAD;
+  c.rw = RAY_W;
+  c.width = RAY_W + RAY_W / 16;
   c.height = RAY_H;
   const g = c.getContext("2d");
   const img = g.createImageData(c.width, RAY_H);
@@ -281,6 +284,9 @@ const ring = ({ r, a0, a1, fold = 0, ff = 1, fv = 0, wave = 0, wf = 1, wv = 0, p
 function curtain(s, g, c, k, t, o) {
   const { w, h, bx, by, xs, ys } = s;
   const n = c.n || 80;
+  const tex = s.tex[k];
+  const RAY_W = tex.rw;
+  const RAY_H = tex.height;
   for (let j = 0; j <= n; j += 1) {
     const p = c.path(j / n, t, s);
     xs[j] = p[0];
@@ -288,7 +294,7 @@ function curtain(s, g, c, k, t, o) {
   }
   const span = RAY_W * (c.rays || 1.2);
   const sw = span / n;
-  const off = t * 7 + k * 611;
+  const off = (t * 7 + k * 611) * (RAY_W / 2048);
   const [far, near] = c.near || [1, 1];
   for (let j = 0; j < n; j += 1) {
     const u = (j + 0.5) / n;
@@ -319,7 +325,7 @@ function curtain(s, g, c, k, t, o) {
     if (a < 0.008) continue;
     g.globalAlpha = Math.min(1, a * 1.2);
     g.setTransform((bx * (x1 - x0)) / sw, (by * (y1 - y0)) / sw, (-bx * vx) / RAY_H, (-by * vy) / RAY_H, bx * (x0 + vx), by * (y0 + vy));
-    g.drawImage(s.rays, wrap(off + (j / n) * span, RAY_W), 0, sw, RAY_H, 0, 0, sw, RAY_H);
+    g.drawImage(tex, wrap(off + (j / n) * span, RAY_W), 0, sw, RAY_H, 0, 0, sw, RAY_H);
   }
 }
 
@@ -412,7 +418,8 @@ function small(of, div) {
   return { c, g };
 }
 
-function auroraScene(o) {
+function auroraScene(given) {
+  const o = { horizonA: 0.28, stars: 480, calm: 0.8, bloom: 0.45, wide: 1.2, ...given };
   return {
     fps: 20,
     wallpaper: true,
@@ -436,7 +443,7 @@ function auroraScene(o) {
       s.wide = small(s.halo.c, 4);
       s.xs = new Float32Array(121);
       s.ys = new Float32Array(121);
-      s.rays = rayTexture(o.pal, o.seed);
+      s.tex = o.curtains.map((c) => rayTexture(c.pal || o.pal, o.seed, s.k < 1));
       s.twinkle = edgePoints(o.seed + 1, 8, 0.7);
       glow("#eef2ff");
     },
@@ -604,6 +611,181 @@ export const auroraswirl = auroraScene({
     { path: sweep({ x0: 1.3, x1: -0.2, y: 0.34, tilt: 0.06, fold: 0.025, ff: 3.5, fv: -0.004, wave: 0.07, wf: 0.9, wv: 0.005, ph: 4.4 }), hgt: 0.26, near: [0.6, 1], a: 0.5, patch: 5 },
     { path: sweep({ x0: -0.25, x1: 1.25, y: 0.56, tilt: -0.12, fold: 0.03, ff: 3, fv: 0.004, wave: 0.13, wf: 0.8, wv: 0.004, ph: 1.6 }), hgt: 0.55, near: [0.35, 1.2], a: 0.85, patch: 4, n: 120 },
   ],
+});
+
+// —— More auroras: other colours ——
+// Not what the sky does, but painted the same way: each is a palette (and a
+// sky tinted to suit it) on one of a few arrangements of curtains. A curtain
+// may carry a palette of its own, so two colours can cross.
+const flip = (p, m) => (m ? { ...p, x0: 1 - p.x0, x1: 1 - p.x1 } : p);
+const night = (a, b, c, d) => [[0, a], [0.5, b], [0.85, c], [1, d]];
+
+// One band from the far horizon rising to tower at the other side, a
+// fainter one behind it.
+const rise = (q, m, pals = []) => [
+  { path: sweep(flip({ x0: 1.2, x1: -0.15, y: 0.34, tilt: -0.14, fold: 0.03, ff: 2.2, fv: -0.004, wave: 0.045, wf: 1.3, wv: 0.007, ph: 2.3 + q }, m)), hgt: 0.34, near: [0.5, 1.1], a: 0.55, patch: 5, pal: pals[1] },
+  { path: sweep(flip({ x0: -0.18, x1: 1.16, y: 0.64, tilt: -0.3, sag: 0.03, fold: 0.045, ff: 2.4, fv: 0.004, wave: 0.03, wf: 1.2, wv: 0.006, ph: 0.4 + q }, m)), hgt: 0.6, near: [0.22, 1.25], a: 1, patch: 4, n: 110, pal: pals[0] },
+];
+// Tall rays over most of the sky.
+const tall = (q, m) => [
+  { path: sweep(flip({ x0: 1.25, x1: 0.1, y: 0.52, tilt: -0.08, fold: 0.03, ff: 2, fv: 0.003, wave: 0.015, wf: 1.3, wv: 0.005, ph: 5 + q }, m)), hgt: 0.7, near: [0.6, 1], a: 0.5, patch: 3 },
+  { path: sweep(flip({ x0: -0.2, x1: 1.2, y: 0.7, tilt: -0.16, fold: 0.04, ff: 2.6, fv: 0.004, wave: 0.025, wf: 1.3, wv: 0.006, ph: 0.9 + q }, m)), hgt: 0.85, near: [0.45, 1.2], a: 0.85, patch: 4, n: 110 },
+];
+// Two quiet arcs with short rays.
+const arcs = (q) => [
+  { path: sweep({ x0: -0.1, x1: 1.1, y: 0.5, sag: 0.13, fold: 0.012, ff: 2.4, fv: -0.003, wave: 0.012, wf: 1.7, wv: 0.007, ph: 3.5 + q }), hgt: 0.17, a: 0.75, patch: 5, rays: 1.6 },
+  { path: sweep({ x0: -0.1, x1: 1.1, y: 0.33, sag: 0.16, fold: 0.015, ff: 2, fv: 0.003, wave: 0.015, wf: 1.4, wv: 0.006, ph: 1.2 + q }), hgt: 0.24, a: 1, patch: 4, rays: 1.6 },
+];
+// A glow low along the horizon.
+const low = (q, m) => [
+  { path: sweep(flip({ x0: -0.1, x1: 1.1, y: 0.9, fold: 0.03, ff: 2, fv: -0.003, wave: 0.008, wf: 1.2, wv: 0.005, ph: 3.3 + q }, m)), hgt: 0.3, a: 0.6, patch: 3 },
+  { path: sweep(flip({ x0: -0.15, x1: 1.15, y: 0.8, tilt: -0.07, sag: 0.03, fold: 0.035, ff: 2.6, fv: 0.004, wave: 0.012, wf: 1.4, wv: 0.006, ph: 0.8 + q }, m)), hgt: 0.5, near: [0.6, 1.15], a: 0.95, patch: 4 },
+];
+// A long S across the sky.
+const swirl = (q, m) => [
+  { path: sweep(flip({ x0: 1.3, x1: -0.2, y: 0.34, tilt: 0.06, fold: 0.025, ff: 3.5, fv: -0.004, wave: 0.07, wf: 0.9, wv: 0.005, ph: 4.4 + q }, m)), hgt: 0.26, near: [0.6, 1], a: 0.5, patch: 5 },
+  { path: sweep(flip({ x0: -0.25, x1: 1.25, y: 0.56, tilt: -0.12, fold: 0.03, ff: 3, fv: 0.004, wave: 0.13, wf: 0.8, wv: 0.004, ph: 1.6 + q }, m)), hgt: 0.55, near: [0.35, 1.2], a: 0.85, patch: 4, n: 120 },
+];
+// Curtains ringing a pole above the screen, their rays converging on it.
+const rings = (pole, q) => [
+  { path: ring({ r: 1.34, a0: 0.08, a1: 0.42, fold: 0.008, ff: 2, fv: 0.003, wave: 0.02, wf: 1.2, wv: 0.005, ph: 4.4 + q }, pole), hgt: 0.55, a: 0.4, patch: 3 },
+  { path: ring({ r: 0.95, a0: 0.24, a1: 0.5, fold: 0.01, ff: 2.5, fv: -0.004, wave: 0.03, wf: 1.6, wv: 0.007, ph: 2.2 + q }, pole), hgt: 0.6, a: 0.4, patch: 4 },
+  { path: ring({ r: 1.12, a0: 0.47, a1: 0.03, fold: 0.012, ff: 3, fv: 0.004, wave: 0.03, wf: 2, wv: 0.006, ph: 0.5 + q }, pole), hgt: 0.78, a: 0.85, patch: 5, n: 120 },
+];
+// Two bands of different colours crossing mid-sky.
+const cross = (q, [a, b]) => [
+  { path: sweep({ x0: 1.18, x1: -0.16, y: 0.52, tilt: -0.3, fold: 0.035, ff: 2.3, fv: -0.004, wave: 0.03, wf: 1.3, wv: 0.006, ph: 3.4 + q }), hgt: 0.5, near: [0.4, 1.15], a: 0.85, patch: 5, n: 100, pal: b },
+  { path: sweep({ x0: -0.16, x1: 1.18, y: 0.56, tilt: -0.34, fold: 0.04, ff: 2.5, fv: 0.004, wave: 0.03, wf: 1.2, wv: 0.006, ph: 0.6 + q }), hgt: 0.55, near: [0.35, 1.2], a: 0.95, patch: 4, n: 110, pal: a },
+];
+const ROSE = { foot: [1, 0.12, 0.5], core: [1, 0.6, 0.8], decay: 3, crown: [0.5, 0.2, 1], crownAt: 0.6, crownW: 0.28, crownA: 0.8 };
+const AZURE = { foot: [0.12, 0.5, 1], core: [0.6, 0.9, 1], decay: 3, crown: [0.3, 0.2, 1], crownAt: 0.6, crownW: 0.28, crownA: 0.7 };
+
+// Pink curtains under violet crowns.
+export const aurorarose = auroraScene({
+  seed: 708,
+  sky: night("#08030c", "#12061a", "#1c0a24", "#26102c"),
+  horizon: "#a02a6a",
+  pal: ROSE,
+  curtains: rise(1.3, true),
+});
+
+// An amber S burning to red at its tips.
+export const auroragold = auroraScene({
+  seed: 709,
+  sky: night("#05040a", "#0c0a14", "#16101a", "#22161c"),
+  horizon: "#a0601c",
+  pal: { foot: [1, 0.62, 0.08], core: [1, 0.9, 0.5], decay: 3.2, crown: [1, 0.15, 0.1], crownAt: 0.6, crownW: 0.26, crownA: 0.7 },
+  curtains: swirl(2.2, true),
+});
+
+// White-blue light in a cold sky.
+export const auroraice = auroraScene({
+  seed: 710,
+  sky: night("#02050c", "#06101e", "#0a1c2e", "#10283a"),
+  horizon: "#3a8ab0",
+  pal: { foot: [0.45, 0.85, 1], core: [0.9, 1, 1], decay: 3.4, crown: [0.25, 0.4, 1], crownAt: 0.58, crownW: 0.3, crownA: 0.6 },
+  curtains: rise(3.1, false),
+});
+
+// Overhead in purple: violet rays meeting in blue, a pink fringe below.
+const ZENITH = [0.5, -0.32];
+export const auroraviolet = auroraScene({
+  seed: 711,
+  sky: night("#05030e", "#0a0720", "#100c30", "#18123c"),
+  horizon: "#5a32b0",
+  pole: ZENITH,
+  pal: { foot: [0.55, 0.2, 1], core: [0.85, 0.65, 1], decay: 3, crown: [0.15, 0.3, 1], crownAt: 0.6, crownW: 0.28, crownA: 0.7, hem: [1, 0.2, 0.7], hemA: 0.35 },
+  curtains: rings(ZENITH, 1.9),
+});
+
+// Tall rays in dusk colours: orange at the foot, magenta, then purple.
+export const aurorasunset = auroraScene({
+  seed: 712,
+  sky: night("#06030c", "#100618", "#1c0a20", "#2a1024"),
+  horizon: "#b04a3a",
+  pal: { foot: [1, 0.42, 0.08], core: [1, 0.8, 0.45], decay: 7, mid: [1, 0.1, 0.45], midAt: 0.3, midW: 0.16, midA: 0.75, crown: [0.45, 0.15, 1], crownAt: 0.62, crownW: 0.24, crownA: 0.8 },
+  curtains: tall(3.3, false),
+});
+
+// Tall green rays crowned in gold.
+export const auroraemerald = auroraScene({
+  seed: 713,
+  sky: night("#020608", "#051210", "#081c18", "#0c2a20"),
+  horizon: "#3a8a3a",
+  pal: { foot: [0.06, 1, 0.4], decay: 5, crown: [1, 0.7, 0.1], crownAt: 0.56, crownW: 0.26, crownA: 0.8 },
+  curtains: tall(1.7, true),
+});
+
+// Deep blue arcs with a cyan foot across the Milky Way.
+export const aurorasapphire = auroraScene({
+  seed: 714,
+  sky: night("#02030c", "#040818", "#060e26", "#091630"),
+  horizon: "#2a4ab0",
+  horizonA: 0.2,
+  stars: 400,
+  milky: { x0: 0.98, y0: 1.1, x1: 0.02, y1: -0.1, wd: 0.07, a: 0.55 },
+  pal: { foot: [0.08, 0.3, 1], core: [0.3, 0.9, 1], decay: 3.4, crown: [0.3, 0.12, 0.9], crownAt: 0.62, crownW: 0.26, crownA: 0.7 },
+  curtains: arcs(2),
+});
+
+// A fan from the upper left: teal, green, then royal purple.
+const UPLEFT = [0.14, -0.3];
+export const aurorapeacock = auroraScene({
+  seed: 715,
+  sky: night("#02050c", "#04101c", "#061c2a", "#0a2834"),
+  horizon: "#1a808a",
+  pole: UPLEFT,
+  pal: { foot: [0.02, 0.68, 0.58], core: [0.25, 0.75, 0.68], decay: 6, mid: [0.1, 0.9, 0.3], midAt: 0.3, midW: 0.15, midA: 0.5, crown: [0.5, 0.15, 0.95], crownAt: 0.64, crownW: 0.24, crownA: 0.85 },
+  curtains: rings(UPLEFT, 0.8),
+});
+
+// A pink band and a blue one crossing.
+export const auroratwin = auroraScene({
+  seed: 716,
+  sky: night("#05030e", "#0a0820", "#100e2e", "#181638"),
+  horizon: "#6a4ab0",
+  pal: ROSE,
+  curtains: cross(0, [ROSE, AZURE]),
+});
+
+// A red glow low on the horizon, orange where it is hottest.
+export const auroraember = auroraScene({
+  seed: 717,
+  sky: night("#060204", "#0e0406", "#18070a", "#240a0c"),
+  horizon: "#b0321c",
+  horizonA: 0.36,
+  pal: { foot: [1, 0.16, 0.06], core: [1, 0.6, 0.25], decay: 4, crown: [0.6, 0.03, 0.12], crownAt: 0.5, crownW: 0.3, crownA: 0.8 },
+  curtains: low(4.1, true),
+});
+
+// A fan from the upper right: aqua turning lime.
+const UPRIGHT = [0.86, -0.3];
+export const auroralagoon = auroraScene({
+  seed: 718,
+  sky: night("#01060a", "#031418", "#052224", "#082e2c"),
+  horizon: "#1c9a7a",
+  pole: UPRIGHT,
+  pal: { foot: [0.05, 0.8, 0.62], core: [0.5, 1, 0.6], decay: 3, crown: [0.45, 0.85, 0.1], crownAt: 0.58, crownW: 0.28, crownA: 0.7 },
+  curtains: rings(UPRIGHT, 2.9),
+});
+
+// Peach at the foot, pink above it, indigo at the top.
+export const auroratwilight = auroraScene({
+  seed: 719,
+  sky: night("#05040e", "#0c0a20", "#16102e", "#221838"),
+  horizon: "#b05a6a",
+  pal: { foot: [1, 0.55, 0.35], core: [1, 0.85, 0.7], decay: 7, mid: [1, 0.2, 0.55], midAt: 0.32, midW: 0.16, midA: 0.7, crown: [0.25, 0.2, 0.9], crownAt: 0.64, crownW: 0.24, crownA: 0.85 },
+  curtains: swirl(0.7, false),
+});
+
+// Two crossing bands, each green at the foot, blue above it, magenta on top.
+const PRISM = { foot: [0.08, 1, 0.4], decay: 8, mid: [0.15, 0.5, 1], midAt: 0.32, midW: 0.16, midA: 0.8, crown: [1, 0.15, 0.7], crownAt: 0.64, crownW: 0.24, crownA: 0.85 };
+export const auroraprism = auroraScene({
+  seed: 720,
+  sky: night("#03040c", "#060918", "#0a1024", "#0f172e"),
+  horizon: "#3a5ab0",
+  pal: PRISM,
+  curtains: cross(2.5, [PRISM, PRISM]),
 });
 
 // —— Nebula ——
