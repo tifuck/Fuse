@@ -188,7 +188,8 @@ millisecond per frame at 1440×900 in headless Chromium.
 Wallpapers paint an opaque, full-colour background of their own. `engine.js`
 `sync()` stamps `data-wallpaper` on the scene whenever the active kind has a
 `spec`, and `chat-design.css` shows `.chat-scene[data-wallpaper]` canvases at
-`0.45 + Intensity` (0.57–1 over the 12–55 % range) with no centre mask and no
+`0.45 + Intensity` (0.57–1 over the 12–55 % range; below 12 % it fades
+linearly to 0 at 0 %) with no centre mask and no
 veil, so no CSS lists wallpaper keys.
 
 ## Scheme and themes

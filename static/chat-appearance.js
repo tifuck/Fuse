@@ -195,7 +195,7 @@
   const SIZE_MIN = 30;
   const SIZE_MAX = 130;
   const SIZE_DEFAULT = 100;
-  const STRENGTH_MIN = 12;
+  const STRENGTH_MIN = 0;
   const STRENGTH_MAX = 55;
   const STRENGTH_DEFAULT = 28;
   const html = document.documentElement;
