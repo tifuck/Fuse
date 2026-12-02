@@ -408,11 +408,15 @@ def _visible(sources: list[Source], user_id: int | None, results: list[list[str]
     """What this user lists from each source: what they could run, minus the
     models they turned off on Sources."""
     from ..providers import model_prefs
+    from . import pool_policy
 
     out = []
     for s, names in zip(sources, results):
         spec = registry.get(s.type_id)
         names = spec.listable(names, user_id) if spec and spec.listable else names
+        only = pool_policy.shared_models(s.type_id, user_id) if spec and spec.pool else None
+        if only is not None:
+            names = [name for name in names if name in only]
         out.append(model_prefs.visible(s.type_id, user_id, names))
     return out
 

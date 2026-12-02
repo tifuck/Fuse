@@ -32,7 +32,7 @@ from .sources import (
     read_credentials,
     union_names,
 )
-from .sources import pool_pick
+from .sources import pool_pick, pool_policy
 from .sources.base import ChatResult
 from .sources import openrouter as openrouter_mod
 from .sources import explabs as explabs_mod
@@ -298,14 +298,16 @@ def _validate_reasoning(body: dict) -> None:
 
 
 async def _run_chat(src, body: dict, user_id: int, session_id: str | None = None, affinity_id: str | None = None,
-                    *, mask: bool = True):
+                    *, mask: bool = True, model: str = ""):
     if mask:
         # The provider door (app/secret_guard.py): every attempt and retry
         # passes here last, so no caller can send a protected value in clear.
         from . import secret_guard
 
         body = await secret_guard.outbound(user_id, body)
-    return await src.chat(body, session_id=session_id, user_id=user_id, affinity_id=affinity_id)
+    # model: the public id asked for, which lent accounts' terms name.
+    with pool_policy.request(model):
+        return await src.chat(body, session_id=session_id, user_id=user_id, affinity_id=affinity_id)
 
 
 def _record_attempts(result, user, src, upstream: str, requested_model: str) -> None:
@@ -749,7 +751,7 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
     while True:
         try:
             result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
-                                     mask=not request.scope.get("fuse_secret_exempt"))
+                                     mask=not request.scope.get("fuse_secret_exempt"), model=requested)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

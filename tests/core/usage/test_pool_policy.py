@@ -1,13 +1,15 @@
 """Which shared accounts a caller may be routed onto: each donor's share
-level (everyone / contributors / private), each caller's use (pool / mine),
-the admin's Shared and Open access switches, and per-user account choices.
+level (platform / everyone / contributors / picked / private) and terms
+(models, daily caps, stop-at usage, per-account rules), each caller's use
+(pool / mine), the admin's Shared, Open access and Everyone-on-Fuse
+switches, and per-user account choices.
 """
 import json
 
 import pytest
 
 from app import db
-from app.sources import devin, grok, pool_policy, zai
+from app.sources import devin, grok, pool_pick, pool_policy, zai
 from tests.core.usage._support import grok_extra, pool_account, pool_rows, user
 
 ZAI = {"api_key": "zk", "billing": {"plan_type": "pro"}}
@@ -27,7 +29,7 @@ def test_defaults_share_with_everyone_except_pay_as_you_go_pools(people):
     _donor, alice, _bob = people
     for kind in pool_policy.POOL_KINDS:
         share = "private" if kind == "refuseless" else "everyone"
-        assert pool_policy.admin_policy(kind) == {"pool_shared": True, "open_access": False}
+        assert pool_policy.admin_policy(kind) == {"pool_shared": True, "open_access": False, "allow_platform": True}
         assert pool_policy.user_pref(alice, kind) == {"share": share, "use": "pool"}
         assert pool_policy.uses_shared_pool(alice, kind) is (share != "private")
 
@@ -221,6 +223,106 @@ def test_a_share_read_that_raced_a_pref_write_is_not_cached(people, monkeypatch)
     monkeypatch.setattr(pool_policy.db, "fetchall", stale_then_write)
     assert pool_policy.share_level("grok", donor) == "everyone"  # read before the write
     assert pool_policy.share_level("grok", donor) == "private"
+
+
+def test_platform_sharing_admits_users_with_no_pool_access_onto_those_accounts_only(people):
+    donor, alice, bob = people
+    lent = pool_account("devin", donor, DEVIN)
+    pooled = pool_account("devin", alice, DEVIN)
+    assert not devin.user_has_devin(bob)
+
+    pool_policy.set_user_pref(donor, "devin", share="platform")
+
+    assert devin.devin_access_state(bob) == {"ok": True, "reason": "shared"}
+    # Alice shares with people who have pool access; Bob has it only through the donor.
+    assert _visible(bob, "devin") == {lent}
+    assert _visible(alice, "devin") == {lent, pooled}
+    assert pool_policy.contributes(donor, "devin")
+
+    pool_policy.set_admin_policy("devin", pool_shared=True, open_access=False, allow_platform=False)
+    assert not devin.user_has_devin(bob)
+    assert lent in _visible(alice, "devin")  # reads as "everyone" then
+
+
+def test_picked_sharing_admits_only_the_people_named(people):
+    donor, alice, bob = people
+    lent = pool_account("devin", donor, DEVIN)
+    pool_policy.set_user_pref(donor, "devin", share="picked")
+    pool_policy.set_lending(donor, "devin", {"picked": [bob]}, {})
+
+    assert devin.user_has_devin(bob) and _visible(bob, "devin") == {lent}
+    assert not devin.user_has_devin(alice) and _visible(None, "devin") == set()
+    assert not pool_policy.contributes(donor, "devin")  # lending to a few is not sharing with the pool
+
+
+def test_an_accounts_own_rule_replaces_the_pool_wide_one(people):
+    donor, alice, _bob = people
+    first = pool_account("grok", donor, grok_extra(10))
+    second = pool_account("grok", donor, grok_extra(10))
+    pool_account("grok", alice, grok_extra(10))
+
+    pool_policy.set_lending(donor, "grok", {}, {second: {"share": "private"}})
+
+    assert first in _visible(alice) and second not in _visible(alice)
+    assert pool_policy.account_share("grok", next(r for r in pool_rows("grok") if r["id"] == second)) == "private"
+    with pytest.raises(ValueError):
+        pool_policy.set_lending(donor, "nope", {}, {})
+
+
+def _use(cred, who, tokens):
+    db.execute("INSERT INTO usage_events (user_id, source_id, credential_id, model, total_tokens, created_at)"
+               " VALUES (?,?,?,?,?,?)", (who, pool_policy.source_id("grok"), cred, "grok-4", tokens, db.now()))
+    pool_policy._use_cache.clear()
+
+
+def test_a_requests_model_and_daily_caps_decide_which_lent_accounts_serve_it(people):
+    donor, alice, bob = people
+    lent = pool_account("grok", donor, grok_extra(10))
+    pool_account("grok", alice, grok_extra(10))
+    pool_account("grok", bob, grok_extra(10))
+    pool_policy.set_lending(donor, "grok", {"models": ["grok-4"], "caps": {"person": 100, "total": 150},
+                                            "stop_at": 80}, {})
+
+    with pool_policy.request("grok-3"):
+        assert lent not in _visible(alice) and pool_policy.skipped() == {"model"}
+    with pool_policy.request("grok-4"):
+        assert lent in _visible(alice) and pool_policy.stop_at(lent) == 80
+    assert lent in _visible(alice)  # outside a request the terms do not narrow it
+
+    _use(lent, alice, 100)
+    _use(lent, donor, 1000)  # the owner's own use never counts
+    with pool_policy.request("grok-4"):
+        assert lent not in _visible(alice) and pool_policy.skipped() == {"capped"}
+        assert lent in _visible(bob)
+    _use(lent, bob, 50)
+    with pool_policy.request("grok-4"):
+        assert lent not in _visible(bob)
+
+
+def test_a_lent_account_past_its_stop_at_usage_serves_only_its_owner(people):
+    donor, alice, _bob = people
+    pool_account("grok", donor, grok_extra(85))
+    pool_policy.set_lending(donor, "grok", {"stop_at": 80}, {})
+    rows = pool_rows("grok")
+
+    with pool_policy.request("grok-4"):
+        why = []
+        assert pool_pick.pick_account(pool_policy.filter_credentials(rows, "grok", alice), kind="grok",
+                                      owner_id=alice, why=why) is None
+        assert pool_pick.explain_empty("grok", why).status == 429
+        assert pool_pick.pick_account(rows, kind="grok", owner_id=donor) is not None
+
+
+def test_borrowers_list_only_the_models_lent_to_them(people):
+    donor, alice, bob = people
+    pool_account("grok", donor, grok_extra(10))
+    assert pool_policy.shared_models("grok", bob) is None
+
+    pool_policy.set_lending(donor, "grok", {"models": ["grok-4"]}, {})
+
+    assert pool_policy.shared_models("grok", bob) == {"grok-4"}
+    pool_account("grok", alice, grok_extra(10))
+    assert pool_policy.shared_models("grok", alice) is None  # her own account runs every model
 
 
 def test_turning_a_usage_guard_off_releases_every_held_account(people):

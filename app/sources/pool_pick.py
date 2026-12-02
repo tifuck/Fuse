@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from .. import accounts, db, provider_errors
 from ..crypto import DecryptionError
+from . import pool_policy
 from .base import ChatResult
 
 logger = logging.getLogger(__name__)
@@ -540,6 +541,11 @@ def pick_account(
             pct = kimi_usage_percent(extra)
         else:
             pct = grok_usage_percent(cred, extra)
+        stop = None if mine else pool_policy.stop_at(cid)
+        if stop is not None and pct is not None and pct >= stop:
+            if why is not None:
+                why.append((cred, "reserved"))
+            continue
         if no_plan is not None and no_plan(cred, extra):
             tier = _TIER_NO_PLAN
         elif pct is not None and pct >= USAGE_BUSY:
@@ -635,6 +641,16 @@ def explain_empty(kind: str, why: list, *, model: str = "", user_id: int | None 
     """
     name = provider_errors.label(kind)
     if not why:
+        left_out = pool_policy.skipped()
+        if "capped" in left_out:
+            midnight = (int(time.time()) // 86400 + 1) * 86400
+            return ChatResult(status=429, model=model, body={"error": {
+                "message": f"You reached the daily limit the owners of the {name} accounts you can use set for others.",
+                "code": "usage_limit_reached", "resets_at": midnight}})
+        if "model" in left_out:
+            return ChatResult(status=403, model=model, body={"error": {
+                "message": f"The {name} accounts you can use are not shared for {model or 'this model'}.",
+                "code": "model_not_shared"}})
         return ChatResult(status=403, model=model, body={"error": {
             "message": f"No {name} account in the pool is available to you.", "type": "permission_error"}})
     timed = []
@@ -666,6 +682,10 @@ def explain_empty(kind: str, why: list, *, model: str = "", user_id: int | None 
         return ChatResult(status=429, model=model, body={"error": {
             "message": f"The {name} accounts you can use are held for their owners, whose plan usage rose outside Fuse.",
             "code": "usage_limit_reached", "resets_at": int(until)}})
+    if any(reason == "reserved" for _, reason in why):
+        return ChatResult(status=429, model=model, body={"error": {
+            "message": f"The {name} accounts you can use are kept for their owners: each reached the plan usage its owner stops lending at.",
+            "code": "usage_limit_reached"}})
     if any(reason == "plan" for _, reason in why):
         return ChatResult(status=403, model=model, body={"error": {
             "message": f"None of the {name} accounts you can use has a plan that includes {model or 'this model'}.",
