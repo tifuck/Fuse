@@ -87,14 +87,16 @@ def build_id(version: str | None = None) -> str:
 
 def user_agent(version: str | None = None, *, auth_method: str = "consumer") -> str:
     """The CLI's User-Agent, byte for byte: `antigravity/cli/<v> (aidev_client;
-    os_type=<os>; arch=<arch>; cl=<build>; auth_method=<method>)`."""
+    os_type=<os>; arch=<arch>; cl=<build>; auth_method=<method>)`. Its
+    unauthenticated reads (the plugin marketplace) send it without
+    auth_method (auth_method="")."""
     system = platform.system().lower()
     os_type = {"linux": "linux", "darwin": "darwin", "windows": "windows"}.get(system, system or "linux")
     machine = platform.machine().lower()
     arch = "arm64" if machine in ("aarch64", "arm64") else "amd64"
     return (
         f"antigravity/cli/{version or current_version()} (aidev_client; os_type={os_type}; arch={arch}; "
-        f"cl={build_id(version)}; auth_method={auth_method})"
+        f"cl={build_id(version)}" + (f"; auth_method={auth_method})" if auth_method else ")")
     )
 
 
@@ -111,7 +113,10 @@ async def refresh_due() -> None:
         url = f"{MANIFEST_BASE}/{_platform()}.json"
         try:
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-                response = await client.get(url)
+                # As the CLI's updater asks: Go's own headers, nothing of httpx's.
+                request = client.build_request("GET", url)
+                request.headers = httpx.Headers([("Host", httpx.URL(url).host), ("User-Agent", GO_USER_AGENT), ("Accept-Encoding", "gzip")])
+                response = await client.send(request)
                 response.raise_for_status()
                 version = (response.json() or {}).get("version")
                 if not _valid(version):
