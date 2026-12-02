@@ -74,8 +74,8 @@
         <span class="share-input"><input type="text" name="{{ prefix }}cap_total" value="{{ t.cap_total }}" placeholder="No limit" inputmode="text" autocomplete="off" spellcheck="false" data-share-term><small>tokens</small></span>
       </label>
       <label class="share-field">
-        <span>Stop lending at</span>
-        <span class="share-input"><input type="text" name="{{ prefix }}stop_at" value="{{ t.stop_at }}" placeholder="100" inputmode="numeric" autocomplete="off" data-share-term><small>% of the plan</small></span>
+        <span>Stop at plan usage</span>
+        <span class="share-input"><input type="text" name="{{ prefix }}stop_at" value="{{ t.stop_at }}" placeholder="100" inputmode="numeric" autocomplete="off" data-share-term><small>%</small></span>
       </label>
     </div>
     <p class="share-note">Write tokens as 250k or 2M; days reset at 00:00 UTC. Others stop using {{ 'it' if prefix else 'an account' }} once its busiest plan window passes the percent{{ '' if prefix else ', so the rest stays yours' }}. Your own use never counts.</p>
