@@ -164,7 +164,8 @@ label.share-option:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
 .share-terms-sum { min-width: 0; overflow: hidden; color: var(--mute); font: 0.72rem/1.3 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .share-terms-body { display: grid; gap: 0.85rem; padding: 0 0.75rem 0.85rem; }
 .share-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 0.6rem; }
-label.share-field { display: grid; gap: 0.3rem; margin: 0; min-width: 0; color: var(--mute); font-size: var(--fs-sm); }
+label.share-field { display: grid; grid-template-rows: 1fr auto; gap: 0.3rem; margin: 0; min-width: 0; color: var(--mute); font-size: var(--fs-sm); }
+label.share-field > span:first-child { align-self: end; }
 .share-input {
   display: flex;
   align-items: center;
@@ -176,7 +177,7 @@ label.share-field { display: grid; gap: 0.3rem; margin: 0; min-width: 0; color: 
   background: var(--raise);
 }
 .share-input:focus-within { border-color: color-mix(in srgb, var(--brass) 55%, transparent); }
-.share-input input {
+.share-input input[type="text"] {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -185,6 +186,8 @@ label.share-field { display: grid; gap: 0.3rem; margin: 0; min-width: 0; color: 
   color: var(--mist);
   background: transparent;
   border: 0;
+  border-radius: 0;
+  box-shadow: none;
   outline: 0;
   font: 500 var(--fs-md)/1 var(--mono);
 }
@@ -203,7 +206,7 @@ ul.share-model-list {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
-.share-model-list label { display: flex; align-items: center; gap: 0.5rem; min-height: 2rem; margin: 0; cursor: pointer; }
+.share-model-list label { display: flex; flex-direction: row; align-items: center; gap: 0.5rem; min-height: 2rem; margin: 0; cursor: pointer; }
 .share-model-list input { width: 0.95rem; height: 0.95rem; margin: 0; flex-shrink: 0; accent-color: var(--brass); }
 .share-model-list span { min-width: 0; overflow: hidden; font: 0.74rem/1.3 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .share-rule { display: grid; gap: 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: var(--radius-md); }

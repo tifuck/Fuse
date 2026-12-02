@@ -565,7 +565,7 @@
         h("span", { class: "share-input" }, input, h("small", { text: "tokens" })))];
     };
     const [person, personField] = field("Per person, per day", t.cap_person);
-    const [total, totalField] = field("Everyone together, per day", t.cap_total);
+    const [total, totalField] = field("All together, per day", t.cap_total);
     const name = "ep-models-" + v.id;
     const radio = (value, text) => h("label", {}, h("input", { type: "radio", name, value, checked: (value === "some") === saved.length > 0 }), text);
     const list = h("ul", { class: "share-model-list" });
