@@ -537,7 +537,9 @@ function scriptRowHtml(item, live, openMap) {
       const k = deps.toolKey(c.trace, c.index);
       rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
-    if (parts.code && parts.result.trim()) rows.push(resultRowHtml(trace, parts, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
+    // When a call itself failed, the error is that call's: not printed again.
+    const callFailed = presentation.failed && calls.some((c) => ["error", "warning"].includes(deps.toolPresentation(c.trace, live).state));
+    if (parts.code && parts.result.trim() && !callFailed) rows.push(resultRowHtml(trace, parts, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
     // A description reads as a sentence, like a described command's.
     // One the step gate held back says it did not run.
     const said = (trace.description ? deps.rowSentence(deps.ccFlat(trace.description), presentation, false, Boolean(notRun)) : null)

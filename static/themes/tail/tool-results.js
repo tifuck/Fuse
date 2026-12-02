@@ -375,7 +375,8 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
         ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
       const head = `${deps.consoleCallHtml({ ...c.trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || consoleStatusHtml(meta)}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
-      const body = (command ? consoleCommandHtml(c.trace) : "") + consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, p.failed, p.running);
+      const detail = consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, p.failed, p.running);
+      const body = (command ? consoleCommandHtml(c.trace) : "") + (p.failed ? detail.replace(/^<pre class="[^"]*">([\s\S]*)<\/pre>$/, '<div class="chat-console-lines is-error">$1</div>') : detail);
       return { key: c.key, head, body, state: p.state, tool: c.trace.name, title: command || c.trace.path || "" };
     };
     const items = [];
@@ -408,7 +409,8 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // and its console output: shown, not dropped. The row names it like a
     // call's result: a one-line value itself, else how long it is.
     const out = parts.result.trim();
-    if (parts.code && out) {
+    // When a call itself failed, the error is that call's: not printed again.
+    if (parts.code && out && !(failed && items.some((item) => ["error", "warning"].includes(item.state)))) {
       const lines = out.split("\n");
       const said = lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`;
       items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">${failed ? "error" : "returned"}</span><span class="chat-console-val">${deps.escapeHtml(said)}</span></span>`,
