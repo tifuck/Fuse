@@ -25,15 +25,13 @@
   // (scenes.js) is listed with an empty preview and draws nothing.
   const BACKDROPS = {
     none: { label: "None", hint: "Solid" },
-    aurora: { label: "Aurora", hint: "Green curtains · night sky", group: "aurora", style: "soft" },
-    auroracrimson: { label: "Crimson Aurora", hint: "Red storm · high sky", group: "aurora", style: "soft" },
+    aurora: { label: "Aurora", hint: "Green curtains · folded arc", group: "aurora", style: "soft" },
+    auroracrimson: { label: "Crimson Aurora", hint: "Red storm · tall rays", group: "aurora", style: "soft" },
     auroracorona: { label: "Aurora Corona", hint: "Overhead · converging rays", group: "aurora", style: "soft" },
-    aurorabands: { label: "Aurora Ribbons", hint: "Violet bands · Milky Way", group: "aurora", style: "soft" },
-    auroraorbit: { label: "Aurora from Orbit", hint: "Planet limb · auroral oval", group: "aurora", style: "soft" },
-    auroralake: { label: "Aurora Lake", hint: "Mountains · mirrored sky", group: "aurora", style: "layered" },
-    auroraridge: { label: "Aurora Ridge", hint: "Pine ridges · wide arc", group: "aurora", style: "layered" },
-    auroraveil: { label: "Aurora Veil", hint: "Fine rays · cyan", group: "aurora", style: "line" },
-    aurorastipple: { label: "Aurora Stipple", hint: "Dotted curtains · teal", group: "aurora", style: "dots" },
+    aurorabands: { label: "Aurora Ribbons", hint: "Twin arcs · Milky Way", group: "aurora", style: "soft" },
+    aurorasunlit: { label: "Sunlit Aurora", hint: "Violet crown · pink hem", group: "aurora", style: "soft" },
+    auroramilkyway: { label: "Aurora and Milky Way", hint: "Low glow · galactic arch", group: "aurora", style: "soft" },
+    auroraswirl: { label: "Aurora Swirl", hint: "Teal S-curve · deep sky", group: "aurora", style: "soft" },
     nebula: { label: "Nebula", hint: "Violet dust · faint stars", group: "space", style: "soft" },
     abyss: { label: "Abyss", hint: "Deep water · light shafts", group: "water", style: "soft" },
     aura: { label: "Aura", hint: "Drifting colour · indigo", group: "abstract", style: "soft" },
@@ -68,6 +66,7 @@
   // Saved choices from retired backdrops map to their nearest replacement
   // instead of silently switching the wallpaper off.
   const LEGACY_BACKDROPS = {
+    auroraorbit: "auroramilkyway", auroralake: "aurora", auroraridge: "aurora", auroraveil: "aurorasunlit", aurorastipple: "auroraswirl",
     fogpines: "pines", bamboo: "pines",
     waterfall: "ranges", sakura: "bloom", terraces: "dunes", meadow: "pollen", desert: "dunes", cliffs: "tide",
     deepsea: "abyss", harbor: "tide", rain: "rainfall", rooftops: "lanterns", circuit: "blueprint",
