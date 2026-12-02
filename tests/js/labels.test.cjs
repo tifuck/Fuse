@@ -388,8 +388,10 @@ test('a failed Console run_code drops its top-line error when opened and skips a
 
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
   assert.equal(scriptOnly.status, 'Error: SyntaxError on line 1');
-  assert.equal(scriptOnly.openStatus, undefined);
-  assert.match(scriptOnly.full, />Error<\/span>\(2 lines\)/);
+  // Opened, the error is one line, whole; the lines under it follow, with no Error(…) row.
+  assert.equal(scriptOnly.openStatus, 'Error: identical');
+  assert.doesNotMatch(scriptOnly.full, />Error<\/span>\(/);
+  assert.match(scriptOnly.full, /is-error">  at line 1</);
 });
 
 test('Console Open button keeps the arrow outside the mobile-hidden target word', async () => {
