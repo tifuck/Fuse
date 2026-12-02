@@ -201,9 +201,9 @@ def test_memory_exhaustion_says_memory_not_timeout():
 
 
 def test_memory_exhaustion_after_a_call_still_says_memory():
-    # The 1 s minimum timeout bounds the hang this bug causes.
+    # The timeout only bounds the hang this bug causes: memory runs out long before it.
     text, trace = run_code("await read_file('a');\nconst a = [];\nwhile (true) a.push(new Array(1e6).fill(1.5));",
-                           Runner(), timeout=1)
+                           Runner(), timeout=10)
     assert trace["kind"] == "memory" and "- read_file a: done" in text
 
 

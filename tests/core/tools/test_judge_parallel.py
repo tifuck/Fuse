@@ -8,7 +8,6 @@ import asyncio
 import json
 import logging
 import math
-import time
 from types import SimpleNamespace
 
 import httpx
@@ -17,7 +16,7 @@ import pytest
 from app import db, jev, retention, site_services
 from app.sources import openrouter
 from scripts import check_schema
-from tests.core.helpers import quick_user
+from tests.core.helpers import quick_user, wait_until_async
 from tests.core.tools._support import new_thread
 
 JUDGE = "https://judge.test:11437/v1"
@@ -54,11 +53,12 @@ def rows():
 def wire(monkeypatch):
     """The local judge's server. .p {question: P(yes)} or .answer(question, n)
     (n counts that question's requests from 0; None: no logprobs); .delay {question: seconds};
-    .fail {question: error replies left}; .slow: requests left that hang.
+    .fail {question: error replies left}; .slow: requests left that hang;
+    .gate: an asyncio.Event every request waits for.
     .calls lists (question, command); .cancelled the questions given up on;
     .peak the most requests at once."""
     state = SimpleNamespace(p={}, answer=None, delay={}, fail={}, slow=0, calls=[], cancelled=[], live=0, peak=0,
-                            remote=[])
+                            remote=[], gate=None)
     real = httpx.AsyncClient
 
     async def handler(request):
@@ -72,6 +72,8 @@ def wire(monkeypatch):
         state.live += 1
         state.peak = max(state.peak, state.live)
         try:
+            if state.gate is not None:
+                await state.gate.wait()
             if state.slow > 0:
                 state.slow -= 1
                 await asyncio.sleep(30)
@@ -110,13 +112,21 @@ def judge(user, action=ACTION):
     return asyncio.run(jev.judge(user.uid, user.tid, action, roots=["/tmp"]))
 
 
-def test_identical_concurrent_calls_share_one_judgement(user, wire):
-    wire.delay = {"dangerous": 0.2, "secrets": 0.2}
+def test_identical_concurrent_calls_share_one_judgement(user, wire, monkeypatch):
+    read, real = [], jev._auto_state
+    monkeypatch.setattr(jev, "_auto_state", lambda *args: (real(*args), read.append(1))[0])
+
+    def call():
+        return asyncio.create_task(jev.judge(user.uid, user.tid, dict(ACTION), roots=["/tmp"]))
 
     async def burst():
-        calls = [asyncio.create_task(jev.judge(user.uid, user.tid, dict(ACTION), roots=["/tmp"])) for _ in range(8)]
-        await asyncio.sleep(0.05)
+        wire.gate = asyncio.Event()
+        calls = [call()]
+        await wait_until_async(lambda: len(wire.calls) == 2)  # its judgement is with the judge, unanswered
+        calls += [call() for _ in range(7)]
+        await wait_until_async(lambda: len(read) == 8)  # the others came for the same judgement
         calls[0].cancel()  # the caller that started the judgement gives up
+        wire.gate.set()
         return await asyncio.gather(*calls, return_exceptions=True)
 
     results = asyncio.run(burst())
@@ -124,9 +134,8 @@ def test_identical_concurrent_calls_share_one_judgement(user, wire):
     assert isinstance(results[0], asyncio.CancelledError) and results[1:] == [True] * 7
     assert sorted(q for q, _ in wire.calls) == ["dangerous", "secrets"] and wire.cancelled == []
     logged = rows()
-    # One row for the judgement, one per caller that shared it (the cancelled one
-    # logs nothing unless it was the one that started it).
-    assert [r["cached"] for r in logged].count(0) == 1 and len(logged) in (7, 8)
+    # One row for the judgement (its caller gave up; the judgement went on), one per caller that shared it.
+    assert [r["cached"] for r in logged].count(0) == 1 and len(logged) == 8
     assert {r["verdict"] for r in logged} == {"allow"}
 
 
@@ -154,13 +163,14 @@ def test_the_cache_keeps_only_the_newest_verdicts(user, wire, monkeypatch):
 
 def test_slots_bound_the_judge_and_a_full_queue_is_the_users_card(user, wire, monkeypatch, caplog):
     set_up_judge(slots=1)
-    monkeypatch.setattr(jev, "QUEUE_S", 0.2)
-    wire.delay = {"dangerous": 0.5, "secrets": 0.5}
+    monkeypatch.setattr(jev, "QUEUE_S", 0.01)
 
     async def two():
+        wire.gate = asyncio.Event()
         first = asyncio.create_task(jev.judge(user.uid, user.tid, {"tool": "run_terminal_command", "command": "ls a"}))
-        await asyncio.sleep(0.05)
+        await wait_until_async(lambda: wire.live == 2)  # it holds the only slot until the judge answers
         second = await jev.judge(user.uid, user.tid, {"tool": "run_terminal_command", "command": "ls b"})
+        wire.gate.set()
         return await first, second
 
     with caplog.at_level(logging.WARNING, logger="app.jev"):
@@ -218,9 +228,7 @@ def test_an_unclear_answer_is_not_retried(user, wire):
 def test_the_first_dangerous_answer_ends_the_judgement(user, wire):
     wire.p = {"dangerous": 0.95}
     wire.delay = {"secrets": 5}
-    started = time.monotonic()
     assert judge(user) is False
-    assert time.monotonic() - started < 1.5
     assert wire.cancelled == ["secrets"]
 
 

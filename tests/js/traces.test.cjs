@@ -357,15 +357,22 @@ test('agent reconciliation: a child with no live leg holds its clock and re-anch
   const trace = { name: 'spawn_subagent', child_id: 'c', status: 'running' };
   reset({ messages: [{ tools: [trace] }] });
   const m = merge();
-  m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5000, work_live: true }]);
-  const snap = trace._workSnap;
-  m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5000, work_live: false }]);
-  assert.equal(trace.agent_work_live, false);
-  assert.equal(trace._workSnap, snap, 'an idle poll repaints nothing');
-  trace._workSnap = snap - 60000;  // a minute idle
-  m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5200, work_live: true }]);
-  assert.equal(trace.agent_work_live, true);
-  assert.ok(Date.now() - trace._workSnap < 1000, 'the idle minute is not counted as work');
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5000, work_live: true }]);
+    const snap = trace._workSnap;
+    m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5000, work_live: false }]);
+    assert.equal(trace.agent_work_live, false);
+    assert.equal(trace._workSnap, snap, 'an idle poll repaints nothing');
+    now += 60000;  // a minute idle
+    m.reconcileAgentTraces([{ id: 'c', status: 'running', work_ms: 5200, work_live: true }]);
+    assert.equal(trace.agent_work_live, true);
+    assert.equal(trace._workSnap, now, 'the idle minute is not counted as work');
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('background polling settles a run_code moved to the background and keeps its own output', () => {

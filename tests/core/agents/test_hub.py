@@ -461,10 +461,9 @@ def test_a_new_call_during_a_hold_waits_no_longer_than_its_own_timeout(box):
         await wait_until_async(lambda: ws.jobs())
         await _hang_up(ws, task)
         assert (uid, hid) in agent_hub._held
-        started = asyncio.get_running_loop().time()
+        # The hold (60 s) and the reconnect wait (12 s) are both longer than the call's 1 s.
         with pytest.raises(AgentError, match="offline"):
-            await agent_hub.call(uid, hid, "read", {}, timeout=1)
-        assert asyncio.get_running_loop().time() - started < 3
+            await asyncio.wait_for(agent_hub.call(uid, hid, "read", {}, timeout=1), 5)
         parked.cancel()
         await asyncio.gather(parked, return_exceptions=True)
 

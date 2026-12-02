@@ -9,6 +9,8 @@
 | `scripts/test.sh changed [ref]` | the areas whose sources differ from `ref` (default `dev`), committed or not |
 
 Extra pytest arguments go after `--`; `JOBS=N` sets parallel workers (`0` = off).
+One run at a time: a second `scripts/test.sh` waits for the first (a lock on
+`/run/lock/fuse-test.lock`, which a merge into the dev tree takes too).
 
 ## Safety: tests never execute anything real
 

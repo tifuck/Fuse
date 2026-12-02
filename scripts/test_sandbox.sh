@@ -107,6 +107,13 @@ props=(
   -p RuntimeMaxSec=3600
 )
 
+# One test run at a time on this machine: runs share MariaDB's connections and
+# the CPUs, and tests with real deadlines fail under a second run's load. A
+# merge into the dev tree takes the same lock (flock /run/lock/fuse-test.lock
+# git ... merge), so the tree never changes under a running test.
+exec 9>/run/lock/fuse-test.lock
+flock -n 9 || { echo "test sandbox: waiting for another test run (or a merge) to finish" >&2; flock 9; }
+
 status=0
 systemd-run --wait --pipe --collect --quiet --service-type=exec --unit="$unit" "${props[@]}" "${env_args[@]}" \
   -- /bin/bash "$self" --inside "$@" || status=$?

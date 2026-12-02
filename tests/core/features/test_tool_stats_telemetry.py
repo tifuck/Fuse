@@ -14,6 +14,8 @@ ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 @pytest.fixture(autouse=True)
 def _clean_memory(fresh_db):
+    global NOW
+    NOW = datetime.now(timezone.utc)  # read once: a test's hours never straddle the turn of an hour
     tool_stats._pending.clear()
     tool_stats._sigs.clear()
     yield
@@ -22,7 +24,7 @@ def _clean_memory(fresh_db):
 
 
 def _hour(hours_ago: int = 0) -> str:
-    return (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).strftime(HOUR)
+    return (NOW - timedelta(hours=hours_ago)).strftime(HOUR)
 
 
 def _put(hour: str, tool: str, status: str, calls: int = 1, *, phase: str = "", model: str = "m-a", mode: str = "coding",
@@ -107,7 +109,7 @@ def test_pending_rows_are_capped_when_the_database_is_down(monkeypatch):
 def test_old_hours_roll_into_daily_rows_and_old_days_go(monkeypatch):
     monkeypatch.setattr(settings, "tool_stats_hourly_days", 30)
     monkeypatch.setattr(settings, "tool_stats_daily_days", 365)
-    now = datetime.now(timezone.utc)
+    now = NOW
     old = (now - timedelta(days=40)).strftime("%Y-%m-%d")
     older = (now - timedelta(days=35)).strftime("%Y-%m-%d")
     edge = (now - timedelta(days=30)).strftime("%Y-%m-%d")
@@ -151,7 +153,7 @@ def test_subagent_endings_are_counted_by_how_they_ended():
 
 @pytest.fixture
 def seeded():
-    now = datetime.now(timezone.utc)
+    now = NOW
     hour = _hour(1)
     _put(hour, "run_terminal_command", "ok", 8, total_ms=400, max_ms=90, buckets=(8, 0, 0, 0), in_chars=80, out_chars=800)
     _put(hour, "run_terminal_command", "error", 2, kind="invalid_arguments", sig="bad args", repeats=1, total_ms=600,

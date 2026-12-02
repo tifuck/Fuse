@@ -12,13 +12,14 @@ import asyncio
 import collections
 import json
 import re
+import time
 
 import pytest
 
 from app import agent_catalog, chat_history, chat_output, chat_prompts, chat_tools, chats, code_mode, hosts, workspace
 from app.chat_generation import tool_jobs, tool_runner
 from app.chat_generation.tool_jobs import ToolJob
-from tests.core.helpers import fake_provider, run_async, run_turn, text_frames, tool_call_frames
+from tests.core.helpers import fake_provider, run_async, run_turn, text_frames, tool_call_frames, wait_until_async
 from tests.core.tools._support import make_project, new_thread
 
 def project_thread(h):
@@ -409,20 +410,29 @@ def test_a_zero_or_negative_timeout_means_the_default(monkeypatch):
     assert seen == [code_mode.DEFAULT_TIMEOUT_MS / 1000] * 2
 
 
-def test_time_spent_on_a_permission_prompt_does_not_count_toward_the_deadline():
+def test_time_spent_on_a_permission_prompt_does_not_count_toward_the_deadline(monkeypatch):
+    waited = [0.0]  # what the prompt added to the run's clock
+    monkeypatch.setattr(code_mode, "_clock", lambda: time.monotonic() + waited[0])
+
     async def body():
         prompt_open = asyncio.Event()
+        seen_open = []
+
+        def paused():
+            if prompt_open.is_set():
+                seen_open.append(True)
+            return prompt_open.is_set()
 
         async def call(name, args):
             prompt_open.set()
-            # The user takes longer than the run's whole timeout to answer.
-            await asyncio.sleep(1.5)
+            # The user takes longer than the run's whole timeout (1 s, the minimum) to answer.
+            waited[0] += 1.5
+            await wait_until_async(lambda: seen_open)  # the deadline's clock passed over the prompt
             prompt_open.clear()
             return "From host box:\napproved", {"name": name, "status": "done", "host": "box"}
 
-        # The 1 s minimum timeout against a 1.5 s prompt is the point of the test.
         return await code_mode.run(json.dumps({"code": "return await read_file('a');", "description": "Read a", "timeout": 1}),
-                                   call=call, paused=prompt_open.is_set)
+                                   call=call, paused=paused)
 
     text, trace = asyncio.run(body())
     assert trace["status"] == "done" and text.startswith("approved")
