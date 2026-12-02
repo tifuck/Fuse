@@ -480,7 +480,7 @@ def _default_share(kind: str) -> str:
 
 def _ids(raw, cap: int) -> tuple[int, ...]:
     out: list[int] = []
-    for val in raw if isinstance(raw, list) else []:
+    for val in raw if isinstance(raw, (list, tuple)) else []:
         try:
             num = int(val)
         except (TypeError, ValueError):
@@ -502,7 +502,7 @@ def _rule(item, share: str) -> dict:
     item = item if isinstance(item, dict) else {}
     caps = item.get("caps") if isinstance(item.get("caps"), dict) else {}
     stop = _count(item.get("stop_at")) or 100
-    models = item.get("models") if isinstance(item.get("models"), list) else []
+    models = item.get("models") if isinstance(item.get("models"), (list, tuple)) else []
     return {
         "share": share,
         "picked": _ids(item.get("picked"), MAX_PICKED),

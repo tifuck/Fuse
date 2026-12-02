@@ -147,6 +147,36 @@ def test_the_card_saves_sharing_through_the_sources_endpoint(fresh_db):
         assert res.status_code == 303 and res.headers["location"] == "/sources#pool-claude"
 
 
+def test_the_sources_dialog_saves_every_term_or_none(fresh_db):
+    from tests.core.auth._support import sign_in, web_client
+
+    (ROOT / "data" / "desktop-releases").mkdir(parents=True, exist_ok=True)
+    me, friend = user("me@core.test"), user("friend@core.test")
+    first = pool_account("claude", me, _claude(5, 1))
+    second = pool_account("claude", me, _claude(9, 2))
+    terms = {"share": "picked", "use": "pool", "terms": "1", "picked": ["Friend@core.test", "me@core.test"],
+             "cap_person": "250k", "cap_total": "2M", "stop_at": "80%", "models": "some", "model": ["claude-opus-5-5"],
+             "rules_listed": f"{first},{second}", f"rule_{second}": "own", f"rule_{second}_share": "platform"}
+    with web_client() as client:
+        sign_in(client, me)
+        res = client.post("/sources/pool/claude/prefs", headers={"Accept": "application/json"}, data=terms)
+        assert res.json()["ok"] is True and res.json()["prefs"]["picked"] == 1
+
+        lending = pool_policy.user_lending(me, "claude")
+        assert lending["rule"] == {"share": "picked", "picked": (friend,), "caps": {"person": 250_000, "total": 2_000_000},
+                                   "stop_at": 80, "models": ("claude-opus-5-5",)}
+        assert list(lending["accounts"]) == [second] and lending["accounts"][second]["share"] == "platform"
+
+        res = client.post("/sources/pool/claude/prefs", headers={"Accept": "application/json"},
+                          data={**terms, "picked": ["nobody@core.test"], "cap_person": "lots"})
+        assert res.json()["ok"] is False and "nobody@core.test" in res.json()["message"]
+        assert pool_policy.user_lending(me, "claude") == lending
+        # The chat's card sends share and use only: the terms stay.
+        res = client.post("/sources/pool/claude/prefs", headers={"Accept": "application/json"},
+                          data={"share": "platform", "use": "pool"})
+        assert res.json()["ok"] is True and pool_policy.user_lending(me, "claude")["rule"]["stop_at"] == 80
+
+
 def test_a_malformed_record_shows_no_badge(fresh_db):
     me = user("me@core.test")
     assert pool_badge.public(me, None) is None

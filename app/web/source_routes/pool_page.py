@@ -4,6 +4,7 @@ plus the per-user shared-pool preference toggle."""
 from __future__ import annotations
 
 import asyncio
+import re
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -36,7 +37,42 @@ from .openrouter import _openrouter_model_rows
 
 router = APIRouter()
 
-_SHARE_LABELS = {"everyone": "Everyone", "contributors": "Contributors", "private": "Private"}
+_SHARE_LABELS = {"platform": "Everyone on Fuse", "everyone": "Pool", "contributors": "Sharers",
+                 "picked": "Picked", "private": "Private"}
+
+
+def tokens_text(n: int) -> str:
+    """A daily cap as the dialog shows it: 250k, 2M; "" for none."""
+    if not n:
+        return ""
+    if n % 1_000_000 == 0:
+        return f"{n // 1_000_000}M"
+    if n % 1_000 == 0:
+        return f"{n // 1_000}k"
+    return str(n)
+
+
+def _terms_view(rule: dict, emails: dict[int, str]) -> dict:
+    return {
+        "share": rule["share"],
+        "picked": [{"id": uid, "email": emails[uid]} for uid in rule["picked"] if uid in emails],
+        "cap_person": tokens_text(rule["caps"]["person"]),
+        "cap_total": tokens_text(rule["caps"]["total"]),
+        "stop_at": rule["stop_at"] if rule["stop_at"] < 100 else "",
+        "models": list(rule["models"]),
+    }
+
+
+def _lending_view(uid: int, kind: str) -> tuple[dict, dict[int, dict]]:
+    """The pool-wide terms and each account's own, as the dialog fills them."""
+    lending = pool_policy.user_lending(uid, kind)
+    rules = [lending["rule"], *lending["accounts"].values()]
+    ids = sorted({p for rule in rules for p in rule["picked"]})
+    emails = {}
+    if ids:
+        marks = ",".join("?" for _ in ids)
+        emails = {int(r["id"]): r["email"] for r in db.fetchall(f"SELECT id, email FROM users WHERE id IN ({marks})", tuple(ids))}
+    return _terms_view(lending["rule"], emails), {cid: _terms_view(r, emails) for cid, r in lending["accounts"].items()}
 
 
 def _pool_scope(user, kind: str, rows, ok: bool) -> tuple[dict, set[int], list]:
@@ -59,6 +95,7 @@ def _pool_scope(user, kind: str, rows, ok: bool) -> tuple[dict, set[int], list]:
     ui["n_shared"] = sum(1 for row in routable if row["donated_by"] != uid)
     ui["contributor"] = pool_policy.contributes(uid, kind) if ui["pool_shared"] else False
     ui["share_label"] = _SHARE_LABELS[ui["share"]]
+    ui["terms"], ui["rules"] = _lending_view(uid, kind)
     return ui, ids, routable
 
 
@@ -71,7 +108,7 @@ def _pool_account_visible(user, row, routable_ids: set[int]) -> bool:
 def _pool_card_scope(card: dict, kind: str, row, user, routable_ids: set[int]) -> None:
     """Admin view: say why an account in the table is not in their routing."""
     card["routable"] = card["mine"] or int(row["id"]) in routable_ids
-    card["share"] = "everyone" if card["mine"] else pool_policy.share_level(kind, row["donated_by"])
+    card["share"] = "everyone" if card["mine"] else pool_policy.account_share(kind, row)
 
 
 def _card_batch(user, rows, routable_ids: set[int]) -> dict:
@@ -572,6 +609,8 @@ def user_sources(request: Request):
     panes = directory.panes(keyed)
     pane_of = {entry["id"]: pane["id"] for pane in panes for entry in pane["keys"]}
     model_lists = directory.model_lists(user["id"], panes)
+    # What the sharing dialogs offer under "Models others may use".
+    share_models = {ml["provider"]: [r["id"] for r in ml["rows"]] for lists in model_lists.values() for ml in lists}
     flash = _pool_flash.pop(user["id"], None)
     if flash and len(flash) < 3:
         flash = (flash[0], flash[1], "zai")
@@ -681,6 +720,7 @@ def user_sources(request: Request):
         nanogpt_routing=nanogpt_mod.model_prefs(user["id"])["routing"] if nanogpt_owner else {},
         openrouter_groups=directory.group_switches("openrouter", user["id"]),
         model_lists=model_lists,
+        share_models=share_models,
         nanogpt_prefs=nanogpt_mod.model_prefs(user["id"]),
         nanogpt_flash_kind=flash[0] if flash and flash[2] == "nanogpt" else "",
         nanogpt_flash_msg=flash[1] if flash and flash[2] == "nanogpt" else "",
@@ -725,10 +765,90 @@ def user_sources(request: Request):
 
 
 _SHARE_COPY = {
+    "platform": "everyone on Fuse may use your accounts",
     "everyone": "anyone with access to the {label} pool may use your accounts",
     "contributors": "only people who also share {label} accounts may use yours",
+    "picked": "only the people you picked may use your accounts",
     "private": "nobody else may use your accounts",
 }
+
+
+class _Refused(ValueError):
+    """A sharing form the dialog should not have sent; its text is the notice."""
+
+
+_UNITS = {"": 1, "k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+
+
+def _tokens(raw) -> int:
+    """'250k', '2M', '1,500,000' or '' (no limit) as a token count."""
+    text = re.sub(r"[\s,_]", "", str(raw or "")).lower().removesuffix("tokens")
+    if not text:
+        return 0
+    found = re.fullmatch(r"(\d{1,12}(?:\.\d+)?)([kmb]?)", text)
+    if not found:
+        raise _Refused("Daily limits take a number of tokens, like 200k or 2M.")
+    return int(float(found.group(1)) * _UNITS[found.group(2)])
+
+
+def _stop_at(raw) -> int:
+    text = str(raw or "").strip().removesuffix("%").strip()
+    if not text:
+        return 100
+    if not text.isdigit() or not 1 <= int(text) <= 100:
+        raise _Refused("Stop lending at a plan usage from 1 to 100%.")
+    return int(text)
+
+
+def _form_emails(form, field: str) -> list[str]:
+    return list(dict.fromkeys(e.strip().lower() for e in form.getlist(field) if str(e).strip()))
+
+
+def _form_rule(form, prefix: str, share: str, people: dict[str, int]) -> dict:
+    """One scope's terms from the dialog: the pool-wide ones (prefix "") or
+    one account's (rule_<id>_)."""
+    picked = [people[e] for e in _form_emails(form, prefix + "picked") if e in people]
+    if share == "picked" and not picked:
+        raise _Refused("Add at least one person, or choose who else may use your accounts.")
+    models = []
+    if form.get(prefix + "models") == "some":
+        models = list(dict.fromkeys(str(m).strip() for m in form.getlist(prefix + "model") if str(m).strip()))
+        if not models:
+            raise _Refused("Pick at least one model others may use, or let them use every model.")
+    return {"share": share, "picked": picked, "models": models[: pool_policy.MAX_RULE_MODELS],
+            "caps": {"person": _tokens(form.get(prefix + "cap_person")), "total": _tokens(form.get(prefix + "cap_total"))},
+            "stop_at": _stop_at(form.get(prefix + "stop_at"))}
+
+
+def _form_lending(uid: int, kind: str, form, share: str) -> tuple[dict, dict[int, dict]]:
+    """The dialog's pool-wide terms and every account rule it lists."""
+    own = {int(r["id"]) for r in db.fetchall("SELECT id FROM credentials WHERE source_id=? AND donated_by=?",
+                                              (pool_policy.source_id(kind), uid))}
+    listed = [cid for cid in _form_ids(str(form.get("rules_listed") or "").split(",")) if cid in own]
+    custom = [cid for cid in listed if form.get(f"rule_{cid}") == "own"]
+    emails = _form_emails(form, "picked") + [e for cid in custom for e in _form_emails(form, f"rule_{cid}_picked")]
+    people: dict[str, int] = {}
+    if emails:
+        wanted = list(dict.fromkeys(emails))[: pool_policy.MAX_PICKED * (len(custom) + 1)]
+        marks = ",".join("?" for _ in wanted)
+        people = {r["email"].lower(): int(r["id"]) for r in db.fetchall(
+            f"SELECT id, email FROM users WHERE LOWER(email) IN ({marks})", tuple(wanted)) if int(r["id"]) != uid}
+        mine = str(db.fetchone("SELECT email FROM users WHERE id=?", (uid,))["email"]).lower()
+        unknown = [e for e in wanted if e not in people and e != mine]
+        if unknown:
+            raise _Refused(f"Nobody signs in to Fuse as {unknown[0]}. Check the email, or remove it.")
+    rule = _form_rule(form, "", share, people)
+    rules = {}
+    for cid in custom:
+        prefix = f"rule_{cid}_"
+        level = str(form.get(prefix + "share") or "")
+        if level not in pool_policy.SHARE_LEVELS:
+            raise _Refused("Choose who else may use each account with its own settings.")
+        rules[cid] = _form_rule(form, prefix, level, people)
+    # Accounts the dialog did not list (added since it rendered) keep their rule.
+    kept = pool_policy.user_lending(uid, kind)["accounts"]
+    rules.update({cid: r for cid, r in kept.items() if cid in own and cid not in listed})
+    return rule, rules
 
 
 def _prefs_reply(request: Request, user, kind: str, level: str, message: str, saved: bool | None = None):
@@ -762,6 +882,17 @@ async def user_pool_prefs(request: Request, kind: str):
         share, use = ("private", "mine") if private else ("everyone", "pool")
     if share not in pool_policy.SHARE_LEVELS or (use and use not in pool_policy.USE_MODES):
         raise HTTPException(400, "Unknown sharing choice")
+    if form.get("terms") == "1":
+        # The Sources dialog: every term it shows. The chat's pool card sends
+        # share and use only, and keeps the terms as they are.
+        try:
+            rule, rules = await asyncio.to_thread(_form_lending, user["id"], kind, form, share)
+        except _Refused as exc:
+            return _prefs_reply(request, user, kind, "fault", f"{label}: {exc} Nothing was saved.")
+        await asyncio.to_thread(pool_policy.set_lending, user["id"], kind, rule, rules)
+    elif share == "picked" and not pool_policy.user_lending(user["id"], kind)["rule"]["picked"]:
+        return _prefs_reply(request, user, kind, "fault",
+                            f"{label}: pick people under Sharing on Sources first.", saved=False)
     pref = pool_policy.set_user_pref(user["id"], kind, share=share, use=use or None)
     eff = pool_policy.effective_pref(user["id"], kind)
     shared = _SHARE_COPY[pref["share"]].format(label=label)
