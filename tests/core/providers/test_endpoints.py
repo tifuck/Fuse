@@ -247,6 +247,37 @@ def test_a_borrowed_request_carries_nothing_that_names_its_sender(people, upstre
     assert upstream.sent("chat/completions")[-1]["n"] == 4
 
 
+def test_the_owners_terms_bound_what_borrowers_list_and_run(people, upstream):
+    from app import db
+    from app.sources import pool_policy
+
+    alice, bob, admin = people
+    sid = _create(alice)
+    endpoints.approve(admin, sid, "normal")
+    slug = sources.get(sid).slug
+    two = httpx.Response(200, json={"data": [{"id": "qwen3"}, {"id": "llama4"}]})
+    upstream.on("GET", "gpu.example.com/v1/models", two)
+    upstream.on("POST", "gpu.example.com/v1/chat/completions", httpx.Response(200, json=completion()))
+    body = {"model": f"ep/{slug}/llama4", "messages": [{"role": "user", "content": "hi"}]}
+
+    endpoints.set_terms(alice, sid, "1k", "", [f"ep/{slug}/qwen3"])
+    with pytest.raises(EndpointError):
+        endpoints.set_terms(alice, sid, "lots", "", None)
+
+    src = sources.get(sid)
+    assert asyncio.run(src.models(user_id=bob["id"])) == [f"ep/{slug}/qwen3"]
+    assert asyncio.run(src.models(user_id=alice["id"])) == [f"ep/{slug}/qwen3", f"ep/{slug}/llama4"]
+    assert asyncio.run(src.chat(body, user_id=bob["id"])).status == 403
+    assert asyncio.run(src.chat(body, user_id=alice["id"])).status == 200
+
+    db.execute("INSERT INTO usage_events (user_id, source_id, model, total_tokens, created_at) VALUES (?,?,?,?,?)",
+               (bob["id"], sid, f"ep/{slug}/qwen3", 1000, db.now()))
+    pool_policy._use_cache.clear()
+    body["model"] = f"ep/{slug}/qwen3"
+    assert asyncio.run(src.chat(body, user_id=bob["id"])).status == 429
+    assert endpoints.page(alice)["own"][0]["terms"] == {"cap_person": "1k", "cap_total": "", "models": [f"ep/{slug}/qwen3"]}
+
+
 def test_deleting_an_account_removes_its_endpoints(people):
     from app import accounts, db
 

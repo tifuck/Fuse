@@ -59,6 +59,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import re
 import time
 
 from .. import accounts, db
@@ -655,6 +656,31 @@ def used_today(source_id: int) -> dict[tuple[int | None, int], int]:
         out[(cid, int(row["user_id"]))] = int(row["n"] or 0)
     _use_cache[int(source_id)] = (now, day, out)
     return out
+
+
+_UNITS = {"": 1, "k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+
+
+def parse_tokens(raw) -> int:
+    """'250k', '2M', '1,500,000' or '' (no limit) as a daily token cap."""
+    text = re.sub(r"[\s,_]", "", str(raw or "")).lower().removesuffix("tokens")
+    if not text:
+        return 0
+    found = re.fullmatch(r"(\d{1,12}(?:\.\d+)?)([kmb]?)", text)
+    if not found:
+        raise ValueError("Daily limits take a number of tokens, like 200k or 2M.")
+    return int(float(found.group(1)) * _UNITS[found.group(2)])
+
+
+def tokens_text(n: int) -> str:
+    """A daily cap as the forms show it: 250k, 2M; "" for none."""
+    if not n:
+        return ""
+    if n % 1_000_000 == 0:
+        return f"{n // 1_000_000}M"
+    if n % 1_000 == 0:
+        return f"{n // 1_000}k"
+    return str(n)
 
 
 def over_cap(caps: dict, used: dict, scope, owner: int, user_id: int) -> bool:

@@ -4,7 +4,6 @@ plus the per-user shared-pool preference toggle."""
 from __future__ import annotations
 
 import asyncio
-import re
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -41,23 +40,12 @@ _SHARE_LABELS = {"platform": "Everyone on Fuse", "everyone": "Pool", "contributo
                  "picked": "Picked", "private": "Private"}
 
 
-def tokens_text(n: int) -> str:
-    """A daily cap as the dialog shows it: 250k, 2M; "" for none."""
-    if not n:
-        return ""
-    if n % 1_000_000 == 0:
-        return f"{n // 1_000_000}M"
-    if n % 1_000 == 0:
-        return f"{n // 1_000}k"
-    return str(n)
-
-
 def _terms_view(rule: dict, emails: dict[int, str]) -> dict:
     return {
         "share": rule["share"],
         "picked": [{"id": uid, "email": emails[uid]} for uid in rule["picked"] if uid in emails],
-        "cap_person": tokens_text(rule["caps"]["person"]),
-        "cap_total": tokens_text(rule["caps"]["total"]),
+        "cap_person": pool_policy.tokens_text(rule["caps"]["person"]),
+        "cap_total": pool_policy.tokens_text(rule["caps"]["total"]),
         "stop_at": rule["stop_at"] if rule["stop_at"] < 100 else "",
         "models": list(rule["models"]),
     }
@@ -777,18 +765,11 @@ class _Refused(ValueError):
     """A sharing form the dialog should not have sent; its text is the notice."""
 
 
-_UNITS = {"": 1, "k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
-
-
 def _tokens(raw) -> int:
-    """'250k', '2M', '1,500,000' or '' (no limit) as a token count."""
-    text = re.sub(r"[\s,_]", "", str(raw or "")).lower().removesuffix("tokens")
-    if not text:
-        return 0
-    found = re.fullmatch(r"(\d{1,12}(?:\.\d+)?)([kmb]?)", text)
-    if not found:
-        raise _Refused("Daily limits take a number of tokens, like 200k or 2M.")
-    return int(float(found.group(1)) * _UNITS[found.group(2)])
+    try:
+        return pool_policy.parse_tokens(raw)
+    except ValueError as exc:
+        raise _Refused(str(exc)) from None
 
 
 def _stop_at(raw) -> int:

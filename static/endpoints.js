@@ -526,8 +526,9 @@
 
   function shareBlock(v) {
     const groupId = "ep-share-" + v.id;
-    const options = [["private", "Only me"], ["picked", "People I pick"]];
-    if (data.share_all || v.share === "everyone") options.push(["everyone", "Everyone"]);
+    // The pool sharing dialog's names, widest first.
+    const options = [["picked", "People you pick"], ["private", "Nobody"]];
+    if (data.share_all || v.share === "everyone") options.unshift(["everyone", "Everyone on Fuse"]);
     const slot = h("div");
     const seg = h("div", { class: "ep-seg", role: "radiogroup", "aria-labelledby": groupId + "-label" }, options.map(([value, label]) =>
       h("label", {},
@@ -544,11 +545,66 @@
           })),
         }),
         h("span", { text: label }))));
-    const out = h("div", { class: "ep-section" }, h("p", { class: "ep-label", id: groupId + "-label", text: "Who can use it" }), seg, slot);
+    const out = h("div", { class: "ep-section" }, h("p", { class: "ep-label", id: groupId + "-label", text: "Who else may use it" }), seg, slot);
     if (data.approval && !v.approved) out.append(h("p", { class: "ep-note", text: "Others can use it only after an admin approves it." }));
     if (v.share !== "private") out.append(h("p", { class: "ep-note", text: v.users ? people(v.users) + " besides you." : "Nobody else uses it yet." }));
     if (v.share === "picked") out.append(inviteBlock(v));
+    if (v.share !== "private") out.append(termsBlock(v));
     return out;
+  }
+
+  // Limits for others, as in the pool sharing dialog: daily token caps and
+  // the models they may use. The owner's own requests never count.
+  function termsBlock(v) {
+    const t = v.terms || {};
+    const saved = t.models || [];
+    const slot = h("div");
+    const field = (label, value) => {
+      const input = h("input", { type: "text", value: value || "", placeholder: "No limit", autocomplete: "off", spellcheck: "false" });
+      return [input, h("label", { class: "share-field" }, h("span", { text: label }),
+        h("span", { class: "share-input" }, input, h("small", { text: "tokens" })))];
+    };
+    const [person, personField] = field("Per person, per day", t.cap_person);
+    const [total, totalField] = field("Everyone together, per day", t.cap_total);
+    const name = "ep-models-" + v.id;
+    const radio = (value, text) => h("label", {}, h("input", { type: "radio", name, value, checked: (value === "some") === saved.length > 0 }), text);
+    const list = h("ul", { class: "share-model-list" });
+    const fill = (ids) => list.replaceChildren(...[...new Set([...ids, ...saved])].map((id) =>
+      h("li", {}, h("label", {}, h("input", { type: "checkbox", value: id, checked: saved.includes(id) }), h("span", { text: id })))));
+    fill([]);
+    let loaded = false;
+    const load = async () => {
+      if (loaded) return;
+      loaded = true;
+      try {
+        fill(((await api("/sources/endpoints/" + v.id + "/models")).models || []).map((r) => r.id));
+      } catch (_) {
+        loaded = false;
+      }
+    };
+    const models = h("fieldset", { class: "share-group share-models" }, h("legend", { text: "Models others may use" }),
+      h("div", { class: "ep-seg", role: "radiogroup", "aria-label": "Models others may use" }, radio("all", "All models"), radio("some", "Only these")),
+      list);
+    models.addEventListener("change", (e) => { if (e.target.value === "some") load(); });
+    if (saved.length) load();
+    const save = h("button", { type: "button", class: "btn sm", text: "Save limits" });
+    save.addEventListener("click", () => run(save, slot, async () => {
+      const some = models.querySelector('input[value="some"]').checked;
+      await api("/sources/endpoints/" + v.id + "/terms", {
+        cap_person: person.value, cap_total: total.value,
+        models: some ? [...list.querySelectorAll("input:checked")].map((el) => el.value) : null,
+      });
+      reloadWith(v.id, "Limits saved.");
+    }));
+    const parts = [t.cap_person && t.cap_person + " a person a day", t.cap_total && t.cap_total + " a day in all",
+      saved.length && saved.length + " model" + (saved.length === 1 ? "" : "s")].filter(Boolean);
+    return h("details", { class: "share-terms", open: parts.length > 0 },
+      h("summary", {}, h("b", { text: "Limits for others" }), h("span", { class: "share-terms-sum", text: parts.join(" · ") || "None" })),
+      h("div", { class: "share-terms-body" },
+        h("div", { class: "share-fields" }, personField, totalField),
+        h("p", { class: "share-note", text: "Write tokens as 250k or 2M; days reset at 00:00 UTC. Your own use never counts." }),
+        models,
+        h("div", { class: "ep-actions" }, save), slot));
   }
 
   function inviteBlock(v) {
@@ -732,7 +788,7 @@
     if (v.approved && (v.changes || []).length) facts.push(["Changes since approval", v.changes.join(", ")]);
     if (v.status === "rejected" && v.reason) facts.push(["Reason given", v.reason]);
     facts.push(
-      ["Shared with", { private: "Only the owner", picked: "People the owner picks", everyone: "Everyone" }[v.share] || v.share],
+      ["Shared with", { private: "Nobody", picked: "People the owner picks", everyone: "Everyone on Fuse" }[v.share] || v.share],
       ["People using it", String(v.users || 0)]);
     if (v.submitted_at) facts.push(["Submitted", when(v.submitted_at)]);
 

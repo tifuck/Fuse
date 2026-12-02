@@ -130,6 +130,16 @@ async def endpoint_share(request: Request, source_id: int):
     return await _run(endpoints.set_share, user, source_id, str(body.get("share") or "")) or JSONResponse({"ok": True})
 
 
+@router.post("/sources/endpoints/{source_id}/terms")
+async def endpoint_terms(request: Request, source_id: int):
+    user, fail = await _caller(request)
+    if fail:
+        return fail
+    body = await _body(request)
+    return await _run(endpoints.set_terms, user, source_id, body.get("cap_person"), body.get("cap_total"),
+                      body.get("models")) or JSONResponse({"ok": True})
+
+
 @router.post("/sources/endpoints/{source_id}/invite")
 async def endpoint_invite(request: Request, source_id: int):
     user, fail = await _caller(request)

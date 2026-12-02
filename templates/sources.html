@@ -26,6 +26,80 @@
 {% endif %}
 {% endmacro %}
 
+{# Who else may use an account and on what terms: the pool-wide scope
+   (prefix "") or one account's own (prefix rule_<id>_). Field names match
+   pool_page._form_rule. #}
+{% macro share_terms(ui, t, prefix, models) %}
+{% set who = 'this account' if prefix else 'your accounts' %}
+<fieldset class="share-group">
+  <legend>Who else may use {{ who }}</legend>
+  {% set levels = [
+    ('platform', 'Everyone on Fuse', 'Every signed-in user, even without a ' ~ ui.label ~ ' account or pool access of their own.'),
+    ('everyone', 'Anyone with pool access', 'Users routed through the ' ~ ui.label ~ ' pool: their own live account' ~ (', or the admin lets them in without one' if ui.open_access else '') ~ '.'),
+    ('contributors', 'People who share too', 'Users who share a live ' ~ ui.label ~ ' account of their own.'),
+    ('picked', 'People you pick', 'Only the people you add below, by the email they sign in with.'),
+    ('private', 'Nobody', 'Only you use ' ~ ('it.' if prefix else 'your accounts. Keeping them private also means you use only them: the pool is for people who share.')),
+  ] %}
+  {% for value, name, help in levels %}
+  {% set off = value == 'platform' and not ui.allow_platform and t.share != 'platform' %}
+  <label class="share-option">
+    <input type="radio" name="{{ prefix }}share" value="{{ value }}"{% if t.share == value %} checked{% endif %}{% if off %} disabled{% endif %}{% if value == 'private' and not prefix %} data-share-private{% endif %}>
+    <span><b>{{ name }}</b><small>{% if off %}Turned off by the admin for this pool.{% else %}{{ help }}{% endif %}</small></span>
+  </label>
+  {% endfor %}
+  <div class="share-people" data-share-people="{{ prefix }}picked">
+    <div class="ep-invite">
+      <input type="email" placeholder="name@example.com" autocomplete="off" spellcheck="false" aria-label="Email of a person who may use {{ who }}" data-share-person>
+      <button type="button" class="btn sm" data-share-add>Add</button>
+    </div>
+    <ul class="ep-people" aria-label="People who may use {{ who }}" data-share-list>
+      {% for p in t.picked %}
+      <li><span class="source-email">{{ p.email }}</span><input type="hidden" name="{{ prefix }}picked" value="{{ p.email }}"><button type="button" class="btn ghost sm" data-share-remove aria-label="Remove {{ p.email }}">Remove</button></li>
+      {% endfor %}
+    </ul>
+    <p class="share-note" data-share-empty{% if t.picked %} hidden{% endif %}>Nobody added yet.</p>
+  </div>
+</fieldset>
+{% set limited = t.cap_person or t.cap_total or t.stop_at or t.models %}
+<details class="share-terms"{% if limited %} open{% endif %}>
+  <summary><b>Limits for others</b><span class="share-terms-sum" data-share-summary>{% if limited %}{{ [t.cap_person ~ ' a person a day' if t.cap_person, t.cap_total ~ ' a day in all' if t.cap_total, 'stops at ' ~ t.stop_at ~ '%' if t.stop_at, (t.models|length ~ ' model' ~ ('s' if t.models|length != 1 else '')) if t.models]|select|join(' · ') }}{% else %}None{% endif %}</span></summary>
+  <div class="share-terms-body">
+    <div class="share-fields">
+      <label class="share-field">
+        <span>Per person, per day</span>
+        <span class="share-input"><input type="text" name="{{ prefix }}cap_person" value="{{ t.cap_person }}" placeholder="No limit" inputmode="text" autocomplete="off" spellcheck="false" data-share-term><small>tokens</small></span>
+      </label>
+      <label class="share-field">
+        <span>Everyone together, per day</span>
+        <span class="share-input"><input type="text" name="{{ prefix }}cap_total" value="{{ t.cap_total }}" placeholder="No limit" inputmode="text" autocomplete="off" spellcheck="false" data-share-term><small>tokens</small></span>
+      </label>
+      <label class="share-field">
+        <span>Stop lending at</span>
+        <span class="share-input"><input type="text" name="{{ prefix }}stop_at" value="{{ t.stop_at }}" placeholder="100" inputmode="numeric" autocomplete="off" data-share-term><small>% of the plan</small></span>
+      </label>
+    </div>
+    <p class="share-note">Write tokens as 250k or 2M; days reset at 00:00 UTC. Others stop using {{ 'it' if prefix else 'an account' }} once its busiest plan window passes the percent{{ '' if prefix else ', so the rest stays yours' }}. Your own use never counts.</p>
+    <fieldset class="share-group share-models">
+      <legend>Models others may use</legend>
+      <div class="ep-seg" role="radiogroup" aria-label="Models others may use">
+        <label><input type="radio" name="{{ prefix }}models" value="all"{% if not t.models %} checked{% endif %} data-share-term>All models</label>
+        <label><input type="radio" name="{{ prefix }}models" value="some"{% if t.models %} checked{% endif %} data-share-term>Only these</label>
+      </div>
+      {% set listed = (models or []) + (t.models|reject('in', models or [])|list) %}
+      {% if listed %}
+      <ul class="share-model-list">
+        {% for m in listed %}
+        <li><label><input type="checkbox" name="{{ prefix }}model" value="{{ m }}"{% if m in t.models %} checked{% endif %} data-share-term><span>{{ m }}</span></label></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="share-note share-model-list">The {{ ui.label }} model list has not loaded yet. Reopen this after it has.</p>
+      {% endif %}
+    </fieldset>
+  </div>
+</details>
+{% endmacro %}
+
 {% macro pool_share_dialog(ui, accounts) %}
 {% if ui.can_override %}
 <dialog class="modal share-modal" id="share-{{ ui.kind }}-dialog" aria-labelledby="share-{{ ui.kind }}-title">
@@ -39,21 +113,11 @@
     </header>
     <form method="post" action="/sources/pool/{{ ui.kind }}/prefs" class="share-form" data-share-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <fieldset class="share-group">
-        <legend>Who else may use your accounts</legend>
-        <label class="share-option">
-          <input type="radio" name="share" value="everyone"{% if ui.saved_share == 'everyone' %} checked{% endif %}>
-          <span><b>Anyone with access</b><small>Every user routed through the {{ ui.label }} pool{% if ui.open_access %}, including users the admin lets in without an account{% endif %}.</small></span>
-        </label>
-        <label class="share-option">
-          <input type="radio" name="share" value="contributors"{% if ui.saved_share == 'contributors' %} checked{% endif %}>
-          <span><b>Only people who share too</b><small>Users who share a live {{ ui.label }} account of their own.</small></span>
-        </label>
-        <label class="share-option">
-          <input type="radio" name="share" value="private"{% if ui.saved_share == 'private' %} checked{% endif %} data-share-private>
-          <span><b>Nobody</b><small>Only you use your accounts. Keeping them private also means you use only them: the pool is for people who share.</small></span>
-        </label>
-      </fieldset>
+      <input type="hidden" name="terms" value="1">
+      {% set models = share_models.get(ui.kind, []) %}
+      <div class="share-scope" data-share-scope>
+        {{ share_terms(ui, ui.terms, '', models) }}
+      </div>
       <fieldset class="share-group">
         <legend>Your requests use</legend>
         <label class="share-option">
@@ -91,6 +155,29 @@
         <p class="share-note">Unchecked accounts are never used for your requests. When your first choice is busy, at its limit or failing, the request moves to the next account on its own; that conversation then stays there to keep its prompt cache.</p>
       </fieldset>
       {% endif %}
+      {% set mine = accounts|selectattr('mine')|list %}
+      {% if mine|length > 1 %}
+      <fieldset class="share-group">
+        <legend>Each of your accounts</legend>
+        <input type="hidden" name="rules_listed" value="{{ mine|map(attribute='id')|join(',') }}">
+        {% for a in mine %}
+        {% set own = ui.rules.get(a.id) %}
+        <div class="share-rule">
+          <div class="share-rule-head">
+            <span class="share-account-name">{% if a.email %}{{ a.email }}{% else %}{{ a.label }}{% endif %}</span>
+            <div class="ep-seg" role="radiogroup" aria-label="Settings for {% if a.email %}{{ a.email }}{% else %}{{ a.label }}{% endif %}">
+              <label><input type="radio" name="rule_{{ a.id }}" value="pool"{% if not own %} checked{% endif %}>As above</label>
+              <label><input type="radio" name="rule_{{ a.id }}" value="own"{% if own %} checked{% endif %}>Its own</label>
+            </div>
+          </div>
+          <div class="share-rule-body share-scope" data-share-scope>
+            {{ share_terms(ui, own or ui.terms, 'rule_' ~ a.id ~ '_', models) }}
+          </div>
+        </div>
+        {% endfor %}
+        <p class="share-note">An account on its own settings ignores the ones above: its own audience, limits and models.</p>
+      </fieldset>
+      {% endif %}
       <p class="share-note">{% if ui.n_mine %}You have {{ ui.n_mine }} {{ ui.label }} account{{ 's' if ui.n_mine != 1 else '' }} linked.{% else %}You have no {{ ui.label }} account linked; these choices apply once you add one.{% endif %}{% if ui.contributor %} You count as sharing, so accounts shared only with people who share are open to you too.{% endif %}</p>
       <div class="modal-actions">
         <button type="submit" class="btn">Save</button>
@@ -106,7 +193,7 @@
    requests are routed. Replaces the old subline + gauge state pair. #}
 {% macro pool_state(ok, reason, ui, locked, no_sub='No active plan') -%}
   {%- if ok -%}
-  <p class="pool-state is-ok"><b>{% if reason == 'open' %}Open to everyone{% elif reason == 'pool' %}Unlocked by your shared accounts{% else %}Unlocked{% endif %}</b><span>{% if ui.own_only %}your accounts only{% elif ui.primary %}your first choice, then the pool{% elif ui.n_mine %}yours first, then the pool{% else %}shared pool{% endif %}</span></p>
+  <p class="pool-state is-ok"><b>{% if reason == 'open' %}Open to everyone{% elif reason == 'pool' %}Unlocked by your shared accounts{% elif reason == 'shared' %}Shared with you{% else %}Unlocked{% endif %}</b><span>{% if ui.own_only %}your accounts only{% elif ui.primary %}your first choice, then the pool{% elif ui.n_mine %}yours first, then the pool{% else %}shared pool{% endif %}</span></p>
   {%- elif reason == 'no_sub' -%}
   <p class="pool-state is-fault"><b>{{ no_sub }}</b><span>models locked</span></p>
   {%- elif reason == 'unauthed' -%}
@@ -306,7 +393,7 @@
             <span class="source-account-name">{{ source_account_name(a) }}</span>
             {% if a.mine %}<span class="badge">Yours</span>{% endif %}
             {% if ui and ui.primary == a.id %}<span class="badge on" title="New conversations start on this account">First</span>{% elif skipped %}<span class="badge off" title="You left it out of your rotation (Sharing)">Not used</span>{% endif %}
-            {% if a.share == 'private' %}<span class="badge" title="Its owner keeps it private">Private</span>{% elif a.share == 'contributors' %}<span class="badge" title="Its owner shares it only with people who share an account here too">Sharers</span>{% endif %}
+            {% if a.share == 'private' %}<span class="badge" title="Its owner keeps it private">Private</span>{% elif a.share == 'contributors' %}<span class="badge" title="Its owner shares it only with people who share an account here too">Sharers</span>{% elif a.share == 'picked' %}<span class="badge" title="Its owner shares it only with people they picked">Picked</span>{% endif %}
             {% if a.region == 'cn' %}<span class="badge">CN</span>{% endif %}
             {% if a.owner_only %}<span class="badge" title="This key can spend its owner's NanoGPT balance, so only its owner uses it">Owner only</span>{% endif %}
           </span>

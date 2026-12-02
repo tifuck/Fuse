@@ -298,16 +298,14 @@ def _validate_reasoning(body: dict) -> None:
 
 
 async def _run_chat(src, body: dict, user_id: int, session_id: str | None = None, affinity_id: str | None = None,
-                    *, mask: bool = True, model: str = ""):
+                    *, mask: bool = True):
     if mask:
         # The provider door (app/secret_guard.py): every attempt and retry
         # passes here last, so no caller can send a protected value in clear.
         from . import secret_guard
 
         body = await secret_guard.outbound(user_id, body)
-    # model: the public id asked for, which lent accounts' terms name.
-    with pool_policy.request(model):
-        return await src.chat(body, session_id=session_id, user_id=user_id, affinity_id=affinity_id)
+    return await src.chat(body, session_id=session_id, user_id=user_id, affinity_id=affinity_id)
 
 
 def _record_attempts(result, user, src, upstream: str, requested_model: str) -> None:
@@ -750,8 +748,10 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
             affinity_id = related_session_id(request.scope.get("fuse_cache_parent"), user_id=user["id"], model=scope_model)
     while True:
         try:
-            result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
-                                     mask=not request.scope.get("fuse_secret_exempt"), model=requested)
+            # The public id asked for: what lent accounts' terms name.
+            with pool_policy.request(requested):
+                result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
+                                         mask=not request.scope.get("fuse_secret_exempt"))
         except asyncio.CancelledError:
             raise
         except Exception as exc:

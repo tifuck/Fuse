@@ -2037,6 +2037,73 @@ window.fuseHold = function fuseHold(restore, same = () => true) {
     sync();
   });
 
+  // "People you pick": each person is a row with a hidden input the form
+  // posts; the server says which emails are nobody's.
+  document.querySelectorAll("[data-share-people]").forEach((box) => {
+    const name = box.dataset.sharePeople;
+    const input = box.querySelector("[data-share-person]");
+    const list = box.querySelector("[data-share-list]");
+    const empty = box.querySelector("[data-share-empty]");
+    if (!input || !list) return;
+    const sync = () => { if (empty) empty.hidden = list.children.length > 0; };
+    const add = () => {
+      const email = input.value.trim().toLowerCase();
+      if (!email) return;
+      if (!input.checkValidity()) { input.reportValidity(); return; }
+      const taken = [...list.querySelectorAll("input")].some((el) => el.value.toLowerCase() === email);
+      if (!taken) {
+        const row = document.createElement("li");
+        const who = document.createElement("span");
+        who.className = "source-email";
+        who.textContent = email;
+        const keep = document.createElement("input");
+        Object.assign(keep, { type: "hidden", name, value: email });
+        const drop = document.createElement("button");
+        Object.assign(drop, { type: "button", className: "btn ghost sm", textContent: "Remove" });
+        drop.dataset.shareRemove = "";
+        drop.setAttribute("aria-label", "Remove " + email);
+        row.append(who, keep, drop);
+        list.append(row);
+      }
+      input.value = "";
+      input.focus();
+      sync();
+    };
+    box.querySelector("[data-share-add]")?.addEventListener("click", add);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); add(); }
+    });
+    list.addEventListener("click", (e) => {
+      const drop = e.target.closest("[data-share-remove]");
+      if (!drop) return;
+      drop.closest("li")?.remove();
+      sync();
+      input.focus();
+    });
+  });
+
+  // The closed "Limits for others" line says what is set, as it changes.
+  document.querySelectorAll("[data-share-form] .share-terms").forEach((box) => {
+    const out = box.querySelector("[data-share-summary]");
+    const field = (suffix) => [...box.querySelectorAll("input")].find((el) => el.name.endsWith(suffix));
+    const sync = () => {
+      const person = field("cap_person")?.value.trim();
+      const total = field("cap_total")?.value.trim();
+      const stop = field("stop_at")?.value.trim().replace(/%$/, "");
+      const some = [...box.querySelectorAll("input[type=radio]")].some((el) => el.value === "some" && el.checked);
+      const models = some ? box.querySelectorAll(".share-model-list input:checked").length : 0;
+      const parts = [
+        person && person + " a person a day",
+        total && total + " a day in all",
+        stop && stop !== "100" && "stops at " + stop + "%",
+        some && models + " model" + (models === 1 ? "" : "s"),
+      ].filter(Boolean);
+      if (out) out.textContent = parts.length ? parts.join(" · ") : "None";
+    };
+    box.addEventListener("input", sync);
+    box.addEventListener("change", sync);
+  });
+
   // A first choice is always in the rotation; leaving it out clears it.
   document.querySelectorAll("[data-share-form] .share-account").forEach((row) => {
     const use = row.querySelector('input[name="account"]');

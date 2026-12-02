@@ -396,6 +396,31 @@ def set_share(user, source_id: int, share: str) -> None:
     _invalidate(source_id)
 
 
+def set_terms(user, source_id: int, cap_person, cap_total, models) -> None:
+    """What others may run on it and how much: daily token caps (per person,
+    everyone together) and the models they may use (None: every one).
+    Terms only narrow what an approved endpoint does, so no new approval."""
+    from .sources import pool_policy
+
+    try:
+        caps = {"person": pool_policy.parse_tokens(cap_person), "total": pool_policy.parse_tokens(cap_total)}
+    except ValueError as exc:
+        raise EndpointError(str(exc)) from None
+    if models is not None:
+        if not isinstance(models, list) or not all(isinstance(m, str) and m.strip() for m in models):
+            raise EndpointError("Choose the models others may use.")
+        models = list(dict.fromkeys(m.strip() for m in models))[: custom_endpoint.MAX_MODELS]
+        if not models:
+            raise EndpointError("Pick at least one model others may use, or let them use every model.")
+    with db.tx() as conn:
+        row = _own_row(conn, user["id"], source_id)
+        cfg = _cfg(row)
+        cfg["caps"] = caps
+        cfg["models"] = models or []
+        conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(cfg), source_id))
+    _invalidate(source_id)
+
+
 def invite(user, source_id: int, email: str) -> None:
     """Let one more person find the endpoint. Says nothing about whether the
     account exists."""
@@ -597,13 +622,18 @@ def _changes(cfg: dict) -> list[str]:
 
 
 def _view(row, cfg: dict) -> dict:
+    from .sources import pool_policy
+
     review = cfg.get("review") or {}
+    caps = custom_endpoint.caps(cfg)
     return {"id": int(row["id"]), "slug": cfg.get("slug"), "enabled": bool(row["enabled"]),
             "share": cfg.get("share") or "private", "mode": cfg.get("mode") or "normal",
             "owner_email": cfg.get("owner_email") or "", "latest": _public_settings(cfg.get("latest")),
             "approved": _public_settings(cfg.get("approved")), "status": review.get("status") or "pending",
             "reason": review.get("reason") or "", "checks": review.get("checks") or [],
-            "submitted_at": review.get("submitted_at") or "", "changes": _changes(cfg)}
+            "submitted_at": review.get("submitted_at") or "", "changes": _changes(cfg),
+            "terms": {"cap_person": pool_policy.tokens_text(caps["person"]), "cap_total": pool_policy.tokens_text(caps["total"]),
+                      "models": custom_endpoint.lent_models(cfg)}}
 
 
 def page(user) -> dict:

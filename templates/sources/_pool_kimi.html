@@ -7,4 +7,4 @@
       {% if kimi_flash_kind == 'ok' %}
       <p class="callout ok" role="alert">{{ kimi_flash_msg }}</p>
       {% endif %}
-      {{ pool_accounts(kimi_accounts, 'Kimi', '/sources/kimi', 'Remove this Kimi account from the shared pool?', 'Optional — Kimi is already unlocked. Add a membership if you want to donate one.' if kimi_ok and kimi_reason == 'open' else ('Add a Kimi membership via device sign-in, or paste a Kimi Code console API key.' if kimi_ui.uses_shared else 'Add a Kimi membership. This pool is limited to accounts you link.'), kimi_ui) }}
+      {{ pool_accounts(kimi_accounts, 'Kimi', '/sources/kimi', 'Remove this Kimi account from the shared pool?', 'Optional — Kimi is already unlocked. Add a membership if you want to donate one.' if kimi_ok and kimi_reason in ('open', 'shared') else ('Add a Kimi membership via device sign-in, or paste a Kimi Code console API key.' if kimi_ui.uses_shared else 'Add a Kimi membership. This pool is limited to accounts you link.'), kimi_ui) }}

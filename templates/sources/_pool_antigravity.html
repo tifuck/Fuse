@@ -5,4 +5,4 @@
       {% if antigravity_flash_kind == 'ok' %}
       <p class="callout ok" role="alert">{{ antigravity_flash_msg }}</p>
       {% endif %}
-      {{ pool_accounts(antigravity_accounts, 'Antigravity', '/sources/antigravity', 'Remove this Antigravity account from the shared pool?', 'Optional — Antigravity is already unlocked. Add an account if you want to donate one.' if antigravity_ok and antigravity_reason == 'open' else ('Sign in with the Google account you use for Antigravity.' if antigravity_ui.uses_shared else 'Add an Antigravity account. This pool is limited to accounts you link.'), antigravity_ui) }}
+      {{ pool_accounts(antigravity_accounts, 'Antigravity', '/sources/antigravity', 'Remove this Antigravity account from the shared pool?', 'Optional — Antigravity is already unlocked. Add an account if you want to donate one.' if antigravity_ok and antigravity_reason in ('open', 'shared') else ('Sign in with the Google account you use for Antigravity.' if antigravity_ui.uses_shared else 'Add an Antigravity account. This pool is limited to accounts you link.'), antigravity_ui) }}

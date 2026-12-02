@@ -18,5 +18,5 @@
       {{ source_table(free, 'OpenAI', '/sources/chatgpt', 'Remove this ChatGPT account from the shared pool?', '', chatgpt_ui) }}
       {% endif %}
       {% if not chatgpt_accounts %}
-      <section class="panel"><p class="empty">{% if chatgpt_ok and chatgpt_reason == 'open' %}Optional — OpenAI is already unlocked. Add a ChatGPT account if you want to donate one.{% elif chatgpt_ui.uses_shared %}Add a ChatGPT account (Plus or Pro unlocks every model) to join the shared pool.{% else %}Add a ChatGPT account. This pool is limited to accounts you link.{% endif %}</p></section>
+      <section class="panel"><p class="empty">{% if chatgpt_ok and chatgpt_reason in ('open', 'shared') %}Optional — OpenAI is already unlocked. Add a ChatGPT account if you want to donate one.{% elif chatgpt_ui.uses_shared %}Add a ChatGPT account (Plus or Pro unlocks every model) to join the shared pool.{% else %}Add a ChatGPT account. This pool is limited to accounts you link.{% endif %}</p></section>
       {% endif %}

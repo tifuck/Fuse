@@ -5,4 +5,4 @@
       {% if cursor_flash_kind == 'ok' %}
       <p class="callout ok" role="alert">{{ cursor_flash_msg }}</p>
       {% endif %}
-      {{ pool_accounts(cursor_accounts, 'Cursor', '/sources/cursor', 'Remove this Cursor account from the shared pool?', 'Optional — Cursor is already unlocked. Add an account if you want to donate one.' if cursor_ok and cursor_reason == 'open' else ('Sign in with Cursor to unlock its models. No API key needed.' if cursor_ui.uses_shared else 'Add a Cursor account. This pool is limited to accounts you link.'), cursor_ui) }}
+      {{ pool_accounts(cursor_accounts, 'Cursor', '/sources/cursor', 'Remove this Cursor account from the shared pool?', 'Optional — Cursor is already unlocked. Add an account if you want to donate one.' if cursor_ok and cursor_reason in ('open', 'shared') else ('Sign in with Cursor to unlock its models. No API key needed.' if cursor_ui.uses_shared else 'Add a Cursor account. This pool is limited to accounts you link.'), cursor_ui) }}

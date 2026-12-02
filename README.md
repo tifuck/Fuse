@@ -163,11 +163,14 @@ a new chat in it with one click.
 - **User endpoints** (optional): users add their own llama.cpp, Ollama, vLLM,
   LM Studio or other OpenAI-compatible server over https. An admin approves
   each one before anyone else can use it; owners then share it with picked
-  people or everyone, and each user turns it on (after a warning) or hides it.
+  people or everyone, with daily token limits and the models others may use,
+  and each user turns it on (after a warning) or hides it.
 - **Subscription pools**: link Grok, ChatGPT, Claude, Z.AI (GLM Coding Plan),
   Kimi Code, Devin, Xiaomi MiMo, Cursor and NanoGPT accounts, or Refuseless
-  pay-as-you-go keys. Share each one with everyone, with other contributors,
-  or keep it private.
+  pay-as-you-go keys. Share them with everyone on Fuse, with anyone who has
+  pool access, with other contributors, with people you pick, or keep them
+  private; set daily token limits, a plan usage to stop lending at and the
+  models others may use, for all your accounts or one by one.
 - **The same ids work in chat and through `/v1`**, and new upstream models
   appear on their own.
 
