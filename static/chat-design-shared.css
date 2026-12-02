@@ -169,9 +169,10 @@ html[data-chat-backdrop="none"] .chat-scene,
 .chat-scene[data-kind] [data-chat-scene-fx] { --fx-gain: 1.25; opacity: calc(var(--chat-backdrop-strength, 0.28) * var(--fx-gain)); }
 /* Data-only wallpapers (engine.js stamps [data-wallpaper]) paint their own
    ground, so they show strong and whole: Intensity 12–55 % maps to an
-   opacity of 0.57–1, with no centre mask and no veil. */
+   opacity of 0.57–1, and below 12 % it fades linearly to 0. No centre mask
+   and no veil. */
 .chat-scene[data-wallpaper] [data-chat-scene-fx] {
-  opacity: calc(0.45 + var(--chat-backdrop-strength, 0.28));
+  opacity: min(0.45 + var(--chat-backdrop-strength, 0.28), var(--chat-backdrop-strength, 0.28) * 4.75);
   -webkit-mask-image: none;
   mask-image: none;
 }
@@ -187,7 +188,7 @@ html[data-chat-backdrop="none"] .chat-scene,
   height: 100%;
   border: 0;
   pointer-events: none;
-  opacity: calc(0.45 + var(--chat-backdrop-strength, 0.28));
+  opacity: min(0.45 + var(--chat-backdrop-strength, 0.28), var(--chat-backdrop-strength, 0.28) * 4.75);
 }
 
 /* Reduced motion for the chat surface lives in app.css (travel off, status
