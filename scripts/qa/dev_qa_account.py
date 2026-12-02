@@ -934,7 +934,7 @@ def code_errors_thread() -> list[dict]:
         ("run_terminal_command", {"command": "make build", "cwd": PROJECT, "exit_code": 0, "execution_duration_ms": 900, "output": "built"}),
     ], status="error", kind="code_error", error="gave up after 3 tries",
         output="Error: gave up after 3 tries\nCalls that finished before the error (1):\n- run_terminal_command make build: done, exit 0")
-    wall = "schema mismatch: " + ", ".join(f'field "{name}_{i}" expected integer, got string' for i in range(1, 9) for name in ("timeout", "retries"))
+    wall = "schema mismatch: " + ", ".join(f'field "{name}_{i}" expected integer, got string' for i in range(1, 4) for name in ("timeout", "retries"))
     traceback = "\n".join(["Traceback (most recent call last):",
                            *[f'  File "/srv/demo/app/pipeline/stage_{i:02d}.py", line {40 + i}, in run\n    return self.next.run(batch)' for i in range(1, 15)],
                            "ValueError: " + "batch 7 holds a row that does not fit the schema: " + "x" * 220])
