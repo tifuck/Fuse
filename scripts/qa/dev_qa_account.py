@@ -823,7 +823,8 @@ def code_thread() -> list[dict]:
 def code_errors_thread() -> list[dict]:
     """Failed calls under run_code, by the shape of the error: short, one long line, several lines, an
     unbroken token, each kind of failed command, a failure among grouped reads, a run's own error with
-    notes and console output around it, and a stopped call beside a failed one."""
+    notes and console output around it, a stopped call beside a failed one, and the big ones: a deep trace in a
+    long script, an error that names no line, walls of text, a run the step gate held back."""
     def run(description: str, code: str, calls, *, error: str = "", output: str = "", status: str = "done",
             kind: str = "tool_error") -> list[dict]:
         names = [c[0] for c in calls]
@@ -911,6 +912,41 @@ def code_errors_thread() -> list[dict]:
         failed("read_file", "No such file or directory", path=f"{PROJECT}/build/lock"),
         ("run_terminal_command", {"status": "interrupted", "command": "npm run build", "cwd": PROJECT, "error": "Interrupted by the user"}),
     ], status="interrupted", error="Interrupted by the user", output="")
+    # The big ones: a deep trace in a long script, an error that names no line, a call whose error is a
+    # wall of text, a command with a long traceback and one very long line, and a run the step gate held back.
+    deep_code = "\n".join(["const budgets = {};", "const visit = async (name, depth) => {",
+                           "  const svc = JSON.parse(await read_file(`services/${name}.json`));",
+                           "  if (depth > 3) throw new RangeError(`dependency chain too deep at ${name}: ` + chain.join(\" > \"));",
+                           "  for (const dep of svc.depends) await visit(dep, depth + 1);", "  budgets[name] = svc.timeout_ms * (svc.retries + 1);", "};",
+                           *[f"// pass {i}: nothing to do for the services that have no dependencies" for i in range(1, 30)],
+                           "const chain = [];", 'for (const name of ["a", "b", "c"]) {', "  chain.push(name);", "  await visit(name, 0);", "}",
+                           "return budgets;"])
+    deep_message = ("RangeError: dependency chain too deep at gateway: a > billing > ledger > gateway > billing > ledger > gateway > "
+                    "billing > ledger > gateway > billing > ledger > gateway, which is a cycle; break it in services/ledger.json or raise "
+                    "the limit in tools/budgets.config.json before running the table again")
+    deep = run("Walk every dependency chain", deep_code, [
+        *[("read_file", {"path": f"{PROJECT}/services/{n}.json", "output": '{\n  "depends": ["billing"]\n}'}) for n in ("a", "billing")],
+    ], status="error", kind="code_error", error=deep_message,
+        output=(f"Error: {deep_message}\n    at visit (line 4:26)\n" + "    at async visit (line 5:38)\n" * 4 + "    at async line 40:3\n"
+                "Calls that finished before the error (2):\n- read_file services/a.json: done\n- read_file services/billing.json: done\n"
+                "[console]\n" + "\n".join(f"visiting {n}" for n in ("a", "billing", "ledger", "gateway"))))
+    lineless = run("Wait for the build to settle", 'await Promise.race([sh("make build"), Promise.reject("gave up after 3 tries")]);', [
+        ("run_terminal_command", {"command": "make build", "cwd": PROJECT, "exit_code": 0, "execution_duration_ms": 900, "output": "built"}),
+    ], status="error", kind="code_error", error="gave up after 3 tries",
+        output="Error: gave up after 3 tries\nCalls that finished before the error (1):\n- run_terminal_command make build: done, exit 0")
+    wall = "schema mismatch: " + ", ".join(f'field "{name}_{i}" expected integer, got string' for i in range(1, 9) for name in ("timeout", "retries"))
+    traceback = "\n".join(["Traceback (most recent call last):",
+                           *[f'  File "/srv/demo/app/pipeline/stage_{i:02d}.py", line {40 + i}, in run\n    return self.next.run(batch)' for i in range(1, 15)],
+                           "ValueError: " + "batch 7 holds a row that does not fit the schema: " + "x" * 220])
+    huge = run("Validate and load the batch", "// both caught", [
+        failed("write_file", wall, path=f"{PROJECT}/out/batch.json"),
+        ("run_terminal_command", {"command": "python -m app.pipeline --batch 7 --strict --schema schemas/batch.v3.json --report out/report.html",
+                                  "description": "Load batch 7 through the pipeline", "cwd": PROJECT, "exit_code": 1,
+                                  "execution_duration_ms": 4200, "output": traceback}),
+    ])
+    gated = tool("run_code", status="error", kind="not_run", description="Tag the release", code='await sh("git tag v2.4.0");',
+                 error="[Fuse] Not run: run_code Validate and load the batch failed earlier in this step. Calls that change a host run "
+                       "in order and stop at the first failure. Send this call again when it is still needed.")
     return [
         user("Run the checks and keep going past anything that fails."),
         reply("Short errors.\n\n", *short, "One long line each.\n\n", *long, "Several lines each.\n\n", *many,
@@ -919,6 +955,9 @@ def code_errors_thread() -> list[dict]:
         reply("A failed read among reads.\n\n", *among, "The code's own error.\n\n", *helper, *own, *own_long, minutes_ago=3, elapsed_s=12),
         user("Read the lock, then build."),
         reply(*stopped, minutes_ago=2, elapsed_s=8, stopped=True),
+        user("And the big ones."),
+        reply("A deep trace in a long script.\n\n", *deep, "An error that names no line.\n\n", *lineless,
+              "Walls of text.\n\n", *huge, gated, minutes_ago=1, elapsed_s=20),
     ]
 
 
