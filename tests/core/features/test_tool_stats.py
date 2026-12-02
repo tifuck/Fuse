@@ -190,3 +190,10 @@ def test_context_names_mode_and_agent_from_the_session():
     assert tool_stats.context(diag, {"unattended": True, "requester": {"role": "main"}})["agent"] == "auto"
     assert tool_stats.context({}, {"assistant": True}) == {"model": "", "source": "", "run": "", "mode": "chat",
                                                            "agent": "assistant"}
+
+
+def test_a_very_long_error_line_is_signed_at_once():
+    from tests.core.helpers import quick
+
+    assert quick(tool_stats.signature, "a." * 20_000) == quick(tool_stats.signature, "a." * 200)
+    assert len(quick(tool_stats.signature, "no such file " + "a" * 50_000)) <= 128

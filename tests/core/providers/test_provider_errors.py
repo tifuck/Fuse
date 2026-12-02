@@ -236,3 +236,11 @@ def test_an_unclassified_error_body_is_relayed_scrubbed_and_capped():
     assert info is None and out["error"]["param"] == "p"
     assert out["error"]["message"].startswith("teapot sk-*** ") and len(out["error"]["message"]) == 500
     assert out["detail"] == "Bearer ***"
+
+
+def test_upstream_text_built_to_stall_the_secret_scrub_is_read_at_once():
+    from app import proxy
+    from tests.core.helpers import quick
+
+    quick(proxy.scrub_secrets, "://a:" * 200_000)
+    assert proxy.scrub_secrets("postgres://admin:hunter2@db.internal/x") == "postgres://***@db.internal/x"

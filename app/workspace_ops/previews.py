@@ -8,7 +8,9 @@ facade imports these back as its stable surface.
 from __future__ import annotations
 
 import difflib
+import itertools
 import re
+import time
 
 from .common import WorkspaceError, _as_bool, _require
 
@@ -209,6 +211,30 @@ def _numbered(lines: list[str], first: int, *, max_lines: int = 40, width: int =
     return "\n".join(rows)
 
 
+# The hint runs on the event loop after a failed edit: it gets this long, and
+# compares at most this much of a line.
+_CLOSEST_BUDGET_S = 0.2
+_CLOSEST_LINE = 400
+
+
+def _alike(window: list[str], target: list[str], deadline: float) -> float:
+    """How alike two blocks are (0 to 1), line against line: the anchor lined
+    them up. Comparing them whole, character by character, took seconds for
+    80 lines. 0 once the deadline has passed."""
+    same = size = 0.0
+    for a, b in itertools.zip_longest(window, target, fillvalue=""):
+        a, b = a[:_CLOSEST_LINE], b[:_CLOSEST_LINE]
+        weight = len(a) + len(b) + 2
+        size += weight
+        if a == b:
+            same += weight
+        elif time.monotonic() > deadline:
+            return 0.0
+        else:
+            same += difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() * weight
+    return same / size if size else 0.0
+
+
 def _closest_match(text: str, old: str) -> str:
     """Where the model probably meant: the window most similar to old_string,
     anchored on lines that match ignoring surrounding whitespace. Bounded."""
@@ -233,16 +259,14 @@ def _closest_match(text: str, old: str) -> str:
                 break
     if not starts:
         return ""
-    target = "\n".join(olines)
     best, best_start = 0.0, -1
-    for start in starts:
-        window = "\n".join(lines[start:start + k])
-        matcher = difflib.SequenceMatcher(None, window, target, autojunk=False)
-        if matcher.real_quick_ratio() <= best or matcher.quick_ratio() <= best:
-            continue
-        ratio = matcher.ratio()
+    deadline = time.monotonic() + _CLOSEST_BUDGET_S
+    for start in sorted(starts):
+        ratio = _alike(lines[start:start + k], olines, deadline)
         if ratio > best:
             best, best_start = ratio, start
+        if time.monotonic() > deadline:
+            break
     if best_start < 0 or best < 0.5:
         return ""
     return (

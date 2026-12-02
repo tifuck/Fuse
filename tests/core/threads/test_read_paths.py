@@ -306,3 +306,12 @@ def test_the_sync_counts_the_archive_by_kind_without_listing_it(fresh_db):
     assert synced["archived_counts"] == counted["archived_counts"] == {"chat": 2, "project": 1}
     assert [t["title"] for t in synced["threads"]] == ["Open"] and "archived" not in synced
     assert len(listed) == 3
+
+
+def test_a_search_preview_of_a_long_run_of_blanks_or_brackets_is_read_at_once():
+    from tests.core.helpers import quick
+
+    for text in (" " * 100_000 + "x", "---" + " " * 100_000 + "x", "[" * 100_000):
+        quick(chat_threads._message_text, {"content": text})
+    table = "| a | b |\n|---|:--:|\n| 1 | 2 |\nsee [the docs](https://x.test/a) and ![pic](p.png)"
+    assert chat_threads._message_text({"content": table}) == "a b --- :--: 1 2 see the docs and pic"

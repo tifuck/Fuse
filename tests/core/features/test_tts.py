@@ -74,3 +74,12 @@ def test_speak_sends_the_cleaned_text_with_voice_and_key(fresh_db, server):
     state["reply"] = lambda request: httpx.Response(503)
     with pytest.raises(tts.SpeechError, match="503"):
         asyncio.run(tts.synthesize("hello"))
+
+
+def test_text_built_to_stall_the_cleanup_is_read_at_once():
+    from tests.core.helpers import quick
+
+    for unit in ("-a", "a-", "[", "![", "*a ", "<a ", "\n", "<details>"):
+        quick(tts.spoken, unit * (200_000 // len(unit)))
+    assert tts.spoken("see [the *docs*](https://x.test/a), in `src/app/main.py`\n> [!NOTE]\n> **done** <b>now</b>") == \
+        "see the docs, in main.py\ndone now"

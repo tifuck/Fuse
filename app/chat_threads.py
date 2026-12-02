@@ -471,10 +471,12 @@ def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
 # would otherwise fill the few characters a sidebar row shows.
 _SNIPPET_DROP = (
     (re.compile(r"(?m)^[ \t]*(?:```|~~~).*$"), " "),
-    (re.compile(r"(?m)^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$"), " "),
+    # No two blank runs side by side, and no [ inside a link's text: either made one long run of
+    # spaces or brackets in a message cost its square on every search (100,000 spaces: over a minute).
+    (re.compile(r"(?m)^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*(?:\|[ \t]*)?$"), " "),
     (re.compile(r"(?m)^[ \t]*(?:#{1,6}|>+|[-*+]|\d+[.)])[ \t]+"), ""),
     (re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>"), " "),
-    (re.compile(r"!?\[([^\]\n]*)\]\([^)\s]*\)"), r"\1"),
+    (re.compile(r"!?\[([^\]\[\n]*)\]\([^)\s]*\)"), r"\1"),
     (re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{32}\b", re.I), " "),
     (re.compile(r"\|"), " "),
     (re.compile(r"[`*]+"), ""),

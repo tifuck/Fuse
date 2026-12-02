@@ -35,6 +35,16 @@ async def wait_until_async(condition, timeout=5.0, interval=0.01, message="condi
         await asyncio.sleep(interval)
 
 
+def quick(fn, *args, within=1.0):
+    """fn(*args), which must return within this many seconds: for text work done on the event
+    loop, where an input that costs its square stops the whole server."""
+    started = time.perf_counter()
+    out = fn(*args)
+    took = time.perf_counter() - started
+    assert took < within, f"{getattr(fn, '__name__', fn)} took {took:.1f}s"
+    return out
+
+
 def run_async(coro):
     """Run an async test body on a fresh loop, then stop the run supervisor
     and drain whatever background work it left (wakes, sweeps, threads)."""

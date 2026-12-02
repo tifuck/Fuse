@@ -139,14 +139,16 @@ logger = logging.getLogger(__name__)
 # timeout -s KILL 5, stdbuf -oL); a shell's -c may follow other options.
 # Programs that run a command from their arguments (strace -o log cmd,
 # nsenter -t 1 -m cmd, tmux new -d 'cmd', su -c cmd) may put any words first.
-_CMD_ASSIGN = r"(?:[A-Za-z_]\w*=\S*\s+)*"
+# Blanks at a command start never cross a newline ([^\S\n]): ^ matches at every
+# line, and \s there rescanned the rest of the text from each one.
+_CMD_ASSIGN = r"(?:[A-Za-z_]\w*=\S*[^\S\n]+)*"
 _CMD_WRAP_ARG = r"(?:-\S*|\d\S*|(?-i:[A-Z][A-Z0-9_]*))"
 _CMD_RUNNERS = (
     r"strace|ltrace|script|tmux|screen|systemd-run|systemd-inhibit|nsenter|unshare|chroot|schroot|setpriv"
     r"|bwrap|proot|firejail|flock|runuser|su|sg|dbus-launch|dbus-run-session|fakeroot|xvfb-run|valgrind"
 )
 _CMD_START = (
-    r"(?:(?:^|[;&|(`{]|\$\()\s*(?:!\s*)?" + _CMD_ASSIGN
+    r"(?:(?:^|[;&|(`{]|\$\()[^\S\n]*(?:![^\S\n]*)?" + _CMD_ASSIGN
     + r"|\b(?:then|do|else|exec|command|builtin|xargs|env|nohup|time|nice|ionice|eval|setsid|busybox"
     r"|timeout|stdbuf|chrt|taskset|watch|unbuffer)(?:\s+" + _CMD_WRAP_ARG + r")*\s+" + _CMD_ASSIGN + r"['\"]?"
     r"|(?<![\w.-])(?:" + _CMD_RUNNERS + r")(?:\s+[^\s;&|()`]+)*?\s+['\"]?"
