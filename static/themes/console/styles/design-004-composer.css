@@ -130,8 +130,13 @@ html[data-chat-console="true"] .chat[data-view="console"].is-empty .chat-dock {
 .chat[data-view="console"] .chat-md,
 html[data-chat-console="true"] .chat[data-view="console"] .chat-md { font-family: var(--chat-view-font, inherit); }
 
+/* The sidebar's veil is the transcript veil at its heaviest (its left edge:
+   design-013-polish.css), so the two meet without a step. */
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat .chat-history {
-  background: color-mix(in srgb, var(--ink) 78%, transparent);
+  background: color-mix(in srgb, var(--ink) 92.4%, transparent);
+}
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat .chat-history {
+  background: color-mix(in srgb, var(--ink) 88%, transparent);
 }
 
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box {
