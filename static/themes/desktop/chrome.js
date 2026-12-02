@@ -803,7 +803,7 @@ export function create(deps) {
   function syncGroups() {
     const agentsRows = deps.agentsRows || [];
     const jobsRows = deps.jobsRows || [];
-    const agentsLive = agentsRows.filter((row) => deps.agentLive(row.status)).length;
+    const agentsLive = agentsRows.filter((row) => deps.agentLive(row.status) || jobsRows.some((job) => String(job.agent_run_id || "") === String(row.id))).length;
     const jobsLive = jobsRows.filter((row) => ["running", "cancelling"].includes(String(row.state || "running"))).length;
     const agentsList = q("[data-agents-list]");
     const jobsList = q("[data-jobs-list]");

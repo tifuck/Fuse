@@ -312,7 +312,10 @@ const faked = [];
 
 const FIXES = {
   agents(data) {
-    return { ...data, agents: AGENTS, live_count: AGENTS.filter((row) => row.status === 'running').length };
+    // A command the finished Windows audit left running: its row stays running.
+    const left = { id: 'qa-job-left', host: 'qa-box', command: 'journalctl -u demo --since "-90 days" | grep -c reattach', state: 'running', status: 'running',
+      started_ms: Date.now() - 754000, elapsed_ms: 754000, agent_run_id: 'qa-child-win', output: '', output_chars: 0 };
+    return { ...data, agents: AGENTS, jobs: [...(data.jobs || []), left], live_count: AGENTS.filter((row) => row.status === 'running').length };
   },
   thread(data) {
     const last = [...(data.messages || [])].reverse().find((message) => message.role === 'assistant');

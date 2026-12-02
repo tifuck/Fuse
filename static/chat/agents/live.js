@@ -125,6 +125,10 @@ function compactionMarkerText(line) {
 
 export function createLive(ctx) {
   const { composer, jobs, net, overlays, perms, picker, sidebar, traces, transcript, ui, view } = ctx;
+    // A subagent that reported while its background commands still run is
+  // not idle: it stays running in the tree until the last one ends.
+  const agentBusy = (row) => agentLive(row.status) || Boolean(jobs?.jobsFor(row.id).length);
+
     function agentStatusText(row) {
     // cancel_requested stays set on the finished row: only a live one is stopping.
     if (row.cancel_requested && agentLive(row.status)) {
@@ -133,6 +137,7 @@ export function createLive(ctx) {
       if (secs >= 30) return "wedged · force stop";
       return secs >= 15 ? `stopping ${ui.formatActivityClock(secs)}` : "stopping";
     }
+    if (!agentLive(row.status) && agentBusy(row)) return "running";
     if (row.status === "queued") return "queued";
     if (row.status === "completed") return "completed";
     if (row.status === "failed") return "failed";
@@ -176,7 +181,7 @@ export function createLive(ctx) {
   // from the recent window), hangs off the main agent.
   function agentTree() {
     const rows = agentRowsMerged().sort((a, b) =>
-      agentLive(b.status) - agentLive(a.status)
+      agentBusy(b) - agentBusy(a)
       || (Date.parse(a.created_at || "") || 0) - (Date.parse(b.created_at || "") || 0) || String(a.id).localeCompare(String(b.id)));
     const byId = new Map(rows.map((row) => [String(row.id), row]));
     const kids = new Map();
@@ -234,7 +239,7 @@ export function createLive(ctx) {
       return;
     }
     const tree = agentTree();
-    const liveCount = tree.filter((item) => agentLive(item.row.status)).length;
+    const liveCount = tree.filter((item) => agentBusy(item.row)).length;
     const expanded = agentsExpanded();
     let html = ui.agentMainRowHtml({
       state: mainBusy() ? "working" : "idle",
@@ -244,7 +249,7 @@ export function createLive(ctx) {
       expanded,
     });
     // Folded, live subagents and the viewed one still show under main.
-    const shown = expanded ? tree : tree.filter((item) => agentLive(item.row.status) || String(item.row.id) === viewing);
+    const shown = expanded ? tree : tree.filter((item) => agentBusy(item.row) || String(item.row.id) === viewing);
     shown.forEach((item, index) => {
       // Folded, the rows shown are one flat level under main.
       const tree = expanded ? { ancestors: item.ancestors, last: item.last } : { ancestors: [], last: index === shown.length - 1 };
