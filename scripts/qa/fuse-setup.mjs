@@ -353,7 +353,7 @@ const FIXES = {
           { id: 905, name: 'qa.spare.account@example.invalid', own: true, plan: 'Pro', percent: null, status: 'off', until: null, primary: false },
         ],
         ready: 3, size: 4, hop: { from: 'Claude plan 1', reason: 'limit' },
-        prefs: { can_override: true, open_access: false, share: 'contributors', use: 'pool', saved_share: 'contributors', saved_use: 'pool',
+        prefs: { can_override: true, open_access: false, allow_platform: true, picked: 2, share: 'contributors', use: 'pool', saved_share: 'contributors', saved_use: 'pool',
           contributor: true, skip: [905], primary: 903 } } };
       // The user picked their own account while the turn runs: it is next.
       if (fake.has('pool-next')) {
