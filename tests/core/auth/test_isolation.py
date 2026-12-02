@@ -461,7 +461,7 @@ def test_user_endpoints_belong_to_their_owner(web, alice, bob, monkeypatch):
     form = {"name": "Renamed", "kind": "vllm", "url": "https://gpu.example.com/v1",
             "headers": [{"name": "Authorization", "value": "", "secret": True}]}
     attempts = [("GET", base + "/models", None), ("POST", base, form), ("POST", base + "/share", {"share": "everyone"}),
-                ("POST", base + "/invite", {"email": "bob@core.test"}), ("POST", base + f"/invite/{bob}/remove", None),
+                ("POST", base + "/terms", {"cap_person": "1k"}), ("POST", base + "/invite", {"email": "bob@core.test"}), ("POST", base + f"/invite/{bob}/remove", None),
                 ("POST", base + "/use", {"on": True, "ack": True}), ("POST", base + "/hide", {"hidden": True}),
                 ("POST", base + "/delete", None)]
     before = db.fetchone("SELECT name, config FROM sources WHERE id=?", (sid,))
@@ -475,6 +475,7 @@ def test_user_endpoints_belong_to_their_owner(web, alice, bob, monkeypatch):
     assert web.get(base + "/models").json()["models"][0]["id"] == "ep/alice-gpu/m"
     assert web.post(base, json=form).json()["status"] == "review"
     assert web.post(base + "/share", json={"share": "everyone"}).status_code == 200
+    assert web.post(base + "/terms", json={"cap_person": "1k"}).status_code == 200
     assert web.post(base + "/invite", json={"email": "bob@core.test"}).status_code == 200
     assert web.post(base + f"/invite/{bob}/remove").status_code == 200
     # Once approved and shared, Bob may turn it on and hide it: the refusals were ownership.
@@ -588,7 +589,8 @@ ISOLATED = {
     ("POST", "/keys/{key_id}/delete"),
     # test_user_endpoints_belong_to_their_owner
     ("GET", "/sources/endpoints/{source_id}/models"), ("POST", "/sources/endpoints/{source_id}"),
-    ("POST", "/sources/endpoints/{source_id}/share"), ("POST", "/sources/endpoints/{source_id}/invite"),
+    ("POST", "/sources/endpoints/{source_id}/share"), ("POST", "/sources/endpoints/{source_id}/terms"),
+    ("POST", "/sources/endpoints/{source_id}/invite"),
     ("POST", "/sources/endpoints/{source_id}/invite/{target_id}/remove"), ("POST", "/sources/endpoints/{source_id}/use"),
     ("POST", "/sources/endpoints/{source_id}/hide"), ("POST", "/sources/endpoints/{source_id}/delete"),
     # test_alerts_memories_and_grants_belong_to_their_owner
