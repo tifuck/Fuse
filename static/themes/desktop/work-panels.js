@@ -49,9 +49,12 @@ export function create(deps) {
     return head;
   }
 
+  // Reported, but its background commands still run: the row stays running.
+  const busyRow = (row) => !deps.agentLive(row.status) && deps.jobsFor(row.id).length > 0;
+
   function sortKeys(row) {
     const head = familyHead(row);
-    const live = deps.agentLive(head.status);
+    const live = deps.agentLive(head.status) || busyRow(head);
     const base = live ? 0 : SECTION;
     // Live rows sort by spawn time, which never moves: their work clocks tick
     // and pause unevenly, so near-equal ones swapped places on every poll.
@@ -80,12 +83,13 @@ export function create(deps) {
     const lastCall = !alert && live ? deps.ccAgentLastCall(row.recent) : "";
     const status = deps.agentStatusText(row);
     const done = workDone(row);
+    const commands = deps.jobsFor(row.id).length;
+    const busy = busyRow(row);
     // Live: what it is doing now; finished: how it ended.
-    const doing = live
+    const doing = busy ? `${commands} command${commands === 1 ? "" : "s"} running` : live
       ? (row.cancel_requested ? "Stopping" : lastCall || (done ? `Working · ${done}` : "Working"))
       : row.status === "completed" ? firstLine(row.summary) || done || "Done"
         : row.status === "failed" ? "Failed" : done ? `Stopped · ${done}` : "Stopped";
-    const commands = deps.jobsFor(row.id).length;
     const kind = KINDS[row.subagent_type] || (row.subagent_type ? row.subagent_type[0].toUpperCase() + row.subagent_type.slice(1) : "General");
     const depth = opts.tree ? opts.tree.ancestors.length : 0;
     const title = [
@@ -108,19 +112,19 @@ export function create(deps) {
         : deps.agentResumeAvailable(row)
           ? `<button type="button" class="chat-agents-act is-resume" data-agent-resume="${id}" aria-label="Resume ${who}" title="Resume from where it stopped">↻</button>`
           : '<span class="chat-agents-act" aria-hidden="true"></span>';
-    const state = live ? "running" : row.status === "completed" ? "done" : row.status === "failed" ? "failed" : "stopped";
+    const state = live || busy ? "running" : row.status === "completed" ? "done" : row.status === "failed" ? "failed" : "stopped";
     const mark = state === "done" ? CHECK : state === "failed" ? CROSS : "";
     const sub = alert
       ? `<span class="chat-agents-sum">${deps.escapeHtml(alert.slice(0, 180))}</span>`
       : `<span class="chat-agents-doing">${deps.escapeHtml(doing)}</span>`;
     let label = "";
     // A finished row under a live parent sits with its family, in Running.
-    if (!deps.agentLive(familyHead(row).status) && !render.labelled) {
+    if (!deps.agentLive(familyHead(row).status) && !busyRow(familyHead(row)) && !render.labelled) {
       render.labelled = true;
       label = sectionHtml("finished", "Finished", render.finished);
     }
     return label +
-      `<div class="chat-agents-row dk-ar is-${deps.escapeHtml(row.status || "unknown")} is-${state}${depth ? " is-child" : ""}${row.wake_state === "dropped" ? " is-undelivered" : ""}${deps.agentIsStalled(row) ? " is-stalled" : ""}${live && row.cancel_requested ? " is-stopping" : ""}" role="listitem" data-agent-row="${id}" style="${sortKeys(row)}"${opts.selected ? ' aria-current="true"' : ""}>` +
+      `<div class="chat-agents-row dk-ar is-${deps.escapeHtml(busy ? "running" : row.status || "unknown")} is-${state}${depth ? " is-child" : ""}${row.wake_state === "dropped" ? " is-undelivered" : ""}${deps.agentIsStalled(row) ? " is-stalled" : ""}${live && row.cancel_requested ? " is-stopping" : ""}" role="listitem" data-agent-row="${id}" style="${sortKeys(row)}"${opts.selected ? ' aria-current="true"' : ""}>` +
       `<button type="button" class="chat-agents-pick" data-agent-id="${id}" title="${deps.escapeHtml(title)}">` +
       `<span class="dk-ar-st"><span class="chat-agents-dot" aria-hidden="true">${mark}</span></span>` +
       `<span class="dk-ar-main"><span class="chat-agents-name">${depth ? '<span class="dk-sub-of" aria-hidden="true">↳</span>' : ""}${deps.escapeHtml(row.description || "Subagent")}</span>` +

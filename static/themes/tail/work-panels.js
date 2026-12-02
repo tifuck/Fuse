@@ -19,8 +19,10 @@ function agentRowHtml(row, opts = {}) {
     const lastCall = !alert && live ? deps.ccAgentLastCall(row.recent) : "";
     const activity = alert ? "" : lastCall || deps.agentActivitySummary(row);
     const status = deps.agentStatusText(row);
-    const doing = activity && !activity.startsWith(status) ? activity : "";
     const commands = deps.jobsFor(row.id).length;
+    // Reported, but its background commands still run: the row stays running.
+    const busy = !live && commands > 0;
+    const doing = busy ? `${commands} command${commands === 1 ? "" : "s"} running` : activity && !activity.startsWith(status) ? activity : "";
     const model = deps.agentModelParts(row);
     const title = [
       row.description || "Subagent",
@@ -46,7 +48,7 @@ function agentRowHtml(row, opts = {}) {
           ? `<button type="button" class="chat-agents-act is-resume" data-agent-resume="${id}" aria-label="Resume ${who}" title="Resume from where it stopped">↻</button>`
           : '<span class="chat-agents-act" aria-hidden="true"></span>';
     return (
-      `<div class="chat-agents-row is-${deps.escapeHtml(row.status || "unknown")}${row.wake_state === "dropped" ? " is-undelivered" : ""}${deps.agentIsStalled(row) ? " is-stalled" : ""}${live && row.cancel_requested ? " is-stopping" : ""}" role="listitem" data-agent-row="${id}"${opts.selected ? ' aria-current="true"' : ""}>` +
+      `<div class="chat-agents-row is-${deps.escapeHtml(busy ? "running" : row.status || "unknown")}${row.wake_state === "dropped" ? " is-undelivered" : ""}${deps.agentIsStalled(row) ? " is-stalled" : ""}${live && row.cancel_requested ? " is-stopping" : ""}" role="listitem" data-agent-row="${id}"${opts.selected ? ' aria-current="true"' : ""}>` +
       `<button type="button" class="chat-agents-pick" data-agent-id="${id}" title="${deps.escapeHtml(title)}">` +
       '<span class="chat-agents-head">' +
       (glyphs.length ? `<span class="chat-agents-tree" aria-hidden="true">${glyphs.map((kind) => `<i class="is-${kind}">${TREE_GLYPHS[kind] || ""}</i>`).join("")}</span>` : "") +

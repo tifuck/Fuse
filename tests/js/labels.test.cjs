@@ -113,6 +113,21 @@ test('untitled threads hide their title', () => {
   assert.equal(isUntitledThread({ project_name: 'Fuse', title: 'Fuse' }), false, 'only project threads borrow the project name');
 });
 
+test('a subagent that reported stays running while its background commands run', async () => {
+  const jobsFor = (id) => (id === 'a' ? [{}, {}] : []);
+  const live = createLive({ ui: {}, jobs: { jobsFor } });
+  assert.equal(live.agentStatusText({ id: 'a', status: 'completed' }), 'running');
+  assert.equal(live.agentStatusText({ id: 'b', status: 'completed' }), 'completed');
+  const panels = (await import('../../static/themes/desktop/work-panels.js')).create({
+    agentLive: (status) => status === 'running', agentDurationSeconds: () => 30, ccAgentLastCall: () => '',
+    agentStatusText: live.agentStatusText, jobsFor, escapeHtml: String, agentIsStalled: () => false,
+    agentResumeAvailable: () => false, formatActivityClock: (secs) => `${secs}s`, agentsRows: [],
+  });
+  const html = panels.agentRowHtml({ id: 'a', description: 'Audit', status: 'completed' });
+  assert.match(html, /class="chat-agents-doing">2 commands running</);
+  assert.match(html, /dk-ar is-running is-running/);
+});
+
 test('agent activity counts are plural past one', () => {
   const { agentActivitySummary } = require('../../static/chat/agents/live.js');
   const row = { tool_counts: { read_file: 6, search_replace: 1, web_search: 2, recall: 3, search_tools: 1 } };
