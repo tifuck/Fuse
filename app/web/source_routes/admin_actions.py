@@ -266,6 +266,7 @@ async def admin_pools_save(request: Request):
             cfg = _source_cfg(conn.execute("SELECT config FROM sources WHERE id=?" + db.for_update(conn), (sid,)).fetchone())
             cfg["pool_shared"] = form.get(f"{kind}_pool_shared", "0") in on
             cfg["open_access"] = form.get(f"{kind}_open_access", "0") in on
+            cfg["allow_platform"] = form.get(f"{kind}_allow_platform", "0") in on
             conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(cfg), sid))
     _notices[user["id"]] = "Shared pool access saved."
     return RedirectResponse("/admin/pools", status_code=303)

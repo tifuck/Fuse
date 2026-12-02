@@ -14,10 +14,10 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <header class="set-head">
     <h2>Who can use donated accounts</h2>
-    <p><strong>Shared</strong>: linked accounts may serve other users. Each owner chooses everyone, only people who share too, or nobody, and requests use the caller's own accounts first. Off: everyone uses only what they linked. <strong>Open</strong>: users with no account of their own may use accounts shared with everyone.</p>
+    <p><strong>Shared</strong>: linked accounts may serve other users. Each owner chooses who (everyone on Fuse, anyone with pool access, people who share too, people they pick, or nobody) and on what terms, and requests use the caller's own accounts first. Off: everyone uses only what they linked. <strong>Open</strong>: users with no account of their own may use accounts shared with anyone with pool access. <strong>Everyone</strong>: owners may share with every signed-in user, which admits those users onto their accounts only; off, that choice reads as anyone with pool access.</p>
   </header>
   <table class="pool-matrix">
-    <thead><tr><th scope="col">Pool</th><th scope="col">Linked</th><th scope="col">Shared</th><th scope="col">Open</th></tr></thead>
+    <thead><tr><th scope="col">Pool</th><th scope="col">Linked</th><th scope="col">Shared</th><th scope="col">Open</th><th scope="col">Everyone</th></tr></thead>
     <tbody>
     {% for kind in pool_kinds %}
     {% set policy = pool_policies[kind] %}
@@ -26,6 +26,7 @@
       <td class="num">{{ pool_counts[kind] }}</td>
       <td><label class="check"><input type="checkbox" name="{{ kind }}_pool_shared" value="1"{% if policy.pool_shared %} checked{% endif %}><span class="visually-hidden">Share {{ pool_labels[kind] }} linked accounts across users</span></label></td>
       <td><label class="check"><input type="checkbox" name="{{ kind }}_open_access" value="1"{% if policy.open_access %} checked{% endif %}><span class="visually-hidden">Open {{ pool_labels[kind] }} to everyone</span></label></td>
+      <td><label class="check"><input type="checkbox" name="{{ kind }}_allow_platform" value="1"{% if policy.allow_platform %} checked{% endif %}><span class="visually-hidden">Let {{ pool_labels[kind] }} owners share with everyone on Fuse</span></label></td>
     </tr>
     {% endfor %}
     </tbody>

@@ -273,13 +273,16 @@ def zai_access_state(user_id: int) -> dict:
     own = zai_own_access(user_id)
     if own["ok"]:
         return own
-    opened = pool_policy.with_open_access(user_id, "zai", own, _zai_live)
-    if opened.get("ok"):
-        return opened
+    opened = pool_policy.grant_open_access(user_id, "zai", _zai_live)
+    if opened:
+        return {"ok": True, "reason": "open"}
     if pool_policy.uses_shared_pool(user_id, "zai") and (
         pool_policy.contributes(user_id, "grok") or pool_policy.contributes(user_id, "chatgpt")
     ):
         return {"ok": True, "reason": "pool"}
+    # Last: "shared" means no access in the user's own right (pool_policy._member).
+    if pool_policy.grant_shared(user_id, "zai", _zai_live):
+        return {"ok": True, "reason": "shared"}
     return own
 
 

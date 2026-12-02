@@ -32,7 +32,7 @@ from .sources import (
     read_credentials,
     union_names,
 )
-from .sources import pool_pick
+from .sources import pool_pick, pool_policy
 from .sources.base import ChatResult
 from .sources import openrouter as openrouter_mod
 from .sources import explabs as explabs_mod
@@ -748,8 +748,10 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
             affinity_id = related_session_id(request.scope.get("fuse_cache_parent"), user_id=user["id"], model=scope_model)
     while True:
         try:
-            result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
-                                     mask=not request.scope.get("fuse_secret_exempt"))
+            # The public id asked for: what lent accounts' terms name.
+            with pool_policy.request(requested):
+                result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
+                                         mask=not request.scope.get("fuse_secret_exempt"))
         except asyncio.CancelledError:
             raise
         except Exception as exc:

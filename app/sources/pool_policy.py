@@ -1,6 +1,6 @@
 """Admin and per-user policy for donated Grok, ChatGPT, Z.AI, Devin, Kimi, Xiaomi, Claude, Cursor, NanoGPT and Refuseless pools.
 
-Two admin switches per pool, stored on sources.config:
+Three admin switches per pool, stored on sources.config:
 
 * pool_shared (default True): accounts may be shared across users. When
   False, every user is routed only onto accounts they linked and nobody's
@@ -8,14 +8,23 @@ Two admin switches per pool, stored on sources.config:
 * open_access (default False): any registered user may use the pool without
   linking an account of their own. They reach only accounts shared with
   everyone.
+* allow_platform (default True): owners may share with everyone on Fuse.
+  When False, "platform" sharing reads as "everyone".
 
 Two settings per user and pool, stored on users.pool_prefs, while the admin
 has sharing on:
 
 * share: who else may be routed onto this user's accounts.
-  - "everyone": anyone with access to the pool (the default, except in
-    pay-as-you-go pools listed in DEFAULT_SHARE).
-  - "contributors": only users who share a live account in this pool too.
+  - "platform": every signed-in user, even one with no account of their own
+    and no open access. Such a user is admitted to the pool onto these
+    accounts (and "picked" ones naming them) only.
+  - "everyone": anyone with access to the pool: their own live account, the
+    admin's open access or (Z.AI) a shared x.ai/OpenAI account. The default,
+    except in pay-as-you-go pools listed in DEFAULT_SHARE.
+  - "contributors": only users who share a live account in this pool too,
+    at "contributors" or wider (LENDING_LEVELS).
+  - "picked": only the users listed in picked, who are admitted like
+    "platform" ones.
   - "private": nobody. A private donor also uses only their own accounts,
     so keeping accounts back never buys a seat on everyone else's.
 * use: which accounts this user's requests go to.
@@ -30,6 +39,15 @@ Two more per user and pool pick accounts within what share/use allow:
 * primary: the account new conversations start on while it is healthy,
   ahead of the user's own accounts.
 
+The terms a donor lends on (a rule, see _rule): picked (user ids), caps
+(tokens per borrower per UTC day, "person", and for every borrower together,
+"total"; 0 is none), stop_at (plan usage percent at which the account stops
+serving others; 100 is never) and models (the public model ids others may
+run on it; empty is all). The pool-wide rule sits beside share; accounts
+maps a credential id to a whole rule of its own (share included) that
+replaces the pool-wide one for that account. Caps on the pool-wide rule
+count every account it governs together.
+
 Before share/use existed the only setting was own_only, a two-way opt-out.
 A row without share/use still reads that way, and every write keeps an
 own_only mirror that is at least as private as the new settings, so code
@@ -38,7 +56,10 @@ rolled back to the old reader never shares more than the user chose.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
+import re
 import time
 
 from .. import accounts, db
@@ -49,7 +70,11 @@ POOL_KINDS = registry.pool_kinds()
 POOL_KIND_SET = frozenset(POOL_KINDS)
 POOL_LABELS = {spec.id: spec.pool_label or spec.label for spec in registry.pools()}
 
-SHARE_LEVELS = ("everyone", "contributors", "private")
+SHARE_LEVELS = ("platform", "everyone", "contributors", "picked", "private")
+# Sharing with a whole group: what counts as contributing to a pool.
+LENDING_LEVELS = ("platform", "everyone", "contributors")
+MAX_PICKED = 50
+MAX_RULE_MODELS = 500
 USE_MODES = ("pool", "mine")
 DEFAULT_PREF = {"share": "everyone", "use": "pool"}
 # Pools whose keys bill their owner per token start private: nobody else is
@@ -88,10 +113,11 @@ def admin_policy(kind: str) -> dict:
     return {
         "pool_shared": cfg.get("pool_shared", True) is not False,
         "open_access": cfg.get("open_access", False) is True,
+        "allow_platform": cfg.get("allow_platform", True) is not False,
     }
 
 
-def set_admin_policy(kind: str, *, pool_shared: bool, open_access: bool) -> None:
+def set_admin_policy(kind: str, *, pool_shared: bool, open_access: bool, allow_platform: bool | None = None) -> None:
     if kind not in POOL_KIND_SET:
         raise ValueError(f"unknown pool kind {kind!r}")
     sid = source_id(kind)
@@ -106,6 +132,8 @@ def set_admin_policy(kind: str, *, pool_shared: bool, open_access: bool) -> None
             cfg = {}
         cfg["pool_shared"] = bool(pool_shared)
         cfg["open_access"] = bool(open_access)
+        if allow_platform is not None:
+            cfg["allow_platform"] = bool(allow_platform)
         conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(cfg), sid))
 
 
@@ -281,13 +309,14 @@ def contributes(user_id: int | None, kind: str) -> bool:
 
     That is what "contributors" sharing asks of a caller, and what the Z.AI
     cross-unlock asks of an x.ai or OpenAI donor. A dead or private account
-    does not count, nor one that is never lent to anyone (a NanoGPT key that
-    can spend its owner's balance, a Refuseless key without credit).
+    does not count, nor one lent only to people picked by name, nor one that
+    is never lent to anyone (a NanoGPT key that can spend its owner's
+    balance, a Refuseless key without credit).
     """
     if user_id is None or kind not in POOL_KIND_SET:
         return False
     uid = int(user_id)
-    if effective_pref(uid, kind)["share"] == "private":
+    if effective_pref(uid, kind)["share"] not in LENDING_LEVELS:
         return False
     if kind == "nanogpt":
         from .nanogpt import lends_any
@@ -310,6 +339,7 @@ def ui_state(user_id: int, kind: str) -> dict:
         "label": POOL_LABELS.get(kind, kind),
         "pool_shared": shared,
         "open_access": bool(admin["open_access"]),
+        "allow_platform": bool(admin["allow_platform"]),
         "share": eff["share"],
         "use": eff["use"],
         "saved_share": saved["share"],
@@ -327,9 +357,14 @@ def _live(row, live) -> bool:
         return False
 
 
-def pool_has_live(kind: str, user_id: int | None, live) -> bool:
-    """Some account this user would be routed onto passes `live`."""
-    rows = load_credentials(source_id(kind), kind, user_id)
+def pool_has_live(kind: str, user_id: int | None, live, *, member: bool | None = None) -> bool:
+    """Some account this user would be routed onto passes `live`. An access
+    check, so a request's terms (models, caps) do not apply."""
+    token = _request.set(None)
+    try:
+        rows = load_credentials(source_id(kind), kind, user_id, member=member)
+    finally:
+        _request.reset(token)
     return any(_live(row, live) for row in rows)
 
 
@@ -341,7 +376,16 @@ def grant_open_access(user_id: int, kind: str, live) -> bool:
         return False
     if not admin_policy(kind)["open_access"]:
         return False
-    return pool_has_live(kind, user_id, live)
+    return pool_has_live(kind, user_id, live, member=True)
+
+
+def grant_shared(user_id: int, kind: str, live) -> bool:
+    """A live account shared with everyone on Fuse, or with this user by
+    name, admits them without an account of their own or open access, onto
+    those accounts only (member=False keeps "everyone" ones out)."""
+    if not uses_shared_pool(user_id, kind):
+        return False
+    return pool_has_live(kind, user_id, live, member=False)
 
 
 def with_open_access(user_id: int, kind: str, own: dict, live) -> dict:
@@ -350,7 +394,17 @@ def with_open_access(user_id: int, kind: str, own: dict, live) -> dict:
         return own
     if grant_open_access(user_id, kind, live):
         return {"ok": True, "reason": "open"}
+    if grant_shared(user_id, kind, live):
+        return {"ok": True, "reason": "shared"}
     return own
+
+
+def _member(user_id: int, kind: str) -> bool:
+    """The user has access to the pool in their own right (what "everyone"
+    sharing asks), not only because someone shared with them by name or
+    with all of Fuse."""
+    state = registry.get(kind).access(user_id)
+    return bool(state.get("ok")) and state.get("reason") != "shared"
 
 
 def donated_by(row) -> int | None:
@@ -411,7 +465,7 @@ def lent_payload(payload: dict, row, user_id: int | None) -> dict:
 
 
 _SHARE_TTL = 30.0
-_share_cache: dict[str, tuple[float, dict[int, str]]] = {}
+_share_cache: dict[str, tuple[float, dict[int, dict]]] = {}
 # Bumped by every invalidation, so a read that raced a write is not cached.
 _share_gen: dict[str, int] = {}
 
@@ -425,13 +479,94 @@ def _default_share(kind: str) -> str:
     return DEFAULT_SHARE.get(kind, DEFAULT_PREF["share"])
 
 
-def _share_levels(kind: str) -> dict[int, str]:
-    """Donors whose share level is not the pool's default, by level.
+def _ids(raw, cap: int) -> tuple[int, ...]:
+    out: list[int] = []
+    for val in raw if isinstance(raw, (list, tuple)) else []:
+        try:
+            num = int(val)
+        except (TypeError, ValueError):
+            continue
+        if num not in out:
+            out.append(num)
+    return tuple(out[:cap])
+
+
+def _count(raw) -> int:
+    try:
+        return max(0, int(raw or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _rule(item, share: str) -> dict:
+    """One set of lending terms: who (share, picked) and on what terms."""
+    item = item if isinstance(item, dict) else {}
+    caps = item.get("caps") if isinstance(item.get("caps"), dict) else {}
+    stop = _count(item.get("stop_at")) or 100
+    models = item.get("models") if isinstance(item.get("models"), (list, tuple)) else []
+    return {
+        "share": share,
+        "picked": _ids(item.get("picked"), MAX_PICKED),
+        "caps": {"person": _count(caps.get("person")), "total": _count(caps.get("total"))},
+        "stop_at": min(100, stop),
+        "models": tuple(dict.fromkeys(m for m in models if isinstance(m, str) and m))[:MAX_RULE_MODELS],
+    }
+
+
+def _lending(item, kind: str) -> dict:
+    """{"rule": the pool-wide terms, "accounts": {credential id: its own}}."""
+    item = item if isinstance(item, dict) else {}
+    own: dict[int, dict] = {}
+    raw = item.get("accounts")
+    for key, val in raw.items() if isinstance(raw, dict) else ():
+        if not isinstance(val, dict) or val.get("share") not in SHARE_LEVELS:
+            continue
+        try:
+            own[int(key)] = _rule(val, val["share"])
+        except (TypeError, ValueError):
+            continue
+    return {"rule": _rule(item, _normalize(item, kind)["share"]), "accounts": own}
+
+
+def user_lending(user_id: int, kind: str) -> dict:
+    """The terms this user saved for this pool, before the admin switches."""
+    return _lending(user_prefs(user_id).get(kind), kind)
+
+
+def _stored_rule(rule: dict) -> dict:
+    clean = _rule(rule, rule.get("share") if rule.get("share") in SHARE_LEVELS else "private")
+    return {**clean, "picked": list(clean["picked"]), "models": list(clean["models"])}
+
+
+def set_lending(user_id: int, kind: str, rule: dict, accounts_: dict[int, dict]) -> dict:
+    """Save the pool-wide terms (picked, caps, stop_at, models; share stays
+    set_user_pref's) and replace every account's own rule with accounts_."""
+    if kind not in POOL_KIND_SET:
+        raise ValueError(f"unknown pool kind {kind!r}")
+    uid = int(user_id)
+    with db.tx() as conn:
+        row = conn.execute("SELECT pool_prefs FROM users WHERE id=? FOR UPDATE", (uid,)).fetchone()
+        prefs = _parse_prefs(row["pool_prefs"] if row else None)
+        old = prefs.get(kind)
+        item = dict(old) if isinstance(old, dict) else {}
+        terms = _stored_rule(rule)
+        terms.pop("share")
+        item.update(terms)
+        item["accounts"] = {str(int(cid)): _stored_rule(own) for cid, own in accounts_.items()}
+        prefs[kind] = item
+        conn.execute("UPDATE users SET pool_prefs=? WHERE id=?", (json.dumps(prefs), uid))
+    _invalidate_shares(kind)
+    return user_lending(uid, kind)
+
+
+def _lendings(kind: str) -> dict[int, dict]:
+    """Every donor's lending terms in this pool (see _lending), for users
+    whose pool_prefs hold an entry for it.
 
     Cached briefly: this would otherwise parse every users.pool_prefs row on
-    every pooled request. Writes through set_user_pref invalidate the entry.
-    A user missing from the map (one created since the fill included) has
-    the pool's default.
+    every pooled request. Writes through set_user_pref and set_lending
+    invalidate the entry. A user missing from the map (one created since the
+    fill included) has the pool's default.
     """
     if kind not in POOL_KIND_SET:
         return {}
@@ -440,17 +575,15 @@ def _share_levels(kind: str) -> dict[int, str]:
     if hit and now - hit[0] < _SHARE_TTL:
         return dict(hit[1])
     gen = _share_gen.get(kind, 0)
-    default = _default_share(kind)
-    out: dict[int, str] = {}
+    out: dict[int, dict] = {}
     for row in db.fetchall("SELECT id, pool_prefs FROM users"):
         try:
             data = _parse_prefs(row["pool_prefs"])
             uid = int(row["id"])
         except (KeyError, IndexError, TypeError, ValueError):
             continue
-        share = _normalize(data.get(kind), kind)["share"]
-        if share != default:
-            out[uid] = share
+        if kind in data:
+            out[uid] = _lending(data[kind], kind)
     if _share_gen.get(kind, 0) == gen:
         _share_cache[kind] = (now, out)
     return dict(out)
@@ -462,20 +595,123 @@ def share_level(kind: str, donor_id: int | None) -> str:
         return "everyone"
     if not admin_policy(kind)["pool_shared"]:
         return "private"
-    return _share_levels(kind).get(int(donor_id), _default_share(kind))
+    found = _lendings(kind).get(int(donor_id))
+    return found["rule"]["share"] if found else _default_share(kind)
 
 
-def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = True):
+def account_share(kind: str, row) -> str:
+    """How widely this one account is shared, its own rule included."""
+    donor = donated_by(row)
+    if donor is None or not admin_policy(kind)["pool_shared"]:
+        return share_level(kind, donor)
+    found = _lendings(kind).get(donor) or _lending({}, kind)
+    return (found["accounts"].get(int(row["id"])) or found["rule"])["share"]
+
+
+# One routed request (api._run_chat sets it): the public model id asked for,
+# why lent accounts were left out ("model", "capped") and, per lent account,
+# the plan usage at which it stops serving this caller (pick_account reads it).
+_request: contextvars.ContextVar[dict | None] = contextvars.ContextVar("pool_request", default=None)
+
+
+@contextlib.contextmanager
+def request(model: str):
+    token = _request.set({"model": str(model or ""), "skipped": set(), "stop_at": {}})
+    try:
+        yield
+    finally:
+        _request.reset(token)
+
+
+def stop_at(cred_id: int) -> int | None:
+    req = _request.get()
+    return req["stop_at"].get(int(cred_id)) if req else None
+
+
+def skipped() -> frozenset:
+    req = _request.get()
+    return frozenset(req["skipped"]) if req else frozenset()
+
+
+_USE_TTL = 20.0
+_use_cache: dict[int, tuple[float, str, dict]] = {}
+
+
+def used_today(source_id: int) -> dict[tuple[int | None, int], int]:
+    """Tokens each user ran on each credential of this source since 00:00
+    UTC, by (credential id, user id). Cached briefly, so a cap may let one
+    or two requests past it."""
+    day = db.now()[:10]
+    now = time.time()
+    hit = _use_cache.get(int(source_id))
+    if hit and hit[1] == day and now - hit[0] < _USE_TTL:
+        return hit[2]
+    out: dict[tuple[int | None, int], int] = {}
+    for row in db.fetchall(
+        "SELECT credential_id, user_id, SUM(total_tokens) AS n FROM usage_events"
+        " WHERE source_id=? AND created_at>=? GROUP BY credential_id, user_id",
+        (int(source_id), day + "T00:00:00Z"),
+    ):
+        cid = int(row["credential_id"]) if row["credential_id"] is not None else None
+        out[(cid, int(row["user_id"]))] = int(row["n"] or 0)
+    _use_cache[int(source_id)] = (now, day, out)
+    return out
+
+
+_UNITS = {"": 1, "k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+
+
+def parse_tokens(raw) -> int:
+    """'250k', '2M', '1,500,000' or '' (no limit) as a daily token cap."""
+    text = re.sub(r"[\s,_]", "", str(raw or "")).lower().removesuffix("tokens")
+    if not text:
+        return 0
+    found = re.fullmatch(r"(\d{1,12}(?:\.\d+)?)([kmb]?)", text)
+    if not found:
+        raise ValueError("Daily limits take a number of tokens, like 200k or 2M.")
+    return int(float(found.group(1)) * _UNITS[found.group(2)])
+
+
+def tokens_text(n: int) -> str:
+    """A daily cap as the forms show it: 250k, 2M; "" for none."""
+    if not n:
+        return ""
+    if n % 1_000_000 == 0:
+        return f"{n // 1_000_000}M"
+    if n % 1_000 == 0:
+        return f"{n // 1_000}k"
+    return str(n)
+
+
+def over_cap(caps: dict, used: dict, scope, owner: int, user_id: int) -> bool:
+    """user_id reached a cap on the credentials in scope (None: all of them)."""
+    if not caps["person"] and not caps["total"]:
+        return False
+    theirs = lent = 0
+    for (cid, who), n in used.items():
+        if scope is not None and cid not in scope or who == owner:
+            continue
+        lent += n
+        if who == user_id:
+            theirs += n
+    return bool(caps["person"] and theirs >= caps["person"] or caps["total"] and lent >= caps["total"])
+
+
+def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = True, member: bool | None = None):
     """Keep only the donated accounts this user may be routed onto.
 
     The caller's own accounts always stay. Everyone else's stay only when
-    the caller routes through the shared pool and the donor shares with the
-    caller: "everyone" admits any caller, "contributors" admits a caller who
-    shares a live account here too, and "private" admits nobody. A caller
-    with no user (system work) reaches only accounts shared with everyone.
+    the caller routes through the shared pool and the account's rule admits
+    the caller: "platform" admits any caller, "everyone" a caller with access
+    to the pool in their own right (member; worked out when None),
+    "contributors" a caller who shares a live account here too, "picked" the
+    users it names, and "private" nobody. A caller with no user (system
+    work) reaches only accounts shared with everyone or all of Fuse.
+    During a routed request (request()), an account that does not lend the
+    model asked for, or whose caps the caller reached, goes too.
     With chosen, the accounts the caller left out of their rotation go too.
     """
-    out = _reachable(rows, kind, user_id)
+    out = _reachable(rows, kind, user_id, member)
     if chosen and user_id is not None:
         skip = account_choice(user_id, kind)["skip"]
         if skip:
@@ -483,19 +719,34 @@ def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = T
     return out
 
 
-def _reachable(rows, kind: str, user_id: int | None):
+def _reachable(rows, kind: str, user_id: int | None, member: bool | None = None):
     rows = list(rows)
     uid = int(user_id) if user_id is not None else None
     if uid is not None and not uses_shared_pool(uid, kind):
         return [row for row in rows if donated_by(row) == uid]
-    if not admin_policy(kind)["pool_shared"]:
+    admin = admin_policy(kind)
+    if not admin["pool_shared"]:
         return []
-    levels = _share_levels(kind)
+    lendings = _lendings(kind)
+    default = _lending({}, kind)
+    req = _request.get()
+    used = None
     contributor: bool | None = None
     lendable = None
     if kind == "nanogpt":
         # A NanoGPT key that can spend its owner's balance is never lent.
         from .nanogpt import lendable_row as lendable
+    owned: dict[int, list[int]] = {}
+    for row in rows:
+        donor = donated_by(row)
+        if donor is not None:
+            owned.setdefault(donor, []).append(int(row["id"]))
+    # Only sharing by name or with all of Fuse admits a caller who has no
+    # access in their own right; with none of it in the pool, every caller
+    # here has it (the access check already let them in).
+    by_name = member is False or any(
+        rule["share"] in ("platform", "picked")
+        for found in lendings.values() for rule in (found["rule"], *found["accounts"].values()))
     out = []
     for row in rows:
         donor = donated_by(row)
@@ -504,8 +755,16 @@ def _reachable(rows, kind: str, user_id: int | None):
             continue
         if lendable is not None and not lendable(row):
             continue
-        level = levels.get(donor, _default_share(kind)) if donor is not None else "everyone"
-        if level == "private":
+        if donor is None:
+            out.append(row)
+            continue
+        cid = int(row["id"])
+        lending = lendings.get(donor, default)
+        rule = lending["accounts"].get(cid) or lending["rule"]
+        level = rule["share"]
+        if level == "platform" and not admin["allow_platform"]:
+            level = "everyone"
+        if level == "private" or level == "picked" and uid not in rule["picked"]:
             continue
         if level == "contributors":
             if uid is None:
@@ -514,14 +773,61 @@ def _reachable(rows, kind: str, user_id: int | None):
                 contributor = contributes(uid, kind)
             if not contributor:
                 continue
+        if level == "everyone" and uid is not None and by_name:
+            if member is None:
+                member = _member(uid, kind)
+            if not member:
+                continue
+        if req is not None:
+            if rule["models"] and req["model"] and req["model"] not in rule["models"]:
+                req["skipped"].add("model")
+                continue
+            if uid is not None and (rule["caps"]["person"] or rule["caps"]["total"]):
+                if used is None:
+                    used = used_today(source_id(kind))
+                scope = {cid} if cid in lending["accounts"] else {
+                    c for c in owned.get(donor, ()) if c not in lending["accounts"]}
+                if over_cap(rule["caps"], used, scope, donor, uid):
+                    req["skipped"].add("capped")
+                    continue
+            if rule["stop_at"] < 100:
+                req["stop_at"][cid] = rule["stop_at"]
         out.append(row)
     return out
 
 
-def load_credentials(source_id: int, kind: str, user_id: int | None):
+def shared_models(kind: str, user_id: int | None) -> frozenset | None:
+    """The models this user may run here when every account they reach is
+    someone else's and lends only some models; None when nothing narrows it."""
+    if user_id is None or kind not in POOL_KIND_SET:
+        return None
+    lendings = _lendings(kind)
+    if not any(found["rule"]["models"] or any(r["models"] for r in found["accounts"].values())
+               for found in lendings.values()):
+        return None
+    default = _lending({}, kind)
+    allowed: set[str] = set()
+    token = _request.set(None)
+    try:
+        rows = load_credentials(source_id(kind), kind, user_id)
+    finally:
+        _request.reset(token)
+    for row in rows:
+        donor = donated_by(row)
+        if donor is None or donor == int(user_id):
+            return None
+        lending = lendings.get(donor, default)
+        rule = lending["accounts"].get(int(row["id"])) or lending["rule"]
+        if not rule["models"]:
+            return None
+        allowed.update(rule["models"])
+    return frozenset(allowed) if allowed else None
+
+
+def load_credentials(source_id: int, kind: str, user_id: int | None, *, member: bool | None = None):
     """Enabled credentials this user may be routed onto."""
     rows = db.fetchall(
         "SELECT * FROM credentials WHERE source_id=? AND disabled=0 ORDER BY id",
         (source_id,),
     )
-    return filter_credentials(rows, kind, user_id)
+    return filter_credentials(rows, kind, user_id, member=member)

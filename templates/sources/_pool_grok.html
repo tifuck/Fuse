@@ -4,4 +4,4 @@
       {% elif grok_reason == 'unauthed' %}
       <p class="callout fault">The linked Grok sign-in is no longer valid. Remove it and add the account again.</p>
       {% endif %}
-      {{ pool_accounts(accounts, 'x.ai', '/sources/grok', 'Remove this Grok account from the shared pool?', 'Optional — Grok is already unlocked. Add a SuperGrok account if you want to donate one.' if grok_ok and grok_reason == 'open' else ('Add a Grok account with an active SuperGrok subscription to join the shared pool.' if grok_ui.uses_shared else 'Add a Grok account with an active SuperGrok subscription. This pool is limited to accounts you link.'), grok_ui) }}
+      {{ pool_accounts(accounts, 'x.ai', '/sources/grok', 'Remove this Grok account from the shared pool?', 'Optional — Grok is already unlocked. Add a SuperGrok account if you want to donate one.' if grok_ok and grok_reason in ('open', 'shared') else ('Add a Grok account with an active SuperGrok subscription to join the shared pool.' if grok_ui.uses_shared else 'Add a Grok account with an active SuperGrok subscription. This pool is limited to accounts you link.'), grok_ui) }}

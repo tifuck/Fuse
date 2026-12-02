@@ -155,6 +155,8 @@ def prefs(user_id: int, kind: str, ids: list[int]) -> dict:
     return {
         "can_override": ui["can_override"],
         "open_access": ui["open_access"],
+        "allow_platform": ui["allow_platform"],
+        "picked": len(pool_policy.user_lending(user_id, kind)["rule"]["picked"]),
         "share": ui["share"],
         "use": ui["use"],
         "saved_share": ui["saved_share"],

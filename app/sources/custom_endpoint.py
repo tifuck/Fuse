@@ -10,7 +10,9 @@ https only, checked where it connects).
 A request from anyone but the owner is "borrowed": it carries only the fields
 pool_policy lets out on another user's account and nothing that names its
 sender, and on a chat-only endpoint no tools and none of the caller's system
-prompt either.
+prompt either. The owner's terms (config caps and models, like a pool
+account's) bound what borrowers run: daily tokens per person and in all, and
+which models they list and may call.
 """
 from __future__ import annotations
 
@@ -27,6 +29,7 @@ from ..security import limiter
 from . import endpoint_net
 from .base import ChatResult
 from .llama import _public_model_id
+from . import pool_policy
 from .pool_policy import strip_borrowed
 
 TYPE = "endpoint"
@@ -92,6 +95,24 @@ def chat_only(payload: dict) -> dict:
         kept.append(msg)
     out["messages"] = kept
     return out
+
+
+def caps(cfg: dict) -> dict:
+    """Daily tokens borrowers may run: per person and in all; 0 is no limit."""
+    raw = cfg.get("caps") if isinstance(cfg.get("caps"), dict) else {}
+    out = {}
+    for key in ("person", "total"):
+        try:
+            out[key] = max(0, int(raw.get(key) or 0))
+        except (TypeError, ValueError):
+            out[key] = 0
+    return out
+
+
+def lent_models(cfg: dict) -> list[str]:
+    """The models borrowers may use; [] for every one."""
+    models = cfg.get("models")
+    return [m for m in models if isinstance(m, str)] if isinstance(models, list) else []
 
 
 def _gate(source_id: int) -> asyncio.Semaphore:
@@ -201,12 +222,30 @@ class EndpointSource:
         else:
             ttl = MODELS_TTL
         _catalogs[key] = (time.time() + ttl, names, aliases)
-        return list(names)
+        return self._lent(list(names), user_id)
+
+    def _lent(self, names: list[str], user_id: int | None) -> list[str]:
+        only = lent_models(self.cfg) if self.borrowed(user_id) else []
+        return [name for name in names if name in only] if only else names
 
     def cached_models(self, user_id: int | None) -> list[str]:
         which = self.version(user_id)
         hit = _catalogs.get((self.source_id, which)) if which else None
-        return list(hit[1]) if hit else []
+        return self._lent(list(hit[1]), user_id) if hit else []
+
+    def _refuse(self, public: str, user_id: int | None) -> ChatResult | None:
+        """A borrower's request the owner's terms do not allow, else None."""
+        only = lent_models(self.cfg)
+        if only and public not in only:
+            return ChatResult(status=403, model=public, body={"error": {
+                "message": f"{self.name} is not shared for {public}.", "code": "model_not_shared"}})
+        limits = caps(self.cfg)
+        if user_id is not None and pool_policy.over_cap(limits, pool_policy.used_today(self.source_id), None, self.owner, int(user_id)):
+            midnight = (int(time.time()) // 86400 + 1) * 86400
+            return ChatResult(status=429, model=public, body={"error": {
+                "message": f"You reached the daily limit the owner of {self.name} set for others.",
+                "code": "usage_limit_reached", "resets_at": midnight}})
+        return None
 
     def prepare(self, body: dict, user_id: int | None) -> dict:
         payload = {k: v for k, v in body.items() if k not in _IDENTIFYING}
@@ -234,6 +273,9 @@ class EndpointSource:
             upstream = (_catalogs.get((self.source_id, which)) or (0, [], {}))[2].get(public)
         if upstream is None:
             return ChatResult(status=404, body={"error": {"message": f"{self.name} does not list {public}."}}, model=public)
+        refused = await asyncio.to_thread(self._refuse, public, user_id) if self.borrowed(user_id) else None
+        if refused is not None:
+            return refused
         if self.borrowed(user_id) and not limiter.allow(f"endpoint:{self.source_id}:{user_id}", BORROWED_PER_MINUTE, 60):
             return ChatResult(status=429, body={"error": {"message": f"Too many requests to {self.name}. Wait a minute."}},
                               model=public, response_headers={"Retry-After": "60"})

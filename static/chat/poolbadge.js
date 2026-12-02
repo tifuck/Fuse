@@ -15,9 +15,15 @@ const CELLS = 5;
 const MANAGE = "/sources";
 const WHY = { limit: "it reached its usage limit", error: "it stopped answering" };
 const STATUS = { current: "in use", next: "next", ready: "ready", full: "full", paused: "paused", off: "off" };
+// The Sources sharing dialog's levels, widest first; limits, models and
+// per-account rules are set there (Manage sources).
 const SHARE = [
-  ["everyone", "Anyone", (p) => `Anyone using the ${p} pool may use your accounts.`],
+  ["platform", "Everyone", (p) => `Everyone on Fuse may use your accounts, even without access to the ${p} pool.`],
+  ["everyone", "Pool", (p) => `Anyone with access to the ${p} pool may use your accounts.`],
   ["contributors", "Sharers", (p) => `Only people who share a ${p} account too may use yours.`],
+  ["picked", "Picked", (p, prefs) => prefs.picked
+    ? `Only the ${prefs.picked === 1 ? "person" : prefs.picked + " people"} you picked may use your accounts.`
+    : "Pick people under Sharing on Sources first."],
   ["private", "Nobody", () => "Only you use your accounts, and you use only them."],
 ];
 const USE = [
@@ -444,7 +450,7 @@ function fillUsage(pool) {
     : "";
   const pending = pool.next ? pendingNote(pool) : "";
   const prefs = pool.prefs || {};
-  const shareName = (SHARE.find(([id]) => id === prefs.share) || SHARE[0])[1];
+  const shareName = (SHARE.find(([id]) => id === prefs.share) || SHARE[1])[1];
   // A key outside a pool (prefs null) has no sharing settings.
   const sharing = !pool.prefs ? "<span></span>" : prefs.can_override === false
     ? '<span class="chat-pool-share is-locked" title="The admin has turned sharing off for this pool">Sharing <b>off site-wide</b></span>'
@@ -486,7 +492,10 @@ function fillSharing(pool) {
     `<div class="chat-perms-modes" style="--segs: ${options.length}" role="radiogroup" aria-label="${kind === "share" ? "Who may use your accounts" : "Your requests use"}">` +
     options.map(([id, name]) => `<button type="button" role="radio" aria-checked="${id === value}" class="${id === value ? "is-on" : ""}" data-pool-${kind}="${id}"${off(id) || saving ? " disabled" : ""}>${name}</button>`).join("") +
     "</div>";
-  const hint = (options, value) => escapeHtml(((options.find(([id]) => id === value) || options[0])[2])(pool.pool));
+  const hint = (options, value) => escapeHtml(((options.find(([id]) => id === value) || options[0])[2])(pool.pool, prefs));
+  const shared = prefs.saved_share || prefs.share;
+  // Off unless already chosen: the admin's switch, or nobody picked yet.
+  const shareOff = (id) => id !== shared && (id === "platform" && prefs.allow_platform === false || id === "picked" && !prefs.picked);
   const skip = new Set(prefs.skip || []);
   const pick = (a) => `<li class="chat-perms-row chat-pool-pick" data-status="${skip.has(a.id) ? "off" : "on"}">` +
     `<label class="chat-perms-path chat-pool-name"><input type="checkbox" value="${Number(a.id)}" data-pool-acct${skip.has(a.id) ? "" : " checked"}${saving ? " disabled" : ""}>` +
@@ -498,9 +507,9 @@ function fillSharing(pool) {
   menu.innerHTML = head("Sharing", "usage") +
     '<div class="chat-perms-list">' +
     `<section class="chat-perms-group chat-pool-setting"><p><span class="chat-perms-host">Who may use your accounts</span></p>` +
-    segs("share", SHARE, prefs.saved_share || prefs.share) + `<p class="chat-perms-hint">${hint(SHARE, prefs.saved_share || prefs.share)}</p></section>` +
+    segs("share", SHARE, shared, shareOff) + `<p class="chat-perms-hint">${hint(SHARE, shared)}</p></section>` +
     `<section class="chat-perms-group chat-pool-setting"><p><span class="chat-perms-host">Your requests use</span></p>` +
-    segs("use", USE, prefs.use, (id) => id === "pool" && (prefs.saved_share || prefs.share) === "private") +
+    segs("use", USE, prefs.use, (id) => id === "pool" && shared === "private") +
     `<p class="chat-perms-hint">${hint(USE, prefs.use)}</p></section>` +
     (accounts.length > 1 ? group("Rotation", "first choice", accounts.map(pick).join("")) : "") +
     note + "</div>" +
