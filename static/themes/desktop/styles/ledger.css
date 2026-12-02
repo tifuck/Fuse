@@ -296,6 +296,14 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-box .chat-console-lines { display: grid; grid-template-columns: minmax(max-content, 1fr); }
   /* A failed command with no output: the box holds the error, so the open row's line does not repeat it. */
   & .chat-step.is-console-call.is-console-expanded[data-tool="run_terminal_command"]:has(> .chat-step-main .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout:only-child) > .chat-step-main > .chat-step-head .chat-console-result-text { display: none; }
+  /* A failed script's source: the lines its trace passed through tinted, what was thrown in red under the line that threw it.
+     The code scrolls sideways like any box; the note is prose, so it keeps to the box's visible width and stays put as the code scrolls. */
+  & .dk-code-part:has(.chat-console-lines.is-errsrc) { container-type: inline-size; }
+  & .dk-call-box .chat-console-lines.is-errsrc .chat-console-nline { background: none; color: inherit; }
+  & .dk-call-box .chat-console-lines.is-errsrc .chat-console-nline.is-errline { background: color-mix(in srgb, var(--fault) 14%, transparent); }
+  & .dk-call-box .chat-console-lines.is-errsrc .chat-console-nline.is-errnote { position: sticky; left: 0; width: calc(100cqw - 26px); min-width: 0; }
+  & .dk-call-box .chat-console-lines.is-errsrc .chat-console-nline.is-errnote .chat-console-nbody { color: var(--fault); white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
+  & .dk-call-box .chat-console-lines.is-errsrc .chat-console-nline.is-errnote.is-quiet .chat-console-nbody { color: var(--dk-mute, var(--mute)); }
   /* An error is prose, not output: it wraps in its box instead of scrolling sideways. */
   & .dk-call-box > .chat-console-lines.is-error { display: block; }
   & .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout { width: auto; min-width: 0; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }

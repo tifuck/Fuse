@@ -404,12 +404,13 @@ test('a failed Console run_code drops its top-line error when opened and skips a
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
   // The script's own error names itself and its line; opened, it quotes that line.
   assert.equal(scriptOnly.status, 'Script error on line 1: identical');
-  assert.equal(scriptOnly.openStatus, 'Script error on line 1: identical');
+  // Opened, the line stays as it is: the error whole is in the source.
+  assert.equal(scriptOnly.openStatus, undefined);
   assert.doesNotMatch(scriptOnly.full, />Error<\/span>\(/);
-  assert.match(scriptOnly.full, /chat-console-n">1<\/span>.*await edit\(\)/);
+  assert.match(scriptOnly.full, /is-errline"><span class="chat-console-n">1<\/span>.*await edit\(\).*is-errnote">.*identical/);
 });
 
-test('a Console run_code that threw after its calls keeps the error out of the tree of calls', async () => {
+test('a Console run_code that threw after its calls draws the error in its source, not among the calls', async () => {
   const { consoleCodeFold } = (await import('../../static/themes/console/tool-results.js')).create({
     codeRunParts: (trace) => ({ code: trace.code, result: trace.output, calls: [] }),
     escapeHtml: String, toolText: String, ccNotRun: () => '', ccStartedOnly: () => false, toolBackground: () => false,
@@ -428,12 +429,14 @@ test('a Console run_code that threw after its calls keeps the error out of the t
   [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'done', command: 'git status' } }], false, {}, 'k');
   assert.equal(fold.status, '1 call: ran 1 shell command · Script error on line 4');
   assert.equal(fold.openStatus, '1 call: ran 1 shell command');
-  const [tree, own] = fold.full.split('<div class="chat-console-codetree is-scripterror">');
+  // The error has no row of its own: the source's line names it, and the source opens to it.
+  const [tree, source] = fold.full.split('<div class="chat-console-codetree is-source">');
   assert.doesNotMatch(tree, /ctx is not defined/, 'the error is not a row among the calls');
-  assert.match(own, /Script error on line 4: ReferenceError: ctx is not defined/);
-  assert.match(own, /const wctx = \(p\) => ctx\(p\);[\s\S]*head: await wctx\("a\.py"\),/, 'where it threw, then where that was called from');
-  assert.match(own, /\(a hint\)/);
-  assert.doesNotMatch(own, /Calls that finished|at line 6/);
+  assert.match(source, /7 lines of JavaScript<\/span><span class="chat-console-codemeta chat-console-codeerr is-stdout-preview"><span class="chat-console-dim"> · <\/span>error on line 4: ReferenceError: ctx is not defined</);
+  assert.match(source, /is-errline">[^\n]*?const wctx = \(p\) => ctx\(p\);<\/span><\/div><div class="chat-console-nline is-ctx is-errnote">[^\n]*?ReferenceError: ctx is not defined</, 'what was thrown, under the line that threw it');
+  assert.match(source, /head: await wctx\("a\.py"\),<\/span><\/div><div class="chat-console-nline is-ctx is-errnote is-quiet">[^\n]*?called from here</);
+  assert.match(source, /\(a hint\)/);
+  assert.doesNotMatch(source, /Calls that finished|at line 6/);
 });
 
 test('Console Open button keeps the arrow outside the mobile-hidden target word', async () => {

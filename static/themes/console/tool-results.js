@@ -1,3 +1,5 @@
+import { scriptErrorCodeHtml, scriptErrorParts } from '../../chat/traces/script-error.js';
+
 // tool-results presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleDiffRows(text) {
@@ -292,36 +294,6 @@ function consoleCommandHtml(trace) {
     return `<div class="chat-console-cmd">${lines}</div>`;
   }
 
-// A run's own error, read from its text: what was thrown and on which line,
-// the source lines its trace names (where it threw, then where that was
-// called from), and the lines left over (console output, a hint). Not the
-// notes written for the model, nor the list of calls the tree above already is.
-function scriptErrorParts(out, code) {
-    const lines = String(out || "").split("\n");
-    const at = Math.max(0, lines.findIndex((line) => line.startsWith("Error: ")));
-    const first = lines[at].match(/^(?:Error: )?(?:line (\d+): )?([\s\S]*)$/);
-    const frames = [];
-    let end = at + 1;
-    for (; end < lines.length && /^\s+at\s/.test(lines[end]); end += 1) {
-      const n = lines[end].match(/\bline (\d+)/);
-      if (n) frames.push(Number(n[1]));
-    }
-    const listed = lines.findIndex((line) => line.startsWith("Calls that finished before the error"));
-    const rest = lines.filter((line, i) => (i < at || i >= end) && line !== "No tool calls finished before the error." && !line.startsWith("[Fuse: ") &&
-      !(listed >= 0 && (i === listed || (i > listed && line.startsWith("- ") && lines.slice(listed + 1, i).every((l) => l.startsWith("- ")))))).join("\n").trim();
-    const source = String(code || "").split("\n");
-    const named = [...new Set([...(first[1] ? [Number(first[1])] : []), ...frames])].filter((n) => (source[n - 1] || "").trim());
-    return { line: first[1] ? Number(first[1]) : frames[0], message: first[2].trim(), where: named.map((n) => [n, source[n - 1].trim()]), rest };
-  }
-
-// The source lines an error names, numbered as in the script.
-function scriptErrorSourceHtml(where) {
-    if (!where.length) return "";
-    const width = String(Math.max(...where.map(([n]) => n))).length;
-    const rows = where.map(([n, text]) => `<div class="chat-console-nline is-ctx"><span class="chat-console-n">${String(n).padStart(width, " ")}</span><span class="chat-console-mark"> </span><span class="chat-console-nbody">${deps.highlightCode("javascript", text)}</span></div>`);
-    return `<div class="chat-console-lines is-diff is-errsrc">${rows.join("")}</div>`;
-  }
-
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
@@ -386,24 +358,19 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // Error row.
     const value = (parts.code || trace.backgroundResult) && out && (failed || !calls.length)
       ? `<pre class="chat-console-out is-stdout${failed ? " is-error" : ""}">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` : "";
-    // Without one, the error is the script's own. It is not a call, so it
-    // stays out of the tree of calls: one red line under them saying where it
-    // threw, opening to the source lines its trace names and what else the run
-    // printed. With no calls it is the └ line itself.
-    let ownError = "";
-    let ownBody = "";
-    let ownShort = "";
-    if (value && failed && !failedCall) {
-      const e = scriptErrorParts(out, parts.code);
-      // A failure of some other kind (a call that drew no row) is not the script's.
-      const label = !trace.kind || trace.kind === "code_error" ? "Script error" : "Error";
-      const where = e.line && label !== "Error" ? ` on line ${e.line}` : "";
-      ownError = `<span class="chat-console-codeerr is-whole">${label}${where}: ${deps.escapeHtml(e.message)}</span>`;
-      // Folded, after the calls: where; with no calls before it, what as well.
-      ownShort = !where ? `${label}: ${deps.escapeHtml(codeErrorShort(errorLine))}`
-        : `${label}${where}${items.length ? "" : `: ${deps.escapeHtml(deps.toolText(e.message, 60))}`}`;
-      ownBody = scriptErrorSourceHtml(e.where) + (e.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(e.rest)}</pre>${consoleTruncationNote(trace)}` : "");
-    }
+    // Without one, the error is the script's own. It is not a call, so it gets
+    // no row: the source's line names it, and the source opens to it, under
+    // the line that threw. With no calls (or no source kept) the └ line says it.
+    const own = value && failed && !failedCall ? scriptErrorParts(out, parts.code) : null;
+    const n = parts.code ? parts.code.split("\n").length : 0;
+    // A failure of some other kind (a call that drew no row) is not the script's.
+    const ownLabel = !trace.kind || trace.kind === "code_error" ? "Script error" : "Error";
+    const ownWhere = own && own.line ? ` on line ${own.line}` : "";
+    const ownHtml = own ? `<span class="chat-console-codeerr">${ownLabel}${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
+    // Folded, after the calls: where; with no calls before it, what as well.
+    const ownShort = !own ? "" : !ownWhere ? `${ownLabel}: ${deps.escapeHtml(codeErrorShort(errorLine))}`
+      : `${ownLabel}${ownWhere}${items.length ? "" : `: ${deps.escapeHtml(deps.toolText(own.message, 60))}`}`;
+    const caught = failed || interrupted || running ? 0 : items.filter((item) => item.state === "error").length;
     const statusHtml = deps.ccStartedOnly(trace, presentation) ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? ended("", ownShort || `Error: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
@@ -412,18 +379,21 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       // as a delivery of its own, so this row keeps saying where it went.
       : deps.toolBackground(trace) && !trace.backgroundResult ? moved
       : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
-      : total ? callsHtml : `Returned ${said}`;
-    const n = parts.code ? parts.code.split("\n").length : 0;
+      // A run that went on past calls that failed says how many did.
+      : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : `Returned ${said}`;
+    // Folded, the source's line says what it holds; opened, the error is in it.
+    const sourceTag = own && items.length ? `<span class="chat-console-codemeta chat-console-codeerr is-stdout-preview"><span class="chat-console-dim"> · </span>error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
+    const sourceBody = own
+      ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
+      : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`;
     const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
       (value && !failed ? `<div class="chat-console-codetree is-value">${value}</div>` : "") +
-      (ownError && items.length ? `<div class="chat-console-codetree is-scripterror">${row(`${key}:out`, "\u00a0", ownError, ownBody, "done")}</div>` : "") +
-      (ownBody && !items.length ? `<div class="chat-console-codetree is-value">${ownBody}</div>` : "") +
-      (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>`,
-        `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`, "done")}</div>` : "");
+      (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>${sourceTag}`, sourceBody, "done")}</div>` : "");
     // Opened, a failed or interrupted script drops its top-line outcome tag
     // when the calls underneath carry it.
     const interruptedCall = interrupted && items.some((item) => item.state === "interrupted");
-    const openStatusHtml = ((failed && items.length) || interruptedCall) && callsHtml ? callsHtml : ownError && !items.length ? ownError : "";
+    // The script's error whole is in its source; only a run with no source kept spells it out here.
+    const openStatusHtml = own && !n ? ownHtml : ((failed && items.length) || interruptedCall) && callsHtml ? callsHtml : "";
     return {
       status: statusHtml.replace(/<[^>]*>/g, ""),
       statusHtml,

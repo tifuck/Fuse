@@ -227,9 +227,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 /* A failed call's opened error wraps at the row's edge; folded, a long call gives way to its error, not the reverse. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-lines.is-error { display: block; overflow: visible; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-lines.is-error .chat-console-stdout { width: auto; min-width: 0; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex-shrink: 1; min-width: min(30ch, 45%); }
-/* A run's own error as a tree row: whole, wrapping under itself. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codeerr.is-whole { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex-shrink: 2; min-width: min(24ch, 40%); }
+/* A failed script's source: numbered, the lines its trace passed through tinted, what was thrown in red under the line that threw it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc { display: block; overflow: visible; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline { background: none; width: auto; min-width: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline .chat-console-nbody { color: var(--mist); white-space: pre-wrap; overflow-wrap: anywhere; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errline { background: color-mix(in srgb, var(--fault) 14%, transparent); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote .chat-console-nbody { color: var(--fault); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote.is-quiet .chat-console-nbody { color: var(--mute); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) {
   display: flex;
   align-items: baseline;
@@ -310,7 +315,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call * { white-space: nowrap; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call wbr,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described) wbr { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 3 auto; min-width: 0; max-width: min(100%, 72ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 3 auto; min-width: min(12ch, 30%); max-width: min(100%, 72ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call *,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call.is-described,

@@ -1,3 +1,5 @@
+import { scriptErrorCodeHtml, scriptErrorParts } from '../../chat/traces/script-error.js';
+
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 // A finished reply's line: its actions, then when it ended, then what it
@@ -523,7 +525,11 @@ function scriptRowHtml(item, live, openMap) {
     const name = trace.description || parts.code.split("\n").map((l) => l.trim()).find(Boolean) || "Script";
     // In the order they happened: the code, the calls it made, then what it
     // returned (or its error).
-    const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`))] : [];
+    // When a call itself failed, the error is that call's. Otherwise it is the
+    // script's own, and its source row carries it: neither gets a row of its own.
+    const callFailed = presentation.failed && calls.some((c) => ["error", "warning"].includes(deps.toolPresentation(c.trace, live).state));
+    const own = presentation.failed && !callFailed && parts.code && parts.result.trim() ? scriptErrorParts(parts.result.trim(), parts.code) : null;
+    const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`), own)] : [];
     for (let at = 0; at < calls.length;) {
       let end = at;
       const reading = (c) => c && c.trace.name === "read_file" && deps.toolPresentation(c.trace, live).state === "done";
@@ -537,9 +543,7 @@ function scriptRowHtml(item, live, openMap) {
       const k = deps.toolKey(c.trace, c.index);
       rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
-    // When a call itself failed, the error is that call's: not printed again.
-    const callFailed = presentation.failed && calls.some((c) => ["error", "warning"].includes(deps.toolPresentation(c.trace, live).state));
-    if (parts.code && parts.result.trim() && !callFailed) rows.push(resultRowHtml(trace, parts, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
+    if (parts.code && parts.result.trim() && !presentation.failed) rows.push(resultRowHtml(trace, parts, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
     // A description reads as a sentence, like a described command's.
     // One the step gate held back says it did not run.
     const said = (trace.description ? deps.rowSentence(deps.ccFlat(trace.description), presentation, false, Boolean(notRun)) : null)
@@ -581,11 +585,15 @@ function readsRowHtml(reads, live, openMap) {
     return boxRowHtml(key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, key));
   }
 
-function codeRowHtml(trace, parts, key, open) {
+function codeRowHtml(trace, parts, key, open, own = null) {
     const lines = parts.code.split("\n").length;
+    // The script's own error: where, on this row (the run's line says what); drawn under the line that threw.
+    const said = own ? `<span class="dk-script-end">${own.line ? `error on line ${own.line}` : `error: ${deps.escapeHtml(deps.ccClip(own.message, 60))}`}</span>` : "";
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">The script</span></span>` +
-      `<span class="chat-console-result-text">JavaScript · ${lines} ${lines === 1 ? "line" : "lines"}</span>`;
-    const body = `<div class="dk-code-part"><pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre></div>`;
+      `<span class="chat-console-result-text"><span>JavaScript · ${lines} ${lines === 1 ? "line" : "lines"}</span>${said}</span>`;
+    const body = own
+      ? `<div class="dk-code-part">${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${deps.consoleTruncationNote(trace)}</div>`
+      : `<div class="dk-code-part"><pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre></div>`;
     return boxRowHtml(key, line, deps.callBoxHtml({ body }), open, " is-dk-coderow");
   }
 
@@ -595,12 +603,7 @@ function codeRowHtml(trace, parts, key, open) {
 function resultRowHtml(trace, parts, key, open) {
     const failed = deps.toolPresentation(trace, false).failed;
     const said = parts.result.trim().split("\n");
-    // A failed run names what was thrown and on which line of the script.
-    const thrown = failed ? parts.result.match(/^Error: (?:line (\d+): )?(.*)$/m) : null;
-    const frame = thrown && !thrown[1] ? parts.result.match(/^\s+at\s.*?\bline (\d+)/m) : null;
-    const lineNo = thrown ? thrown[1] || (frame ? frame[1] : "") : "";
-    const meta = thrown ? deps.ccClip(`${lineNo ? `line ${lineNo}: ` : ""}${deps.ccFlat(thrown[2])}`, 90)
-      : said.length === 1 ? deps.ccClip(deps.ccFlat(said[0]), 80) : `${said.length} lines`;
+    const meta = said.length === 1 ? deps.ccClip(deps.ccFlat(said[0]), 80) : `${said.length} lines`;
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">${failed ? "Its error" : "Returned"}</span></span>` +
       `<span class="chat-console-result-text">${deps.escapeHtml(meta)}</span>`;
     const body = `<div class="dk-code-part"><pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${deps.consoleTruncationNote(trace)}</div>`;
