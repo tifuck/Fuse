@@ -118,17 +118,17 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md 
 
 /* Over a wallpaper the transcript runs the full width, so it reads on a veil
    of the palette's ink (84%, light 80%). Text is left-aligned, so the veil
-   holds over the left half and eases off toward the right edge, down to
-   two fifths of its strength. */
+   is heaviest over the left fifth (a tenth over, 92%) and eases off toward
+   the right edge, down to two thirds of its strength: long lines reach it. */
 html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) {
   --a: 84%;
   --v: var(--ink);
   background: linear-gradient(90deg,
-    color-mix(in srgb, var(--v) var(--a), transparent) 50%,
-    color-mix(in srgb, var(--v) calc(var(--a) * 0.92), transparent) 62%,
-    color-mix(in srgb, var(--v) calc(var(--a) * 0.74), transparent) 74%,
-    color-mix(in srgb, var(--v) calc(var(--a) * 0.54), transparent) 87%,
-    color-mix(in srgb, var(--v) calc(var(--a) * 0.4), transparent));
+    color-mix(in srgb, var(--v) calc(var(--a) * 1.1), transparent) 22%,
+    color-mix(in srgb, var(--v) calc(var(--a) * 1.05), transparent) 38%,
+    color-mix(in srgb, var(--v) calc(var(--a) * 0.94), transparent) 56%,
+    color-mix(in srgb, var(--v) calc(var(--a) * 0.79), transparent) 78%,
+    color-mix(in srgb, var(--v) calc(var(--a) * 0.66), transparent));
 }
 html[data-chat-console="true"][data-chat-scheme="light"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { --a: 80%; }
 /* On a phone the veil is heavier at the left edge (97%, light 93%), where every
