@@ -28,6 +28,7 @@ def _stub_startup(monkeypatch, tmp_path):
         return None
 
     monkeypatch.setattr(settings, "static_immutable", False)
+    monkeypatch.setattr(settings, "loop_stall_exit_s", 0)
     for mod, name in ((main.static_assets, "warm"), (main.static_assets, "build_id"), (changelog, "record_deploy"),
                       (accounts, "validate_credential_encryption"), (accounts, "ensure_setup_token"),
                       (chat_store, "recover_runs"), (command_jobs, "recover"), (chat_events, "start"),

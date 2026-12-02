@@ -4,6 +4,7 @@ import inspect
 import logging
 import re
 import signal
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -47,6 +48,15 @@ _REFRESH_MAX_BACKOFF = 300
 
 
 _STALL_BEAT = 5
+
+
+def _stderr_is_a_file() -> bool:
+    """faulthandler writes to stderr's descriptor: a stderr without one (a
+    captured or missing stream) gets no stack dumps and no stall guard."""
+    try:
+        return sys.stderr.fileno() >= 0
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 async def _stall_guard(limit: int):
@@ -289,7 +299,11 @@ async def lifespan(app: FastAPI):
     from concurrent.futures import ThreadPoolExecutor
 
     # kill -USR1 <pid> prints every thread's stack to the log, frozen loop or not.
-    if hasattr(signal, "SIGUSR1"):
+    dumps = _stderr_is_a_file()
+    if not dumps:
+        logger.warning("stderr is not a file: no stack dump on SIGUSR1 and no stall guard")
+    usr1 = dumps and hasattr(signal, "SIGUSR1")
+    if usr1:
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     loop = asyncio.get_running_loop()
     loop.set_default_executor(
@@ -383,7 +397,7 @@ async def lifespan(app: FastAPI):
 
         app.state.search_client = start_client()
         warn_if_unkeyed()
-        if settings.loop_stall_exit_s > 0:
+        if dumps and settings.loop_stall_exit_s > 0:
             stall_task = asyncio.create_task(_stall_guard(max(settings.loop_stall_exit_s, 2 * _STALL_BEAT)),
                                              name="fuse-stall-guard")
         yield
@@ -392,6 +406,8 @@ async def lifespan(app: FastAPI):
         if "stall_task" in locals():
             stall_task.cancel()
             await asyncio.gather(stall_task, return_exceptions=True)
+        if usr1:
+            faulthandler.unregister(signal.SIGUSR1)
         await chat_events.stop()
         await host_events.stop()
         if "title_task" in locals():

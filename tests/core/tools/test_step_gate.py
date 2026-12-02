@@ -156,6 +156,32 @@ def test_a_user_stop_interrupts_the_queued_calls_instead_of_skipping_them(ssh_ho
     assert results[1] == "Not run: the turn was interrupted before this call started. Send it again if it is still needed."
 
 
+def test_a_user_stop_cancels_each_queued_call_once(ssh_host, monkeypatch):
+    # Each queued call waits for the earlier ones on its host. Waiting with gather passed a
+    # cancel down every path of that chain: 2^N cancels for N calls (code_mode has the same test).
+    stopped, tasks = asyncio.Event(), []
+
+    class Group(asyncio.TaskGroup):
+        def create_task(self, coro, **kw):
+            tasks.append(super().create_task(coro, **kw))
+            return tasks[-1]
+
+    monkeypatch.setattr(asyncio, "TaskGroup", Group)
+
+    class Stop:
+        async def is_disconnected(self):
+            return stopped.is_set()
+
+    async def execute(name, arguments, **kw):
+        stopped.set()
+        await asyncio.Event().wait()
+
+    calls = [call(0, "run_terminal_command", command="make")] + [call(i, "write_file", path=f"{i}.txt") for i in range(1, 12)]
+    one_round(ssh_host, calls, execute, request=Stop())
+
+    assert [task.cancelling() for task in tasks] == [1] * 12
+
+
 def failing_code(monkeypatch, calls=(), kind="code_error"):
     """run_code answered without a worker: it makes calls [(name, args)] through the runner, then fails."""
     async def run(arguments, *, call, paused=None, owner=(), **_):

@@ -1337,7 +1337,8 @@ class _Run:
                     # No host is the bound host; without its alias, a named host may also be it.
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
                     after = [t for t, _ in same]
-                    gate = [k for _, k in same if k in pending]
+                    sent = {k for k in pending if isinstance(k, int)}
+                    gate = [k for _, k in same if k in sent]
                 # The caller is the one at the time the code made the call: a call made before
                 # the run moved to the background still runs in the round, with its row.
                 task = self._spawn(self._answer(n, name, call_args, after, gate, self.call, probe),
