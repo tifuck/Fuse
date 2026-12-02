@@ -672,6 +672,7 @@ RETRY_DIFF = "@@ -2,3 +2,3 @@\n   \"timeout_ms\": 30000,\n-  \"retries\": 3,\n+ 
 def code_thread() -> list[dict]:
     """run_code rows: a run with each kind of call under it, a bulk run of
     40 reads, one that made no calls, a run whose code failed, one stopped by a failed sh command,
+    one stopped by a failed read (a failed grep beside it), one whose code threw after a call, one that caught a failed read,
     one saved before description was required, one the user stopped
     mid-way, one that read the web, one that read an image, a run_code helper called as a tool, and
     one that moved to the background and woke the chat with its result."""
@@ -719,6 +720,30 @@ def code_thread() -> list[dict]:
         tool("run_terminal_command", parent=sh_failed["id"], command="npm test", cwd=PROJECT, exit_code=1,
              execution_duration_ms=2100, output=sh_out),
     ]
+    frame_error = "line 1 is longer than the connector's 64KB read frame; inspect it with grep"
+    read_failed = tool("run_code", status="error", kind="tool_error", description="Summarize the perf measurements",
+                       error=f"read_file /tmp/fuse/c-1f72a843/perf.json: {frame_error}", duration_ms=300,
+                       output=(f"Error: read_file /tmp/fuse/c-1f72a843/perf.json: {frame_error}\n    at line 1:20\n"
+                               "No tool calls finished before the error."),
+                       code='const perf = JSON.parse(await read_file("/tmp/fuse/c-1f72a843/perf.json"));\n'
+                            'const hits = await grep({pattern: "(unclosed", path: "src"});\nreturn perf.totals;')
+    read_failed_calls = [
+        tool("read_file", parent=read_failed["id"], status="error", path="/tmp/fuse/c-1f72a843/perf.json", error=frame_error),
+        tool("grep", parent=read_failed["id"], status="error", pattern="(unclosed", path=f"{PROJECT}/src",
+             error="regex parse error:\n    (unclosed\n    ^\nerror: unclosed group"),
+    ]
+    threw = tool("run_code", status="error", kind="code_error", description="Total the retry budgets",
+                 error="line 2: TypeError: Cannot read properties of undefined (reading 'length')", duration_ms=120,
+                 output=("Error: line 2: TypeError: Cannot read properties of undefined (reading 'length')\n    at line 2:22\n"
+                         "Calls that finished before the error (1):\n- read_file services/a.json: done"),
+                 code='const a = JSON.parse(await read_file("services/a.json"));\nreturn a.policies.length * a.retries;')
+    threw_calls = [tool("read_file", parent=threw["id"], path=f"{PROJECT}/services/a.json",
+                        output='{\n  "timeout_ms": 30000,\n  "retries": 3,\n  "backoff": "exponential"\n}')]
+    caught = tool("run_code", description="Read the optional overrides", duration_ms=90,
+                  output="no overrides\n[Fuse: 1 call: read_file×1]",
+                  code='return await read_file("config/overrides.json").catch(() => "no overrides");')
+    caught_calls = [tool("read_file", parent=caught["id"], status="error", path=f"{PROJECT}/config/overrides.json",
+                         error="No such file or directory")]
     bare = tool("run_code", duration_ms=140, output=" M app/net.py\n?? tests/test_net.py\n[Fuse: 1 call: run_terminal_command×1]",
                 code='return (await run_terminal_command("git status --short")).output;')
     bare_calls = [tool("run_terminal_command", parent=bare["id"], command="git status --short", cwd=PROJECT, exit_code=0,
@@ -780,7 +805,7 @@ def code_thread() -> list[dict]:
         user("Lower the retry count on any service whose worst-case wait is over a minute, then run the checks."),
         reply("Scanning the service configs in one pass.\n\n", run, *calls,
               "One service was over a minute (`services/a.json`, 30 s × 4 tries); its retries are now 1 and the checks pass.\n\n",
-              failed, sh_failed, *sh_calls, bulk, *bulk_calls, tally, "There are 17 TODOs across the 40 modules.\n\n", bare, *bare_calls,
+              failed, sh_failed, *sh_calls, read_failed, *read_failed_calls, threw, *threw_calls, caught, *caught_calls, bulk, *bulk_calls, tally, "There are 17 TODOs across the 40 modules.\n\n", bare, *bare_calls,
               "Two files are uncommitted.\n\n", shot, *shot_calls, "The login page renders.", minutes_ago=5, elapsed_s=41),
         user("Bump the version to 2.4.0 and build it."),
         reply("Bumping the version and building in one pass.\n\n", stopped, *stopped_calls, minutes_ago=3, elapsed_s=12,
