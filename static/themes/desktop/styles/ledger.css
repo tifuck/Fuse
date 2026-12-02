@@ -252,7 +252,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-step-label > :is(.dk-row-ico, .dk-row-chev) { display: none; }
   & .chat-console-bundle .chat-step-label > .dk-row-ico { display: inline-flex; flex: none; align-self: center; width: 15px; height: 15px; margin-right: 10px; color: var(--dk-call-quiet); }
   & .chat-console-bundle .chat-step-label > .dk-row-ico svg { width: 15px; height: 15px; }
-  & .chat-console-bundle .chat-step.is-console-call.is-error .chat-step-label > .dk-row-ico { color: var(--call-fail); }
+  & .chat-console-bundle .chat-step.is-console-call.is-error > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-ico { color: var(--call-fail); }
   & .chat-console-bundle .chat-step.is-console-call.is-interrupted > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-ico { color: var(--dk-warn); }
   & .chat-console-bundle .chat-step.is-console-call.is-interrupted > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--dk-warn); }
   /* A script that failed or stopped keeps its step count quiet; only how it ended takes the colour. */

@@ -326,6 +326,36 @@ function codeErrorShort(text) {
     return deps.toolText(line, 48);
   }
 
+// A run's own error, read from its text: what was thrown and on which line,
+// the source lines its trace names (where it threw, then where that was
+// called from), and the lines left over (console output, a hint). Not the
+// notes written for the model, nor the list of calls the rows above already are.
+function scriptErrorParts(out, code) {
+    const lines = String(out || "").split("\n");
+    const at = Math.max(0, lines.findIndex((line) => line.startsWith("Error: ")));
+    const first = lines[at].match(/^(?:Error: )?(?:line (\d+): )?([\s\S]*)$/);
+    const frames = [];
+    let end = at + 1;
+    for (; end < lines.length && /^\s+at\s/.test(lines[end]); end += 1) {
+      const n = lines[end].match(/\bline (\d+)/);
+      if (n) frames.push(Number(n[1]));
+    }
+    const listed = lines.findIndex((line) => line.startsWith("Calls that finished before the error"));
+    const rest = lines.filter((line, i) => (i < at || i >= end) && line !== "No tool calls finished before the error." && !line.startsWith("[Fuse: ") &&
+      !(listed >= 0 && (i === listed || (i > listed && line.startsWith("- ") && lines.slice(listed + 1, i).every((l) => l.startsWith("- ")))))).join("\n").trim();
+    const source = String(code || "").split("\n");
+    const named = [...new Set([...(first[1] ? [Number(first[1])] : []), ...frames])].filter((n) => (source[n - 1] || "").trim());
+    return { line: first[1] ? Number(first[1]) : frames[0], message: first[2].trim(), where: named.map((n) => [n, source[n - 1].trim()]), rest };
+  }
+
+// The source lines an error names, numbered as in the script.
+function scriptErrorSourceHtml(where) {
+    if (!where.length) return "";
+    const width = String(Math.max(...where.map(([n]) => n))).length;
+    const rows = where.map(([n, text]) => `<div class="chat-console-nline is-ctx"><span class="chat-console-n">${String(n).padStart(width, " ")}</span><span class="chat-console-mark"> </span><span class="chat-console-nbody">${deps.highlightCode("javascript", text)}</span></div>`);
+    return `<div class="chat-console-lines is-diff is-errsrc">${rows.join("")}</div>`;
+  }
+
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
@@ -414,7 +444,13 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     if (parts.code && out && !(failed && items.some((item) => ["error", "warning"].includes(item.state)))) {
       const lines = out.split("\n");
       const said = lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`;
-      items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">${failed ? "error" : "returned"}</span><span class="chat-console-val">${deps.escapeHtml(said)}</span></span>`,
+      // The script's own error is not one of its calls: the row says so, and
+      // opens to the source lines the error names.
+      const e = failed ? scriptErrorParts(out, parts.code) : null;
+      const own = !trace.kind || trace.kind === "code_error";
+      if (e) items.push({ key: `${key}:out`, state: "error", head: `<span class="chat-console-call"><span class="chat-tool-action">error</span><span class="chat-console-val">${own ? `script${e.line ? ` line ${e.line}` : ""}: ` : ""}${deps.escapeHtml(e.message)}</span></span>`,
+        body: `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(e.message)}</div></div>` + scriptErrorSourceHtml(e.where) + (e.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(e.rest)}</pre>` : "") + consoleTruncationNote(trace) });
+      else items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">${failed ? "error" : "returned"}</span><span class="chat-console-val">${deps.escapeHtml(said)}</span></span>`,
         body: `<pre class="chat-console-out is-stdout${failed ? " is-error" : ""}">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` });
     }
     return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full: items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "" };

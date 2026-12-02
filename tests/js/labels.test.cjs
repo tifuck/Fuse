@@ -402,11 +402,38 @@ test('a failed Console run_code drops its top-line error when opened and skips a
   assert.equal(shFailed.status, '1 call: ran 1 shell command · Error: exit 1');
 
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
-  assert.equal(scriptOnly.status, 'Error: SyntaxError on line 1');
-  // Opened, the error is one line, whole; the lines under it follow, with no Error(…) row.
-  assert.equal(scriptOnly.openStatus, 'Error: identical');
+  // The script's own error names itself and its line; opened, it quotes that line.
+  assert.equal(scriptOnly.status, 'Script error on line 1: identical');
+  assert.equal(scriptOnly.openStatus, 'Script error on line 1: identical');
   assert.doesNotMatch(scriptOnly.full, />Error<\/span>\(/);
-  assert.match(scriptOnly.full, /is-error">  at line 1</);
+  assert.match(scriptOnly.full, /chat-console-n">1<\/span>.*await edit\(\)/);
+});
+
+test('a Console run_code that threw after its calls keeps the error out of the tree of calls', async () => {
+  const { consoleCodeFold } = (await import('../../static/themes/console/tool-results.js')).create({
+    codeRunParts: (trace) => ({ code: trace.code, result: trace.output, calls: [] }),
+    escapeHtml: String, toolText: String, ccNotRun: () => '', ccStartedOnly: () => false, toolBackground: () => false,
+    stepOpenAt: () => false, toolPresentation: () => ({ state: 'done', running: false, failed: false, interrupted: false }),
+    consoleCallHtml: (trace) => `<span>${trace.name}</span>`, consoleOnlyFold: () => ({ status: 'ok', preview: '', full: '' }),
+    ccExitMeaning: () => ({ isError: false }), shellExitCode: () => 0, displayCommand: (trace) => trace.command,
+    highlightCode: (_lang, s) => s, consoleOutputText: () => '', structuredToolHtml: () => null, looksLikeDiff: () => false,
+    renderAnsi: String, isCodeOutputTool: () => false, cleanToolOutput: (_t, s) => s, isSearchTool: () => false,
+  });
+  const fold = consoleCodeFold({
+    name: 'run_code', kind: 'code_error', error: 'ReferenceError: ctx is not defined',
+    code: 'await sh("git status");\nconst W = "/w";\n\nconst wctx = (p) => ctx(p);\nconst o = {\n  head: await wctx("a.py"),\n};',
+    output: 'Error: ReferenceError: ctx is not defined\n    at wctx (line 4:21)\n    at line 6:15\n(a hint)\n' +
+      'Calls that finished before the error (1):\n- run_terminal_command git status: done, exit 0',
+  }, { state: 'error', running: false, failed: true, interrupted: false },
+  [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'done', command: 'git status' } }], false, {}, 'k');
+  assert.equal(fold.status, '1 call: ran 1 shell command · Script error on line 4');
+  assert.equal(fold.openStatus, '1 call: ran 1 shell command');
+  const [tree, own] = fold.full.split('<div class="chat-console-codetree is-scripterror">');
+  assert.doesNotMatch(tree, /ctx is not defined/, 'the error is not a row among the calls');
+  assert.match(own, /Script error on line 4: ReferenceError: ctx is not defined/);
+  assert.match(own, /const wctx = \(p\) => ctx\(p\);[\s\S]*head: await wctx\("a\.py"\),/, 'where it threw, then where that was called from');
+  assert.match(own, /\(a hint\)/);
+  assert.doesNotMatch(own, /Calls that finished|at line 6/);
 });
 
 test('Console Open button keeps the arrow outside the mobile-hidden target word', async () => {

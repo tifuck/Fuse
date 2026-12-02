@@ -595,7 +595,12 @@ function codeRowHtml(trace, parts, key, open) {
 function resultRowHtml(trace, parts, key, open) {
     const failed = deps.toolPresentation(trace, false).failed;
     const said = parts.result.trim().split("\n");
-    const meta = said.length === 1 ? deps.ccClip(deps.ccFlat(said[0]), 80) : `${said.length} lines`;
+    // A failed run names what was thrown and on which line of the script.
+    const thrown = failed ? parts.result.match(/^Error: (?:line (\d+): )?(.*)$/m) : null;
+    const frame = thrown && !thrown[1] ? parts.result.match(/^\s+at\s.*?\bline (\d+)/m) : null;
+    const lineNo = thrown ? thrown[1] || (frame ? frame[1] : "") : "";
+    const meta = thrown ? deps.ccClip(`${lineNo ? `line ${lineNo}: ` : ""}${deps.ccFlat(thrown[2])}`, 90)
+      : said.length === 1 ? deps.ccClip(deps.ccFlat(said[0]), 80) : `${said.length} lines`;
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">${failed ? "Its error" : "Returned"}</span></span>` +
       `<span class="chat-console-result-text">${deps.escapeHtml(meta)}</span>`;
     const body = `<div class="dk-code-part"><pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${deps.consoleTruncationNote(trace)}</div>`;
