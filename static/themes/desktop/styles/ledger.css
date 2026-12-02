@@ -196,6 +196,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* A command's exit and error are the caption's; the box keeps the output. */
   & .chat-step[data-tool="run_terminal_command"] .dk-call-box > .chat-console-result-text { display: none; }
   & .chat-step[data-tool="run_terminal_command"] .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout:last-child:not(:only-child) { display: none; }
+  /* A failed call's error wraps in its box, and the open row does not repeat it on its line. */
+  & .chat-step.is-console-call.is-error.is-console-expanded:not(.is-dk-script, [data-tool="run_terminal_command"], [data-tool="get_command_output"]) > .chat-step-main > .chat-step-head .chat-console-result-text { display: none; }
   & .dk-call-box .chat-tool-image { margin: 0; padding: 8px 12px 10px; }
   /* Prose bodies (skills, reports): reading type, headings no bigger than the row. */
   & .dk-call-box .chat-tool-md { padding: 4px 0; font-family: var(--sans); font-size: 1.1em; line-height: 1.5; }
@@ -292,6 +294,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Numbered and diff lines share one width, the longest line's, so a tinted
      row reaches the end of the scroll. */
   & .dk-call-box .chat-console-lines { display: grid; grid-template-columns: minmax(max-content, 1fr); }
+  /* A failed command with no output: the box holds the error, so the open row's line does not repeat it. */
+  & .chat-step.is-console-call.is-console-expanded[data-tool="run_terminal_command"]:has(> .chat-step-main .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout:only-child) > .chat-step-main > .chat-step-head .chat-console-result-text { display: none; }
+  /* An error is prose, not output: it wraps in its box instead of scrolling sideways. */
+  & .dk-call-box > .chat-console-lines.is-error { display: block; }
+  & .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout { width: auto; min-width: 0; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
   & .dk-call-note { padding: 1px 12px; border-top: 1px solid var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); font: calc(0.72rem * var(--chat-text-scale, 1))/1.125rem var(--sans); white-space: pre; overflow-x: auto; scrollbar-width: none; }
   & .dk-call-note::-webkit-scrollbar { display: none; }
   & .dk-call-head + .dk-call-note { border-top: 0; }

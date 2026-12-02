@@ -368,15 +368,16 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const callRow = (c) => {
       const p = deps.toolPresentation(c.trace, live);
       const exit = deps.shellExitCode(c.trace);
-      const meta = p.running ? "running…" : c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p);
+      const meta = p.running ? "running…" : c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out");
       // As on a call's own row: a finished edit's line is its size.
       const counts = p.state === "done" && ["search_replace", "write_file"].includes(c.trace.name) ? consoleEditCounts(c.trace) : null;
       const stat = counts && (counts.added || counts.removed)
         ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
       const head = `${deps.consoleCallHtml({ ...c.trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || consoleStatusHtml(meta)}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
-      const detail = consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, p.failed, p.running);
-      const body = (command ? consoleCommandHtml(c.trace) : "") + (p.failed ? detail.replace(/^<pre class="[^"]*">([\s\S]*)<\/pre>$/, '<div class="chat-console-lines is-error">$1</div>') : detail);
+      // A failed command opens to its output: its line already says how it failed.
+      const detail = consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running);
+      const body = (command ? consoleCommandHtml(c.trace) : "") + (p.failed && !command ? detail.replace(/^<pre class="[^"]*">([\s\S]*)<\/pre>$/, '<div class="chat-console-lines is-error">$1</div>') : detail);
       return { key: c.key, head, body, state: p.state, tool: c.trace.name, title: command || c.trace.path || "" };
     };
     const items = [];
