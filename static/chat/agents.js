@@ -5,7 +5,7 @@ import { createJobs } from './agents/jobs.js';
 
 export function createAgents(ctx) {
   const live = createLive({ ...ctx,
-    jobs: { renderJobsList: (...args) => jobs.renderJobsList(...args), tickJobTimes: (...args) => jobs.tickJobTimes(...args) },
+    jobs: { jobsFor: (...args) => jobs.jobsFor(...args), renderJobsList: (...args) => jobs.renderJobsList(...args), tickJobTimes: (...args) => jobs.tickJobTimes(...args) },
     view: { pollAgentView: (...args) => view.pollAgentView(...args), refreshAgents: (...args) => view.refreshAgents(...args) },
   });
   const view = createView({ ...ctx,
