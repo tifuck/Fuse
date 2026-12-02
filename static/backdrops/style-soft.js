@@ -2,7 +2,7 @@
 // hard edges. Moving light is painted into small soft() buffers and
 // stretched over a baked ground; glows are pre-rendered sprites.
 
-import { seeded, noise } from "./noise.js";
+import { seeded, noise, hash } from "./noise.js";
 import { TAU, clamp01, layer, soft, rgba } from "./art.js";
 
 const wrap = (v, m) => ((v % m) + m) % m;
@@ -128,7 +128,11 @@ function base(s, x0, y0, x1, y1) {
   ctx.beginPath();
   ctx.rect(a, b, c - a, d - b);
   ctx.clip();
-  for (const [img, x, y, w, h] of s.layers) ctx.drawImage(img, x, y, w, h);
+  for (const [img, x, y, w, h, op = "source-over", a = 1] of s.layers) {
+    ctx.globalCompositeOperation = op;
+    ctx.globalAlpha = a;
+    ctx.drawImage(img, x, y, w, h);
+  }
   ctx.restore();
 }
 
@@ -175,453 +179,414 @@ function edgePoints(seed, n, yMax = 1) {
 }
 
 // —— Auroras ——
-// A vertical strip of light, top to bottom, from [offset, hex, alpha] stops.
-const strips = new Map();
-function strip(stops, wd = 2, ht = 128) {
-  const id = JSON.stringify(stops) + wd;
-  if (strips.has(id)) return strips.get(id);
+// Photographic auroras. A curtain is a folded lower edge across the sky with
+// fine rays rising from it: a sharp bright foot, green fading upward into
+// red or violet where the air thins, sometimes a pink hem below. It is drawn
+// as a run of parallelograms, each mapping a slice of a baked ray texture
+// (rays of varying length, coloured by height) onto the sky. The rays
+// travel along the curtain while bright patches drift through it. Everything adds light, so folds and overlaps burn brighter, as they
+// do overhead. A small blurred copy is the halo; stars are baked sharp.
+
+const RAY_W = 1024;
+const RAY_H = 192;
+const RAY_PAD = 64;
+
+// Periodic 1D value noise over [0, 1): `cells` lattice points, wrapping.
+function loop1(x, cells, seed) {
+  const f = x * cells;
+  const i = Math.floor(f);
+  const u = ease(f - i);
+  const a = hash(i % cells, seed);
+  const b = hash((i + 1) % cells, seed);
+  return a + (b - a) * u;
+}
+
+// Light at height p (0 at the lower edge, 1 at the top of the texture).
+function emission(pal, p) {
+  const foot = 1.5 * ease(clamp01(p / 0.03)) * (0.65 * Math.exp(-p * 11) + 0.5 * Math.exp(-p * pal.decay));
+  const crown = pal.crownA * Math.exp(-(((p - pal.crownAt) / pal.crownW) ** 2));
+  const hem = pal.hemA * Math.exp(-((p / 0.022) ** 2));
+  return [0, 1, 2].map((i) => pal.foot[i] * foot + pal.crown[i] * crown + pal.hem[i] * hem);
+}
+
+// Rays of varying strength and length across the texture, which wraps: the
+// last RAY_PAD columns repeat the first, so any slice up to that wide is whole.
+const rayTextures = new Map();
+function rayTexture(pal, seed) {
+  const id = JSON.stringify(pal) + seed;
+  if (rayTextures.has(id)) return rayTextures.get(id);
   const c = document.createElement("canvas");
-  c.width = wd;
-  c.height = ht;
+  c.width = RAY_W + RAY_PAD;
+  c.height = RAY_H;
   const g = c.getContext("2d");
-  const lg = g.createLinearGradient(0, 0, 0, ht);
-  for (const [o, hex, a] of stops) lg.addColorStop(o, rgba(hex, a));
-  g.fillStyle = lg;
-  g.fillRect(0, 0, wd, ht);
-  strips.set(id, c);
+  const img = g.createImageData(c.width, RAY_H);
+  const d = img.data;
+  const ray = new Float32Array(RAY_W);
+  const len = new Float32Array(RAY_W);
+  const foot = new Float32Array(RAY_W);
+  const table = Array.from({ length: 512 }, (_, i) => emission(pal, i / 511 - 0.1));
+  for (let x = 0; x < RAY_W; x += 1) {
+    const u = x / RAY_W;
+    const n = 0.5 * loop1(u, 17, seed) + 0.32 * loop1(u, 41, seed + 1) + 0.18 * loop1(u, 97, seed + 2);
+    ray[x] = 0.3 + 0.7 * clamp01((n - 0.22) * 2) ** 1.4 * (0.8 + 0.2 * loop1(u, 251, seed + 3));
+    len[x] = 0.42 + 0.58 * (0.6 * loop1(u, 37, seed + 4) + 0.4 * loop1(u, 113, seed + 5));
+    foot[x] = 0.025 * (0.8 * loop1(u, 19, seed + 6) + 0.2 * loop1(u, 47, seed + 7)) ** 2;
+  }
+  for (let y = 0; y < RAY_H; y += 1) {
+    const p = 1 - (y + 0.5) / RAY_H;
+    for (let x = 0; x < c.width; x += 1) {
+      const k = x % RAY_W;
+      const l = len[k];
+      const [r, gr, b] = table[Math.max(0, Math.min(511, Math.round((p - foot[k] + 0.1) * 511)))];
+      const v = ray[k] * (1 - ease(clamp01((p - l * 0.4) / (l * 0.6))));
+      const R = r * v;
+      const G = gr * v;
+      const B = b * v;
+      const a = Math.min(1, Math.max(R, G, B));
+      if (a < 0.004) continue;
+      const o = (y * c.width + x) * 4;
+      d[o] = Math.min(255, (R / a) * 255);
+      d[o + 1] = Math.min(255, (G / a) * 255);
+      d[o + 2] = Math.min(255, (B / a) * 255);
+      d[o + 3] = a * 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  rayTextures.set(id, c);
   return c;
 }
 
-const curtainCol = (low, high) => strip([[0, high, 0], [0.35, high, 0.18], [0.72, low, 0.55], [0.9, low, 1], [1, low, 0]]);
+// A lower edge sweeping across the sky, in screen fractions: folds (x
+// doubling back on itself, its near side hanging lower as a fold seen in
+// perspective), a sag toward the ends and slow waves, all drifting with t.
+// On a tall screen the wiggles flatten, or they would read as peaks.
+const sweep = ({ x0, x1, y, tilt = 0, sag = 0, fold = 0, ff = 1, fv = 0, curl = fold * 0.35, wave = 0, wf = 1, wv = 0, ph = 0 }) => (u, t, s) => [
+  s.w * (x0 + (x1 - x0) * u + fold * Math.sin(TAU * (u * ff + t * fv) + ph)),
+  s.h * (y + tilt * (u - 0.5) + sag * (2 * u - 1) ** 2 + Math.min(1, s.w / s.h) * (wave * Math.sin(TAU * (u * wf - t * wv) + ph * 1.7) + 0.006 * Math.sin(TAU * (u * 9 - t * 0.02) + ph * 3) - curl * Math.cos(TAU * (u * ff + t * fv) + ph))),
+];
+// Overhead: the lower edge circles a pole above the screen (radius in screen
+// heights, angles in turns, a quarter turn straight down).
+const ring = ({ r, a0, a1, fold = 0, ff = 1, fv = 0, wave = 0, wf = 1, wv = 0, ph = 0 }, pole) => (u, t, s) => {
+  const a = TAU * (a0 + (a1 - a0) * u + fold * Math.sin(TAU * (u * ff + t * fv) + ph));
+  const rr = s.h * r * (1 + wave * Math.sin(TAU * (u * wf - t * wv) + ph * 1.7));
+  return [s.w * pole[0] + rr * Math.cos(a), s.h * pole[1] + rr * Math.sin(a)];
+};
 
-// Hanging curtains: per column of the soft buffer, a strip whose lower edge
-// follows a slow wave, its brightness from drifting noise.
-function drapes(s, g, t, list, floor) {
-  const { w, h } = s;
-  const dx = w / s.cols;
-  list.forEach((c, k) => {
-    const col = c.img;
-    const breathe = 0.78 + 0.22 * Math.sin(t * 0.11 + c.ph);
-    for (let i = -1; i <= s.cols; i += 1) {
-      const x = (i + 0.5) * dx;
-      const u = (x / w - c.x0) / (c.x1 - c.x0);
-      if (u <= 0 || u >= 1) continue;
-      const env = Math.sin(u * Math.PI) ** 1.4 * sides(x / w, floor);
-      const n = noise(u * 4.5 + t * 0.025, k * 7.3 + t * 0.017);
-      const fine = noise(u * 26 - t * 0.04, k * 3.1 + t * 0.03);
-      const a = c.a * env * breathe * (0.3 + 0.7 * n * n) * (1 - (c.rays || 0.3) + (c.rays || 0.3) * fine);
-      if (a < 0.004) continue;
-      const base = h * (c.y + (c.amp || 0.035) * Math.sin(u * TAU * 1.1 + t * 0.045 + c.ph) + 0.014 * Math.sin(u * TAU * 2.9 - t * 0.07 + c.ph * 2));
-      const tall = h * c.hgt * (0.75 + 0.5 * n);
-      g.globalAlpha = a;
-      g.drawImage(col, x - dx, base - tall, dx * 2, tall * 1.08);
+// Only segments reaching rows lo..hi (CSS px) are drawn.
+function curtain(s, g, c, k, t, o, lo, hi) {
+  const { w, h, bx, by, xs, ys } = s;
+  const n = c.n || 72;
+  for (let j = 0; j <= n; j += 1) {
+    const p = c.path(j / n, t, s);
+    xs[j] = p[0];
+    ys[j] = p[1];
+  }
+  const span = RAY_W * (c.rays || 1.5);
+  const sw = span / n;
+  const off = t * 4.5 + k * 311;
+  for (let j = 0; j < n; j += 1) {
+    const u = (j + 0.5) / n;
+    const x0 = xs[j];
+    const y0 = ys[j];
+    const x1 = xs[j + 1];
+    const y1 = ys[j + 1];
+    const xm = (x0 + x1) / 2;
+    const ym = (y0 + y1) / 2;
+    if (xm < -w * 0.1 || xm > w * 1.1) continue;
+    const env = ease(clamp01(u / 0.25)) * ease(clamp01((1 - u) / 0.25));
+    const H = c.hgt * h * (0.4 + 0.6 * env) * (0.7 + 0.6 * noise(u * 3 - t * 0.012, k * 9.7 + 3));
+    let ux = 0;
+    let uy = -1;
+    if (o.pole) {
+      const dx = o.pole[0] * w - xm;
+      const dy = o.pole[1] * h - ym;
+      const dd = Math.hypot(dx, dy) || 1;
+      ux = dx / dd;
+      uy = dy / dd;
     }
-  });
-  g.globalAlpha = 1;
+    const vx = ux * H;
+    const vy = uy * H;
+    if (Math.max(y0, y1, y0 + vy, y1 + vy) < lo || Math.min(y0, y1, y0 + vy, y1 + vy) > hi) continue;
+    const patch = noise(u * (c.patch || 4) + t * 0.035, k * 7.1 + t * 0.02);
+    const a = c.a * env * (0.35 + 1.3 * patch * patch) * sides(xm / w, o.calm);
+    if (a < 0.008) continue;
+    const u0 = j / n;
+    g.globalAlpha = Math.min(1, a * 1.3);
+    g.setTransform((bx * (x1 - x0)) / sw, (by * (y1 - y0)) / sw, (-bx * vx) / RAY_H, (-by * vy) / RAY_H, bx * (x0 + vx), by * (y0 + vy));
+    g.drawImage(s.rays, wrap(off + u0 * span, RAY_W), 0, sw, RAY_H, 0, 0, sw, RAY_H);
+  }
 }
 
-function stars(g, s, seed, n, color, yMax, floor, bright = 0.32) {
+const twinkles = (s, t, img, list, r) => list.map((p) => [img, p.x * s.w, p.y * s.h, r, 0.1 + 0.22 * (0.5 + 0.5 * Math.sin(t * (0.35 + p.a * 0.3) + p.ph)) ** 2]);
+
+const STAR_TINTS = ["#a8c2ff", "#cfdcff", "#f4f7ff", "#f4f7ff", "#fff2dc", "#ffd6ad"];
+
+// Many faint stars, a few bright ones with a halo, crowding into the Milky
+// Way when there is one and dimming toward the horizon.
+function starfield(g, s, seed, density, mw) {
+  const { w, h } = s;
   const r = seeded(seed);
-  g.fillStyle = color;
+  const n = Math.round((w * h) / density);
+  const size = Math.max(0.7, Math.min(1.3, Math.min(w, h) / 900));
+  const m = Math.max(w, h);
   for (let i = 0; i < n; i += 1) {
-    const x = r();
-    const y = r() ** 1.4 * yMax;
-    g.globalAlpha = (0.06 + r() ** 2.2 * bright) * sides(x, floor);
+    let x = r() * w;
+    let y = r() * h;
+    if (mw && r() < 0.4) {
+      const q = r();
+      const off = (r() + r() + r() - 1.5) * mw.wd * m;
+      const len = Math.hypot((mw.x1 - mw.x0) * w, (mw.y1 - mw.y0) * h) || 1;
+      x = (mw.x0 + (mw.x1 - mw.x0) * q) * w - (((mw.y1 - mw.y0) * h) / len) * off;
+      y = (mw.y0 + (mw.y1 - mw.y0) * q) * h + (((mw.x1 - mw.x0) * w) / len) * off;
+    }
+    const b = r() ** 8;
+    const tint = STAR_TINTS[Math.floor(r() * STAR_TINTS.length)];
+    const a = (0.14 + 0.86 * Math.min(1, b * 2.6 + r() * 0.3)) * (0.3 + 0.7 * clamp01((1 - y / h) * 4));
+    const rad = (0.32 + 1.05 * b) * size;
+    if (b > 0.45) sprite(glow(tint), g, x, y, rad * 7, a * 0.4);
+    g.globalAlpha = a;
+    g.fillStyle = tint;
     g.beginPath();
-    g.arc(x * s.w, y * s.h, 0.45 + r() * 0.55, 0, TAU);
+    g.arc(x, y, rad, 0, TAU);
     g.fill();
   }
   g.globalAlpha = 1;
 }
 
-const twinkles = (s, t, img, list, r) => list.map((p) => [img, p.x * s.w, p.y * s.h, r, 0.1 + 0.22 * (0.5 + 0.5 * Math.sin(t * (0.35 + p.a * 0.3) + p.ph)) ** 2]);
-
-const AURORA = [
-  { y: 0.22, hgt: 0.2, x0: -0.15, x1: 0.62, low: "#2f8f86", high: "#3c7f9a", a: 0.62, ph: 0.3 },
-  { y: 0.15, hgt: 0.18, x0: 0.38, x1: 1.15, low: "#2f8f86", high: "#3c7f9a", a: 0.55, ph: 2.1 },
-  { y: 0.3, hgt: 0.13, x0: 0.05, x1: 0.95, low: "#3c7f9a", high: "#2f6f8a", a: 0.2, ph: 4.4 },
-];
-
-export const aurora = {
-  fps: 20,
-  wallpaper: true,
-  scheme: "dark",
-  previewK: 0.4,
-  resize(s) {
-    const { w, h } = s;
-    const hills = blurred(s, Math.max(3, Math.min(22, Math.min(w, h) / 40)), (g) => {
-      const mist = g.createLinearGradient(0, h * 0.7, 0, h);
-      mist.addColorStop(0, rgba("#16303a", 0));
-      mist.addColorStop(0.55, rgba("#16303a", 0.35));
-      mist.addColorStop(1, rgba("#16303a", 0.1));
-      g.fillStyle = mist;
-      g.fillRect(0, h * 0.7, w, h * 0.3);
-      ridge(g, s, 0.86, 0.035, 1.3, 0.8, rgba("#0a1820", 0.85));
-      ridge(g, s, 0.93, 0.03, 0.9, 2.6, rgba("#05090e", 0.95));
-    });
-    s.ground = ground(s, [[0, "#070b14"], [0.55, "#0a1520"], [1, "#0c1a24"]], (g) => {
-      stars(g, s, 71, Math.round((w * h) / 6500), "#cfdde6", 0.62, 0.35);
-      g.drawImage(hills, 0, 0, w, h);
-    });
-    s.buf = buffer(s);
-    s.cols = Math.min(96, s.buf.c.width);
-    s.twinkle = edgePoints(72, 7, 0.5);
-    s.curtains = AURORA.map((c) => ({ ...c, img: curtainCol(c.low, c.high) }));
-    glow("#d6e6ee");
-    settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h]]);
-  },
-  draw(s, t) {
-    const { w, h } = s;
-    const { g } = s.buf;
-    if (due(s, 0, h * 0.5)) {
-      g.clearRect(0, 0, w, h);
-      g.globalCompositeOperation = "lighter";
-      drapes(s, g, t, s.curtains, 0.45);
-      g.globalCompositeOperation = "source-over";
-    }
-    present(s, twinkles(s, t, glow("#d6e6ee"), s.twinkle, 3.2 * Math.max(0.6, unitOf(s))));
-  },
-};
-
-// A red storm: tall rose curtains reaching high, a green fringe where they end.
-const CRIMSON_STOPS = [[0, "#a04a5a", 0], [0.3, "#a04a5a", 0.3], [0.62, "#8a2a3c", 0.7], [0.84, "#8a2a3c", 0.85], [0.92, "#2f6f5a", 0.6], [1, "#2f6f5a", 0]];
-const CRIMSON = [
-  { y: 0.47, hgt: 0.42, amp: 0.045, x0: -0.2, x1: 0.48, a: 0.66, ph: 0.7, rays: 0.6 },
-  { y: 0.42, hgt: 0.38, amp: 0.04, x0: 0.52, x1: 1.2, a: 0.62, ph: 2.6, rays: 0.6 },
-  { y: 0.36, hgt: 0.26, amp: 0.03, x0: 0.15, x1: 0.85, a: 0.16, ph: 4.9, rays: 0.5 },
-];
-
-export const auroracrimson = {
-  fps: 20,
-  wallpaper: true,
-  scheme: "dark",
-  previewK: 0.4,
-  resize(s) {
-    const { w, h } = s;
-    const land = blurred(s, Math.max(3, Math.min(16, Math.min(w, h) / 55)), (g) => {
-      const glowLow = g.createLinearGradient(0, h * 0.6, 0, h);
-      glowLow.addColorStop(0, rgba("#2a1220", 0));
-      glowLow.addColorStop(0.7, rgba("#2a1220", 0.4));
-      glowLow.addColorStop(1, rgba("#2a1220", 0.2));
-      g.fillStyle = glowLow;
-      g.fillRect(0, h * 0.6, w, h * 0.4);
-      ridge(g, s, 0.9, 0.035, 1.1, 1.9, rgba("#07050a", 0.97));
-    });
-    s.ground = ground(s, [[0, "#0b0710"], [0.6, "#100910"], [1, "#140a12"]], (g) => {
-      stars(g, s, 171, Math.round((w * h) / 9000), "#e6d8de", 0.7, 0.3, 0.28);
-      g.drawImage(land, 0, 0, w, h);
-    });
-    s.buf = buffer(s);
-    s.cols = Math.min(96, s.buf.c.width);
-    s.twinkle = edgePoints(172, 5, 0.45);
-    s.curtains = CRIMSON.map((c) => ({ ...c, img: strip(CRIMSON_STOPS) }));
-    glow("#ecdce0");
-    settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h]]);
-  },
-  draw(s, t) {
-    const { w, h } = s;
-    const { g } = s.buf;
-    if (due(s, 0, h * 0.6)) {
-      g.clearRect(0, 0, w, h);
-      g.globalCompositeOperation = "lighter";
-      drapes(s, g, t * 0.8, s.curtains, 0.28);
-      g.globalCompositeOperation = "source-over";
-    }
-    present(s, twinkles(s, t, glow("#ecdce0"), s.twinkle, 3 * Math.max(0.6, unitOf(s))));
-  },
-};
-
-// The corona overhead: rays from a point above the top edge, fanning down
-// both sides, violet at the tips and green at the base.
-let coronaRay = null;
-function rayImg() {
-  if (coronaRay) return coronaRay;
-  const W = 32;
-  const H = 256;
-  const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
-  const g = c.getContext("2d");
-  const line = document.createElement("canvas");
-  line.width = 64;
-  line.height = 1;
-  const lg0 = line.getContext("2d");
-  const pg = lg0.createLinearGradient(0, 0, 64, 0);
-  for (const [o, a] of [[0, 0], [0.2, 0.15], [0.38, 0.6], [0.5, 1], [0.62, 0.6], [0.8, 0.15], [1, 0]]) pg.addColorStop(o, rgba("#000000", a));
-  lg0.fillStyle = pg;
-  lg0.fillRect(0, 0, 64, 1);
-  for (let y = 0; y < H; y += 1) {
-    const wd = W * (0.25 + 0.75 * (y / H));
-    g.drawImage(line, (W - wd) / 2, y, wd, 1);
-  }
-  g.globalCompositeOperation = "source-in";
-  const vg = g.createLinearGradient(0, 0, 0, H);
-  for (const [o, hex, a] of [[0, "#5a4a8a", 0], [0.3, "#5a4a8a", 0.3], [0.55, "#4a6a8a", 0.55], [0.8, "#3a8f7a", 1], [0.93, "#3a8f7a", 0.45], [1, "#3a8f7a", 0]]) vg.addColorStop(o, rgba(hex, a));
-  g.fillStyle = vg;
-  g.fillRect(0, 0, W, H);
-  coronaRay = c;
-  return c;
-}
-
-export const auroracorona = {
-  fps: 20,
-  wallpaper: true,
-  scheme: "dark",
-  previewK: 0.4,
-  resize(s) {
-    const { w, h } = s;
-    s.ground = ground(s, [[0, "#060a14"], [0.6, "#070c16"], [1, "#08101a"]], (g) => {
-      stars(g, s, 271, Math.round((w * h) / 6000), "#d4dcec", 0.95, 0.3);
-    });
-    s.buf = buffer(s);
-    const r = seeded(272);
-    s.rays = [];
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 11; i += 1) {
-        s.rays.push({ side, u: -0.08 + 0.34 * ((i + r()) / 11), wd: 0.03 + r() * 0.05, a: 0.22 + r() * 0.3, z: r(), ph: r() * TAU, f: 0.1 + r() * 0.12 });
-      }
-    }
-    s.twinkle = edgePoints(273, 6);
-    rayImg();
-    glow("#dce4f0");
-    settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h]]);
-  },
-  draw(s, t) {
-    const { w, h } = s;
-    const { g } = s.buf;
-    const img = rayImg();
-    const px = w / 2;
-    const py = -h * 0.42;
-    const m = Math.min(w, h);
-    s.odd = !s.odd;
-    if (s.full || s.odd) {
-      g.clearRect(0, 0, w, h);
-      g.globalCompositeOperation = "lighter";
-      for (const ray of s.rays) {
-        const u = ray.u + 0.018 * Math.sin(t * 0.025 + ray.ph);
-        const tx = w * (ray.side < 0 ? u : 1 - u);
-        const ty = h * (0.92 + 0.16 * ray.z);
-        const dx = tx - px;
-        const dy = ty - py;
-        const len = Math.hypot(dx, dy) * 1.04;
-        const pulse = 0.55 + 0.45 * Math.sin(t * ray.f + ray.ph) ** 2;
-        const a = ray.a * pulse * (0.5 + 0.5 * clamp01((0.3 - u) / 0.3));
-        if (a < 0.004) continue;
-        const wd = (w * 0.5 + m * 0.5) * ray.wd;
-        g.save();
-        g.translate(px, py);
-        g.rotate(Math.atan2(dy, dx) - Math.PI / 2);
-        g.globalAlpha = a;
-        g.drawImage(img, -wd / 2, 0, wd, len);
-        g.restore();
-    }
-    g.globalAlpha = 1;
-    g.globalCompositeOperation = "source-over";
-    }
-    present(s, twinkles(s, t, glow("#dce4f0"), s.twinkle, 3 * Math.max(0.6, unitOf(s))));
-  },
-};
-
-// Broad folded ribbons drifting across the upper sky over a faint Milky Way.
-const BAND_STOPS = [[0, "#9a5a8a", 0], [0.22, "#9a5a8a", 0.4], [0.45, "#6a4a9a", 0.8], [0.7, "#3a5aa0", 0.9], [1, "#3a5aa0", 0]];
-const BANDS = [
-  { y: 0.17, th: 0.11, amp: 0.06, f: 0.8, v: 0.012, a: 0.5, ph: 0.4 },
-  { y: 0.31, th: 0.08, amp: 0.05, f: 1.25, v: -0.009, a: 0.36, ph: 2.2 },
-  { y: 0.08, th: 0.06, amp: 0.035, f: 1.7, v: 0.015, a: 0.24, ph: 4.0 },
-];
-const bandY = (b, u, t) => b.y + b.amp * Math.sin(TAU * u * b.f - t * b.v * TAU + b.ph) + b.amp * 0.45 * Math.sin(TAU * u * b.f * 2.3 + t * 0.006 + b.ph * 2);
-
-export const aurorabands = {
-  fps: 20,
-  wallpaper: true,
-  scheme: "dark",
-  previewK: 0.4,
-  resize(s) {
-    const { w, h } = s;
-    const at = (u) => [u * w, h * (0.95 - 0.85 * u)];
-    s.ground = ground(s, [[0, "#080a18"], [0.6, "#090b1a"], [1, "#0a0c1c"]], (g) => {
-      const rm = seeded(371);
-      const mm = Math.max(w, h);
-      for (let i = 0; i < 60; i += 1) {
-        const u = rm();
-        const [x0, y0] = at(u);
-        const off = (rm() - 0.5) * mm * 0.06;
-        const x = x0 + off;
-        const y = y0 + off;
-        const rad = mm * (0.06 + rm() * 0.06);
-        const a = (0.02 + 0.035 * noise(u * 5, 3.3)) * sides(x / w, 0.35);
-        const rg = g.createRadialGradient(x, y, 0, x, y, rad);
-        rg.addColorStop(0, rgba("#8a90b8", a));
-        rg.addColorStop(0.5, rgba("#8a90b8", a * 0.45));
-        rg.addColorStop(1, rgba("#8a90b8", 0));
-        g.fillStyle = rg;
-        g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-      }
-      stars(g, s, 372, Math.round((w * h) / 7000), "#d8dcf0", 1, 0.35);
-      const r = seeded(373);
-      const m = Math.max(w, h);
-      g.fillStyle = "#e0e4f4";
-      for (let i = 0, n = Math.round((w * h) / 4000); i < n; i += 1) {
-        const [x, y] = at(r());
-        const off = (r() + r() + r() - 1.5) * m * 0.06;
-        const sx = x + off * 0.7;
-        g.globalAlpha = (0.05 + r() ** 2 * 0.25) * sides(sx / w, 0.4);
-        g.beginPath();
-        g.arc(sx, y + off * 0.7, 0.35 + r() * 0.45, 0, TAU);
-        g.fill();
-      }
-      g.globalAlpha = 1;
-    });
-    s.buf = buffer(s);
-    s.cols = Math.min(72, s.buf.c.width);
-    s.twinkle = edgePoints(374, 6, 0.6);
-    strip(BAND_STOPS);
-    glow("#e0e4f4");
-    settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h]]);
-  },
-  draw(s, t) {
-    const { w, h } = s;
-    const { g } = s.buf;
-    if (due(s, 0, h * 0.55)) {
-      const img = strip(BAND_STOPS);
-      const dx = w / s.cols;
-      g.clearRect(0, 0, w, h);
-      g.globalCompositeOperation = "lighter";
-      BANDS.forEach((b, k) => {
-        const breathe = 0.8 + 0.2 * Math.sin(t * 0.09 + b.ph);
-        for (let i = -1; i <= s.cols; i += 1) {
-          const u = ((i + 0.5) * dx) / w;
-          const y = bandY(b, u, t);
-          const slope = Math.abs(bandY(b, u + 0.01, t) - y) / 0.01;
-          const fold = 1 + 1.6 * clamp01(slope * 1.2);
-          const n = noise(u * 3.5 - t * 0.02, k * 5.1 + t * 0.015);
-          const a = b.a * breathe * sides(u, 0.22) * (0.35 + 0.65 * n) * fold * 0.55;
-          if (a < 0.004) continue;
-          const th = h * b.th * (0.7 + 0.6 * n) * (1 + 0.6 * clamp01(slope));
-          g.globalAlpha = Math.min(1, a);
-          g.drawImage(img, u * w - dx, y * h - th / 2, dx * 2, th);
-        }
-      });
-      g.globalAlpha = 1;
-      g.globalCompositeOperation = "source-over";
-    }
-    present(s, twinkles(s, t, glow("#e0e4f4"), s.twinkle, 3 * Math.max(0.6, unitOf(s))));
-  },
-};
-
-// From orbit: the night side's limb across the bottom, a thin blue
-// atmosphere, the auroral oval glowing along it.
-const ORBIT_STOPS = [[0, "#8a3a4a", 0], [0.22, "#8a3a4a", 0.28], [0.48, "#3a8f6a", 0.45], [0.8, "#4aa07a", 1], [0.93, "#4aa07a", 0.5], [1, "#4aa07a", 0]];
-function limb(s) {
+// The Milky Way: a soft band of clumped light split by a dark dust rift,
+// painted small per pixel and stretched.
+function milkyWay(g, s, mw) {
   const { w, h } = s;
-  const R = Math.max(w * 1.1, h * 0.9);
-  return { R, cx: w / 2, cy: h * 0.8 + R };
+  const sc = Math.max(3, Math.round(Math.min(w, h) / 200));
+  const c = document.createElement("canvas");
+  c.width = Math.ceil(w / sc);
+  c.height = Math.ceil(h / sc);
+  const x = c.getContext("2d");
+  const img = x.createImageData(c.width, c.height);
+  const d = img.data;
+  const ax = mw.x0 * w;
+  const ay = mw.y0 * h;
+  const L = Math.hypot(mw.x1 * w - ax, mw.y1 * h - ay) || 1;
+  const tx = (mw.x1 * w - ax) / L;
+  const ty = (mw.y1 * h - ay) / L;
+  const wd = mw.wd * Math.max(w, h);
+  const f = 5 / Math.max(w, h);
+  for (let j = 0; j < c.height; j += 1) {
+    for (let i = 0; i < c.width; i += 1) {
+      const X = (i + 0.5) * sc;
+      const Y = (j + 0.5) * sc;
+      const along = (X - ax) * tx + (Y - ay) * ty;
+      const q = ((X - ax) * -ty + (Y - ay) * tx) / wd - 0.5 * (noise(along * f * 0.6, 3.3) - 0.5);
+      const body = Math.exp(-q * q * 1.5);
+      if (body < 0.02) continue;
+      const clump = 0.45 * noise(X * f * 2, Y * f * 2) + 0.35 * noise(X * f * 6, Y * f * 6 + 9) + 0.2 * noise(X * f * 16, Y * f * 16 + 4);
+      const lane = Math.exp(-(((q - 0.15 - 0.5 * (noise(along * f, 7) - 0.5)) / 0.16) ** 2)) * clamp01(noise(X * f * 5 + 20, Y * f * 5) * 1.6 - 0.3);
+      const v = mw.a * body * (0.3 + 1.1 * clump * clump) * (1 - 0.6 * lane);
+      const o = (j * c.width + i) * 4;
+      d[o] = 150 + 95 * body;
+      d[o + 1] = 165 + 60 * body;
+      d[o + 2] = 215 - 15 * body;
+      d[o + 3] = Math.min(255, v * 255);
+    }
+  }
+  x.putImageData(img, 0, 0);
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  g.imageSmoothingQuality = "high";
+  g.drawImage(c, 0, 0, w, h);
+  g.restore();
 }
 
-export const auroraorbit = {
-  fps: 20,
-  wallpaper: true,
-  scheme: "dark",
-  previewK: 0.4,
-  resize(s) {
-    const { w, h } = s;
-    const L = limb(s);
-    s.limb = L;
-    const edgeY = L.cy - Math.sqrt(Math.max(0, L.R * L.R - (w / 2) ** 2));
-    s.top = edgeY - h * 0.16;
-    const haze = blurred(s, Math.max(3, Math.min(16, Math.min(w, h) / 55)), (g) => {
-      g.beginPath();
-      g.arc(L.cx, L.cy, L.R + h * 0.004, 0, TAU);
-      g.strokeStyle = rgba("#2a4a80", 0.4);
-      g.lineWidth = h * 0.03;
-      g.stroke();
-    });
-    s.ground = ground(s, [[0, "#05070c"], [0.7, "#060810"], [1, "#070912"]], (g) => {
-      const r = seeded(471);
-      g.fillStyle = "#d8dee8";
-      for (let i = 0, n = Math.round((w * h) / 5500); i < n; i += 1) {
-        const x = r() * w;
-        const y = r() * h;
-        const above = Math.hypot(x - L.cx, y - L.cy) - L.R;
-        g.globalAlpha = (0.05 + r() ** 2.2 * 0.32) * clamp01((above - h * 0.03) / (h * 0.12)) * sides(x / w, 0.35);
-        g.beginPath();
-        g.arc(x, y, 0.45 + r() * 0.55, 0, TAU);
-        g.fill();
-      }
-      g.globalAlpha = 1;
-      const pg = g.createRadialGradient(L.cx, L.cy, L.R * 0.9, L.cx, L.cy, L.R);
-      pg.addColorStop(0, "#030407");
-      pg.addColorStop(0.85, "#05070b");
-      pg.addColorStop(1, "#0a0f18");
-      g.fillStyle = pg;
-      g.beginPath();
-      g.arc(L.cx, L.cy, L.R, 0, TAU);
-      g.fill();
-      g.fillStyle = "#d8a462";
-      for (let i = 0, n = Math.round((w * h) / 1500); i < n; i += 1) {
-        const x = r() * w;
-        const y = r() * h;
-        const depth = L.R - Math.hypot(x - L.cx, y - L.cy);
-        if (depth < h * 0.015) continue;
-        const k = noise(x / (w * 0.06), y / (h * 0.03) + 40);
-        if (k < 0.62) continue;
-        g.globalAlpha = (0.08 + r() * 0.22) * (k - 0.6) * 2.5 * clamp01(1 - depth / (h * 0.25));
-        g.beginPath();
-        g.arc(x, y, 0.4 + r() * 0.5, 0, TAU);
-        g.fill();
-      }
-      g.globalAlpha = 1;
-      g.drawImage(haze, 0, 0, w, h);
-      g.beginPath();
-      g.arc(L.cx, L.cy, L.R + 0.5, 0, TAU);
-      g.strokeStyle = rgba("#5a8ac8", 0.12);
-      g.lineWidth = 3;
-      g.stroke();
-      g.strokeStyle = rgba("#6a9ad0", 0.3);
-      g.lineWidth = 1;
-      g.stroke();
-    });
-    s.buf = buffer(s);
-    const half = Math.asin(Math.min(1, (w / 2 + w * 0.05) / L.R));
-    s.span = half;
-    s.cols = Math.min(110, Math.max(24, s.buf.c.width));
-    s.twinkle = edgePoints(472, 5, 0.4);
-    strip(ORBIT_STOPS);
-    glow("#dce2ec");
-    settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h]]);
-  },
-  draw(s, t) {
-    const { w, h } = s;
-    const { g } = s.buf;
-    const L = s.limb;
-    if (due(s, s.top, h)) {
-      const img = strip(ORBIT_STOPS);
-      const step = (2 * s.span) / s.cols;
-      const cw = L.R * step * 2.2;
-      g.clearRect(0, 0, w, h);
-      g.globalCompositeOperation = "lighter";
+function auroraScene(o) {
+  return {
+    fps: 20,
+    wallpaper: true,
+    scheme: "dark",
+    previewK: 0.4,
+    resize(s) {
+      const { w, h } = s;
+      s.ground = ground(s, o.sky, (g) => {
+        const hz = g.createLinearGradient(0, h * 0.7, 0, h);
+        hz.addColorStop(0, rgba(o.horizon, 0));
+        hz.addColorStop(1, rgba(o.horizon, o.horizonA));
+        g.fillStyle = hz;
+        g.fillRect(0, h * 0.7, w, h * 0.3);
+        if (o.milky) milkyWay(g, s, o.milky);
+        starfield(g, s, o.seed, o.stars, o.milky);
+      }, 0.03);
+      // raw: the curtains; buf: raw plus its halo, what the screen shows.
+      s.raw = buffer(s, Math.max(1.5, Math.min(w, h) / 450));
+      s.buf = buffer(s, Math.max(1.5, Math.min(w, h) / 450));
+      s.bx = s.raw.c.width / w;
+      s.by = s.raw.c.height / h;
+      s.bloom = document.createElement("canvas");
+      s.bloom.width = Math.max(2, Math.ceil(s.raw.c.width / 6));
+      s.bloom.height = Math.max(2, Math.ceil(s.raw.c.height / 6));
+      s.xs = new Float32Array(97);
+      s.ys = new Float32Array(97);
+      s.rays = rayTexture(o.pal, o.seed);
+      s.twinkle = edgePoints(o.seed + 1, 8, 0.7);
+      glow("#eef2ff");
+      settle(s, [[s.ground, 0, 0, w, h], [s.buf.c, 0, 0, w, h, "lighter"]]);
+    },
+    // present() repaints one band of the screen per frame, so only that
+    // band's rows of the light are redrawn; the halo follows once a cycle.
+    draw(s, t) {
+      const { g, c } = s.raw;
+      const lo = s.full ? 0 : (s.h * s.band) / s.bands;
+      const hi = s.full ? s.h : (s.h * (s.band + 1)) / s.bands;
+      const r0 = Math.max(0, Math.floor(lo * s.by) - 1);
+      const r1 = Math.min(c.height, Math.ceil(hi * s.by) + 1);
       g.save();
-      g.translate(L.cx, L.cy);
-      for (let i = 0; i <= s.cols; i += 1) {
-        const phi = -s.span + i * step;
-        const x = L.cx + L.R * Math.sin(phi);
-        const env = 0.35 + 0.65 * noise(phi * 4 + t * 0.012, 9.1);
-        const n = noise(phi * 14 + t * 0.05, 3.7 + t * 0.03);
-        const a = 0.6 * env * (0.25 + 0.75 * n * n) * sides(x / w, 0.4) * (0.85 + 0.15 * Math.sin(t * 0.13 + phi * 5));
-        if (a < 0.004) continue;
-        const tall = h * (0.06 + 0.05 * n);
-        g.rotate(phi);
-        g.globalAlpha = a;
-        g.drawImage(img, -cw / 2, -L.R - h * 0.006 - tall, cw, tall);
-        g.rotate(-phi);
-      }
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.beginPath();
+      g.rect(0, r0, c.width, r1 - r0);
+      g.clip();
+      g.clearRect(0, r0, c.width, r1 - r0);
+      g.globalCompositeOperation = "lighter";
+      o.curtains.forEach((cu, k) => curtain(s, g, cu, k, t, o, r0 / s.by, r1 / s.by));
       g.restore();
-      g.globalAlpha = 1;
-      g.globalCompositeOperation = "source-over";
-    }
-    present(s, twinkles(s, t, glow("#dce2ec"), s.twinkle, 3 * Math.max(0.6, unitOf(s))));
-  },
-};
+      if (s.full || s.band === 0) {
+        const b = s.bloom.getContext("2d");
+        b.clearRect(0, 0, s.bloom.width, s.bloom.height);
+        b.imageSmoothingQuality = "high";
+        b.drawImage(c, 0, 0, s.bloom.width, s.bloom.height);
+      }
+      const v = s.buf.g;
+      v.save();
+      v.setTransform(1, 0, 0, 1, 0, 0);
+      v.clearRect(0, r0, c.width, r1 - r0);
+      v.drawImage(c, 0, r0, c.width, r1 - r0, 0, r0, c.width, r1 - r0);
+      v.globalCompositeOperation = "lighter";
+      v.globalAlpha = o.bloom;
+      const by = s.bloom.height / c.height;
+      v.drawImage(s.bloom, 0, r0 * by, s.bloom.width, (r1 - r0) * by, 0, r0, c.width, r1 - r0);
+      v.restore();
+      present(s, twinkles(s, t, glow("#eef2ff"), s.twinkle, 3 * Math.max(0.6, unitOf(s))));
+    },
+  };
+}
+
+// Oxygen green at the foot, a little red or violet at the crown.
+const GREEN = { foot: [0.28, 1, 0.5], decay: 2.6, crown: [0.85, 0.12, 0.4], crownAt: 0.66, crownW: 0.22, crownA: 0.3, hem: [1, 0.25, 0.62], hemA: 0.12 };
+
+export const aurora = auroraScene({
+  seed: 701,
+  sky: [[0, "#010309"], [0.5, "#030913"], [0.85, "#050f18"], [1, "#08161c"]],
+  horizon: "#1f6a52",
+  horizonA: 0.28,
+  stars: 560,
+  calm: 0.6,
+  bloom: 0.75,
+  pal: GREEN,
+  curtains: [
+    { path: sweep({ x0: -0.12, x1: 1.12, y: 0.5, tilt: -0.2, sag: 0.05, fold: 0.06, ff: 2.2, fv: 0.004, wave: 0.03, wf: 1.3, wv: 0.006, ph: 0.4 }), hgt: 0.5, a: 0.95, patch: 4 },
+    { path: sweep({ x0: 0.05, x1: 1.35, y: 0.3, tilt: 0.1, sag: 0.05, fold: 0.05, ff: 3, fv: -0.005, wave: 0.025, wf: 1.8, wv: 0.008, ph: 2.3 }), hgt: 0.34, a: 0.6, patch: 5 },
+  ],
+});
+
+// A great storm: tall blood-red rays over a thin green foot.
+export const auroracrimson = auroraScene({
+  seed: 702,
+  sky: [[0, "#040209"], [0.5, "#08040d"], [0.85, "#0d0610"], [1, "#140913"]],
+  horizon: "#5a1830",
+  horizonA: 0.32,
+  stars: 700,
+  calm: 0.6,
+  bloom: 0.85,
+  pal: { foot: [0.35, 1, 0.45], decay: 9, crown: [0.95, 0.07, 0.24], crownAt: 0.42, crownW: 0.34, crownA: 0.85, hem: [1, 0.3, 0.5], hemA: 0.15 },
+  curtains: [
+    { path: sweep({ x0: -0.3, x1: 0.8, y: 0.66, tilt: -0.08, fold: 0.05, ff: 2.4, fv: 0.004, wave: 0.02, wf: 1.2, wv: 0.006, ph: 0.9 }), hgt: 0.9, a: 0.6, patch: 4 },
+    { path: sweep({ x0: 0.25, x1: 1.3, y: 0.58, tilt: 0.06, fold: 0.05, ff: 2.8, fv: -0.004, wave: 0.02, wf: 1.6, wv: 0.007, ph: 2.6 }), hgt: 0.85, a: 0.65, patch: 5 },
+    { path: sweep({ x0: -0.1, x1: 1.1, y: 0.8, fold: 0.02, ff: 1.5, fv: 0.002, wave: 0.01, wf: 1, wv: 0.004, ph: 5 }), hgt: 0.5, a: 0.25, patch: 2.5 },
+  ],
+});
+
+// Looking straight up: curtains ring a pole above the top edge and their
+// rays converge on it, green at the foot, violet where they meet.
+const POLE = [0.5, -0.32];
+export const auroracorona = auroraScene({
+  seed: 703,
+  sky: [[0, "#04030c"], [0.5, "#040a16"], [1, "#061420"]],
+  horizon: "#123a3a",
+  horizonA: 0.2,
+  stars: 490,
+  calm: 0.55,
+  bloom: 0.8,
+  pole: POLE,
+  pal: { foot: [0.3, 1, 0.58], decay: 2.8, crown: [0.72, 0.25, 1], crownAt: 0.62, crownW: 0.26, crownA: 0.55, hem: [1, 0.25, 0.65], hemA: 0.2 },
+  curtains: [
+    { path: ring({ r: 1.12, a0: 0.47, a1: 0.03, fold: 0.012, ff: 3, fv: 0.004, wave: 0.03, wf: 2, wv: 0.006, ph: 0.5 }, POLE), hgt: 0.75, a: 0.95, patch: 5, n: 96 },
+    { path: ring({ r: 0.95, a0: 0.24, a1: 0.5, fold: 0.01, ff: 2.5, fv: -0.004, wave: 0.03, wf: 1.6, wv: 0.007, ph: 2.2 }, POLE), hgt: 0.6, a: 0.5, patch: 4 },
+    { path: ring({ r: 1.32, a0: 0.08, a1: 0.42, fold: 0.008, ff: 2, fv: 0.003, wave: 0.02, wf: 1.2, wv: 0.005, ph: 4.4 }, POLE), hgt: 0.55, a: 0.55, patch: 3 },
+  ],
+});
+
+// Two quiet arcs with short rays across a sky crossed by the Milky Way.
+export const aurorabands = auroraScene({
+  seed: 704,
+  sky: [[0, "#020309"], [0.5, "#040914"], [0.85, "#06101a"], [1, "#09161e"]],
+  horizon: "#1a5a4a",
+  horizonA: 0.22,
+  stars: 420,
+  calm: 0.6,
+  bloom: 0.7,
+  milky: { x0: 0.02, y0: 1.1, x1: 0.98, y1: -0.1, wd: 0.07, a: 0.5 },
+  pal: { ...GREEN, decay: 4.5, crownA: 0.2 },
+  curtains: [
+    { path: sweep({ x0: -0.1, x1: 1.1, y: 0.33, sag: 0.16, fold: 0.015, ff: 2, fv: 0.003, wave: 0.015, wf: 1.4, wv: 0.006, ph: 1.2 }), hgt: 0.2, a: 0.85, patch: 4, rays: 2 },
+    { path: sweep({ x0: -0.1, x1: 1.1, y: 0.47, sag: 0.13, fold: 0.012, ff: 2.4, fv: -0.003, wave: 0.012, wf: 1.7, wv: 0.007, ph: 3.5 }), hgt: 0.16, a: 0.65, patch: 5, rays: 2 },
+  ],
+});
+
+// Sunlit tops: violet crowns high above green curtains with a pink hem.
+export const aurorasunlit = auroraScene({
+  seed: 705,
+  sky: [[0, "#03030b"], [0.5, "#050616"], [0.85, "#080a1c"], [1, "#0d0f24"]],
+  horizon: "#3a2a6a",
+  horizonA: 0.3,
+  stars: 560,
+  calm: 0.6,
+  bloom: 0.8,
+  pal: { foot: [0.25, 1, 0.6], decay: 3.4, crown: [0.55, 0.32, 1], crownAt: 0.6, crownW: 0.3, crownA: 0.85, hem: [1, 0.2, 0.65], hemA: 0.35 },
+  curtains: [
+    { path: sweep({ x0: -0.1, x1: 1.1, y: 0.6, tilt: -0.1, sag: 0.04, fold: 0.05, ff: 2.6, fv: 0.004, wave: 0.025, wf: 1.3, wv: 0.006, ph: 2 }), hgt: 0.7, a: 0.9, patch: 4 },
+    { path: sweep({ x0: -0.05, x1: 1.3, y: 0.46, tilt: 0.12, fold: 0.05, ff: 3.2, fv: -0.005, wave: 0.02, wf: 1.8, wv: 0.008, ph: 4.6 }), hgt: 0.5, a: 0.55, patch: 5 },
+  ],
+});
+
+// A low green glow along the horizon under a bright arch of the Milky Way.
+export const auroramilkyway = auroraScene({
+  seed: 706,
+  sky: [[0, "#010208"], [0.5, "#030812"], [0.85, "#050f18"], [1, "#08171c"]],
+  horizon: "#1f6a52",
+  horizonA: 0.35,
+  stars: 315,
+  calm: 0.6,
+  bloom: 0.8,
+  milky: { x0: 0.78, y0: 1.05, x1: 0.08, y1: -0.05, wd: 0.085, a: 0.85 },
+  pal: GREEN,
+  curtains: [
+    { path: sweep({ x0: -0.15, x1: 1.15, y: 0.82, tilt: -0.04, sag: 0.03, fold: 0.04, ff: 2.6, fv: 0.004, wave: 0.012, wf: 1.4, wv: 0.006, ph: 0.8 }), hgt: 0.38, a: 0.85, patch: 4 },
+    { path: sweep({ x0: -0.1, x1: 1.1, y: 0.88, fold: 0.03, ff: 2, fv: -0.003, wave: 0.008, wf: 1.2, wv: 0.005, ph: 3.3 }), hgt: 0.25, a: 0.55, patch: 3 },
+  ],
+});
+
+// Teal curtains sweeping in a long S across a deep blue sky.
+export const auroraswirl = auroraScene({
+  seed: 707,
+  sky: [[0, "#01040b"], [0.5, "#030c16"], [0.85, "#04121a"], [1, "#071a20"]],
+  horizon: "#145a5a",
+  horizonA: 0.25,
+  stars: 525,
+  calm: 0.6,
+  bloom: 0.75,
+  pal: { foot: [0.12, 1, 0.78], decay: 3, crown: [0.3, 0.45, 1], crownAt: 0.62, crownW: 0.25, crownA: 0.35, hem: [0.6, 0.35, 1], hemA: 0.25 },
+  curtains: [
+    { path: sweep({ x0: -0.25, x1: 1.25, y: 0.42, tilt: 0.1, fold: 0.03, ff: 3, fv: 0.004, wave: 0.13, wf: 0.75, wv: 0.004, ph: 1.6 }), hgt: 0.45, a: 0.95, patch: 4, n: 96 },
+    { path: sweep({ x0: -0.2, x1: 1.3, y: 0.6, tilt: -0.06, fold: 0.025, ff: 3.5, fv: -0.004, wave: 0.09, wf: 0.9, wv: 0.005, ph: 4.4 }), hgt: 0.2, a: 0.5, patch: 5 },
+  ],
+});
 
 // —— Nebula ——
 const CLOUD_COLORS = ["#3a2448", "#24305a", "#2f2652", "#43284e"];
