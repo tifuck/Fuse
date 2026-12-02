@@ -1337,7 +1337,8 @@ class _Run:
                     # No host is the bound host; without its alias, a named host may also be it.
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
                     after = [t for t, _ in same]
-                    gate = [k for _, k in same if k in pending]
+                    sent = {k for k in pending if isinstance(k, int)}
+                    gate = [k for _, k in same if k in sent]
                 # The caller is the one at the time the code made the call: a call made before
                 # the run moved to the background still runs in the round, with its row.
                 task = self._spawn(self._answer(n, name, call_args, after, gate, self.call, probe),
@@ -1363,7 +1364,9 @@ class _Run:
     async def _answer(self, n: int, name: str, call_args: dict, after: list, gate: list[int], call,
                       probe: bool = False) -> None:
         if after:
-            await asyncio.gather(*after, return_exceptions=True)
+            # wait, never gather: gather hands a cancel on to every task it waits on, and each of those to
+            # the ones it waits on, so stopping N queued calls cancelled 2^N times (a frozen server).
+            await asyncio.wait(after)
         # Changes the code sent on a host before it saw the earlier ones'
         # results stop at the first failure, like direct calls in one step.
         cause = next((self.failed[k] for k in gate if k in self.failed), "")

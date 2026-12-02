@@ -146,25 +146,27 @@ html[data-chat-console="true"][data-chat-scheme="light"][data-chat-backdrop]:not
       transparent);
   }
 }
-/* The input box wears the sidebar's veil (design-004-composer.css): the
-   transcript veil at its heaviest, over a blur. The dock's own veil would
-   darken it further, so the dock drops it while the box is all it shows. */
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box {
-  background: color-mix(in srgb, var(--ink) 92.4%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(120%);
-  backdrop-filter: blur(16px) saturate(120%);
+/* The bottom bar wears the sidebar's veil (design-004-composer.css): the
+   transcript veil at its heaviest. One layer for the whole dock, so the
+   input box and what stacks over it (queued messages) show it instead of
+   painting grounds of their own. An empty chat keeps the dock's eased veil
+   behind its welcome lines; there the box carries the layer itself. */
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
+  --dock-veil: color-mix(in srgb, var(--ink) 92.4%, transparent);
 }
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] .chat-box {
-  background: color-mix(in srgb, var(--ink) 88%, transparent);
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] {
+  --dock-veil: color-mix(in srgb, var(--ink) 88%, transparent);
 }
-html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:not(:has(> :not(.chat-box, [hidden], [class^="chat-welcome"]))) {
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box,
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock {
+  background: var(--dock-veil);
+}
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock :is(.chat-box, .chat-queue) {
   background: none;
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { background: var(--ink); }
   html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box {
     background: var(--ink);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }
