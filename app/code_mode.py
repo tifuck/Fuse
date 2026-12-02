@@ -1363,7 +1363,9 @@ class _Run:
     async def _answer(self, n: int, name: str, call_args: dict, after: list, gate: list[int], call,
                       probe: bool = False) -> None:
         if after:
-            await asyncio.gather(*after, return_exceptions=True)
+            # wait, never gather: gather hands a cancel on to every task it waits on, and each of those to
+            # the ones it waits on, so stopping N queued calls cancelled 2^N times (a frozen server).
+            await asyncio.wait(after)
         # Changes the code sent on a host before it saw the earlier ones'
         # results stop at the first failure, like direct calls in one step.
         cause = next((self.failed[k] for k in gate if k in self.failed), "")

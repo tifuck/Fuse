@@ -928,7 +928,9 @@ async def run_tools(
 
             async def run_after(deps, j, earlier=()):
                 if deps:
-                    await asyncio.gather(*deps, return_exceptions=True)
+                    # wait, never gather: a cancelled gather cancels what it waits on, 2^N times
+                    # over a chain of N calls on one host (code_mode._Run._answer).
+                    await asyncio.wait(deps)
                 if not cancel.is_set():
                     for e in earlier:
                         what = _gate_failure(e, jobs) if e.done else ""

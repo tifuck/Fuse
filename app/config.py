@@ -32,6 +32,10 @@ class Settings(BaseSettings):
 
     # --- Deployment ---
     database_pool_size: int = 48
+    # The server ends itself (exit 1, after printing every thread's stack) when
+    # its event loop has not run for this many seconds, so systemd or Docker
+    # restarts a frozen process instead of showing it as running. 0 turns it off.
+    loop_stall_exit_s: int = 60
     skills_directory: str = str(ROOT / "data" / "skills")
     public_base_url: str = ""
     trusted_hosts: str = ""

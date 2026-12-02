@@ -84,6 +84,25 @@ def test_a_secret_map_that_could_not_be_read_refuses_the_result_and_stops_the_ru
     assert one.abort.is_set() and one.crashed
 
 
+def test_stopping_a_run_cancels_each_queued_call_once():
+    # Each shell call waits for the earlier ones on its host. Waiting with gather passed one
+    # cancel down every path of that chain: 2^N cancels for N queued calls, which froze the server.
+    async def held(name, args, probe=False):
+        await asyncio.Event().wait()
+
+    async def go():
+        k = FakeKernel()
+        one = code_mode._Run(k, call=held, paused=lambda: False, owner=())
+        for n in range(1, 13):
+            one.on_call({**msg(n, "run_terminal_command", {"command": f"make {n}"}), "pending": list(range(1, n))})
+        await asyncio.sleep(0)
+        tasks = list(one.tasks)
+        await one.wind_down()
+        return [task.cancelling() for task in tasks]
+
+    assert asyncio.run(go()) == [1] * 12
+
+
 def test_a_code_only_turn_stays_code_only_when_run_code_cannot_run(ssh_host, monkeypatch):
     monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
     monkeypatch.setattr(code_mode, "available", lambda: True)
