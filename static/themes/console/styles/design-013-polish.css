@@ -131,8 +131,16 @@ html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none
     color-mix(in srgb, var(--v) calc(var(--a) * 0.4), transparent));
 }
 html[data-chat-console="true"][data-chat-scheme="light"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { --a: 80%; }
+/* A phone's lines run the whole width, so there the veil eases off later
+   and only down to three fifths. */
 @media (max-width: 800px) {
-  html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { background: color-mix(in srgb, var(--v) var(--a), transparent); }
+  html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) {
+    background: linear-gradient(90deg,
+      color-mix(in srgb, var(--v) var(--a), transparent) 45%,
+      color-mix(in srgb, var(--v) calc(var(--a) * 0.9), transparent) 62%,
+      color-mix(in srgb, var(--v) calc(var(--a) * 0.74), transparent) 82%,
+      color-mix(in srgb, var(--v) calc(var(--a) * 0.6), transparent));
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { background: var(--ink); }
