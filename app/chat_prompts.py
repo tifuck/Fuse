@@ -34,6 +34,8 @@ Extract the high-signal facts an agent would otherwise guess wrong: exact comman
 
 Write short sections and bullets. Exclude generic advice, tutorials, file trees, obvious conventions, and speculation. When in doubt, omit. Simple repo, simple file.
 
+Include a short section on maintaining the file itself, placed where it fits the structure; add it when an existing file lacks one. It tells every agent working in the repo that `AGENTS.md` is the project's core, always-loaded instructions and must stay accurate as the codebase evolves: whenever a change makes something in the file untrue or incomplete (a command, a path, a workflow, a convention, the architecture), update the file in that same change, because a stale instruction misleads every later session. It also says what does not belong: anything likely to go stale or that an agent can find by reading the code, such as line numbers, the locations of one-off scripts or tools, exhaustive file listings, or details of a single task. And it says the file is not a memory, changelog or progress log: no notes about what was done, when or by whom, only the durable instructions an agent needs to work here correctly.
+
 Ask at most one short batch of questions, only for things the repo cannot answer (undocumented conventions, release expectations, missing prerequisites).
 
 If `AGENTS.md` already exists at `${path}`, improve it in place: preserve verified guidance, delete stale claims, reconcile with the codebase. Write the file at the project root as `AGENTS.md`.
