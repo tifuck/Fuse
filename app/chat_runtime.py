@@ -790,7 +790,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     prompt_snapshot = copy.deepcopy(snapshot) if isinstance(snapshot, dict) and isinstance(snapshot.get("system"), str) else {}
     system = prompt_snapshot.get("system", candidate_system)
     model_messages = messages if agent.get("resumed") or agent.get("followup_continuation") else expand_slash_messages(
-        messages, project_session=project_session, bound_cwd=bound_cwd)
+        messages, project_session=project_session, bound_cwd=bound_cwd, agents_name=project_agents_name)
     work = [{"role": "system", "content": system}, *model_messages]
     if fresh_leg:
         tail_block = _session_tail_block(

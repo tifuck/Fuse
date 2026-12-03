@@ -21,24 +21,22 @@ _FILE_TYPES = {"file", "input_file"}
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 _INIT_RE = re.compile(r"^/init(?:\s+([\s\S]*))?$", re.I)
-INIT_PROMPT = """Create or update `AGENTS.md` for this repository.
+INIT_PROMPT = """Create or update the project instruction file for this repository: `${name}` at `${path}`. If file tools are not loaded yet, call `search_tools` with query `workspace` first.
 
-Goal: a compact instruction file that helps future Fuse sessions avoid mistakes and ramp up quickly. Every line should answer: "Would an agent likely miss this without help?" If not, leave it out. This is a Fuse project session; Fuse already loads a root `AGENTS.md` (or `AGENT.md` / `CLAUDE.md`) when present — this command creates or updates that file. If file tools are not loaded yet, call `search_tools` with query `workspace` first.
+Fuse loads this file into every session in this project, so each line costs context on every turn. Include a line only if an agent would likely get something wrong without it.
 
 User-provided focus or constraints (honor these):
 $ARGUMENTS
 
-Investigate the highest-value sources first: `README*`, root manifests, workspace config, lockfiles, build/test/lint/CI config, and existing instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.github/copilot-instructions.md`). If architecture is still unclear, read a few representative files to find the real entrypoints and package boundaries. Trust executable config over prose; keep only what you can verify.
+Read the highest-value sources first: `README*`, root manifests, workspace config, build/test/lint/CI config, and existing instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.cursorrules`, `.github/copilot-instructions.md`). If the architecture is still unclear, read a few files that show how the system is wired: entrypoints and package boundaries. Where docs and config disagree, trust the config and scripts.
 
-Extract the high-signal facts an agent would otherwise guess wrong: exact commands (single-test runs, required order like `lint -> typecheck -> test`), package boundaries and real entrypoints, toolchain quirks (generated code, migrations, env loading, deploy flow), conventions that differ from defaults, testing quirks (fixtures, required services, flaky suites), and constraints from existing instruction files worth preserving.
+Include what an agent would otherwise guess wrong: exact commands (a single test, a required order such as lint, typecheck, test), package boundaries and real entrypoints, toolchain quirks (generated code, migrations, env loading, deploy flow), conventions that differ from defaults, and testing quirks (fixtures, required services, slow or flaky suites).
 
-Write short sections and bullets. Exclude generic advice, tutorials, file trees, obvious conventions, and speculation. When in doubt, omit. Simple repo, simple file.
+Leave out generic advice, tutorials, file trees, standard language conventions, anything an agent can find by reading the code, anything likely to go stale (line numbers, one-off scripts), and notes on what was done or when. State nothing you did not verify. Use short sections and bullets; a simple repo gets a short file.
 
-Include a short section on maintaining the file itself, placed where it fits the structure; add it when an existing file lacks one. It tells every agent working in the repo that `AGENTS.md` is the project's core, always-loaded instructions and must stay accurate as the codebase evolves: whenever a change makes something in the file untrue or incomplete (a command, a path, a workflow, a convention, the architecture), update the file in that same change, because a stale instruction misleads every later session. It also says what does not belong: anything likely to go stale or that an agent can find by reading the code, such as line numbers, the locations of one-off scripts or tools, exhaustive file listings, or details of a single task. And it says the file is not a memory, changelog or progress log: no notes about what was done, when or by whom, only the durable instructions an agent needs to work here correctly.
+If the file exists, edit it in place. Keep rules a person wrote that the repo can neither confirm nor refute (policies, prohibitions, workflow); remove only what the repo contradicts and what is filler. If it has no note on upkeep, add one or two lines: update this file in the same change that makes it untrue, and keep it to durable instructions, not a changelog.
 
-Ask at most one short batch of questions, only for things the repo cannot answer (undocumented conventions, release expectations, missing prerequisites).
-
-If `AGENTS.md` already exists at `${path}`, improve it in place: preserve verified guidance, delete stale claims, reconcile with the codebase. Write the file at the project root as `AGENTS.md`.
+Do not stop to ask questions. Write the file from what the repo shows, then end with what you changed and up to three questions the repo could not answer.
 """
 WEB_CONTEXT_DELIM = (
     "\n\n---\n"
@@ -814,8 +812,9 @@ def _replace_user_text(content, replacement: str):
     return replacement
 
 
-def expand_slash_messages(messages: list[dict], *, project_session: bool, bound_cwd: str = "") -> list[dict]:
-    """Expand native `/init` into the OpenCode-style AGENTS.md prompt for the model only.
+def expand_slash_messages(messages: list[dict], *, project_session: bool, bound_cwd: str = "",
+                          agents_name: str = "") -> list[dict]:
+    """Expand native `/init` into the instruction-file prompt for the model only.
 
     Only the newest user row: expanding an older one after a mid-chat project
     promotion would rewrite bytes the provider already cached.
@@ -850,8 +849,8 @@ def expand_slash_messages(messages: list[dict], *, project_session: bool, bound_
         # One pass so neither substituted value can re-trigger the other.
         expanded["content"] = _replace_user_text(
             content, re.sub(
-                r"\$ARGUMENTS|\$\{path\}",
-                lambda m: args if m.group() == "$ARGUMENTS" else root,
+                r"\$ARGUMENTS|\$\{path\}|\$\{name\}",
+                lambda m: {"$ARGUMENTS": args, "${path}": root}.get(m.group(), agents_name or "AGENTS.md"),
                 INIT_PROMPT,
             )
         )
