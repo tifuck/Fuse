@@ -188,7 +188,7 @@ async def openrouter_settings(request: Request):
         return err
     uid = user["id"]
     floor, unknown, sort = body.get("min_precision"), body.get("precision_unknown"), body.get("sort")
-    if isinstance(floor, str) and floor and floor not in openrouter_mod.PRECISIONS:
+    if floor not in (None, "") and (not isinstance(floor, str) or floor not in openrouter_mod.PRECISIONS):
         return JSONResponse({"error": "Unknown precision."}, status_code=400)
     if sort is not None and sort not in routing.SORTS:
         return JSONResponse({"error": "Unknown provider order."}, status_code=400)
@@ -217,7 +217,6 @@ async def openrouter_settings(request: Request):
             floor=(floor or None) if isinstance(floor, str) else prefs["min_precision"],
             allow_unknown=unknown if isinstance(unknown, bool) else prefs["precision_unknown"],
         )
-    invalidate_model_cache("openrouter")
     prefs = openrouter_mod.provider_prefs(uid)
     return JSONResponse(
         {
@@ -230,6 +229,13 @@ async def openrouter_settings(request: Request):
             "sort": prefs["sort"],
         }
     )
+
+
+def _for_user(row: dict, prefs: dict) -> dict:
+    allowed = [v for v in row["variants"] if openrouter_mod.precision_ok(v["quantization"], prefs)]
+    lead = routing.ranked(allowed or row["variants"], prefs["sort"])[0]
+    return {**row, **{k: lead[k] for k in ("input", "output", "cache_read", "context", "quantization")},
+            "below_floor": not allowed}
 
 
 @router.get("/sources/openrouter/providers")
@@ -246,11 +252,9 @@ async def openrouter_model_providers(request: Request, model: str = ""):
     if rows is None:
         return JSONResponse({"error": "OpenRouter is not reachable right now."}, status_code=503)
     prefs = openrouter_mod.provider_prefs(user["id"])
-    # Rows are the shared cache: mark copies with this user's precision floor.
-    rows = [
-        {**row, "below_floor": not any(openrouter_mod.precision_ok(v["quantization"], prefs) for v in row["variants"])}
-        for row in rows
-    ]
+    # Rows are the shared cache: copies for this user, led by the endpoint
+    # their floor and order would try first, marked when the floor skips all.
+    rows = [_for_user(row, prefs) for row in rows]
     # In the order the user's provider order tries them; skipped ones last.
     rows = sorted(routing.ranked(rows, prefs["sort"]), key=lambda row: row["below_floor"])
     return JSONResponse({"providers": rows, "selected": prefs["models"].get(model) or [],

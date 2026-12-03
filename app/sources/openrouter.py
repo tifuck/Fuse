@@ -401,7 +401,7 @@ def set_paid_models_enabled(user_id: int, enabled: list) -> bool:
     for mid in enabled or []:
         if isinstance(mid, str) and mid.strip():
             keep[public_id(mid.strip())] = True
-    model_prefs.replace(user_id, "openrouter", groups_on={"paid": False}, models=dict(list(keep.items())[:500]))
+    model_prefs.replace(user_id, "openrouter", groups_on={"paid": False}, models=dict(list(keep.items())[:model_prefs.MAX_OVERRIDES]))
     return True
 
 
@@ -841,6 +841,20 @@ def clear_global_key(source_id: int | None = None, conn=None) -> None:
             conn.execute("UPDATE credentials SET disabled=1 WHERE id=?", (row["id"],))
 
 
+def _removed_prefs(source_id: int, user_id: int) -> dict:
+    """Routing choices (privacy, precision, order, pins) of this user's latest
+    removed key, so linking a key again does not silently reset them."""
+    for row in db.fetchall("SELECT * FROM credentials WHERE source_id=? AND donated_by=? AND disabled=1 ORDER BY id DESC",
+                           (source_id, user_id)):
+        try:
+            prefs = accounts.cred_extra(row).get("provider_prefs")
+        except Exception:
+            continue
+        if isinstance(prefs, dict) and prefs:
+            return prefs
+    return {}
+
+
 async def add_user_key(source_id: int, raw: str, donated_by: int, *, label: str = "") -> tuple[int | None, str]:
     key = (raw or "").strip()
     if not key or len(key) < 8 or len(key) > 4096:
@@ -878,6 +892,9 @@ async def add_user_key(source_id: int, raw: str, donated_by: int, *, label: str 
             # keep a single credential or the pair confuses dedup and listing.
             db.execute("UPDATE credentials SET disabled=1 WHERE id=?", (found[0]["id"],))
         return int(cred["id"]), ""
+    kept = _removed_prefs(source_id, donated_by)
+    if kept:
+        extra["provider_prefs"] = kept
     if found and found[0]["disabled"]:
         cred = found[0]
         db.execute(

@@ -298,7 +298,8 @@ class KeyedSource(OpenAICompatSource):
         if self.preset.protocol == "anthropic_messages":
             return await self._anthropic(payload)
         model = str(payload.get("model") or "")
-        suffix = dict(self.preset.sorts).get(model_prefs.load(user_id, self.type_id)["routing"].get("sort"))
+        sort = self.preset.sorts and model_prefs.load(user_id, self.type_id)["routing"].get("sort")
+        suffix = dict(self.preset.sorts).get(sort)
         if not suffix or ":" in model:
             return await super().chat(payload, session_id=session_id)
         result = await super().chat({**payload, "model": model + suffix}, session_id=session_id)

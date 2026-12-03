@@ -142,4 +142,9 @@ PRESETS: tuple[KeyedPreset, ...] = (
                 key_url="https://huggingface.co/settings/tokens"),
     KeyedPreset("venice", "Venice AI", base_url="https://api.venice.ai/api/v1", hide=r"embed|tts|image|upscale",
                 key_url="https://venice.ai/settings/api"),
+    KeyedPreset("featherless", "Featherless", base_url="https://api.featherless.ai/v1",
+                hide=r"embed|rerank|tts|whisper|guard|classif", per_key=True,
+                key_url="https://featherless.ai/account/api-keys"),
+    KeyedPreset("abliteration", "Abliteration", base_url="https://api.abliteration.ai/v1",
+                key_url="https://abliteration.ai/console"),
 )
