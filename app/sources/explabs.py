@@ -104,10 +104,16 @@ def cached_models(user_id: int | None) -> list[str] | None:
     catalog = cached_catalog(user_id)
     if catalog is None:
         return None
-    if time.monotonic() - _catalogs[user_id][1] >= CATALOG_TTL and user_id not in _refreshing:
-        task = asyncio.get_running_loop().create_task(fetch_catalog(user_id))
-        _refreshing[user_id] = task
-        task.add_done_callback(lambda done: (_refreshing.pop(user_id, None), done.cancelled() or done.exception()))
+    hit = _catalogs.get(user_id)
+    if hit and time.monotonic() - hit[1] >= CATALOG_TTL and user_id not in _refreshing:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None  # a sync route (the Sources page): the next async listing refreshes it
+        if loop is not None:
+            task = loop.create_task(fetch_catalog(user_id))
+            _refreshing[user_id] = task
+            task.add_done_callback(lambda done: (_refreshing.pop(user_id, None), done.cancelled() or done.exception()))
     return [public_id(mid) for mid in catalog["by_id"]]
 
 
@@ -262,7 +268,9 @@ async def _add_user_key(source_id: int, raw: str, user_id: int, *, label: str = 
             (name, encrypt(key), encrypt(json.dumps(extra)), cred_id, user_id),
         )
     else:
-        cred_id = accounts.add_credential(source_id, name, key, extra={"role": "user"}, donated_by=user_id)
+        pins = _removed_pins(source_id, user_id)  # linking a key again keeps the user's pins
+        cred_id = accounts.add_credential(source_id, name, key, extra={"role": "user", **({"provider_pins": pins} if pins else {})},
+                                          donated_by=user_id)
     clear_catalog(user_id)
     current = user_credential(user_id, source_id)
     if current and current["id"] == cred_id:
@@ -388,6 +396,19 @@ def _pins(cred) -> dict[str, list[str]]:
         for mid, names in raw.items()
         if isinstance(names, list) and names
     }
+
+
+def _removed_pins(source_id: int, user_id: int) -> dict[str, list[str]]:
+    """The pins of this user's latest removed key that had any."""
+    for row in db.fetchall("SELECT * FROM credentials WHERE source_id=? AND donated_by=? AND disabled=1 ORDER BY id DESC",
+                           (source_id, user_id)):
+        try:
+            pins = _pins(row)
+        except Exception:
+            continue
+        if pins:
+            return pins
+    return {}
 
 
 def provider_pins(user_id: int | None) -> dict[str, list[str]]:

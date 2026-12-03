@@ -330,7 +330,7 @@
     <div class="or-set-text"><b>Minimum precision</b><small>Lower-precision hosts are cheaper and may answer worse. Sends <code>quantizations</code>.</small></div>
     <div class="or-set-ctl">
       <div class="or-choices or-choices-3" role="group" aria-label="Minimum precision">
-        {%- for value, name, hint in [('', 'Any', 'Every provider'), ('fp8', 'FP8 and up', 'Skips 4- and 6-bit hosts'), ('fp16', '16-bit only', 'Full-precision weights')] %}
+        {%- for value, name, hint in [('', 'Any', 'Every provider'), ('fp8', 'FP8 and up', 'Skips int8, 6- and 4-bit hosts'), ('fp16', '16-bit only', 'Full-precision weights')] %}
         <button type="button" class="or-choice{% if floor == value %} on{% endif %}" data-or-setting="min_precision" value="{{ value }}" aria-pressed="{{ 'true' if floor == value else 'false' }}"><b>{{ name }}</b><small>{{ hint }}</small></button>
         {%- endfor %}
       </div>

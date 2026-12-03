@@ -165,18 +165,26 @@ def test_sources_saves_the_floor_and_marks_the_providers_it_skips(setup, upstrea
     price = {"prompt": "0.000001", "completion": "0.000002"}
     endpoints = [{"provider_name": name, "tag": name.lower(), "quantization": q, "pricing": price}
                  for name, q in (("Cheap", "fp4"), ("Full", "bf16"), ("Closed", "unknown"))]
+    # One host, two endpoints: the cheap fp4 one is skipped, so its bf16 one leads.
+    endpoints += [{"provider_name": "Mixed", "tag": "mixed/fp4", "quantization": "fp4", "pricing": price},
+                  {"provider_name": "Mixed", "tag": "mixed", "quantization": "bf16",
+                   "pricing": {"prompt": "0.000005", "completion": "0.000006"}}]
     upstream.routes.insert(0, ("GET", "/endpoints", [httpx.Response(200, json={"data": {"endpoints": endpoints}})]))
     upstream.on("GET", "openrouter.ai/api/v1/providers", httpx.Response(200, json={"data": []}))
     (ROOT / "data" / "desktop-releases").mkdir(parents=True, exist_ok=True)
     with web_client() as client:
         sign_in(client, alice)
         assert client.post("/sources/openrouter/settings", json={"min_precision": "int2"}).status_code == 400
+        assert client.post("/sources/openrouter/settings", json={"min_precision": ["fp8"]}).status_code == 400
         state = client.post("/sources/openrouter/settings", json={"min_precision": "fp8"}).json()
         assert (state["min_precision"], state["precision_unknown"]) == ("fp8", True)
         state = client.post("/sources/openrouter/settings", json={"precision_unknown": False}).json()
         assert (state["min_precision"], state["precision_unknown"]) == ("fp8", False)
         drawer = client.get("/sources/openrouter/providers", params={"model": "z-ai/glm-5.3"}).json()
-    assert {p["slug"]: p["below_floor"] for p in drawer["providers"]} == {"cheap": True, "full": False, "closed": True}
+    assert {p["slug"]: p["below_floor"] for p in drawer["providers"]} == {
+        "cheap": True, "full": False, "closed": True, "mixed": False}
+    mixed = next(p for p in drawer["providers"] if p["slug"] == "mixed")
+    assert (mixed["quantization"], mixed["input"]) == ("bf16", 5.0)
     assert openrouter.provider_prefs(alice)["min_precision"] == "fp8"
 
 
@@ -299,3 +307,18 @@ def test_an_admin_save_that_fails_part_way_disables_no_site_key(setup, monkeypat
         except RuntimeError:
             pass
     assert not cred_row(glob)["disabled"]
+
+
+def test_routing_choices_survive_removing_the_key_and_linking_one_again(setup, upstream):
+    sid, (_k, alice, _b) = setup
+    upstream.on("GET", "openrouter.ai/api/v1/key", httpx.Response(200, json={"data": {"label": "k"}}))
+    upstream.on("GET", "openrouter.ai/api/v1/credits", httpx.Response(403))
+    cid, _err = asyncio.run(openrouter.add_user_key(sid, "sk-or-alice-key-1", alice))
+    openrouter.set_privacy(alice, data_collection_deny=True, zdr=True)
+    openrouter.disable_credential(cid)
+
+    new_id, _err = asyncio.run(openrouter.add_user_key(sid, "sk-or-alice-key-2", alice))
+    assert new_id != cid and openrouter.provider_prefs(alice)["zdr"] is True
+    openrouter.disable_credential(new_id)
+    assert asyncio.run(openrouter.add_user_key(sid, "sk-or-alice-key-1", alice))[0] == cid  # the old row again
+    assert openrouter.provider_prefs(alice)["data_collection"] == "deny"

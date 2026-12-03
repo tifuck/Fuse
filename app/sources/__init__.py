@@ -655,7 +655,8 @@ def model_allowed(type_id: str, user_id: int | None, model: str, upstream: str) 
     from ..providers import model_prefs
 
     spec = registry.get(type_id)
-    public = spec.public_id(upstream) if spec and spec.public_id and model != upstream else model
+    # OpenRouter also takes its bare upstream slugs (anthropic/claude-x).
+    public = spec.public_id(upstream) if spec and spec.public_id and (model != upstream or type_id == "openrouter") else model
     return model_prefs.allowed(type_id, user_id, public)
 
 

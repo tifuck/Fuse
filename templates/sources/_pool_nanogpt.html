@@ -40,10 +40,12 @@
             <button type="button" data-or-view="pinned" aria-pressed="false">Pinned</button>
             {% endif %}
           </div>
+          {% if nanogpt_owner %}
           <div class="or-bulk" role="group" aria-label="Every model">
             <button type="button" class="btn sm ghost" data-ml-all="1">All on</button>
             <button type="button" class="btn sm ghost" data-ml-all="0">All off</button>
           </div>
+          {% endif %}
         </div>
         <div class="or-scroll">
           <div class="or-head" aria-hidden="true"><span></span><span>Model</span><span class="or-h-ctx">Context</span><span>Input /M</span><span>Output /M</span>{% if nanogpt_owner %}<span>Providers</span>{% endif %}</div>

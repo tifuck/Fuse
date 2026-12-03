@@ -228,7 +228,7 @@ async def nanogpt_settings(request: Request):
     sort, floor, unknown = body.get("sort"), body.get("min_precision"), body.get("precision_unknown")
     if sort is not None and sort not in routing.SORTS:
         return JSONResponse({"error": "Unknown provider order."}, status_code=400)
-    if floor is not None and floor != "" and floor not in routing.PRECISIONS:
+    if floor not in (None, "") and (not isinstance(floor, str) or floor not in routing.PRECISIONS):
         return JSONResponse({"error": "Unknown precision."}, status_code=400)
     if isinstance(sort, str) or isinstance(floor, str) or isinstance(unknown, bool):
         nanogpt_mod.set_routing(
@@ -242,8 +242,6 @@ async def nanogpt_settings(request: Request):
         subscription=sub if isinstance(sub, bool) else None,
         paid_all=paid_all if isinstance(paid_all, bool) else None,
     )
-    if isinstance(sub, bool) or isinstance(paid_all, bool):
-        invalidate_model_cache("nanogpt")
     steer = prefs["routing"]
     return JSONResponse({"free_models": prefs["subscription"], "paid_all": prefs["paid_all"],
                          "sort": steer["sort"], "min_precision": steer["min_precision"] or "",

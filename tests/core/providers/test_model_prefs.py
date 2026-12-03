@@ -115,3 +115,15 @@ def test_older_switches_move_over_once(fresh_db):
     assert model_prefs.migrate_legacy() == 0
     assert model_prefs.load(a, "openrouter")["models"] == {}
     assert accounts.cred_extra(db.fetchone("SELECT * FROM credentials WHERE donated_by=?", (a,)))["free_models"] is False
+
+
+def test_a_bare_openrouter_slug_follows_the_choice_of_its_public_id(fresh_db, upstream):
+    openrouter._catalog = (time.time(), OR_CATALOG)
+    sid = openrouter.ensure_openrouter_source()
+    uid = quick_user()
+    key(sid, "sk-or-user-key-1", owner=uid, extra={"role": "user", "api_key": "sk-or-user-key-1"})
+    model_prefs.set_group(uid, "openrouter", "paid", False)
+    model_prefs.set_model(uid, "openrouter", PAID, True)
+
+    assert asyncio.run(sources.pick("a/paid", user_id=uid))[1] == "a/paid"
+    assert asyncio.run(sources.pick("b/paid", user_id=uid)) is None

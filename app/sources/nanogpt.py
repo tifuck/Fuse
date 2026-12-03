@@ -868,14 +868,14 @@ def chat_payload(body: dict, upstream: str, rec: dict, *, owner: bool, prefs: di
 
 def _provider_routing(prefs: dict | None, upstream: str, *, covered: bool, order: list[str] | None = None) -> dict:
     """Pins always (the user chose to pay for them); the order and precision
-    floor only on a request that is pay-as-you-go anyway, since any provider
-    control takes a request off the plan."""
+    floor only on a request that is pay-as-you-go anyway (not covered, or
+    pinned), since any provider control takes a request off the plan."""
     out: dict = {}
     pins = ((prefs or {}).get("providers") or {}).get(upstream)
     if pins:
         out.update(only=list(pins), allow_fallbacks=True)
     steer = (prefs or {}).get("routing") or {}
-    if covered:
+    if covered and not pins:
         return out
     allowed = routing.quantizations(steer.get("min_precision"), steer.get("precision_unknown", True))
     if allowed:
@@ -981,10 +981,7 @@ class NanoGPTSource:
 
             body = {**body, "messages": await png_gifs(body.get("messages"))}
             prefs = model_prefs(uid)
-            order = None
-            if prefs["routing"]["sort"] == "quality":
-                found = await routing.bounded(fetch_model_providers(upstream))
-                order = quality_order(found, prefs, upstream) if found else None
+            order = None  # the "quality" order, read once a request will use it
             tried: set[int] = set()
             attempts: list[dict] = []
             # A refusal, not an outage: a 503 here read as transient and was retried.
@@ -1026,6 +1023,10 @@ class NanoGPTSource:
             await asyncio.to_thread(note_pool_invoke, cid)
             owner = pool_policy.donated_by(cred) == uid
             covered = rec["subscription"] and billing_has_subscription(_billing(extra))
+            steered = owner and (not covered or prefs["providers"].get(upstream)) and "provider" not in body
+            if order is None and steered and prefs["routing"]["sort"] == "quality":
+                found = await routing.bounded(fetch_model_providers(upstream))
+                order = quality_order(found, prefs, upstream) if found else []
             payload = chat_payload(body, upstream, rec, owner=owner, prefs=prefs, covered=covered, order=order)
             request_ids: list[str] = []
 

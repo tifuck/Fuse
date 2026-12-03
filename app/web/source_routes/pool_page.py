@@ -599,6 +599,9 @@ def user_sources(request: Request):
     model_lists = directory.model_lists(user["id"], panes)
     # What the sharing dialogs offer under "Models others may use".
     share_models = {ml["provider"]: [r["id"] for r in ml["rows"]] for lists in model_lists.values() for ml in lists}
+    # NanoGPT draws its own list; only its plan-covered models are ever lent.
+    share_models["nanogpt"] = [nanogpt_mod.public_id(mid) for mid, rec in
+                               ((nanogpt_mod.cached_catalog() or {}).get("by_id") or {}).items() if rec.get("subscription")]
     flash = _pool_flash.pop(user["id"], None)
     if flash and len(flash) < 3:
         flash = (flash[0], flash[1], "zai")

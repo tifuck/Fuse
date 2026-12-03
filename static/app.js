@@ -176,7 +176,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   let view = "all";
 
   function say(text, bad) {
-    window.fuseUI.toast({ key: "model-list:" + base, kind: bad ? "err" : "idle", title: label, msg: text });
+    window.fuseUI.toast({ key: "model-list:" + (prefs || base), kind: bad ? "err" : "idle", title: label, msg: text });
   }
 
   async function send(method, url, body) {

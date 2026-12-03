@@ -128,6 +128,19 @@ def test_the_owners_order_and_floor_steer_only_pay_as_you_go_requests(nano, upst
     assert (found[2]["throughput"], found[2]["latency"], found[1]["verified"]) == (50.0, 0.8, "failed")
 
 
+def test_pins_take_a_covered_request_off_the_plan_so_the_floor_applies_too(nano, upstream):
+    src, sid, (a, _b, _c) = nano
+    _link(sid, a, "sk-nano-aaaaaaaaaaaa", allows_balance=True)
+    nanogpt.set_routing(a, floor="fp8", allow_unknown=False)
+    nanogpt.set_model_providers(a, SUB, ["good"])
+    upstream.on("POST", "/v1/chat/completions", httpx.Response(200, json=completion()))
+
+    _chat(src, a, SUB)
+
+    assert upstream.sent("/chat/completions")[0]["provider"] == {
+        "only": ["good"], "allow_fallbacks": True, "quantizations": ["fp8", "fp16", "bf16", "fp32"]}
+
+
 def test_a_failed_stale_or_unavailable_reading_stops_lending(nano, upstream):
     src, sid, (a, b, c) = nano
     kb = _link(sid, b, "sk-nano-bbbbbbbbbbbb", allows_balance=False)

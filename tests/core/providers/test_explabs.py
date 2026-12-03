@@ -10,6 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from app import api, chat_runs, db
+import app.sources as sources
 from app.sources import explabs, pool_pick
 from tests.core.helpers import quick_user
 
@@ -289,3 +290,27 @@ def test_chat_sends_pins_as_provider_only_unless_the_caller_routes_itself(lab, u
     assert pinned["provider"] == {"only": ["openai", "fireworks"], "allow_fallbacks": True}
     assert caller["provider"] == {"order": ["deepinfra"]}
     assert "provider" not in other
+
+
+def test_a_stale_catalog_lists_from_sync_code_without_a_running_loop(lab, upstream):
+    # The Sources page is a sync route: a stale catalog must still list there.
+    sid, a, _b = lab
+    upstream.on("GET", "/v1/models", httpx.Response(200, json=MODELS))
+    upstream.on("GET", "/api/models", httpx.Response(404))
+    _add(sid, a, "xl-key-a")
+    revision, _at, catalog = explabs._catalogs[a]
+    explabs._catalogs[a] = (revision, _at - explabs.CATALOG_TTL - 1, catalog)
+
+    assert sources.choosable_models(a, {"explabs"})["explabs"] == ["explabs/alpha", "explabs/beta"]
+
+
+def test_provider_pins_survive_removing_the_key_and_linking_one_again(lab, upstream):
+    sid, a, _b = lab
+    upstream.on("GET", "/v1/models", httpx.Response(200, json=MODELS))
+    upstream.on("GET", "/api/models", httpx.Response(404))
+    cid, _ = _add(sid, a, "xl-key-a")
+    explabs.set_model_providers(a, "alpha", ["p1"])
+    explabs.disable_credential(cid)
+
+    _add(sid, a, "xl-key-new")
+    assert explabs.provider_pins(a) == {"alpha": ["p1"]}
