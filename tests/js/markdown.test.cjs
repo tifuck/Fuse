@@ -66,6 +66,16 @@ test('fences: languages, tildes, longer fences, quotes, list items, unclosed str
   assert.deepEqual(kinds(slip), ['paragraph', 'code'], '"text```lang" with code below is a model slip, not prose');
 });
 
+test('a fence line 4+ spaces deeper than the opener does not close it: a diff of a markdown file', async () => {
+  const { parseBlocks } = await md();
+  const diff = ['+1. Start:', '+   ' + T + 'bash', '+   git a', '+   ' + T, '    ' + T + 'bash', '    git b', '    ' + T, '+done'];
+  const blocks = parseBlocks([T + 'diff', ...diff, T, '', 'Prose after.'].join('\n'));
+  assert.deepEqual(kinds(blocks), ['code', 'paragraph']);
+  assert.equal(blocks[0].text, diff.join('\n'));
+  assert.deepEqual(kinds(parseBlocks(`1. Run:\n   ${T}bash\n   git a\n   ${T}\n\nAfter.`)), ['list', 'paragraph'], 'a fence in a list item still closes');
+  assert.deepEqual(kinds(parseBlocks(`${T}\na\n   ${T}\nAfter.`)), ['code', 'paragraph'], 'up to 3 spaces deeper closes');
+});
+
 test('inline: code spans, escapes, emphasis, links, autolinks, breaks', async () => {
   const { parseInline } = await md();
   const f = (s) => flat(parseInline(s));

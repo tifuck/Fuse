@@ -27,19 +27,22 @@ const norm = (text) => text.split("\n").map((line) => line.trim()).join("\n").tr
 
 // CommonMark's fenced code, read line by line. Looser than the spec in one
 // way: any indent and any quote markers may lead, since the chat parser reads
-// fences inside lists and quotes too.
+// fences inside lists and quotes too. A close is at most 3 spaces deeper
+// than its opener.
 function specFences(text) {
   const out = [];
   let open = null;
   for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
-    const line = raw.replace(/^(?:\s*>)*\s*/, "");
+    const lead = raw.match(/^(?:\s*>)*(\s*)/);
+    const line = raw.slice(lead[0].length);
+    const indent = lead[1].replace(/\t/g, "    ").length;
     if (open) {
       const close = line.match(/^(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === open.ch && close[1].length >= open.n) { out.push(open); open = null; } else open.body.push(open.quoted ? line : raw);
+      if (close && close[1][0] === open.ch && close[1].length >= open.n && indent <= open.indent + 3) { out.push(open); open = null; } else open.body.push(open.quoted ? line : raw);
       continue;
     }
     const m = line.match(/^(`{3,}|~{3,})(.*)$/);
-    if (m && !(m[1][0] === "`" && m[2].includes("`"))) open = { ch: m[1][0], n: m[1].length, opener: line, quoted: /^\s*>/.test(raw), body: [] };
+    if (m && !(m[1][0] === "`" && m[2].includes("`"))) open = { ch: m[1][0], n: m[1].length, indent, opener: line, quoted: /^\s*>/.test(raw), body: [] };
   }
   if (open) out.push(open);
   return out;
