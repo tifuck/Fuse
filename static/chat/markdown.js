@@ -23,8 +23,10 @@ function fenceOpen(line) {
 }
 
 function isFenceClose(line, fence) {
-  const m = line.match(/^\s*(`{3,}|~{3,})\s*$/);
-  return Boolean(m && m[1][0] === fence.ch && m[1].length >= fence.n);
+  // As in CommonMark, a close sits at most 3 spaces deeper than its opener:
+  // a diff's context line of a fence nested in a list does not end the diff.
+  const m = line.match(/^(\s*)(`{3,}|~{3,})\s*$/);
+  return Boolean(m && m[2][0] === fence.ch && m[2].length >= fence.n && m[1].length <= fence.indent + 3);
 }
 
 function findClose(lines, from, fence) {
