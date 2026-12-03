@@ -67,6 +67,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-burst-count b { font-weight: 500; color: var(--mist); }
   & .tail-burst-now { flex: 0 1 auto; min-width: 0; margin-left: 1rem; overflow: hidden; text-overflow: ellipsis; color: var(--mute); }
   & .tail-receipt { display: inline-flex; flex-wrap: wrap; gap: 0 1rem; font-variant-numeric: tabular-nums; }
+  & .tail-receipt > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   & .tail-receipt b { font-weight: 500; color: var(--mist); }
   & .tail-burst-stat { flex: none; margin-left: auto; display: inline-flex; gap: 0.9rem; padding-left: 0.9rem; font-variant-numeric: tabular-nums; }
   & .tail-plus { color: var(--diff-add); }

@@ -338,7 +338,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     font: 600 0.71875rem var(--sans);
   }
   & .dk-foot .user-dock .user-dock-btn .user-dock-copy { display: flex; flex: 1 1 auto; align-items: baseline; gap: 4px; width: auto; min-width: 0; overflow: hidden; white-space: nowrap; }
-  & .dk-foot .user-dock-btn .user-dock-copy strong { display: inline; overflow: hidden; color: var(--dk-text); font: 500 0.8125rem var(--sans); text-overflow: ellipsis; }
+  & .dk-foot .user-dock-btn .user-dock-copy strong { display: inline; max-width: 100%; overflow: hidden; color: var(--dk-text); font: 500 0.8125rem var(--sans); text-overflow: ellipsis; }
   & .dk-foot .user-dock .user-dock-btn .user-dock-copy span { display: none; }
   & .dk-foot .user-dock-btn .user-dock-caret { display: inline; flex: none; color: var(--dk-mute); }
   & .dk-sun .dk-moon-i { display: none; }
@@ -533,7 +533,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   body.is-keyboard & .dk-compose :is(textarea, .chat-compose-mirror) { max-height: min(18rem, calc(var(--vv-height, 100dvh) * 0.24)); }
   & .dk-row2 { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--dk-band-h); min-width: 0; margin-top: var(--dk-band-gap); }
   /* + leads the card, mic and send end it, level with its last line. */
-  & .dk-row2 :is([data-chat-attach], [data-chat-mic], [data-chat-send]) { position: absolute; bottom: calc(100% + var(--dk-band-gap) + 6px); }
+  & .dk-row2 :is([data-chat-attach], [data-chat-mic], [data-chat-send]) { position: absolute; bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 6px); }
   & .dk-row2 [data-chat-attach] { left: calc(6px - var(--dk-card-out)); }
   & .dk-row2 [data-chat-send] { right: calc(6px - var(--dk-card-out)); }
   & .dk-row2 [data-chat-mic] { right: calc(38px - var(--dk-card-out)); }
@@ -642,10 +642,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     /* A taller card, so the larger touch buttons keep an even gap inside it:
        6px around + and the mic, 8px around send. */
     & .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 44px; padding: 10px 88px 10px 46px; font-size: 1rem; }
-    & .dk-row2 :is([data-chat-attach], [data-chat-mic]) { bottom: calc(100% + var(--dk-band-gap) + 6px); }
+    & .dk-row2 :is([data-chat-attach], [data-chat-mic]) { bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 6px); }
     & .dk-box:has(.dk-row1 [data-chat-stash]:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 86px; }
     & .dk-row2 [data-chat-attach] { left: calc(6px - var(--dk-card-out)); }
-    & .dk-row2 [data-chat-send] { right: calc(8px - var(--dk-card-out)); bottom: calc(100% + var(--dk-band-gap) + 8px); }
+    & .dk-row2 [data-chat-send] { right: calc(8px - var(--dk-card-out)); bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 4px); }
     & .dk-row2 [data-chat-mic] { right: calc(44px - var(--dk-card-out)); }
     & .dk-group-r { margin-right: -8px; }
     & :is(.dk-tb.is-icon, .dk-ring) { width: 36px; height: 36px; }

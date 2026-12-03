@@ -205,7 +205,7 @@ export function createInput(ctx) {
       const terminalFocus = document.activeElement instanceof Element &&
         Boolean(document.activeElement.closest("[data-terminal]"));
       const sheetFocus = terminalFocus || (document.activeElement instanceof Element &&
-        Boolean(document.activeElement.closest("[data-chat-sheet], .fp-dialog")));
+        Boolean(document.activeElement.closest("[data-chat-sheet], .fp-dialog, .chat-picker-menu, .chat-history-search, .chat-skill-card")));
       const editing = composerFocus || sheetFocus;
       if (Math.abs(window.innerWidth - viewportWidth) > 1) {
         viewportWidth = window.innerWidth;

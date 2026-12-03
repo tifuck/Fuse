@@ -107,7 +107,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md 
 
   /* Details: no box, a rotating chevron, a guide line along the body. */
   & .chat-md-details { margin: 0.8em 0; padding: 0; border: 0; }
-  & .chat-md-details summary { display: flex; align-items: center; gap: 0.5em; min-height: 1.9em; color: var(--dk-text); font-weight: 500; list-style: none; }
+  & .chat-md-details summary { display: flex; align-items: center; gap: 0.5em; min-height: 1.9em; overflow-wrap: anywhere; color: var(--dk-text); font-weight: 500; list-style: none; }
   & .chat-md-details summary::-webkit-details-marker { display: none; }
   & .chat-md-details summary::before { content: ""; flex: none; width: 0.9em; height: 0.9em; background: currentColor; opacity: 0.7; -webkit-mask: var(--md-chev) center / contain no-repeat; mask: var(--md-chev) center / contain no-repeat; transition: transform 0.15s; }
   & .chat-md-details[open] > summary { margin-bottom: 0.3em; }

@@ -776,8 +776,8 @@ html:where(.is-chat-root[data-chat-view="tail"])[data-chat-scheme="light"] .prov
 /* Structured tool bodies: key/value rows, notes, rendered markdown. */
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-list { display: grid; gap: 0.05rem; min-width: 0; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-row { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; padding: 0.1rem 0; font-size: calc(0.8125rem * var(--chat-text-scale, 1)); }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-title { min-width: 0; overflow: hidden; color: var(--mist); text-overflow: ellipsis; white-space: nowrap; }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-detail { flex-shrink: 0; color: var(--mute); font: calc(0.6875rem * var(--chat-text-scale, 1))/1.4 var(--mono); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-title { flex: 0 0 auto; max-width: 70%; min-width: 0; overflow: hidden; color: var(--mist); text-overflow: ellipsis; white-space: nowrap; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font: calc(0.6875rem * var(--chat-text-scale, 1))/1.4 var(--mono); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-dot { flex-shrink: 0; align-self: center; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: var(--mute); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-dot.is-live { background: var(--status-live); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-kv-dot.is-done { background: var(--ok); }

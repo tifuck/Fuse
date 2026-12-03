@@ -159,6 +159,11 @@ which adds `/sources/p/<id>/…`). Tests: sign-in, refresh and routing in
   `pagehide` and restores it on a reload of the same address
   (`static/chat/boot.js`); view state added later belongs in that snapshot,
   the URL, or storage.
+- Browser floor: Chrome/Edge 120, Safari 17.2, Firefox 121. The themes use
+  CSS nesting, `:has()`, `color-mix()`, `dvh` and container units with no
+  fallback, so an older engine draws /chat largely unstyled. The floor is
+  derived from those features; the QA browser is Chromium only.
+  `field-sizing: content` is an enhancement (Firefox ignores it).
 - `static/app.css` is an ordered import list; keep its order (cascade).
   Design tokens live in `static/styles/tokens/root.css`.
 - /chat is drawn only by its theme. The runtime (`static/chat.js`,
