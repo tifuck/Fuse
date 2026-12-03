@@ -100,6 +100,7 @@
     height: 1.7rem;
   }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file.is-file { padding-right: 2.2rem; }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file.is-file .chat-user-file-x::after { content: ""; position: absolute; inset: -0.3rem; }
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-search-btn {
   display: grid;

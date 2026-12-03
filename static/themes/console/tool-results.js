@@ -130,7 +130,7 @@ function consoleLastLine(lines) {
     const trim = last.trim();
     const preview = trim.length > 160 ? trim.slice(0, 159) + "…" : trim;
     const count = more > 0 ? ` <span class="chat-console-dim chat-console-morecount">… +${more} ${more === 1 ? "line" : "lines"}</span>` : "";
-    return { text: deps.ccFlat(preview.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")), html: deps.renderAnsi(preview) + count, more: more > 0 || last.length > 120 };
+    return { text: deps.ccFlat(preview.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")), html: `<span class="chat-console-lastline">${deps.renderAnsi(preview)}</span>` + count, more: more > 0 || last.length > 120 };
   }
 
 function consoleTruncationNote(trace, extra = "") {
