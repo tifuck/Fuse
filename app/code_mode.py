@@ -68,7 +68,7 @@ PART_CHARS = 50_000
 VALUE_CHARS = 150_000
 # Calls that change something keep their order per host, like direct calls
 # in one step: one at a time on a host, side by side across hosts.
-MUTATING = ("write_file", "search_replace", "run_terminal_command")
+MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file")
 # Each kernel is a process with its own V8 heap (about 40 MB): at most KERNELS
 # live on the server, KERNELS_PER_USER of them kept for one account. A kernel
 # idle for less than EVICT_IDLE_S is between its agent's steps (parallel
@@ -234,7 +234,7 @@ def available() -> bool:
 # The direct tools a code-only agent is not offered: it makes these calls from run_code. search_replace and
 # write_file stay direct: a long edit written as a JavaScript string carries two layers of escaping (JSON, then
 # JavaScript) and fails whole when one slips, where a direct call takes its text as written.
-CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command")
+CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "copy_file")
 
 
 def _instead(only: bool) -> str:
@@ -306,6 +306,9 @@ SCHEMA = {
             "exit_code: number | null, "
             "output: string, id?: string}>; // a non-zero exit does not throw; status \"running\" means it moved "
             "to the background and its result arrives later\n"
+            "declare function copy_file(a: {path: string, to_host: string | string[], to_path?: string, host?: string}): "
+            "Promise<string>; // copies one file (up to 2 GB) from host to each to_host; receipt with one line per "
+            "destination; throws if any failed. Several or large files: archive them first (tar czf or zip)\n"
             "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, "
             "host?: string, env?: string[], nothrow?: boolean}): Promise<string>; // the output text; throws (exit code, output) unless "
             "the command exits 0 (or nothrow: true), and the code stops there: for steps that must succeed before the next (edit, "
@@ -445,7 +448,7 @@ SCHEMA_ONLY["function"]["description"] = _only_description(SCHEMA["function"]["d
 
 # Explore and plan subagents may not write or spawn (execute_tool refuses it), and plan has no shell: their
 # run_code declares only what they may use. The main agent's SCHEMA and SCHEMA_ONLY stay as they are.
-_NO_WRITE = ("write_file", "search_replace", "edit", "replaceLines", "write")
+_NO_WRITE = ("write_file", "search_replace", "copy_file", "edit", "replaceLines", "write")
 _NO_SHELL = ("run_terminal_command", "sh", "$")
 _DECLARED = re.compile(r"declare function ([\w$]+)\(")
 
@@ -665,6 +668,7 @@ _EXAMPLE_ARGS = {
     "glob": '{pattern: "**/*.py"}', "write_file": '{path: "a.txt", content: "..."}',
     "search_replace": '{path: "a.py", old_string: "x", new_string: "y"}',
     "run_terminal_command": '{command: "npm test", description: "Run the tests"}',
+    "copy_file": '{path: "dist/app.tar.gz", to_host: ["web1", "web2"], to_path: "/tmp/"}',
     "web_search": '{queries: ["mini-racer release notes"]}', "read_url": '{url: "https://example.com/docs"}',
     "spawn_subagent": '{prompt: "...", description: "Audit the API"}', "get_subagent_output": '{id: "..."}',
 }
@@ -1339,6 +1343,8 @@ class _Run:
                 if name in MUTATING:
                     host = call_args.get("host")
                     host = (host.strip().lower() if isinstance(host, str) else "") or self.bound
+                    if name == "copy_file":
+                        host = ""  # reads one host and writes others: ordered against every host
                     # No host is the bound host; without its alias, a named host may also be it.
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
                     after = [t for t, _ in same]

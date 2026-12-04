@@ -65,10 +65,12 @@ _DURATION_SUFFIX_TOOLS = frozenset(
 
 
 # Same-step ordering domains (see _run_tools.worker). run_code names no host
-# (""), so it orders against every host's calls.
+# (""), so it orders against every host's calls; copy_file reads one host and
+# writes others, so it does too (_ALL_HOSTS).
 _HOST_MUTATING_TOOLS = frozenset(
-    {"write_file", "search_replace", "run_terminal_command", "monitor", "kill_command", "run_code"}
+    {"write_file", "search_replace", "run_terminal_command", "monitor", "kill_command", "run_code", "copy_file"}
 )
+_ALL_HOSTS = frozenset({"run_code", "copy_file"})
 _HOST_READ_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob"})
 # Reads run_code made: each shows this much on its row (the code got the
 # whole text), and only the first of them in a run get a row at all, so a
@@ -903,7 +905,8 @@ async def run_tools(
                 bound = await asyncio.to_thread(_bound_alias, user_id, session.get("bound_host_id"))
             async with asyncio.TaskGroup() as tg:
                 for j in ordered:
-                    host = _host_key(j.arguments) if j.name in _HOST_MUTATING_TOOLS or j.name in _HOST_READ_TOOLS else ""
+                    host = (_host_key(j.arguments) if j.name in (_HOST_MUTATING_TOOLS | _HOST_READ_TOOLS) - _ALL_HOSTS
+                            else "")
                     if j.name == "read_url":
                         deps = list(search_tasks)
                     elif j.name in _HOST_MUTATING_TOOLS:
@@ -916,7 +919,7 @@ async def run_tools(
                         deps = []
                     earlier = ()
                     if j.name in _HOST_MUTATING_TOOLS:
-                        gate_host = "" if j.name == "run_code" else host or bound
+                        gate_host = "" if j.name in _ALL_HOSTS else host or bound
                         # kill_command is cleanup: it keeps its order but is never held back.
                         if j.name != "kill_command":
                             earlier = [e for e, h in gate_seen if _same_host(h, gate_host)]

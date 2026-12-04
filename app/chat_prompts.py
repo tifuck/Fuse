@@ -381,7 +381,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             " A dev server, a watcher or a long build: `run_terminal_command({command, background: true})` in a "
             "snippet, then `monitor`, `get_command_output` or `kill_command` directly."
         ) if shell else ""
-        hidden_names = ("`read_file`, `list_dir`, `grep`, `glob` and `run_terminal_command`" if shell
+        hidden_names = ("`read_file`, `list_dir`, `grep`, `glob`, `run_terminal_command` and `copy_file`" if shell
                         else "`read_file`, `list_dir`, `grep` and `glob`")
         return (
             ("Code mode: `run_code` is your file and shell tool, apart from the direct edits below. Every read, search "
@@ -436,7 +436,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
 def _code_helpers(web: bool, spawn: bool) -> str:
     """The helpers a main or general-purpose agent's code can call; web and spawn only where this agent has them."""
     names = ["read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
-             *(["web_search", "read_url"] if web else []), *(["spawn_subagent", "get_subagent_output"] if spawn else [])]
+             "copy_file", *(["web_search", "read_url"] if web else []), *(["spawn_subagent", "get_subagent_output"] if spawn else [])]
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
@@ -471,7 +471,10 @@ _FILE_TOOLS_READ_CODE = _FILE_TOOLS_IN_CODE.replace(
     "reading, and editing files", "and reading files")
 _EDITS = (
     "- Read a file before editing it. Prefer `search_replace` for targeted edits (`edits` for several "
-    "changes to one file); `write_file` for new files or intentional full rewrites."
+    "changes to one file); `write_file` for new files or intentional full rewrites.\n"
+    "- Copy files between hosts with `copy_file`, never scp, sftp or base64 through your context. For more than "
+    "one file, and always for large ones, archive first (`tar czf` or `zip`), copy the one archive, then extract "
+    "it on each destination."
 )
 _SHELL = (
     "Shell:\n"

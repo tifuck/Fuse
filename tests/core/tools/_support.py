@@ -19,7 +19,9 @@ underneath: a mistake here still cannot start a process or write a host file.
 from __future__ import annotations
 
 import asyncio
+import base64
 import errno
+import hashlib
 import itertools
 import json
 import posixpath
@@ -224,10 +226,15 @@ class _Handle:
         self.pos += len(chunk)
         return chunk
 
-    async def write(self, data):
+    async def write(self, data, offset=None):
+        if offset is not None:
+            self.pos = offset
         self.node.data[self.pos:self.pos + len(data)] = data
         self.pos += len(data)
         self.node.mtime_ns = next(self.fs._clock)
+
+    async def close(self):
+        pass
 
     async def stat(self):
         return SimpleNamespace(size=len(self.node.data), mtime=self.node.mtime_ns // 1_000_000_000,
@@ -266,6 +273,9 @@ class _Open:
     async def __aexit__(self, *exc):
         return False
 
+    def __await__(self):  # asyncssh's open is both awaitable and a context manager
+        return self.__aenter__().__await__()
+
 
 class FakeSFTP:
     """The asyncssh SFTPClient surface app.workspace uses, over FakeFS."""
@@ -278,6 +288,9 @@ class FakeSFTP:
 
     async def lstat(self, path):
         return self.fs.attrs(path, follow=False)
+
+    async def stat(self, path):
+        return self.fs.attrs(path, follow=True)
 
     def open(self, path, mode="rb", attrs=None):
         return _Open(self.fs, self.fs.check(path), mode, attrs)
@@ -605,6 +618,69 @@ class FakeConnector:
         text = text.replace(args["old"], args["new"]) if args.get("replace_all") else text.replace(args["old"], args["new"], 1)
         self.fs.write(path, text)
         return {"ok": True, "exit": 0, "out": f"{count if args.get('replace_all') else 1} replacement", "err": "", "error": ""}
+
+    async def op_read_binary(self, args, _on_chunk):
+        path = self._path(args["path"])
+        if self.fs.isdir(path):
+            return {"ok": False, "exit": 1, "out": "", "err": "Is a directory", "error": "read_binary failed"}
+        try:
+            real, node = self.fs.node(path)
+        except (OSError, AssertionError):
+            return {"ok": False, "exit": 1, "out": "", "err": "No such file or directory", "error": "read_binary failed"}
+        offset, limit = int(args.get("offset") or 0), int(args.get("limit") or 184320)
+        chunk = bytes(node.data[offset:offset + limit])
+        out = {"ok": True, "data": base64.b64encode(chunk).decode(), "size": len(node.data),
+               "identity": f"{node.ino}:{node.mtime_ns}", "eof": offset + len(chunk) >= len(node.data)}
+        return {"ok": True, "exit": 0, "out": json.dumps(out), "err": "", "error": ""}
+
+    async def op_write_binary(self, args, _on_chunk):
+        """The write_binary protocol (agent/src/xfer.c) over FakeFS: a part file renamed into place."""
+        transfers = self.__dict__.setdefault("transfers", {})
+        fail = lambda why: {"ok": False, "exit": 1, "out": "", "err": why, "error": "write_binary failed"}  # noqa: E731
+        ok = lambda **out: {"ok": True, "exit": 0, "out": json.dumps({"ok": True, **out}), "err": "", "error": ""}  # noqa: E731
+        action, tid = args.get("action"), args.get("transfer")
+        if action == "open":
+            path = self._path(args["path"])
+            if not self.fs.isdir(posixpath.dirname(path)):
+                return fail("parent directory does not exist")
+            node = self.fs.nodes.get(path)
+            if node is not None and node.kind == "dir":
+                return fail("is a directory")
+            if node is not None and node.kind != "file":
+                return fail("write target must be a regular file")
+            tmp = posixpath.join(posixpath.dirname(path), f".fuse-copy-{tid[:16]}.part")
+            self.fs.write(tmp, b"", mode=0o600)
+            transfers[tid] = {"path": path, "tmp": tmp, "size": int(args["size"]), "sha": hashlib.sha256(),
+                              "mode": node.mode if node is not None else 0o644}
+            return ok(existed=node is not None, old_size=len(node.data) if node is not None else None)
+        t = transfers.get(tid)
+        if action == "abort":
+            if t is not None:
+                transfers.pop(tid)
+                self.fs.nodes.pop(t["tmp"], None)
+            return ok()
+        if t is None:
+            return fail("transfer not found")
+        part = self.fs.nodes[t["tmp"]]
+        if action == "chunk":
+            data = base64.b64decode(args["data"], validate=True)
+            if args["offset"] != len(part.data):
+                return fail(f"out of order chunk: expected offset {len(part.data)}")
+            if len(part.data) + len(data) > t["size"]:
+                return fail("chunk exceeds declared size")
+            part.data.extend(data)
+            t["sha"].update(data)
+            return ok(written=len(part.data))
+        if action == "commit":
+            transfers.pop(tid)
+            sha = t["sha"].hexdigest()
+            if len(part.data) != t["size"] or args.get("sha256", sha) != sha:
+                self.fs.nodes.pop(t["tmp"], None)
+                return fail("sha256 mismatch: the written file does not match the source")
+            part.mode = t["mode"]
+            self.fs.nodes[t["path"]] = self.fs.nodes.pop(t["tmp"])
+            return ok(size=len(part.data), sha256=sha)
+        return fail("unknown action")
 
     async def op_exec(self, args, _on_chunk):
         _, reply = self.shell.connector(args["cmd"], args.get("cwd") or "~")

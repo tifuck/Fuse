@@ -35,7 +35,7 @@ import sys
 import time
 from pathlib import Path
 
-HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
+HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command", "copy_file",
            "web_search", "read_url", "spawn_subagent", "get_subagent_output")
 # The argument a bare string stands for: read_file("a.py"), grep("TODO").
 _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob": "pattern",

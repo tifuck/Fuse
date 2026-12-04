@@ -604,6 +604,8 @@ _SYNONYMS = {
     "save_file": "write_file",
     "write_to_file": "write_file",
     "write": "write_file",
+    "copy_files": "copy_file",
+    "transfer_file": "copy_file",
     "edit": "search_replace",
     "edit_file": "search_replace",
     "replace_text": "search_replace",
@@ -1430,6 +1432,7 @@ async def execute_tool(
         "glob",
         "write_file",
         "search_replace",
+        "copy_file",
         "run_terminal_command",
         "get_command_output",
         "kill_command",
@@ -1441,10 +1444,10 @@ async def execute_tool(
         # agents cannot load them (search_tools refuses), so "load it" would be
         # wrong advice.
         kind = str((session or {}).get("subagent_type") or "")
-        if kind == "explore" and name in ("write_file", "search_replace"):
+        if kind == "explore" and name in ("write_file", "search_replace", "copy_file"):
             msg = "explore subagents cannot write files."
             return msg, {"name": name, "status": "error", "kind": "denied", "error": msg}
-        if kind == "plan" and name in ("write_file", "search_replace", "run_terminal_command", "monitor"):
+        if kind == "plan" and name in ("write_file", "search_replace", "copy_file", "run_terminal_command", "monitor"):
             msg = "plan subagents cannot run shell or write files."
             return msg, {"name": name, "status": "error", "kind": "denied", "error": msg}
         if loaded is not None and name not in loaded:

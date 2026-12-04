@@ -410,6 +410,32 @@ window, to compare before and after a release; besides run_code use it counts
 the share of steps that carry one call, acknowledgement-only steps, `not_run`
 calls and `command_failed` runs.
 
+## Copying files between hosts (copy_file)
+
+`copy_file` (`app/workspace_ops/copy.py`) copies one file, up to 2 GiB
+(`COPY_MAX`), from a host to 1-8 hosts. It is streamed through the server's
+memory and never written to its disk: the source is read in chunks
+(a connector's `read_binary`, 180 KiB per call with `READ_AHEAD` in flight, or
+SFTP), and each 512 KiB block goes to every destination before the next one is
+read (a connector's `write_binary` op, or SFTP). Each destination writes a
+`.fuse-copy-<id>.part` file beside its target and renames it into place only
+when the size, and on a connector the sha256, matches what was read. A failed,
+cancelled or timed-out copy removes its part files; connectors also drop
+transfers idle for 120 s or left open when their session ends. One failed
+destination does not stop the others; the call then ends in error, so the step
+gate holds later changes. Directories are refused: the tool description and
+the coding prompt tell the model to archive several or large files first
+(`tar czf` / `zip`) and copy the one archive.
+
+Connector endpoints need connector 1.14.0 (`CONNECTOR_COPY_VERSION`). It runs in
+the foreground with live progress (`COPY_DEADLINE_S`, 30 minutes) and is no
+command job. In a step it orders against every host, as `run_code` does
+(`tool_runner._ALL_HOSTS`, `code_mode` forces its host to `""`), so an
+archive, the copy and the extract can go in one step. Permissions review each
+leg (`permissions._as_file_tool`): the source as a read, each destination as a
+write. A secret-named source going to another host, or any copy to another host
+after a run_code read a secret, always asks, and no copy card stores a grant.
+
 ## Secret protection
 
 `app/secret_guard.py` keeps a user's protected values (table `user_secrets`,

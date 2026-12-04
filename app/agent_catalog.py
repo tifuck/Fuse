@@ -21,6 +21,7 @@ WORKSPACE_NAMES = (
     "glob",
     "write_file",
     "search_replace",
+    "copy_file",
     "run_terminal_command",
     "get_command_output",
     "kill_command",
@@ -34,7 +35,7 @@ SPAWN_NAMES = (
     "search_models",
 )
 ARTIFACT_NAMES = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
-MAX_EXTRA = 15  # workspace (10) + artifacts (4) + propose_skill fits without refusing advertised packs
+MAX_EXTRA = 16  # workspace (11) + artifacts (4) + propose_skill fits without refusing advertised packs
 JOB_CONTROL = ("get_command_output", "kill_command")
 EXPLORE_TOOLS = (
     "read_file",
@@ -65,12 +66,13 @@ PACKS = {
         "glob",
         "write_file",
         "search_replace",
+        "copy_file",
         "run_terminal_command",
         "get_command_output",
         "kill_command",
         "monitor",
     ),
-    "files": ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace"),
+    "files": ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "copy_file"),
     "shell": ("run_terminal_command", "get_command_output", "kill_command", "monitor"),
     "artifact": ARTIFACT_NAMES,
     "artifacts": ARTIFACT_NAMES,
@@ -522,12 +524,54 @@ SCHEMAS = {
                 "so know its current content first (by any means) and preserve unrelated work; the result says "
                 "when a file was overwritten and its old size. Prefer search_replace for targeted changes. "
                 "Symlink/directory targets are refused. New files "
-                "follow the host umask; existing files keep their mode. Not a binary-copy tool."
+                "follow the host umask; existing files keep their mode. Text only: binary files, archives and "
+                "copies between hosts go through copy_file."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string", "minLength": 1}, "content": {"type": "string", "description": "File body, maximum 400000 UTF-8 bytes."}, "host": _HOST},
                 "required": ["path", "content"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "copy_file": {
+        "type": "function",
+        "function": {
+            "name": "copy_file",
+            "description": (
+                "Copy one file (text or binary: .zip, .tar.gz, images, builds) from a host to 1-8 hosts, streamed "
+                "through Fuse and verified by sha256; up to 2 GB, nothing is stored on Fuse. To transfer more than "
+                "one file, and always for large files, archive and compress them on the source first (tar czf or "
+                "zip), copy the one archive, then extract it on each destination: one compressed stream is much "
+                "faster and keeps the folder layout and permissions. Directories are refused. Each destination "
+                "writes a temporary file that replaces the target only once it is complete; the result says per "
+                "host whether it created or overwrote the file, and which destinations failed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "minLength": 1, "description": "Source file on host."},
+                    "host": {
+                        "type": "string",
+                        "description": "Source host alias. Omit to use the bound host; required when unbound.",
+                    },
+                    "to_host": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "description": "Destination host aliases, e.g. [\"web1\", \"web2\"]; may include the source host.",
+                    },
+                    "to_path": {
+                        "type": "string",
+                        "description": (
+                            "Destination file path, relative to each destination's working directory. Ending in / "
+                            "(or naming an existing directory) keeps the source file name. Default: the source path."
+                        ),
+                    },
+                },
+                "required": ["path", "to_host"],
                 "additionalProperties": False,
             },
         },

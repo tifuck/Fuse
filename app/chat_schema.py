@@ -1031,7 +1031,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "source",
             "event_count",
             "max_events",
-            "bytes", "http_status",
+            "bytes", "http_status", "to_host", "to_path", "sha256", "dests",
             "subagent_type", "agent_tool_uses", "agent_tokens", "agent_gen_ms", "agent_gen_out", "agent_gen_est",
             # What a run_code did (code_mode._result).
             "calls", "failed_calls", "refused_calls", "code_chars", "outcome", "lane",
@@ -1058,6 +1058,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "glob",
             "write_file",
             "search_replace",
+            "copy_file",
             "run_terminal_command",
             "get_command_output",
             "kill_command",

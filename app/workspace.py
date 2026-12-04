@@ -645,7 +645,7 @@ def denied(command: str, *, windows: bool = False) -> str | None:
         if _DENY.search(text):
             return "command blocked by denylist"
         if _DENY_REMOTE.search(text):
-            return "command blocked by denylist (no ssh/scp/sftp hops from a host; add that machine as its own host)"
+            return "command blocked by denylist (no ssh/scp/sftp hops from a host; add that machine as its own host, and use copy_file to copy files between hosts)"
         if windows and _DENY_WIN.search(text):
             return "command blocked by denylist"
     return None
@@ -757,7 +757,7 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         return await _job_output(user_id, args, thread_id=thread_id, run_id=run_id)
     mode, row, row_error = await asyncio.to_thread(
         _call_settings_and_host, user_id, name, args.get("host"), bound_host_id)
-    writes = name in ("write_file", "search_replace", "run_terminal_command", "monitor", "kill_command")
+    writes = name in ("write_file", "search_replace", "run_terminal_command", "monitor", "kill_command", "copy_file")
     if mode == "read_only" and writes:
         msg = "permission mode is read_only"
         return msg, _error_rec(name, msg, kind="not_allowed")
@@ -795,6 +795,12 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         row = None
     except VaultLocked:
         return "vault locked", _error_rec(name, "vault locked", kind="vault_locked")
+    if name == "copy_file":
+        # Several hosts: the source here, the destinations in workspace_ops/copy.py.
+        from .workspace_ops import copy as copy_ops
+
+        return await copy_ops.execute(args, user_id=user_id, mode=mode, row=row, bound_host_id=bound_host_id,
+                                      bound_cwd=bound_cwd, gate=gate, on_started=on_started, on_output=on_output)
     if row is None:
         alias, host_id, root, windows = "", 0, "", False
         context = {"host": "", "cwd": "", "project_root": "", "platform": "posix"}

@@ -744,6 +744,13 @@ def _running_event(job: ToolJob) -> dict:
         path = str(parsed.get("path") or "")
         if path:
             event["path"] = path[:400]
+        if job.name == "copy_file":
+            to = parsed.get("to_host")
+            to = [to] if isinstance(to, str) else to
+            if isinstance(to, list):
+                event["to_host"] = [str(a)[:40] for a in to[:8] if isinstance(a, str)]
+            if isinstance(parsed.get("to_path"), str) and parsed["to_path"]:
+                event["to_path"] = parsed["to_path"][:400]
         command = str(parsed.get("command") or "")
         if command:
             event["command"] = command[:8000]
