@@ -343,20 +343,6 @@ Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
   if (run >= 0) coerced.add(run);
   return "[object Promise]";
 }});
-// How to retry a missed edit from lastEdit (the search_replace arguments it kept), so the retry need not
-// write the new text out again: the closest lines the tool found, when it found some, take it by number.
-const editHint = (args, message) => {
-  const host = args.host ? ", {host: lastEdit.host}" : "";
-  const near = /Closest text in the file \(lines (\d+)-(\d+)/.exec(message);
-  let how;
-  if (Array.isArray(args.edits)) how = "fix the old_string that missed in lastEdit.edits, then await search_replace(lastEdit)";
-  else if (/not unique/.test(message)) how = "await edit(lastEdit.path, \"<old text with more context>\", lastEdit.new_string" + host
-    + "), or await search_replace({...lastEdit, replace_all: true}) if every occurrence should change";
-  else how = (near ? "if lines " + near[1] + "-" + near[2] + " are the ones you meant, await replaceLines(lastEdit.path, " + near[1]
-    + ", " + near[2] + ", lastEdit.new_string" + host + "); else " : "")
-    + "await edit(lastEdit.path, \"<exact old text>\", lastEdit.new_string" + host + ")";
-  return "\n(Its arguments are kept in lastEdit, so the retry need not write the new text again: " + how + ".)";
-};
 hidden("__fuse_helpers", (run, shells) => {
   // Once per run, for its own script's head: code cannot take another run's helpers.
   if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
@@ -395,17 +381,7 @@ hidden("__fuse_helpers", (run, shells) => {
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
       else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
-      let value;
-      try {
-        value = await send(name, args);
-      } catch (e) {
-        // A missed edit keeps its arguments, for a retry that does not write the new text out again.
-        if (name === "search_replace" && plain(args) && /not found|not unique/.test(e.message)) {
-          globalThis.lastEdit = args;
-          throw new Error(e.message + editHint(args, e.message));
-        }
-        throw e;
-      }
+      const value = await send(name, args);
       // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
       if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
       return value;
@@ -456,21 +432,9 @@ hidden("__fuse_helpers", (run, shells) => {
       const m = /\((\d+) replacements?/.exec(receipt);
       return {ok: true, replacements: m ? Number(m[1]) : (args.edits ? args.edits.length : 1)};
     } catch (e) {
-      // A re-run of code whose edit already landed: every old text is gone and every new one is there once.
-      if (/not found/.test(e.message) && !opts.all && await applied(path, args.edits || [args], opts.host))
-        return {ok: true, replacements: 0, already: true};
       if (opts.soft) return {ok: false, replacements: 0, error: e.message};
       throw e;
     }
-  };
-  // Only a new text long enough not to sit there by chance counts (a line of its own, or 20 characters).
-  const applied = async (path, pairs, host) => {
-    if (!pairs.every((p) => typeof p.old_string === "string" && typeof p.new_string === "string" && p.old_string
-        && (p.new_string.includes("\n") || p.new_string.length >= 20))) return false;
-    let text;
-    try { text = String(await h.read_file(Object.assign({path}, host ? {host} : {}))); } catch (_) { return false; }
-    const once = (s) => { const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0; };
-    return pairs.every((p) => !text.includes(p.old_string) && once(p.new_string));
   };
   // Lines start..end (1-based, inclusive) become text; end = start - 1 inserts before line start. Sent as an
   // exact search_replace of those lines, widened with neighbouring lines until it is unique, so a file that
@@ -499,9 +463,6 @@ hidden("__fuse_helpers", (run, shells) => {
     }
     const eol = body.includes("\r\n") ? "\r" : "";
     const fresh = text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").map((l) => l + eol);
-    // A re-run of an insertion that already landed: those lines are already there, right at that spot.
-    if (end === start - 1 && fresh.length && fresh.every((l, i) => lines[start - 1 + i] === l)
-        && start - 1 + fresh.length <= n) return {ok: true, from: start, to: start + fresh.length - 1, already: true};
     const count = (s) => { let c = 0; for (let i = body.indexOf(s); i >= 0 && c < 2; i = body.indexOf(s, i + 1)) c++; return c; };
     let lo = start - 1, hi = end, steps = 0;
     const old = () => lines.slice(lo, hi).join("\n");
