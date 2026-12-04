@@ -108,6 +108,11 @@ class _Translator:
         self.finish_reason = ""
         self.text_seen = False
         self._tool_idx = 0
+        # Claude streams its thinking as unsigned thought parts closed by an
+        # empty signed one; agy replays that text as one unsigned thought part
+        # and puts the signature on the part after it (captured from agy 1.5.21).
+        self._thought: list[str] = []
+        self._carry: dict | None = None
 
     def _chunk(self, delta: dict | None = None, finish: str | None = None, *, usage: dict | None = None) -> bytes:
         obj: dict = {
@@ -180,9 +185,13 @@ class _Translator:
                 if t:
                     self.reasoning.append(t)
                     chunks.append(self._chunk({"reasoning_content": t}))
-                if sig:
+                if sig and not t:
+                    self._carry = {"thinking": "".join(self._thought), "signature": sig}
+                    self._thought = []
+                elif sig:
                     self.thinking.append({"thinking": t, "signature": sig, "after_text": self.text_seen})
                 elif t:
+                    self._thought.append(t)
                     chunks.append(THINKING_MARK + b"\n\n")
                 continue
 
@@ -201,8 +210,11 @@ class _Translator:
                     "function": {"name": name, "arguments": args_str},
                 }
                 self.tool_calls.append(tc_item)
+                carry, self._carry = self._carry, None
                 if sig:
                     self.thinking.append({"thinking": "", "signature": sig, "tool_call_id": cid, "tool_index": idx})
+                elif carry:
+                    self.thinking.append({**carry, "tool_call_id": cid, "tool_index": idx})
                 chunks.append(
                     self._chunk(
                         {
@@ -223,8 +235,11 @@ class _Translator:
                 self.text_seen = True
                 self.text.append(txt)
                 chunks.append(self._chunk({"content": txt}))
+                carry, self._carry = self._carry, None
                 if sig:
                     self.thinking.append({"thinking": "", "signature": sig, "after_text": True})
+                elif carry:
+                    self.thinking.append({**carry, "after_text": True})
             elif sig:
                 # The last frame of a text answer carries the turn's signature on an
                 # empty-text part; replay it on the final text part next turn.

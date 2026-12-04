@@ -166,14 +166,21 @@ def _tool_response_object(content) -> dict:
 def _append_turn(contents: list[dict], role: str, parts: list[dict], *, merge: bool = True) -> None:
     if not parts:
         return
-    if merge and contents and contents[-1]["role"] == role:
+    # A tool step's functionResponse turn stays its own turn, whatever follows it.
+    if merge and contents and contents[-1]["role"] == role and not all("functionResponse" in p for p in contents[-1]["parts"]):
         contents[-1]["parts"].extend(parts)
     else:
         contents.append({"role": role, "parts": list(parts)})
 
 
-def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
-    """Convert OpenAI `messages` -> (`systemInstruction`, `contents`)."""
+def convert_messages(body: dict, *, claude: bool = False) -> tuple[dict | None, list[dict]]:
+    """Convert OpenAI `messages` -> (`systemInstruction`, `contents`).
+
+    claude: the model is one of Antigravity's Claude models, whose turns the
+    CLI replays in another shape (captured from agy 1.5.21, 2026-12-04): tool
+    results in a user-role turn, thinking as an unsigned thought part with its
+    signature on the part after it, and never an empty text part (Claude
+    rejects one: `messages.N.content.M.text.text: Field required`)."""
     system_parts: list[dict] = []
     contents: list[dict] = []
     # Map tool_call_id -> function name so tool responses always carry a name.
@@ -181,11 +188,12 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
     responses: list[dict] | None = None
 
     def flush_responses() -> None:
-        # The CLI's tool step is one model turn holding every functionResponse of
-        # that step, so consecutive tool results share a turn.
+        # The CLI's tool step is one turn holding every functionResponse of that
+        # step, so consecutive tool results share a turn: model-role for Gemini,
+        # user-role for Claude.
         nonlocal responses
         if responses:
-            _append_turn(contents, "model", responses, merge=False)
+            _append_turn(contents, "user" if claude else "model", responses, merge=False)
         responses = None
 
     for msg in body.get("messages") or []:
@@ -214,15 +222,21 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
                     continue
                 sig = str(block.get("signature") or "")
                 cid = str(block.get("tool_call_id") or "")
+                txt = str(block.get("thinking") or block.get("text") or "")
                 if cid and sig:
                     call_sigs[cid] = sig
+                    if txt:
+                        # Claude's thinking before a call: the thought unsigned, its signature on the call.
+                        parts.append({"text": txt, "thought": True})
                     continue
-                txt = str(block.get("thinking") or block.get("text") or "")
                 if not sig:
                     continue
-                if txt:
+                if txt and not block.get("after_text"):
                     parts.append({"text": txt, "thought": True, "thoughtSignature": sig})
                 else:
+                    if txt:
+                        # Claude's thinking before an answer: the thought unsigned, its signature on the text.
+                        parts.append({"text": txt, "thought": True})
                     # The answer turn's signature rides on its last text part.
                     answer_sig = sig
             text = _text_of(msg.get("content"))
@@ -246,14 +260,17 @@ def convert_messages(body: dict) -> tuple[dict | None, list[dict]]:
             if answer_sig:
                 if text_at:
                     parts[text_at[-1]]["thoughtSignature"] = answer_sig
-                else:
+                elif not claude:
                     parts.append({"text": "", "thoughtSignature": answer_sig})
-            # The CLI keeps the tool-result turn and the answer after it as two model turns.
-            after_responses = bool(contents) and contents[-1]["role"] == "model" and all("functionResponse" in p for p in contents[-1]["parts"])
-            _append_turn(contents, "model", parts, merge=not after_responses)
+                else:
+                    # A Claude signature saved without its place (turns stored before
+                    # 2026-12-04) belongs on the call the thinking led to.
+                    unsigned = next((p for p in parts if "functionCall" in p and "thoughtSignature" not in p), None)
+                    if unsigned:
+                        unsigned["thoughtSignature"] = answer_sig
+            _append_turn(contents, "model", parts)
             continue
         if role == "tool":
-            # Tool results go back as a model-role turn holding functionResponse parts.
             cid = str(msg.get("tool_call_id") or "").strip()
             name = str(msg.get("name") or tool_names.get(cid) or "tool").strip()
             fr: dict = {"name": name, "response": _tool_response_object(msg.get("content"))}
@@ -477,7 +494,9 @@ def build_generate_payload(
     if step_index is not None:
         step = int(step_index)
 
-    system_instruction, contents = convert_messages(body)
+    provider = str(meta.get("model_provider") or "")
+    used_claude = provider == "MODEL_PROVIDER_ANTHROPIC"
+    system_instruction, contents = convert_messages(body, claude=used_claude)
     inner: dict = {"contents": contents}
     if system_instruction:
         inner["systemInstruction"] = system_instruction
@@ -497,8 +516,6 @@ def build_generate_payload(
     if tc and tc["functionCallingConfig"]["mode"] != "NONE" and mode != "auto":
         inner["toolConfig"] = tc
 
-    provider = str(meta.get("model_provider") or "")
-    used_claude = provider == "MODEL_PROVIDER_ANTHROPIC"
     # fetchAvailableModels names each effort variant with its own enum.
     variant_enums = meta.get("variant_enum") if isinstance(meta.get("variant_enum"), dict) else {}
     model_enum = str(variant_enums.get(wire_model) or meta.get("model_enum") or "")

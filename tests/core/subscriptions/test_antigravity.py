@@ -948,3 +948,59 @@ def test_claude_models_carry_their_own_labels_and_output_cap():
     assert low["model"] == "claude-sonnet-5-5-low" and low["request"]["labels"]["model_enum"] == "MODEL_PLACEHOLDER_M403"
     gemini = antigravity_payload.build_generate_payload({"messages": [{"role": "user", "content": "hi"}]}, "gemini-4-neon")
     assert gemini["request"]["generationConfig"]["maxOutputTokens"] == 262144
+
+
+def test_claude_turns_replay_in_agys_claude_shape(pool, monkeypatch):
+    """The frame shapes agy 1.5.21 received for Claude Opus 5.5 and the turns it
+    sent back (captured 2026-12-04; signatures shortened): thinking streams as
+    unsigned thought parts closed by an empty signed one, and the replay puts
+    that signature on the part after the thought. An empty text part carrying
+    it was a 400 (messages.N.content.M.text.text: Field required)."""
+    def part(p, finish=None):
+        c = {"content": {"role": "model", "parts": [p]}}
+        return {"response": {"candidates": [{**c, "finishReason": finish} if finish else c]}}
+
+    call = {"id": "toolu_vrtx_01", "name": "read_file", "args": {"Path": "/x/second.txt"}}
+    events = [
+        part({"text": ""}),
+        part({"thought": True, "text": "I'm checking "}),
+        part({"thought": True, "text": "primes."}),
+        part({"thought": True, "thoughtSignature": "SIG-CALL", "text": ""}),
+        part({"functionCall": call}),
+        part({"text": ""}, finish="STOP"),
+    ]
+    body = {"model": "antigravity/claude-opus-5-5", "messages": [{"role": "user", "content": "go"}]}
+    with http(lambda req: ok_stream(*events), monkeypatch):
+        _result, frames = chat(pool, body)
+    thinking = next(f["choices"][0]["delta"]["claude_thinking"] for f in frames if "claude_thinking" in f["choices"][0]["delta"])
+    assert thinking == [{"thinking": "I'm checking primes.", "signature": "SIG-CALL", "tool_call_id": "toolu_vrtx_01", "tool_index": 0}]
+
+    events = [part({"thought": True, "text": "Easy."}), part({"thought": True, "thoughtSignature": "SIG-TEXT", "text": ""}),
+              part({"text": "Yes."}), part({"text": ""}, finish="STOP")]
+    with http(lambda req: ok_stream(*events), monkeypatch):
+        _result, frames = chat(pool, body)
+    answer = next(f["choices"][0]["delta"]["claude_thinking"] for f in frames if "claude_thinking" in f["choices"][0]["delta"])
+    assert answer == [{"thinking": "Easy.", "signature": "SIG-TEXT", "after_text": True}]
+
+    tool_call = {"id": "toolu_vrtx_01", "type": "function", "function": {"name": "read_file", "arguments": '{"Path":"/x/second.txt"}'}}
+    messages = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "", "claude_thinking": thinking, "tool_calls": [tool_call]},
+        {"role": "tool", "tool_call_id": "toolu_vrtx_01", "content": "lazy dog"},
+        {"role": "assistant", "content": "Yes.", "claude_thinking": answer},
+        {"role": "user", "content": "thanks"},
+    ]
+    contents = antigravity_payload.build_generate_payload({"messages": messages}, "claude-opus-5-5")["request"]["contents"]
+    assert contents[1:] == [
+        {"role": "model", "parts": [{"text": "I'm checking primes.", "thought": True},
+                                    {"functionCall": call, "thoughtSignature": "SIG-CALL"}]},
+        # Claude's tool results are a user-role turn (Gemini's a model-role one).
+        {"role": "user", "parts": [{"functionResponse": {"id": "toolu_vrtx_01", "name": "read_file", "response": {"output": "lazy dog"}}}]},
+        {"role": "model", "parts": [{"text": "Easy.", "thought": True}, {"text": "Yes.", "thoughtSignature": "SIG-TEXT"}]},
+        {"role": "user", "parts": [{"text": "thanks"}]},
+    ]
+    # A turn stored before the fix kept the signature without its place: it goes
+    # on the call, never on an empty text part.
+    messages[1] = {**messages[1], "claude_thinking": [{"thinking": "", "signature": "SIG-OLD", "after_text": False}]}
+    old = antigravity_payload.build_generate_payload({"messages": messages[:3]}, "claude-opus-5-5")["request"]["contents"]
+    assert old[1]["parts"] == [{"functionCall": call, "thoughtSignature": "SIG-OLD"}]
