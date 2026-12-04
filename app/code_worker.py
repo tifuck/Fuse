@@ -417,12 +417,23 @@ hidden("__fuse_helpers", (run, shells) => {
   // sh(command, options?): a step that must succeed. On top of run_terminal_command,
   // so the parent sees (and gates) a plain run_terminal_command call. The error
   // is marked so the parent shows the output as it is.
-  h.sh = async (a, more) => {
-    const args = more === undefined ? a : Object.assign({}, typeof a === "string" ? {command: a} : a, more);
+  h.sh = async (a, ...rest) => {
+    if (Array.isArray(a) && Array.isArray(a.raw)) return h.$(a, ...rest).text();
+    const more = rest[0];
+    const raw = more === undefined ? a : Object.assign({}, typeof a === "string" ? {command: a} : a, more);
+    const nothrow = !!(raw && typeof raw === "object" && raw.nothrow);
+    let args = raw;
+    if (raw && typeof raw === "object" && "nothrow" in raw) {
+      args = Object.assign({}, raw);
+      delete args.nothrow;
+    }
     const command = typeof args === "string" ? args : args && args.command;
     if (typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
     const r = await h.run_terminal_command(args);
-    if ((r.exit_code === 0 || noMatch(command, r.exit_code)) && r.status !== "running") return r.output;
+    if ((r.exit_code === 0 || noMatch(command, r.exit_code) || nothrow) && r.status !== "running") {
+      return nothrow && typeof r.exit_code === "number" && r.exit_code !== 0 && !noMatch(command, r.exit_code)
+        ? (r.output || "") + `\n[exit ${r.exit_code}]` : r.output;
+    }
     throw shError(command, r.status === "running"
       ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
       : typeof r.exit_code === "number" ? `exited ${r.exit_code}` : `ended with status ${r.status} and no exit code`, r.output || "");
@@ -563,6 +574,7 @@ hidden("__fuse_helpers", (run, shells) => {
     globalThis.lastCalls = results;
     return results.length;
   };
+  h.__results = () => results.filter((c) => c.value !== undefined);
   // The calls of this run that failed while nothing awaited them: their first lines.
   h.__unhandled = () => { const out = failed.filter(([t]) => !seen.has(t)).map(([, m]) => m); return out.length ? out : undefined; };
   // $ commands constructed in this run whose start() never ran (never awaited or returned).
@@ -594,6 +606,42 @@ hidden("__fuse_transform", (code) => {
     const at = e.loc ? ` (line ${e.loc.line}, column ${e.loc.column + 1})` : "";
     return JSON.stringify({ok: false, error: `SyntaxError: ${String(e.message).replace(/ \(\d+:\d+\)$/, "")}${at}`});
   }
+  const badAwait = (node) => {
+    if (!node || typeof node !== "object") return null;
+    if (node.type === "AwaitExpression" && node.argument) {
+      const arg = node.argument;
+      if (arg.type === "TemplateLiteral") {
+        const first = (arg.quasis && arg.quasis[0] && arg.quasis[0].value.raw) || "";
+        return first.startsWith("$")
+          ? "await `$...` is a plain string and runs nothing; put $ before the backtick: await $`...`"
+          : "await on a plain template string runs nothing; run a shell command with await $`...` or await sh(`...`)";
+      }
+      if (arg.type === "Literal" && typeof arg.value === "string") {
+        return "await on a plain string runs nothing; run a shell command with await sh(...) or await $`...`";
+      }
+    }
+    if (node.type === "MemberExpression" && node.object && node.object.type === "TemplateLiteral"
+        && node.property && node.property.type === "Identifier"
+        && ["then", "catch", "finally", "nothrow", "text", "lines", "json"].includes(node.property.name)) {
+      const first = (node.object.quasis && node.object.quasis[0] && node.object.quasis[0].value.raw) || "";
+      if (first.startsWith("$")) {
+        return "a backtick string starting with `$` is a plain string, not a shell command; put $ before the backtick: $`...`";
+      }
+    }
+    for (const k of Object.keys(node)) {
+      if (k === "loc" || k === "start" || k === "end") continue;
+      const v = node[k];
+      if (Array.isArray(v)) {
+        for (const item of v) { const err = badAwait(item); if (err) return err; }
+      } else if (v && typeof v === "object" && v.type) {
+        const err = badAwait(v);
+        if (err) return err;
+      }
+    }
+    return null;
+  };
+  const bad = badAwait(ast);
+  if (bad) return JSON.stringify({ok: false, reject: `SyntaxError: ${bad}`});
   const edits = [], hoisted = [], kept = [], declared = [];
   for (const s of ast.body) {
     if (s.type === "VariableDeclaration") {
@@ -654,7 +702,19 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
   if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
   const promise_text = coerced.delete(h.__run) || undefined, unhandled = h.__unhandled(), unstarted_shells = h.__unstarted();
   try {
-    if (v === undefined) return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled, unstarted_shells});
+    if (v === undefined) {
+      const calls = h.__results();
+      if (!h.__logs.length && calls.length) {
+        const fallback = calls.length === 1 ? calls[0].value
+          : Object.fromEntries(calls.map((c, i) => [`${i + 1}_${c.call}${c.subject ? "_" + c.subject.slice(0, 30) : ""}`, c.value]));
+        const [value, full] = shape(fallback, budget, part || budget);
+        if (value !== undefined) {
+          return JSON.stringify({ok: true, undef: true, recovered: true, value, full: full === value ? undefined : full,
+            logs: h.__logs, promise_text, unhandled, unstarted_shells});
+        }
+      }
+      return JSON.stringify({ok: true, undef: true, value: "", logs: h.__logs, promise_text, unhandled, unstarted_shells});
+    }
     const [value, full] = shape(v, budget, part || budget);
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
     return JSON.stringify({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text, unhandled, unstarted_shells});
@@ -855,42 +915,45 @@ async def _main() -> None:
                 outcome, made = None, {}
                 try:
                     made = json.loads(ctx.eval(f"__fuse_transform({json.dumps(code)})"))
-                    # Code acorn cannot parse goes to V8 as written: its syntax error reads as
-                    # V8's own (the hints know those), and code V8 does take still runs, only
-                    # without this run's REPL forms.
-                    head = HEAD.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
-                    if made.get("ok"):
-                        head = head.removesuffix("\n") + " " + made["head"] + "\n"
-                    script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
-                    ev = call_started[run] = asyncio.Event()
-                    settled = asyncio.ensure_future(ctx.eval(script))
-                    # If the run starts a helper call, bridge() signals "parsed" right before the call.
-                    # Otherwise let a synchronous throw or instant return finish first, so
-                    # background:true returns it here instead of spawning a job for an already-settled run.
-                    if not ev.is_set() and not settled.done():
-                        woke = asyncio.ensure_future(ev.wait())
-                        try:
-                            await asyncio.wait({settled, woke}, timeout=0.05, return_when=asyncio.FIRST_COMPLETED)
-                        finally:
-                            woke.cancel()
-                    if not settled.done():
-                        emit_parsed(run)
-                    # Memory exhausted after an await leaves the promise unsettled.
-                    while not settled.done() and not ctx.was_hard_memory_limit_reached():
-                        await asyncio.wait({settled}, timeout=0.1)
-                    if settled.done():
-                        outcome = json.loads(settled.result())
-                        # The code may write any outcome, but never the worker's kind, the names it kept or a cut.
-                        outcome.pop("kind", None)
-                        outcome.pop("kept", None)
-                        outcome.pop("full_cut", None)
-                        outcome.pop("held", None)
-                        if made.get("kept"):
-                            outcome["kept"] = [str(n) for n in made["kept"]]
-                        _unshift(outcome, made.get("shift"))
+                    if made.get("reject"):
+                        outcome = {"ok": False, "error": str(made["reject"]), "logs": ""}
                     else:
-                        settled.cancel()
-                        outcome = {"ok": False, "error": "JavaScript memory limit reached", "kind": "memory"}
+                        # Code acorn cannot parse goes to V8 as written: its syntax error reads as
+                        # V8's own (the hints know those), and code V8 does take still runs, only
+                        # without this run's REPL forms.
+                        head = HEAD.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
+                        if made.get("ok"):
+                            head = head.removesuffix("\n") + " " + made["head"] + "\n"
+                        script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
+                        ev = call_started[run] = asyncio.Event()
+                        settled = asyncio.ensure_future(ctx.eval(script))
+                        # If the run starts a helper call, bridge() signals "parsed" right before the call.
+                        # Otherwise let a synchronous throw or instant return finish first, so
+                        # background:true returns it here instead of spawning a job for an already-settled run.
+                        if not ev.is_set() and not settled.done():
+                            woke = asyncio.ensure_future(ev.wait())
+                            try:
+                                await asyncio.wait({settled, woke}, timeout=0.05, return_when=asyncio.FIRST_COMPLETED)
+                            finally:
+                                woke.cancel()
+                        if not settled.done():
+                            emit_parsed(run)
+                        # Memory exhausted after an await leaves the promise unsettled.
+                        while not settled.done() and not ctx.was_hard_memory_limit_reached():
+                            await asyncio.wait({settled}, timeout=0.1)
+                        if settled.done():
+                            outcome = json.loads(settled.result())
+                            # The code may write any outcome, but never the worker's kind, the names it kept or a cut.
+                            outcome.pop("kind", None)
+                            outcome.pop("kept", None)
+                            outcome.pop("full_cut", None)
+                            outcome.pop("held", None)
+                            if made.get("kept"):
+                                outcome["kept"] = [str(n) for n in made["kept"]]
+                            _unshift(outcome, made.get("shift"))
+                        else:
+                            settled.cancel()
+                            outcome = {"ok": False, "error": "JavaScript memory limit reached", "kind": "memory"}
                 except JSEvalException as exc:
                     # Also raised while closing an isolate that hit its memory limit.
                     if isinstance(exc, JSOOMException) or ctx.was_hard_memory_limit_reached():

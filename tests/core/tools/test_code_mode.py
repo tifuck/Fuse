@@ -207,7 +207,7 @@ def test_a_helper_the_code_shadowed_gets_its_own_fix_not_the_await_hint():
 
     assert "grep is not a function" in text and "grep is already defined in run_code" in text
     assert "Each helper is async" not in text
-    text, _ = run_code("return (await read_file('a')).lines();", Runner())
+    text, _ = run_code("return read_file('a').foo();", Runner())
     assert "Each helper is async" in text
 
 

@@ -169,12 +169,18 @@ return rest;""", Runner(), owner=owner)
 
 
 def test_outcomes_without_a_value_still_close_with_the_calls_line():
+    recovered_note = ("[Fuse: no return value; showing finished call results below. End the code with an expression "
+                      "or `return …` next time.]\n")
     for code, want in (("await read_file('a');\nconsole.log('a', {b: 1});\nreturn;", "<console>\na {\"b\":1}\n</console>\n[Fuse: 1 call: read_file×1]"),
-                       ("const a = await read_file('a');", "(no value: end the code with an expression or `return …`)\n[Fuse: 1 call: read_file×1]"),
+                       ("const a = await read_file('a');", f"{recovered_note}ok\n[Fuse: 1 call: read_file×1]"),
+                       ("const x = 1;", "(no value: end the code with an expression or `return …`)\n[Fuse: no tool calls]"),
                        ("await read_file('a');", "ok\n[Fuse: 1 call: read_file×1]"),
                        ("return '';", "\n[Fuse: no tool calls]")):
         text, trace = run_code(code, Runner())
         assert (text, trace["status"]) == (want, "done")
+    # Multiple calls with no return value recover each call's output.
+    text, trace = run_code("const a = await read_file('a');\nconst b = await read_file('b');", Runner())
+    assert trace["status"] == "done" and text.startswith(recovered_note) and '"1_read_file_a": "ok"' in text and '"2_read_file_b": "ok"' in text
 
 
 def test_a_value_json_cannot_encode_is_explained_not_shown_as_python_none():
@@ -323,7 +329,8 @@ def test_every_parameter_run_code_declares_is_one_the_real_tool_takes():
     declared["sh"]["command"] = ("string", False)
     for name, params in declared.items():
         real = code_mode._schema("run_terminal_command" if name == "sh" else name)["function"]["parameters"]
-        assert set(params) <= set(real["properties"]), name
+        extra = {"nothrow"} if name == "sh" else set()
+        assert set(params) - extra <= set(real["properties"]), name
         assert set(real.get("required") or []) <= {k for k, (_, optional) in params.items() if not optional}, name
 
 
@@ -338,6 +345,7 @@ def test_every_documented_call_form_reaches_the_tool():
     full = [(name, {k: sample(kind) for k, (kind, _) in params.items()}) for name, params in _declared().items()
             if name != "sh"]
     sh_options = {k: sample(kind) for k, (kind, _) in _declared()["sh"].items()}
+    sh_forwarded = {k: v for k, v in sh_options.items() if k != "nothrow"}
     forms = [
         ("read_file('a.py')", ("read_file", {"path": "a.py"})),
         ("list_dir('src')", ("list_dir", {"path": "src"})),
@@ -350,7 +358,7 @@ def test_every_documented_call_form_reaches_the_tool():
          ("search_replace", {"path": "a.py", "edits": [{"old_string": "a", "new_string": "b"}]})),
         ("run_terminal_command('make')", ("run_terminal_command", {"command": "make"})),
         ("sh('make')", ("run_terminal_command", {"command": "make"})),
-        (f"sh('make', {json.dumps(sh_options)})", ("run_terminal_command", {"command": "make", **sh_options})),
+        (f"sh('make', {json.dumps(sh_options)})", ("run_terminal_command", {"command": "make", **sh_forwarded})),
         ("sh({command: 'make', cwd: 'web'})", ("run_terminal_command", {"command": "make", "cwd": "web"})),
     ]
     # sh needs exit code 0 to return.

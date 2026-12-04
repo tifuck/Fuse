@@ -305,9 +305,9 @@ _PARALLEL = _BATCH + _LOCATE
 # Code mode's locate rule: the same search order, inside one snippet.
 _LOCATE_CODE = (
     "- Locate, then read, in one snippet: glob for file names, grep with output_mode files_with_matches for the "
-    "files that mention something, read just those files, and return the lines you need. When a search hands "
-    "you several files to look at, read them in one step, not one file per step. `list_dir` with depth "
-    "2-3 shows a project's layout."
+    "files that mention something, list_dir({path: \".\", depth: 2}) for a project's layout, read just those files, "
+    "and return the lines you need. When a search hands you several files to look at, read them in one step, not "
+    "one file per step."
 )
 
 
@@ -381,17 +381,23 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             " A dev server, a watcher or a long build: `run_terminal_command({command, background: true})` in a "
             "snippet, then `monitor`, `get_command_output` or `kill_command` directly."
         ) if shell else ""
+        hidden_names = ("`read_file`, `list_dir`, `grep`, `glob` and `run_terminal_command`" if shell
+                        else "`read_file`, `list_dir`, `grep` and `glob`")
         return (
             ("Code mode: `run_code` is your file and shell tool, apart from the direct edits below. Every read, search "
              "and command" if writes else
              "Code mode: `run_code` is your only file and shell tool. Every read, search" + (" and command" if shell else ""))
-            + f" in this session is a call inside a run_code snippet, where {helpers} are async functions taking the "
-            "same arguments as the tools of those names; the other tools in your list are called directly. Only what "
-            "a snippet returns comes back to you. Each call is still permission-checked and shown to the user.\n"
+            + f" in this session runs inside a `run_code` snippet, where {helpers} are async functions whose "
+            f"signatures are in `run_code`'s description; the other tools in your list are called directly. "
+            f"{hidden_names} are not in your tool list and calling them directly fails — call them inside `run_code`, "
+            "e.g. `run_code({code: 'await list_dir({path: \".\", depth: 2})', description: 'List project layout'})`. "
+            "Pictures (png, jpg, webp, gif) also go through `await read_file(path)` inside `run_code`, never a direct "
+            "`read_file` call. Only what a snippet returns comes back to you. Each call is still permission-checked "
+            "and shown to the user.\n"
             + _CODE_COST
             + "- One snippet per decision, not per call: put every read, search and command the next decision may "
             "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
-            f"more. A lone call is fine when its output alone decides everything after it.{ahead}{serve}\n"
+            f"more. A snippet with one call is fine when its output alone decides everything after it.{ahead}{serve}\n"
             + (_CODE_EDITS if writes else "") + _CODE_KEEP + _CODE_HOW
         )
     whole = "the whole result and a command's exit code" if shell else "the whole result"
@@ -867,6 +873,19 @@ def _only_code(rule: str, code_only: bool) -> str:
     return rule.replace("In code as in direct calls, use", "In code, use") if code_only else rule
 
 
+def _wait_for_mode(text: str, code_only: bool) -> str:
+    """Clarify background shell calls go inside run_code when run_terminal_command is hidden."""
+    if not code_only:
+        return text
+    return text.replace(
+        "Use `background: true` only",
+        "Pass `background: true` to `run_terminal_command` inside `run_code` only",
+    ).replace(
+        ", with `background: true` to keep working meanwhile.",
+        ", via `run_terminal_command({command, background: true})` inside `run_code` to keep working meanwhile.",
+    )
+
+
 def _loaded_line(names: list[str], read_only: bool = False, code: bool = False, code_only: bool = False) -> str:
     # Of the loaded tools only the file and shell ones are functions in run_code too (code_mode HELPERS), and a
     # code-only agent has those hidden as tools.
@@ -1038,7 +1057,7 @@ def build_system_prompt(
                          + "\n" + _EDITS)
         else:
             parts.append("Tools:\n" + _FILE_TOOLS_OVER_SHELL + "\n" + _PARALLEL + "\n" + _EDITS)
-        parts.append(_SHELL + _INLINE_SCRIPT + "\n" + (_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK))
+        parts.append(_SHELL + _INLINE_SCRIPT + "\n" + _wait_for_mode(_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK, code_only))
         parts.append(_RISKY_CHILD if subagent else _RISKY_MAIN)
     elif coding:
         if code_mode:
@@ -1053,7 +1072,7 @@ def build_system_prompt(
         else:
             parts.append("Tools:\n" + (_FILE_TOOLS_READ + "\n" if kind == "explore" else "") + _PARALLEL)
         if kind == "explore":
-            parts.append(_SHELL + "\n" + _WAIT + "\n" + _IDLE_CHILD)
+            parts.append(_SHELL + "\n" + _wait_for_mode(_WAIT, code_only) + "\n" + _IDLE_CHILD)
     if coding:
         hosts = _HOSTS.replace(_PRINT_SECRETS, _PRINT_SECRETS_PROTECTED) if secrets_protected else _HOSTS
         parts.append(hosts if kind == "plan" else hosts + _HOSTS_SHELL + _env_secrets_line(env_secrets))

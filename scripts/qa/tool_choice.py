@@ -371,6 +371,9 @@ CASES = {
                   "ask": CALLERS_ASK, "seed": _seed_shell_reads, "tip": "shell", "good": TOGETHER, **CALLER_FILES},
     "reread": {"about": "a run kept every caller's text in src; a follow-up: query src, not read again",
                "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
+    "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
+                   "ask": "Give me an overview of this project's layout, active services, and recent backups.",
+                   "good": frozenset({"snippet", "filter", "wrap"})},
 }
 
 
@@ -608,7 +611,10 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
     names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *work)
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
     if code_only:
-        tools = [copy.deepcopy(code_mode.SCHEMA_ONLY) if s["function"]["name"] == "run_code" else s for s in tools]
+        st_only = getattr(agent_catalog, "SEARCH_TOOLS_CODE_ONLY", None)
+        tools = [copy.deepcopy(code_mode.SCHEMA_ONLY) if s["function"]["name"] == "run_code"
+                 else (copy.deepcopy(st_only) if st_only and s["function"]["name"] == "search_tools" else s)
+                 for s in tools]
     return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
 
 

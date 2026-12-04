@@ -40,6 +40,10 @@ def test_code_only_is_every_model_and_agent_by_default_and_follows_the_settings(
 def test_a_code_only_prompt_has_no_direct_file_tools_to_choose():
     only = chat_prompts.build_system_prompt(**BASE, code_mode=True, code_only=True)
     assert "`run_code` is your file and shell tool, apart from the direct edits below" in only
+    assert "calling them directly fails" in only
+    assert "A snippet with one call is fine" in only
+    assert "Pictures (png, jpg, webp, gif) also go through `await read_file(path)` inside `run_code`" in only
+    assert "Pass `background: true` to `run_terminal_command` inside `run_code` only" in only
     assert "direct `search_replace` or `write_file` call" in only and "Choosing, for each step" not in only
     loaded = next(line for line in only.splitlines() if line.startswith("Loaded tools:"))
     assert "read_file" not in loaded and "In code, use the file functions" in only
@@ -66,6 +70,8 @@ def test_a_turn_for_a_code_only_model_offers_run_code_and_no_direct_file_tools(s
     assert {"search_replace", "write_file"} <= names
     run_code = next(t for t in sent["tools"] if t["function"]["name"] == "run_code")
     assert "declare function $(" in run_code["function"]["description"]
+    st = next(t for t in sent["tools"] if t["function"]["name"] == "search_tools")
+    assert "already available inside run_code" in st["function"]["description"]
     assert "`run_code` is your file and shell tool" in sent["messages"][0]["content"]
 
 

@@ -99,3 +99,44 @@ def test_a_later_run_owns_its_calls_and_warnings_while_an_earlier_one_goes_on():
     assert "moved to the background" in first
     assert runner.calls == [("read_file", {"path": "x"})] and moves.calls == []
     assert "promise into text" not in second and "promise into text" in result
+
+
+def test_sh_accepts_tagged_template_and_nothrow():
+    from tests.core.tools.test_code_mode import command_answer, run_code
+
+    runner = Runner(lambda name, args: command_answer(1 if "fail" in str(args.get("command")) else 0, "ran")(name, args))
+    text, trace = run_code("const x = 'hi there';\n({t: await sh`echo ${x}`, n: await sh('fail', {nothrow: true})})", runner)
+    assert trace["status"] == "done", text
+    assert runner.calls[0] == ("run_terminal_command", {"command": "echo 'hi there'"})
+    assert runner.calls[1] == ("run_terminal_command", {"command": "fail"})
+    assert "ran\n[exit 1]" in text
+
+
+def test_bare_awaited_template_or_string_is_rejected():
+    from tests.core.tools.test_code_mode import run_code
+
+    for code, want in (("await `$ls -la`", "put $ before the backtick"),
+                       ("await `ls -la`", "plain template string runs nothing"),
+                       ("await 'ls -la'", "plain string runs nothing"),
+                       ("`$ls -la`.catch((e) => e)", "put $ before the backtick")):
+        runner = Runner()
+        text, trace = run_code(code, runner)
+        assert trace["status"] == "error" and want in text and runner.calls == [], (code, text)
+
+
+def test_text_method_on_helper_string_gets_targeted_hint():
+    from tests.core.tools.test_code_mode import run_code
+
+    text, trace = run_code("const r = await read_file('a');\nr.text()", Runner())
+    assert trace["status"] == "error" and "only file(path) and $`…` have .text()/.lines()/.json()" in text
+
+
+def test_absolute_glob_pattern_error_names_path():
+    import pytest
+    from app.workspace import WorkspaceError, _confine_glob
+
+    for pattern, win in (("/root/app/**/*.py", False), ("~/app/*.py", False), (r"C:\app\*.py", True)):
+        with pytest.raises(WorkspaceError) as exc:
+            _confine_glob(pattern, "/root/app", windows=win)
+        msg = str(exc.value)
+        assert "outside the project root" in msg and "pass the directory in `path`" in msg

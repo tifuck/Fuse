@@ -612,11 +612,12 @@ def _confine_glob(pattern: str, root: str, *, windows: bool = False) -> str:
             "glob pattern has unsupported characters. Use one glob with *, ?, ** and {a,b}, e.g. **/*.py; "
             "not a regex, a shell pipeline, or a comma-separated list."
         )
-    if pattern.startswith("/") or pattern.startswith("~") or pattern.startswith(".."):
-        raise WorkspaceError("path is outside the project root")
-    if windows and (pattern.startswith("\\") or re.match(r"^[A-Za-z]:", pattern)):
-        raise WorkspaceError("path is outside the project root")
-    if "/.." in pattern or pattern.endswith("/..") or "\\.." in pattern or pattern.endswith("\\.."):
+    if pattern.startswith("/") or pattern.startswith("~") or (windows and (pattern.startswith("\\") or re.match(r"^[A-Za-z]:", pattern))):
+        raise WorkspaceError(
+            "glob pattern must be relative (path is outside the project root): "
+            "pass the directory in `path` and a relative pattern like `**/*.py`"
+        )
+    if pattern.startswith("..") or "/.." in pattern or pattern.endswith("/..") or "\\.." in pattern or pattern.endswith("\\.."):
         raise WorkspaceError("path is outside the project root")
     return pattern
 
