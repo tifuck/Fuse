@@ -854,8 +854,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         hidden = (*(code_mode.CODE_ONLY_HIDDEN if only else ()), *(() if CODE_MODE else ("run_code",)))
         # Its helpers are all a code-only agent has for files and the shell: declared in full, and only those
         # an explore or plan subagent may use.
+        from .agent_catalog import SEARCH_TOOLS_CODE_ONLY
+
         run_code = code_mode.schema_for(only, kind or "main", web="web_search" in tools, spawn=allow_spawn)
-        return [run_code if name == "run_code" else s for s in found
+        return [run_code if name == "run_code" else (SEARCH_TOOLS_CODE_ONLY if only and name == "search_tools" else s)
+                for s in found
                 if (name := (s.get("function") or {}).get("name")) not in hidden]
 
     candidate_schemas = offered(code_only)

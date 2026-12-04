@@ -307,9 +307,9 @@ SCHEMA = {
             "output: string, id?: string}>; // a non-zero exit does not throw; status \"running\" means it moved "
             "to the background and its result arrives later\n"
             "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, "
-            "host?: string, env?: string[]}): Promise<string>; // the output text; throws (exit code, output) unless "
-            "the command exits 0, and the code stops there: for steps that must succeed before the next (edit, "
-            "test, commit); exit 1 from grep, rg, find, diff or test alone is no failure\n"
+            "host?: string, env?: string[], nothrow?: boolean}): Promise<string>; // the output text; throws (exit code, output) unless "
+            "the command exits 0 (or nothrow: true), and the code stops there: for steps that must succeed before the next (edit, "
+            "test, commit); exit 1 from grep, rg, find, diff or test alone is no failure; sh`cmd ${x}` works like $\n"
             "declare function read_result(id: string, a?: {offset?: number, limit?: number}): Promise<string>; "
             f"// the rest of an earlier result that was cut (the cut note names its id; kept {KEEP_S // 60} minutes): "
             "the text that run returned, so take only the part you need\n"
@@ -323,7 +323,9 @@ SCHEMA = {
             "A line in (parentheses) in grep, glob or list_dir text is a note, not a result. A failed call throws "
             "an Error with the tool's message; catch it where a miss is expected. In Promise.all one failure "
             "rejects the whole batch and ends the code, stopping calls still running: add .catch(...) to calls "
-            "that may fail, or use Promise.allSettled. console.log output comes back "
+            "that may fail, or use Promise.allSettled. Commands and edits sent together on the same host (e.g. in "
+            "Promise.all) run in order and stop with a thrown Not run error if an earlier one fails or exits "
+            "non-zero; for independent commands that may fail, await them one by one or end each with || true. console.log output comes back "
             "too. Limits: 500 calls; timeout in ms, default 300000, max 600000 (30 s in an unattended chat), then the "
             "code moves to the background (background: true starts it there once it parses): its result arrives on "
             "its own as a command result, so do not poll it. A value shows up to "
@@ -386,8 +388,9 @@ _HELPERS_FULL = (
     "cwd(dir: string): ShellPromise; host(alias: string): ShellPromise; env(secretNames: string[]): ShellPromise; "
     "text(): Promise<string>; lines(): Promise<string[]>; json(): Promise<unknown>}\n"
     "/** A step that must succeed: the output text; throws unless the command exits 0 (the exit 1 of a search "
-    "above is no failure), and an uncaught throw ends the code there, so the steps after it do not run. */\n"
-    "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, host?: string, env?: string[]}): "
+    "above is no failure, or pass {nothrow: true}), and an uncaught throw ends the code there, so the steps after "
+    "it do not run. Tagged template sh`cmd ${x}` also works. */\n"
+    "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, host?: string, env?: string[], nothrow?: boolean}): "
     "Promise<string>;\n"
     "/** An exact-text edit: throws when old is not in the file, or is there more than once without {all}; {soft} "
     "resolves {ok: false, error} instead. The list form applies its edits in order, each to the text the one before "
@@ -795,6 +798,9 @@ def _user_lines(stack: str, last: int) -> str:
         reader, method = chained.groups()
         text += (f"\n(`.{reader}()` returns a promise: write `(await file(p).{reader}()).{method}(…)`; the await needs "
                  f"its own parentheses before the next method.{fix})")
+    elif re.search(r"\.(text|lines|json) is not a function", text):
+        text += ("\n(Helpers already return text (or {status, exit_code, output} for run_terminal_command); "
+                 f"only file(path) and $`…` have .text()/.lines()/.json().{fix})")
     elif re.search(r"\.(split|trim|includes|match|replace|slice|startsWith|endsWith|map|filter|forEach|sort|join|"
                    r"length) is not a function|Cannot read properties of undefined \(reading '(split|trim|length)'\)", text):
         text += ("\n(Helpers return text, except run_terminal_command, which returns {status, exit_code, output}: use "
@@ -1760,9 +1766,13 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
              "refused_calls": sum("refused" in c for c in done), "code_chars": len(code),
              "lane": "background" if one.detached else "foreground"}
     if outcome.get("ok"):
-        if not outcome.get("undef"):
+        if not outcome.get("undef") or outcome.get("recovered"):
             value = str(outcome.get("value"))
-            text = f"<result>\n{value}\n</result>\n{console}" if console else value
+            if outcome.get("recovered"):
+                text = ("[Fuse: no return value; showing finished call results below. End the code with an expression "
+                        "or `return …` next time.]\n" + value)
+            else:
+                text = f"<result>\n{value}\n</result>\n{console}" if console else value
             if isinstance(outcome.get("full"), str) and one.owner:
                 ident = keep(one.owner, outcome["full"])
                 # full_cut: the worker kept only the first RESULT_CHARS of it.
