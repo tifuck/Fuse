@@ -1,4 +1,4 @@
-"""scripts/sql/2026-*.sql pass the production updater's ordering rule
+"""scripts/sql/20*.sql pass the production updater's ordering rule
 (docs/development.md, Schema changes): within one file no additive statement
 comes after a destructive one (DROP, RENAME, TRUNCATE, ALTER ... DROP|CHANGE|
 MODIFY|RENAME). The updater runs a file's additive statements before the code
@@ -9,7 +9,7 @@ import re
 
 from scripts import check_schema, init_db
 
-MIGRATIONS = sorted(check_schema.MIGRATIONS.glob("2026-*.sql"))
+MIGRATIONS = sorted(check_schema.MIGRATIONS.glob("20*.sql"))
 
 
 def destructive(statement: str) -> bool:

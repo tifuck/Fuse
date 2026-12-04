@@ -25,17 +25,16 @@
 -- writes it; usage_rollup_hourly replaces it. Code before this migration
 -- still writes it, so drop it only once the new code runs.
 --
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step: the
+-- By hand, on a database no updater serves: the
 -- new code writes usage_rollup_hourly (it must exist and be filled before it
 -- starts) and the old code writes usage_hourly (it must exist until then).
 -- 1. With the old code running, everything but the DROP:
---      grep -v '^DROP TABLE' scripts/sql/2026-11-20-usage-rollups.sql | mysql fuse_live
+--      grep -v '^DROP TABLE' scripts/sql/2026-11-20-usage-rollups.sql | mariadb <database>
 -- 2. Stop the service. Run step 1 again (it sets source_type on rows the old
 --    code wrote meanwhile), then fill the rollup from the new code's tree:
 --      python -m scripts.rebuild_usage_rollups --apply
 -- 3. Start the new code, then apply the whole file (drops usage_hourly):
---      mysql fuse_live < scripts/sql/2026-11-20-usage-rollups.sql
--- (fuse_dev the same way, with fuse_dev in place of fuse_live.)
+--      mariadb <database> < scripts/sql/2026-11-20-usage-rollups.sql
 CREATE TABLE IF NOT EXISTS usage_rollup_hourly (
   user_id BIGINT(20) NOT NULL,
   hour CHAR(20) NOT NULL,

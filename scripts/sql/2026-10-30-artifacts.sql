@@ -3,10 +3,6 @@
 -- icon, Markdown versions with a change note, and a per-account on/off
 -- switch. Additive. Existing public links keep working: their share token is
 -- their identifier until the owner resets the link.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-10-30-artifacts.sql
---   mysql fuse_live < scripts/sql/2026-10-30-artifacts.sql
 ALTER TABLE artifacts
   ADD COLUMN IF NOT EXISTS share_token VARCHAR(64) DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS shared_version BIGINT(20) DEFAULT NULL,

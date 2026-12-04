@@ -1,4 +1,4 @@
-"""scripts/sql/2026-*.sql: every migration can run again on a schema it was
+"""scripts/sql/20*.sql: every migration can run again on a schema it was
 already applied to, or that stopped halfway, and leaves exactly schema.sql;
 and the ones that rewrite rows do it right on the shape and rows they met.
 
@@ -11,7 +11,7 @@ from scripts import check_schema, init_db
 from tests.core.schema._support import admin, before_provider_tail, before_run_sweeps, run, scratch_schema, show_create
 
 EXPECTED = check_schema.expected_schema(check_schema.SCHEMA_SQL.read_text(encoding="utf-8"))
-MIGRATIONS = sorted(check_schema.MIGRATIONS.glob("2026-*.sql"))
+MIGRATIONS = sorted(check_schema.MIGRATIONS.glob("20*.sql"))
 
 
 def _touched(*paths) -> list:

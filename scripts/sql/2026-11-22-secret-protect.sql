@@ -9,10 +9,6 @@
 -- chat_threads.secret_swap) stays, because its stored pairs are the only map
 -- from the stand-ins in chats that swapped back to their values.
 -- Additive, idempotent.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-22-secret-protect.sql
---   mysql fuse_live < scripts/sql/2026-11-22-secret-protect.sql
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS secret_protect BIGINT(20) NOT NULL DEFAULT 1,
   ADD COLUMN IF NOT EXISTS secret_offer BIGINT(20) NOT NULL DEFAULT 1;

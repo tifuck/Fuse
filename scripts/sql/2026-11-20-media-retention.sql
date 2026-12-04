@@ -2,8 +2,6 @@
 -- images and attached files were last deleted, so the 10-minute sweep skips it
 -- until it is used again. A table of its own: adding a column to chat_threads
 -- copies the whole table on MariaDB. Additive and online.
--- Apply as root:
---   mysql fuse_dev < scripts/sql/2026-11-20-media-retention.sql
 CREATE TABLE IF NOT EXISTS chat_media_purges (
   thread_id bigint(20) NOT NULL,
   purged_at varchar(32) NOT NULL,

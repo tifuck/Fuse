@@ -2,10 +2,6 @@
 -- session, metadata only (who, which machine, as whom, where, when, how it
 -- ended, byte counts). Never keystrokes or output. Rows age out with
 -- retention.HISTORY_DAYS after they close. Additive.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that writes it):
---   mysql fuse_dev  < scripts/sql/2026-11-24-terminal-sessions.sql
---   mysql fuse_live < scripts/sql/2026-11-24-terminal-sessions.sql
 CREATE TABLE IF NOT EXISTS terminal_sessions (
   id VARCHAR(64) NOT NULL,
   user_id BIGINT(20) NOT NULL,

@@ -7,9 +7,6 @@
 -- Prefixes: sha256 hex is 64 chars, chat public ids are at most 32
 -- (chat_schema.PUBLIC_ID_RE), emails and push endpoints get 191.
 -- Additive and idempotent.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step:
---   mysql fuse_dev  < scripts/sql/2026-11-20-lookup-keys.sql
---   mysql fuse_live < scripts/sql/2026-11-20-lookup-keys.sql
 CREATE INDEX IF NOT EXISTS api_keys_key_hash ON api_keys (key_hash(64));
 CREATE INDEX IF NOT EXISTS users_email ON users (email(191));
 CREATE INDEX IF NOT EXISTS chat_threads_public_id_lookup ON chat_threads (public_id(32));
