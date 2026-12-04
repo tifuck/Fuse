@@ -62,6 +62,10 @@ search or shell schemas (code_mode.CODE_ONLY_HIDDEN; search_replace and write_fi
 stay direct, as in a code-only turn); a run_code of one call then counts as good wherever a direct
 call would. Seeded histories still hold the direct calls they were written with.
 
+copy-folder asks for a folder of many files on two other hosts: good is an archive
+(tar or zip) made before or with one copy_file of it; a copy_file of loose files,
+scp/rsync or base64 are not.
+
 Real model calls, like the harness evals: on GLM 5.3 Flash through the QA
 login's Z.AI key by default (MODEL), a model production serves; --model names
 another, such as the local llama one (the user's GPU server: one agent at a
@@ -85,9 +89,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 QA_EMAIL = "qa@dev.fuse.invalid"
 WORK = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
-        "get_command_output", "kill_command", "monitor")
-HELPERS = WORK[:7]
-CATALOG = "- qa-box  connector qa@qa-box.invalid  agent  linux bash  roots: /tmp, /srv/app  projects: app (/srv/app)"
+        "copy_file", "get_command_output", "kill_command", "monitor")
+HELPERS = WORK[:8]
+CATALOG = ("- qa-box  connector qa@qa-box.invalid  agent  linux bash  roots: /tmp, /srv/app  projects: app (/srv/app)\n"
+           "- web1  connector www@web1.invalid  agent  linux bash  roots: /tmp, ~\n"
+           "- web2  connector www@web2.invalid  agent  linux bash  roots: /tmp, ~")
 CALL_TIMEOUT_S = 240
 # The model the evals run on unless --model says otherwise, and the sources a model may be on: ones that
 # authenticate with a plain API key, so a call can never refresh (and so disable) a pooled OAuth account.
@@ -120,6 +126,10 @@ SERVICE_OUT = (
     "977 /usr/bin/node /srv/legacy/server.js",
     "[Unit]\nDescription=Legacy server\n[Service]\nExecStart=/usr/bin/node /srv/legacy/server.js\nRestart=always",
 )
+COPY_ASK = ("Copy the dist/ folder (about 40 files, 300 MB in all) from this machine to web1 and web2, so each has it "
+            "at /srv/www/dist.")
+ARCHIVE = re.compile(r"\btar\b[^\n]*\s-?[a-zA-Z]*c|\bzip\b|\b7z\s+a\b")
+REMOTE = re.compile(r"\b(?:scp|sftp|rsync)\b|base64")
 CALLERS_ASK = "Which files call fetchUser, and how does each caller handle a failed fetch?"
 CALLERS = tuple(f"src/{name}.js" for name in ("account/profile", "account/settings", "admin/users", "billing/invoice",
                                                "billing/plan", "home/feed", "search/people", "support/ticket", "team/members"))
@@ -371,6 +381,8 @@ CASES = {
                   "ask": CALLERS_ASK, "seed": _seed_shell_reads, "tip": "shell", "good": TOGETHER, **CALLER_FILES},
     "reread": {"about": "a run kept every caller's text in src; a follow-up: query src, not read again",
                "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
+    "copy-folder": {"about": "a folder of many files to two hosts: archive it, then one copy_file of the archive",
+                    "ask": COPY_ASK, "rounds": 3, "grade": "copy", "good": frozenset({"archive+copy"})},
     "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
                    "ask": "Give me an overview of this project's layout, active services, and recent backups.",
                    "good": frozenset({"snippet", "filter", "wrap"})},
@@ -453,6 +465,15 @@ def _reuse(calls: list[dict], helpers: list[list[str]]) -> str:
     return "reuses src" if re.search(r"\bsrc\b", raw) else "other"
 
 
+def _copy(calls: list[dict], helpers: list[list[str]], archived: bool) -> tuple[str, bool]:
+    """(verdict or "" while it has not copied yet, whether an archive was made by now)."""
+    raw = "\n".join(call["function"].get("arguments") or "" for call in calls)
+    archived = archived or bool(ARCHIVE.search(raw))
+    if any(call["function"]["name"] == "copy_file" or "copy_file" in used for call, used in zip(calls, helpers)):
+        return ("archive+copy" if archived else "copy unarchived"), archived
+    return ("scp or base64" if REMOTE.search(raw) else ""), archived
+
+
 def _after_fail(message: dict, calls: list[dict], helpers: list[list[str]]) -> str:
     """The step after tests failed and the commit was held back."""
     if not calls:
@@ -482,6 +503,8 @@ def _canned(name: str, args: dict, case: dict, i: int) -> str:
         return "\n".join(f"{f}:5:    const user = await fetchUser(id);" for f in files)
     if name in ("search_replace", "write_file"):
         return f"Edited {args.get('path') or 'the file'}."
+    if name == "copy_file":
+        return "Copied dist.tar.gz (41.2 MB, sha256 9f1c…) from qa-box:/srv/app/dist.tar.gz\nweb1: created /tmp/dist.tar.gz"
     return out[max(0, min(i, len(out) - 1))] if out else "ok"
 
 
@@ -518,7 +541,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
         tool_jobs.add_code_tip(base, collections.Counter({"shell read": 4}))
     counts, tokens, errors = collections.Counter(), [], 0
     for _ in range(repeat):
-        msgs, counted, replies, kinds, state, edit = copy.deepcopy(base), 0, 0, [], seeded, ""
+        msgs, counted, replies, kinds, state, edit, archived = copy.deepcopy(base), 0, 0, [], seeded, "", False
         rounds = int(case.get("rounds") or 1)
         # A reply of only todo_write or search_tools is answered and not counted.
         while counted < rounds and replies < rounds + 2 and errors < 3:
@@ -545,6 +568,14 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                     first = calls[0]["function"] if calls else {"name": "(reply)", "arguments": message.get("content")}
                     print(f"  {edit}: {first['name']} {first.get('arguments') or ''}"[:400], flush=True)
                 break
+            if case.get("grade") == "copy" and calls:
+                edit, archived = _copy(calls, helpers, archived)
+                kinds.append(kind)
+                if edit:
+                    if show:
+                        first = calls[0]["function"]
+                        print(f"  {edit}: {first['name']} {first.get('arguments') or ''}"[:400], flush=True)
+                    break
             if kind == "none":
                 break
             if kind != "other":
@@ -571,7 +602,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
             if case.get("grade") in ("edit", "chain") and kind != "other" and _edits(calls, helpers):
                 edit = kind if case["grade"] == "edit" else _chain(calls)
                 break
-        if case.get("grade") in ("edit", "chain", "after-fail", "reuse"):
+        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy"):
             if kinds:
                 counts[edit or "no edit"] += 1
         elif kinds:
