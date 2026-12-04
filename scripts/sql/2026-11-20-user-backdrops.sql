@@ -2,10 +2,6 @@
 -- as a wallpaper in a sandboxed iframe (GET /backdrop/<public_id>). At most
 -- 8 per user, each at most 128 KB; rows never change once written. They go
 -- with their account (ON DELETE CASCADE). Additive.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-20-user-backdrops.sql
---   mysql fuse_live < scripts/sql/2026-11-20-user-backdrops.sql
 CREATE TABLE IF NOT EXISTS user_backdrops (
   id BIGINT(20) NOT NULL AUTO_INCREMENT,
   public_id CHAR(12) NOT NULL,

@@ -19,7 +19,6 @@
 -- truth. Additive. The ALTER rebuilds chat_runs (stored generated columns
 -- need a table copy): expect writes to wait for it on a large table.
 --
--- Apply: mysql fuse_dev < scripts/sql/2026-11-20-run-sweeps.sql
 -- Safe to rerun, also after a run that stopped halfway.
 ALTER TABLE chat_runs
   ADD COLUMN IF NOT EXISTS message_digest CHAR(32) CHARACTER SET ascii COLLATE ascii_bin

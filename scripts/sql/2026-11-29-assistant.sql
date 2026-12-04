@@ -4,10 +4,6 @@
 -- thread (a chat_threads row with kind='assistant'; NULL until first use, and
 -- again if that thread is deleted). Rows go with their account. New table
 -- only: additive, idempotent, nothing copied.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-29-assistant.sql
---   mysql fuse_live < scripts/sql/2026-11-29-assistant.sql
 CREATE TABLE IF NOT EXISTS assistant_profiles (
   user_id BIGINT(20) NOT NULL,
   name VARCHAR(40) NOT NULL DEFAULT '',

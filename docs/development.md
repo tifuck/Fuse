@@ -533,7 +533,7 @@ Install the test tooling: `pip install pytest pytest-xdist pytest-timeout`.
 ## Schema changes
 
 Write a dated, idempotent migration in `scripts/sql/`, apply it to each
-database, then regenerate `scripts/sql/schema.sql` with
+database (`mariadb <database> < scripts/sql/<file>.sql`), then regenerate `scripts/sql/schema.sql` with
 `scripts/dump_schema.sh` (`tests/core/schema/test_fresh_install.py` fails while
 it is stale). Delete the dated file once every deployment has it.
 

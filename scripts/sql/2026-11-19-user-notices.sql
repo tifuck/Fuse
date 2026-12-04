@@ -2,10 +2,6 @@
 -- screen on every device until it is dismissed on any of them (a secret
 -- swapped in a chat, a provider usage limit). One row per user and key;
 -- thread_id scopes it to one chat. Additive.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-19-user-notices.sql
---   mysql fuse_live < scripts/sql/2026-11-19-user-notices.sql
 CREATE TABLE IF NOT EXISTS user_notices (
   id BIGINT(20) NOT NULL AUTO_INCREMENT,
   user_id BIGINT(20) NOT NULL,

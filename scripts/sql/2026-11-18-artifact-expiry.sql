@@ -3,10 +3,6 @@
 -- a stub whose pages were dropped after ARTIFACT_MAX_IDLE_DAYS without a view
 -- or change. Existing artifacts count as viewed now, so they get the full
 -- window before the first sweep. Additive.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-18-artifact-expiry.sql
---   mysql fuse_live < scripts/sql/2026-11-18-artifact-expiry.sql
 ALTER TABLE artifacts
   ADD COLUMN IF NOT EXISTS viewed_at VARCHAR(32) NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS expired_at VARCHAR(32) NOT NULL DEFAULT '';

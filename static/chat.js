@@ -364,7 +364,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     agents: { agentLive: (...args) => agents.agentLive(...args), refreshAgents: (...args) => agents.refreshAgents(...args), refreshJobs: (...args) => agents.refreshJobs(...args), resetAgents: (...args) => agents.resetAgents(...args), setAgentsOpen: (...args) => agents.setAgentsOpen(...args) },
     artifacts,
     chatApi,
-    composer: { closeSlash: (...args) => composer.closeSlash(...args), persist: (...args) => composer.persist(...args), refreshProjectListing: (...args) => composer.refreshProjectListing(...args), renderAttachList: (...args) => composer.renderAttachList(...args), resizeInput: (...args) => composer.resizeInput(...args), scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args), syncComposer: (...args) => composer.syncComposer(...args), syncEmptyComposer: (...args) => composer.syncEmptyComposer(...args) },
+    composer: { closeSlash: (...args) => composer.closeSlash(...args), forgetDraft: (...args) => composer.forgetDraft(...args), persist: (...args) => composer.persist(...args), refreshProjectListing: (...args) => composer.refreshProjectListing(...args), renderAttachList: (...args) => composer.renderAttachList(...args), resizeInput: (...args) => composer.resizeInput(...args), scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args), syncComposer: (...args) => composer.syncComposer(...args), syncEmptyComposer: (...args) => composer.syncEmptyComposer(...args) },
     context,
     hostStats,
     net,
@@ -373,10 +373,10 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     perms,
     secrets,
     picker,
-    sync: { acceptThread: (...args) => sync.acceptThread(...args), flushPending: (...args) => sync.flushPending(...args), healStuckRun: (...args) => sync.healStuckRun(...args), reconcileThread: (...args) => sync.reconcileThread(...args), setRunning: (...args) => sync.setRunning(...args), setThreadUrl: (...args) => sync.setThreadUrl(...args), showFailure: (...args) => sync.showFailure(...args), syncFailure: (...args) => sync.syncFailure(...args), syncStatus: (...args) => sync.syncStatus(...args) },
+    sync: { acceptThread: (...args) => sync.acceptThread(...args), flushPending: (...args) => sync.flushPending(...args), healStuckRun: (...args) => sync.healStuckRun(...args), reconcileThread: (...args) => sync.reconcileThread(...args), setPendingTurn: (...args) => sync.setPendingTurn(...args), setRunning: (...args) => sync.setRunning(...args), setThreadUrl: (...args) => sync.setThreadUrl(...args), showFailure: (...args) => sync.showFailure(...args), syncFailure: (...args) => sync.syncFailure(...args), syncStatus: (...args) => sync.syncStatus(...args) },
     traces,
     transcript,
-    turns: { closeRewind: (...args) => turns.closeRewind(...args), completeTurn: (...args) => turns.completeTurn(...args), drainQueue: (...args) => turns.drainQueue(...args), loadQueue: (...args) => turns.loadQueue(...args), parseSlashCommand: (...args) => turns.parseSlashCommand(...args) },
+    turns: { closeRewind: (...args) => turns.closeRewind(...args), completeTurn: (...args) => turns.completeTurn(...args), drainQueue: (...args) => turns.drainQueue(...args), loadQueue: (...args) => turns.loadQueue(...args), parseSlashCommand: (...args) => turns.parseSlashCommand(...args), queueHoldKey: (...args) => turns.queueHoldKey(...args), queueStoreKey: (...args) => turns.queueStoreKey(...args) },
     ui,
   });
 

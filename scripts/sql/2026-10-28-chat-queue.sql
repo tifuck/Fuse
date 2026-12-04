@@ -1,9 +1,5 @@
 -- Composer-queued messages move to the server (app/chat_queue.py) so they
 -- send when the running turn ends even with no tab open. Additive.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-10-28-chat-queue.sql
---   mysql fuse_live < scripts/sql/2026-10-28-chat-queue.sql
 CREATE TABLE IF NOT EXISTS chat_queue (
   thread_id BIGINT(20) NOT NULL,
   id VARCHAR(100) NOT NULL,

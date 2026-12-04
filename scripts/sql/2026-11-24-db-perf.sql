@@ -36,9 +36,6 @@
 -- lands last and SHOW CREATE TABLE matches schema.sql whatever the table's
 -- history; the re-adding ALTER repeats the DROP ... IF EXISTS (a no-op by
 -- then) so it counts as destructive and runs after the drop.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step:
---   mysql fuse_dev  < scripts/sql/2026-11-24-db-perf.sql
---   mysql fuse_live < scripts/sql/2026-11-24-db-perf.sql
 -- Safe to rerun.
 ALTER TABLE usage_rollup_hourly
   ADD INDEX IF NOT EXISTS usage_rollup_hourly_source (source_type, hour);

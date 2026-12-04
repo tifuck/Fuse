@@ -4,10 +4,6 @@
 -- text, in a case-insensitive collation); assistant_memory holds the thread's
 -- dated observation log and the last display row it covers. Rows go with their
 -- thread and account. New tables only: additive, idempotent, nothing copied.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-29-assistant-memory.sql
---   mysql fuse_live < scripts/sql/2026-11-29-assistant-memory.sql
 CREATE TABLE IF NOT EXISTS assistant_memory (
   thread_id BIGINT(20) NOT NULL,
   user_id BIGINT(20) NOT NULL,

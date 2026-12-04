@@ -7,10 +7,7 @@
 --                              matches.
 --   skill_host_approvals       one row per (user, machine, skill, files hash)
 --                              the user allowed from the permission prompt.
--- Additive. Apply as root, fuse_dev first, then fuse_live as its own step
--- (before promoting the code that reads it). Safe to rerun:
---   mysql fuse_dev  < scripts/sql/2026-11-21-skill-scripts.sql
---   mysql fuse_live < scripts/sql/2026-11-21-skill-scripts.sql
+-- Additive. Safe to rerun.
 ALTER TABLE user_skills ADD COLUMN IF NOT EXISTS approved_hash VARCHAR(64) NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS skill_host_approvals (

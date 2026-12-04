@@ -5,10 +5,6 @@
 -- name is unique per scope, which a nullable column alone cannot enforce.
 -- Deleting a project deletes its memories; deleting the chat a memory came
 -- from only clears the link. Additive.
--- Apply as root, fuse_dev first, then fuse_live as its own reviewed step
--- (before promoting the code that reads it):
---   mysql fuse_dev  < scripts/sql/2026-11-12-memory.sql
---   mysql fuse_live < scripts/sql/2026-11-12-memory.sql
 CREATE TABLE IF NOT EXISTS memories (
   id BIGINT(20) NOT NULL AUTO_INCREMENT,
   user_id BIGINT(20) NOT NULL,
