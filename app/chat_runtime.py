@@ -651,7 +651,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
     # The chat's code mode: run_code only (the default), run_code beside the direct tools, or no run_code.
     # Off for the rest of the process once its sandbox could not be set up.
-    code_set = code_setting(tools)
+    code_set = code_setting(tools, prefs.get("code_mode"))
     CODE_MODE = code_mode.available() and code_set != "none"
     # run_code as the agent's only file and shell tool: the chat's default, for the models and agents set to it.
     code_only = bool(coding and CODE_MODE and code_set == "only" and code_mode.code_only(

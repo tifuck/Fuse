@@ -1095,7 +1095,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.threadContext = "";
     S.threadMemoryOff = false;
     S.searchOn = true;
-    S.codeMode = "only";
+    S.codeMode = "";
     S.pendingAttachments = S.draftFiles.get(null) || [];
     composer.renderAttachList();
     sync.setThreadUrl(null, { stay: stayOnList });

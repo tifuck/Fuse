@@ -93,6 +93,7 @@ export function createApply(ctx) {
     }
     if (pickModelToggle) pickModelToggle.checked = S.pickModel;
     S.memoryEnabled = data.memory === true;
+    S.codeDefault = data.code_mode || "only";
     S.instructions = data.instructions || "";
     S.profile = data.profile || "";
     panels.syncMemoryUi();

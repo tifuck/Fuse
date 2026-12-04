@@ -354,7 +354,8 @@ function initState() {
   S.pop = null;
   S.popRowKey = null;
   S.searchOn = true;
-  S.codeMode = "only";
+  S.codeMode = "";
+  S.codeDefault = S.config.context?.code_mode || "only";
   S.codeOpen = false;
   S.instructions = (S.config.context && S.config.context.instructions) || "";
   S.profile = (S.config.context && S.config.context.profile) || "";

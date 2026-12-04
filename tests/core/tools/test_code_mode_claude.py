@@ -171,6 +171,13 @@ def test_a_subagent_takes_the_chats_code_mode_of_now_over_its_parents_turn():
     assert chat_tools.with_code_setting(["code_none"], ["web_search"]) == []
 
 
+def test_a_chat_without_its_own_code_mode_follows_the_accounts_default():
+    assert chat_tools.code_setting(["web_search"], "mixed") == "mixed"
+    assert chat_tools.code_setting(["code_only"], "mixed") == "only"
+    assert chat_tools.code_setting([], "bogus") == "only"
+    assert chat_tools.parse_tool_names(["code_only", "web_search", "code_mixed"]) == ["web_search", "code_mixed"]
+
+
 def _round(h, thread_id, call, session):
     async def go():
         async for item in tool_runner.run_tools(

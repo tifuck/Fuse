@@ -510,6 +510,26 @@
 /* The code mode menu's options are labels of two words: one line each. */
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes { grid-template-columns: repeat(3, max-content); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-menu .chat-perms-modes button { padding-inline: 0.55rem; white-space: nowrap; }
+/* Under the hint: the account default, and a button that makes this chat's mode it. */
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-default { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 1.6rem; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-default button {
+  flex-shrink: 0;
+  height: 1.6rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mist);
+  font: 550 0.72rem/1 var(--sans);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-default button:hover:not(:disabled) { background: color-mix(in srgb, var(--mist) 6%, transparent); }
+}
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-default button:disabled { opacity: 0.5; cursor: progress; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-code-default button:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: 1px; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-menu.is-sheet .chat-code-default { font-size: 0.78rem; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-menu.is-sheet .chat-code-default button { height: 2.5rem; padding-inline: 0.9rem; border-radius: 8px; font-size: 0.84rem; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:disabled { opacity: var(--dk-disabled); cursor: not-allowed; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-modes button:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: 1px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-perms-hint { margin: 0; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }

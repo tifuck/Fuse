@@ -711,6 +711,7 @@ def _ensure_artifact_tables(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "artifact_versions", "note", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "users", "chat_artifacts", "INTEGER NOT NULL DEFAULT 1")
     _ensure_column(conn, "users", "chat_pick_model", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "users", "chat_code_mode", "TEXT NOT NULL DEFAULT 'only'")
 
 
 def _migrate_users_autoincrement(conn: sqlite3.Connection) -> None:

@@ -151,6 +151,17 @@ def test_choosing_a_model_first_is_opt_in_and_kept(fresh_db):
     assert chats.set_user_context(uid, pick_model=False)["pick_model"] is False
 
 
+def test_the_default_code_mode_is_code_only_until_changed(fresh_db):
+    uid = make_user()
+    assert chats.get_user_context(uid)["code_mode"] == "only"
+
+    assert chats.set_user_context(uid, code_mode="mixed")["code_mode"] == "mixed"
+    chats.set_user_context(uid, recaps=False)
+    assert chats.get_user_context(uid)["code_mode"] == "mixed"
+    with pytest.raises(ChatValidationError):
+        chats.set_user_context(uid, code_mode="all")
+
+
 def test_messages_cannot_be_replaced_while_a_run_is_active(fresh_db):
     uid = make_user()
     thread = chats.create_thread(uid, model="offline")
