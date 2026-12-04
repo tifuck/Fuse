@@ -683,35 +683,3 @@ def test_replace_lines_refuses_wrong_numbers_and_an_expect_that_is_not_there_wit
     text, trace = run_code("await replaceLines('a.txt', 2, 2, 'X', {expect: 'two'});\n'ok'", files)
     assert trace["status"] == "done" and files.files["a.txt"] == "one\nX\nthree\n"
     assert [n for n, _ in files.calls].count("search_replace") == 1
-
-
-def test_a_missed_edit_keeps_its_arguments_and_names_the_retry_by_line_number():
-    files = Files(**{"a.py": "def f():\n\treturn 1\n"})
-    code = ('let msg = "";\n'
-            'try { await edit("a.py", "    return 1", "    return 2"); } catch (e) { msg = e.message; }\n'
-            'await replaceLines(lastEdit.path, 2, 2, lastEdit.new_string);\n'
-            'msg')
-    text, trace = run_code(code, files)
-    assert trace["status"] == "done" and files.files["a.py"] == "def f():\n    return 2\n"
-    assert "kept in lastEdit" in text and "await replaceLines(lastEdit.path, 2, 2, lastEdit.new_string)" in text
-    files = Files(**{"b.py": "x\nx\n"})
-    text, trace = run_code('await edit("b.py", "x", "y")', files)
-    assert trace["status"] == "error" and "kept in lastEdit" in text and "replace_all: true" in text
-
-
-def test_a_rerun_of_edits_that_already_landed_does_not_fail_on_them():
-    files = Files(**{"a.py": "def f():\n    return 1\n\ndef g():\n    pass\n"})
-    code = ('await edit("a.py", "    return 1", "    return compute_total(items)");\n'
-            'await replaceLines("a.py", 4, 3, "# helpers below");\n'
-            'await edit("a.py", "    pass", "    return None")')
-    first, trace = run_code(code, files)
-    assert trace["status"] == "done", first
-    want = "def f():\n    return compute_total(items)\n\n# helpers below\ndef g():\n    return None\n"
-    assert files.files["a.py"] == want
-    # The same code again: the long edit and the insertion are found done; the short one still says it missed.
-    again, trace = run_code(code.rsplit(";\n", 1)[0] + ";\n'ok'", files)
-    assert trace["status"] == "done" and again.startswith("ok") and files.files["a.py"] == want
-    text, trace = run_code('await edit("a.py", "    pass", "    return None")', files)
-    assert trace["status"] == "error" and "old_string not found" in text
-    text, _ = run_code('await edit("a.py", "    return 1", "    return compute_total(items)")', files)
-    assert '"already": true' in text

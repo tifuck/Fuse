@@ -394,8 +394,7 @@ _HELPERS_FULL = (
     "Promise<string>;\n"
     "/** An exact-text edit: throws when old is not in the file, or is there more than once without {all}; {soft} "
     "resolves {ok: false, error} instead. The list form applies its edits in order, each to the text the one before "
-    "left, and writes nothing if one misses. A miss keeps its arguments in lastEdit, so a retry need not write the new "
-    "text again. */\n"
+    "left, and writes nothing if one misses. */\n"
     "declare function edit(path: string, old: string, next: string, o?: {all?: boolean, soft?: boolean, host?: string}): "
     "Promise<{ok: boolean, replacements: number, error?: string}>;\n"
     "declare function edit(path: string, edits: [old: string, next: string][], o?: {all?: boolean, soft?: boolean, "
@@ -1813,8 +1812,7 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                      + (f", exit {c['exit_code']}" if "exit_code" in c else "") for c in done[-40:])
         if isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0:
             lines.append("[Fuse: their results are kept in lastCalls for your next run_code ({call, subject, value} each, "
-                         "in the order they finished): reuse them instead of calling again. Edits that finished are in "
-                         "the files already: a re-run's edit() of one resolves {already: true}.]")
+                         "in the order they finished): reuse them instead of calling again.]")
     else:
         lines.append("No tool calls finished before the error.")
     if stopped:

@@ -545,9 +545,7 @@ SCHEMAS = {
                 "For several changes to one file, pass edits (a list of {old_string, new_string, replace_all}) "
                 "instead of old_string/new_string: they apply in order to the result of the previous edit and "
                 "the file is written once — if any edit fails, none are applied; an edit whose old_string and "
-                "new_string are identical is skipped. When one edit of a list misses, the error names an id the list "
-                "is kept under: send search_replace({path, again: id, old_string, new_string}) with only that edit "
-                "corrected (again alone drops it) instead of the whole list. "
+                "new_string are identical is skipped. "
                 "old_string/new_string must be exact file text: never include the 'N:' line-number "
                 "prefix or the 'From host X:' label from read_file output. "
                 "Each replacement string is limited to 200000 UTF-8 bytes (not JSON characters). "
@@ -586,12 +584,6 @@ SCHEMAS = {
                             "required": ["old_string", "new_string"],
                             "additionalProperties": False,
                         },
-                    },
-                    "again": {
-                        "type": "string",
-                        "description": "Id of an edits list kept after one of its edits missed: runs the list again "
-                                       "with that edit replaced by old_string/new_string, or without it when they "
-                                       "are left out.",
                     },
                     "host": _HOST,
                 },

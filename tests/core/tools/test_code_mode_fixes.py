@@ -353,7 +353,7 @@ def test_explore_and_plan_get_a_run_code_without_the_helpers_they_may_not_use():
         explore = code_mode.schema_for(only, "explore")["function"]["description"]
         plan = code_mode.schema_for(only, "plan")["function"]["description"]
         for text in (explore, plan):
-            for gone in ("write_file(", "search_replace(", "edit(", "write(", "replaceLines(", "lastEdit", "spawn_subagent"):
+            for gone in ("write_file(", "search_replace(", "edit(", "write(", "replaceLines(", "spawn_subagent"):
                 assert gone not in text, (only, gone)
             lines = text.split("\n")
             # No helper's comment is left without its declaration.

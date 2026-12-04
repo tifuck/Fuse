@@ -16,7 +16,6 @@ import itertools
 import json
 import logging
 import re
-import secrets
 import time
 import traceback
 from types import SimpleNamespace
@@ -79,65 +78,6 @@ _CHILD_READ_ROWS = 40
 # run_code's calls of these ask workspace for raw results: read_file whole text without line numbers, grep and
 # glob a higher ceiling of results (the code filters them; only its value reaches the model).
 _RAW_FOR_CODE = frozenset({"read_file", "grep", "glob"})
-
-# A direct search_replace whose edits list failed on one edit is kept here (per process, like code_mode.keep), so
-# the retry sends only that edit: search_replace({path, again: id, old_string, new_string}).
-KEPT_EDITS_S = 1800
-KEPT_EDITS_MAX = 256
-_kept_edits: dict[tuple, tuple[float, dict, int]] = {}
-_FAILED_EDIT = re.compile(r"\bedit (\d+) of (\d+): old_string (?:not found|is not unique)")
-
-
-def _keep_edits(user_id, arguments: str, error: str) -> str:
-    """The note naming a failed edits list kept for a retry of the one edit that missed, or ""."""
-    match = _FAILED_EDIT.search(error)
-    try:
-        args = json.loads(arguments or "{}")
-    except (json.JSONDecodeError, ValueError, RecursionError):
-        return ""
-    edits = args.get("edits") if isinstance(args, dict) else None
-    if not match or not isinstance(edits, list) or len(edits) < 2 or int(match.group(2)) != len(edits):
-        return ""
-    number = int(match.group(1))
-    now = time.monotonic()
-    for key in [k for k, (until, _, _) in _kept_edits.items() if until < now]:
-        del _kept_edits[key]
-    while len(_kept_edits) >= KEPT_EDITS_MAX:
-        del _kept_edits[next(iter(_kept_edits))]
-    kept_id = "e" + secrets.token_hex(3)
-    _kept_edits[(user_id, kept_id)] = (now + KEPT_EDITS_S, {k: v for k, v in args.items() if k != "again"}, number)
-    return (f"\n[Fuse: these {len(edits)} edits are kept as {kept_id} for 30 minutes. Fix only edit {number}: "
-            f"search_replace({{path, again: \"{kept_id}\", old_string, new_string}}) runs the list again with edit "
-            f"{number} replaced (again alone drops it). Do not send the whole list again.]")
-
-
-def _kept_edits_args(user_id, arguments: str) -> tuple[str, str]:
-    """(arguments, error) for a search_replace naming a kept list with again: the list with its failed edit
-    replaced by this call's old_string/new_string, or left out when it sends none. Other calls pass through."""
-    try:
-        args = json.loads(arguments or "{}")
-    except (json.JSONDecodeError, ValueError, RecursionError):
-        return arguments, ""
-    if not isinstance(args, dict) or not args.get("again"):
-        return arguments, ""
-    kept_id = str(args["again"])
-    held = _kept_edits.get((user_id, kept_id))
-    if not held or held[0] < time.monotonic():
-        return arguments, (f"No edits are kept as {kept_id} (they are kept for 30 minutes after the call that "
-                           "failed): send the whole edits list again.")
-    _, stored, number = held
-    if "edits" in args:
-        return arguments, (f"again {kept_id} takes the one failed edit {number} as old_string/new_string, not an "
-                           "edits list: send that, or the whole list without again.")
-    for key in ("path", "host"):
-        if args.get(key) not in (None, "", stored.get(key)):
-            return arguments, f"Edits {kept_id} are for {key} {stored.get(key)!r}, not {args[key]!r}."
-    edits = list(stored["edits"])
-    if args.get("old_string") not in (None, ""):
-        edits[number - 1] = {key: args[key] for key in ("old_string", "new_string", "replace_all") if key in args}
-    else:
-        del edits[number - 1]
-    return json.dumps({**stored, "edits": edits}, ensure_ascii=False), ""
 
 
 def _host_key(arguments: str) -> str:
@@ -522,13 +462,7 @@ async def run_tools(
                 emit({"event": "tool", "id": job.event_id, "status": "progress", **fields})
 
             run_coding = bool(session.get("coding")) if session else coding
-            kept_error = ""
-            if job.name == "search_replace" and not job.parent:
-                arguments, kept_error = _kept_edits_args(user_id, arguments)
-            if kept_error:
-                text = kept_error
-                trace = {"name": job.name, "status": "error", "kind": "not_found", "error": text}
-            elif job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
+            if job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
                 # The chat switched code mode off: the schema is gone, but a model may still call it.
                 text = "run_code is off in this chat: call the tools directly."
                 trace = {"name": "run_code", "status": "error", "kind": "unavailable", "error": text}
@@ -585,8 +519,6 @@ async def run_tools(
                     gate=perm_gate.scoped(parent_scopes.get(job.parent, job.parent)) if job.parent else perm_gate,
                     **({"raw": True} if job.parent and job.name in _RAW_FOR_CODE else {}),
                 )
-                if job.name == "search_replace" and not job.parent and trace.get("status") == "error":
-                    text = (text or "") + _keep_edits(user_id, arguments, str(trace.get("error") or text))
             latency_ms = int((time.monotonic() - started) * 1000)
             trace = dict(trace)
             image = trace.pop("image", None)
