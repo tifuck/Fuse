@@ -150,6 +150,17 @@ static inline int json_int(cJSON *o, const char *k, int fallback) {
     if (cJSON_IsNumber(v)) return v->valueint;
     return fallback;
 }
+/* 1: k is an integer in [lo, hi], stored in *v; 0: k is absent; -1: k is
+ * anything else. valuedouble, never valueint: valueint saturates at 32 bits. */
+static inline int json_int64(cJSON *o, const char *k, int64_t lo, int64_t hi, int64_t *v) {
+    cJSON *n = cJSON_GetObjectItemCaseSensitive(o, k);
+    if (!n) return 0;
+    if (!cJSON_IsNumber(n) || !(n->valuedouble >= (double)lo && n->valuedouble <= (double)hi) ||
+        (double)(int64_t)n->valuedouble != n->valuedouble)
+        return -1;
+    *v = (int64_t)n->valuedouble;
+    return 1;
+}
 static inline int json_bool(cJSON *o, const char *k) {
     cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
     return cJSON_IsTrue(v);

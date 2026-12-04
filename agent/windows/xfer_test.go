@@ -1,0 +1,247 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+const xferID = "0123456789abcdef0123"
+
+func xferCall(t *testing.T, action, tid string, fields map[string]any) (map[string]any, error) {
+	t.Helper()
+	msg := map[string]any{"op": "write_binary", "action": action, "transfer": tid}
+	for k, v := range fields {
+		msg[k] = v
+	}
+	// Through JSON, as the session parses a frame: numbers arrive as float64.
+	b, _ := json.Marshal(msg)
+	parsed := map[string]any{}
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	return writeBinary(parsed)
+}
+
+func xferOK(t *testing.T, action, tid string, fields map[string]any) map[string]any {
+	t.Helper()
+	res, err := xferCall(t, action, tid, fields)
+	if err != nil || res["ok"] != true {
+		t.Fatalf("%s %v: %v %v", action, fields, res, err)
+	}
+	return res
+}
+
+func xferFails(t *testing.T, action, tid string, fields map[string]any, want string) {
+	t.Helper()
+	if res, err := xferCall(t, action, tid, fields); err == nil || err.Error() != want {
+		t.Fatalf("%s %v: got %v %v, want %q", action, fields, res, err, want)
+	}
+}
+
+func xferChunkArgs(offset int, data []byte) map[string]any {
+	return map[string]any{"offset": offset, "data": base64.StdEncoding.EncodeToString(data)}
+}
+
+func partExists(dir, tid string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".fuse-copy-"+tid[:16]+".part"))
+	return err == nil
+}
+
+func TestWriteBinary(t *testing.T) {
+	defer xferAbortAll()
+	dir := t.TempDir()
+	data := make([]byte, 70000)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	digest := sha256.Sum256(data)
+	sum := hex.EncodeToString(digest[:])
+
+	// New file: chunks in order, sha256, 0644, no part file left.
+	target := filepath.Join(dir, "new")
+	res := xferOK(t, "open", xferID, map[string]any{"path": target, "size": len(data)})
+	if res["existed"] != false || res["old_size"] != nil {
+		t.Fatal(res)
+	}
+	if !partExists(dir, xferID) {
+		t.Fatal("no part file")
+	}
+	xferFails(t, "open", xferID, map[string]any{"path": target, "size": 1}, "transfer already open")
+	if res := xferOK(t, "chunk", xferID, xferChunkArgs(0, data[:40000])); res["written"] != int64(40000) {
+		t.Fatal(res)
+	}
+	if res := xferOK(t, "chunk", xferID, xferChunkArgs(40000, data[40000:])); res["written"] != int64(70000) {
+		t.Fatal(res)
+	}
+	res = xferOK(t, "commit", xferID, map[string]any{"sha256": sum})
+	if res["size"] != int64(len(data)) || res["sha256"] != sum || partExists(dir, xferID) {
+		t.Fatal(res)
+	}
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("content", err)
+	}
+	if st, _ := os.Stat(target); runtime.GOOS != "windows" && st.Mode().Perm() != 0644 {
+		t.Fatal(st.Mode())
+	}
+	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "transfer not found")
+
+	// Replace an existing file: a new file renamed over it, its mode kept.
+	old := filepath.Join(dir, "old")
+	if err := os.WriteFile(old, []byte("old"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(old, 0640); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(old)
+	res = xferOK(t, "open", xferID, map[string]any{"path": old, "size": 5})
+	if res["existed"] != true || res["old_size"] != int64(3) {
+		t.Fatal(res)
+	}
+	xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("hello")))
+	xferOK(t, "commit", xferID, nil)
+	after, _ := os.Stat(old)
+	if got, _ := os.ReadFile(old); string(got) != "hello" || os.SameFile(before, after) ||
+		(runtime.GOOS != "windows" && after.Mode().Perm() != 0640) {
+		t.Fatal(string(got), after.Mode())
+	}
+
+	// A sha256 mismatch: the temp goes, the target is untouched.
+	xferOK(t, "open", xferID, map[string]any{"path": old, "size": 3})
+	xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("abc")))
+	xferFails(t, "commit", xferID, map[string]any{"sha256": sum}, "sha256 mismatch: the written file does not match the source")
+	if got, _ := os.ReadFile(old); string(got) != "hello" || partExists(dir, xferID) {
+		t.Fatal("target changed or part file left", string(got))
+	}
+
+	// Out of order, oversized, size mismatch at commit (which drops it).
+	short := filepath.Join(dir, "short")
+	xferOK(t, "open", xferID, map[string]any{"path": short, "size": 10})
+	xferFails(t, "chunk", xferID, xferChunkArgs(5, []byte{0}), "out of order chunk: expected offset 0")
+	xferOK(t, "chunk", xferID, xferChunkArgs(0, data[:4]))
+	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "out of order chunk: expected offset 4")
+	xferFails(t, "chunk", xferID, xferChunkArgs(4, data[:7]), "chunk exceeds declared size")
+	xferFails(t, "chunk", xferID, map[string]any{"offset": 4, "data": "A=AA"}, "invalid chunk data")
+	xferFails(t, "chunk", xferID, map[string]any{"offset": 4, "data": "AA\n=="}, "invalid chunk data")
+	xferFails(t, "chunk", xferID, map[string]any{"offset": 4, "data": ""}, "invalid chunk data")
+	xferFails(t, "chunk", xferID, map[string]any{"offset": 4.5, "data": "AA=="}, "invalid chunk offset")
+	if !partExists(dir, xferID) {
+		t.Fatal("a refused chunk dropped the transfer")
+	}
+	xferFails(t, "commit", xferID, nil, "size mismatch: wrote 4 of 10")
+	if _, err := os.Lstat(short); partExists(dir, xferID) || err == nil {
+		t.Fatal("size mismatch left files")
+	}
+
+	// A chunk over 512 KiB decoded is refused; exactly 512 KiB is not.
+	huge := make([]byte, xferChunkMax+3)
+	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "huge"), "size": len(huge)})
+	xferFails(t, "chunk", xferID, xferChunkArgs(0, huge), "invalid chunk data")
+	xferOK(t, "chunk", xferID, xferChunkArgs(0, huge[:xferChunkMax]))
+
+	// Abort removes the part file; again (or unknown) is still ok.
+	xferOK(t, "abort", xferID, nil)
+	xferOK(t, "abort", xferID, nil)
+	if _, err := os.Lstat(filepath.Join(dir, "huge")); partExists(dir, xferID) || err == nil {
+		t.Fatal("abort left files")
+	}
+
+	// Targets and parents refused at open; size, id and action validated.
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "sub"), "size": 1}, "is a directory")
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("new", filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "link"), "size": 1}, "write target must be a regular file")
+	}
+	xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "missing", "f"), "size": 1}, "parent directory does not exist")
+	xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "new", "f"), "size": 1}, "parent directory does not exist")
+	for _, size := range []any{2147483649, 1.5, -1, "1", nil} {
+		xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "x"), "size": size}, "invalid size")
+	}
+	xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "x")}, "invalid size")
+	xferFails(t, "open", "0123456789ABCDEF", nil, "invalid transfer id")
+	xferFails(t, "open", "0123456789abcde", nil, "invalid transfer id")
+	xferFails(t, "frob", xferID, nil, "unknown write_binary action")
+	if partExists(dir, xferID) {
+		t.Fatal("a refused open left a part file")
+	}
+	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "x"), "size": binaryFileMax})
+	xferOK(t, "abort", xferID, nil)
+
+	// At most 16 open transfers; a session end drops them all.
+	var ids []string
+	for i := 0; i <= xferMax; i++ {
+		ids = append(ids, fmt.Sprintf("%016x", i+0x100))
+	}
+	for _, id := range ids[:xferMax] {
+		xferOK(t, "open", id, map[string]any{"path": filepath.Join(dir, id), "size": 1})
+	}
+	xferFails(t, "open", ids[xferMax], map[string]any{"path": filepath.Join(dir, "over"), "size": 1}, "too many open transfers")
+	xferAbortAll()
+	for _, id := range ids[:xferMax] {
+		if partExists(dir, id) {
+			t.Fatal("abort all left", id)
+		}
+	}
+
+	// The idle reaper.
+	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "idle"), "size": 1})
+	xferReap(time.Now())
+	if !partExists(dir, xferID) {
+		t.Fatal("reaped a fresh transfer")
+	}
+	saved := xferIdle
+	xferIdle = 0
+	xferReap(time.Now().Add(time.Millisecond))
+	xferIdle = saved
+	if partExists(dir, xferID) {
+		t.Fatal("idle transfer not reaped")
+	}
+	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "transfer not found")
+}
+
+func TestWriteBinaryDispatch(t *testing.T) {
+	defer xferAbortAll()
+	dir := t.TempDir()
+	run := func(fields map[string]any) jobRes {
+		t.Helper()
+		msg := map[string]any{"id": "wb", "op": "write_binary", "transfer": xferID}
+		for k, v := range fields {
+			msg[k] = v
+		}
+		h := newJobHub()
+		h.live["wb"] = &liveJob{id: "wb", cancel: make(chan struct{})}
+		s := &session{}
+		h.run(s, msg)
+		if len(h.live) != 0 || len(s.results) != 1 {
+			t.Fatal("job not finalized")
+		}
+		return s.results[0]
+	}
+	res := run(map[string]any{"action": "open", "path": filepath.Join(dir, "f"), "size": float64(1)})
+	var out map[string]any
+	if !res.OK || json.Unmarshal([]byte(res.Out), &out) != nil || out["ok"] != true || out["existed"] != false {
+		t.Fatal(res)
+	}
+	res = run(map[string]any{"action": "chunk", "offset": float64(1), "data": "AA=="})
+	if res.OK || res.Error != "out of order chunk: expected offset 0" || res.Err != res.Error {
+		t.Fatal(res)
+	}
+	res = run(map[string]any{"action": "abort"})
+	if !res.OK || res.Out != `{"ok":true}` {
+		t.Fatal(res)
+	}
+}

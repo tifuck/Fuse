@@ -4,6 +4,7 @@
 /* Write-side filesystem ops: atomic/whole-file writes and exact edits. */
 
 #include <stddef.h>
+#include <sys/types.h>
 
 #include "agent.h"
 
@@ -11,6 +12,7 @@
  * rewrite failed and the file may now be partially written. errno is set. */
 int write_file_atomic(const char *path, const char *content);
 int write_file_atomic_limit(const char *path, const char *content, long max);
+mode_t current_umask(void);
 int load_whole(const char *path, char **buf, size_t *len);
 char *crlf_expand(const char *s, size_t n);
 int apply_edit(char **bufp, size_t *lenp, const char *old, const char *newv, int all,

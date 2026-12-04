@@ -151,17 +151,17 @@ func jsonInt(m map[string]any, k string, fallback int) int {
 	}
 }
 
-func binaryInt(m map[string]any, key string, fallback, low, high int) (int, bool) {
+func binaryInt(m map[string]any, key string, fallback, low, high int64) (int64, bool) {
 	v, exists := m[key]
 	if !exists {
 		return fallback, true
 	}
 	switch n := v.(type) {
 	case int:
-		return n, n >= low && n <= high
+		return int64(n), int64(n) >= low && int64(n) <= high
 	case float64:
-		if n >= float64(low) && n <= float64(high) && n == float64(int(n)) {
-			return int(n), true
+		if n >= float64(low) && n <= float64(high) && n == float64(int64(n)) {
+			return int64(n), true
 		}
 	}
 	return 0, false
@@ -311,7 +311,7 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 			s.sendRes(id, false, 1, "", "", "invalid binary offset or limit")
 			return
 		}
-		result, err := readBinary(jsonStr(msg, "path", ""), offset, limit)
+		result, err := readBinary(jsonStr(msg, "path", ""), offset, int(limit))
 		if err != nil {
 			s.sendRes(id, false, 1, "", err.Error(), "read_binary failed")
 			return
@@ -322,6 +322,19 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 			return
 		}
 		// Not clipOut: a chunk's JSON may exceed outCap, and clipped JSON is useless.
+		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: string(out), TerminationConfirmed: true})
+	case "write_binary":
+		// Not under mutationMu: each transfer has its own lock.
+		result, err := writeBinary(msg)
+		if err != nil {
+			s.sendRes(id, false, 1, "", err.Error(), err.Error())
+			return
+		}
+		out, err := json.Marshal(result)
+		if err != nil {
+			s.sendRes(id, false, 1, "", err.Error(), err.Error())
+			return
+		}
 		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: string(out), TerminationConfirmed: true})
 	case "read":
 		out, err := readFileSlice(jsonStr(msg, "path", ""), jsonInt(msg, "offset", 1), jsonInt(msg, "limit", 200))

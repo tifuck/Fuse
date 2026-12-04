@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -59,42 +60,65 @@ func (p *pinnedDir) inDir(f *os.File) error {
 	return nil
 }
 
-// createTemp creates a new .fuse-*.tmp file inside the pinned folder,
-// opened by name relative to its handle (with DELETE access, for rename,
-// and WRITE_DAC, for copyFileSecurity).
+// hold is a no-op here: pinDir already holds the folder's handle.
+func (p *pinnedDir) hold() error { return nil }
+
+// createTemp creates a new .fuse-*.tmp file inside the pinned folder.
 func (p *pinnedDir) createTemp() (*os.File, error) {
 	for range 10000 {
-		name := ".fuse-" + strconv.FormatUint(uint64(rand.Uint32()), 10) + ".tmp"
-		uname, err := windows.NewNTUnicodeString(name)
-		if err != nil {
-			return nil, err
-		}
-		oa := windows.OBJECT_ATTRIBUTES{
-			RootDirectory: p.h,
-			ObjectName:    uname,
-			Attributes:    windows.OBJ_CASE_INSENSITIVE,
-		}
-		oa.Length = uint32(unsafe.Sizeof(oa))
-		var h windows.Handle
-		var iosb windows.IO_STATUS_BLOCK
-		err = windows.NtCreateFile(&h,
-			windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE|windows.WRITE_DAC|windows.SYNCHRONIZE,
-			&oa, &iosb, nil, windows.FILE_ATTRIBUTE_NORMAL,
-			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_CREATE,
-			windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
-		if err == windows.STATUS_OBJECT_NAME_COLLISION {
+		f, err := p.create(".fuse-" + strconv.FormatUint(uint64(rand.Uint32()), 10) + ".tmp")
+		if errors.Is(err, windows.ERROR_FILE_EXISTS) {
 			continue
 		}
-		path := filepath.Join(p.dir, name)
-		if st, ok := err.(windows.NTStatus); ok {
-			return nil, &os.PathError{Op: "createtemp", Path: path, Err: st.Errno()}
-		} else if err != nil {
-			return nil, &os.PathError{Op: "createtemp", Path: path, Err: err}
-		}
-		return os.NewFile(uintptr(h), path), nil
+		return f, err
 	}
 	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(p.dir, ".fuse-*.tmp"), Err: os.ErrExist}
 }
+
+// create makes the new file name inside the pinned folder, opened by name
+// relative to its handle (with DELETE access, for rename, and WRITE_DAC,
+// for copyFileSecurity).
+func (p *pinnedDir) create(name string) (*os.File, error) {
+	path := filepath.Join(p.dir, name)
+	uname, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, err
+	}
+	oa := windows.OBJECT_ATTRIBUTES{
+		RootDirectory: p.h,
+		ObjectName:    uname,
+		Attributes:    windows.OBJ_CASE_INSENSITIVE,
+	}
+	oa.Length = uint32(unsafe.Sizeof(oa))
+	var h windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&h,
+		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE|windows.WRITE_DAC|windows.SYNCHRONIZE,
+		&oa, &iosb, nil, windows.FILE_ATTRIBUTE_NORMAL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_CREATE,
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if err == windows.STATUS_OBJECT_NAME_COLLISION {
+		return nil, &os.PathError{Op: "create", Path: path, Err: windows.ERROR_FILE_EXISTS}
+	}
+	if st, ok := err.(windows.NTStatus); ok {
+		return nil, &os.PathError{Op: "create", Path: path, Err: st.Errno()}
+	} else if err != nil {
+		return nil, &os.PathError{Op: "create", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(h), path), nil
+}
+
+// lstat and remove go by path: the held handle, opened without
+// FILE_SHARE_DELETE, keeps the folder and those above it from being
+// renamed or swapped meanwhile.
+func (p *pinnedDir) lstat(name string) (os.FileInfo, error) {
+	return os.Lstat(filepath.Join(p.dir, name))
+}
+
+func (p *pinnedDir) remove(name string) error { return os.Remove(filepath.Join(p.dir, name)) }
+
+// keepOwner is a no-op on Windows: copyFileSecurity carries access over.
+func keepOwner(f *os.File, old os.FileInfo) {}
 
 // fileRenameInformationEx is FileRenameInformationEx (Windows 10 1709+),
 // which x/sys/windows does not name.

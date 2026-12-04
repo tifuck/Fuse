@@ -43,7 +43,7 @@ int main(void) {
     r = cJSON_Parse(js); free(js);
     assert(json_bool(r, "eof") && !strcmp(identity, json_cstr(r, "identity", ""))); cJSON_Delete(r);
     assert(!read_binary(path, 0, 0));
-    assert(!read_binary(dir, 0, 1));
+    assert(!read_binary(dir, 0, 1) && errno == EISDIR);
     assert(mkfifo(fifo, 0600) == 0);
     assert(!read_binary(fifo, 0, 1));
     /* A size change: the identity is stat-based (1.8.0), and a same-size
@@ -56,6 +56,33 @@ int main(void) {
     assert(strcmp(identity, json_cstr(r, "identity", ""))); cJSON_Delete(r);
     assert(truncate(path, BINARY_FILE_MAX + 1) == 0);
     assert(!read_binary(path, 0, 1) && errno == EFBIG);
+    /* 2 GiB exactly (sparse): offsets past 2^31 - 1 pass validation and
+     * read without overflow (valueint saturated at INT_MAX). */
+    assert(truncate(path, BINARY_FILE_MAX) == 0);
+    js = read_binary(path, 2147483000LL, 1000); assert(js);
+    r = cJSON_Parse(js); free(js);
+    assert(json_bool(r, "eof") && cJSON_GetObjectItem(r, "size")->valuedouble == 2147483648.0);
+    assert(strlen(json_cstr(r, "data", "")) == 4 * ((648 + 2) / 3));
+    assert(strstr(json_cstr(r, "identity", ""), ":2147483648:")); cJSON_Delete(r);
+    {
+        static const char *cases[] = {"2147483648", "2147483000", "2147483649", "4294967296.5"};
+        for (int i = 0; i < 4; i++) {
+            char buf[PATH_MAX + 128];
+            snprintf(buf, sizeof(buf), "{\"id\":\"big\",\"op\":\"read_binary\",\"path\":\"%s\",\"offset\":%s}", path, cases[i]);
+            cJSON *big = cJSON_Parse(buf);
+            handle_job(NULL, big);
+            cJSON_Delete(big);
+            int at = (g_out_tail + OUT_QMAX - 1) % OUT_QMAX;
+            r = cJSON_ParseWithLength((char *)g_outq[at].data, g_outq[at].n);
+            assert(r && json_bool(r, "ok") == (i < 2));
+            if (i == 0) {
+                cJSON *o = cJSON_Parse(json_cstr(r, "out", ""));
+                assert(o && json_bool(o, "eof") && !strcmp(json_cstr(o, "data", "bad"), ""));
+                cJSON_Delete(o);
+            }
+            cJSON_Delete(r);
+        }
+    }
     assert(truncate(path, 0) == 0);
     js = read_binary(path, 0, 1); assert(js);
     r = cJSON_Parse(js); free(js);

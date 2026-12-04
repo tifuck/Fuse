@@ -85,14 +85,16 @@ func parentOf(p string) string {
 	return dir
 }
 
-const binaryFileMax = 20 << 20
+// 2 GiB: copy_file reads whole files; image reads keep the server's own
+// 20 MiB limit. Keep in sync with BINARY_FILE_MAX in agent/src/files.h.
+const binaryFileMax = 2 << 30
 
 // 180 KiB: base64 plus the envelope stays under the hub's RESULT_CHARS clip.
 // Keep in sync with BINARY_CHUNK_MAX in agent/src/files.h.
 const binaryChunkMax = 184320
 
 // readBinary returns an internal, byte-oriented result; text reads stay separate.
-func readBinary(path string, offset, limit int) (map[string]any, error) {
+func readBinary(path string, offset int64, limit int) (map[string]any, error) {
 	if offset < 0 || offset > binaryFileMax || limit < 1 || limit > binaryChunkMax {
 		return nil, fmt.Errorf("invalid binary offset or limit")
 	}
@@ -101,8 +103,11 @@ func readBinary(path string, offset, limit int) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if before.IsDir() {
+		return nil, fmt.Errorf("binary source is a directory")
+	}
 	if !before.Mode().IsRegular() || before.Size() > binaryFileMax {
-		return nil, fmt.Errorf("binary source must be a regular file of at most 20 MiB")
+		return nil, fmt.Errorf("binary source must be a regular file of at most 2 GiB")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -118,7 +123,7 @@ func readBinary(path string, offset, limit int) (map[string]any, error) {
 	// ponytail: size+mtime misses a same-size rewrite within one clock tick.
 	size := before.Size()
 	data := make([]byte, limit)
-	n, readErr := f.ReadAt(data, int64(offset))
+	n, readErr := f.ReadAt(data, offset)
 	if readErr != nil && readErr != io.EOF {
 		return nil, readErr
 	}
@@ -126,11 +131,11 @@ func readBinary(path string, offset, limit int) (map[string]any, error) {
 	after, err := f.Stat()
 	current, pathErr := os.Stat(path)
 	if err != nil || pathErr != nil || !os.SameFile(before, current) || after.Size() != size ||
-		!before.ModTime().Equal(after.ModTime()) || (int64(offset+n) < size && n < limit) {
+		!before.ModTime().Equal(after.ModTime()) || (offset+int64(n) < size && n < limit) {
 		return nil, fmt.Errorf("binary source changed during read")
 	}
 	return map[string]any{"ok": true, "data": base64.StdEncoding.EncodeToString(data), "size": size,
-		"identity": fmt.Sprintf("stat:%d:%d", size, before.ModTime().UnixNano()), "eof": int64(offset+n) >= size}, nil
+		"identity": fmt.Sprintf("stat:%d:%d", size, before.ModTime().UnixNano()), "eof": offset+int64(n) >= size}, nil
 }
 
 func readFileSlice(path string, offset, limit int) (string, error) {
