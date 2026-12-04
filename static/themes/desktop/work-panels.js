@@ -6,7 +6,7 @@ const EYE = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
 const KINDS = { explore: "Explore", plan: "Plan", "general-purpose": "General" };
 // What a subagent has done, in words: "6 files, 3 searches, 1 edit".
 const NOUNS = {
-  read_file: "file", list_dir: "folder", grep: "search", glob: "search", search_replace: "edit", write_file: "edit",
+  read_file: "file", list_dir: "folder", grep: "search", glob: "search", search_replace: "edit", write_file: "edit", copy_file: "transfer",
   run_terminal_command: "command", monitor: "watch", web_search: "web search", read_url: "page", spawn_subagent: "subagent",
   load_skill: "skill", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
 };

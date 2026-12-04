@@ -34,7 +34,7 @@ function ccCallSummary(item) {
     const clip = (value) => deps.ccClip(deps.ccFlat(value), 50);
     switch (item.name) {
       case "run_terminal_command": return clip(item.description || item.command);
-      case "read_file": case "write_file": case "search_replace": case "list_dir": return item.path ? deps.compactPath(item.path, item, 50) : "";
+      case "read_file": case "write_file": case "search_replace": case "list_dir": case "copy_file": return item.path ? deps.compactPath(item.path, item, 50) : "";
       case "grep": case "glob": return clip(item.pattern);
       case "read_url": return clip(item.url);
       case "web_search": return clip(item.query);
@@ -212,6 +212,12 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if (name === "run_terminal_command" && trace.backgroundResult && !running) {
       const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
       if (body) return { status: deps.consoleResultLine(trace, presentation), preview: deps.consoleTailHtml(body.split("\n"), 4, false).html, full: "", keep: true };
+    }
+    // copy_file: its error, then the receipt of which hosts took the file.
+    if (failed && name === "copy_file" && !deps.ccNotRun(trace)) {
+      const receipt = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
+      const error = String(trace.error || "failed").trim();
+      return deps.ccErrorFold([error, ...(receipt && receipt !== error ? receipt.split("\n") : [])]);
     }
     if (failed && name !== "run_terminal_command" && name !== "get_command_output") {
       return deps.ccErrorFold(ccFailure(trace).error.split("\n"));
@@ -564,7 +570,7 @@ function ccStillRunningCount() {
 
 const CC_CALL_NAMES = {
     read_file: "Read", grep: "Search", glob: "Search", list_dir: "List", run_terminal_command: "Bash",
-    search_replace: "Update", write_file: "Write", read_url: "Fetch", web_search: "Web Search",
+    search_replace: "Update", write_file: "Write", copy_file: "Copy", read_url: "Fetch", web_search: "Web Search",
     spawn_subagent: "Agent", monitor: "Monitor", get_command_output: "Wait", kill_command: "Stop Task",
     read_transcript: "Transcript",
   };
