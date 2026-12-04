@@ -352,6 +352,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             # The account's switches as of this turn: the runtime reads its
             # context from this request, never from the users row.
             "artifacts": bool(account["chat_artifacts"]) if "chat_artifacts" in account.keys() else True,
+            "code_mode": account["chat_code_mode"] if "chat_code_mode" in account.keys() else "only",
             "memory_mode": memory.mode(
                 enabled=bool(account["chat_memory"]) if "chat_memory" in account.keys() else False,
                 chat_off=bool(row["memory_off"]) if "memory_off" in row.keys() else False,

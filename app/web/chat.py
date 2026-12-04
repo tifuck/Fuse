@@ -1468,7 +1468,7 @@ async def chat_context_put(request: Request):
     if err:
         return err
     raw = await _json_object(request)
-    if set(raw) - {"instructions", "profile", "recaps", "artifacts", "memory", "pick_model", "expected_revision", "command_id"}:
+    if set(raw) - {"instructions", "profile", "recaps", "artifacts", "memory", "pick_model", "code_mode", "expected_revision", "command_id"}:
         raise HTTPException(422, "Unsupported context fields")
     kwargs = {"expected_revision": _chat_revision(raw), "command_id": raw.get("command_id")}
     if "instructions" in raw:
@@ -1495,6 +1495,10 @@ async def chat_context_put(request: Request):
         if not isinstance(raw["pick_model"], bool):
             raise HTTPException(400, "Invalid pick_model")
         kwargs["pick_model"] = raw["pick_model"]
+    if "code_mode" in raw:
+        if raw["code_mode"] not in chat_tools.CODE_MODES:
+            raise HTTPException(400, "Invalid code_mode")
+        kwargs["code_mode"] = raw["code_mode"]
 
     def _save():
         return chats.set_user_context(user["id"], **kwargs, strict=True) if kwargs else chats.get_user_context(user["id"])

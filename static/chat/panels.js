@@ -15,17 +15,18 @@ export function createPanels(ctx) {
   const { agents, artifacts, composer, net, overlays, perms, picker, sidebar, sync, transcript } = ctx;
 
   // A chat's code mode (chat_tools.code_setting): run_code alone, beside the
-  // direct tools, or the direct tools alone. Stored with the chat's tools.
+  // direct tools, or the direct tools alone. Stored with the chat's tools;
+  // S.codeMode is "" while the chat follows the account default (S.codeDefault).
   const CODE_MODES = [
-    { id: "only", label: "Code only", hint: "Every file and shell call goes through run_code, batched into fewer, faster steps. Best for most tasks." },
-    { id: "mixed", label: "Code + tools", hint: "run_code and the regular file and shell tools. The agent is steered to run_code for most steps." },
-    { id: "none", label: "Tools only", hint: "The regular file and shell tools, one call at a time, without run_code. Slower in large codebases." },
+    { id: "only", label: "Code only", desc: "Everything through run_code. Fewest steps." },
+    { id: "mixed", label: "Code + tools", desc: "run_code plus direct file and shell tools." },
+    { id: "none", label: "Tools only", desc: "Direct tools only, one call at a time." },
   ];
-  const CODE_NOTE = "Applies from the next message, and to subagents started after the change.";
+  const CODE_NOTE = "Applies from the next message and to new subagents.";
   // Why the chat does not get what the menu shows: run_code off on the server
   // (code_mode.available), or Code only not set up for this model (code_mode.code_only).
-  const CODE_OFF = "run_code is not available on this server: the agent uses the regular file and shell tools.";
-  const CODE_FALLBACK = "This model uses Code + tools: code-only is not set up for it.";
+  const CODE_OFF = "run_code is not available on this server: the agent uses the direct file and shell tools.";
+  const CODE_FALLBACK = "This model runs Code only as Code + tools.";
   let codeMenuEl = null;
     function setContextTab(name) {
     S.contextTab = S.contextTabButtons.some((btn) => btn.getAttribute("data-context-tab") === name) ? name : "instructions";
@@ -39,12 +40,16 @@ export function createPanels(ctx) {
   }
 
     function enabledTools() {
-    return [...(S.searchOn ? ["web_search"] : []), ...({ mixed: ["code_mixed"], none: ["code_none"] }[S.codeMode] || [])];
+    return [...(S.searchOn ? ["web_search"] : []), ...(S.codeMode ? ["code_" + S.codeMode] : [])];
   }
 
-    // Code only unless the chat's tools say otherwise.
+    // The chat's own code mode, or "" to follow the account default.
     function codeModeOf(tools) {
-    return !Array.isArray(tools) ? "only" : tools.includes("code_none") ? "none" : tools.includes("code_mixed") ? "mixed" : "only";
+    return !Array.isArray(tools) ? "" : tools.includes("code_none") ? "none" : tools.includes("code_mixed") ? "mixed" : tools.includes("code_only") ? "only" : "";
+  }
+
+    function codeModeNow() {
+    return S.codeMode || S.codeDefault;
   }
 
     function syncCodeChip() {
@@ -52,7 +57,7 @@ export function createPanels(ctx) {
     if (!chip) return;
     // Only a coding agent has run_code; where the server cannot run it, the menu says so.
     chip.hidden = !(S.config.coding || sidebar.sessionProject());
-    const spec = CODE_MODES.find((m) => m.id === S.codeMode) || CODE_MODES[0];
+    const spec = CODE_MODES.find((m) => m.id === codeModeNow()) || CODE_MODES[0];
     chip.classList.toggle("is-on", spec.id !== "none");
     chip.classList.toggle("is-mixed", spec.id === "mixed");
     chip.classList.toggle("is-none", spec.id === "none");
@@ -63,7 +68,7 @@ export function createPanels(ctx) {
     if (label && label.textContent !== spec.label) label.textContent = spec.label;
   }
 
-    // The code mode menu: the permission menu's mode control on its own.
+    // The code mode menu: the three modes as a radio list, each with one line on what it does.
     function renderCodeMenu() {
     if (!S.codeChip) return;
     if (codeMenuEl) codeMenuEl.remove();
@@ -75,11 +80,16 @@ export function createPanels(ctx) {
     menu.hidden = true;
     menu.innerHTML =
       '<div class="chat-picker-head"><p>Code mode</p><button type="button" class="chat-menu-close" data-code-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
-      '<div class="chat-perms-foot"><div class="chat-perms-mode"><div class="chat-perms-modes" data-code-modes role="radiogroup" aria-label="Code mode" aria-describedby="chat-code-hint">' +
-      CODE_MODES.map((m) => `<button type="button" role="radio" aria-checked="false" data-code-mode="${m.id}">${m.label}</button>`).join("") +
-      '</div></div><p class="chat-perms-hint" id="chat-code-hint" data-code-hint></p></div>';
+      '<div class="chat-mode-list" data-code-modes role="radiogroup" aria-label="Code mode" aria-describedby="chat-code-hint">' +
+      CODE_MODES.map((m) => `<button type="button" class="chat-mode-opt" role="radio" aria-checked="false" data-code-mode="${m.id}">` +
+        '<span class="chat-mode-mark" aria-hidden="true"></span>' +
+        `<span class="chat-mode-name">${m.label}<span class="chat-mode-tag" data-code-default-tag hidden>Default</span></span>` +
+        `<span class="chat-mode-desc">${m.desc}</span></button>`).join("") +
+      '</div><div class="chat-perms-foot chat-mode-foot"><p class="chat-perms-hint" id="chat-code-hint" data-code-hint></p>' +
+      '<button type="button" class="chat-mode-default" data-code-default>Make default</button></div>';
     menu.addEventListener("click", (event) => event.stopPropagation());
     menu.querySelector("[data-code-close]").addEventListener("click", () => setCodeOpen(false));
+    menu.querySelector("[data-code-default]").addEventListener("click", makeCodeDefault);
     menu.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -112,17 +122,19 @@ export function createPanels(ctx) {
 
     function paintCodeMenu() {
     if (!codeMenuEl) return;
+    const now = codeModeNow();
     codeMenuEl.querySelectorAll("[data-code-mode]").forEach((btn) => {
-      const on = btn.getAttribute("data-code-mode") === S.codeMode;
+      const id = btn.getAttribute("data-code-mode");
+      const on = id === now;
       btn.classList.toggle("is-on", on);
       btn.setAttribute("aria-checked", on ? "true" : "false");
       btn.tabIndex = on ? 0 : -1;
+      btn.querySelector("[data-code-default-tag]").hidden = id !== S.codeDefault;
     });
-    const spec = CODE_MODES.find((m) => m.id === S.codeMode) || CODE_MODES[0];
     const model = S.modelsById.get(S.modelId);
-    const fallback = spec.id === "only" && model && model.codeOnly === false ? CODE_FALLBACK + " " : "";
-    codeMenuEl.querySelector("[data-code-hint]").textContent = !S.config.code_mode ? CODE_OFF
-      : fallback + spec.hint + " " + CODE_NOTE;
+    const fallback = now === "only" && model && model.codeOnly === false ? CODE_FALLBACK + " " : "";
+    codeMenuEl.querySelector("[data-code-hint]").textContent = !S.config.code_mode ? CODE_OFF : fallback + CODE_NOTE;
+    codeMenuEl.querySelector("[data-code-default]").hidden = now === S.codeDefault;
   }
 
     function placeCodeMenu() {
@@ -166,12 +178,37 @@ export function createPanels(ctx) {
 
     function setCodeMode(mode) {
     if (!CODE_MODES.some((m) => m.id === mode)) return;
-    if (mode === S.codeMode) return;
+    if (mode === codeModeNow()) return;
     if (!net.requireLive()) return;
-    S.codeMode = mode;
+    // Picking the default makes the chat follow it again.
+    S.codeMode = mode === S.codeDefault ? "" : mode;
     composer.persist();
     paintCodeMenu();
     syncCodeChip();
+  }
+
+    // This chat's mode becomes the account default: every chat and project
+    // that has not picked its own follows it, this one included.
+    async function makeCodeDefault(event) {
+    const btn = event.currentTarget;
+    const mode = codeModeNow();
+    if (mode === S.codeDefault || !net.requireLive()) return;
+    btn.disabled = true;
+    try {
+      sync.acceptContext(await net.api("/chat/context", { method: "PUT", body: JSON.stringify({
+        code_mode: mode, expected_revision: S.contextRevision, command_id: newSession(),
+      }) }));
+      if (S.codeMode === S.codeDefault) {
+        S.codeMode = "";
+        composer.persist();
+      }
+    } catch (error) {
+      sync.showFailure("Could not save the default code mode", error);
+    } finally {
+      btn.disabled = false;
+      paintCodeMenu();
+      syncCodeChip();
+    }
   }
 
     function hasMemory() {

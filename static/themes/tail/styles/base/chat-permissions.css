@@ -507,9 +507,68 @@
   }
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button.is-on { color: var(--on-brass, var(--ink)); background: var(--brass); }
-/* The code mode menu's options are labels of two words: one line each. */
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-code-menu .chat-perms-modes { grid-template-columns: repeat(3, max-content); }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-code-menu .chat-perms-modes button { padding-inline: 0.55rem; white-space: nowrap; }
+/* The code mode menu: a radio list, each mode with a line on what it does;
+   the account default is tagged, and the foot can make the chosen one it. */
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-code-menu:not(.is-sheet) { width: min(27rem, calc(100vw - 1rem)); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-list { display: grid; gap: 0.1rem; padding: 0.3rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-opt {
+  display: grid;
+  grid-template-columns: 0.75rem minmax(0, 1fr);
+  grid-template-areas: "mark name" ". desc";
+  align-items: center;
+  column-gap: 0.6rem;
+  row-gap: 0.1rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: var(--tl-r, 6px);
+  background: transparent;
+  color: color-mix(in srgb, var(--mist) 82%, var(--mute));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-opt:hover:not(.is-on) { background: var(--tl-soft); color: var(--mist); }
+}
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-opt.is-on { background: var(--tl-soft); color: var(--mist); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-opt:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: 1px; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-mark {
+  grid-area: mark;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1.5px solid color-mix(in srgb, var(--mute) 70%, transparent);
+  border-radius: 50%;
+}
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-opt.is-on .chat-mode-mark { border-color: var(--tl-ac, var(--brass)); background: var(--tl-ac, var(--brass)); box-shadow: inset 0 0 0 2px var(--panel); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-name { grid-area: name; display: flex; align-items: baseline; gap: 0.5rem; font-size: var(--tl-fs, 0.8125rem); font-weight: 550; line-height: 1.3; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-tag { color: var(--mute); font-size: var(--tl-fs-xs, 0.6875rem); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-tag[hidden] { display: none; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-desc { grid-area: desc; color: var(--mute); font-size: var(--tl-fs-sm, 0.75rem); line-height: 1.35; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-foot .chat-perms-hint { flex: 1 1 auto; min-width: 0; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-default {
+  flex-shrink: 0;
+  height: 1.6rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--tl-r-in, 4px);
+  background: transparent;
+  color: var(--mist);
+  font: 550 0.72rem/1 var(--sans);
+  cursor: pointer;
+}
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-default[hidden] { display: none; }
+@media (hover: hover) {
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-default:hover:not(:disabled) { background: var(--tl-soft); }
+}
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-default:disabled { opacity: 0.5; cursor: progress; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-mode-default:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: 1px; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-menu.is-sheet .chat-mode-list { padding: 0.2rem 0.5rem 0.5rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-menu.is-sheet .chat-mode-opt { min-height: 3.5rem; padding: 0.6rem 0.75rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-menu.is-sheet .chat-mode-name { font-size: 0.95rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-menu.is-sheet .chat-mode-desc { font-size: 0.82rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-menu.is-sheet .chat-mode-default { height: 2.75rem; padding-inline: 1rem; font-size: 0.86rem; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button:disabled { opacity: var(--tl-disabled); cursor: not-allowed; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-modes button:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: 1px; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-hint { margin: 0; color: var(--mute); font-size: 0.7rem; line-height: 1.4; }

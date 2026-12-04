@@ -1328,6 +1328,7 @@ def _start_child_run(
                 "instructions": req.get("instructions") or "",
                 "profile": req.get("profile") or "",
                 "artifacts": req.get("artifacts", True),
+                "code_mode": req.get("code_mode") or "only",
                 "prompt_snapshot": src_req.get("prompt_snapshot") if not retype else None,
                 "agent": {
                     "coding": True,
@@ -1419,6 +1420,7 @@ def _start_child_run(
             "instructions": req.get("instructions") or "",
             "profile": req.get("profile") or "",
             "artifacts": req.get("artifacts", True),
+            "code_mode": req.get("code_mode") or "only",
             "agent": {
                 "coding": True,
                 "project_session": True,

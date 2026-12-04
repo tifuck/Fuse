@@ -70,17 +70,23 @@ def _remember_project_session(session: dict | None, promoted, user_id: int) -> N
 
 
 TOOL_IDS = ("web_search", "read_url")
-# A chat's code mode, kept with its tools as web search is: neither of these is code only (run_code alone,
-# code_mode.code_only), CODE_MIXED is run_code beside the direct file and shell tools, CODE_NONE the direct
-# tools alone. Subagents take the chat's setting when they start (with_code_setting).
+# A chat's code mode, kept with its tools as web search is: CODE_ONLY is run_code alone (code_mode.code_only),
+# CODE_MIXED is run_code beside the direct file and shell tools, CODE_NONE the direct tools alone. A chat with
+# none of them follows the account's default (users.chat_code_mode). Subagents take the chat's setting when
+# they start (with_code_setting).
+CODE_ONLY = "code_only"
 CODE_MIXED = "code_mixed"
 CODE_NONE = "code_none"
-CODE_SETTINGS = (CODE_MIXED, CODE_NONE)
+CODE_SETTINGS = (CODE_ONLY, CODE_MIXED, CODE_NONE)
+CODE_MODES = ("only", "mixed", "none")
 
 
-def code_setting(tools) -> str:
-    """A chat's code mode from its tools: "only", "mixed" or "none"."""
-    return "none" if CODE_NONE in tools else "mixed" if CODE_MIXED in tools else "only"
+def code_setting(tools, default: str = "only") -> str:
+    """A chat's code mode from its tools: "only", "mixed" or "none"; default when they hold none."""
+    for name, mode in ((CODE_NONE, "none"), (CODE_MIXED, "mixed"), (CODE_ONLY, "only")):
+        if name in tools:
+            return mode
+    return default if default in CODE_MODES else "only"
 
 
 def with_code_setting(tools: list[str], chat_tools: list[str]) -> list[str]:
@@ -462,8 +468,10 @@ def parse_tool_names(raw) -> list[str]:
     for item in raw:
         if isinstance(item, str) and (item in TOOL_IDS or item in CODE_SETTINGS) and item not in out:
             out.append(item)
-    if CODE_NONE in out and CODE_MIXED in out:
-        out.remove(CODE_MIXED)
+    codes = [n for n in out if n in CODE_SETTINGS]
+    if len(codes) > 1:
+        keep = "code_" + code_setting(codes)
+        out = [n for n in out if n not in CODE_SETTINGS or n == keep]
     if "read_url" in out and "web_search" not in out:
         out.insert(0, "web_search")
     return out

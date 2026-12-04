@@ -1272,6 +1272,7 @@ CREATE TABLE `users` (
   `secret_offer` bigint(20) NOT NULL DEFAULT 1,
   `session_stamp` varchar(32) DEFAULT NULL,
   `chat_pick_model` bigint(20) NOT NULL DEFAULT 0,
+  `chat_code_mode` varchar(8) NOT NULL DEFAULT 'only',
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_users_1` (`email`) USING HASH,
   KEY `users_email` (`email`(191))
