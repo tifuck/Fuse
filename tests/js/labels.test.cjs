@@ -254,8 +254,8 @@ test('desktop rows say a call the step gate held back did not run, for every too
   const rows = (await import('../../static/themes/desktop/tool-formatting.js')).create({
     ...words, escapeHtml: String, ccCallClockHtml: () => '', ccLiveText: () => '', ccSedEdit: () => null,
     ccExitMeaning: (_command, exit) => ({ isError: exit > 0 }), shellExitCode: (trace) => trace.exit_code ?? null,
-    toolBackground: () => false, sessionProject: () => null, messages: [], executionState: () => '',
-    consoleVerb: (name) => ({ run_terminal_command: 'Run', write_file: 'Write', search_replace: 'Edit', monitor: 'Monitor', kill_command: 'Stop', run_code: 'Code' })[name],
+    toolBackground: () => false, sessionProject: () => null, messages: [], executionState: () => '', isShellExecTool: () => false,
+    consoleVerb: (name) => ({ run_terminal_command: 'Run', write_file: 'Write', search_replace: 'Edit', monitor: 'Monitor', kill_command: 'Stop', run_code: 'Code', copy_file: 'Copy' })[name],
   });
   const failed = { state: 'error', failed: true };
   const text = (trace) => rows.consoleCallHtml({ kind: 'not_run', status: 'error', ...trace }, failed).replace(/<[^>]*>|[()]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -264,9 +264,26 @@ test('desktop rows say a call the step gate held back did not run, for every too
   assert.equal(text({ name: 'run_terminal_command', command: 'git tag v1.4.0' }), 'Did not run git tag v1.4.0');
   assert.equal(text({ name: 'write_file', path: 'app/main.py' }), 'Did not write main.py in app');
   assert.equal(text({ name: 'search_replace', path: 'app/main.py' }), 'Did not edit main.py in app');
+  assert.equal(text({ name: 'copy_file', path: '/tmp/app.tar.gz', to_host: ['web1', 'web2'] }), 'Did not copy app.tar.gz → web1, web2');
   assert.equal(text({ name: 'monitor', description: 'errors in app.log' }), 'Did not watch “errors in app.log”');
   assert.equal(text({ name: 'kill_command', description: 'the dev server' }), 'Did not stop “the dev server”');
   assert.equal(rows.rowSentence('Build the release', failed, false, true).lead, 'Did not build', 'a described script too');
+});
+
+test('a copy_file row names the file and where it went, then how many hosts took it, in every theme', async () => {
+  const done = { name: 'copy_file', status: 'done', host: 'build', path: '/tmp/app.tar.gz', to_host: ['web1', 'web2'],
+    dests: [{ host: 'web1', path: '/tmp/app.tar.gz', status: 'done' }, { host: 'web2', path: '/srv/app.tar.gz', status: 'done', existed: true }] };
+  for (const theme of ['console', 'tail', 'desktop']) {
+    const { toolSubject } = (await import(`../../static/themes/${theme}/tool-formatting.js`)).create({ isShellExecTool: () => false });
+    assert.equal(toolSubject(done), 'app.tar.gz → web1, web2', theme);
+    assert.equal(toolSubject({ name: 'copy_file', path: 'C:\\builds\\app.zip', to_host: ['win1'] }), 'app.zip → win1', `${theme}: a Windows path by its name too`);
+    const { consoleResultLine } = (await import(`../../static/themes/${theme}/tool-results.js`)).create({ isSearchTool: () => false });
+    assert.equal(consoleResultLine(done, {}), 'Copied to 2 hosts', theme);
+    assert.equal(consoleResultLine({ ...done, to_host: ['web1'], dests: [done.dests[0]] }, {}), 'Copied to web1', `${theme}: one host by name`);
+    assert.equal(consoleResultLine({ ...done, status: 'running', dests: undefined, output: 'Copying 48.0 MB of 800.0 MB\nCopying 120.0 MB of 800.0 MB' }, { running: true }),
+      'Copying 120.0 MB of 800.0 MB', `${theme}: the newest progress line`);
+    assert.equal(consoleResultLine({ ...done, status: 'error', error: 'web2: permission denied' }, { failed: true }), 'web2: permission denied', theme);
+  }
 });
 
 test('a held-back call reads its reason in the user\'s words, in every theme', async () => {

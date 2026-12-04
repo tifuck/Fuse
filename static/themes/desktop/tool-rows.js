@@ -54,7 +54,7 @@ function toolDetailHtml(trace, failed, running) {
       return true;
     }).join("\n\n");
     if (error && deps.normErr(output) === deps.normErr(error)) output = "";
-    const outputLabel = { read_file: "Contents", list_dir: "Entries", grep: "Matches", glob: "Matches", search_replace: "Change result", write_file: "Write result", spawn_subagent: "Report", get_subagent_output: "Report", monitor: "Events" }[trace.name] || "Output";
+    const outputLabel = { read_file: "Contents", list_dir: "Entries", grep: "Matches", glob: "Matches", search_replace: "Change result", write_file: "Write result", copy_file: "Copy result", spawn_subagent: "Report", get_subagent_output: "Report", monitor: "Events" }[trace.name] || "Output";
     const hasResults = Boolean(trace.results?.length) && (deps.isSearchTool(trace.name) || trace.name === "read_url");
     const diff = ["search_replace", "write_file"].includes(trace.name) && !failed
       ? [trace.preview, trace.output].find((value) => deps.looksLikeDiff(value)) : "";
@@ -103,7 +103,7 @@ function toolDetailHtml(trace, failed, running) {
     const meta = [
       trace.host ? `Host ${trace.host}` : "",
       trace.cwd && trace.cwd !== trace.project_root ? `Directory ${trace.cwd}` : trace.cwd && !trace.host ? `Directory ${trace.cwd}` : "",
-      trace.path && ["read_file", "write_file", "search_replace", "list_dir", "grep", "glob"].includes(trace.name) ? trace.path : "",
+      trace.path && ["read_file", "write_file", "search_replace", "list_dir", "grep", "glob", "copy_file"].includes(trace.name) ? trace.path : "",
       Number.isFinite(trace.offset) ? `lines ${trace.offset}–${trace.offset + (Number.isFinite(trace.limit) ? trace.limit - 1 : 0)}` : "",
       trace.include ? `include ${trace.include}` : "",
       queries.length > 1 ? queries.join(" · ") : "",
@@ -176,7 +176,7 @@ const ROW_ICON_PATHS = {
   };
 const ROW_ICON_KIND = {
     read_file: "read", read_transcript: "read", read_artifact: "read", search_replace: "edit", edit_artifact: "edit",
-    write_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", list_dir: "list",
+    write_file: "write", copy_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", list_dir: "list",
     run_terminal_command: "shell", kill_command: "shell", get_command_output: "wait", monitor: "wait", read_url: "fetch", run_code: "code",
   };
 // Kinds the row draws with the step glyphs the theme already has.
@@ -233,7 +233,7 @@ function callInput(trace) {
     const name = trace.name;
     if (name === "run_terminal_command") return { input: deps.displayCommand(trace), prompt: true, label: "command" };
     if (name === "grep" || name === "glob") return { input: trace.pattern ? `"${trace.pattern}"${trace.path ? ` in ${trace.path}` : ""}` : "", label: "pattern" };
-    if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) return { input: String(trace.path || ""), label: "path" };
+    if (["read_file", "write_file", "search_replace", "list_dir", "copy_file"].includes(name)) return { input: String(trace.path || ""), label: "path" };
     if (name === "read_url") return { input: String(trace.url || ""), label: "address" };
     if (deps.isSearchTool(name)) return { input: deps.searchQueries(trace).join("\n"), label: "search" };
     return {};
@@ -371,6 +371,7 @@ const TOOL_KIND = {
     glob: "glob",
     write_file: "write",
     search_replace: "edit",
+    copy_file: "write",
     run_terminal_command: "shell",
     get_command_output: "shell",
     monitor: "watch",

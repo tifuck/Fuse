@@ -49,6 +49,7 @@ const AGENT_ACTIVITY_LABELS = {
   read_file: "file",
   list_dir: "dir",
   write_file: "write",
+  copy_file: "copy",
   search_replace: "edit",
   grep: "grep",
   glob: "glob",

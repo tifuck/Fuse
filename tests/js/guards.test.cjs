@@ -128,6 +128,15 @@ test('permission card copy keeps the whole command and its description', () => {
   assert.notEqual(permQueue.permCardSignature(rec), permQueue.permCardSignature({ ...rec, description: '' }), 'a new description repaints the card');
 });
 
+test('a copy_file ask reads Copy and its path, a secret-named file as such', () => {
+  const rec = { id: 'pc', status: 'pending', kind: 'tool_permission', perm_kind: 'path', tool: 'copy_file', host: 'build', path: '/srv/app/.env',
+    requester: 'Main agent', reasons: ['copies a secret-named file to another host'] };
+  const copy = permQueue.permCardCopy(rec);
+  assert.deepEqual([copy.action, copy.noun, copy.path, copy.host, copy.why], ['Copy', 'file', '/srv/app/.env', 'build', 'Secret-named file']);
+  assert.equal(permQueue.permCardCopy({ ...rec, secret: true }).action, 'Copy', 'not "Read secret"');
+  assert.equal(permQueue.permCardCopy({ ...rec, reasons: ['path outside allowed folders'] }).why, 'Outside allowed folders');
+});
+
 test('a thread snapshot keeps the main agent\'s pending ask on screen', () => {
   const expires_at = new Date(Date.now() + 60000).toISOString();
   const ask = { id: 'ask', kind: 'tool_permission', status: 'pending', expires_at };

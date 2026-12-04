@@ -91,7 +91,8 @@ function burstHtml(traces, live, open, aid) {
       // A call the step gate held back did not run, so it did not fail.
       const bad = trace.kind !== "not_run" && (p.failed || (trace.name === "run_terminal_command" && p.state === "warning" &&
         deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError));
-      const change = changed.has(trace);
+      // A copy changed files on the hosts it went to.
+      const change = changed.has(trace) || (trace.name === "copy_file" && !p.failed);
       if (bad) failed += 1;
       else if (p.running) now = trace;
       const took = Number(trace.latency_ms ?? trace.duration_ms);

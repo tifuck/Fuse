@@ -398,6 +398,8 @@ function consoleResultLine(trace, presentation) {
       return `Monitor started${id ? ` · task ${id}` : ""}`;
     }
     if ((running) && name === "read_url") return "Fetching…";
+    // copy_file's progress arrives as its output: "Copying 120.0 MB of 800.0 MB".
+    if (running && name === "copy_file") return String(trace.output || "").trim().split("\n").pop() || "Copying…";
     if (running) return presentation.statusLabel === "Stopping" ? "Stopping…" : "Running…";
     if (failed) return String(trace.error || trace.summary || "failed").replace(/\s+/g, " ").trim();
     if (interrupted) return "Stopped";
@@ -424,6 +426,11 @@ function consoleResultLine(trace, presentation) {
       const n = deps.consoleLineCount(trace);
       if (n) return `${n} ${n === 1 ? "entry" : "entries"}`;
       return preview || "listed";
+    }
+    if (name === "copy_file") {
+      // One host by name, more by count.
+      const hosts = Array.isArray(trace.dests) ? trace.dests.filter((dest) => dest && dest.status === "done").map((dest) => dest.host) : [].concat(trace.to_host || []);
+      return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
       const path = deps.compactPath(trace.path || ".", trace, 72);
