@@ -336,7 +336,8 @@ SCHEMAS = {
             "name": "read_file",
             "description": (
                 "Read text or a supported image from a file on a named or bound host. Use this to inspect "
-                "saved screenshots: a path or metadata alone does not show you the image. Text lines are returned prefixed with "
+                "saved screenshots: a path or metadata alone does not show you the image. A file on another "
+                "connected host is read where it is: pass host, never copy it here first. Text lines are returned prefixed with "
                 "their line number as 'N: text'; a footer shows the displayed range and how to "
                 "continue with offset. Never include the 'N:' prefixes or the 'From host X:' label "
                 "when quoting file text in search_replace or write_file. Output is bounded to 2000 lines "
@@ -548,7 +549,9 @@ SCHEMAS = {
                 "parts under 2 GB (split -b 1G), copy the parts, rebuild it on each destination (cat the parts in "
                 "order into one file), then unpack it. Directories are refused. Each destination "
                 "writes a temporary file that replaces the target only once it is complete; the result says per "
-                "host whether it created or overwrote the file, and which destinations failed."
+                "host whether it created or overwrote the file, and which destinations failed. Only for a file that "
+                "must exist on the destination: to look at or read a file on another host (a screenshot, a log), "
+                "call read_file with host instead."
             ),
             "parameters": {
                 "type": "object",
