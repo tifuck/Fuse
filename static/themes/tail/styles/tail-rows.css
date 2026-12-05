@@ -73,7 +73,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* ---- marks in the gutter: a tick for a notice, a chevron for a line that opens ---- */
   & .chat-notice { display: block !important; margin: 0.15rem 0 !important; padding: 0 !important; border: 0 !important; background: none !important; list-style: none !important; }
   & .chat-notice[hidden] { display: none !important; }
-  & .chat-notice-line, & .chat-compact-mark, & .chat-compact-banner > summary {
+  & .chat-notice-line, & .chat-compact-mark {
     display: flex !important; flex-flow: row nowrap !important; align-items: center; gap: 0 !important; min-height: var(--tl-row); margin: 0 !important; padding: 0 0.5rem 0 0 !important;
     border: 0 !important; border-radius: var(--tl-r); background: none !important; color: var(--mute) !important; font: inherit !important; font-size: var(--tl-fs) !important; text-indent: 0 !important; list-style: none !important; white-space: nowrap;
   }
@@ -85,31 +85,22 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-notice.is-live .chat-notice-line.is-current { color: var(--mist) !important; }
   & .chat-notice.is-live .chat-notice-line.is-current::before { height: 12px !important; background: var(--status-live) !important; animation: tail-pulse 1.1s ease-in-out infinite !important; }
   & .chat-compact-mark { margin: 0.5rem 0 !important; }
-  & :is(.chat-compact-mark, .chat-compact-banner > summary) > strong { flex: none; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); font-weight: 500 !important; font-size: inherit !important; text-transform: none !important; letter-spacing: 0 !important; }
-  & :is(.chat-compact-mark, .chat-compact-banner > summary) > span { min-width: 0; margin-left: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-size: inherit !important; }
+  & .chat-compact-mark > strong { flex: none; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); font-weight: 500 !important; font-size: inherit !important; text-transform: none !important; letter-spacing: 0 !important; }
+  & .chat-compact-mark > span { min-width: 0; margin-left: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-size: inherit !important; }
   /* A compaction is a break in the transcript: the row runs out into a rule. */
-  & :is(.chat-compact-mark, .chat-compact-banner > summary)::after { content: "" !important; flex: 1 1 1rem; min-width: 1rem; height: 0; margin: 0 0 0 1rem; border: 0; border-top: 1px solid var(--line); background: none; transform: none; }
-  & .chat-compact-banner { display: block !important; margin: 0.5rem 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; }
-  & .chat-compact-banner > summary { cursor: pointer; }
-  & .chat-compact-banner > summary::-webkit-details-marker { display: none; }
-  & .chat-compact-banner > summary:hover { background: var(--tl-soft) !important; }
-  & .chat-compact-banner > summary:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
-  & .chat-compact-banner > summary::before,
+  & .chat-compact-mark::after { content: "" !important; flex: 1 1 1rem; min-width: 1rem; height: 0; margin: 0 0 0 1rem; border: 0; border-top: 1px solid var(--line); background: none; transform: none; }
   & li.chat-step.is-console-group:not(.is-console-agents) > .chat-step-main > .chat-step-head > .chat-step-toggle::before,
   & details.chat-citations > summary::before {
     content: "" !important; flex: none; box-sizing: border-box; width: 6px !important; height: 6px !important; margin: 0 calc((var(--tl-g) - 6px) / 2) !important;
     border: solid var(--tl-dim) !important; border-width: 0 1.5px 1.5px 0 !important; border-radius: 0 !important; background: none !important; font-size: 0 !important;
     transform: translateX(-1px) rotate(-45deg) !important; transition: transform var(--dur-1) var(--ease-snap);
   }
-  & .chat-compact-banner[open] > summary::before,
   & li.chat-step.is-console-group.is-console-expanded:not(.is-console-agents) > .chat-step-main > .chat-step-head > .chat-step-toggle::before,
   & li.chat-step.is-console-live-think[data-think-mode="expanded"] > .chat-step-main > .chat-step-head > .chat-step-toggle::before,
   & details.chat-citations[open] > summary::before { transform: translateY(-1.5px) rotate(45deg) !important; }
-  & .chat-compact-handoff { display: block !important; max-width: 92ch; margin: 0 !important; padding: 0.15rem 0.5rem 0.4rem var(--tl-g) !important; border: 0 !important; background: none !important; color: var(--mute) !important; }
+  /* A compaction's handoff opens the session: drawn on the prompt's surface. */
+  & .chat-compact-handoff { display: block !important; margin: 0.9rem 0 0.5rem !important; padding: 0.3rem 0.5rem 0.4rem var(--tl-g) !important; border: 0 !important; border-radius: var(--tl-r) !important; background: var(--raise) !important; }
   & .chat-compact-handoff::before { content: none !important; }
-  & .chat-compact-handoff > :is(h1, h2, h3, h4) { margin: 0.3rem 0 0.1rem !important; padding: 0 !important; border: 0 !important; color: color-mix(in srgb, var(--mist) 80%, var(--ink)) !important; font-size: inherit !important; font-weight: 600 !important; text-transform: none !important; letter-spacing: 0 !important; }
-  & .chat-compact-handoff > :is(h1, h2, h3, h4)::before { content: none !important; }
-  & .chat-compact-handoff > p { margin: 0 0 0.3rem !important; color: inherit !important; }
 
   /* ---- a failed request: a surface on the text column, red at its left edge ---- */
   & p.chat-error {

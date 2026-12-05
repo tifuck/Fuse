@@ -211,6 +211,8 @@ function initState() {
   S.contextRecountAt = 0;
   S.compacting = false;
   S.compactingRequest = false;
+  // This chat's own auto-compact choice ({auto, at}; null: the settings').
+  S.threadAuto = null;
   S.titleRegenRequest = false;
   S.contextWarned = false;
   S.contextAlertHidden = false;

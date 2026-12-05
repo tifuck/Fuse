@@ -86,17 +86,14 @@ function workHeadHtml(title, note) {
     return `<header class="chat-work-head"><span>${deps.escapeHtml(title)}</span>${note ? `<small>${deps.escapeHtml(note)}</small>` : ""}</header>`;
   }
 
+// A compaction with its handoff opens a fresh session: the handoff as the
+// model reads it is the first message, with nothing around it.
 function compactionMarkHtml(text, summary) {
     const body = String(text || "").trim();
-    const title = body.startsWith("Context pruned") ? "Context pruned" : "Context compacted";
+    const title = /^(Context pruned|Pruned\b)/.test(body) ? "Context pruned" : "Context compacted";
     const handoff = String(summary || "").trim();
     if (title === "Context compacted" && handoff) {
-      return (
-        `<details class="chat-compact-banner" data-compaction open>` +
-        `<summary><strong>Compaction</strong><span>Handoff sent to the model</span></summary>` +
-        `<div class="chat-compact-handoff chat-md">${deps.renderMarkdown(handoff, false, [])}</div>` +
-        `</details>`
-      );
+      return `<div class="chat-compact-handoff chat-md" data-compaction>${deps.renderMarkdown(handoff, false, [])}</div>`;
     }
     const detail = body.startsWith(title) ? body.slice(title.length).replace(/^[.\s]+/, "") : body;
     return `<p class="chat-compact-mark" data-compaction><strong>${deps.escapeHtml(title)}</strong>${detail ? `<span>${deps.escapeHtml(detail)}</span>` : ""}</p>`;

@@ -383,7 +383,11 @@ function updateAssistant(article, msg, live) {
       if (!part || !part.type) return [];
       if (isNotice(part)) return showNotices && segmentIndex >= noticeFrom && part.text ? [{ type: "notice", segmentIndex, text: part.text }] : [];
       if (part.type === "marker") {
-        return [{ type: "marker", segmentIndex, text: part.text || "", kind: part.kind || "compaction", summary: part.summary || "" }];
+        // A compaction shows only its handoff, as the first message of the
+        // new session; a prune or a compaction without one shows nothing.
+        const kind = part.kind || "compaction";
+        if (kind === "prune" || (kind === "compaction" && !part.summary)) return [];
+        return [{ type: "marker", segmentIndex, text: part.text || "", kind, summary: part.summary || "" }];
       }
       if (part.type === "delivery") return part.text ? [{ type: "delivery", segmentIndex, text: part.text }] : [];
       if (part.type === "tool") {

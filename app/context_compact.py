@@ -236,6 +236,11 @@ def parse_state(raw) -> dict:
         "warn_ratio": _clamp_ratio(data.get("warn_ratio"), cfg.warn_ratio),
         "auto_ratio": _clamp_ratio(data.get("auto_ratio"), cfg.auto_ratio),
         "keep_tail": _keep_tail_value(data.get("keep_tail"), cfg.keep_tail),
+        # The user's own auto-compact choice for this chat (context menu);
+        # None follows the server's settings. "auto"/"auto_ratio" above only
+        # ever echoed those settings, so they cannot tell a choice apart.
+        "auto_compact": data["auto_compact"] if isinstance(data.get("auto_compact"), bool) else None,
+        "auto_compact_at": auto_compact_at(data.get("auto_compact_at")),
         "window_override": _positive_int(data.get("window_override")),
         # Model and reasoning effort of the newest turn a wake turn may continue.
         "effort": _turn_effort(data.get("effort")),
@@ -243,6 +248,24 @@ def parse_state(raw) -> dict:
         # hash, so a Redo that brings the same row back keeps its larger cap.
         "undone_auto": _undone_auto_rows(data.get("undone_auto")),
     }
+
+AUTO_AT_MIN, AUTO_AT_MAX = 0.5, 0.95
+
+
+def auto_compact_at(value) -> float | None:
+    """A chat's own auto-compact threshold, or None when unset or out of range."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not AUTO_AT_MIN <= value <= AUTO_AT_MAX:
+        return None
+    return round(float(value), 2)
+
+
+def auto_compact(state: dict | None) -> tuple[bool, float]:
+    """Whether auto-compact is on for a chat, and the share of its window it runs at."""
+    cfg = config()
+    state = state or {}
+    enabled = state.get("auto_compact")
+    return (cfg.auto if not isinstance(enabled, bool) else enabled), (auto_compact_at(state.get("auto_compact_at")) or cfg.auto_ratio)
+
 
 UNDONE_AUTO_MAX = 20
 
@@ -788,6 +811,7 @@ STRATEGIES: dict[str, CompactionStrategy] = {
 COMPACTED_KINDS = ("summarize", "truncate", "rolling")
 
 SUMMARY_FALLBACK_NOTICE = "Context summary failed; continuing from a shorter truncated handoff."
+COMPACT_CANCELLED_NOTICE = "Compaction cancelled; this reply continues without it."
 
 
 def summary_fell_back(requested: str | None, used: str | None) -> bool:
@@ -926,10 +950,10 @@ def compaction_marker_text(line: str) -> str:
 def compact_handoff_event(summary: str) -> dict:
     """SSE notice carrying the handoff the model actually receives next.
 
-    The summary is the new session prompt. The UI replaces everything before
-    this event with an expandable banner of that text.
+    The handoff (handoff_text) is the new session prompt. The UI replaces
+    everything before this event with that text, as the model reads it.
     """
-    body = (summary or "").strip()[:MAX_SUMMARY_CHARS]
+    body = (summary or "").strip()[:MAX_SUMMARY_CHARS + len(COMPACT_PREAMBLE) + PIN_CAP + len(PIN_HEADER)]
     return {
         "fuse": {
             "event": "notice",
@@ -1077,6 +1101,16 @@ def split_recent(messages: list | None, budget: int) -> tuple[list[dict], list[d
     if cut >= len(rows):
         return rows, []
     return rows[:cut], rows[cut:]
+
+def handoff_text(messages: list | None) -> str:
+    """The handoff row as the model reads it: the notice, the summary and any
+    pinned assignment. The UI shows this in place of the turns it replaced."""
+    for msg in messages or []:
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            text = _plain_text(msg.get("content"))
+            if is_compact_preamble(text):
+                return scrub_retired_preamble(text).strip()
+    return ""
 
 def prior_handoff(messages: list | None) -> str:
     for msg in messages or []:

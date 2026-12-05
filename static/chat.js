@@ -1091,6 +1091,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.viewCursor = 0;
     S.threadWatermark = 0;
     S.contextCut = null;
+    S.threadAuto = null;
     // The queue belongs to the thread it was typed in (persisted under that
     // thread's key); never let it drain into the next chat.
     S.acceptedQueueCommands = new Set();
@@ -1234,6 +1235,11 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (S.contextPop) {
     S.contextPop.addEventListener("click", (event) => {
       if (event.target.closest("[data-context-pop-compact]")) context.runCompact("");
+      if (event.target.closest("[data-context-pop-cancel]")) context.cancelCompact();
+    });
+    S.contextPop.addEventListener("change", (event) => {
+      if (!event.target.closest("[data-context-pop-auto], [data-context-pop-at]")) return;
+      context.saveAutoCompact(S.contextPop.querySelector("[data-context-pop-auto]").checked, S.contextPop.querySelector("[data-context-pop-at]").value);
     });
   }
 

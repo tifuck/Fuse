@@ -1549,7 +1549,7 @@ def roots_summary(user_id: int, thread_id: int) -> dict:
         (int(thread_id), int(user_id)),
     )
     hosts = db.fetchall(
-        "SELECT id, alias, default_cwd, agent_os, disabled FROM user_hosts WHERE user_id=? ORDER BY alias",
+        "SELECT id, alias, default_cwd, agent_os, disabled FROM user_hosts WHERE user_id=? ORDER BY sort_order, alias",
         (int(user_id),),
     )
     machines = []

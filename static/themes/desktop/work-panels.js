@@ -169,13 +169,10 @@ function compactionMarkHtml(text, summary) {
     const handoff = String(summary || "").trim();
     // Said as what happened to the chat, not by its internal name.
     const SUMMARIZED = "Summarized the earlier conversation to free up context";
+    // With its handoff it opens a fresh session: the handoff as the model
+    // reads it is the first message, with nothing around it.
     if (title === "Context compacted" && handoff) {
-      return (
-        `<details class="chat-compact-banner" data-compaction open>` +
-        `<summary><span>${SUMMARIZED}</span></summary>` +
-        `<div class="chat-compact-handoff chat-md">${deps.renderMarkdown(handoff, false, [])}</div>` +
-        `</details>`
-      );
+      return `<div class="chat-compact-handoff chat-md" data-compaction>${deps.renderMarkdown(handoff, false, [])}</div>`;
     }
     const pruned = body.match(/^Pruned (\d+) old tool outputs?\b/);
     const said = pruned ? `Trimmed ${pruned[1]} old tool output${pruned[1] === "1" ? "" : "s"} to free up context`

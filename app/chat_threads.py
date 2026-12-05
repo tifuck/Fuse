@@ -412,6 +412,8 @@ def _open_fields(data, row, state, meter, preamble, messages) -> None:
         "auto_ratio": state.get("auto_ratio"),
         "keep_tail": state.get("keep_tail"),
         "window_override": state.get("window_override"),
+        "auto_compact": state.get("auto_compact"),
+        "auto_compact_at": state.get("auto_compact_at"),
         "cache": cache_watch.public(state.get("cache")),
         "pool": pool_badge.public(row["user_id"], state.get("pool")),
         "checkpoints": [
@@ -1686,7 +1688,7 @@ _PROJECT_SIDEBAR_SQL = f"""
     WHERE p.user_id=?
 """
 def list_sidebar_projects(user_id: int, conn=None) -> list[dict]:
-    sql = _PROJECT_SIDEBAR_SQL + " ORDER BY h.alias, p.name"
+    sql = _PROJECT_SIDEBAR_SQL + " ORDER BY h.sort_order, h.alias, p.name"
     rows = conn.execute(sql, (user_id,)).fetchall() if conn is not None else db.fetchall(sql, (user_id,))
     return [_project_sidebar_view(row) for row in rows]
 def search_projects(user_id: int, q: str) -> list[dict]:
@@ -1696,7 +1698,7 @@ def search_projects(user_id: int, q: str) -> list[dict]:
     match = ("(LOWER(p.name) LIKE ? ESCAPE '\\' OR LOWER(IFNULL(p.remote_path,'')) LIKE ? ESCAPE '\\'"
              " OR LOWER(IFNULL(h.alias,'')) LIKE ? ESCAPE '\\')")
     rows = db.fetchall(
-        _PROJECT_SIDEBAR_SQL + f" AND {' AND '.join(match for _ in words)} ORDER BY h.alias, p.name LIMIT 50",
+        _PROJECT_SIDEBAR_SQL + f" AND {' AND '.join(match for _ in words)} ORDER BY h.sort_order, h.alias, p.name LIMIT 50",
         (user_id, *(arg for word in words for arg in (_like(word),) * 3)),
     )
     return [_project_sidebar_view(row) for row in rows]

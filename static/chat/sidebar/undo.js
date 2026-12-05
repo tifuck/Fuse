@@ -168,6 +168,9 @@ export function createUndo(ctx) {
       composer.resizeInput();
       composer.syncEmptyComposer();
     }
+    // Nothing after the handoff yet: undo the compaction itself.
+    const cut = S.contextCut;
+    if (times === 1 && cut && !cut.include && S.messages.at(-1)?.id === cut.id) return undoCompaction();
     const draft = S.input.value;
     const draftVersion = S.composerVersion;
     const marks = artifacts.versionMarks();
@@ -249,6 +252,36 @@ export function createUndo(ctx) {
       composer.syncComposer();
       sync.syncStatus();
       if (gen === S.generation && !S.streaming) turns.drainQueue();
+    }
+  }
+
+    // Drops the latest compaction: the chat shows (and replays) the turns its
+  // handoff replaced again. The transcript itself never changed.
+  async function undoCompaction() {
+    const origin = S.currentId;
+    S.sending = true;
+    composer.syncComposer();
+    try {
+      await sync.flushPending();
+      if (origin !== S.currentId) return;
+      const data = await net.api("/chat/threads/" + origin + "/compact/undo", {
+        method: "POST",
+        body: JSON.stringify({ expected_revision: S.serverRevision }),
+      });
+      if (origin !== S.currentId) return;
+      if (data && data.thread) sync.acceptThread(data.thread);
+      S.historyRevision = S.serverRevision;
+      saveHistoryStacks();
+      picker.setHint("Compaction undone.");
+    } catch (error) {
+      if (origin === S.currentId) {
+        await sync.reconcileThread().catch(() => {});
+        sync.showFailure("Could not undo the compaction", error);
+      }
+    } finally {
+      S.sending = false;
+      composer.syncComposer();
+      sync.syncStatus();
     }
   }
 

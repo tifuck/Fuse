@@ -371,6 +371,41 @@ async def _persist_checkpoint_later(key, apply, **kwargs) -> None:
         logger.error("Compaction checkpoint for thread %s was never persisted; the next turn re-summarizes", key[1])
 
 
+# Compaction summaries in flight, by (user id, thread pk): the user may cancel
+# one from the context menu (cancel_compaction). Runs and requests share one
+# process (start.sh runs a single worker), so a dict reaches every one.
+_COMPACTIONS: dict = {}
+
+
+class CompactionCancelled(Exception):
+    """The user cancelled this compaction; nothing was compacted."""
+
+
+async def cancellable_compaction(key, awaitable):
+    """Await a compaction's summary so cancel_compaction can stop it. Raises
+    CompactionCancelled for that cancel; any other cancellation propagates."""
+    task = asyncio.ensure_future(awaitable)
+    if key:
+        _COMPACTIONS[key] = task
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if task.cancelled() and not asyncio.current_task().cancelling():
+            raise CompactionCancelled from None
+        raise
+    finally:
+        if key and _COMPACTIONS.get(key) is task:
+            _COMPACTIONS.pop(key, None)
+
+
+def cancel_compaction(user_id: int, pk: int) -> bool:
+    task = _COMPACTIONS.get((user_id, pk))
+    if task is None or task.done():
+        return False
+    task.cancel()
+    return True
+
+
 async def _compact_current(
     current_messages: list[dict],
     *,
@@ -389,7 +424,10 @@ async def _compact_current(
     run_id: str | None = None,
     agent: dict | None = None,
     strategy: str | None = None,
+    auto_ratio: float | None = None,
 ) -> tuple[list[dict], dict, str | None]:
+    """Returns (transcript, meter, kind); kind is None when nothing was
+    compacted and "cancelled" when the user cancelled the summary."""
     from . import chat_history, chat_store as store
 
     cfg = context_meter.config()
@@ -419,7 +457,7 @@ async def _compact_current(
     # re-sent verbatim after the handoff, so the request ends on a user row.
     dropped, kept = ctxmod.split_trailing_users(source, snap["limit"])
     can_summarize = bool(dropped) and ctxmod.compactable_transcript(source, provider=True) and (
-        trigger != "auto" or context_meter.should_compact(snap["used"], snap["limit"])
+        trigger != "auto" or context_meter.should_compact(snap["used"], snap["limit"], auto_ratio=auto_ratio)
     )
     focus = _compact_focus(instructions, is_child=is_child, agent=agent)
     checkpoint = None
@@ -436,21 +474,27 @@ async def _compact_current(
                     cache_key=f"run:{run_id}" if is_child and run_id else (f"thread:{thread_id}" if thread_id else None),
                 )
 
-        checkpoint = await _touch_run_while(
-            run_id,
-            ctxmod.build_checkpoint(
-                dropped,
-                strategy=strategy,
-                instructions=focus,
-                trigger=trigger,
-                summarize=_sum,
-                tokens_before=snap["used"],
-                provider=True,
-                keep_tail=cfg.keep_tail,
-                head=dropped,
-                tail=kept,
-            ),
-        )
+        try:
+            checkpoint = await cancellable_compaction(
+                (user["id"], thread_id) if thread_id and not is_child else None,
+                _touch_run_while(
+                    run_id,
+                    ctxmod.build_checkpoint(
+                        dropped,
+                        strategy=strategy,
+                        instructions=focus,
+                        trigger=trigger,
+                        summarize=_sum,
+                        tokens_before=snap["used"],
+                        provider=True,
+                        keep_tail=cfg.keep_tail,
+                        head=dropped,
+                        tail=kept,
+                    ),
+                ),
+            )
+        except CompactionCancelled:
+            return current_messages, snap, "cancelled"
     if checkpoint:
         if checkpoint.get("strategy") != "rolling":
             from . import code_mode
@@ -1023,12 +1067,18 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # (chat_generation.cache_watch).
         # The pool account that served the chat last (sources.pool_badge).
         cache_prior = pool_prior = None
+        # The chat's own auto-compact choice (context menu); a subagent keeps
+        # the settings' default so it can always finish inside its window.
+        auto_on = auto_at = None
+        # Set once the user cancels an auto-compact: the run does not start another.
+        compact_skip = {"on": False}
         if not is_child and thread_id:
             try:
                 from .chat_checkpoint import load_compaction
 
                 stored_state = await asyncio.to_thread(load_compaction, user["id"], thread_id) or {}
                 cache_prior, pool_prior = stored_state.get("cache"), stored_state.get("pool")
+                auto_on, auto_at = ctxmod.auto_compact(stored_state)
             except Exception:
                 logger.exception("Could not load the prompt-cache probe")
         cache_warned = cache_watch.warned(cache_prior, run_id)
@@ -1202,7 +1252,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         if context_meter.should_auto_compact(
             # Boot measures the exact payload about to be sent, not a
             # transient mid-turn estimate; the spike guard does not apply.
-            boot["used"], boot["limit"], estimated=False, prior_used=prior_used
+            boot["used"], boot["limit"], estimated=False, prior_used=prior_used,
+            auto_ratio=auto_at, enabled=auto_on,
         ):
             yield _sse(context_meter.context_event({**boot, "compacting": True}, phase="compacting"))
             await _drain_meter_saves(meter_saves)
@@ -1225,9 +1276,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 run_id=run_id,
                 agent=agent,
                 strategy=compact_strategy,
+                auto_ratio=auto_at,
             )
             real = kind in ctxmod.COMPACTED_KINDS
             compacted_this_turn = real
+            if kind == "cancelled":
+                compact_skip["on"] = True
+                yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
             boot["standing"] = True
             if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                 yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
@@ -1236,7 +1291,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 last_round_usage = {}
                 current["messages"] = transcript
                 yield _sse(context_meter.context_event({**boot, "compacting": False}, phase="compacted"))
-                yield _sse(ctxmod.compact_handoff_event(ctxmod.prior_handoff(current_messages)))
+                yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(current_messages)))
             else:
                 yield _sse(context_meter.context_event(boot, phase="update"))
             _persist_meter(boot)
@@ -1343,8 +1398,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             preflight = await asyncio.to_thread(_live_meter)
             if (context_meter.should_auto_compact(
                     preflight["used"], preflight["limit"],
-                    estimated=False, prior_used=prior_used)
-                    and last_compact_used is None):
+                    estimated=False, prior_used=prior_used, auto_ratio=auto_at, enabled=auto_on)
+                    and last_compact_used is None and not compact_skip["on"]):
                 yield _sse(context_meter.context_event({**preflight, "compacting": True}, phase="compacting"))
                 before_compact_used = preflight["used"]
                 await _drain_meter_saves(meter_saves)
@@ -1352,13 +1407,16 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     transcript, request=request, user=user, model=model,
                     type_id=src_type or src_type_guess, trigger="auto", thread_id=thread_id,
                     tools=current.get("tools"), override=preflight["limit"], is_child=is_child,
-                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy)
+                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy, auto_ratio=auto_at)
                 if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
+                if kind == "cancelled":
+                    compact_skip["on"] = True
+                    yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
                 if kind in ctxmod.COMPACTED_KINDS:
                     refresh_prompt()
                     last_compact_used = preflight["used"] if preflight["used"] >= int(before_compact_used * 0.95) else None
-                    yield _sse(ctxmod.compact_handoff_event(ctxmod.prior_handoff(current_messages)))
+                    yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(current_messages)))
                 yield _sse(context_meter.context_event(preflight, phase="compacted" if kind in ctxmod.COMPACTED_KINDS else "update"))
                 _persist_meter(preflight)
                 await persist_jobs()
@@ -2069,7 +2127,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # Full provider payload, not a UI-preview growth estimate.
                     estimated=False,
                     prior_used=prior_used,
-                )
+                    auto_ratio=auto_at,
+                    enabled=auto_on,
+                ) and not compact_skip["on"]
                 if (
                     do_compact
                     and last_compact_used is not None
@@ -2096,11 +2156,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         run_id=run_id,
                         agent=agent,
                         strategy=compact_strategy,
+                        auto_ratio=auto_at,
                     )
                     real = kind in ctxmod.COMPACTED_KINDS
                     compacted_this_turn = real
                     if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                         yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
+                    if kind == "cancelled":
+                        compact_skip["on"] = True
+                        yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
                     if real:
                         refresh_prompt()
                         last_round_usage = {}
@@ -2111,7 +2175,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         prior_used = tool_meter["used"]
                         tool_meter["standing"] = True
                         stored_meter = tool_meter
-                        yield _sse(ctxmod.compact_handoff_event(ctxmod.prior_handoff(current_messages)))
+                        yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(current_messages)))
                     yield _sse(context_meter.context_event(tool_meter, phase="compacted" if real else "update"))
                     _persist_meter(tool_meter)
                 if (

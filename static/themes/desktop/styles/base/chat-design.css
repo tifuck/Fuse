@@ -646,13 +646,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-backdrop]:not([dat
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-work-counts { font: calc(0.65rem * var(--chat-text-scale, 1))/1.4 var(--mono); color: var(--steel); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-mark { display: flex; flex-wrap: wrap; gap: 0.35rem 0.6rem; margin: 0.7rem 0; padding: 0.35rem 0; border-top: 1px solid color-mix(in srgb, var(--steel) 35%, transparent); color: var(--steel); font: calc(0.72rem * var(--chat-text-scale, 1))/1.45 var(--mono); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-mark strong { color: var(--brass); font-weight: 560; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner { margin: 0.7rem 0; border-top: 1px solid color-mix(in srgb, var(--steel) 35%, transparent); color: var(--steel); font: calc(0.72rem * var(--chat-text-scale, 1))/1.45 var(--mono); }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner > summary { display: flex; flex-wrap: wrap; gap: 0.35rem 0.6rem; align-items: baseline; padding: 0.45rem 0; cursor: pointer; list-style: none; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner > summary::-webkit-details-marker { display: none; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner > summary::before { content: "▸"; color: var(--brass); font-size: 0.65rem; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner[open] > summary::before { content: "▾"; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner > summary strong { color: var(--brass); font-weight: 560; letter-spacing: 0.04em; text-transform: uppercase; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-handoff { margin: 0 0 0.6rem; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-handoff { margin: 0.5rem 0 0.6rem; }
 /* A row the work strip jumped to: one accent sweep across its call text. */
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-step.is-work-highlight > .chat-step-main > .chat-step-head .chat-console-call {
   background: linear-gradient(100deg, currentColor 35%, var(--brass) 50%, currentColor 65%) no-repeat;

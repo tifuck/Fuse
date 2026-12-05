@@ -87,8 +87,13 @@ function partsRows(parts) {
   return rows;
 }
 
+// The auto-compact thresholds the context card offers (a chat's own choice,
+// context_compact.AUTO_AT_MIN..AUTO_AT_MAX).
+const AUTO_STEPS = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95];
+
 // Shared context card: built once per popover, then only its numbers are
-// updated, so the text is stable while a turn streams.
+// updated, so the text is stable while a turn streams. The main chat's card
+// (card.compact) also sets auto-compact and starts or cancels a compaction.
 function fillContextCard(pop, card) {
   if (!pop) return;
   if (!pop.querySelector("[data-ctx-used]")) {
@@ -97,8 +102,15 @@ function fillContextCard(pop, card) {
       '<p class="chat-context-pop-meter"><span data-ctx-used></span><span class="chat-context-pop-pct" data-ctx-pct></span></p></div>' +
       '<div class="chat-context-pop-bar" aria-hidden="true"><i data-ctx-bar></i></div>' +
       '<ul class="chat-context-pop-parts" data-ctx-parts></ul>' +
+      (card.compact
+        ? '<div class="chat-context-pop-auto"><label><input type="checkbox" data-context-pop-auto> Auto-compact at</label>' +
+          '<select data-context-pop-at aria-label="Auto-compact threshold"></select></div>'
+        : "") +
       '<div class="chat-context-pop-foot"><p class="chat-context-pop-note" data-ctx-note></p>' +
-      (card.compact ? '<button type="button" class="btn sm" data-context-pop-compact>Compact now</button>' : "") +
+      (card.compact
+        ? '<button type="button" class="btn sm" data-context-pop-compact>Compact now</button>' +
+          '<button type="button" class="btn sm" data-context-pop-cancel hidden>Cancel compaction</button>'
+        : "") +
       "</div>";
   }
   const ratio = Math.max(0, Math.min(1, card.ratio || 0));
@@ -118,9 +130,27 @@ function fillContextCard(pop, card) {
     list.innerHTML = html;
     list.dataset.html = html;
   }
-  pop.querySelector("[data-ctx-note]").textContent = card.autoEnabled
-    ? `Auto-compacts at ${Math.round((card.autoRatio || 0) * 100)}%`
-    : "Auto-compact is off";
+  const autoPct = Math.round((card.autoRatio || 0) * 100);
+  const note = pop.querySelector("[data-ctx-note]");
+  if (!card.compact) {
+    note.textContent = card.autoEnabled ? `Auto-compacts at ${autoPct}%` : "Auto-compact is off";
+    return;
+  }
+  note.textContent = card.compacting ? "Compacting…" : "";
+  pop.querySelector("[data-context-pop-compact]").hidden = Boolean(card.compacting);
+  pop.querySelector("[data-context-pop-cancel]").hidden = !card.compacting;
+  const box = pop.querySelector("[data-context-pop-auto]");
+  const select = pop.querySelector("[data-context-pop-at]");
+  const steps = AUTO_STEPS.includes(autoPct) ? AUTO_STEPS : [...AUTO_STEPS, autoPct].sort((a, b) => a - b);
+  const options = steps.map((pct) => `<option value="${pct}">${pct}%</option>`).join("");
+  if (select.dataset.options !== options) {
+    select.innerHTML = options;
+    select.dataset.options = options;
+  }
+  // A control the user is working with keeps what they picked.
+  if (document.activeElement !== box) box.checked = Boolean(card.autoEnabled);
+  if (document.activeElement !== select) select.value = String(autoPct);
+  select.disabled = !card.autoEnabled;
 }
 
 // The chat whose recount is pending (false: none).
@@ -259,8 +289,10 @@ export function createContext(ctx) {
     const used = baseUsed + draftTokens;
     const windowSize = fromLive && S.liveMeter.limit ? Number(S.liveMeter.limit) || limit : limit;
     const ratio = windowSize ? used / windowSize : 0;
-    const warnRatio = Number(S.liveMeter && S.liveMeter.warn_ratio) || Number(S.compactCfg.warn_ratio) || 0.8;
-    const autoRatio = Number(S.liveMeter && S.liveMeter.auto_ratio) || Number(S.compactCfg.auto_ratio) || 0.9;
+    // The chat's own auto-compact choice outranks the server's settings.
+    const own = S.threadAuto || {};
+    const autoRatio = Number(own.at) || Number(S.liveMeter && S.liveMeter.auto_ratio) || Number(S.compactCfg.auto_ratio) || 0.9;
+    const warnRatio = Math.min(autoRatio, Number(S.liveMeter && S.liveMeter.warn_ratio) || Number(S.compactCfg.warn_ratio) || 0.8);
     const warn = ratio >= warnRatio;
     const auto = ratio >= autoRatio;
     return {
@@ -278,7 +310,8 @@ export function createContext(ctx) {
       auto,
       warn_ratio: warnRatio,
       auto_ratio: autoRatio,
-      auto_enabled: S.liveMeter && typeof S.liveMeter.auto_enabled === "boolean" ? S.liveMeter.auto_enabled : S.compactCfg.auto !== false,
+      auto_enabled: typeof own.auto === "boolean" ? own.auto
+        : S.liveMeter && typeof S.liveMeter.auto_enabled === "boolean" ? S.liveMeter.auto_enabled : S.compactCfg.auto !== false,
       strategy: (S.liveMeter && S.liveMeter.strategy) || S.compactCfg.strategy,
       compacting: S.compacting || Boolean(S.liveMeter && S.liveMeter.compacting),
       parts: S.liveMeter && S.liveMeter.parts && typeof S.liveMeter.parts === "object" ? S.liveMeter.parts : null,
@@ -495,7 +528,7 @@ export function createContext(ctx) {
     // Shown once; while it shows, its number keeps up.
     if (!S.contextWarned || (S.contextAlert && !S.contextAlert.hidden)) {
       S.contextWarned = true;
-      showContextAlert(`Context is ${pct}% full. Compaction starts at ${autoPct}%.`);
+      showContextAlert(snap.auto_enabled ? `Context is ${pct}% full. Compaction starts at ${autoPct}%.` : `Context is ${pct}% full. Auto-compact is off.`);
     }
   }
 
@@ -529,6 +562,7 @@ export function createContext(ctx) {
       fillContextCard(S.contextPop, {
         used: snap.used, limit: snap.limit, ratio, rows: occupancyRows(snap), warn: snap.warn, auto: snap.auto,
         autoEnabled: snap.auto_enabled, autoRatio: snap.auto_ratio, compact: true,
+        compacting: Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)),
       });
     }
     maybeContextWarn(snap);
@@ -551,8 +585,8 @@ export function createContext(ctx) {
     if (!net.requireLive()) return;
     const id = S.currentId;
     S.compactingRequest = id;
+    // An open context card stays open: it now offers Cancel compaction.
     syncContextMeter();
-    closeContextPop();
     picker.holdHint("compact", "Compacting context · summarizing " + formatTokens(contextSnapshot().used) + " tokens, this can take a few minutes…");
     try {
       const data = await net.api("/chat/threads/" + id + "/compact", {
@@ -570,7 +604,7 @@ export function createContext(ctx) {
       const meter = data && data.thread && data.thread.compaction && data.thread.compaction.meter;
       if (here && meter) acceptMeter(meter);
       if (data && data.compacted === false) {
-        picker.releaseHint("compact", "Not enough history to compact yet.");
+        picker.releaseHint("compact", data.reason === "cancelled" ? "Compaction cancelled." : "Not enough history to compact yet.");
       } else {
         const shown = meter || (here ? contextSnapshot() : null);
         picker.releaseHint("compact", shown ? "Context compacted · " + formatTokens(shown.used) + " / " + formatTokens(shown.limit) + " tokens." : "Context compacted.");
@@ -587,6 +621,48 @@ export function createContext(ctx) {
       if (S.compactingRequest === id) S.compactingRequest = false;
       syncContextMeter();
     }
+  }
+
+    // Stops this chat's compaction in flight: a manual one (its request then
+  // answers "cancelled") or an auto-compact in the running reply, which goes
+  // on without compacting.
+  async function cancelCompact() {
+    const id = S.currentId;
+    if (!id || !net.requireLive()) return;
+    try {
+      const data = await net.api("/chat/threads/" + id + "/compact/cancel", { method: "POST", body: "{}" });
+      if (!data || !data.cancelled) picker.setHint("No compaction is running.");
+      else if (S.compactingRequest !== id) picker.setHint("Compaction cancelled.");
+    } catch (error) {
+      sync.showFailure("Could not cancel the compaction", error);
+    }
+  }
+
+    // The chat's own auto-compact choice, from the context card.
+  async function saveAutoCompact(auto, pct) {
+    const id = S.currentId;
+    if (!id || !net.requireLive()) return;
+    const before = S.threadAuto;
+    const at = Math.round(Number(pct)) / 100;
+    S.threadAuto = { auto: Boolean(auto), at };
+    syncContextMeter();
+    try {
+      const data = await net.api("/chat/threads/" + id + "/compaction", {
+        method: "POST",
+        body: JSON.stringify({ auto: Boolean(auto), at }),
+      });
+      if (id === S.currentId) S.threadAuto = { auto: data.auto_compact, at: data.auto_compact_at };
+    } catch (error) {
+      if (id === S.currentId) S.threadAuto = before;
+      sync.showFailure("Could not save the auto-compact setting", error);
+    }
+    syncContextMeter();
+  }
+
+    // A thread snapshot's compaction block carries the chat's own choice.
+  function acceptAutoCompact(compaction) {
+    if (!compaction || typeof compaction !== "object") return;
+    S.threadAuto = { auto: compaction.auto_compact ?? null, at: compaction.auto_compact_at ?? null };
   }
 
     function queueContextMeter() {
@@ -614,6 +690,9 @@ export function createContext(ctx) {
     queueContextMeter,
     recountLocalContext,
     runCompact,
+    cancelCompact,
+    saveAutoCompact,
+    acceptAutoCompact,
     syncContextMeter,
     warnTextOnlyModel,
     estimateChars,
