@@ -303,7 +303,9 @@
           resolve();
         },
         success(param) { send(planId, param); },
-        fail: failed,
+        // A failed invisible check is followed by the slider popup: the
+        // attempt goes on; onClose or onError ends it.
+        fail() {},
         onError: failed,
         // The slider popup closed without an answer.
         onClose() {
