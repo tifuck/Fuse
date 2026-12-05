@@ -333,8 +333,16 @@ when run_code cannot run (busy, a dead or unstarted runner, no sandbox): the
 error tells it to call run_code again or stop and tell the user
 (`code_mode._instead`), never to use direct tools. Both forms of the
 section state what a step costs (`_CODE_COST`: a round trip, while calls inside
-a snippet are nearly free) and what to return and keep in the REPL
-(`_CODE_KEEP`). Facts (how to write the code, a value's limits, that names
+a snippet are nearly free) and what to return, name once and keep in the REPL
+(`_CODE_KEEP`), and end in a two-step example (`_CODE_EXAMPLE`, then `_CODE_EXAMPLE_NEXT` or, for an agent that
+may not write, `_CODE_EXAMPLE_NEXT_READ`): small models copy the example nearly token for token, so it names a
+path and a helper once, keeps what it read, and reuses them in a second snippet that does the next work. Its
+names differ from the eval's seeds. The code-only form leaves to the description what that already says (what
+comes back, preview, a picture's read), puts the edit-with-its-check rule in a bullet of its own (inside another
+bullet the dev model sent every edit alone) and takes `_BATCH_ONLY` for its direct calls. A result lists the
+top-level names its run left in the chat's REPL (`[Fuse: kept for later snippets: …]`, `_run_notes`, the newest
+`KEPT_SHOWN`): without it the dev model declared a path or a helper again in 8 of 9 follow-up snippets, with it
+in 1 of 10 (`reuse-names`, 2026-12-05); the prompt change alone moved nothing there. Facts (how to write the code, a value's limits, that names
 stay, the timeout) are run_code's description's and strategy the section's,
 each said once. With code mode the session paragraph's several-hosts line
 (`chat_prompts._several_hosts`, apart from `session_frame`, which the runtime
