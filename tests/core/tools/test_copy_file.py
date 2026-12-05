@@ -334,3 +334,24 @@ def test_a_link_to_the_source_on_its_own_host_is_the_source(lab):
     text, rec = copy(lab, lab.box, path="x.bin", to_host="box", to_path="link.bin")
 
     assert "is the source file itself" in text and lab.box.fs.read(f"{ROOT}/x.bin") == b"x"
+
+
+def test_a_screenshot_on_another_host_is_read_in_place(lab):
+    """read_file with host reads an image on any connected host, outside its root once approved: no copy needed."""
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (30, 10), "blue").save(out, format="PNG")
+    lab.pc2.fs.write("/home/dev/Pictures/shot.png", out.getvalue())
+    g, user = gate(lab, "allow")
+
+    text, rec = asyncio.run(workspace.execute(
+        "read_file", json.dumps({"path": "/home/dev/Pictures/shot.png", "host": "pc2"}), user_id=lab.uid,
+        bound_host_id=lab.box.host_id, bound_cwd=ROOT, gate=g))
+
+    assert rec["status"] == "done", text
+    assert rec["host"] == "pc2" and (rec["image"]["width"], rec["image"]["height"]) == (30, 10)
+    assert [e for e in user.events if e.get("status") == "pending"]  # outside pc2's root: one card
+    assert not [op for op, _ in lab.pc2.connector.calls if op == "write_binary"]
