@@ -19,6 +19,7 @@ function baseVerb(name, trace) {
     if (name === "read_file") return deps.ccImageRead(trace) ? "View" : "Read";
     if (name === "list_dir") return "List";
     if (name === "write_file") return "Write";
+    if (name === "copy_file") return "Copy";
     if (name === "search_replace") return "Update";
     if (name === "run_terminal_command") return "Bash";
     if (name === "monitor") return "Monitor";

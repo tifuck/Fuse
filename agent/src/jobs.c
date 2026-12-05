@@ -15,6 +15,7 @@
 #include "net.h"
 #include "outq.h"
 #include "pty.h"
+#include "xfer.h"
 
 struct job g_jobs[MAX_JOBS];
 
@@ -263,19 +264,22 @@ static void handle_job_impl(struct tls *t, cJSON *msg) {
         return;
     }
     if (strcmp(op, "read_binary") == 0) {
-        cJSON *off = cJSON_GetObjectItemCaseSensitive(msg, "offset");
-        cJSON *lim = cJSON_GetObjectItemCaseSensitive(msg, "limit");
-        if ((off && (!cJSON_IsNumber(off) || !(off->valuedouble >= 0 && off->valuedouble <= BINARY_FILE_MAX) || off->valuedouble != off->valueint)) ||
-            (lim && (!cJSON_IsNumber(lim) || !(lim->valuedouble >= 1 && lim->valuedouble <= BINARY_CHUNK_MAX) || lim->valuedouble != lim->valueint))) {
+        int64_t off = 0, lim = BINARY_CHUNK_MAX;
+        if (json_int64(msg, "offset", 0, BINARY_FILE_MAX, &off) < 0 || json_int64(msg, "limit", 1, BINARY_CHUNK_MAX, &lim) < 0) {
             send_res(t, id, 0, 1, "", "", "invalid binary offset or limit");
             return;
         }
-        char *js = read_binary(json_cstr(msg, "path", ""), off ? off->valueint : 0, lim ? lim->valueint : BINARY_CHUNK_MAX);
+        char *js = read_binary(json_cstr(msg, "path", ""), off, (int)lim);
         if (!js) send_res(t, id, 0, 1, "", strerror(errno), "read_binary failed");
         else {
             send_res(t, id, 1, 0, js, "", "");
             free(js);
         }
+        return;
+    }
+    if (strcmp(op, "write_binary") == 0) {
+        /* Not under the write/replace mutex: each transfer has its own. */
+        write_binary_op(t, id, msg);
         return;
     }
     if (strcmp(op, "read") == 0) {

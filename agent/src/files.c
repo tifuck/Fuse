@@ -1,6 +1,7 @@
 /* Fuse connector: read-side filesystem ops (paths, text/binary reads, listings). */
 #include <dirent.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -10,7 +11,7 @@
 #include "agent.h"
 #include "files.h"
 
-char *read_binary(const char *path, int offset, int limit) {
+char *read_binary(const char *path, int64_t offset, int limit) {
     if (offset < 0 || offset > BINARY_FILE_MAX || limit < 1 || limit > BINARY_CHUNK_MAX) {
         errno = EINVAL;
         return NULL;
@@ -20,8 +21,9 @@ char *read_binary(const char *path, int offset, int limit) {
     int fd = open(expanded, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return NULL;
     struct stat before, after, current;
-    if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode)) {
-        close(fd); errno = EINVAL; return NULL;
+    int bad = fstat(fd, &before) != 0 ? errno : S_ISDIR(before.st_mode) ? EISDIR : !S_ISREG(before.st_mode) ? EINVAL : 0;
+    if (bad) {
+        close(fd); errno = bad; return NULL;
     }
     if (before.st_size > BINARY_FILE_MAX) {
         close(fd); errno = EFBIG; return NULL;
@@ -56,8 +58,8 @@ char *read_binary(const char *path, int offset, int limit) {
         errno = failure;
         return NULL;
     }
-    int size = (int)before.st_size;
-    snprintf(identity, sizeof(identity), "stat:%llx:%llx:%d:%lld.%09ld:%lld.%09ld",
+    int64_t size = (int64_t)before.st_size;
+    snprintf(identity, sizeof(identity), "stat:%llx:%llx:%" PRId64 ":%lld.%09ld:%lld.%09ld",
              (unsigned long long)before.st_dev, (unsigned long long)before.st_ino, size,
              (long long)before.st_mtim.tv_sec, before.st_mtim.tv_nsec,
              (long long)before.st_ctim.tv_sec, before.st_ctim.tv_nsec);

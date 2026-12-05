@@ -54,7 +54,7 @@ function toolDetailHtml(trace, failed, running) {
       return true;
     }).join("\n\n");
     if (error && deps.normErr(output) === deps.normErr(error)) output = "";
-    const outputLabel = { read_file: "Contents", list_dir: "Entries", grep: "Matches", glob: "Matches", search_replace: "Change result", write_file: "Write result", spawn_subagent: "Report", get_subagent_output: "Report", monitor: "Events" }[trace.name] || "Output";
+    const outputLabel = { read_file: "Contents", list_dir: "Entries", grep: "Matches", glob: "Matches", search_replace: "Change result", write_file: "Write result", copy_file: "Copy result", spawn_subagent: "Report", get_subagent_output: "Report", monitor: "Events" }[trace.name] || "Output";
     const hasResults = Boolean(trace.results?.length) && (deps.isSearchTool(trace.name) || trace.name === "read_url");
     const diff = ["search_replace", "write_file"].includes(trace.name) && !failed
       ? [trace.preview, trace.output].find((value) => deps.looksLikeDiff(value)) : "";
@@ -103,7 +103,7 @@ function toolDetailHtml(trace, failed, running) {
     const meta = [
       trace.host ? `Machine ${trace.host}` : "",
       trace.cwd && trace.cwd !== trace.project_root ? `Folder ${trace.cwd}` : trace.cwd && !trace.host ? `Folder ${trace.cwd}` : "",
-      trace.path && ["read_file", "write_file", "search_replace", "list_dir", "grep", "glob"].includes(trace.name) ? trace.path : "",
+      trace.path && ["read_file", "write_file", "search_replace", "list_dir", "grep", "glob", "copy_file"].includes(trace.name) ? trace.path : "",
       Number.isFinite(trace.offset) ? `lines ${trace.offset}–${trace.offset + (Number.isFinite(trace.limit) ? trace.limit - 1 : 0)}` : "",
       trace.include ? `include ${trace.include}` : "",
       queries.length > 1 ? queries.join(", ") : "",
@@ -260,6 +260,7 @@ const TOOL_KIND = {
     glob: "glob",
     write_file: "write",
     search_replace: "edit",
+    copy_file: "write",
     run_terminal_command: "shell",
     get_command_output: "shell",
     monitor: "watch",

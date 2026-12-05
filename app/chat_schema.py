@@ -1031,7 +1031,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "source",
             "event_count",
             "max_events",
-            "bytes", "http_status",
+            "bytes", "http_status", "to_host", "to_path", "sha256", "dests",
             "subagent_type", "agent_tool_uses", "agent_tokens", "agent_gen_ms", "agent_gen_out", "agent_gen_est",
             # What a run_code did (code_mode._result).
             "calls", "failed_calls", "refused_calls", "code_chars", "outcome", "lane",
@@ -1058,6 +1058,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "glob",
             "write_file",
             "search_replace",
+            "copy_file",
             "run_terminal_command",
             "get_command_output",
             "kill_command",
@@ -1169,6 +1170,27 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             except (TypeError, ValueError):
                 if strict:
                     raise ChatValidationError(f"{field}[{index}].version must be an integer")
+        if name == "copy_file":
+            # Where a copy went (workspace_ops/copy.py): kept so the row still says it after a reload.
+            to = item.get("to_host")
+            if isinstance(to, list):
+                rec["to_host"] = [str(a)[:40] for a in to[:8] if isinstance(a, str)]
+            for key, limit in (("to_path", 400), ("sha256", 64)):
+                if isinstance(item.get(key), str):
+                    rec[key] = item[key][:limit]
+            if isinstance(item.get("dests"), list):
+                rec["dests"] = []
+                for dest in item["dests"][:8]:
+                    if not isinstance(dest, dict):
+                        continue
+                    kept = {k: str(dest[k])[:n] for k, n in (("host", 40), ("path", 400), ("error", 400))
+                            if isinstance(dest.get(k), str)}
+                    kept["status"] = "error" if dest.get("status") == "error" else "done"
+                    if isinstance(dest.get("existed"), bool):
+                        kept["existed"] = dest["existed"]
+                    if type(dest.get("old_size")) is int and dest["old_size"] >= 0:
+                        kept["old_size"] = dest["old_size"]
+                    rec["dests"].append(kept)
         if isinstance(item.get("queries"), list):
             rec["queries"] = []
             for q in item["queries"][:8]:

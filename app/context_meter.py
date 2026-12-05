@@ -490,6 +490,7 @@ _TOOL_FAMILY = {
     "glob": "files",
     "write_file": "files",
     "search_replace": "files",
+    "copy_file": "files",
     "create_artifact": "artifacts",
     "update_artifact": "artifacts",
     "read_artifact": "artifacts",

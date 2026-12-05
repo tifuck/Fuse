@@ -37,6 +37,7 @@ function permToolLabel(tool) {
   return ({
     read_file: "Read file",
     write_file: "Write file",
+    copy_file: "Copy",
     search_replace: "Edit file",
     list_dir: "List folder",
     grep: "Search folder",
@@ -48,7 +49,7 @@ function permToolLabel(tool) {
 
 function permGrantKind(rec) {
   if (rec.grant_kind === "file" || rec.grant_kind === "dir") return rec.grant_kind;
-  if (rec.secret || rec.tool === "read_file" || rec.tool === "write_file" || rec.tool === "search_replace") return "file";
+  if (rec.secret || rec.tool === "read_file" || rec.tool === "write_file" || rec.tool === "search_replace" || rec.tool === "copy_file") return "file";
   if (rec.tool === "list_dir" || rec.tool === "grep" || rec.tool === "glob") return "dir";
   return rec.tool === "run_terminal_command" || rec.tool === "spawn_subagent" ? "dir" : "";
 }
@@ -102,12 +103,15 @@ function permCardCopy(rec) {
   const kind = permGrantKind(rec);
   const path = permGrantPath(rec);
   const noun = kind === "file" ? "file" : "folder";
-  const verb = rec.secret ? "Read secret" : permToolLabel(rec.tool);
+  // A copy keeps its own verb: it reads a secret-named file to send it on.
+  const copy = rec.tool === "copy_file";
+  const verb = rec.secret && !copy ? "Read secret" : permToolLabel(rec.tool);
   // Any non-trivial command asks even inside the project; only say
   // "outside" when the gate said so (reconnect-seeded cards carry no reasons).
   const shell = rec.tool === "run_terminal_command" || rec.tool === "monitor";
   const outside = (rec.reasons || []).some((r) => String(r).includes("outside"));
-  const why = rec.secret ? "Secret-named file" : (shell && !outside ? "Command needs approval" : "Outside allowed folders");
+  const secret = rec.secret || (copy && (rec.reasons || []).some((r) => String(r).includes("secret")));
+  const why = secret ? "Secret-named file" : (shell && !outside ? "Command needs approval" : "Outside allowed folders");
   return {
     action: verb,
     noun,

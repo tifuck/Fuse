@@ -186,7 +186,7 @@ function paneBody(trace) {
     const out = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
     if (!out) return null;
     const rows = out.split("\n");
-    if (["run_terminal_command", "get_command_output", "monitor"].includes(name)) return { lines: rows.slice(-PANE_LINES).map(deps.renderAnsi), tail: true };
+    if (["run_terminal_command", "get_command_output", "monitor", "copy_file"].includes(name)) return { lines: rows.slice(-PANE_LINES).map(deps.renderAnsi), tail: true };
     if (["grep", "glob", "list_dir", "read_file"].includes(name)) return { lines: rows.slice(0, 6).map(deps.escapeHtml) };
     return null;
   }

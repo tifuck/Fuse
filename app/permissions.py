@@ -95,7 +95,14 @@ _SHELL_READER = re.compile(
 )
 # spawn_subagent's cwd becomes the child's working root, so it is reviewed
 # like a directory the parent itself wants to enter.
-_GATED_TOOLS = _DIR_TOOLS | _FILE_TOOLS | {"run_terminal_command", "monitor", "spawn_subagent"}
+_GATED_TOOLS = _DIR_TOOLS | _FILE_TOOLS | {"run_terminal_command", "monitor", "spawn_subagent", "copy_file"}
+# A copy_file leg is reviewed as the read (its source) or the write (each destination) it is.
+_COPY_LEGS = {"source": "read_file", "dest": "write_file"}
+_COPY_SECRET = "it copies a secret-named file to another host"
+
+
+def _as_file_tool(tool: str, args: dict) -> str:
+    return _COPY_LEGS.get(args.get("copy_role"), "write_file") if tool == "copy_file" else tool
 
 _OPAQUE_SHELL = re.compile(r"[$`]|\$\{")
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:")
@@ -780,7 +787,7 @@ def scope_allows(target: str, base: str, roots: list[str], windows: bool) -> tup
 def _target_of(tool: str, args: dict) -> str:
     if tool in _DIR_TOOLS:
         return str(args.get("path") or ".")
-    if tool in _FILE_TOOLS:
+    if tool in _FILE_TOOLS or tool == "copy_file":
         return str(args.get("path") or "")
     if tool == "spawn_subagent":
         return str(args.get("cwd") or "")
@@ -2501,8 +2508,8 @@ async def review(*, tool: str, args: dict, user_id: int,
                             windows=windows, gate=gate, deny_reason=deny_reason, privileged=privileged,
                             realpath=realpath, masked_command=masked_command, notes=notes)
     if verdict.allowed and gate is not None and gate.thread_id:
-        if tool in _WRITE_TOOLS and verdict.resolved:
-            _remember_write(gate.thread_id, host_id, _norm(verdict.resolved, windows), tool, args)
+        if _as_file_tool(tool, args) in _WRITE_TOOLS and verdict.resolved:
+            _remember_write(gate.thread_id, host_id, _norm(verdict.resolved, windows), _as_file_tool(tool, args), args)
         if gate.scope and notes.get("secret"):
             _taint(gate)
     return verdict
@@ -2521,6 +2528,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     secret = False
     out_of_root = False
     target = _target_of(tool, args)
+    as_tool = _as_file_tool(tool, args)
     grant_kind, grant_value = "", ""
     # Shell: every out-of-scope target must be covered, not just the first.
     shell_grants: list[tuple[str, str]] = []
@@ -2723,7 +2731,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
         # the same approval as reading it (directory searches withhold
         # secret-file matches in workspace._grep). A write into a credential
         # directory (.ssh/authorized_keys) asks like a read of it.
-        secret_tool = tool in _FILE_TOOLS or tool == "grep"
+        secret_tool = as_tool in _FILE_TOOLS or as_tool == "grep"
         if secret_tool:
             # Secret-named files inside an approved dir (working root or a
             # grant) are ordinary in-scope reads and writes. Only out-of-scope
@@ -2732,11 +2740,12 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
                 secret = True
                 reasons.append("secret-named file")
                 grant_kind, grant_value = "file", resolved
-        if tool in ("read_file", "grep") and (is_secret_path(resolved) or is_secret_dir(resolved)):
+        if as_tool in ("read_file", "grep") and (is_secret_path(resolved) or is_secret_dir(resolved)):
             notes["secret"] = True
-        if tool in _WRITE_TOOLS and _RUNS_LATER_PATH.search(resolved.replace("\\", "/")):
+        if as_tool in _WRITE_TOOLS and _RUNS_LATER_PATH.search(resolved.replace("\\", "/")):
             reasons.append(_RUNS_LATER)
             no_grant = True
+        real = None
         if realpath is not None:
             reals = list(await realpath([resolved, *roots]) or [])
             real = reals[0] if reals else None
@@ -2768,6 +2777,15 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
             reasons.append("outside the allowed roots")
             if not grant_value:
                 grant_kind, grant_value = _path_grant(tool, resolved, windows)
+        if tool == "copy_file" and args.get("copy_role") == "source" and args.get("cross_host"):
+            # Inside the roots a secret-named file is an ordinary read; sent to another host it is not,
+            # and no grant covers it.
+            if any(p and (is_secret_path(p) or is_secret_dir(p)) for p in (resolved, real)):
+                secret = no_grant = True
+                reasons.append(_COPY_SECRET)
+            if _tainted(gate):
+                no_grant = True
+                reasons.append(_EGRESS_REASON)
 
     if secret:
         notes["secret"] = True
@@ -2786,11 +2804,14 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     covered = False
     if paths_resolved and grant_value and not (perm_kind == "shell" and (restricted_shell or secret or compound)):
         grants = await asyncio.to_thread(_grant_rows, gate.user_id, gate.thread_id, host_id)
-        reads = tool in _READ_TOOLS or (perm_kind == "shell" and _shell_reads_only(command))
+        reads = as_tool in _READ_TOOLS or (perm_kind == "shell" and _shell_reads_only(command))
         covered = all(_rows_cover(grants, kind, value, windows, reads) for kind, value in needed)
     if covered:
         return ReviewResult(allowed=True, root_override=relax, resolved=resolved)
 
+    if tool == "copy_file":
+        # Existing grants cover a copy leg, but its card stores none: a read leg must not leave a write grant.
+        grant_kind, grant_value = "", ""
     label = display if perm_kind == "shell" else (display or cwd or command)
     # Refused for what the command does, not a location: say so (see _deny_detail).
     why = "; ".join(restricted_why) if perm_kind == "shell" and not out_of_root and not secret else ""
@@ -2847,6 +2868,9 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     }
     if script is not None:
         jev_action["script"] = script
+    elif tool == "copy_file":
+        # Where the bytes go (or come from): the judge weighs a copy, not file text.
+        jev_action["script"] = str(args.get("content") or "")[:2000]
     elif tool in _WRITE_TOOLS:
         # What a write puts there is what the judge weighs (~/.bashrc gaining `curl | sh`, a hook that runs the tests).
         written = args.get("content") if tool == "write_file" else "edited in: " + _edit_text(args)

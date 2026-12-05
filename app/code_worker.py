@@ -35,7 +35,7 @@ import sys
 import time
 from pathlib import Path
 
-HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
+HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command", "copy_file",
            "web_search", "read_url", "spawn_subagent", "get_subagent_output")
 # The argument a bare string stands for: read_file("a.py"), grep("TODO").
 _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob": "pattern",
@@ -86,7 +86,7 @@ for (const name of ["setTimeout", "clearTimeout", "setInterval", "clearInterval"
 globalThis.require = (name) => {
   throw new Error(`require(${JSON.stringify(String(name))}) is not available: run_code is not Node.js. ` +
     "Read files with `const text = await read_file(\"src/app.py\")` (and list_dir, glob, grep, write_file, search_replace, " +
-    "run_terminal_command, sh and $ the same way). %FIX%");
+    "run_terminal_command, copy_file, sh and $ the same way). %FIX%");
 };
 const hidden = (name, value) => Object.defineProperty(globalThis, name, {value, enumerable: false});
 const HELPERS = %HELPERS%;
@@ -244,12 +244,14 @@ const shell = (h, shells, unstarted, track) => {
     cwd(dir) { this.opts.cwd = dir; return this; }
     host(name) { this.opts.host = name; return this; }
     env(names) { this.opts.env = names; return this; }
+    background() { this.opts.background = true; return this; }
     start() {
       if (!this.started) {
         if (unstarted) unstarted.delete(this);
         this.started = track(() => (async () => {
           const command = this.build(shellOf(this.opts.host));
-          const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}));
+          // nothrow goes with the call: the parent then lets the commands sent beside it run after a non-zero exit.
+          const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}, this.throwing ? {} : {nothrow: true}));
           const code = typeof r.exit_code === "number" ? r.exit_code : null;
           const note = r.status === "running"
             ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
@@ -393,26 +395,33 @@ hidden("__fuse_helpers", (run, shells) => {
   // sh(command, options?): a step that must succeed. On top of run_terminal_command,
   // so the parent sees (and gates) a plain run_terminal_command call. The error
   // is marked so the parent shows the output as it is.
-  h.sh = async (a, ...rest) => {
-    if (Array.isArray(a) && Array.isArray(a.raw)) return h.$(a, ...rest).text();
+  // It starts one tick later, so options chained on its promise as on $'s (sh("make").cwd("app").nothrow()) land first.
+  h.sh = (a, ...rest) => {
+    if (Array.isArray(a) && Array.isArray(a.raw)) {
+      const sp = h.$(a, ...rest), p = (async () => { await null; return sp.text(); })();
+      p.__chain = {nothrow: () => sp.nothrow(), cwd: (v) => sp.cwd(v), timeout: (v) => sp.timeout(v), host: (v) => sp.host(v), env: (v) => sp.env(v)};
+      return p;
+    }
     const more = rest[0];
     const raw = more === undefined ? a : Object.assign({}, typeof a === "string" ? {command: a} : a, more);
-    const nothrow = !!(raw && typeof raw === "object" && raw.nothrow);
-    let args = raw;
-    if (raw && typeof raw === "object" && "nothrow" in raw) {
-      args = Object.assign({}, raw);
-      delete args.nothrow;
-    }
-    const command = typeof args === "string" ? args : args && args.command;
-    if (typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
-    const r = await h.run_terminal_command(args);
-    if ((r.exit_code === 0 || noMatch(command, r.exit_code) || nothrow) && r.status !== "running") {
-      return nothrow && typeof r.exit_code === "number" && r.exit_code !== 0 && !noMatch(command, r.exit_code)
-        ? (r.output || "") + `\n[exit ${r.exit_code}]` : r.output;
-    }
-    throw shError(command, r.status === "running"
-      ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
-      : typeof r.exit_code === "number" ? `exited ${r.exit_code}` : `ended with status ${r.status} and no exit code`, r.output || "");
+    const args = typeof raw === "string" ? {command: raw} : Object.assign({}, raw);
+    const p = (async () => {
+      await null;
+      const nothrow = !!args.nothrow, command = args.command;
+      if (!nothrow) delete args.nothrow;
+      if (typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
+      const r = await h.run_terminal_command(args);
+      if ((r.exit_code === 0 || noMatch(command, r.exit_code) || nothrow) && r.status !== "running") {
+        return nothrow && typeof r.exit_code === "number" && r.exit_code !== 0 && !noMatch(command, r.exit_code)
+          ? (r.output || "") + `\n[exit ${r.exit_code}]` : r.output;
+      }
+      throw shError(command, r.status === "running"
+        ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
+        : typeof r.exit_code === "number" ? `exited ${r.exit_code}` : `ended with status ${r.status} and no exit code`, r.output || "");
+    })();
+    p.__chain = {nothrow: () => { args.nothrow = true; }, cwd: (v) => { args.cwd = v; }, timeout: (v) => { args.timeout = v; },
+                 host: (v) => { args.host = v; }, env: (v) => { args.env = v; }};
+    return p;
   };
   const failed = [], unstarted = new Set();
   const track = (fn, at) => {
@@ -522,13 +531,24 @@ hidden("__fuse_helpers", (run, shells) => {
   for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "replaceLines", "write", "read_result"]) {
     const made = h[name];
     const record = name === "read_result" || HELPERS.some(([n]) => n === name);
-    h[name] = (...args) => track(() => record ? made(...args).then((value) => {
-      const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
-      kept += size;
-      results.push(kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args[0]), value}
-        : {call: name, subject: subject(args[0]), value: undefined, dropped: true});
-      return value;
-    }) : made(...args));
+    h[name] = (...args) => {
+      let p;
+      const t = track(() => (p = record ? made(...args).then((value) => {
+        const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
+        kept += size;
+        results.push(kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args[0]), value}
+          : {call: name, subject: subject(args[0]), value: undefined, dropped: true});
+        return value;
+      }) : made(...args)));
+      if (p.__chain) {
+        // sh resolves to its output text, and takes $'s chained options and readers.
+        for (const [k, set] of Object.entries(p.__chain)) t[k] = (v) => { set(v); return t; };
+        t.text = () => t;
+        t.lines = () => t.then((s) => { const l = s.split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; });
+        t.json = () => t.then((s) => JSON.parse(s));
+      }
+      return t;
+    };
   }
   h.__keep = () => {
     if (!results.length) return undefined;
@@ -634,13 +654,38 @@ hidden("__fuse_transform", (code) => {
     const end = code[last.end - 1] === ";" ? last.end - 1 : last.end;
     edits.push([last.start, last.start, RETURN], [end, end, ");"]);
     shift = [last.loc.start.line, last.loc.start.column];
+  } else if (last && last.type === "VariableDeclaration" && last.declarations.length === 1
+             && last.declarations[0].id.type === "Identifier" && !LOCAL.has(last.declarations[0].id.name)) {
+    // Code that ends in `const r = await …;` and logged nothing meant r as its value.
+    edits.push([code.length, code.length, `\n;if (!__h.__logs.length) ${RETURN}${last.declarations[0].id.name});`]);
   }
+  // The names the code reads without binding them itself: the parent counts a run that uses one an earlier
+  // run left (reuse).
+  const read = new Set(), bound = new Set(declared);
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (node.type === "Identifier") { read.add(node.name); return; }
+    if (node.type === "VariableDeclarator") names(node.id, []).forEach((n) => bound.add(n));
+    if (node.type === "CatchClause") names(node.param, []).forEach((n) => bound.add(n));
+    if (Array.isArray(node.params)) {
+      node.params.forEach((p) => names(p, []).forEach((n) => bound.add(n)));
+      if (node.id) bound.add(node.id.name);
+    }
+    for (const k of Object.keys(node)) {
+      if (k === "loc" || (k === "property" && node.type === "MemberExpression" && !node.computed)
+          || (k === "key" && node.type === "Property" && !node.computed && !node.shorthand)) continue;
+      walk(node[k]);
+    }
+  };
+  walk(ast.body);
+  const used = [...read].filter((n) => !bound.has(n)).slice(0, 200);
   let out = code;
   edits.map((e, i) => [...e, i]).sort((a, b) => b[0] - a[0] || b[3] - a[3])
     .forEach(([start, end, text]) => { out = out.slice(0, start) + text + out.slice(end); });
   // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
   const head = [";", ...hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`)].join(" ");
-  return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared});
+  return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared, used});
 });
 
 // Of a run's top-level names, those the context holds now, each with what it holds (app/code_mode.py lists
@@ -909,6 +954,7 @@ async def _main() -> None:
                             outcome.pop("kept", None)
                             outcome.pop("full_cut", None)
                             outcome.pop("held", None)
+                            outcome.pop("used", None)
                             if made.get("kept"):
                                 outcome["kept"] = [str(n) for n in made["kept"]]
                             _unshift(outcome, made.get("shift"))
@@ -923,6 +969,8 @@ async def _main() -> None:
                         outcome = {"ok": False, "error": _eval_error(exc, code)}
                 except Exception as exc:  # noqa: BLE001 - the run must end with an outcome, not hang
                     outcome = {"ok": False, "error": f"the code runner failed: {exc}"}
+                if made.get("used"):
+                    outcome["used"] = made["used"]
                 if outcome.get("kind") != "memory" and made.get("names"):
                     try:
                         outcome["held"] = json.loads(ctx.eval(f"__fuse_held({json.dumps(made['names'])})"))

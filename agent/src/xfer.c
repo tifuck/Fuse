@@ -1,0 +1,384 @@
+/* Fuse connector: write_binary, a file streamed in chunks. Each transfer
+ * writes .fuse-copy-<id>.part in its pinned parent directory and renames it
+ * over the target on commit; abort, the idle reaper and a session end
+ * unlink it, so no part file outlives its transfer. */
+#include <fcntl.h>
+#include <inttypes.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#include <openssl/evp.h>
+
+#include "agent.h"
+#include "edit.h"
+#include "files.h"
+#include "outq.h"
+#include "reconnect.h"
+#include "xfer.h"
+
+int64_t g_xfer_idle_ms = 300000;
+void (*g_xfer_open_hook)(void);
+
+/* used and id change under g_xfer_mu, with the slot's mu held when the
+ * transfer is dropped; everything else belongs to the holder of mu. Lock
+ * order: a slot's mu, then g_xfer_mu. */
+struct xfer {
+    pthread_mutex_t mu;
+    int used;
+    char id[65];
+    int fd, dfd;
+    char tmp[64];
+    char base[NAME_MAX + 1];
+    int64_t size, written, last_ms;
+    EVP_MD_CTX *sha;
+    int existed;
+    struct stat old;
+};
+
+static pthread_mutex_t g_xfer_mu = PTHREAD_MUTEX_INITIALIZER;
+/* Bumped under g_xfer_mu by each session end: an open that began before
+ * one must not add its transfer after it. */
+static uint64_t g_xfer_gen;
+static struct xfer g_xfers[XFER_MAX];
+static pthread_once_t g_xfer_once = PTHREAD_ONCE_INIT;
+
+static void xfer_init(void) {
+    for (int i = 0; i < XFER_MAX; i++) pthread_mutex_init(&g_xfers[i].mu, NULL);
+}
+
+static int fail(char *why, size_t cap, const char *msg) {
+    snprintf(why, cap, "%s", msg);
+    return -1;
+}
+
+static int valid_transfer(const char *t) {
+    size_t n = strlen(t);
+    if (n < 16 || n > 64) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!((t[i] >= '0' && t[i] <= '9') || (t[i] >= 'a' && t[i] <= 'f'))) return 0;
+    return 1;
+}
+
+/* The open transfer named id with its mu held, or NULL. */
+static struct xfer *xfer_lock(const char *id) {
+    for (int i = 0; i < XFER_MAX; i++) {
+        struct xfer *x = &g_xfers[i];
+        pthread_mutex_lock(&g_xfer_mu);
+        int hit = x->used && strcmp(x->id, id) == 0;
+        pthread_mutex_unlock(&g_xfer_mu);
+        if (!hit) continue;
+        pthread_mutex_lock(&x->mu);
+        pthread_mutex_lock(&g_xfer_mu);
+        hit = x->used && strcmp(x->id, id) == 0; /* dropped while we waited */
+        pthread_mutex_unlock(&g_xfer_mu);
+        if (hit) return x;
+        pthread_mutex_unlock(&x->mu);
+    }
+    return NULL;
+}
+
+/* Caller holds x->mu. The slot is freed last, so an open cannot refill it
+ * while its files are still being closed. */
+static void xfer_drop(struct xfer *x, int unlink_tmp) {
+    if (x->fd >= 0) close(x->fd);
+    if (unlink_tmp) unlinkat(x->dfd, x->tmp, 0);
+    close(x->dfd);
+    EVP_MD_CTX_free(x->sha);
+    x->fd = x->dfd = -1;
+    x->sha = NULL;
+    pthread_mutex_lock(&g_xfer_mu);
+    x->used = 0;
+    x->id[0] = 0;
+    pthread_mutex_unlock(&g_xfer_mu);
+}
+
+/* Caller holds g_xfer_mu: -1 when id is already open, else the open count. */
+static int xfer_count_locked(const char *id) {
+    int n = 0;
+    for (int i = 0; i < XFER_MAX; i++) {
+        if (!g_xfers[i].used) continue;
+        if (strcmp(g_xfers[i].id, id) == 0) return -1;
+        n++;
+    }
+    return n;
+}
+
+static int target_error(const struct stat *st, char *why, size_t cap) {
+    if (S_ISDIR(st->st_mode)) return fail(why, cap, "is a directory");
+    if (!S_ISREG(st->st_mode)) return fail(why, cap, "write target must be a regular file");
+    return 0;
+}
+
+static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t cap) {
+    int64_t size;
+    if (json_int64(msg, "size", 0, BINARY_FILE_MAX, &size) != 1) return fail(why, cap, "invalid size");
+    char path[PATH_MAX], dir[PATH_MAX];
+    if (expand_home(json_cstr(msg, "path", ""), path, sizeof(path)) != 0) return fail(why, cap, strerror(ENAMETOOLONG));
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    if (!base[0]) return fail(why, cap, "is a directory");
+    if (strlen(base) > NAME_MAX) return fail(why, cap, strerror(ENAMETOOLONG));
+    if (slash) {
+        size_t n = (size_t)(slash - path);
+        memcpy(dir, path, n);
+        dir[n] = 0;
+        if (n == 0) strcpy(dir, "/");
+    } else {
+        strcpy(dir, ".");
+    }
+    pthread_once(&g_xfer_once, xfer_init);
+    pthread_mutex_lock(&g_xfer_mu);
+    uint64_t gen = g_xfer_gen;
+    int open_n = xfer_count_locked(tid);
+    pthread_mutex_unlock(&g_xfer_mu);
+    if (open_n < 0) return fail(why, cap, "transfer already open");
+    if (open_n >= XFER_MAX) return fail(why, cap, "too many open transfers");
+    /* The check, the temp file and the rename all go through this one open
+     * of the parent, as write_file_atomic does. */
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd < 0)
+        return fail(why, cap, errno == ENOENT || errno == ENOTDIR ? "parent directory does not exist" : strerror(errno));
+    struct stat st;
+    int existed = 0;
+    if (fstatat(dfd, base, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (target_error(&st, why, cap) != 0) {
+            close(dfd);
+            return -1;
+        }
+        existed = 1;
+    } else if (errno != ENOENT) {
+        fail(why, cap, strerror(errno));
+        close(dfd);
+        return -1;
+    }
+    char tmp[64];
+    snprintf(tmp, sizeof(tmp), ".fuse-copy-%.16s.part", tid);
+    int fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        fail(why, cap, strerror(errno));
+        close(dfd);
+        return -1;
+    }
+    EVP_MD_CTX *sha = EVP_MD_CTX_new();
+    struct xfer *x = NULL;
+    int ended = 0;
+    if (g_xfer_open_hook) g_xfer_open_hook();
+    if (sha && EVP_DigestInit_ex(sha, EVP_sha256(), NULL) == 1) {
+        pthread_mutex_lock(&g_xfer_mu);
+        ended = g_xfer_gen != gen;
+        open_n = xfer_count_locked(tid);
+        for (int i = 0; !ended && open_n >= 0 && open_n < XFER_MAX && i < XFER_MAX && !x; i++) {
+            if (g_xfers[i].used) continue;
+            x = &g_xfers[i];
+            x->used = 1;
+            snprintf(x->id, sizeof(x->id), "%s", tid);
+            x->fd = fd;
+            x->dfd = dfd;
+            snprintf(x->tmp, sizeof(x->tmp), "%s", tmp);
+            snprintf(x->base, sizeof(x->base), "%s", base);
+            x->size = size;
+            x->written = 0;
+            x->last_ms = now_mono_ms();
+            x->sha = sha;
+            x->existed = existed;
+            if (existed) x->old = st;
+        }
+        pthread_mutex_unlock(&g_xfer_mu);
+    }
+    if (!x) {
+        if (!sha) fail(why, cap, strerror(ENOMEM));
+        else if (ended) fail(why, cap, "session ended");
+        else if (open_n < 0) fail(why, cap, "transfer already open");
+        else fail(why, cap, "too many open transfers");
+        EVP_MD_CTX_free(sha);
+        close(fd);
+        unlinkat(dfd, tmp, 0);
+        close(dfd);
+        return -1;
+    }
+    cJSON_AddBoolToObject(res, "existed", existed);
+    if (existed) cJSON_AddNumberToObject(res, "old_size", (double)st.st_size);
+    else cJSON_AddNullToObject(res, "old_size");
+    return 0;
+}
+
+static int b64_value(char c) {
+    return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+         : c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+
+/* Standard padded base64 into a new buffer; NULL if malformed. */
+static unsigned char *b64_decode(const char *s, size_t n, size_t *out_n) {
+    if (n == 0 || n % 4) return NULL;
+    size_t pad = s[n - 1] == '=' ? (s[n - 2] == '=' ? 2 : 1) : 0;
+    for (size_t i = 0; i < n - pad; i++)
+        if (b64_value(s[i]) < 0) return NULL;
+    unsigned char *buf = malloc(n / 4 * 3);
+    if (!buf) return NULL;
+    if (EVP_DecodeBlock(buf, (const unsigned char *)s, (int)n) < 0) {
+        free(buf);
+        return NULL;
+    }
+    *out_n = n / 4 * 3 - pad;
+    return buf;
+}
+
+static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t cap) {
+    int64_t offset;
+    if (json_int64(msg, "offset", 0, BINARY_FILE_MAX, &offset) != 1) return fail(why, cap, "invalid chunk offset");
+    const char *data = json_cstr(msg, "data", "");
+    size_t blen = strlen(data), len = 0;
+    unsigned char *buf = blen <= XFER_B64_MAX ? b64_decode(data, blen, &len) : NULL;
+    if (!buf || len < 1 || len > XFER_CHUNK_MAX) {
+        free(buf);
+        return fail(why, cap, "invalid chunk data");
+    }
+    struct xfer *x = xfer_lock(tid);
+    if (!x) {
+        free(buf);
+        return fail(why, cap, "transfer not found");
+    }
+    int rc = 0;
+    if (offset != x->written) {
+        snprintf(why, cap, "out of order chunk: expected offset %" PRId64, x->written);
+        rc = -1;
+    } else if ((int64_t)len > x->size - x->written) {
+        rc = fail(why, cap, "chunk exceeds declared size");
+    }
+    /* pwrite at the offset: after a short write fails, the retried chunk
+     * lands on the same bytes. The transfer stays open for an abort. */
+    for (size_t done = 0; !rc && done < len;) {
+        ssize_t n = pwrite(x->fd, buf + done, len - done, (off_t)(offset + (int64_t)done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) rc = fail(why, cap, strerror(n < 0 ? errno : EIO));
+        else done += (size_t)n;
+    }
+    if (!rc && EVP_DigestUpdate(x->sha, buf, len) != 1) rc = fail(why, cap, "sha256 failed");
+    if (!rc) {
+        x->written += (int64_t)len;
+        x->last_ms = now_mono_ms();
+        cJSON_AddNumberToObject(res, "written", (double)x->written);
+    }
+    pthread_mutex_unlock(&x->mu);
+    free(buf);
+    return rc;
+}
+
+static int xfer_commit(cJSON *msg, const char *tid, cJSON *res, char *why, size_t cap) {
+    const char *want = json_cstr(msg, "sha256", NULL);
+    struct xfer *x = xfer_lock(tid);
+    if (!x) return fail(why, cap, "transfer not found");
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int mdlen = 0;
+    char hex[2 * EVP_MAX_MD_SIZE + 1];
+    struct stat st;
+    mode_t mode = x->existed ? x->old.st_mode & 0777 : 0666 & ~current_umask();
+    int rc = -1;
+    if (x->written != x->size) {
+        snprintf(why, cap, "size mismatch: wrote %" PRId64 " of %" PRId64, x->written, x->size);
+        goto out;
+    }
+    if (EVP_DigestFinal_ex(x->sha, md, &mdlen) != 1) {
+        fail(why, cap, "sha256 failed");
+        goto out;
+    }
+    for (unsigned int i = 0; i < mdlen; i++) snprintf(hex + 2 * i, 3, "%02x", md[i]);
+    if (want && strcmp(want, hex) != 0) {
+        fail(why, cap, "sha256 mismatch: the written file does not match the source");
+        goto out;
+    }
+    if (fchmod(x->fd, mode) != 0) {
+        fail(why, cap, strerror(errno));
+        goto out;
+    }
+    /* Keep the replaced file's owner where permitted (root), as
+     * write_file_atomic does; an unprivileged connector cannot. */
+    if (x->existed && (x->old.st_uid != geteuid() || x->old.st_gid != getegid()))
+        if (fchown(x->fd, x->old.st_uid, x->old.st_gid) != 0) { /* not permitted: keep ours */ }
+    if (fsync(x->fd) != 0) {
+        fail(why, cap, strerror(errno));
+        goto out;
+    }
+    int closed = close(x->fd);
+    x->fd = -1;
+    if (closed != 0) {
+        fail(why, cap, strerror(errno));
+        goto out;
+    }
+    /* The target may have changed since open. */
+    if (fstatat(x->dfd, x->base, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (target_error(&st, why, cap) != 0) goto out;
+    } else if (errno != ENOENT) {
+        fail(why, cap, strerror(errno));
+        goto out;
+    }
+    if (renameat(x->dfd, x->tmp, x->dfd, x->base) != 0) {
+        fail(why, cap, strerror(errno));
+        goto out;
+    }
+    (void)fsync(x->dfd);
+    cJSON_AddNumberToObject(res, "size", (double)x->size);
+    cJSON_AddStringToObject(res, "sha256", hex);
+    rc = 0;
+out:
+    xfer_drop(x, rc != 0);
+    pthread_mutex_unlock(&x->mu);
+    return rc;
+}
+
+void write_binary_op(struct tls *t, const char *id, cJSON *msg) {
+    pthread_once(&g_xfer_once, xfer_init);
+    const char *action = json_cstr(msg, "action", "");
+    const char *tid = json_cstr(msg, "transfer", "");
+    char why[256] = "";
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "ok", 1);
+    int rc;
+    if (!valid_transfer(tid)) rc = fail(why, sizeof(why), "invalid transfer id");
+    else if (strcmp(action, "open") == 0) rc = xfer_open(msg, tid, res, why, sizeof(why));
+    else if (strcmp(action, "chunk") == 0) rc = xfer_chunk(msg, tid, res, why, sizeof(why));
+    else if (strcmp(action, "commit") == 0) rc = xfer_commit(msg, tid, res, why, sizeof(why));
+    else if (strcmp(action, "abort") == 0) {
+        /* Idempotent: an unknown transfer is already gone. */
+        struct xfer *x = xfer_lock(tid);
+        if (x) {
+            xfer_drop(x, 1);
+            pthread_mutex_unlock(&x->mu);
+        }
+        rc = 0;
+    } else rc = fail(why, sizeof(why), "unknown write_binary action");
+    char *js = rc == 0 ? cJSON_PrintUnformatted(res) : NULL;
+    cJSON_Delete(res);
+    if (rc != 0) send_res(t, id, 0, 1, "", why, why);
+    else if (!js) send_res(t, id, 0, 1, "", "out of memory", "out of memory");
+    else send_res(t, id, 1, 0, js, "", "");
+    free(js);
+}
+
+static void xfer_sweep(int64_t now_ms, int all) {
+    pthread_once(&g_xfer_once, xfer_init);
+    if (all) {
+        pthread_mutex_lock(&g_xfer_mu);
+        g_xfer_gen++;
+        pthread_mutex_unlock(&g_xfer_mu);
+    }
+    for (int i = 0; i < XFER_MAX; i++) {
+        struct xfer *x = &g_xfers[i];
+        if (all) pthread_mutex_lock(&x->mu);
+        else if (pthread_mutex_trylock(&x->mu) != 0) continue; /* a chunk is being written: not idle */
+        pthread_mutex_lock(&g_xfer_mu);
+        int drop = x->used && (all || now_ms - x->last_ms > g_xfer_idle_ms);
+        pthread_mutex_unlock(&g_xfer_mu);
+        if (drop) xfer_drop(x, 1);
+        pthread_mutex_unlock(&x->mu);
+    }
+}
+
+void xfer_reap(int64_t now_ms) {
+    xfer_sweep(now_ms, 0);
+}
+
+void xfer_abort_all(void) {
+    xfer_sweep(0, 1);
+}

@@ -280,7 +280,7 @@ function consoleFold(trace, presentation, verbose) {
 // Code draws a script's calls and not its value.
 const CODE_CALL_WORDS = {
     glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
-    list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"],
+    list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
     run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
     web_search: ["ran", "web search", "web searches"], read_url: ["read", "web page", "web pages"],
     spawn_subagent: ["started", "subagent", "subagents"], get_subagent_output: ["waited for", "subagent", "subagents"],
@@ -623,6 +623,8 @@ function consoleResultLine(trace, presentation) {
     if ((running) && name === "read_url") return "Fetching…";
     if (running && deps.isSearchTool(name)) return "Searching…";
     if (running && name === "get_subagent_output") return "Waiting for the agent…";
+    // copy_file's progress arrives as its output: "Copying 120.0 MB of 800.0 MB".
+    if (running && name === "copy_file") return String(trace.output || "").trim().split("\n").pop() || "Copying…";
     if (running) return presentation.statusLabel === "Stopping" ? "Stopping…" : "Running…";
     if (failed) return String(trace.error || trace.summary || "failed").replace(/\s+/g, " ").trim().replace(/^timed_out$/, "Timed out");
     if (interrupted) return "Stopped";
@@ -649,6 +651,11 @@ function consoleResultLine(trace, presentation) {
       const n = deps.consoleLineCount(trace);
       if (n) return `${n} ${n === 1 ? "entry" : "entries"}`;
       return preview || "listed";
+    }
+    if (name === "copy_file") {
+      // One host by name, more by count.
+      const hosts = Array.isArray(trace.dests) ? trace.dests.filter((dest) => dest && dest.status === "done").map((dest) => dest.host) : [].concat(trace.to_host || []);
+      return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
       const path = deps.compactPath(trace.path || ".", trace, 72);

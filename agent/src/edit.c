@@ -10,7 +10,7 @@
 
 /* The process umask without the umask(0)/umask(old) race (other threads may
  * be creating files): Linux reports it in /proc/self/status. */
-static mode_t current_umask(void) {
+mode_t current_umask(void) {
     unsigned int um = 022;
     FILE *f = fopen("/proc/self/status", "r");
     if (f) {

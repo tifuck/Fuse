@@ -24,6 +24,7 @@ const TOOL_FAMILIES = {
   grep: "files",
   glob: "files",
   write_file: "files",
+  copy_file: "files",
   search_replace: "files",
   create_artifact: "artifacts",
   update_artifact: "artifacts",

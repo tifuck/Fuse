@@ -80,6 +80,8 @@ function toolSubject(trace) {
       const range = name === "read_file" && Number.isFinite(trace.offset) ? ` :${trace.offset}${Number.isFinite(trace.limit) ? `–${trace.offset + trace.limit - 1}` : ""}` : "";
       return compactPath(trace.path || ".", trace) + range;
     }
+    // copy_file: the file by its name, then where it went ("app.tar.gz → web1, web2").
+    if (name === "copy_file") return [String(trace.path || "").split(/[\\/]/).filter(Boolean).pop() || "file", [].concat(trace.to_host || []).join(", ")].filter(Boolean).join(" → ");
     if (["grep", "glob"].includes(name)) return [toolText(trace.pattern || trace.query || "pattern", 90), trace.path ? `in ${compactPath(trace.path, trace, 36)}` : ""].filter(Boolean).join(" ");
     if (["spawn_subagent", "get_subagent_output", "kill_subagent"].includes(name)) {
       const label = toolText(agentDescriptionFor(trace) || "subagent", 120);
@@ -99,7 +101,7 @@ function toolSubject(trace) {
   }
 
 function toolAction(trace) {
-    const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit",
+    const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
       run_terminal_command: "Shell", get_command_output: "Output", kill_command: "Stop", monitor: "Watch", spawn_subagent: "Agent",
       get_subagent_output: "Result", kill_subagent: "Stop", list_subagents: "Agents", search_models: "Models", search_tools: "Tools", run_code: "Code",
       load_skill: "Skill", propose_skill: "Draft", todo_write: "Todos", scratch: "Scratch", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", read_url: "Page", web_search: "Search", search: "Search",
@@ -414,7 +416,7 @@ function shellDescription(trace, presentation, full) {
 // A row reads as a sentence: settled calls in the past ("Read config.py"),
 // failed ones too, and running ones as they happen ("Searching the web for …").
 const VERB_FORMS = {
-  Read: ["Read", "Reading"], View: ["Viewed", "Viewing"], List: ["Listed", "Listing"], Write: ["Wrote", "Writing"],
+  Read: ["Read", "Reading"], View: ["Viewed", "Viewing"], List: ["Listed", "Listing"], Write: ["Wrote", "Writing"], Copy: ["Copied", "Copying"],
   Edit: ["Edited", "Editing"], Run: ["Ran", "Running"], Monitor: ["Watched", "Watching"], Wait: ["Waited for", "Waiting for"],
   Stop: ["Stopped", "Stopping"], Search: ["Searched", "Searching"], "Web search": ["Searched the web for", "Searching the web for"],
   Fetch: ["Fetched", "Fetching"], Skill: ["Loaded the skill", "Loading the skill"], Draft: ["Drafted the skill", "Drafting the skill"],
@@ -676,6 +678,7 @@ const TOOL_ICON = {
     glob: "glob",
     write_file: "write",
     search_replace: "edit",
+    copy_file: "write",
     run_terminal_command: "shell",
     get_command_output: "shell",
     kill_command: "stop",
@@ -711,6 +714,7 @@ const STACK = {
     glob: { family: "glob", verb: "Globbed", verbing: "Globbing", one: "pattern", many: "patterns" },
     write_file: { family: "write", verb: "Wrote", verbing: "Writing", one: "file", many: "files" },
     search_replace: { family: "edit", verb: "Edited", verbing: "Editing", one: "file", many: "files" },
+    copy_file: { family: "copy", verb: "Copied", verbing: "Copying", one: "file", many: "files" },
   };
 
 function visibleTraces(traces) {

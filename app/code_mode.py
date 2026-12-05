@@ -68,7 +68,7 @@ PART_CHARS = 50_000
 VALUE_CHARS = 150_000
 # Calls that change something keep their order per host, like direct calls
 # in one step: one at a time on a host, side by side across hosts.
-MUTATING = ("write_file", "search_replace", "run_terminal_command")
+MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file")
 # Each kernel is a process with its own V8 heap (about 40 MB): at most KERNELS
 # live on the server, KERNELS_PER_USER of them kept for one account. A kernel
 # idle for less than EVICT_IDLE_S is between its agent's steps (parallel
@@ -84,6 +84,8 @@ KERNELS_PER_USER = 16
 # the server is announced too.
 HELD_MAX = 200
 HELD_SHOWN = 30
+# Of a run's own names, how many its result lists as kept (_run_notes).
+KEPT_SHOWN = 6
 _HELD_NAME = re.compile(r"[A-Za-z_$][\w$]{0,63}")
 EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
@@ -281,8 +283,11 @@ SCHEMA = {
             "Plain JavaScript, not Node.js: no require, import, fs, child_process, process or timers. Await every "
             "call whose completion matters (calls still pending when the code ends are stopped), use Promise.all for "
             "independent ones, and end with the value (a last expression, or return). "
-            "Write shell commands and code-heavy edit text as '…' or \"…\" strings: in a backtick string ${x} is JavaScript (or escape it as \\${x}); for text with literal backslashes use String.raw`...`, which keeps \\n as two "
-            "characters. "
+            "Shell commands: write them as $`…` (quotes and backslashes stay as written; ${x} puts a JavaScript value in, "
+            "quoted as one argument, e.g. $`pytest -k ${name} ${file}`; the shell's own variables are $VAR or \\${VAR:-x}, "
+            "never a bare ${VAR}). A script of several lines or a heredoc: write it to a file in the temp dir and run it. "
+            "Code-heavy edit text goes in '…' or \"…\" strings (in a backtick string ${x} is JavaScript); for text with "
+            "literal backslashes use String.raw`...`, which keeps \\n as two characters. "
             "Each function takes the same arguments as the tool of that name (a string is the path, pattern or "
             "command):\n"
             "declare function read_file(a: {path: string, offset?: number, limit?: number, frame?: number, host?: string} | string): "
@@ -306,6 +311,10 @@ SCHEMA = {
             "exit_code: number | null, "
             "output: string, id?: string}>; // a non-zero exit does not throw; status \"running\" means it moved "
             "to the background and its result arrives later\n"
+            "declare function copy_file(a: {path: string, to_host: string | string[], to_path?: string, host?: string}): "
+            "Promise<string>; // copies one file (up to 2 GB) from host to each to_host; receipt with one line per "
+            "destination; throws if any failed. Several or large files: archive them first (tar czf or zip); over 2 GB, split "
+            "the archive (split -b 1G), copy the parts and cat them back together on each destination\n"
             "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, "
             "host?: string, env?: string[], nothrow?: boolean}): Promise<string>; // the output text; throws (exit code, output) unless "
             "the command exits 0 (or nothrow: true), and the code stops there: for steps that must succeed before the next (edit, "
@@ -331,7 +340,8 @@ SCHEMA = {
             "its own as a command result, so do not poll it. A value shows up to "
             f"{PART_CHARS:,} characters of each string or key and {VALUE_CHARS:,} in all; more is cut head and tail, "
             "with a marker naming the missing characters.\n"
-            "Example (two searches at once, the file read before its edit, the test run awaited for you):\n"
+            "Example (two searches at once, the file read before its edit, then the test and, where one was asked for, "
+            "the commit: sh throws unless its command exits 0, so each runs only if the one before worked):\n"
             "const [defs, calls] = await Promise.all([\n"
             "  grep({pattern: \"def parse_date\", path: \"src\", output_mode: \"files_with_matches\"}),\n"
             "  grep({pattern: \"parse_date[(]\", path: \"src\"}).catch((e) => e.message),\n"
@@ -341,7 +351,9 @@ SCHEMA = {
             "const text = await read_file(path);\n"
             "if (!text.includes(\"fmt='%d/%m'\")) throw new Error(path + \" has no fmt='%d/%m'\");\n"
             "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
-            "({path, calls, tests: $`pytest -q tests/test_dates.py`.nothrow()})"
+            "const tests = await sh(\"pytest -q tests/test_dates.py\");\n"
+            "await sh('git commit -am \"Dates in ISO format\"');\n"
+            "({path, calls, tests})"
         ),
         "parameters": {
             "type": "object",
@@ -355,7 +367,7 @@ SCHEMA = {
                 },
                 "timeout": {
                     "type": "integer",
-                    "description": "Milliseconds: default 300000 (5 min), max 600000; then the code moves to the background.",
+                    "description": "Milliseconds.",
                 },
                 "background": {
                     "type": "boolean",
@@ -399,7 +411,7 @@ _HELPERS_FULL = (
     "Promise<{ok: boolean, replacements: number, error?: string}>;\n"
     "declare function edit(path: string, edits: [old: string, next: string][], o?: {all?: boolean, soft?: boolean, "
     "host?: string}): Promise<{ok: boolean, replacements: number, error?: string}>;\n"
-    "/** Lines start..end (1-based, inclusive, as grep or a read numbers them) become text, so the old text need not be "
+    "/** Lines start..end (1-based, inclusive, as grep numbers them) become text, so the old text need not be "
     "written out: no final newline; \"\" deletes them; end = start - 1 inserts before line start. An exact edit widened "
     "with neighbouring lines, so a file that changed fails instead of taking the text in the wrong place; expect, when "
     "given, must appear in those lines. Each call sees the file as it is then: for several ranges in one file, go "
@@ -435,6 +447,11 @@ def _only_description(text: str) -> str:
     steer = "// a non-zero exit does not throw;"
     assert tools.count(steer) == 1
     tools = tools.replace(steer, "// for background: true (other commands: $ or sh); a non-zero exit does not throw;")
+    # The opening says that what the code logs comes back.
+    echo = " console.log output comes back too."
+    assert calls.count(echo) == 1
+    calls = calls.replace(echo, "")
+    names = calls.index(" Names the code defines at its top level")
     return ("Your file and shell work in this chat: a JavaScript snippet in a REPL that lasts the chat, where every "
             "function below makes a real, permission-checked tool call; only what the snippet returns, and what it "
             "logs, comes back to you.\n" + rules.rstrip() + "\n" + _HELPERS_FULL + tools + "." + calls[names:])
@@ -445,7 +462,7 @@ SCHEMA_ONLY["function"]["description"] = _only_description(SCHEMA["function"]["d
 
 # Explore and plan subagents may not write or spawn (execute_tool refuses it), and plan has no shell: their
 # run_code declares only what they may use. The main agent's SCHEMA and SCHEMA_ONLY stay as they are.
-_NO_WRITE = ("write_file", "search_replace", "edit", "replaceLines", "write")
+_NO_WRITE = ("write_file", "search_replace", "copy_file", "edit", "replaceLines", "write")
 _NO_SHELL = ("run_terminal_command", "sh", "$")
 _DECLARED = re.compile(r"declare function ([\w$]+)\(")
 
@@ -458,7 +475,7 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
             if out and out[-1].startswith("/**"):
                 out.pop()
             continue
-        if line.startswith(("await edit(", "if (!text.includes(")):
+        if line.startswith(("await edit(", "if (!text.includes(", "const tests = await sh(", "await sh('git commit")):
             continue
         out.append(line)
     text = "\n".join(out)
@@ -466,12 +483,19 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
               "web_search and read_url, as those tools"),
              ("edit(path, old, new, {all?}); replaceLines(path, start, end, text) (those lines become text, without "
               "writing the old text out); write(path, text); ", ""),
-             ("Example (two searches at once, the file read before its edit, the test run awaited for you):",
+             ("Example (two searches at once, the file read before its edit, then the test and, where one was asked for, "
+              "the commit: sh throws unless its command exits 0, so each runs only if the one before worked):",
               "Example (two searches at once, then the file they found):"),
-             (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", ", text})")]
+             ("({path, calls, tests})", "({path, calls, text})"),
+             # They may not write a script to a file.
+             ("A script of several lines or a heredoc: write it to a file in the temp dir and run it. Code-heavy edit text "
+              "goes in '…' or \"…\" strings (in a backtick string ${x} is JavaScript); for", "For")]
     if "$" in drop:
         swaps.append(("$`cmd ${x}`, a command whose ${} values are each quoted as one shell argument (.nothrow(), .text(), "
                       ".lines(), .cwd(dir), .host(alias), .timeout(ms)); ", ""))
+        swaps.append(("Shell commands: write them as $`…` (quotes and backslashes stay as written; ${x} puts a JavaScript "
+                      "value in, quoted as one argument, e.g. $`pytest -k ${name} ${file}`; the shell's own variables are "
+                      "$VAR or \\${VAR:-x}, never a bare ${VAR}). ", ""))
     for old, new in swaps:
         text = text.replace(old, new)
     return text
@@ -658,6 +682,23 @@ _NOT_HERE = frozenset({
     "kill_subagent", "create_artifact", "update_artifact", "read_artifact", "edit_artifact", "remember", "recall",
     "forget", "run_code",
 })
+# Of them, the tools the agent calls directly.
+_DIRECT = _NOT_HERE - {"require", "module", "exports", "process", "Buffer", "__dirname", "__filename", "fs", "path",
+                       "os", "child_process", "fetch", "setTimeout", "setInterval"}
+# Names other languages and runtimes have, and what to write here instead.
+_INSTEAD = {
+    "print": "Use log(...), or end the code with the value.",
+    "btoa": "base64 is not built in: use the shell, e.g. $`base64 -w0 ${path}`.",
+    "atob": "base64 is not built in: use the shell, e.g. $`base64 -d ${path}`.",
+    "TextEncoder": "It is not available: a string's .length counts characters; for bytes use the shell (wc -c).",
+    "TextDecoder": "It is not available: helpers already return text.",
+    "lastCalls": "lastCalls exists only in the run after one that threw with calls finished.",
+    "True": "That is Python: JavaScript has true, false and null.",
+    "False": "That is Python: JavaScript has true, false and null.",
+    "None": "That is Python: JavaScript has true, false and null.",
+}
+# A line of the code that opens a shell command in a '…' or "…" string.
+_QUOTED_COMMAND = re.compile(r"""(?:\b(?:sh|run_terminal_command)|\$)\s*\(\s*\{?\s*(?:command\s*:\s*)?['"]""")
 
 
 _EXAMPLE_ARGS = {
@@ -665,6 +706,7 @@ _EXAMPLE_ARGS = {
     "glob": '{pattern: "**/*.py"}', "write_file": '{path: "a.txt", content: "..."}',
     "search_replace": '{path: "a.py", old_string: "x", new_string: "y"}',
     "run_terminal_command": '{command: "npm test", description: "Run the tests"}',
+    "copy_file": '{path: "dist/app.tar.gz", to_host: ["web1", "web2"], to_path: "/tmp/"}',
     "web_search": '{queries: ["mini-racer release notes"]}', "read_url": '{url: "https://example.com/docs"}',
     "spawn_subagent": '{prompt: "...", description: "Audit the API"}', "get_subagent_output": '{id: "..."}',
 }
@@ -761,10 +803,14 @@ def _positions(stack: str, last: int) -> str:
     return "\n".join(out)
 
 
-def _user_lines(stack: str, last: int) -> str:
-    """The stack in the model's own line numbers, and a Node habit gets its fix."""
+def _user_lines(stack: str, last: int, code: str = "", held=()) -> str:
+    """The stack in the model's own line numbers, and a Node habit gets its fix. code and held (the names the
+    chat's REPL holds) tell a shell variable in a template from a name an earlier run never left."""
     text = _positions(stack, last)
     fix = " Fix the code and call run_code again."
+    at = re.search(r"\bline (\d+)", text) if "SyntaxError" in text else None
+    lines = code.split("\n")
+    bad = lines[int(at.group(1)) - 1] if at and 0 < int(at.group(1)) <= len(lines) else ""
     # A helper the code shadowed (`const { grep } = globalThis`) is undefined, not un-awaited.
     shadowed = re.search(r"\b(\w+) is not a function", text)
     undefined = re.search(r"\b(\w+) is not defined", text)
@@ -775,18 +821,35 @@ def _user_lines(stack: str, last: int) -> str:
         text += ("\n(await works at the code's top level, not in a plain callback such as forEach's: use "
                  f"`for (const x of list) {{ ... }}` or `await Promise.all(list.map(async (x) => ...))`.{fix})")
     elif "Missing } in template expression" in text or "Unterminated template" in text:
-        text += ("\n(In a backtick string `${` starts JavaScript: for the shell or for file text, use a '…' or \"…\" "
-                 f"string there, or write \\${{.{fix})")
+        text += ("\n(In a backtick string `${` starts JavaScript: write the shell's own variable as $VAR or \\${VAR}, "
+                 f"and file text in a '…' or \"…\" string.{fix})")
+    elif bad and re.search(r"\b(?:True|False|None)\b|\br'''|\"\"\"", bad):
+        text += ("\n(That line is Python: run_code is JavaScript (true, false, null; no r''' or \"\"\" strings). To run "
+                 f"Python, write the script to a file and run it with sh.{fix})")
+    elif bad and _QUOTED_COMMAND.search(bad):
+        text += ("\n(A shell command with quotes of its own, or of several lines, breaks a '…' or \"…\" string: write it "
+                 f"as $`…`, where quotes and backslashes stay as written, or put a script in a file and run it.{fix})")
     elif re.search(r"\b(setTimeout|setInterval) is not a function", text):
         text += f"\n(Timers are not available in run_code: to wait, use `await sleep(5000)`.{fix})"
+    elif undefined and undefined.group(1) in _INSTEAD:
+        text += f"\n({_INSTEAD[undefined.group(1)]}{fix})"
     elif undefined and undefined.group(1) not in _NOT_HERE:
         name = undefined.group(1)
-        text += (f"\n(If `${{{name}}}` sits in a backtick string meant for the shell or for file text, JavaScript "
-                 f"filled it in: use a '…' or \"…\" string there, or write \\${{{name}}}. If {name} came from an "
-                 "earlier run_code call, define it again: names declared inside a block or function do not last, "
-                 f"and a restarted REPL has none.{fix})")
+        if code and not re.search(r"\$\{\s*" + re.escape(name) + r"\b", code):
+            # Not a shell variable in a template: a name it took for held.
+            has = f"it holds {_held_text(dict(held))}" if held else "it holds no names from earlier snippets"
+            text += (f"\n({name} is not defined in this chat's REPL: {has}. Define {name} in this snippet: a name declared "
+                     "inside a block or function, in another agent's REPL or before a restart is not "
+                     f"here.{fix})")
+        else:
+            text += (f"\n(If `${{{name}}}` sits in a backtick string meant for the shell or for file text, JavaScript "
+                     f"filled it in: write the shell's own variable as ${name} or \\${{{name}}}, and file text in a '…' "
+                     f"or \"…\" string. If {name} came from an earlier run_code call, define it again: names declared "
+                     f"inside a block or function do not last, and a restarted REPL has none.{fix})")
     elif undefined:
-        text += f"\n(run_code provides only: {', '.join(PROVIDED)}, e.g. `await read_file(\"a.py\")`.{fix})"
+        direct = (f" {undefined.group(1)} is a tool of its own: call it directly, as its own tool call."
+                  if undefined.group(1) in _DIRECT else "")
+        text += f"\n(run_code provides only: {', '.join(PROVIDED)}, e.g. `await read_file(\"a.py\")`.{direct}{fix})"
     elif text.startswith("Not supported") or "Error: Not supported" in text:
         text += f"\n(import() is not available: run_code is not Node.js. Use {', '.join(PROVIDED)}.{fix})"
     elif shadowed and shadowed.group(1) in PROVIDED:
@@ -805,6 +868,11 @@ def _user_lines(stack: str, last: int) -> str:
         text += ("\n(Helpers return text, except run_terminal_command, which returns {status, exit_code, output}: use "
                  "its .output (sh returns the text). Split glob, grep and list_dir text into lines with .split(\"\\n\") before array methods, "
                  f"and await every call.{fix})")
+    elif re.search(r"\bfile\(\.\.\.\)\.(then|catch|finally) is not a function", text):
+        text += f"\n(file(path) is not a promise: await one of its methods, e.g. `await file(path).text()`.{fix})"
+    elif re.search(r"\.(nothrow|cwd|timeout|host|env|background) is not a function", text):
+        text += ("\n(Only $`…` and sh(…) take .nothrow(), .cwd(dir), .timeout(ms) and .host(alias) after them; the other "
+                 f"helpers take those as arguments.{fix})")
     elif "is not a function" in text or "[object Promise]" in text:
         text += f"\n(Each helper is async: write `await read_file(...)`, and `await Promise.all(...)` over a map.{fix})"
     return text
@@ -915,7 +983,15 @@ class _Kernel:
                 if "done" in msg:
                     done = msg["done"] if isinstance(msg["done"], dict) else None
                     if done is not None:
-                        self.hold(done.pop("held", None))
+                        # Before this run's names join them: did it read one an earlier run left?
+                        used = done.pop("used", None)
+                        done["reuse"] = isinstance(used, list) and any(isinstance(n, str) and n in self.held for n in used)
+                        held = done.pop("held", None)
+                        # The run's own names the REPL holds now, for its result: only where they last.
+                        done["named"] = [item[0] for item in held if isinstance(item, list) and item
+                                         and isinstance(item[0], str) and _HELD_NAME.fullmatch(item[0])] \
+                            if self.keeps and isinstance(held, list) else []
+                        self.hold(held)
                     run = self.runs.get(msg.get("run"))
                     if run is not None:
                         run.settle(done)
@@ -1246,6 +1322,8 @@ class _Run:
         self.mutated: list[tuple[asyncio.Task, str, int]] = []
         # Calls that failed, by number: how, as the refusal of a later change names it.
         self.failed: dict[int, str] = {}
+        # Commands sent with nothrow: a non-zero exit of one does not stop the changes sent beside it.
+        self.nothrow: set[int] = set()
         self.crashed: list[BaseException] = []
         self.abort = asyncio.Event()
         self.started = self.messages = self.received = 0
@@ -1322,6 +1400,9 @@ class _Run:
                 # One host in a list, as a direct run_terminal_command takes it: that host, for its ordering too
                 # (only direct calls are split per host).
                 call_args["host"] = one[0]
+            if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
+                # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
+                self.nothrow.add(n)
             if not isinstance(call_args, dict):
                 self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
                             name)
@@ -1339,6 +1420,8 @@ class _Run:
                 if name in MUTATING:
                     host = call_args.get("host")
                     host = (host.strip().lower() if isinstance(host, str) else "") or self.bound
+                    if name == "copy_file":
+                        host = ""  # reads one host and writes others: ordered against every host
                     # No host is the bound host; without its alias, a named host may also be it.
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
                     after = [t for t, _ in same]
@@ -1390,7 +1473,8 @@ class _Run:
             self.crashed.append(exc)
             self.abort.set()
             text, trace = "Tool failed.", {"status": "error"}
-        if what := _failure(name, trace, call_args):
+        what = _failure(name, trace, call_args)
+        if what and not (n in self.nothrow and what.startswith("exited")):
             self.failed[n] = " ".join(f"{name} {subject(call_args)} {what}".split())
         entry = {"name": name, "subject": subject(call_args), "status": str(trace.get("status") or ""),
                  "kind": str(trace.get("kind") or "")}
@@ -1733,6 +1817,11 @@ def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
         names = ", ".join(f"`{n}`" for n in kept[:8])
         out.append(f"[Fuse: this run's own {names} stayed in this run: a helper has that name, so later runs get the "
                    "helper, not this value. Use another name to keep it.]")
+    named = [n for n in outcome.get("named") or [] if isinstance(n, str)]
+    if named:
+        # Models declared a path or a helper again in every snippet, or guarded it (globalThis.X = X): say it stayed.
+        more = len(named) - KEPT_SHOWN
+        out.append(f"[Fuse: kept for later snippets: {', '.join(named[-KEPT_SHOWN:])}" + (f" and {more} more" if more > 0 else "") + "]")
     if outcome.get("promise_text"):
         out.append("[Fuse: the code turned a promise into text (\"[object Promise]\"): a call's result used inline, in a "
                    "string, a template or another call's arguments, needs await, e.g. `const text = await read_file(p)`.]")
@@ -1802,7 +1891,7 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         frames = _positions(str(outcome.get("frames") or ""), code.count("\n") + 1).strip("\n")
         error = first + ("\n" + frames if frames else "") + sep + rest
     else:
-        error = _user_lines(error, code.count("\n") + 1).removeprefix("Error: ")
+        error = _user_lines(error, code.count("\n") + 1, code, getattr(one.k, "held", ())).removeprefix("Error: ")
     # The calls come before the console output: a result over the limit is
     # cut from its end, and which calls ran must survive the cut.
     lines = [*head, f"Error: {error}"]
@@ -1826,16 +1915,34 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                      "code": code, "outcome": kind or "code_error", **stats})
 
 
+_PATHISH = re.compile(r"(?:[\w.~-]*/){3,}[\w.-]*")
+
+
+def long_literal(code: str) -> bool:
+    """A folder of 20 characters or more written out three times or more: a path the code could have named once."""
+    dirs = collections.Counter(m.rsplit("/", 1)[0] for m in _PATHISH.findall(code))
+    return any(len(d) >= 20 and n >= 3 for d, n in dirs.items())
+
+
 def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str, trace: dict) -> tuple[str, dict]:
     """The run's result, after counting what it shows about the code beside its own row (app/tool_stats.py):
-    the slips a model makes (a promise used as text, calls left running, a name that hides a helper, no value),
-    what Fuse did to the run (a restarted REPL, a value cut, a move to the background), and how a run that
+    the slips a model makes (a promise used as text, calls left running, a name that hides a helper, no value,
+    a long path written out again and again, a name it took for held), how it used the REPL (calls per run, a
+    name an earlier run left), what Fuse did to the run (a restarted REPL, a value cut, a move to the background), and how a run that
     moved to the background ended."""
     try:
+        calls = trace.get("calls") or 0
         marks = {
+            "calls_1": calls == 1, "calls_2_4": 2 <= calls <= 4, "calls_5p": calls >= 5,
+            "reuse": bool(outcome.get("reuse")), "long_literal": long_literal(str(trace.get("code") or "")),
+            "ref_plain": "is not defined in this chat's REPL" in text,
+            "ref_template": "sits in a backtick string" in text or "starts JavaScript" in text,
             "kernel_restart": bool(one.restart), "own_repl": "a REPL of its own" in note,
             "calls_stopped": bool(stopped), "promise_text": bool(outcome.get("promise_text")),
-            "helper_shadowed": bool(outcome.get("kept")), "no_value": bool(outcome.get("ok") and outcome.get("undef")),
+            "helper_shadowed": bool(outcome.get("kept")), 
+            # Nothing came back at all: not a run that logged, nor one whose call results were shown instead.
+            "no_value": bool(outcome.get("ok") and outcome.get("undef") and not outcome.get("recovered")
+                             and not outcome.get("logs")),
             "value_cut": isinstance(outcome.get("full"), str), "detached": one.detached,
             "permission_refused": any("refused" in c for c in one.done),
             "unhandled_failed": bool(outcome.get("unhandled")),

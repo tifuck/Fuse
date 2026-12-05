@@ -324,7 +324,7 @@ def _by_call(jobs: list[ToolJob]) -> list[list[ToolJob]]:
 # conversation, so the cached system prompt is untouched.
 CODE_TIP_AFTER = 3
 CODE_TIPS = 5
-_CODE_TIP_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob", "write_file", "search_replace"})
+_CODE_TIP_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "copy_file"})
 
 
 def code_tip_count(jobs: list[ToolJob], state: tuple) -> tuple:
@@ -433,7 +433,7 @@ def _ack_call(jobs: list[ToolJob]) -> str:
     if len(top) != 1 or top[0].trace.get("status") != "done":
         return ""
     j = top[0]
-    if j.name in ("todo_write", "scratch", "search_replace", "write_file"):
+    if j.name in ("todo_write", "scratch", "search_replace", "write_file", "copy_file"):
         return j.name
     if j.name != "run_terminal_command" or type(j.trace.get("exit_code")) is not int or j.trace["exit_code"] != 0:
         return ""
@@ -744,6 +744,13 @@ def _running_event(job: ToolJob) -> dict:
         path = str(parsed.get("path") or "")
         if path:
             event["path"] = path[:400]
+        if job.name == "copy_file":
+            to = parsed.get("to_host")
+            to = [to] if isinstance(to, str) else to
+            if isinstance(to, list):
+                event["to_host"] = [str(a)[:40] for a in to[:8] if isinstance(a, str)]
+            if isinstance(parsed.get("to_path"), str) and parsed["to_path"]:
+                event["to_path"] = parsed["to_path"][:400]
         command = str(parsed.get("command") or "")
         if command:
             event["command"] = command[:8000]

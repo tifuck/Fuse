@@ -1,0 +1,362 @@
+// write_binary: a file streamed in chunks, which the server's copy_file
+// relays from another host. Each transfer writes .fuse-copy-<id>.part in its
+// pinned parent folder and renames it over the target on commit; abort, the
+// idle reaper and a session end remove it, so no part file outlives its
+// transfer. Mirrors agent/src/xfer.c.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	xferMax      = 16        // open transfers per connector
+	xferChunkMax = 512 << 10 // decoded bytes per chunk
+	xferB64Max   = 699052    // base64 length of xferChunkMax
+)
+
+// A transfer idle this long is aborted. Tests lower it.
+var xferIdle = 300 * time.Second
+
+// xferOpenHook, for tests only, runs in open just before the transfer is added.
+var xferOpenHook func()
+
+type xfer struct {
+	mu            sync.Mutex // held for one operation on this transfer
+	id            string
+	gone          bool // dropped: a caller that waited on mu finds nothing
+	pin           *pinnedDir
+	f             *os.File
+	tmp, base     string
+	size, written int64
+	sum           hash.Hash
+	last          time.Time
+	old           os.FileInfo // the file being replaced, or nil
+}
+
+var (
+	xferMu sync.Mutex
+	xfers  = map[string]*xfer{}
+	// Bumped under xferMu by each session end: an open that began before
+	// one must not add its transfer after it.
+	xferGen uint64
+)
+
+func validTransfer(t string) bool {
+	if len(t) < 16 || len(t) > 64 {
+		return false
+	}
+	for _, c := range t {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// bareErr drops the op and path os adds: the reply carries the cause only,
+// as the C connector's strerror text.
+func bareErr(err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
+	}
+	return err
+}
+
+func writeBinary(msg map[string]any) (map[string]any, error) {
+	tid, _ := msg["transfer"].(string)
+	if !validTransfer(tid) {
+		return nil, errors.New("invalid transfer id")
+	}
+	switch action, _ := msg["action"].(string); action {
+	case "open":
+		return xferOpen(tid, msg)
+	case "chunk":
+		return xferChunk(tid, msg)
+	case "commit":
+		return xferCommit(tid, msg)
+	case "abort":
+		// Idempotent: an unknown transfer is already gone.
+		if x := xferLock(tid); x != nil {
+			x.drop(true)
+			x.mu.Unlock()
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	return nil, errors.New("unknown write_binary action")
+}
+
+// xferLock is the open transfer named id with its mu held, or nil.
+func xferLock(id string) *xfer {
+	xferMu.Lock()
+	x := xfers[id]
+	xferMu.Unlock()
+	if x == nil {
+		return nil
+	}
+	x.mu.Lock()
+	if x.gone {
+		x.mu.Unlock()
+		return nil
+	}
+	return x
+}
+
+// drop closes the transfer, removing its temp file if asked; the caller
+// holds x.mu. Closed first: Windows cannot delete an open file.
+func (x *xfer) drop(remove bool) {
+	if x.f != nil {
+		x.f.Close()
+		x.f = nil
+	}
+	if remove {
+		x.pin.remove(x.tmp)
+	}
+	x.pin.release()
+	x.gone = true
+	xferMu.Lock()
+	if xfers[x.id] == x {
+		delete(xfers, x.id)
+	}
+	xferMu.Unlock()
+}
+
+func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
+	size, ok := binaryInt(msg, "size", -1, 0, binaryFileMax)
+	if !ok || size < 0 {
+		return nil, errors.New("invalid size")
+	}
+	path := expandHome(jsonStr(msg, "path", ""))
+	if strings.HasSuffix(path, "/") || strings.HasSuffix(path, string(filepath.Separator)) {
+		return nil, errors.New("is a directory")
+	}
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	xferMu.Lock()
+	gen := xferGen
+	_, dup := xfers[tid]
+	n := len(xfers)
+	xferMu.Unlock()
+	if dup {
+		return nil, errors.New("transfer already open")
+	}
+	if n >= xferMax {
+		return nil, errors.New("too many open transfers")
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		if err == nil || os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			return nil, errors.New("parent directory does not exist")
+		}
+		return nil, bareErr(err)
+	}
+	// The check, the temp file and the rename all act on this one folder,
+	// as writeFileAtomic does.
+	pin, err := pinDir(dir)
+	if err != nil {
+		return nil, bareErr(err)
+	}
+	if err := pin.hold(); err != nil {
+		pin.release()
+		return nil, bareErr(err)
+	}
+	old, err := pin.lstat(base)
+	switch {
+	case err == nil && old.IsDir():
+		err = errors.New("is a directory")
+	case err == nil && !old.Mode().IsRegular():
+		err = errors.New("write target must be a regular file")
+	case os.IsNotExist(err):
+		old, err = nil, nil
+	}
+	if err != nil {
+		pin.release()
+		return nil, bareErr(err)
+	}
+	tmp := ".fuse-copy-" + tid[:16] + ".part"
+	f, err := pin.create(tmp)
+	if err != nil {
+		pin.release()
+		return nil, bareErr(err)
+	}
+	x := &xfer{id: tid, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old}
+	if old != nil {
+		// Before any content lands: the temp file starts with the folder's
+		// inherited ACL, not the original file's.
+		if err := copyFileSecurity(filepath.Join(dir, base), f); err != nil {
+			x.drop(true)
+			return nil, fmt.Errorf("cannot carry the target's access control over: %v", bareErr(err))
+		}
+	}
+	if xferOpenHook != nil {
+		xferOpenHook()
+	}
+	xferMu.Lock()
+	ended := xferGen != gen
+	_, dup = xfers[tid]
+	n = len(xfers)
+	if !ended && !dup && n < xferMax {
+		xfers[tid] = x
+	}
+	xferMu.Unlock()
+	if ended || dup || n >= xferMax {
+		x.drop(true)
+		if ended {
+			return nil, errors.New("session ended")
+		}
+		if dup {
+			return nil, errors.New("transfer already open")
+		}
+		return nil, errors.New("too many open transfers")
+	}
+	res := map[string]any{"ok": true, "existed": old != nil, "old_size": nil}
+	if old != nil {
+		res["old_size"] = old.Size()
+	}
+	return res, nil
+}
+
+func xferChunk(tid string, msg map[string]any) (map[string]any, error) {
+	offset, ok := binaryInt(msg, "offset", -1, 0, binaryFileMax)
+	if !ok || offset < 0 {
+		return nil, errors.New("invalid chunk offset")
+	}
+	data, _ := msg["data"].(string)
+	// Strict still skips CR and LF: refuse them, as the C connector does.
+	if len(data) == 0 || len(data) > xferB64Max || len(data)%4 != 0 || strings.ContainsAny(data, "\r\n") {
+		return nil, errors.New("invalid chunk data")
+	}
+	buf, err := base64.StdEncoding.Strict().DecodeString(data)
+	if err != nil || len(buf) < 1 || len(buf) > xferChunkMax {
+		return nil, errors.New("invalid chunk data")
+	}
+	x := xferLock(tid)
+	if x == nil {
+		return nil, errors.New("transfer not found")
+	}
+	defer x.mu.Unlock()
+	if offset != x.written {
+		return nil, fmt.Errorf("out of order chunk: expected offset %d", x.written)
+	}
+	if int64(len(buf)) > x.size-x.written {
+		return nil, errors.New("chunk exceeds declared size")
+	}
+	// At the offset: a retried chunk after a failed write lands on the same
+	// bytes. The transfer stays open for an abort.
+	if _, err := x.f.WriteAt(buf, offset); err != nil {
+		return nil, bareErr(err)
+	}
+	x.sum.Write(buf)
+	x.written += int64(len(buf))
+	x.last = time.Now()
+	return map[string]any{"ok": true, "written": x.written}, nil
+}
+
+func xferCommit(tid string, msg map[string]any) (map[string]any, error) {
+	want, hasWant := msg["sha256"].(string)
+	x := xferLock(tid)
+	if x == nil {
+		return nil, errors.New("transfer not found")
+	}
+	defer x.mu.Unlock()
+	fail := func(err error) (map[string]any, error) {
+		x.drop(true)
+		return nil, bareErr(err)
+	}
+	if x.written != x.size {
+		return fail(fmt.Errorf("size mismatch: wrote %d of %d", x.written, x.size))
+	}
+	sum := hex.EncodeToString(x.sum.Sum(nil))
+	if hasWant && want != sum {
+		return fail(errors.New("sha256 mismatch: the written file does not match the source"))
+	}
+	// writeFileAtomic's modes: the replaced file's, else 0644 (not the umask: Go can only read it racily).
+	mode := os.FileMode(0644)
+	if x.old != nil {
+		mode = x.old.Mode().Perm()
+	}
+	if err := x.f.Chmod(mode); err != nil && runtime.GOOS != "windows" {
+		return fail(err)
+	}
+	if x.old != nil {
+		keepOwner(x.f, x.old)
+	}
+	if err := x.f.Sync(); err != nil {
+		return fail(err)
+	}
+	// The target may have changed since open.
+	if st, err := x.pin.lstat(x.base); err == nil && st.IsDir() {
+		return fail(errors.New("is a directory"))
+	} else if err == nil && !st.Mode().IsRegular() {
+		return fail(errors.New("write target must be a regular file"))
+	} else if err != nil && !os.IsNotExist(err) {
+		return fail(err)
+	}
+	// Renamed through the still open handle: on Windows that handle is what
+	// carries the rename, relative to the pinned folder.
+	if err := x.pin.rename(x.f, x.base); err != nil {
+		// Off Windows the rename goes through the os.Root pin: a path rename
+		// would bypass it, so the commit fails instead.
+		if runtime.GOOS != "windows" {
+			return fail(err)
+		}
+		// writeFileAtomic's fallback: rename by path after re-checking the
+		// temp file still sits in the pinned folder.
+		log.Printf("fuse-agent: rename by folder handle failed (%v); renaming by path", err)
+		if err := x.pin.inDir(x.f); err != nil {
+			return fail(err)
+		}
+		x.f.Close()
+		x.f = nil
+		if err := os.Rename(filepath.Join(x.pin.dir, x.tmp), filepath.Join(x.pin.dir, x.base)); err != nil {
+			return fail(err)
+		}
+	}
+	x.drop(false)
+	return map[string]any{"ok": true, "size": x.size, "sha256": sum}, nil
+}
+
+func xferSweep(now time.Time, all bool) {
+	xferMu.Lock()
+	if all {
+		xferGen++
+	}
+	list := make([]*xfer, 0, len(xfers))
+	for _, x := range xfers {
+		list = append(list, x)
+	}
+	xferMu.Unlock()
+	for _, x := range list {
+		if all {
+			x.mu.Lock()
+		} else if !x.mu.TryLock() {
+			continue // a chunk is being written: not idle
+		}
+		if !x.gone && (all || now.Sub(x.last) > xferIdle) {
+			x.drop(true)
+		}
+		x.mu.Unlock()
+	}
+}
+
+// xferReap aborts idle transfers; it never waits on a busy one.
+func xferReap(now time.Time) { xferSweep(now, false) }
+
+// xferAbortAll aborts every transfer: the server session ended.
+func xferAbortAll() { xferSweep(time.Time{}, true) }

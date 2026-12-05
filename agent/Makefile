@@ -1,7 +1,7 @@
 VERSION := $(shell cat VERSION)
 CC ?= gcc
 CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE
-CPPFLAGS += -Ithird_party -Isrc -DFUSE_AGENT_VERSION=\"$(VERSION)\" -include src/glibc_floor.h
+CPPFLAGS += -D_FILE_OFFSET_BITS=64 -Ithird_party -Isrc -DFUSE_AGENT_VERSION=\"$(VERSION)\" -include src/glibc_floor.h
 # Oldest glibc the Linux binaries may need: RHEL 9, Ubuntu 22.04, Debian 12.
 GLIBC_FLOOR := 2.34
 # Fails, and keeps the last good binary, if the build needs a newer glibc.
@@ -15,7 +15,7 @@ HARDEN := -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fPIE -
 LIBS ?= -lssl -lcrypto -lpthread -ldl
 SRC := src/main.c src/config.c src/lifecycle.c src/net.c src/outq.c src/exec.c \
        src/files.c src/edit.c src/jobs.c src/update.c src/session.c \
-       src/reconnect.c src/stats.c src/httpop.c src/pty.c third_party/cJSON.c
+       src/reconnect.c src/stats.c src/httpop.c src/pty.c src/xfer.c third_party/cJSON.c
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 HDRS := $(wildcard src/*.h) third_party/cJSON.h
 ARCH := $(shell uname -m)
@@ -107,7 +107,10 @@ tests/test_httpop: tests/test_httpop.c $(LIB_SRC) $(HDRS)
 tests/test_pty: tests/test_pty.c $(LIB_SRC) $(HDRS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_pty.c $(LIB_SRC) $(LIBS)
 
-test: tests/test_expand_home tests/test_reconnect tests/test_files tests/test_lifecycle tests/test_output_queue tests/test_binary tests/test_ws_frame tests/test_exec_stream tests/test_jobs_pool tests/test_ws_tls tests/test_http tests/test_stats tests/test_httpop tests/test_pty
+tests/test_xfer: tests/test_xfer.c $(LIB_SRC) $(HDRS)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_xfer.c $(LIB_SRC) $(LIBS)
+
+test: tests/test_expand_home tests/test_reconnect tests/test_files tests/test_lifecycle tests/test_output_queue tests/test_binary tests/test_ws_frame tests/test_exec_stream tests/test_jobs_pool tests/test_ws_tls tests/test_http tests/test_stats tests/test_httpop tests/test_pty tests/test_xfer
 	tests/test_expand_home
 	tests/test_reconnect
 	tests/test_files
@@ -122,7 +125,8 @@ test: tests/test_expand_home tests/test_reconnect tests/test_files tests/test_li
 	tests/test_stats
 	tests/test_httpop
 	tests/test_pty
+	tests/test_xfer
 
 clean:
 	rm -f dist/fuse-agent-* tests/test_expand_home tests/test_reconnect tests/test_files tests/test_lifecycle \
-	  tests/test_output_queue tests/test_binary tests/test_ws_frame tests/test_exec_stream tests/test_jobs_pool tests/test_ws_tls tests/test_http tests/test_stats tests/test_httpop tests/test_pty
+	  tests/test_output_queue tests/test_binary tests/test_ws_frame tests/test_exec_stream tests/test_jobs_pool tests/test_ws_tls tests/test_http tests/test_stats tests/test_httpop tests/test_pty tests/test_xfer
