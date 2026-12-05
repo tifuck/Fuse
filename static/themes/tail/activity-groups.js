@@ -40,7 +40,8 @@ function ccTurnLineHtml(msg, latest) {
       `<b>${outcome ? outcome.toLowerCase() : "done"}</b>`,
       deps.escapeHtml(deps.ccDuration(Math.max(0, Number(msg.elapsedMs) || 0))),
       calls ? `${calls} ${calls === 1 ? "call" : "calls"}` : "",
-      files.size ? `${files.size} ${files.size === 1 ? "file" : "files"} <span class="tail-plus">+${plus}</span>${minus ? ` <span class="tail-minus">−${minus}</span>` : ""}` : "",
+      // Copies change files without line counts: a turn of only copies shows no +0.
+      files.size ? `${files.size} ${files.size === 1 ? "file" : "files"}${plus || minus ? ` <span class="tail-plus">+${plus}</span>` : ""}${minus ? ` <span class="tail-minus">−${minus}</span>` : ""}` : "",
       failed ? `<span class="tail-fail">${failed} failed</span>` : "",
       msg.model ? `<span class="chat-console-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "",
       done ? deps.escapeHtml(done) : "",
