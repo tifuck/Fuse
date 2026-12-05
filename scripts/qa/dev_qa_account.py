@@ -261,6 +261,38 @@ def summary_thread() -> list[dict]:
     ]
 
 
+def copies_thread() -> list[dict]:
+    """copy_file rows: a copy to two hosts, one where a host failed, and a card for a secret-named source."""
+    sha = "9f1c2a7e4b0d6c3f8a5e1b2d7c4f9a0e3b6d8c1f2a5e7b9d0c3f6a8e1b4d7c2a"
+    done = (f"Copied site.tar.gz (41.2 MB, sha256 {sha}) from {HOST}:{PROJECT}/dist/site.tar.gz\n"
+            "web1: created /srv/www/site.tar.gz\nweb2: overwrote /srv/www/site.tar.gz (was 40.8 MB)")
+    partial = (f"Copied site.tar.gz (41.2 MB, sha256 {sha}) from {HOST}:{PROJECT}/dist/site.tar.gz\n"
+               "web1: created /tmp/site.tar.gz\nweb2: failed: No space left on device")
+    return [
+        user("Ship dist/ to web1 and web2 under /srv/www."),
+        reply(
+            "Packing dist/ into one archive first: one stream is faster than 40 files.\n\n",
+            tool("run_terminal_command", command="tar czf dist/site.tar.gz -C dist site", description="Archive the site",
+                 cwd=PROJECT, exit_code=0, execution_duration_ms=2100, output=""),
+            tool("copy_file", path=f"{PROJECT}/dist/site.tar.gz", to_host=["web1", "web2"], to_path="/srv/www/",
+                 bytes=43201331, sha256=sha, output=done,
+                 dests=[{"host": "web1", "path": "/srv/www/site.tar.gz", "status": "done", "existed": False},
+                        {"host": "web2", "path": "/srv/www/site.tar.gz", "status": "done", "existed": True,
+                         "old_size": 42781002}]),
+            "Both hosts have the archive in /srv/www.", minutes_ago=30, elapsed_s=41),
+        user("Put a copy in /tmp on both too, and send them the .env."),
+        reply(
+            tool("copy_file", status="error", path=f"{PROJECT}/dist/site.tar.gz", to_host=["web1", "web2"], to_path="/tmp/",
+                 bytes=43201331, sha256=sha, output=partial, error="copy failed on web2",
+                 dests=[{"host": "web1", "path": "/tmp/site.tar.gz", "status": "done", "existed": False},
+                        {"host": "web2", "path": "/tmp/site.tar.gz", "status": "error", "error": "No space left on device"}]),
+            perm(kind="tool_permission", status="denied", tool="copy_file", host=HOST, path=f"{PROJECT}/.env", secret=True,
+                 reasons=["it copies a secret-named file to another host"], requester="Main agent"),
+            "web2 is out of disk space, so only web1 has the /tmp copy. You declined sending the .env.",
+            minutes_ago=20, elapsed_s=33),
+    ]
+
+
 def live_thread() -> list[dict]:
     """A reply caught mid-run: its last call, a described command, is still
     running. Nothing is running on the server; the QA browser's --fake running
@@ -1114,6 +1146,7 @@ THREADS = [
     ("QA · Long history", history_thread),
     ("QA · Long markdown", lambda: [user("Why did the background command never report back?"), reply(MARKDOWN, minutes_ago=300, elapsed_s=48)]),
     ("QA · Summary lines", summary_thread),
+    ("QA · File copies", copies_thread),
     ("QA · Live command", live_thread),
     ("QA · Live code", live_code_thread),
     ("QA · Live agents", live_agents_thread),
