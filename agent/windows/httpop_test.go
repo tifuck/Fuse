@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/base64"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -129,6 +131,31 @@ func TestHTTPOpRelaysResponseAsOrderedChunks(t *testing.T) {
 	s.httpOp("job", msg(), nil)
 	if _, chunks, res := httpOpFrames(t, s); res.OK || res.Error != "tls failed" || chunks != 0 {
 		t.Fatalf("untrusted certificate accepted: %+v", res)
+	}
+}
+
+// Only X25519, P-256 and P-384 are offered, never a post-quantum hybrid.
+func TestHTTPOpOffersClassicGroupsOnly(t *testing.T) {
+	offered := make(chan []tls.CurveID, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.TLS = &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		offered <- h.SupportedCurves
+		return nil, nil
+	}}
+	srv.StartTLS()
+	saved := httpOpRoots
+	httpOpRoots = srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	t.Cleanup(func() { httpOpRoots = saved; srv.Close() })
+	addr := srv.Listener.Addr().(*net.TCPAddr)
+
+	s := &session{}
+	s.httpOp("job", map[string]any{"host": "example.com", "ip": addr.IP.String(), "port": float64(addr.Port),
+		"req": base64.StdEncoding.EncodeToString([]byte(httpOpGet))}, nil)
+	if _, _, res := httpOpFrames(t, s); !res.OK {
+		t.Fatalf("want a response, got %+v", res)
+	}
+	if got, want := <-offered, []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}; !slices.Equal(got, want) {
+		t.Fatalf("offered %v, want %v", got, want)
 	}
 }
 

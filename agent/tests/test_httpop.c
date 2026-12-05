@@ -1,7 +1,8 @@
 /* The http op against a local TLS server: bad arguments are refused before
  * any connection, the response arrives as ordered base64 chunks ahead of
- * the result, max_bytes and cancel end the read, and a certificate for
- * another name is refused even though the address is pinned. */
+ * the result, max_bytes and cancel end the read, a certificate for
+ * another name is refused even though the address is pinned, and only
+ * X25519, P-256 and P-384 are offered. */
 #include "../src/agent.h"
 #include "../src/httpop.h"
 #include "../src/jobs.h"
@@ -253,6 +254,18 @@ int main(void) {
     body_matches(&r, BODY);
     free(r.data);
     g_timeout_ms = 10000;
+
+    /* Only X25519, P-256 and P-384 are offered: a server that takes X448
+     * alone finds no shared group, one that takes P-384 alone still works. */
+    assert(SSL_CTX_set1_groups_list(g_sctx, "X448") == 1);
+    r = run("x448", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
+    assert(!r.ok && r.chunks == 0 && !strcmp(r.error, "tls failed"));
+    free(r.data);
+    assert(SSL_CTX_set1_groups_list(g_sctx, "P-384") == 1);
+    r = run("p384", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
+    assert(r.ok && !strcmp(r.out, "eof"));
+    body_matches(&r, BODY);
+    free(r.data);
 
     shutdown(g_listen, SHUT_RDWR);
     close(g_listen);
