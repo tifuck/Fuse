@@ -4,12 +4,10 @@ import asyncio
 import html as html_lib
 import logging
 import re
-import time
 from urllib.parse import urljoin
 
 import httpx
 
-from .. import egress
 from ..client import TIMEOUT_DDG, PROVIDER_BODY_MAX
 from ..ssrf import decode_ddg_url, host_of, public_http_url
 from .base import NextMatch, ProviderResponse, SearchHit, empty_reason, strip_html
@@ -39,43 +37,6 @@ _DDG_SNIP_END = re.compile(r"</(?:a|span|td|div)", re.I)
 _LITE_SNIP = re.compile(r"class=['\"]result-snippet['\"]", re.I)
 _LITE_SNIP_END = re.compile(r"</td>", re.I)
 _GT = re.compile(">")
-
-# Keyed by egress.key(): DuckDuckGo judges the IP a request comes from, so
-# one user's flagged machine must not pause the provider for anyone else.
-_fail_streak: dict[str, int] = {}
-_break_until: dict[str, float] = {}
-_warmed: set[str] = set()
-# DuckDuckGo answers flagged server IPs with a bot challenge (HTTP 202/403,
-# "anomaly" page) on nearly every request; retrying each query twice only
-# added load and latency. One challenge pauses the provider for a while.
-CHALLENGE_BACKOFF = 600.0
-
-
-def ddg_circuit_open() -> bool:
-    return time.monotonic() < _break_until.get(egress.key(), 0.0)
-
-
-def reset_circuit() -> None:
-    _fail_streak.clear()
-    _break_until.clear()
-
-
-def _record_challenge() -> None:
-    _fail_streak.pop(egress.key(), None)
-    _break_until[egress.key()] = time.monotonic() + CHALLENGE_BACKOFF
-
-
-def _record_timeout() -> None:
-    key = egress.key()
-    _fail_streak[key] = _fail_streak.get(key, 0) + 1
-    if _fail_streak[key] >= 5:
-        _break_until[key] = time.monotonic() + 30
-        _fail_streak.pop(key)
-
-
-def _record_ok() -> None:
-    _fail_streak.pop(egress.key(), None)
-
 
 _strip = strip_html
 
@@ -181,16 +142,6 @@ def parse_ddg_html(raw: str) -> list[SearchHit]:
     return results
 
 
-async def _warm(client: httpx.AsyncClient, timeout: httpx.Timeout) -> None:
-    if egress.key() in _warmed:
-        return
-    try:
-        await _request(client, "GET", "https://duckduckgo.com/", timeout, headers={"User-Agent": _UA, "Accept": "text/html"})
-        _warmed.add(egress.key())
-    except Exception:
-        pass
-
-
 async def _request(client: httpx.AsyncClient, method: str, url: str, timeout: httpx.Timeout, **kwargs) -> httpx.Response:
     current = url
     for _ in range(4):
@@ -232,11 +183,6 @@ class DdgProvider:
         timeout: httpx.Timeout,
     ) -> ProviderResponse:
         last_timeout = timeout
-        if ddg_circuit_open():
-            logger.error("fuse.search provider=ddg error=circuit")
-            return ProviderResponse(hits=[], status=0, error="circuit", last_timeout=last_timeout)
-        headers = {"User-Agent": _UA, "Accept": "text/html"}
-        await _warm(client, timeout)
         df = ""
         if recency_days is not None and recency_days <= 1:
             df = "d"
@@ -246,63 +192,63 @@ class DdgProvider:
             df = "m"
         elif recency_days is not None:
             df = "y"
-        params = {"q": query}
+        form = {"q": query, "kl": "us-en", "b": ""}
         if df:
-            params["df"] = df
-        attempts = (
-            ("GET", "https://lite.duckduckgo.com/lite/", {"params": params, "headers": headers}),
-            (
-                "POST",
-                "https://html.duckduckgo.com/html/",
-                {
-                    "data": {"q": query, "kl": "us-en", "df": df},
-                    "headers": {**headers, "Content-Type": "application/x-www-form-urlencoded"},
-                },
-            ),
-        )
+            form["df"] = df
+        # DuckDuckGo answers a form post that asks for a compressed body, or
+        # lacks the Referer/Origin its own form sends, with its 202 "anomaly"
+        # page (2026-12-05, from server and home IPs alike).
+        headers = {
+            "User-Agent": _UA,
+            "Accept": "text/html",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Accept-Encoding": "identity",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        attempts = [
+            (url, {"data": form, "headers": {**headers, "Referer": origin + "/", "Origin": origin}})
+            for url, origin in (
+                ("https://html.duckduckgo.com/html/", "https://html.duckduckgo.com"),
+                ("https://lite.duckduckgo.com/lite/", "https://lite.duckduckgo.com"),
+            )
+        ]
         last_status = 0
         last_error = "http"
-        for method, url, kw in attempts:
+        for url, kw in attempts:
             try:
-                resp = await _request(client, method, url, timeout, **kw)
+                resp = await _request(client, "POST", url, timeout, **kw)
             except httpx.TimeoutException:
                 last_status, last_error = 0, "timeout"
-                logger.error("fuse.search provider=ddg error=timeout method=%s", method)
-                _record_timeout()
+                logger.error("fuse.search provider=ddg error=timeout url=%s", url)
                 continue
             except Exception as exc:
                 last_status, last_error = 0, "http"
-                logger.error("fuse.search provider=ddg error=%s method=%s", type(exc).__name__, method)
+                logger.error("fuse.search provider=ddg error=%s url=%s", type(exc).__name__, url)
                 continue
             last_status = resp.status_code
-            if resp.status_code in (403, 429):
-                last_error = "challenge"
-                _record_challenge()
-                logger.warning("fuse.search provider=ddg status=%s method=%s backoff=%ss", resp.status_code, method, int(CHALLENGE_BACKOFF))
+            if resp.status_code == 429:
+                last_error = "rate"
+                logger.warning("fuse.search provider=ddg status=429 url=%s", url)
                 break
+            if resp.status_code == 403:
+                last_error = "blocked"
+                logger.warning("fuse.search provider=ddg status=403 url=%s", url)
+                continue
             if resp.status_code not in (200, 202):
                 last_error = f"http_{resp.status_code}"
-                logger.error("fuse.search provider=ddg status=%s method=%s", resp.status_code, method)
+                logger.error("fuse.search provider=ddg status=%s url=%s", resp.status_code, url)
                 continue
             found = await asyncio.to_thread(parse_ddg_html, resp.text)
             if found:
-                _record_ok()
                 return ProviderResponse(hits=found, status=200, error=None, last_timeout=last_timeout)
-            last_error = empty_reason(resp.text, "result__a") if resp.status_code == 200 else "challenge"
+            last_error = empty_reason(resp.text, "result__a") if resp.status_code == 200 else "blocked"
             if last_error == "empty" and "anomaly" in (resp.text or "").lower():
                 last_error = "blocked"
-            if last_error in ("challenge", "blocked"):
-                _record_challenge()
-                logger.warning(
-                    "fuse.search provider=ddg status=%s method=%s error=%s backoff=%ss",
-                    resp.status_code, method, last_error, int(CHALLENGE_BACKOFF),
-                )
+            if last_error == "empty":
                 break
+            # One endpoint's challenge is not the other's: try the next before giving up.
             logger.warning(
-                "fuse.search provider=ddg status=%s method=%s error=%s body_len=%s",
-                resp.status_code,
-                method,
-                last_error,
-                len(resp.text or ""),
+                "fuse.search provider=ddg status=%s url=%s error=%s body_len=%s",
+                resp.status_code, url, last_error, len(resp.text or ""),
             )
         return ProviderResponse(hits=[], status=last_status, error=last_error, last_timeout=last_timeout)

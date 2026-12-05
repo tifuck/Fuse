@@ -11,7 +11,6 @@ from . import egress
 logger = logging.getLogger(__name__)
 
 CLIENT_DEFAULT_TIMEOUT = httpx.Timeout(10.0, connect=1.5)
-TIMEOUT_BRAVE = httpx.Timeout(2.5, connect=1.5)
 TIMEOUT_WIKI = httpx.Timeout(2.0, connect=1.5)
 TIMEOUT_DDG = httpx.Timeout(5.0, connect=1.5)
 TIMEOUT_FETCH = httpx.Timeout(8.0, connect=3.0)
@@ -22,8 +21,6 @@ PROVIDER_BODY_MAX = 1_048_576
 # and compressed bodies, which httpx would otherwise inflate without limit.
 TRANSPORT_BODY_MAX = 1_048_576
 
-_search_client: httpx.AsyncClient | None = None
-_fetch_client: httpx.AsyncClient | None = None
 # (user id, host id) -> (search client, page client) over that connector, so
 # cookies an engine sets stay with the IP it set them for.
 _connector_clients: dict[tuple[int, int], tuple[httpx.AsyncClient, httpx.AsyncClient]] = {}
@@ -154,46 +151,22 @@ def _connector(via: tuple[int, int]) -> tuple[httpx.AsyncClient, httpx.AsyncClie
     return pair
 
 
-def start_client() -> httpx.AsyncClient:
-    global _search_client, _fetch_client
-    if _search_client is None or _search_client.is_closed:
-        _search_client = _new_client(cookies=httpx.Cookies())
-    if _fetch_client is None or _fetch_client.is_closed:
-        _fetch_client = _new_fetch_client()
-    return _search_client
-
-
-async def stop_client() -> None:
-    global _search_client, _fetch_client
-    clients = [_search_client, _fetch_client]
-    _search_client = None
-    _fetch_client = None
-    for client in clients:
-        if client is not None and not client.is_closed:
-            await client.aclose()
+def _via() -> tuple[int, int]:
+    via = egress.current()
+    if via is None:
+        # Web requests leave only through a user's connector, never from this server.
+        raise egress.NoEgress(egress.NOT_SET_UP)
+    return via
 
 
 def get_client() -> httpx.AsyncClient:
-    via = egress.current()
-    return _connector(via)[0] if via else server_client()
-
-
-def server_client() -> httpx.AsyncClient:
-    """This server's own search client, whatever the task's egress is."""
-    global _search_client
-    if _search_client is None or _search_client.is_closed:
-        _search_client = _new_client(cookies=httpx.Cookies())
-    return _search_client
+    """The search client over the current task's connector (inside egress.through)."""
+    return _connector(_via())[0]
 
 
 def get_fetch_client() -> httpx.AsyncClient:
-    global _fetch_client
-    via = egress.current()
-    if via:
-        return _connector(via)[1]
-    if _fetch_client is None or _fetch_client.is_closed:
-        _fetch_client = _new_fetch_client()
-    return _fetch_client
+    """The page-read client over the current task's connector (inside egress.through)."""
+    return _connector(_via())[1]
 
 
 async def read_limited(resp, *, max_bytes: int = PROVIDER_BODY_MAX) -> str:

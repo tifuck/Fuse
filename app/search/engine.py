@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import contextlib
 import sys
 from pathlib import Path
@@ -16,19 +17,16 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from ..config import settings
 from ..security import limiter
 from .cache import TtlLru
 from .client import (
-    TIMEOUT_BRAVE,
     TIMEOUT_DDG,
     TIMEOUT_FETCH,
     TIMEOUT_WIKI,
     get_client,
     get_fetch_client,
-    server_client,
 )
-from . import adapters, egress
+from . import adapters, egress, health
 from .extract import (
     FETCH_CHARS,
     FETCH_MAX_BYTES,
@@ -42,10 +40,11 @@ from .extract import (
 from .pack import MODEL_SEARCH_FAILED, flatten_hits, pack_page, pack_search
 from .providers.base import QueryResult, SearchHit, canonical_url
 from .text import coverage, terms
-from .providers.brave import BraveProvider, brave_auth_failed, freshness_bucket
 from .providers.bing import BingProvider
 from .providers.ddg import DdgProvider
+from .providers.google import GoogleProvider
 from .providers.hn import HnProvider
+from .providers.mojeek import MojeekProvider
 from .providers.quotes import QuotesProvider, is_live_query, quote_ids
 from .providers.wikipedia import WikipediaProvider
 from .providers.yahoo import YahooProvider
@@ -174,10 +173,21 @@ _wiki = WikipediaProvider()
 _ddg = DdgProvider()
 _bing = BingProvider()
 _yahoo = YahooProvider()
+_google = GoogleProvider()
+_mojeek = MojeekProvider()
 _hn = HnProvider()
 _quotes = QuotesProvider()
 MAX_HITS_MERGED = 8
 PAGE_CACHE_TTL = 900.0
+# General web engines a query asks: the best this many for its exit (health.choose).
+GENERAL_PER_QUERY = 3
+# Searches kept in the database (search_cache), past restarts: a query with no
+# recency for hours, one with a week or more of recency for an hour; a day's
+# recency only in memory.
+DB_CACHE_TTL = 6 * 3600
+DB_CACHE_TTL_RECENT = 3600
+_db_cache = True
+_db_writes: set[asyncio.Task] = set()
 
 
 # Page extraction holds the GIL for its whole run; its own small pool keeps a
@@ -548,13 +558,66 @@ def _cache_key(normalized: str, bucket: str | None, provider: str, recency: int 
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _brave_key() -> str:
-    return (getattr(settings, "brave_search_api_key", "") or "").strip()
+def freshness_bucket(recency_days: int | None) -> str | None:
+    """Recency as a coarse bucket: pd (a day), pw, pm, py; None for none."""
+    if recency_days is None:
+        return None
+    try:
+        days = int(recency_days)
+    except (TypeError, ValueError):
+        return None
+    if days <= 0:
+        return None
+    return "pd" if days <= 1 else "pw" if days <= 7 else "pm" if days <= 31 else "py"
 
 
-def warn_if_unkeyed() -> None:
-    if not _brave_key():
-        logger.info("search_provider=keyless ddg+bing+yahoo+hn+wikipedia+quotes")
+def _db_ttl(bucket: str | None) -> int:
+    if not _db_cache or bucket == "pd":
+        return 0
+    return DB_CACHE_TTL if bucket is None else DB_CACHE_TTL_RECENT
+
+
+_HIT_FIELDS = ("title", "url", "snippet", "published", "provider", "rank")
+
+
+def _db_get(ck: str) -> QueryResult | None:
+    """A stored search, or None. Never raises: a database hiccup is a cache miss."""
+    from .. import db
+
+    try:
+        row = db.fetchone("SELECT body FROM search_cache WHERE cache_key=? AND expires_at > ?", (ck, db.now()))
+        if not row:
+            return None
+        data = json.loads(row["body"])
+        hits = [
+            SearchHit(**{k: h.get(k) for k in _HIT_FIELDS}, providers=tuple(h.get("providers") or ()))
+            for h in data["hits"]
+        ]
+    except Exception:
+        logger.warning("fuse.search cache read failed", exc_info=True)
+        return None
+    return QueryResult(query="", hits=hits, error=None, kind="ok", provider=str(data.get("provider") or ""),
+                       latency_ms=0, cached=True, status=200)
+
+
+def _db_put(ck: str, user_id: int, result: QueryResult, ttl: int) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from .. import db
+
+    body = json.dumps({
+        "provider": result.provider,
+        "hits": [{**{k: getattr(h, k) for k in _HIT_FIELDS}, "providers": list(h.providers)} for h in result.hits],
+    })
+    expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        db.execute(
+            "INSERT INTO search_cache (cache_key, user_id, expires_at, body) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(cache_key) DO UPDATE SET expires_at=excluded.expires_at, body=excluded.body",
+            (ck, int(user_id), expires, body),
+        )
+    except Exception:
+        logger.warning("fuse.search cache write failed", exc_info=True)
 
 
 async def _one_query(
@@ -598,10 +661,12 @@ async def _query(
         )
     recency = infer_recency(query, recency_days)
     bucket = freshness_bucket(recency)
-    key = _brave_key()
-    use_brave = bool(key) and not brave_auth_failed()
-    ck = _cache_key(normalize_query(query), bucket, _scope(user_id) + ("mix-b" if use_brave else "mix"), recency)
+    ck = _cache_key(normalize_query(query), bucket, _scope(user_id) + "mix", recency)
     cached = _cache.get(ck)
+    if cached is None and _db_ttl(bucket):
+        cached = await asyncio.to_thread(_db_get, ck)
+        if cached is not None:
+            _cache.set(ck, cached, cache_ttl(bucket, "ok"))
     if isinstance(cached, QueryResult):
         hit = QueryResult(
             query=original,
@@ -657,6 +722,10 @@ async def _query(
                 ttl = cache_ttl(bucket, kind)
                 if ttl:
                     _cache.set(ck, result, ttl)
+                if hits and _db_ttl(bucket):
+                    write = asyncio.create_task(asyncio.to_thread(_db_put, ck, user_id, result, _db_ttl(bucket)))
+                    _db_writes.add(write)
+                    write.add_done_callback(_db_writes.discard)
                 _log(
                     logging.INFO if hits else logging.WARNING,
                     user_id=user_id,
@@ -671,38 +740,41 @@ async def _query(
                 return result
 
             async def _safe(name, coro):
+                began = time.monotonic()
                 try:
-                    return name, await coro
+                    resp = await coro
                 except Exception as exc:
                     logger.error("fuse.search provider=%s error=%s", name, type(exc).__name__)
-                    return name, None
+                    resp = None
+                return name, resp, int((time.monotonic() - began) * 1000)
 
             live = is_live_query(query)
             entity = is_entity_query(query)
             plain = plain_query(query)
+            general = {
+                "ddg": (_ddg, TIMEOUT_DDG),
+                "bing": (_bing, _bing.timeout),
+                "yahoo": (_yahoo, _yahoo.timeout),
+                "google": (_google, _google.timeout),
+                "mojeek": (_mojeek, _mojeek.timeout),
+            }
+            chosen = set(health.choose(list(general), GENERAL_PER_QUERY))
             jobs = [
-                ("ddg", _ddg.search(client, query, recency_days=recency, timeout=TIMEOUT_DDG)),
-                ("bing", _bing.search(client, query, recency_days=recency, timeout=_bing.timeout)),
-                ("yahoo", _yahoo.search(client, query, recency_days=recency, timeout=_yahoo.timeout)),
+                (name, provider.search(client, query, recency_days=recency, timeout=timeout))
+                for name, (provider, timeout) in general.items() if name in chosen
             ]
             # HN and Wikipedia cannot honour site:, so their hits would be off-domain.
             if not live and not entity and plain and "site:" not in query.lower():
-                jobs.append(("hn", _hn.search(client, plain, recency_days=recency, timeout=_hn.timeout)))
-                jobs.append(("wikipedia", _wiki.search(client, query, recency_days=None, timeout=TIMEOUT_WIKI)))
-            if use_brave:
-                jobs.append(
-                    (
-                        "brave",
-                        # Always from this server: the key is the site's, not
-                        # something to send through a user's machine.
-                        BraveProvider(key).search(server_client(), query, recency_days=recency, timeout=TIMEOUT_BRAVE),
-                    )
-                )
-            if quote_ids(query) and live:
+                if not health.resting("hn"):
+                    jobs.append(("hn", _hn.search(client, plain, recency_days=recency, timeout=_hn.timeout)))
+                if not health.resting("wikipedia"):
+                    jobs.append(("wikipedia", _wiki.search(client, query, recency_days=None, timeout=TIMEOUT_WIKI)))
+            if quote_ids(query) and live and not health.resting("quotes"):
                 jobs.insert(
                     0,
                     ("quotes", _quotes.search(client, query, recency_days=recency, timeout=_quotes.timeout)),
                 )
+            health.started(name for name, _ in jobs)
 
             tasks = {
                 asyncio.create_task(_safe(name, coro), name=f"search-{name}"): name
@@ -716,7 +788,7 @@ async def _query(
             try:
                 while pending:
                     now = time.monotonic()
-                    have_hits = any(resp is not None and resp.hits for _, resp in gathered)
+                    have_hits = any(resp is not None and resp.hits for _, resp, _ in gathered)
                     if now >= hard_at or (have_hits and now >= soft_at):
                         break
                     wake_at = hard_at if now >= soft_at else min(soft_at, hard_at)
@@ -732,9 +804,15 @@ async def _query(
                     task.cancel()
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
-            completed_names = {name for name, _ in gathered}
-            cutoff = "soft_deadline" if any(resp is not None and resp.hits for _, resp in gathered) else "hard_deadline"
+            completed_names = {name for name, _, _ in gathered}
+            cutoff = "soft_deadline" if any(resp is not None and resp.hits for _, resp, _ in gathered) else "hard_deadline"
             failures.extend(f"{name}:0:{cutoff}" for name in tasks.values() if name not in completed_names)
+            waited = int((time.monotonic() - collect_started) * 1000)
+            for name in tasks.values():
+                if name not in completed_names:
+                    health.record(name, "late" if cutoff == "soft_deadline" else "timeout", waited)
+            for name, resp, ms in gathered:
+                health.record(name, "failed" if resp is None else health.outcome(resp.status, resp.error, bool(resp.hits)), ms)
             provider_order = {name: index for index, (name, _) in enumerate(jobs)}
             gathered.sort(key=lambda item: provider_order[item[0]])
             priority: list[list[SearchHit]] = []
@@ -745,7 +823,7 @@ async def _query(
             # status=0 when no coin API answered, which is not a page.
             saw_empty = False
             saw_failure = bool(pending)
-            for name, resp in gathered:
+            for name, resp, _ in gathered:
                 if resp is None:
                     failures.append(f"{name}:0:exc")
                     saw_failure = True

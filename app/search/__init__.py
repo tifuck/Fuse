@@ -1,13 +1,10 @@
 from .client import (
     CLIENT_DEFAULT_TIMEOUT,
-    TIMEOUT_BRAVE,
     TIMEOUT_DDG,
     TIMEOUT_FETCH,
     TIMEOUT_WIKI,
     get_client,
     get_fetch_client,
-    start_client,
-    stop_client,
 )
 from .engine import (
     MAX_QUERY,
@@ -19,14 +16,13 @@ from .engine import (
     is_entity_query,
     normalize_query,
     sanitize_query,
+    freshness_bucket,
     search_bulk,
-    warn_if_unkeyed,
 )
 from .expand import expand_user_question
 from .extract import FETCH_CHARS, FETCH_MAX_BYTES, PageExtract, extract_page, find_windows
 from .pack import pack_page, pack_search, wrap_results
 from .providers.base import QueryResult, SearchHit, canonical_url, source_id
-from .providers.brave import freshness_bucket
 from .ssrf import (
     allowed_fetch_url,
     decode_ddg_url,
@@ -48,7 +44,6 @@ __all__ = [
     "SEARCH_PER_HOUR",
     "SEARCH_PER_MIN",
     "SearchHit",
-    "TIMEOUT_BRAVE",
     "TIMEOUT_DDG",
     "TIMEOUT_FETCH",
     "TIMEOUT_WIKI",
@@ -77,8 +72,5 @@ __all__ = [
     "canonical_url",
     "source_id",
     "search_bulk",
-    "start_client",
-    "stop_client",
-    "warn_if_unkeyed",
     "wrap_results",
 ]

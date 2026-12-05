@@ -67,7 +67,10 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 	}
 	defer raw.Close()
 	defer context.AfterFunc(ctx, func() { raw.Close() })()
-	conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: httpOpRoots})
+	// Classic groups only: some sites (Yahoo search) answer
+	// a post-quantum hybrid key share (Go's default X25519MLKEM768) with 500.
+	conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: httpOpRoots,
+		CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}})
 	if err := conn.HandshakeContext(ctx); err != nil {
 		fail("tls failed")
 		return

@@ -813,6 +813,41 @@ CREATE TABLE `schema_meta` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `search_cache` (
+  `cache_key` char(64) NOT NULL,
+  `user_id` bigint(20) NOT NULL,
+  `expires_at` char(20) NOT NULL,
+  `body` mediumtext NOT NULL,
+  PRIMARY KEY (`cache_key`),
+  KEY `search_cache_expires` (`expires_at`),
+  KEY `search_cache_user` (`user_id`),
+  CONSTRAINT `fk_search_cache_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `search_engine_stats` (
+  `day` char(10) NOT NULL,
+  `host_id` bigint(20) NOT NULL,
+  `engine` varchar(32) NOT NULL,
+  `ok` bigint(20) NOT NULL DEFAULT 0,
+  `empty` bigint(20) NOT NULL DEFAULT 0,
+  `blocked` bigint(20) NOT NULL DEFAULT 0,
+  `rate` bigint(20) NOT NULL DEFAULT 0,
+  `failed` bigint(20) NOT NULL DEFAULT 0,
+  `timeout` bigint(20) NOT NULL DEFAULT 0,
+  `late` bigint(20) NOT NULL DEFAULT 0,
+  `total_ms` bigint(20) NOT NULL DEFAULT 0,
+  `timed` bigint(20) NOT NULL DEFAULT 0,
+  `last_outcome` varchar(16) NOT NULL DEFAULT '',
+  `rest_until` char(20) NOT NULL DEFAULT '',
+  PRIMARY KEY (`day`,`host_id`,`engine`),
+  KEY `search_engine_stats_host` (`host_id`,`day`),
+  CONSTRAINT `fk_search_engine_stats_host` FOREIGN KEY (`host_id`) REFERENCES `user_hosts` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `session_revocations` (
   `sid` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `expires_at` bigint(20) NOT NULL,
