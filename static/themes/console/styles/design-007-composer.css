@@ -331,6 +331,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tur
   background: var(--console-user);
 }
 
+/* A compaction's handoff opens the session: drawn on the prompt's surface. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-compact-handoff {
+  box-sizing: border-box;
+  margin-block: 0.2rem;
+  padding: 0.32rem 0.75rem;
+  background: var(--console-user);
+}
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-turn.is-user .chat-bubble {
   display: grid;
   grid-template-columns: 0.85rem minmax(0, 1fr);

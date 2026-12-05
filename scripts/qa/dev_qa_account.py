@@ -1145,8 +1145,13 @@ COMPACT_SUMMARY = """1. Primary Request and Intent:
    The user wants the nightly backup job on the demo box moved from cron to a systemd timer, with the old crontab line removed.
 
 2. Files and Code Sections:
-   - /srv/demo/ops/backup.sh: the job itself; unchanged.
-   - /etc/systemd/system/demo-backup.timer: new, `OnCalendar=*-*-* 02:30`.
+   - /srv/demo/ops/backup.sh: the job itself; **unchanged**.
+   - /etc/systemd/system/demo-backup.timer: new.
+     ```ini
+     [Timer]
+     OnCalendar=*-*-* 02:30
+     Persistent=true
+     ```
 
 3. Pending Tasks:
    - Remove the crontab line once the timer has run once.
@@ -1170,7 +1175,15 @@ def compacted_thread() -> list[dict]:
     ]
 
 
-AUTO_SUMMARY = """1. Primary Request and Intent:
+AUTO_SUMMARY = """## Audit findings
+
+| Site | TLS | Change |
+|---|---|---|
+| demo.conf | yes | none |
+
+> Rotation keeps 8 weeks of access logs.
+
+1. Primary Request and Intent:
    The user asked for an audit of the nginx configs on the demo box, then weekly access-log rotation keeping 8 files.
 
 2. Files and Code Sections:
