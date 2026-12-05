@@ -26,6 +26,9 @@ export function createBlocks(ctx) {
   let writing = false;
   let triggering = false;
   let composing = null;
+  // The whole message is picked (Ctrl+A). Fields cannot share one selection,
+  // so each is tinted, and Copy, Cut, Delete and typing act on the message.
+  let all = false;
   // Whether italic keeps the fields' glyph widths: read with the metrics, not
   // on every keystroke.
   let oblique = null;
@@ -171,6 +174,22 @@ export function createBlocks(ctx) {
     fit();
   }
 
+  function setAll(next) {
+    if (all === next) return;
+    all = next;
+    segs.forEach((seg) => { seg.el.style.backgroundColor = next ? "color-mix(in srgb, Highlight 45%, transparent)" : "transparent"; });
+    if (next) select(0, value().length);
+  }
+
+  // What was picked gives way to `text`, in the plain field.
+  function replaceAll(text) {
+    setAll(false);
+    S.input.value = "";
+    proto.focus.call(S.input, { preventScroll: true });
+    if (text) document.execCommand("insertText", false, text);
+    else S.input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   function enter() {
     on = true;
     compose.classList.add("is-blocks");
@@ -208,6 +227,7 @@ export function createBlocks(ctx) {
   // S.input changed outside this module (a draft, the library, dictation,
   // send clearing it): redraw the fields from it.
   function fromInput() {
+    setAll(false);
     parts = splitBlocks(value());
     if (parts.length === 1) {
       if (on) leave();
@@ -253,7 +273,7 @@ export function createBlocks(ctx) {
   }
 
   function syncSelection() {
-    if (!on) return;
+    if (!on || all) return;
     const i = segIndex(document.activeElement);
     if (i < 0 || segs[i].lang === document.activeElement) return;
     const el = segs[i].el;
@@ -286,6 +306,13 @@ export function createBlocks(ctx) {
       return;
     }
     const el = seg.el;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      el.select();
+      setAll(true);
+      return;
+    }
+    if (all && /^(Arrow|Home|End|Page|Escape|Tab)/.test(event.key)) setAll(false);
     const text = el.value;
     const a = el.selectionStart;
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
@@ -442,6 +469,23 @@ export function createBlocks(ctx) {
       fit();
     });
     host.addEventListener("keydown", onKeydown);
+    // A right-click keeps the pick, for its menu's Copy.
+    host.addEventListener("mousedown", (event) => { if (event.button === 0) setAll(false); }, true);
+    host.addEventListener("beforeinput", (event) => {
+      if (!all) return;
+      const kind = /^(insert|delete)/.exec(event.inputType);
+      if (!kind || !event.cancelable) { setAll(false); return; }
+      event.preventDefault();
+      replaceAll(kind[1] === "insert" ? event.data ?? event.dataTransfer?.getData("text/plain") ?? "" : "");
+    });
+    for (const type of ["copy", "cut"]) {
+      host.addEventListener(type, (event) => {
+        if (!all) return;
+        event.preventDefault();
+        event.clipboardData.setData("text/plain", value());
+        if (type === "cut") replaceAll("");
+      });
+    }
     host.addEventListener("mousedown", onMouseDown);
     host.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-blocks-unwrap]");
@@ -460,6 +504,7 @@ export function createBlocks(ctx) {
     });
     host.addEventListener("focusout", (event) => {
       if (!host.contains(event.relatedTarget)) {
+        setAll(false);
         S.composerInCode = false;
         S.input.dispatchEvent(new FocusEvent("blur"));
       }
