@@ -2,7 +2,7 @@
 recency and live quotes, through search_bulk.
 
 End-to-end tests answer the real providers' HTTP requests (DuckDuckGo lite,
-Bing, Yahoo, HN, Wikipedia, CoinGecko, Brave) from scripted pages; deadline
+Bing, Yahoo, HN, Wikipedia, CoinGecko) from scripted pages; deadline
 tests script the providers themselves so time is controlled by events and
 never-completing calls, not by sleeps.
 """
@@ -11,14 +11,14 @@ import base64
 import re
 import time
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote
 
 import httpx
 import pytest
 
 from app import security
 from app.config import settings
-from app.search import cache, engine
+from app.search import cache, engine, health
 from app.search.engine import search_bulk
 from app.search.pack import MODEL_SEARCH_FAILED, pack_search
 from app.search.providers.base import ProviderResponse
@@ -75,6 +75,11 @@ def all_engines(web, *, ddg=(), bing=(), yahoo=(), hn=(), wiki=()):
 
 def sent(web, prefix):
     return [r for r in web.requests if web.logical(r).startswith(prefix)]
+
+
+def ddg_form(web):
+    """The form DuckDuckGo's html endpoint was posted."""
+    return dict(parse_qsl(sent(web, "https://html.duckduckgo.com/html/")[0].content.decode()))
 
 
 SHARED = "https://github.com/ulab-uiuc/LLMRouter"
@@ -138,6 +143,7 @@ def test_every_engine_failing_is_an_error_that_is_not_cached(monkeypatch):
                       yahoo=ProviderResponse(hits=[], status=0, error="timeout"))
     [res] = run(search_bulk(["widgets"], user_id=1))
     assert res.kind == "provider_error" and res.error == MODEL_SEARCH_FAILED and not res.hits
+    health.reset()  # engines that failed rest on their exit; the cache is what is checked here
     run(search_bulk(["widgets"], user_id=1))
     assert len(engines.calls["bing"]) == 2, "a failed search is retried, not served from cache"
 
@@ -367,24 +373,24 @@ def test_searches_refused_per_minute_do_not_spend_the_hourly_budget(monkeypatch)
     assert search("q three") == "ok"
 
 
-# -- recency, brave, quotes and engine circuits -----------------------------------
+# -- recency, quotes and engine rests -----------------------------------
 
 
 def test_recency_reaches_every_engine_and_is_inferred_from_the_query(web):
     all_engines(web)
     run(search_bulk(["how to read rust release notes"], user_id=1, recency_days=1))
-    assert sent(web, "https://lite.duckduckgo.com/lite/")[0].url.params["df"] == "d"
+    assert ddg_form(web)["df"] == "d"
     assert sent(web, "https://www.bing.com/search")[0].url.params["filters"] == 'ex1:"ez1"'
     assert sent(web, "https://search.yahoo.com/search")[0].url.params["age"] == "1d"
     assert sent(web, "https://hn.algolia.com/")[0].url.params["numericFilters"].startswith("created_at_i>")
 
     web.requests.clear()
     run(search_bulk(["rust compiler news"], user_id=1))
-    assert sent(web, "https://lite.duckduckgo.com/lite/")[0].url.params["df"] == "w", "news means the past week"
+    assert ddg_form(web)["df"] == "w", "news means the past week"
 
     web.requests.clear()
     run(search_bulk(["how to profile rust code"], user_id=1))
-    assert "df" not in sent(web, "https://lite.duckduckgo.com/lite/")[0].url.params
+    assert "df" not in ddg_form(web)
     assert "numericFilters" not in sent(web, "https://hn.algolia.com/")[0].url.params
 
 
@@ -396,24 +402,6 @@ def test_a_recency_over_a_month_is_not_narrowed_to_the_past_month(web):
     start, end = re.fullmatch(r'ex1:"ez5_(\d+)_(\d+)"', sent(web, "https://www.bing.com/search")[0].url.params["filters"]).groups()
     assert before <= int(end) <= after and int(end) - int(start) == 200
     assert "age" not in sent(web, "https://search.yahoo.com/search")[0].url.params, "Yahoo has no wider filter than a month"
-
-
-def test_brave_runs_with_a_key_and_stops_after_an_auth_failure(web, monkeypatch):
-    monkeypatch.setattr(settings, "brave_search_api_key", "brave-key")
-    all_engines(web, yahoo=[("https://docs.example/widgets", "Widgets docs", "")])
-    web.on("https://api.search.brave.com/res/v1/web/search",
-           json_response({"web": {"results": [{"title": "Widgets", "url": "https://brave.example/w", "description": "d"}]}}),
-           json_response({"error": "unauthorized"}, status=401))
-
-    [first] = run(search_bulk(["how widgets work"], user_id=1, recency_days=1))
-    [brave_req] = sent(web, "https://api.search.brave.com/")
-    assert brave_req.headers["x-subscription-token"] == "brave-key"
-    assert brave_req.url.params["freshness"] == "pd"
-    assert "https://brave.example/w" in [h.url for h in first.hits]
-
-    run(search_bulk(["how gadgets work"], user_id=1))  # 401: the key is rejected
-    run(search_bulk(["how sprockets work"], user_id=1))
-    assert len(sent(web, "https://api.search.brave.com/")) == 2, "a rejected key is not retried on every search"
 
 
 def test_live_price_query_leads_with_quotes_and_skips_hn_and_wikipedia(web):
@@ -429,7 +417,7 @@ def test_live_price_query_leads_with_quotes_and_skips_hn_and_wikipedia(web):
     assert "bitcoin = 79172 USD" in quote_hit.snippet
     packed = pack_search([res])
     assert packed.index("LIVE QUOTE") < packed.index("https://news.example/btc"), "the live quote leads the results"
-    assert sent(web, "https://lite.duckduckgo.com/lite/")[0].url.params["df"] == "d", "a price is a past-day query"
+    assert ddg_form(web)["df"] == "d", "a price is a past-day query"
     assert not sent(web, "https://hn.algolia.com/") and not sent(web, "https://en.wikipedia.org/")
 
     web.requests.clear()
@@ -437,13 +425,23 @@ def test_live_price_query_leads_with_quotes_and_skips_hn_and_wikipedia(web):
     assert not sent(web, "https://api.coingecko.com/"), "a historical price is not a live quote"
 
 
-def test_a_duckduckgo_challenge_pauses_it_for_later_searches(web):
+def test_duckduckgo_posts_its_html_form_uncompressed_with_its_own_referer(web):
+    all_engines(web, ddg=[("https://docs.example/a", "Widgets", "")])
+    run(search_bulk(["how widgets work"], user_id=1))
+    [req] = sent(web, "https://html.duckduckgo.com/html/")
+    assert req.method == "POST" and req.headers["accept-encoding"] == "identity"
+    assert (req.headers["referer"], req.headers["origin"]) == ("https://html.duckduckgo.com/", "https://html.duckduckgo.com")
+    assert not sent(web, "https://lite.duckduckgo.com/"), "the html endpoint answered"
+
+
+def test_a_duckduckgo_challenge_tries_its_other_endpoint_then_rests_it(web):
     all_engines(web, yahoo=[("https://docs.example/a", "Widgets", "")])
+    web.on("https://html.duckduckgo.com/html/", html_response("<html>anomaly</html>", status=202))
     web.on("https://lite.duckduckgo.com/lite/", html_response("<html>anomaly</html>", status=403))
     run(search_bulk(["how widgets work"], user_id=1))
-    assert len(sent(web, "https://lite.duckduckgo.com/")) == 1
-    assert not sent(web, "https://html.duckduckgo.com/"), "a challenge is not retried on the second endpoint"
+    assert len(sent(web, "https://html.duckduckgo.com/")) == 1
+    assert len(sent(web, "https://lite.duckduckgo.com/")) == 1, "one endpoint's challenge is not the other's"
 
     [res] = run(search_bulk(["how gadgets work"], user_id=1))
     assert res.kind == "ok"
-    assert len(sent(web, "https://lite.duckduckgo.com/")) == 1, "the provider is paused"
+    assert len(sent(web, "https://html.duckduckgo.com/")) == 1, "the engine rests on this exit"

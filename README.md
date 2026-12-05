@@ -65,9 +65,10 @@ or SSH, and asks before it acts. Bulk work runs as sandboxed JavaScript
 <td valign="top">
 
 **🔎 Web search built in**<br>
-Searches and reads pages with no search API key, out through the machines
-each user picks, so the server's own IP stays out of it. Add a Brave key for
-one more source.
+Searches and reads pages with no search API key, only through the machines
+each user picks, so the server's own IP stays out of it. Each machine learns
+which engines (DuckDuckGo, Bing, Yahoo, Google, Mojeek, ...) answer from its
+IP and asks the best of them.
 
 </td>
 <td valign="top">
@@ -393,9 +394,7 @@ ones:
 | `PUBLIC_BASE_URL` | `config.env` | Public HTTPS URL (`https://your-domain`), used in connector install lines and invite links. Needs a trusted certificate. |
 | `ALLOW_REGISTER` | `config.env` | Open registration (default: invite-only after the first user) |
 | `LLAMA_BASE_URL`, `LLAMA_API_KEY` | `config.env`, `.env` | Optional site-wide llama.cpp backend |
-| `BRAVE_SEARCH_API_KEY` | `.env` | Optional extra web search source |
 | `USER_ENDPOINTS_ENABLED` | `config.env` | Users may add their own inference servers on Sources (default: off). `USER_ENDPOINTS_REQUIRE_APPROVAL` (default on) makes an admin approve each one and each change; `USER_ENDPOINTS_ALLOW_SHARE_ALL`, `USER_ENDPOINTS_MAX_PER_USER` and `USER_ENDPOINTS_MAX_INVITES` set the limits |
-| `WEB_SEARCH_SERVER_FALLBACK` | `config.env` | Web searches and page reads leave through the connectors a user picks under Settings › Web search. `true` lets a user who picked none go out from this server instead (default: off, that user has no web search) |
 | `GITHUB_TOKEN` | `.env` | Optional, raises the GitHub rate limit for skill installs |
 
 > [!IMPORTANT]

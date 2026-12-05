@@ -10,7 +10,6 @@ from app import (
 from app import sources as sources_module
 from app.config import settings
 from app.providers import logins
-from app.search import client as search_client, engine as search_engine
 from app.sources import http_pool, token_store
 from tests.core.helpers import wait_until_async
 from tests.core.subscriptions._support import run
@@ -34,8 +33,7 @@ def _stub_startup(monkeypatch, tmp_path):
                       (chat_store, "recover_runs"), (command_jobs, "recover"), (chat_events, "start"),
                       (host_events, "start"), (chat_store, "start_publisher"), (main, "start_pools"),
                       (main, "warm_catalogs"), (agent_hub, "mark_started"), (chat_runs, "sweep_wakes"),
-                      (schedules, "recover"), (schedules, "reconcile"), (search_client, "start_client"),
-                      (search_engine, "warn_if_unkeyed"), (vault, "lock_all"), (db, "close")):
+                      (schedules, "recover"), (schedules, "reconcile"), (vault, "lock_all"), (db, "close")):
         monkeypatch.setattr(mod, name, nothing)
     monkeypatch.setattr(skill_install, "sweep_partial_swaps", lambda **kwargs: [])
     for mod, name in ((main, "bootstrap"), (chat_runs, "resume_queued"), (schedules, "loop"),
@@ -43,7 +41,7 @@ def _stub_startup(monkeypatch, tmp_path):
                       (chat_titles, "loop"), (main, "_update_check_loop"), (chat_events, "stop"),
                       (host_events, "stop"), (chat_titles, "drain"), (chat_recaps, "drain"), (chat_runs, "stop"),
                       (chat_store, "stop_publisher"), (agent_hub, "drain"), (ssh_pool, "drain"),
-                      (search_client, "stop_client"), (http_pool, "aclose_all"), (sources_module, "stop_pools")):
+                      (http_pool, "aclose_all"), (sources_module, "stop_pools")):
         monkeypatch.setattr(mod, name, idle)
     monkeypatch.setattr(chat_runs, "_stopping", chat_runs._stopping)
 

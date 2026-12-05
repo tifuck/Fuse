@@ -16,7 +16,6 @@ class Settings(BaseSettings):
     # mysql://user:pass@127.0.0.1:3306/fuse — the only database.
     database_url: str = ""
     llama_api_key: str = ""
-    brave_search_api_key: str = ""
     # Optional catalog/install credentials. SKILLS_SH_TOKEN must be a
     # non-expiring skills.sh credential — a Vercel OIDC JWT expires ~12h
     # and is not a valid .env secret. GITHUB_TOKEN raises the process-wide
@@ -101,10 +100,8 @@ class Settings(BaseSettings):
     # User endpoints one account may add, and people one endpoint may be shared with.
     user_endpoints_max_per_user: int = 3
     user_endpoints_max_invites: int = 50
-    # Web searches and page reads leave through the connectors a user picks
-    # (Settings › Web search). On: a user who picked none goes out from this
-    # server instead. Off: that user has no web tools.
-    web_search_server_fallback: bool = False
+    # Web searches and page reads leave only through the connectors a user
+    # picks (Settings › Web search); a user who picked none has no web tools.
     web_search_queries_per_turn: int = 32
     # Top result pages read at search time for query-relevant excerpts
     # (search/excerpts.py); 0 turns search-time reads off.

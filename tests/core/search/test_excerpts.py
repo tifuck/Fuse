@@ -43,7 +43,7 @@ def test_each_querys_best_hits_are_read_first_and_carry_their_relevant_passage(w
     assert alpha.hits[1].excerpt and not alpha.hits[2].excerpt and not beta.hits[1].excerpt
     assert [h["status"] for h in flatten_hits(out)].count("read") == 3
     assert "[page excerpt, read from the page]" in pack_search(out)
-    assert all(is_fetch_cached(f"https://{h}.example/p") for h in ("a0", "a1", "b0")), "a follow-up read_url is instant"
+    assert all(is_fetch_cached(f"https://{h}.example/p", user_id=1) for h in ("a0", "a1", "b0")), "a follow-up read_url is instant"
 
 
 def test_quotes_pdfs_and_hosts_behind_a_bot_wall_are_not_read(web, dns):
@@ -80,8 +80,8 @@ def test_pages_missing_the_deadline_finish_into_the_page_cache(web, dns):
         out = await attach_excerpts(items, user_id=1, deadline=0)
         assert "alpha pricing is $5" in out[0].hits[0].excerpt
         assert out[1].hits[0].excerpt == ""
-        assert not is_fetch_cached("https://b0.example/p")
+        assert not is_fetch_cached("https://b0.example/p", user_id=1)
         release.set()
-        await wait_until_async(lambda: is_fetch_cached("https://b0.example/p"))
+        await wait_until_async(lambda: is_fetch_cached("https://b0.example/p", user_id=1))
 
     run(scenario())

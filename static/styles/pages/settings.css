@@ -178,6 +178,9 @@ body.is-settings .panel.set { padding: 0; }
 .set-control textarea { min-height: 6.5rem; }
 :where(html:not(.is-chat-root)) .set-control > label:has(> input:not([type="checkbox"])) { width: min(100%, 26rem); align-self: flex-start; }
 .set-control .code-chip { margin: 0; overflow-wrap: anywhere; }
+.set-engines { margin: -0.3rem 0 0.2rem 1.6rem; color: var(--mute); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.set-engine.is-weak,
+.set-engine.is-resting { color: var(--fault); }
 .set-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: var(--mute); font-size: var(--fs-md); }
 :where(html:not(.is-chat-root)) .set-inline input[type="number"] { width: 6rem; }
 .set-inline select { width: auto; }

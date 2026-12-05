@@ -4,7 +4,10 @@ import asyncio
 from app.search import engine
 from app.search.providers.base import ProviderResponse, QueryResult, SearchHit
 
-PROVIDERS = {"ddg": "_ddg", "bing": "_bing", "yahoo": "_yahoo", "hn": "_hn", "wikipedia": "_wiki", "quotes": "_quotes"}
+PROVIDERS = {
+    "ddg": "_ddg", "bing": "_bing", "yahoo": "_yahoo", "google": "_google", "mojeek": "_mojeek",
+    "hn": "_hn", "wikipedia": "_wiki", "quotes": "_quotes",
+}
 EMPTY = ProviderResponse(hits=[], status=200, error="empty")
 
 

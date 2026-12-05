@@ -400,9 +400,9 @@ def test_http_and_network_failures_have_clear_messages(web, dns):
     assert read("https://a.example/gone")[2] == "Page returned HTTP 404 (not found)."
     err = read("https://walled.example/page")[2]
     assert err.startswith("Page returned HTTP 403: walled.example blocks automated readers.")
-    assert is_host_blocked("https://walled.example/other"), "a bot wall is remembered for search-time reads"
+    assert is_host_blocked("https://walled.example/other", user_id=1), "a bot wall is remembered for search-time reads"
     assert read("https://b.example/err")[2] == "Page returned HTTP 500."
-    assert not is_host_blocked("https://b.example/")
+    assert not is_host_blocked("https://b.example/", user_id=1)
     assert read("https://c.example/")[2].startswith("Page fetch timed out: c.example")
     assert read("https://d.example/")[2] == "Could not connect to d.example (DNS, TLS or network failure)."
     assert read("https://e.example/")[2] == "e.example dropped the connection before the page finished."
@@ -492,7 +492,7 @@ def test_cached_pages_serve_find_query_and_offset_reads_without_the_network(web,
     first, wrapped, err = read("https://docs.example/guide")
     assert not err and first.next_offset == FETCH_CHARS and "deep-cache-marker" not in first.text
     assert f"Call read_url again with offset={FETCH_CHARS}" in wrapped
-    assert is_fetch_cached("https://docs.example/guide")
+    assert is_fetch_cached("https://docs.example/guide", user_id=1)
 
     found, _, err = read("https://docs.example/guide", find="deep-cache-marker")
     assert not err and found.used_find and "deep-cache-marker" in found.text
@@ -535,7 +535,7 @@ def test_a_redirected_page_is_cached_under_both_urls_but_counted_once(web, dns, 
 
     monkeypatch.setattr(engine._page_cache, "max_bytes", size + size // 2)
     extract, _, err = read("https://docs.example/old")
-    assert not err and is_fetch_cached("https://docs.example/old") and is_fetch_cached("https://docs.example/new")
+    assert not err and is_fetch_cached("https://docs.example/old", user_id=1) and is_fetch_cached("https://docs.example/new", user_id=1)
     requests = len(web.requests)
     assert not read("https://docs.example/old")[2] and not read("https://docs.example/new")[2]
     assert len(web.requests) == requests, "both URLs are served from the one cached copy"

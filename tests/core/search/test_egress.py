@@ -13,15 +13,15 @@ import pytest
 from app import agent_hub, db, skill_install
 from app.agent_hub import AgentError
 from app.config import settings
-from app.search import client, egress, engine
+from app.search import client, egress, engine, health
 from app.search.engine import fetch_url, search_bulk
-from app.search.providers import ddg
 from app.search.providers.base import ProviderResponse
 
 from ..helpers import quick_user, wait_until_async
 from ._support import Engines, Hang, hit, run
 
 REAL_SELECTED = egress._selected
+REAL_READY = egress._ready
 PAGE = (
     "<html><head><title>Doc</title></head><body><article><h1>Doc</h1>"
     "<p>{} has enough useful words to be read and extracted safely by the page reader.</p></article></body></html>"
@@ -64,6 +64,7 @@ class Connector:
 def pick(monkeypatch, picked, online=None, version="1.11.0", only_user=None):
     """picked: [(host id, public ip)] for every user, or for only_user."""
     up = {host for host, _ in picked} if online is None else set(online)
+    monkeypatch.setattr(egress, "_ready", REAL_READY)
     monkeypatch.setattr(egress, "_selected", lambda uid: list(picked) if only_user in (None, uid) else [])
     monkeypatch.setattr(agent_hub, "is_online", lambda uid, host: host in up)
     monkeypatch.setattr(agent_hub, "connector_version", lambda uid, host: version)
@@ -77,8 +78,8 @@ def connector(monkeypatch, *args, **kw):
 
 # -- which exit ---------------------------------------------------------------
 
-def test_no_machine_and_no_fallback_refuses_without_a_request(monkeypatch, web, dns):
-    monkeypatch.setattr(settings, "web_search_server_fallback", False)
+def test_no_machine_refuses_without_a_request(monkeypatch, web, dns):
+    pick(monkeypatch, [])
     dns.add("example.com", "93.184.216.10")
     web.page("https://example.com/doc", PAGE.format("The server"))
 
@@ -129,7 +130,7 @@ def test_a_user_picks_only_their_own_connectors(monkeypatch):
     assert REAL_SELECTED(other) == []
     assert [m["alias"] for m in egress.machines(mine)] == ["pc"]
     egress.save(mine, [])
-    assert REAL_SELECTED(mine) == [] and not egress.scope(mine)
+    assert REAL_SELECTED(mine) == []
 
 
 # -- through the connector ----------------------------------------------------
@@ -155,16 +156,17 @@ def test_a_page_read_leaves_through_the_connector_pinned_to_a_vetted_ip(monkeypa
 
 def test_what_a_connector_answered_is_cached_for_its_user_only(monkeypatch, web, dns):
     dns.add("example.com", "93.184.216.10")
-    web.page("https://example.com/doc", PAGE.format("The server"))
-    pick(monkeypatch, [(5, "203.0.113.5")], only_user=1)
+    web.page("https://example.com/doc", PAGE.format("The other machine"))
+    pick(monkeypatch, [(5, "203.0.113.5"), (7, "203.0.113.7")])
+    monkeypatch.setattr(egress, "_selected", lambda uid: [(5, "203.0.113.5")] if uid == 1 else [(7, "203.0.113.7")])
     fake = connector(monkeypatch, reply(PAGE.format("The connector").encode()))
 
     def read(user_id):
         return run(fetch_url("https://example.com/doc", user_id=user_id, allowed=set()))[0].text
 
     assert "The connector" in read(1)
-    assert "The server" in read(2)
-    assert "The connector" in read(1) and "The server" in read(2)
+    assert "The other machine" in read(2)
+    assert "The connector" in read(1) and "The other machine" in read(2)
     assert len(fake.jobs) == 1 and len(web.requests) == 1
 
 
@@ -207,7 +209,6 @@ def test_connector_failures_surface_as_the_matching_http_error(monkeypatch, dns,
 
 def test_site_keys_never_travel_through_a_users_machine(monkeypatch):
     pick(monkeypatch, [(5, "203.0.113.5")])
-    monkeypatch.setattr(settings, "brave_search_api_key", "site-brave-key")
     monkeypatch.setattr(settings, "github_token", "site-github-token")
     seen = {}
 
@@ -217,33 +218,35 @@ def test_site_keys_never_travel_through_a_users_machine(monkeypatch):
             return ProviderResponse(hits=hits, status=200, error=None if hits else "empty")
         return search
 
-    for attr in ("_ddg", "_bing", "_yahoo", "_hn", "_wiki", "_quotes"):
+    for attr in ("_ddg", "_bing", "_yahoo", "_google", "_mojeek", "_hn", "_wiki", "_quotes"):
         monkeypatch.setattr(getattr(engine, attr), "search", provider(attr, [hit("https://example.com/a")]))
-    monkeypatch.setattr(engine, "BraveProvider", lambda key: type("Brave", (), {"search": staticmethod(provider("brave", []))}))
 
     run(search_bulk(["python asyncio guide"], user_id=1))
 
-    assert seen["brave"] is client.server_client()
     assert seen["_ddg"] is client._connector_clients[(1, 5)][0]
     assert skill_install._site_token(settings.github_token) == "site-github-token"
     with egress.through(1):
         assert skill_install._site_token(settings.github_token) == ""
 
 
-def test_one_flagged_exit_does_not_pause_duckduckgo_for_the_others(monkeypatch):
-    pick(monkeypatch, [(5, "203.0.113.5")])
+def test_one_flagged_exit_rests_an_engine_for_that_exit_only(monkeypatch):
+    pick(monkeypatch, [(5, "203.0.113.5"), (6, "198.51.100.7")])
     with egress.through(1):
-        ddg._record_challenge()
-        assert ddg.ddg_circuit_open()
-    assert not ddg.ddg_circuit_open()
+        assert egress.current() == (1, 5)
+        health.record("ddg", "blocked", 120)
+        assert health.resting("ddg")
+    with egress.through(1):
+        assert egress.current() == (1, 6)
+        assert not health.resting("ddg")
 
 
 def test_a_stalled_connector_holds_only_a_few_of_the_shared_search_slots(monkeypatch):
-    pick(monkeypatch, [(5, "203.0.113.5")], only_user=1)
+    pick(monkeypatch, [(5, "203.0.113.5")], online={5, 7})
+    monkeypatch.setattr(egress, "_selected", lambda uid: [(5, "203.0.113.5")] if uid == 1 else [(7, "203.0.113.7")])
     stalled = Hang()
 
     async def ddg_search(query):
-        if egress.current():
+        if egress.current()[1] == 5:
             return await stalled(query)
         return ProviderResponse(hits=[hit("https://example.com/" + query.replace(" ", "-"))], status=200)
 

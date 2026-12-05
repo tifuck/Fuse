@@ -95,17 +95,18 @@ def _no_search_time_page_reads():
 
 
 @pytest.fixture(autouse=True, scope="session")
-def _web_from_the_server():
-    """Web requests leave through a user's connectors, or from the server only
-    when the site allows it (off by default). Tests script the server's own
-    clients, so they run with it on; tests/core/search/test_egress.py covers
-    the rest."""
-    from app.config import settings
+def _web_through_a_connector():
+    """Web requests leave only through a user's connectors. Tests run as if
+    every user picked one online connector (host 7, which the search area's
+    scripted transport answers for); tests/core/search/test_egress.py covers
+    the choice itself."""
+    from app.search import egress
 
-    saved = settings.web_search_server_fallback
-    settings.web_search_server_fallback = True
+    saved = egress._selected, egress._ready
+    egress._selected = lambda user_id: [(7, "203.0.113.7")]
+    egress._ready = lambda user_id, host_id: True
     yield
-    settings.web_search_server_fallback = saved
+    egress._selected, egress._ready = saved
 
 
 @pytest.fixture(autouse=True, scope="session")

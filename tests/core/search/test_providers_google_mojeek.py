@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 import pytest
 
-from app.search import client as search_client
+from app.search import client as search_client, egress
 from app.search.providers import mojeek
 from app.search.providers.google import GoogleProvider, parse_google_html
 from app.search.providers.mojeek import MojeekProvider, parse_mojeek_html, solve_altcha
@@ -39,7 +39,11 @@ def html(body, status=200, headers=None):
 
 
 def search(provider, query="python asyncio TaskGroup example", recency_days=None):
-    return run(provider.search(search_client.get_client(), query, recency_days=recency_days, timeout=provider.timeout))
+    async def go():
+        with egress.through(1):
+            return await provider.search(search_client.get_client(), query, recency_days=recency_days,
+                                         timeout=provider.timeout)
+    return run(go())
 
 
 def test_google_page_parses_to_unwrapped_urls_and_titles():

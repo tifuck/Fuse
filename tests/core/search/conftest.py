@@ -1,12 +1,13 @@
 """Search area fixtures: process-wide search state starts empty in every test,
 DNS is a fake resolver and the network is a scripted httpx transport.
 
-The engine keeps a query cache, a page cache, a blocked-host list, the DDG and
-Brave circuit state, the domain-policy cache and the per-user rate limiter in
-module globals; a test must never see another test's. Both shared httpx
-clients are replaced by clients over ``web.handler`` behind the real
-CappedTransport, so every request (search engines, page reads, adapters) is
-answered by the test or fails as a connect error: nothing reaches the network.
+The engine keeps a query cache, a page cache, a blocked-host list, engine
+health per exit, Mojeek's solved tokens, the domain-policy cache and the
+per-user rate limiter in module globals; a test must never see another test's.
+Every user goes out through connector SCRIPTED_HOST, whose clients are clients
+over ``web.handler`` behind the real CappedTransport, so every request (search
+engines, page reads, adapters) is answered by the test or fails as a connect
+error: nothing reaches the network. The database search cache is off.
 """
 import math
 import socket
@@ -17,9 +18,11 @@ import pytest
 
 from app import security
 from app.config import settings
-from app.search import client, egress, engine, excerpts, policy, ssrf
+from app.search import client, egress, engine, excerpts, health, policy, ssrf
 from app.search.extract import PDF_MAX_BYTES
-from app.search.providers import brave, ddg
+from app.search.providers import mojeek
+
+SCRIPTED_HOST = 7
 
 
 class Web:
@@ -97,23 +100,21 @@ def _clear():
     engine._page_cache.clear()
     engine._blocked_hosts.clear()
     excerpts._background.clear()
-    ddg.reset_circuit()
+    health.reset()
+    mojeek.reset_tokens()
     egress._turn.clear()
     egress._selected_cache.clear()
     client._connector_clients.clear()
-    brave._brave_auth_until = 0.0
     policy._cached = None
 
 
 @pytest.fixture(autouse=True)
 def _search_state(monkeypatch):
     _clear()
-    monkeypatch.setattr(ddg, "_warmed", {""})
-    # No connector picked and the server allowed to go out itself: what these
-    # tests script. test_egress.py picks connectors.
-    monkeypatch.setattr(egress, "_selected", lambda user_id: [])
-    monkeypatch.setattr(settings, "web_search_server_fallback", True)
-    monkeypatch.setattr(settings, "brave_search_api_key", "")
+    # Every user picked the scripted connector; test_egress.py picks others.
+    monkeypatch.setattr(egress, "_selected", lambda user_id: [(SCRIPTED_HOST, "203.0.113.7")])
+    monkeypatch.setattr(egress, "_ready", lambda user_id, host_id: True)
+    monkeypatch.setattr(engine, "_db_cache", False)
     monkeypatch.setattr(engine, "limiter", security.RateLimiter())
     # No domain lists unless a test stores some (fresh_db + save_domain_lists).
     monkeypatch.setattr(policy, "_cached", (math.inf, ([], [])))
@@ -136,6 +137,6 @@ def web(monkeypatch):
                                follow_redirects=False)
     fetch = httpx.AsyncClient(transport=client.CappedTransport(PDF_MAX_BYTES + 1, inner=httpx.MockTransport(scripted.handler)),
                               follow_redirects=False, cookies=client._NoCookies())
-    monkeypatch.setattr(client, "_search_client", search)
-    monkeypatch.setattr(client, "_fetch_client", fetch)
+    real = client._connector
+    monkeypatch.setattr(client, "_connector", lambda via: (search, fetch) if via[1] == SCRIPTED_HOST else real(via))
     return scripted
