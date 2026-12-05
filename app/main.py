@@ -395,11 +395,6 @@ async def lifespan(app: FastAPI):
         from . import zai_start
 
         zai_task = asyncio.create_task(zai_start.loop(), name="fuse-zai-start")
-        from .search.client import start_client
-        from .search.engine import warn_if_unkeyed
-
-        app.state.search_client = start_client()
-        warn_if_unkeyed()
         if dumps and settings.loop_stall_exit_s > 0:
             stall_task = asyncio.create_task(_stall_guard(max(settings.loop_stall_exit_s, 2 * _STALL_BEAT)),
                                              name="fuse-stall-guard")
@@ -435,6 +430,9 @@ async def lifespan(app: FastAPI):
         from . import tool_stats
 
         await asyncio.to_thread(tool_stats.flush)
+        from .search import health as search_health
+
+        await asyncio.to_thread(search_health.flush)
         try:
             from . import ssh_pool, vault, agent_hub, terminal
             await terminal.drain()
@@ -443,12 +441,6 @@ async def lifespan(app: FastAPI):
             vault.lock_all()
         except Exception:
             logger.exception("Failed while draining ssh vault")
-        try:
-            from .search.client import stop_client
-
-            await stop_client()
-        except Exception:
-            logger.exception("Failed while closing search HTTP client")
         try:
             from .sources import http_pool
 

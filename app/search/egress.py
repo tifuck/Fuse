@@ -2,8 +2,8 @@
 
 A user picks connectors under Settings › Web search. Every search, page read
 and skill download of theirs then goes out through one of them, in turn over
-the distinct public IPs they give. With none picked the server itself is used
-only when WEB_SEARCH_SERVER_FALLBACK is on (off by default).
+the distinct public IPs they give. Nothing ever leaves from this server: with
+none picked the user has no web access.
 
 The server still resolves every name and hands the connector one vetted public
 IP (the connector's `http` op is a pinned TLS pipe that does no DNS), so a
@@ -24,7 +24,6 @@ import time
 import h11
 import httpx
 
-from ..config import settings
 from .ssrf import is_blocked_host, public_ips
 
 MIN_VERSION = (1, 11, 0)  # first connector with the `http` op
@@ -92,12 +91,12 @@ def _selected(user_id: int) -> list[tuple[int, str]]:
 def available(user_id: int) -> bool:
     """Whether this user's chats get the web tools at all. Decided by what is
     set up, not by what is online, so the tool list does not change mid-chat."""
-    return bool(_selected(user_id)) or bool(settings.web_search_server_fallback)
+    return bool(_selected(user_id))
 
 
 def scope(user_id: int) -> str:
-    """Cache-key prefix: shared for server egress, the user's own otherwise."""
-    return f"u{int(user_id)}|" if _selected(user_id) else ""
+    """Cache-key prefix: what a user's connector fetched is that user's only."""
+    return f"u{int(user_id)}|"
 
 
 def _ready(user_id: int, host_id: int) -> bool:
@@ -106,12 +105,10 @@ def _ready(user_id: int, host_id: int) -> bool:
     return agent_hub.is_online(user_id, host_id) and supports(agent_hub.connector_version(user_id, host_id))
 
 
-def pick(user_id: int) -> int | None:
-    """The connector for the next request, None for this server."""
+def pick(user_id: int) -> int:
+    """The connector for the next request."""
     picked = _selected(user_id)
     if not picked:
-        if settings.web_search_server_fallback:
-            return None
         raise NoEgress(NOT_SET_UP)
     # One per network: machines behind the same public IP only stand in for
     # each other when one is offline.
@@ -127,8 +124,7 @@ def pick(user_id: int) -> int | None:
 
 
 def enter(user_id: int) -> contextvars.Token:
-    host_id = pick(user_id)
-    return _via.set((int(user_id), host_id) if host_id is not None else None)
+    return _via.set((int(user_id), pick(user_id)))
 
 
 def leave(token: contextvars.Token) -> None:
@@ -146,7 +142,7 @@ def through(user_id: int):
 
 
 def current() -> tuple[int, int] | None:
-    """(user id, host id) of the connector this task sends through, None for the server."""
+    """(user id, host id) of the connector this task sends through, None outside egress.through."""
     return _via.get()
 
 
@@ -315,13 +311,17 @@ def machines(user_id: int) -> list[dict]:
 
 
 def overview(user_id: int) -> dict:
-    """Settings › Web search: the connectors by the network they share."""
+    """Settings › Web search: the connectors by the network they share, with how each engine fares on each."""
+    from . import health
+
     groups: dict[str, list[dict]] = {}
-    for machine in machines(user_id):
+    found = machines(user_id)
+    engines = health.machine_stats([m["id"] for m in found])
+    for machine in found:
+        machine["engines"] = engines.get(machine["id"], [])
         groups.setdefault(machine["network"], []).append(machine)
     return {
         "available": available(user_id),
-        "fallback": bool(settings.web_search_server_fallback),
         "min_version": ".".join(map(str, MIN_VERSION)),
         # Networks with a known IP first; the not-yet-read ones last.
         "groups": [{"network": net, "machines": groups[net]} for net in sorted(groups, key=lambda n: (not n, n))],
