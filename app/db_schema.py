@@ -530,6 +530,7 @@ def _ensure_host_tables(conn: sqlite3.Connection) -> None:
     # public IP sites see from it.
     _ensure_column(conn, "user_hosts", "web_egress", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "user_hosts", "web_ip", "VARCHAR(64) NOT NULL DEFAULT ''")
+    _ensure_column(conn, "user_hosts", "sort_order", "INTEGER NOT NULL DEFAULT 0")
     conn.execute("CREATE INDEX IF NOT EXISTS user_hosts_device_token ON user_hosts(device_token_hash)")
     conn.executescript(
         """

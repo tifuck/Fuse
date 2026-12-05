@@ -338,6 +338,7 @@ def _public_host(row, projects=None) -> dict:
         "agent_version": version,
         "agent_os": _row_get(row, "agent_os") or "",
         "agent_arch": _row_get(row, "agent_arch") or "",
+        "sort_order": int(_row_get(row, "sort_order") or 0),
         "last_seen_at": _row_get(row, "last_seen_at"),
         "last_ok_at": row["last_ok_at"],
         "last_error": row["last_error"] or "",
@@ -359,7 +360,7 @@ def list_bundle(user_id: int) -> dict:
     with db.tx() as conn:
         conn.execute("BEGIN")
         hosts = conn.execute(
-            "SELECT * FROM user_hosts WHERE user_id=? ORDER BY alias", (user_id,)
+            "SELECT * FROM user_hosts WHERE user_id=? ORDER BY sort_order, alias", (user_id,)
         ).fetchall()
         projects = _projects_by_host(conn, user_id)
         items = [_public_host(row, projects.get(int(row["id"]), [])) for row in hosts]
@@ -372,6 +373,17 @@ def list_bundle(user_id: int) -> dict:
             "settings": settings_for(user_id, conn),
             "vault": "unlocked" if unlocked(user_id) else "locked",
         }
+
+
+def set_host_order(user_id: int, ids: list[int]) -> None:
+    """Write the account's machine order, top first. Machines left out keep
+    theirs; display metadata, so no updated_at bump."""
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for index, host_id in enumerate(ids, 1):
+            conn.execute(
+                "UPDATE user_hosts SET sort_order=? WHERE id=? AND user_id=?", (index, int(host_id), user_id)
+            )
 
 
 def host_row(user_id: int, host_id: int):

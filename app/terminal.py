@@ -79,7 +79,7 @@ def _on_this_server(row) -> bool:
 
 def host_list(user_id: int) -> list[dict]:
     """GET /terminal/hosts: the user's enabled machines a terminal can open on."""
-    rows = db.fetchall("SELECT * FROM user_hosts WHERE user_id=? AND disabled=0 ORDER BY alias", (user_id,))
+    rows = db.fetchall("SELECT * FROM user_hosts WHERE user_id=? AND disabled=0 ORDER BY sort_order, alias", (user_id,))
     unlocked = vault.unlocked(user_id)
     out = []
     for row in rows:

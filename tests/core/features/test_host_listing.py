@@ -41,6 +41,18 @@ def test_each_host_lists_only_its_own_projects_in_name_order_with_their_counts(u
         assert hosts.get_host(uid, host_id) == listed[alias]
 
 
+def test_machines_list_in_the_saved_order_and_new_ones_first(uid):
+    alpha, beta, gamma = make_host(uid, "alpha"), make_host(uid, "beta"), make_host(uid, "gamma")
+    other = quick_user("other@core.test")
+    theirs = make_host(other, "theirs")
+
+    hosts.set_host_order(uid, [gamma, alpha, beta, theirs])
+    make_host(uid, "delta")
+
+    assert [h["alias"] for h in hosts.list_bundle(uid)["hosts"]] == ["delta", "gamma", "alpha", "beta"]
+    assert hosts.get_host(other, theirs)["sort_order"] == 0
+
+
 def test_moving_a_project_moves_every_session_and_announces_each(uid):
     first, second = make_host(uid, "alpha"), make_host(uid, "beta")
     project = hosts.add_project(uid, first, {"name": "api", "remote_path": "/srv/api"})

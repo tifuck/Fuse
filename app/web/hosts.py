@@ -135,6 +135,21 @@ def hosts_api(request: Request):
     return JSONResponse(hosts.list_bundle(user["id"]), headers={"Cache-Control": "no-store"})
 
 
+@router.post("/hosts/order")
+async def hosts_order(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    ids = raw.get("ids")
+    if set(raw) - {"ids"} or not isinstance(ids, list) or not ids or len(ids) > 500 or not all(
+        isinstance(item, int) and not isinstance(item, bool) for item in ids
+    ):
+        raise HTTPException(422, "ids must be a non-empty list of machine ids")
+    await asyncio.to_thread(hosts.set_host_order, user["id"], ids)
+    return JSONResponse({"ok": True})
+
+
 @router.post("/hosts")
 async def hosts_create(request: Request):
     user, err = await asyncio.to_thread(_chat_auth, request)
