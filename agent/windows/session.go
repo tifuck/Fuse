@@ -665,6 +665,8 @@ func runSession(cfg *agentConfig, stop chan struct{}) {
 		sessionStart := nowMonoMS()
 		replaced, drop, gotFrame := s.pump(conn, stop, cfg)
 		s.closeConn()
+		// The server forgets its transfers with the session: drop their part files.
+		xferAbortAll()
 		s.setStatus("offline")
 		if isStopped(stop) {
 			return
@@ -793,6 +795,7 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 			if d != "" {
 				return false, d, gotFrame
 			}
+			xferReap(time.Now()) // the timer fires at least once a second
 			s.mu.Lock()
 			due := !time.Now().Before(s.nextUpdate)
 			s.mu.Unlock()

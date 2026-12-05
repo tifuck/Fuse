@@ -59,9 +59,14 @@ func TestReadBinaryDispatch(t *testing.T) {
 	if last["identity"] != first["identity"] || last["data"] != "AA==" || last["eof"] != true {
 		t.Fatal(last)
 	}
+	// Past 2^31 - 1 (an int32 would overflow): accepted, an empty tail.
+	beyond := decode(run(`{"offset":2147483648}`))
+	if beyond["data"] != "" || beyond["eof"] != true {
+		t.Fatal(beyond)
+	}
 	for _, args := range []string{
 		`{"offset":null}`, `{"offset":"0"}`, `{"offset":false}`, `{"offset":[]}`, `{"offset":{}}`,
-		`{"offset":0.5}`, `{"offset":-1}`, `{"offset":20971521}`, `{"offset":1e100}`,
+		`{"offset":0.5}`, `{"offset":-1}`, `{"offset":2147483649}`, `{"offset":1e100}`,
 		`{"limit":null}`, `{"limit":"1"}`, `{"limit":true}`, `{"limit":[]}`, `{"limit":{}}`,
 		`{"limit":1.5}`, `{"limit":0}`, `{"limit":-1}`, fmt.Sprintf(`{"limit":%d}`, binaryChunkMax+1), `{"limit":1e100}`,
 	} {

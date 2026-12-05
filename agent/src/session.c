@@ -15,6 +15,7 @@
 #include "session.h"
 #include "stats.h"
 #include "update.h"
+#include "xfer.h"
 
 /* The live session socket, for the update exec veto below. */
 static struct tls *s_live_tls = NULL;
@@ -49,6 +50,7 @@ static void wait_interruptible_ms(int ms) {
         int64_t left = deadline - now_mono_ms();
         if (left <= 0) return;
         if (left > 1000) left = 1000;
+        xfer_reap(now_mono_ms());
         struct pollfd fds[2];
         int nfds = 0, wake_i = -1, stop_i = -1;
         if (g_wake_rd >= 0) {
@@ -253,6 +255,7 @@ int session_loop(void) {
                 conn_watch_sent_ping(&watch, now_mono_ms());
             }
             stats_tick(now_mono_ms());
+            xfer_reap(now_mono_ms()); /* the loop wakes at least once a second */
             /* Terminal output after the job frames: a flood never delays a
              * result, chunk or pong. */
             if (out_flush(&t) != 0 || pty_flush(&t) != 0) {
@@ -402,6 +405,8 @@ int session_loop(void) {
         s_live_tls = NULL;
         stats_reset(); /* the server asks again on the next session if someone still watches */
         tls_close(&t);
+        /* The server forgets its transfers with the session: drop their part files. */
+        xfer_abort_all();
         if (!g_stop_main) {
             if (replaced) {
                 /* Another instance paired with the same token took over.
