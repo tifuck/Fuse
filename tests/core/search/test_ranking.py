@@ -68,3 +68,15 @@ def test_with_few_on_topic_hits_off_topic_ones_only_sink(monkeypatch):
                   bing=[hit("https://a.example/x", "Unrelated page", "nothing", provider="bing")],
                   yahoo=[hit("https://b.example/reqwest-timeout", "Rust reqwest timeout example", provider="yahoo", rank=3)])
     assert [h.url for h in hits] == ["https://b.example/reqwest-timeout", "https://a.example/x"]
+
+
+def test_a_tangent_only_wikipedia_or_hn_found_is_dropped(monkeypatch):
+    hits = merged(
+        monkeypatch, "how to run postgres vacuum full",
+        wikipedia=[hit("https://en.wikipedia.org/wiki/University_of_California,_Berkeley", "University of California",
+                       "PostgreSQL descended from the POSTGRES project", provider="wikipedia"),
+                   hit("https://en.wikipedia.org/wiki/Vacuum_(PostgreSQL)", "Postgres vacuum",
+                       "VACUUM FULL rewrites the table", provider="wikipedia", rank=1)],
+        hn=[hit("https://news.example/vacuum-cleaners", "Vacuum cleaners", "", provider="hn")],
+    )
+    assert [h.url for h in hits] == ["https://en.wikipedia.org/wiki/Vacuum_(PostgreSQL)"]
