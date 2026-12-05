@@ -668,9 +668,7 @@ html:where(:not(.is-chat-root))[data-chat-backdrop]:not([data-chat-backdrop="non
 :where(html:not(.is-chat-root)) .chat .chat-work-counts { font: calc(0.65rem * var(--chat-text-scale, 1))/1.4 var(--mono); color: var(--steel); }
 :where(html:not(.is-chat-root)) .chat .chat-compact-mark { display: flex; flex-wrap: wrap; gap: 0.35rem 0.6rem; margin: 0.7rem 0; padding: 0.35rem 0; border-top: 1px solid color-mix(in srgb, var(--steel) 35%, transparent); color: var(--steel); font: calc(0.72rem * var(--chat-text-scale, 1))/1.45 var(--mono); }
 :where(html:not(.is-chat-root)) .chat .chat-compact-mark strong { color: var(--brass); font-weight: 560; }
-:where(html:not(.is-chat-root)) .chat .chat-compact-banner { margin: 0.7rem 0; }
 :where(html:not(.is-chat-root)) .chat .chat-compact-handoff { margin: 0.5rem 0 0.6rem; }
-:where(html:not(.is-chat-root)) .chat .chat-compact-banner > .chat-compact-mark { margin: 0; }
 /* A row the work strip jumped to: one accent sweep across its call text. */
 :where(html:not(.is-chat-root)) .chat .chat-step.is-work-highlight > .chat-step-main > .chat-step-head .chat-console-call {
   background: linear-gradient(100deg, currentColor 35%, var(--brass) 50%, currentColor 65%) no-repeat;

@@ -1410,6 +1410,28 @@ async def chat_compact_cancel(request: Request, thread_id: str):
     return _json({"cancelled": chat_runtime.cancel_compaction(user["id"], pk)}, headers={"Cache-Control": "no-store"})
 
 
+@router.post("/chat/threads/{thread_id}/compact/undo")
+async def chat_compact_undo(request: Request, thread_id: str):
+    """Drop the latest compaction: the chat shows and replays the turns its
+    handoff replaced again."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    if set(raw) - {"expected_revision"}:
+        raise HTTPException(422, "Unsupported fields")
+
+    def _undo():
+        pk = _chat_thread_pk(user, thread_id)
+        try:
+            view = chat_store.undo_compact(user["id"], pk, _chat_revision(raw))
+        except chats.ChatValidationError as exc:
+            raise _chat_validation_error(exc) from None
+        return _json({"thread": _chat_public_thread(view, user, pk=pk)}, headers={"Cache-Control": "no-store"})
+
+    return await asyncio.to_thread(_undo)
+
+
 @router.post("/chat/threads/{thread_id}/compaction")
 async def chat_compaction_settings(request: Request, thread_id: str):
     """The chat's own auto-compact choice. auto: true, false or null (the

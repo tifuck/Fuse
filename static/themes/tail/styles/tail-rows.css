@@ -89,8 +89,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-compact-mark > span { min-width: 0; margin-left: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-size: inherit !important; }
   /* A compaction is a break in the transcript: the row runs out into a rule. */
   & .chat-compact-mark::after { content: "" !important; flex: 1 1 1rem; min-width: 1rem; height: 0; margin: 0 0 0 1rem; border: 0; border-top: 1px solid var(--line); background: none; transform: none; }
-  & .chat-compact-banner { display: block !important; margin: 0.5rem 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; }
-  & .chat-compact-banner > .chat-compact-mark { margin: 0 !important; }
   & li.chat-step.is-console-group:not(.is-console-agents) > .chat-step-main > .chat-step-head > .chat-step-toggle::before,
   & details.chat-citations > summary::before {
     content: "" !important; flex: none; box-sizing: border-box; width: 6px !important; height: 6px !important; margin: 0 calc((var(--tl-g) - 6px) / 2) !important;

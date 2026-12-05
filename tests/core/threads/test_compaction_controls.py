@@ -71,6 +71,27 @@ def test_the_choice_is_saved_on_the_chat(fresh_db):
     assert chat_store.save_auto_compact(quick_user("other@core.test"), thread["id"], auto=True, at=0.8) is None
 
 
+def test_undo_drops_the_latest_compaction(fresh_db):
+    uid = quick_user()
+    rows = []
+    for n in range(4):
+        rows += [{"role": "user", "content": f"question {n}"}, {"role": "assistant", "content": f"answer {n}"}]
+    thread = chats.create_thread(uid, model="offline", messages=rows)
+    prepared = chat_store.prepare_compact(uid, thread["id"], thread["revision"], "cmp-undo")
+    checkpoint = context_compact.make_checkpoint(summary="SUMMARY: four answers", through_message_id=thread["messages"][-1]["id"],
+                                                 strategy="summarize", trigger="manual")
+    view = chat_store.finish_compact(uid, thread["id"], checkpoint, command_id="cmp-undo",
+                                     fingerprint=prepared["fingerprint"], expected_revision=thread["revision"])
+    assert chats.get_thread(uid, thread["id"]).get("context_cut")
+
+    undone = chat_store.undo_compact(uid, thread["id"], view["revision"])
+
+    assert undone["compaction"]["checkpoints"] == [] and not undone.get("context_cut")
+    assert len(undone["messages"]) == 8
+    with pytest.raises(chats.ChatValidationError):
+        chat_store.undo_compact(uid, thread["id"], undone["revision"])
+
+
 def test_a_compaction_in_flight_can_be_cancelled():
     async def scenario():
         started = asyncio.Event()

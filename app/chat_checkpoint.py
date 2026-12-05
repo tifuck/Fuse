@@ -823,6 +823,53 @@ def finish_compact(user_id, thread_id, checkpoint, *, command_id, fingerprint, e
         return view
 
 
+def undo_compact(user_id, thread_id, expected_revision=None):
+    """Drop the chat's latest compaction (/undo right after it): the view and
+    the replay go back to the turns its handoff replaced. The retained history
+    is keyed to that checkpoint, so chat_history no longer reuses it and
+    rebuilds the turns from their runs. Returns the new view."""
+    from . import chat_history, chats, context_compact as ctxmod, context_meter
+
+    with chat_tx.transaction() as conn:
+        pk, row = _compaction_row(conn, user_id, thread_id)
+        if row is None:
+            raise chats.ChatValidationError("chat not found", 404)
+        chat_tx.check_revision(row["revision"], expected_revision)
+        if conn.execute(
+            """SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')
+               AND parent_run_id IS NULL""",
+            (pk,),
+        ).fetchone():
+            raise chats.ChatValidationError("chat already has an active run", 409)
+        if not _hold_revision(conn, pk, user_id, row):
+            raise chats.ChatValidationError("revision conflict; reload the latest state", 409)
+        state = ctxmod.parse_state(row["compaction"])
+        if not state["checkpoints"]:
+            raise chats.ChatValidationError("nothing to undo: this chat is not compacted", 409)
+        state["checkpoints"] = state["checkpoints"][:-1]
+        messages = chats.parse_messages(row["messages"])
+        projected, _info = chat_history.build(conn, user_id, pk, messages, state)
+        model = row["model"] or ""
+        meter = context_meter.standing_meter(
+            chat_history.for_model(projected, model),
+            model=model,
+            type_id=context_meter.source_type_for_model(model, state.get("meter")),
+            override=state.get("window_override"),
+            prior=state.get("meter"),
+        )
+        meter["estimated"] = True
+        meter["standing"] = True
+        state["meter"] = meter
+        state["cache"] = None
+        conn.execute(
+            "UPDATE chat_threads SET compaction=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=?",
+            (ctxmod.dump_state(state), db.now(), pk, user_id),
+        )
+        view = chat_views.publish_thread_view(conn, user_id, pk)
+        chat_tx.event(conn, user_id, "compaction.updated", pk, (view or {}).get("compaction") or {})
+        return view
+
+
 def apply_compaction_checkpoint(user_id, thread_id, checkpoint, *, meter=None, run_id=None):
     from . import chats, context_compact as ctxmod, context_meter
 
