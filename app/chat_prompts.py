@@ -503,7 +503,9 @@ _FILE_TOOLS_READ_CODE = _FILE_TOOLS_IN_CODE.replace(
 _EDITS = (
     "- Read a file before editing it. Prefer `search_replace` for targeted edits (`edits` for several "
     "changes to one file); `write_file` for new files or intentional full rewrites.\n"
-    "- Copy files between hosts with `copy_file`, never scp, sftp or base64 through your context. For more than "
+    "- To read or look at a file on another host (a screenshot, a log), call `read_file` with `host`: it reads "
+    "there, so never copy a file just to read it. Copy files between hosts with `copy_file` only when the file must "
+    "exist on the destination, never with scp, sftp or base64 through your context. For more than "
     "one file, and always for large ones, archive first (`tar czf` or `zip`), copy the one archive, then extract "
     "it on each destination. Over its 2 GB limit: archive, split the archive into parts (`split -b 1G`), copy the "
     "parts, rebuild it on each destination (`cat` the parts in order), then unpack it."

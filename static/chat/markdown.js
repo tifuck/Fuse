@@ -123,7 +123,11 @@ function fenceStart(lines, i) {
   if (words.some((word) => word.includes(fence.ch))) return null; // "~~~struck~~~"
   if (words.length <= 1) return fence;
   if (findClose(lines, i + 1, fence) < 0) return null;
-  return words.length <= 3 || /[={]/.test(fence.info) ? fence : null;
+  if (words.length <= 3 || /[={]/.test(fence.info)) return fence;
+  // Unless the fences below pair up without it: rejecting it would make its
+  // close an opener nothing closes. Then the info is a title ("```🎁 Bonus: ...").
+  const below = lines.slice(i + 1).filter((line) => fenceOpen(line)?.ch === fence.ch).length;
+  return below % 2 ? { ...fence, title: true } : null;
 }
 
 // What a fence's first word names: the language to highlight as and the
@@ -144,7 +148,7 @@ function readFence(lines, i, fence) {
   const close = findClose(lines, i + 1, fence);
   const end = close < 0 ? lines.length : close;
   const body = lines.slice(i + 1, end).map((line) => dedent(line, fence.indent));
-  const names = fenceNames(fence.info.split(/\s+/)[0] || "");
+  const names = fence.title ? { lang: "", label: fence.info } : fenceNames(fence.info.split(/\s+/)[0] || "");
   return { token: { type: "code", ...names, info: fence.info, text: body.join("\n"), closed: close >= 0 }, next: end + (close < 0 ? 0 : 1) };
 }
 

@@ -1480,6 +1480,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     _snap = await asyncio.to_thread(_live_meter); yield _sse(context_meter.context_event(_snap, phase="end")); await _final_meter(_snap)
                     yield b"data: [DONE]\n\n"
                     return
+                route_notice = (getattr(result, "response_headers", None) or {}).get("X-Fuse-Route-Notice")
+                if route_notice:
+                    yield _sse({"fuse": {"event": "notice", "message": route_notice}})
                 shed = (getattr(result, "response_headers", None) or {}).get("X-Fuse-Images-Shed")
                 if shed:
                     yield _sse({"fuse": {"event": "notice", "message": (

@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     # Users add their own inference servers on Sources (app/endpoints.py).
     # Off hides the feature and stops every user endpoint; stored ones stay.
     user_endpoints_enabled: bool = False
+    # Z.ai Start Plan (app/zai_start.py): a check every 6 hours for free-token
+    # promos, the claim walkthrough (/zai/start) and Start Plan routing for GLM.
+    zai_start_enabled: bool = True
     # An admin approves each endpoint, and each change to it, before anyone
     # but its owner may use it. Off: an endpoint whose checks pass is approved.
     user_endpoints_require_approval: bool = True

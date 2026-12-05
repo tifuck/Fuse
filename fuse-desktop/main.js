@@ -495,7 +495,13 @@ function createWindow() {
   });
 
   wc.on("context-menu", (_event, params) => {
-    const items = contextMenuTemplate(params, wc, { openExternal: openExternalSafe, copyText: (text) => clipboard.writeText(text) });
+    // xterm answers a right-click by putting its hidden textarea under the pointer.
+    const inTerminal = terminalFocused && params.isEditable && params.formControlType === "text-area";
+    const items = contextMenuTemplate(params, wc, {
+      openExternal: openExternalSafe,
+      copyText: (text) => clipboard.writeText(text),
+      selectAllTerminal: inTerminal ? () => wc.executeJavaScript('document.dispatchEvent(new CustomEvent("fuse-terminal-select-all"))').catch(() => {}) : null,
+    });
     if (!items.length) items.push(hardwareAccelerationItem());
     const at = site.getBounds();
     Menu.buildFromTemplate(items).popup({ window: win, x: at.x + params.x, y: at.y + params.y });

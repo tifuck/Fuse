@@ -2,7 +2,9 @@
 // place the theme gives it ([data-terminal]: a bottom dock or a pane tab). Sessions live on the server
 // (/terminal/sessions) and outlive the page; a reload or a dropped socket
 // reattaches them. xterm.js loads on first open. Terminal text never enters
-// the page as HTML.
+// the page as HTML. xterm selects with a mouse only: on a touch screen a long
+// press (or the key bar's Copy) shows the screen as plain text
+// ([data-term-select]), where the system's own selection and Copy work.
 //
 // Theme hooks inside [data-terminal]: [data-terminal-tabs], [data-terminal-new]
 // with its [data-terminal-menu], [data-terminal-body], [data-terminal-hide],
@@ -13,7 +15,7 @@
 // data-terminal-open on the chat root and sends "fuse-terminal" ({open});
 // a theme asks for a change with "fuse-terminal-set" ({open}).
 import { S } from './state.js';
-import { cssColorHex, pasteNeedsConfirm, safeLink, terminalPalette } from './terminal/core.js';
+import { cssColorHex, pasteNeedsConfirm, safeLink, screenText, terminalPalette } from './terminal/core.js';
 import { createSession } from './terminal/session.js';
 import { bindLineMode, createKeyBar } from './terminal/keybar.js';
 
@@ -108,6 +110,7 @@ export function createTerminal(ctx) {
     }
     if (!open) {
       closeMenu();
+      closeSelect();
       if (dock.contains(document.activeElement)) document.activeElement.blur();
     }
     document.dispatchEvent(new CustomEvent("fuse-terminal", { detail: { open } }));
@@ -205,6 +208,13 @@ export function createTerminal(ctx) {
       confirmPaste,
     });
     session.params = params;
+    // A program that takes the mouse (tmux, vim, htop) gets the drag: say how to select.
+    screen.addEventListener("mousedown", (down) => {
+      if (down.button !== 0 || down.shiftKey || session.term.modes.mouseTrackingMode === "none") return;
+      document.addEventListener("mouseup", (up) => {
+        if (Math.hypot(up.clientX - down.clientX, up.clientY - down.clientY) > 12) picker.setHint("This program is using the mouse: hold Shift to select text or to right-click.");
+      }, { once: true, capture: true });
+    }, true);
     if (replace) {
       const entries = [...sessions].map(([id, s]) => (id === replace.id ? [session.id, session] : [id, s]));
       replace.dispose();
@@ -220,6 +230,7 @@ export function createTerminal(ctx) {
   function activate(id, focus = false) {
     const session = sessions.get(id);
     if (!session) return;
+    closeSelect();
     activeId = id;
     for (const s of sessions.values()) s.pane.hidden = s !== session;
     renderTabs();
@@ -231,6 +242,7 @@ export function createTerminal(ctx) {
   function remove(session) {
     const ids = [...sessions.keys()];
     const at = ids.indexOf(session.id);
+    if (session.id === activeId) closeSelect();
     sessions.delete(session.id);
     session.dispose();
     if (activeId === session.id) {
@@ -431,15 +443,92 @@ export function createTerminal(ctx) {
     try {
       session.paste(await navigator.clipboard.readText());
     } catch (_) {
-      picker.setHint("Paste was blocked: long-press the terminal and choose Paste.");
+      picker.setHint("Paste was blocked: turn on Line, paste into its field and press Enter.");
     }
   }
 
-  async function openLink(uri) {
+  // Only a plain click opens a link: a right-click on one is for the menu.
+  async function openLink(uri, event) {
     const href = safeLink(uri);
-    if (!href) return;
+    if (!href || event?.button) return;
     if (await window.fuseConfirm(`Open this link?\n${href}`, { confirmLabel: "Open" })) window.open(href, "_blank", "noopener,noreferrer");
   }
+
+  // ---- select mode (touch) --------------------------------------------------
+
+  let selectView = null;
+
+  function openSelect() {
+    const session = active();
+    if (!session || selectView) return;
+    selectView = el("div", "term-select");
+    selectView.dataset.termSelect = "";
+    const text = el("pre", "term-select-text", screenText(session.term.buffer.active));
+    text.style.fontSize = font.size + "px";
+    text.tabIndex = 0;
+    const bar = el("div", "term-select-bar");
+    bar.append(...[["copy", "Copy"], ["all", "Copy all"], ["done", "Done"]].map(([action, label]) => {
+      const btn = el("button", "term-note-btn", label);
+      btn.type = "button";
+      btn.dataset.termSelectAction = action;
+      return btn;
+    }));
+    // A tap on a button must not drop the selection it is about to copy.
+    bar.addEventListener("mousedown", (event) => event.preventDefault());
+    selectView.append(text, bar);
+    selectView.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeSelect();
+    });
+    session.pane.append(selectView);
+    // The prompt is at the end: start there, with the keyboard out of the way.
+    text.scrollTop = text.scrollHeight;
+    text.focus({ preventScroll: true });
+  }
+
+  function closeSelect() {
+    selectView?.remove();
+    selectView = null;
+  }
+
+  async function copySelect(all) {
+    const selection = window.getSelection();
+    const picked = selection && selectView.contains(selection.anchorNode) ? String(selection) : "";
+    if (!all && !picked) { picker.setHint("Select some text first, or use Copy all."); return; }
+    try {
+      await navigator.clipboard.writeText(all ? selectView.firstChild.textContent : picked);
+      picker.setHint("Copied.");
+      closeSelect();
+    } catch (_) {
+      picker.setHint("Copy was blocked: use the selection's own Copy.");
+    }
+  }
+
+  // A finger held still on the screen. Android also sends contextmenu for it,
+  // which xterm would answer by raising the keyboard.
+  let holdTimer = 0;
+  let holdAt = null;
+  const dropHold = () => { window.clearTimeout(holdTimer); holdAt = null; };
+  body.addEventListener("touchstart", (event) => {
+    dropHold();
+    if (event.touches.length !== 1 || !event.target.closest?.("[data-term-screen]")) return;
+    holdAt = [event.touches[0].clientX, event.touches[0].clientY];
+    holdTimer = window.setTimeout(openSelect, 500);
+  }, { passive: true });
+  body.addEventListener("touchmove", (event) => {
+    if (holdAt && Math.hypot(event.touches[0].clientX - holdAt[0], event.touches[0].clientY - holdAt[1]) > 10) dropHold();
+  }, { passive: true });
+  body.addEventListener("touchend", dropHold);
+  body.addEventListener("touchcancel", dropHold);
+  body.addEventListener("contextmenu", (event) => {
+    if (event.pointerType !== "touch" || !event.target.closest?.("[data-term-screen]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dropHold();
+    openSelect();
+  }, true);
 
   // ---- find ------------------------------------------------------------------
 
@@ -557,6 +646,7 @@ export function createTerminal(ctx) {
   const keyBar = keysEl ? createKeyBar(keysEl, {
     session: active,
     paste: pasteFromClipboard,
+    select: openSelect,
     toggleKeyboard() {
       const session = active();
       if (!session) return;
@@ -590,6 +680,8 @@ export function createTerminal(ctx) {
     if (target.closest("[data-terminal-find-next]")) { findStep(false); return; }
     if (target.closest("[data-terminal-find-prev]")) { findStep(true); return; }
     if (target.closest("[data-terminal-find-close]")) { closeFind(); return; }
+    const pick = target.closest("[data-term-select-action]");
+    if (pick) { if (pick.dataset.termSelectAction === "done") closeSelect(); else copySelect(pick.dataset.termSelectAction === "all"); return; }
     const closeTab = target.closest("[data-term-tab-close]");
     if (closeTab) { const s = sessions.get(closeTab.dataset.termTabClose); if (s) closeSession(s); return; }
     const tab = target.closest("[data-term-tab]");
@@ -627,6 +719,8 @@ export function createTerminal(ctx) {
   dock.addEventListener("focusin", () => focusNote(true));
   dock.addEventListener("focusout", (event) => { if (!dock.contains(event.relatedTarget)) focusNote(false); });
 
+  // Fuse Desktop's right-click menu: Select all, which only the terminal can do.
+  document.addEventListener("fuse-terminal-select-all", () => active()?.term.selectAll());
   document.addEventListener("fuse-appearance", restyle);
   document.addEventListener("fuse-terminal-set", (event) => {
     if (event.detail?.open) open({ focus: false }).catch(() => {});

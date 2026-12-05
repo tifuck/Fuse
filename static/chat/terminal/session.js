@@ -18,7 +18,7 @@ export function createSession(info, deps) {
     theme: deps.palette,
     macOptionIsMeta: true,
     rightClickSelectsWord: false,
-    linkHandler: { activate: (_event, uri) => openLink(uri), allowNonHttpProtocols: false },
+    linkHandler: { activate: (event, uri) => openLink(uri, event), allowNonHttpProtocols: false },
   });
   const fit = new xt.FitAddon();
   const search = new xt.SearchAddon();
@@ -26,7 +26,7 @@ export function createSession(info, deps) {
   term.loadAddon(search);
   term.loadAddon(new xt.Unicode11Addon());
   term.unicode.activeVersion = "11";
-  term.loadAddon(new xt.WebLinksAddon((_event, uri) => openLink(uri)));
+  term.loadAddon(new xt.WebLinksAddon((event, uri) => openLink(uri, event)));
   // OSC 52: a program may set the clipboard, never read it. The provider
   // answers reads with nothing, and the handler below (asked first) swallows
   // the read request so no reply goes out at all. A write asks first: output

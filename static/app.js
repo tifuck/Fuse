@@ -741,7 +741,9 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
 
 document.querySelectorAll(".copy").forEach((el) => {
   el.addEventListener("click", async () => {
-    const t = el.getAttribute("data-copy") || el.textContent;
+    // data-copy-from names the element whose text is copied, read at the click.
+    const from = el.getAttribute("data-copy-from");
+    const t = el.getAttribute("data-copy") || (from && document.querySelector(from)?.textContent) || el.textContent;
     const originalTitle = el.getAttribute("title") || "";
     try {
       await navigator.clipboard.writeText(t.trim());
@@ -1094,7 +1096,8 @@ if (artifactPage) {
       // Only after a click in the page (which activates this one too): a
       // shared page must not rewrite a visitor's clipboard by itself.
       if (navigator.userActivation && !navigator.userActivation.isActive) return;
-      navigator.clipboard?.writeText(String(data.text || "").slice(0, 200000)).catch(() => {});
+      Promise.resolve().then(() => navigator.clipboard.writeText(String(data.text || "").slice(0, 200000)))
+        .then(() => window.fuseUI?.toast({ key: "artifact-copy", msg: "Copied." }), () => window.fuseUI?.toast({ key: "artifact-copy", msg: "Could not copy: the browser refused the clipboard." }));
     } else if (data.type === "error" && errorBox) {
       errorBox.hidden = false;
       errorBox.textContent = `This page reported an error: ${String(data.message || "").slice(0, 300)}`;

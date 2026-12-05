@@ -93,6 +93,22 @@ export function pasteNeedsConfirm(text) {
   return /[\r\n]/.test(String(text || ""));
 }
 
+// The screen and its scrollback as plain text (an xterm buffer), for the
+// touch select view: a wrapped line is one line again, and the blank rows
+// under the prompt are left out.
+export function screenText(buffer) {
+  const lines = [];
+  for (let i = 0; i < buffer.length; i += 1) {
+    const line = buffer.getLine(i);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  return lines.join("\n");
+}
+
 // Only http(s) links open, and only after a confirm.
 export function safeLink(uri) {
   try {

@@ -392,6 +392,9 @@ async def lifespan(app: FastAPI):
         recap_task = asyncio.create_task(chat_recaps.loop(), name="fuse-recaps")
         title_task = asyncio.create_task(chat_titles.loop(), name="fuse-titles")
         update_task = asyncio.create_task(_update_check_loop(), name="fuse-update-check")
+        from . import zai_start
+
+        zai_task = asyncio.create_task(zai_start.loop(), name="fuse-zai-start")
         from .search.client import start_client
         from .search.engine import warn_if_unkeyed
 
@@ -417,6 +420,9 @@ async def lifespan(app: FastAPI):
         if "update_task" in locals():
             update_task.cancel()
             await asyncio.gather(update_task, return_exceptions=True)
+        if "zai_task" in locals():
+            zai_task.cancel()
+            await asyncio.gather(zai_task, return_exceptions=True)
         if "recap_task" in locals():
             recap_task.cancel()
             await asyncio.gather(recap_task, return_exceptions=True)

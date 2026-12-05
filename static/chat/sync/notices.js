@@ -49,7 +49,7 @@ export function createNotices(ctx) {
   }
 
   function draw(key, opts) {
-    const sig = JSON.stringify([opts.kind, opts.source, opts.title, opts.msg, Boolean(opts.onOpen)]);
+    const sig = JSON.stringify([opts.kind, opts.source, opts.title, opts.msg, Boolean(opts.onOpen), (opts.actions || []).map((a) => a.label)]);
     const live = document.querySelector(`.fuse-toast[data-toast-key="${CSS.escape(key)}"]:not(.is-leaving)`);
     if (live && drawn.get(key) === sig) return;
     drawn.set(key, sig);
@@ -58,6 +58,9 @@ export function createNotices(ctx) {
 
   function drawNotice(notice) {
     const elsewhere = notice.thread_id && notice.thread_id !== S.currentId;
+    // A notice with a page to act on (a same-site path): Claim opens it, Not
+    // now dismisses it like the close button.
+    const url = typeof notice.url === "string" && /^\/(?![/\\])/.test(notice.url) ? notice.url : "";
     draw("notice:" + notice.id, {
       kind: notice.kind,
       source: elsewhere ? chatTitle(notice.thread_id) : "",
@@ -66,6 +69,10 @@ export function createNotices(ctx) {
       rows: notice.key === "whats-new" ? changeRows(notice.body) : undefined,
       ttl: 0,
       onOpen: elsewhere ? () => openChat(notice.thread_id) : undefined,
+      actions: url ? [
+        { label: "Claim", run: () => window.location.assign(url) },
+        { label: "Not now", run: () => dismiss(notice.id) },
+      ] : undefined,
       onDismiss: () => dismiss(notice.id),
     });
   }
