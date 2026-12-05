@@ -281,8 +281,11 @@ SCHEMA = {
             "Plain JavaScript, not Node.js: no require, import, fs, child_process, process or timers. Await every "
             "call whose completion matters (calls still pending when the code ends are stopped), use Promise.all for "
             "independent ones, and end with the value (a last expression, or return). "
-            "Write shell commands and code-heavy edit text as '…' or \"…\" strings: in a backtick string ${x} is JavaScript (or escape it as \\${x}); for text with literal backslashes use String.raw`...`, which keeps \\n as two "
-            "characters. "
+            "Shell commands: write them as $`…` (quotes and backslashes stay as written; ${x} puts a JavaScript value in, "
+            "quoted as one argument, e.g. $`pytest -k ${name} ${file}`; the shell's own variables are $VAR or \\${VAR:-x}, "
+            "never a bare ${VAR}). A script of several lines or a heredoc: write it to a file in the temp dir and run it. "
+            "Code-heavy edit text goes in '…' or \"…\" strings (in a backtick string ${x} is JavaScript); for text with "
+            "literal backslashes use String.raw`...`, which keeps \\n as two characters. "
             "Each function takes the same arguments as the tool of that name (a string is the path, pattern or "
             "command):\n"
             "declare function read_file(a: {path: string, offset?: number, limit?: number, frame?: number, host?: string} | string): "
@@ -335,7 +338,8 @@ SCHEMA = {
             "its own as a command result, so do not poll it. A value shows up to "
             f"{PART_CHARS:,} characters of each string or key and {VALUE_CHARS:,} in all; more is cut head and tail, "
             "with a marker naming the missing characters.\n"
-            "Example (two searches at once, the file read before its edit, the test run awaited for you):\n"
+            "Example (two searches at once, the file read before its edit, then the test and, where one was asked for, "
+            "the commit: sh throws unless its command exits 0, so each runs only if the one before worked):\n"
             "const [defs, calls] = await Promise.all([\n"
             "  grep({pattern: \"def parse_date\", path: \"src\", output_mode: \"files_with_matches\"}),\n"
             "  grep({pattern: \"parse_date[(]\", path: \"src\"}).catch((e) => e.message),\n"
@@ -345,7 +349,9 @@ SCHEMA = {
             "const text = await read_file(path);\n"
             "if (!text.includes(\"fmt='%d/%m'\")) throw new Error(path + \" has no fmt='%d/%m'\");\n"
             "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
-            "({path, calls, tests: $`pytest -q tests/test_dates.py`.nothrow()})"
+            "const tests = await sh(\"pytest -q tests/test_dates.py\");\n"
+            "await sh('git commit -am \"Dates in ISO format\"');\n"
+            "({path, calls, tests})"
         ),
         "parameters": {
             "type": "object",
@@ -403,7 +409,7 @@ _HELPERS_FULL = (
     "Promise<{ok: boolean, replacements: number, error?: string}>;\n"
     "declare function edit(path: string, edits: [old: string, next: string][], o?: {all?: boolean, soft?: boolean, "
     "host?: string}): Promise<{ok: boolean, replacements: number, error?: string}>;\n"
-    "/** Lines start..end (1-based, inclusive, as grep or a read numbers them) become text, so the old text need not be "
+    "/** Lines start..end (1-based, inclusive, as grep numbers them) become text, so the old text need not be "
     "written out: no final newline; \"\" deletes them; end = start - 1 inserts before line start. An exact edit widened "
     "with neighbouring lines, so a file that changed fails instead of taking the text in the wrong place; expect, when "
     "given, must appear in those lines. Each call sees the file as it is then: for several ranges in one file, go "
@@ -462,7 +468,7 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
             if out and out[-1].startswith("/**"):
                 out.pop()
             continue
-        if line.startswith(("await edit(", "if (!text.includes(")):
+        if line.startswith(("await edit(", "if (!text.includes(", "const tests = await sh(", "await sh('git commit")):
             continue
         out.append(line)
     text = "\n".join(out)
@@ -470,12 +476,19 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
               "web_search and read_url, as those tools"),
              ("edit(path, old, new, {all?}); replaceLines(path, start, end, text) (those lines become text, without "
               "writing the old text out); write(path, text); ", ""),
-             ("Example (two searches at once, the file read before its edit, the test run awaited for you):",
+             ("Example (two searches at once, the file read before its edit, then the test and, where one was asked for, "
+              "the commit: sh throws unless its command exits 0, so each runs only if the one before worked):",
               "Example (two searches at once, then the file they found):"),
-             (", tests: $`pytest -q tests/test_dates.py`.nothrow()})", ", text})")]
+             ("({path, calls, tests})", "({path, calls, text})"),
+             # They may not write a script to a file.
+             ("A script of several lines or a heredoc: write it to a file in the temp dir and run it. Code-heavy edit text "
+              "goes in '…' or \"…\" strings (in a backtick string ${x} is JavaScript); for", "For")]
     if "$" in drop:
         swaps.append(("$`cmd ${x}`, a command whose ${} values are each quoted as one shell argument (.nothrow(), .text(), "
                       ".lines(), .cwd(dir), .host(alias), .timeout(ms)); ", ""))
+        swaps.append(("Shell commands: write them as $`…` (quotes and backslashes stay as written; ${x} puts a JavaScript "
+                      "value in, quoted as one argument, e.g. $`pytest -k ${name} ${file}`; the shell's own variables are "
+                      "$VAR or \\${VAR:-x}, never a bare ${VAR}). ", ""))
     for old, new in swaps:
         text = text.replace(old, new)
     return text

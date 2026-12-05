@@ -292,6 +292,12 @@ _BATCH_CODE = (
     "ones on that host (end a command with `|| true` when a non-zero exit is no failure, as for grep finding "
     "nothing).\n"
 )
+# A code-only agent's direct calls are edits and writes: what orders them is the run_code beside them.
+_BATCH_ONLY = (
+    "- Independent direct calls in one step run concurrently; direct edits and writes and `run_code` calls on the "
+    "same host run in the order you issue them, and the first failure stops the later ones (so a direct "
+    "`search_replace` and the `run_code` that tests and commits go in one step).\n"
+)
 _BATCH_READ = "- Independent direct calls in one step run concurrently.\n"
 _LOCATE = (
     "- Locate, then read, with the cheapest search that answers the question: `glob` when you know a "
@@ -327,10 +333,13 @@ _CODE_KEEP = (
     "- What to return: to read files whole, return them under a key each in one snippet "
     "(`({a: await read_file(\"a.py\"), b: await read_file(\"b.py\")})`), not a piece a step; when a few facts will "
     "do, return the matching lines with path:line.\n"
-    "- Keep what you read: keep big data in a top-level variable and slice it in a later snippet instead of reading "
-    "it again. A snippet that makes no call is still a round trip: when you go back to data you hold, ask everything "
-    "you still need of it in one snippet, a key per question. `preview(out, 2000)` shows the start of a long output "
-    "without taking all of it into your context.\n"
+    # Models took names for held that were not, guarded ones that were (globalThis.X = X), and paged through kept
+    # data a slice a step (production, 2026-12-05): what to name, that it stays, and one snippet for what is held.
+    "- Name and keep it once: put a repeated path, host or helper function in a top-level `const` "
+    "(`const SVC = \"…\"`), and keep read text in top-level variables. Later snippets reuse those names directly; when "
+    "querying held data, ask every remaining question in one snippet (with your next calls if you have them), not "
+    "one slice a step. `preview(out, 2000)` shows the start of a long output without taking all of it into your "
+    "context.\n"
 )
 # A code-only agent's edits (2026-11-30): a long edit written as a JavaScript string carries two layers of
 # escaping (JSON, then JavaScript) and fails whole when one slips; a direct call takes its text as written.
@@ -347,14 +356,33 @@ _CODE_HOW = (
     "JavaScript whatever the project is written in: run the project's own tools (pytest, cargo, go test, npm) with "
     "`sh` or `$`. Line numbers "
     "come from grep, or are the index + 1 after splitting a file's text. read_file on a picture (png, jpg, webp, gif) "
-    "shows it to you with the snippet's result. Example (one search, every file it names "
-    "read at once and kept, only the matching lines returned):\n"
-    "  const files = (await grep({pattern: \"retry_limit\", output_mode: \"files_with_matches\"})).split(\"\\n\")"
-    ".filter((p) => p && !p.startsWith(\"(\"));\n"
-    "  const text = {};                                  // stays for later run_code calls\n"
-    "  await Promise.all(files.map(async (f) => { text[f] = await read_file(f); }));\n"
-    "  Object.entries(text).flatMap(([f, body]) => body.split(\"\\n\").flatMap((line, i) =>\n"
-    "    line.includes(\"retry_limit\") ? [`${f}:${i + 1}: ${line.trim()}`] : [])).join(\"\\n\")\n"
+    "shows it to you with the snippet's result. "
+)
+# Small models copy the example nearly token for token (tool-choice eval, 2026-12-05), so it shows what the rules
+# ask for: a path and a helper named once, a wide read kept, and a second snippet that reuses the names while it
+# does the next work. Its names differ from the eval's own seeds (scripts/qa/tool_choice.py reuse-names).
+_CODE_EXAMPLE = (
+    "Example, two steps. Step 1 names a long path and a helper once, searches and reads in parallel, keeps the files, "
+    "and returns the matches:\n"
+    "  const SVC = \"services/billing\";                  // top-level names stay for later snippets\n"
+    "  const find = (s, re) => s.split(\"\\n\").flatMap((l, i) => re.test(l) ? [`${i + 1}: ${l.trim()}`] : []);\n"
+    "  const files = (await grep({pattern: \"due_days\", path: SVC + \"/src\", output_mode: \"files_with_matches\"}))"
+    ".split(\"\\n\").filter((p) => p && !p.startsWith(\"(\"));\n"
+    "  const body = {};\n"
+    "  await Promise.all(files.map(async (f) => { body[f] = await read_file(f); }));\n"
+    "  Object.fromEntries(files.map((f) => [f, find(body[f], /due_days/)]))\n"
+)
+_CODE_EXAMPLE_NEXT = (
+    "Step 2 reuses SVC, find and body instead of retyping or re-reading, and runs the next work:\n"
+    "  await edit(SVC + \"/src/invoice.py\", \"due_days = 14\", \"due_days = 30\");\n"
+    "  ({other: find(body[SVC + \"/src/reminder.py\"], /due_days/), "
+    "tests: await $`pytest -q tests/test_invoice.py`.cwd(SVC).nothrow()})\n"
+)
+# An agent that may not write (explore, plan; plan has no shell either).
+_CODE_EXAMPLE_NEXT_READ = (
+    "Step 2 reuses SVC, find and body instead of retyping or re-reading, and reads what step 1 pointed to:\n"
+    "  ({reminder: find(body[SVC + \"/src/reminder.py\"], /grace|overdue/), "
+    "tests: await read_file(SVC + \"/tests/test_invoice.py\")})\n"
 )
 
 
@@ -398,7 +426,8 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             + "- One snippet per decision, not per call: put every read, search and command the next decision may "
             "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
             f"more. A snippet with one call is fine when its output alone decides everything after it.{ahead}{serve}\n"
-            + (_CODE_EDITS if writes else "") + _CODE_KEEP + _CODE_HOW
+            + (_CODE_EDITS if writes else "") + _CODE_KEEP + _CODE_HOW + _CODE_EXAMPLE
+            + (_CODE_EXAMPLE_NEXT if writes else _CODE_EXAMPLE_NEXT_READ)
         )
     whole = "the whole result and a command's exit code" if shell else "the whole result"
     direct = "`run_terminal_command` call (say, `docker compose ps`)" if shell else "`grep` call (say, for `class Session`)"
@@ -428,7 +457,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
         f"{ahead}"
         "  - Several whole results with no code needed between them can also go as direct calls in one step.\n"
         f"- A snippet suits: {uses}\n"
-        + _CODE_KEEP + _CODE_HOW
+        + _CODE_KEEP + _CODE_HOW + _CODE_EXAMPLE + (_CODE_EXAMPLE_NEXT if writes else _CODE_EXAMPLE_NEXT_READ)
         + f"  Not a snippet: when one call's output alone decides where you look next, make it one direct {direct}."
     )
 
@@ -1057,8 +1086,8 @@ def build_system_prompt(
         parts.append("How to work:\n" + (_ACT_CHILD if subagent else _ACT_MAIN) + "\n" + _TASK_METHOD)
         if code_mode:
             parts.append(_code_mode(_code_helpers("web_search" in tools, spawn_tools), *_CODE_ARGS, only=code_only))
-            parts.append("Tools:\n" + _only_code(_FILE_TOOLS_IN_CODE, code_only) + "\n" + _BATCH_CODE + _LOCATE_CODE
-                         + "\n" + _EDITS)
+            parts.append("Tools:\n" + _only_code(_FILE_TOOLS_IN_CODE, code_only) + "\n"
+                         + (_BATCH_ONLY if code_only else _BATCH_CODE) + _LOCATE_CODE + "\n" + _EDITS)
         else:
             parts.append("Tools:\n" + _FILE_TOOLS_OVER_SHELL + "\n" + _PARALLEL + "\n" + _EDITS)
         parts.append(_SHELL + _INLINE_SCRIPT + "\n" + _wait_for_mode(_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK, code_only))
