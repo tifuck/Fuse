@@ -142,7 +142,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
     ),
     _pool(
         "zai", "Z.AI", "Z.AI pool", "zai:ZaiSource", error_label="Z.AI",
-        seeds=lambda: _m("zai").ZAI_MODELS, efforts=_model_efforts("zai"),
+        seeds=lambda: _m("zai").ZAI_MODELS, efforts=_model_efforts("zai"), listable=_fn("zai", "listable_models"),
         claim="soft", claims=lambda model: model in _m("zai").ZAI_MODELS or model.startswith("glm-"),
         connect_copy="Connect a Z.AI key to use GLM models", guard=True, usage_walk=True,
         title="Z.AI", context_window=1_000_000, guess=_starts("glm-"), aliases=("zai", "z.ai", "z-ai", "glm"), probe="_probe_zai",

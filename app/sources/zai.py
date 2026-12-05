@@ -32,6 +32,12 @@ ZAI_MODELS = [
     "glm-5-turbo",
 ]
 
+# Models only Z.ai's free Start Plan may serve (the Coding Plan catalog
+# lacks them): listed to a user only while their Start Plan has tokens for
+# them (listable_models, app/zai_start.py).
+START_PLAN_MODELS = ("glm-5.4",)
+_upstream_ids: frozenset = frozenset()
+
 _REGIONS = ("global", "cn")
 # GLM-5.3 levels (default max); OpenAI names map to the nearest.
 _EFFORT_MAP = {"minimal": "low", "low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max"}
@@ -482,20 +488,36 @@ async def refresh_pool_quota(*, force: bool = False) -> None:
 
 
 def _remember_models(names: list[str]) -> list[str]:
-    global _models_cache
+    global _models_cache, _upstream_ids
     fresh = [n for n in names if isinstance(n, str) and n]
+    if fresh:
+        _upstream_ids = frozenset(fresh)
     if not fresh and _models_cache and _models_cache[1]:
         return list(_models_cache[1])
     merged: list[str] = []
     # Upstream order first (new models sit where the provider puts them),
     # then the seeded plan models. Ids an earlier catalog listed and this one
     # omits are gone: the plan retires and reroutes models.
-    for name in fresh + list(ZAI_MODELS):
+    for name in fresh + list(ZAI_MODELS) + list(START_PLAN_MODELS):
         if name not in merged:
             merged.append(name)
     if merged:
         _models_cache = (time.time(), merged)
     return merged or list(ZAI_MODELS)
+
+
+def listable_models(names: list[str], user_id: int | None) -> list[str]:
+    """The catalog without Start-Plan-only models this user has no free
+    tokens for."""
+    from .. import zai_start
+    from . import zcode
+
+    only = set(START_PLAN_MODELS) - set(ZAI_MODELS) - _upstream_ids
+    if not only:
+        return names
+    acct = zai_start.link(user_id) if user_id and zai_start.enabled() else None
+    balance = acct["balance"] if acct and not acct["expired"] else None
+    return [n for n in names if n not in only or zcode.bucket_for(balance, n, any_state=True)]
 
 
 async def fetch_catalog(key: str, region: str) -> list[str]:

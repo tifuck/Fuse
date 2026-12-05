@@ -155,7 +155,9 @@ async def start_flow(user_id: int) -> dict:
         interval = max(1.0, float(data.get("poll_interval_sec") or 2))
     except (KeyError, TypeError, ValueError):
         lifetime, interval = 0.0, 2.0
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", flow_id) or not url.startswith("https://") or lifetime <= interval:
+    host = httpx.URL(url).host if url.startswith("https://") else ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", flow_id) or not (host == "z.ai" or host.endswith(".z.ai")) \
+            or lifetime <= interval:
         raise ZCodeError("Z.ai sent an invalid sign-in flow")
     return {"flow_id": flow_id, "poll_token": poll_token, "authorize_url": url,
             "expires_at": time.time() + lifetime, "interval": interval}

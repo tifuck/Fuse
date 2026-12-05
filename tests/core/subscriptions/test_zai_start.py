@@ -228,6 +228,17 @@ def test_the_usage_meter_shows_the_start_plan_above_the_coding_plan(fresh_db):
     assert pool_badge._start_window(uid, "glm-5.3") is None
 
 
+def test_start_plan_only_models_are_listed_only_to_users_with_tokens_for_them(fresh_db, monkeypatch):
+    holder, other = user("holder@z.test"), user("other@z.test")
+    linked(holder, balance_payload())
+    monkeypatch.setattr(zai, "_upstream_ids", frozenset({"glm-5.3", "glm-5.3-flash", "glm-5-turbo"}))
+    names = ["glm-5.3", "glm-5.3-flash", "glm-5-turbo", "glm-5.4"]
+    assert zai.listable_models(names, holder) == names
+    assert zai.listable_models(names, other) == names[:3]
+    monkeypatch.setattr(zai, "_upstream_ids", frozenset(names))  # the Coding Plan lists it too
+    assert zai.listable_models(names, other) == names
+
+
 def test_a_notice_link_must_stay_on_this_site(fresh_db):
     uid = user()
     with pytest.raises(ValueError):

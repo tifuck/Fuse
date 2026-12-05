@@ -159,7 +159,8 @@ def test_catalog_lists_upstream_order_then_seeds_and_survives_a_failed_fetch(fre
     listing = {"data": [{"id": "glm-6"}, {"id": "glm-5.3"}]}
     with http(lambda request: httpx.Response(200, json=listing), monkeypatch) as calls:
         names = run(zai.fetch_catalog("zk", "global"))
-    assert names == ["glm-6", "glm-5.3", "glm-5.3-flash", "glm-5-turbo"]
+    # Start-Plan-only models follow; listable_models shows them per user.
+    assert names == ["glm-6", "glm-5.3", "glm-5.3-flash", "glm-5-turbo", "glm-5.4"]
     assert calls.requests[0].url == "https://api.z.ai/api/coding/paas/v4/models"
 
     monkeypatch.setattr(zai, "_models_cache", (0.0, names))
@@ -167,7 +168,7 @@ def test_catalog_lists_upstream_order_then_seeds_and_survives_a_failed_fetch(fre
         assert run(zai.fetch_catalog("zk", "global")) == names
     # The plan reroutes retired models: a listing that drops one drops it.
     with http(lambda request: httpx.Response(200, json={"data": [{"id": "glm-5.3"}]}), monkeypatch):
-        assert run(zai.fetch_catalog("zk", "global")) == ["glm-5.3", "glm-5.3-flash", "glm-5-turbo"]
+        assert run(zai.fetch_catalog("zk", "global")) == ["glm-5.3", "glm-5.3-flash", "glm-5-turbo", "glm-5.4"]
 
 
 def test_quota_parse_falls_back_to_legacy_fields(fresh_db):
