@@ -83,7 +83,8 @@ test('permissions: the site\'s own top frame gets notifications, mic and clipboa
   assert.equal(allowPermission('notifications', { requestingOrigin: APP, isMainFrame: true }, APP), true, 'check-handler form');
   assert.equal(allowPermission('media', top({ mediaTypes: ['audio', 'video'] }), APP), false, 'no camera');
   assert.equal(allowPermission('geolocation', top(), APP), false);
-  assert.equal(allowPermission('clipboard-read', top(), APP), false);
+  assert.equal(allowPermission('clipboard-read', top(), APP), true, 'the terminal key bar pastes');
+  assert.equal(allowPermission('clipboard-read', top({ isMainFrame: false }), APP), false, 'never an artifact frame');
   assert.equal(allowPermission('media', top({ isMainFrame: false, mediaTypes: ['audio'] }), APP), false, 'an artifact subframe is not the site');
   assert.equal(allowPermission('notifications', { requestingUrl: 'https://evil.example/', isMainFrame: true }, APP), false);
   assert.equal(allowPermission('notifications', { requestingOrigin: 'null' }, APP), false);
