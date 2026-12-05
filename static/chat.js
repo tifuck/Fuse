@@ -876,6 +876,19 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (await window.fuseConfirm(`Open this link?\n${link.href}`, { confirmLabel: "Open" })) window.open(link.href, "_blank", "noopener,noreferrer");
   });
 
+    // A drag that selects a row's line ends in a click on its button: that
+  // click must not fold or open the row.
+  let pressedAt = null;
+  S.root.addEventListener("mousedown", (event) => { pressedAt = [event.clientX, event.clientY]; }, true);
+  S.root.addEventListener("click", (event) => {
+    const toggle = event.target.closest?.("[data-step-toggle]");
+    const picked = window.getSelection();
+    const dragged = pressedAt && Math.hypot(event.clientX - pressedAt[0], event.clientY - pressedAt[1]) > 4;
+    if (!toggle || !dragged || !picked || picked.isCollapsed || !toggle.contains(picked.anchorNode)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
     // Fuse Desktop's WebContentsView has no OS link menu, and a shipped binary
   // does not pick this up until its next release. The page menu covers both.
   S.log.addEventListener("contextmenu", (event) => {

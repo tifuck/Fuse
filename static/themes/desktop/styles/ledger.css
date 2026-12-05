@@ -176,7 +176,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-copy { flex: none; min-height: 20px; padding: 0 5px; border: 0; border-radius: var(--dk-ctl-r); background: none; color: var(--dk-mute, var(--mute)); font: 400 0.71875rem/1.25rem var(--sans); cursor: pointer; }
   @media (hover: hover) { & .dk-call-copy:hover { background: var(--dk-hover); color: var(--dk-text, var(--mist)); } }
   & .dk-call-copy:focus-visible { outline: 2px solid var(--dk-link, var(--steel)); outline-offset: -2px; }
-  @media (max-width: 480px), (pointer: coarse) { & .dk-call-copy { min-height: 28px; padding: 0 8px; line-height: 1.75rem; } }
+  @media (max-width: 480px), (pointer: coarse) { & .dk-call-copy { min-height: 36px; padding: 0 10px; line-height: 2.25rem; } }
   & .dk-call-box :is(.chat-console-out, .chat-console-lines, pre) { margin: 0; border: 0; border-radius: 0; background: none; font-size: 1em; }
   & .dk-call-box > * { margin-inline: 0 !important; }
   & .dk-call-box > :is(.chat-console-out, .chat-console-lines, pre) { max-height: min(18rem, 50vh); padding: 8px 12px; overflow: auto; }
@@ -279,7 +279,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
      grows only a little to hold it. */
   @media (max-width: 480px), (pointer: coarse) {
     & .dk-call-head { padding-block: 4px; }
-    & .dk-call-copy { margin-block: -4px; }
+    & .dk-call-copy { margin-block: -8px; }
   }
   /* Phones read the box at a reply code block's size, not a step under it. */
   @media (max-width: 480px) {

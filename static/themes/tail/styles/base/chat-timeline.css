@@ -145,6 +145,10 @@
   line-height: var(--row);
   color: var(--mute);
 }
+/* A row's line is a button's text, which a browser will not select by default
+   (static/chat.js keeps the drag's closing click from folding the row). */
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-step-toggle .chat-step-label,
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-step-toggle .chat-step-label * { -webkit-user-select: text; user-select: text; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-step-label {
   flex: 1 1 auto;
   display: block;
