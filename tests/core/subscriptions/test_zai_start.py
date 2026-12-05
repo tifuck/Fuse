@@ -239,6 +239,31 @@ def test_start_plan_only_models_are_listed_only_to_users_with_tokens_for_them(fr
     assert zai.listable_models(names, other) == names
 
 
+def test_a_dated_issue_of_the_standing_offer_counts_as_claimed(fresh_db):
+    uid = user()
+    zai_start._upsert_promo({"plan_id": "zcode-v3-start-plan", "name": "Start Plan", "source": "config"}, time.time())
+    payload = balance_payload()
+    payload["plans"][0]["plan_id"] = "zcode-v3-start-plan-0817"
+    linked(uid, payload)
+    zai_start._mark_owned_claims(uid, zcode.parse_balance(payload))
+    assert zai_start.claims(uid)["zcode-v3-start-plan"]["status"] == "already"
+    assert zai_start.open_promos(uid) == []
+
+
+def test_opening_the_walkthrough_keeps_what_the_account_can_claim(fresh_db, monkeypatch):
+    uid = user()
+    linked(uid)
+    monkeypatch.setattr(zai_start, "_discovered", {})
+    preview = {"code": 0, "data": {"plans": [{"plan_id": "weekend-5-4", "name": "Weekend Build", "priority": 5,
+                                              "entitlements": [{"show_name": "GLM-5.4", "grant_units": 100_000_000}]}]}}
+    answers = {"preview": httpx.Response(200, json=preview),
+               "touch": httpx.Response(200, json={"code": 0, "data": {"deliveries": []}})}
+    with http(lambda request: answers["preview" if "preview" in request.url.path else "touch"], monkeypatch):
+        run(zai_start.discover(uid))
+    (promo,) = zai_start.open_promos(uid)
+    assert promo["plan_id"] == "weekend-5-4" and zai_start.summary(promo) == "100M GLM-5.4 tokens"
+
+
 def test_a_notice_link_must_stay_on_this_site(fresh_db):
     uid = user()
     with pytest.raises(ValueError):

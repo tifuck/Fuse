@@ -35,6 +35,11 @@
   let refreshing = false;
   let loader = null;
 
+  // replaceChildren() writes a null child as the text "null": skip empty ones.
+  function fill(box, ...kids) {
+    box.replaceChildren(...kids.flat().filter((kid) => kid != null && kid !== false && kid !== ""));
+  }
+
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
     for (const [key, value] of Object.entries(props || {})) {
@@ -97,7 +102,7 @@
   function drawAccount() {
     const box = part("account");
     if (link) {
-      box.replaceChildren(
+      fill(box, 
         h("p", null, "Waiting for you to approve on chat.z.ai…"),
         link.url && !link.tab ? h("p", null, h("a", { href: link.url, target: "_blank", rel: "noopener" }, "Open chat.z.ai to approve")) : null,
         h("div", { class: "zs-act" }, button("Cancel", cancelLink, { cls: "btn ghost", key: "cancel" })),
@@ -106,12 +111,12 @@
     }
     const linked = state.linked;
     if (linked && !linked.expired) {
-      box.replaceChildren(h("div", { class: "zs-row" },
+      fill(box, h("div", { class: "zs-row" },
         h("p", null, "Signed in as ", h("span", { class: "zs-email" }, linked.email || "your Z.ai account")),
         h("div", { class: "zs-act" }, button("Sign out", signOut, { cls: "btn ghost sm", key: "signout" }))));
       return;
     }
-    box.replaceChildren(
+    fill(box, 
       h("p", null, linked ? linked.error || "Your Z.ai sign-in expired." : "Sign in with the Z.ai account the tokens should go to."),
       h("div", { class: "zs-act" }, button(linked ? "Sign in again" : "Sign in with Z.ai", signIn, { key: "signin", disabled: !state.enabled })),
     );
@@ -172,7 +177,7 @@
     // A network blip is not an answer: ask again.
     if (!res || res.data.pending) return nextPoll(res?.data?.retry_after);
     if (res.data.ok) {
-      endLink(`Signed in as ${res.data.email || "your Z.ai account"}.`, "ok");
+      endLink("", "ok");
       await reload();
       return;
     }
@@ -228,7 +233,7 @@
     const box = part("promos");
     const promos = (Array.isArray(state.promos) ? state.promos : []).slice();
     if (!promos.length) {
-      box.replaceChildren(h("p", null, "No free-token offers right now. Fuse checks every 6 hours and shows a notice in chat when one starts."));
+      fill(box, h("p", null, "No free-token offers right now. Fuse checks every 6 hours and shows a notice in chat when one starts."));
       return;
     }
     const rank = (p) => (p.open ? 2 : 0) + (p.plan_id === focusPlan ? 1 : 0);
@@ -238,7 +243,7 @@
       : !state.captcha ? h("p", { class: "zs-muted" }, "Claims are unavailable right now. Try again later.")
       : !signedIn() ? h("p", { class: "zs-muted" }, "Sign in with Z.ai first (step 1).")
       : null;
-    box.replaceChildren(
+    fill(box, 
       hint,
       h("ul", { class: "zs-list" }, promos.map((promo) => {
         const result = claimResult(promo);
@@ -368,11 +373,11 @@
     refresh.textContent = refreshing ? "Refreshing…" : "Refresh";
     const buckets = Array.isArray(state.balance?.buckets) ? state.balance.buckets : [];
     if (!buckets.length) {
-      box.replaceChildren(h("p", { class: "zs-muted" }, signedIn() ? "No free tokens on your account yet." : "Sign in with Z.ai to see your free tokens."));
+      fill(box, h("p", { class: "zs-muted" }, signedIn() ? "No free tokens on your account yet." : "Sign in with Z.ai to see your free tokens."));
       return;
     }
     const now = Date.now() / 1000;
-    box.replaceChildren(h("ul", { class: "zs-list" }, buckets.map((b) => {
+    fill(box, h("ul", { class: "zs-list" }, buckets.map((b) => {
       const total = Number(b.total) || 0;
       const left = Math.max(0, Number(b.remaining) || 0);
       const pct = total > 0 ? Math.max(0, Math.min(100, (left / total) * 100)) : 0;

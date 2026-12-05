@@ -141,14 +141,23 @@ async def refresh_balance(user_id: int, *, force: bool = False) -> dict | None:
     return snapshot
 
 
+def _owns(active: set[str], plan_id: str) -> bool:
+    """An active plan is this offer, or a dated issue of it: the standing
+    offer zcode-v3-start-plan is granted as zcode-v3-start-plan-0817."""
+    return any(have == plan_id or have.startswith(plan_id + "-") for have in active)
+
+
 def _mark_owned_claims(user_id: int, snapshot: dict) -> None:
     """A plan already active on the account counts as claimed (in ZCode or here)."""
-    for plan in snapshot.get("plans") or []:
-        plan_id = plan.get("plan_id")
-        if plan_id and str(plan.get("status") or "active").lower() == "active":
-            if not db.fetchone("SELECT 1 FROM zai_claims WHERE user_id=? AND plan_id=? AND status IN ('claimed','already')",
-                               (int(user_id), plan_id)):
-                _record(user_id, plan_id, "already")
+    active = {str(p.get("plan_id") or "") for p in snapshot.get("plans") or []
+              if p.get("plan_id") and str(p.get("status") or "active").lower() == "active"}
+    if not active:
+        return
+    known = [p["plan_id"] for p in db.fetchall("SELECT plan_id FROM zai_promos")]
+    for plan_id in sorted(active | {k for k in known if _owns(active, k)}):
+        if not db.fetchone("SELECT 1 FROM zai_claims WHERE user_id=? AND plan_id=? AND status IN ('claimed','already')",
+                           (int(user_id), plan_id)):
+            _record(user_id, plan_id, "already")
 
 
 def start_plan_auth(user_id: int | None, model: str) -> tuple[str, dict] | None:
@@ -266,6 +275,45 @@ async def captcha_config() -> dict | None:
         return _captcha_cached()
     _captcha = (time.time(), zcode.captcha_config(configs))
     return _captcha[1]
+
+
+_discovered: dict[int, float] = {}
+DISCOVER_TTL = 600
+
+
+async def discover(user_id: int, *, force: bool = False) -> None:
+    """Asks Z.ai what this account can claim now (its billing/preview and
+    in-app promos) and keeps the plans, at most every DISCOVER_TTL: on
+    sign-in and when the walkthrough opens, so a promo does not wait for
+    the 6-hour check."""
+    global _promo_memo
+    now = time.time()
+    if not force and now - _discovered.get(int(user_id), 0) < DISCOVER_TTL:
+        return
+    _discovered[int(user_id)] = now
+    acct = await asyncio.to_thread(link, user_id)
+    if not acct or acct["expired"]:
+        return
+    found: dict[str, dict] = {}
+    try:
+        plans = await zcode.claimable(acct["jwt"], int(user_id))
+        await asyncio.to_thread(save_claimable, user_id, plans)
+        found.update((p["plan_id"], p) for p in plans)
+    except zcode.ZCodeError as exc:
+        if exc.status in (401, 403):
+            await asyncio.to_thread(mark_expired, user_id)
+            return
+    try:
+        for plan in await zcode.campaigns(acct["jwt"], int(user_id)):
+            found.setdefault(plan["plan_id"], plan)
+    except zcode.ZCodeError:
+        pass
+    for plan in found.values():
+        if await asyncio.to_thread(_upsert_promo, plan, now):
+            await asyncio.to_thread(db.execute, "DELETE FROM zai_claims WHERE plan_id=? AND status='failed'",
+                                    (plan["plan_id"],))
+    if found:
+        _promo_memo = None
 
 
 async def check() -> dict:
@@ -496,6 +544,8 @@ def _public_balance(snapshot: dict | None) -> dict | None:
 async def state(user_id: int) -> dict:
     """What the walkthrough page shows."""
     acct = await asyncio.to_thread(link, user_id)
+    if acct and not acct["expired"]:
+        await discover(user_id)
     balance = await refresh_balance(user_id) if acct and not acct["expired"] else None
     acct = await asyncio.to_thread(link, user_id) if acct else None
     done = await asyncio.to_thread(claims, user_id)

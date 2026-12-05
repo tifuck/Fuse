@@ -111,12 +111,8 @@ async def link_poll(request: Request):
     if not await asyncio.to_thread(logins.claim, user["id"], zai_start.PROVIDER, pending):
         return JSONResponse({"error": "That sign-in was cancelled or replaced."}, status_code=409)
     await asyncio.to_thread(zai_start.save_link, user["id"], result)
+    await zai_start.discover(user["id"], force=True)
     await zai_start.refresh_balance(user["id"], force=True)
-    try:
-        plans = await zcode.claimable(result["jwt"], user["id"])
-        await asyncio.to_thread(zai_start.save_claimable, user["id"], plans)
-    except zcode.ZCodeError as exc:
-        logger.info("Z.ai claimable read after sign-in failed: %s", exc)
     return JSONResponse({"ok": True, "email": result.get("email") or result.get("name") or ""})
 
 
