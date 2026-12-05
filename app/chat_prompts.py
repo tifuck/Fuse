@@ -1076,7 +1076,7 @@ def build_system_prompt(
         else:
             parts.append("Tools:\n" + (_FILE_TOOLS_READ + "\n" if kind == "explore" else "") + _PARALLEL)
         if kind == "explore":
-            parts.append(_SHELL + "\n" + _wait_for_mode(_WAIT, code_only) + "\n" + _IDLE_CHILD)
+            parts.append(_SHELL + _INLINE_SCRIPT + "\n" + _wait_for_mode(_WAIT, code_only) + "\n" + _IDLE_CHILD)
     if coding:
         hosts = _HOSTS.replace(_PRINT_SECRETS, _PRINT_SECRETS_PROTECTED) if secrets_protected else _HOSTS
         parts.append(hosts if kind == "plan" else hosts + _HOSTS_SHELL + _env_secrets_line(env_secrets))

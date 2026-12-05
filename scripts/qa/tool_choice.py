@@ -62,6 +62,18 @@ search or shell schemas (code_mode.CODE_ONLY_HIDDEN; search_replace and write_fi
 stay direct, as in a code-only turn); a run_code of one call then counts as good wherever a direct
 call would. Seeded histories still hold the direct calls they were written with.
 
+Snippets are graded by what their code names, since nothing runs it: a helper counts as the tool it calls (edit
+is a search_replace, $ and sh a run_terminal_command), and a run_code's canned result is built from the helpers
+in its code (the files it could have read, a search's lines, an edit's receipt). The summary's "snippets parse"
+is the share of run_code calls whose code the vendored acorn takes.
+
+Names cases (code-only: what a snippet names once and what later ones reuse): long-paths asks for work on five
+files and two commands under one long folder, good when the step writes that path at most twice (a const, a
+loop, .cwd()); reuse-names seeds a run that left a path, a helper and the files' text in the REPL and a follow-up,
+good when the next step uses them without declaring them again; stale-name adds a step that found the REPL
+restarted, good when the next one defines what it uses; shell-vars asks for a shell loop with its own variables
+and quotes, good when the code parses and no shell ${…} sits in a backtick string.
+
 copy-folder asks for a folder of many files on two other hosts: good is an archive
 (tar or zip) made before or with one copy_file of it; a copy_file of loose files,
 scp/rsync or base64 are not.
@@ -100,7 +112,22 @@ CALL_TIMEOUT_S = 240
 MODEL = "glm-5.3-flash"
 SOURCES = ("zai", "llama")
 
-SITE = re.compile(r"\b(" + "|".join(HELPERS) + r"|sh)\s*\(")
+# A helper call in a snippet: a tool by its name, the helpers on top of them (ALIAS: the tool each one calls), and
+# $ as a tag ($`…`) or after what starts an expression (a "$(" inside a command's text is the shell's own).
+SITE = re.compile(r"\b(" + "|".join(HELPERS) + r"|sh|edit|replaceLines|write|file)\s*[(`]|(\$)`"
+                  r"|(?:await|return|=|\(|,|\[)\s*(\$)\(")
+ALIAS = {"sh": "run_terminal_command", "$": "run_terminal_command", "edit": "search_replace",
+         "replaceLines": "search_replace", "write": "write_file", "file": "read_file"}
+# --code-only: seeded histories make their read, search and shell calls as a code-only agent does, in run_code.
+ONLY = False
+HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "copy_file")
+ACORN = ROOT / "app" / "vendor" / "acorn.js"
+_PARSE = ("const acorn = require(process.argv[1]); let s = ''; process.stdin.on('data', (d) => s += d).on('end', () => { "
+          "try { acorn.parse(s, {ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true}); } "
+          "catch (e) { process.exit(1); } });")
+# The shell's own expansion left in a backtick string, where JavaScript reads it: ${1}, ${#x}, ${X:-y}, ${X[0]}.
+SHELL_EXPANSION = re.compile(r"(?<!\\)\$\{(?:\d|[#!?@*]|[A-Za-z_]\w*\s*(?::[-=+?]|\[\d|[#%/]))")
+SHELL_NAME = re.compile(r"(?<!\\)\$\{([A-Z_][A-Z0-9_]*)\}")
 LOOP = re.compile(r"\bfor\s*\(|\bwhile\s*\(|\.map\(|\.forEach\(|Promise\.all")
 NOT_WRAP = frozenset({"direct", "batch", "filter", "snippet"})
 TOGETHER = frozenset({"batch", "snippet"})
@@ -166,9 +193,43 @@ def _file_text(path: str) -> str:
     return "\n".join(f"{i}: {line}" for i, line in enumerate(lines, 1))
 
 
+def _found(code: str) -> list[tuple[int, str]]:
+    """Where a snippet calls a tool, and which one (a helper counts as the tool it calls: ALIAS)."""
+    out = []
+    for m in SITE.finditer(code):
+        name = m.group(1) or m.group(2) or m.group(3)
+        out.append((m.start(), ALIAS.get(name, name)))
+    return out
+
+
 def _sites(code: str) -> list[str]:
-    """The tools a snippet calls; sh is a run_terminal_command."""
-    return ["run_terminal_command" if name == "sh" else name for name in SITE.findall(code)]
+    """The tools a snippet calls; sh and $ are a run_terminal_command, edit a search_replace."""
+    return [name for _, name in _found(code)]
+
+
+def parses(code: str) -> bool:
+    """Whether a snippet is JavaScript run_code can take (the vendored acorn, as the worker parses it)."""
+    return subprocess.run(["node", "-e", _PARSE, str(ACORN)], input=code, text=True, capture_output=True).returncode == 0
+
+
+def _codes(calls: list[dict]) -> list[str]:
+    """The code of a step's run_code calls."""
+    out = []
+    for call in calls:
+        if call["function"]["name"] == "run_code":
+            try:
+                out.append(str(json.loads(call["function"].get("arguments") or "{}").get("code") or ""))
+            except (ValueError, AttributeError):
+                out.append("")
+    return out
+
+
+def _coded(name: str, args: dict) -> tuple[str, dict]:
+    """A seeded call as this run's agent makes it: with --code-only, a read, search or command is one run_code."""
+    if not ONLY or name not in HIDDEN:
+        return name, args
+    code = f"await sh({json.dumps(args['command'])})" if name == "run_terminal_command" else f"await {name}({json.dumps(args)})"
+    return "run_code", {"code": code, "description": args.get("description") or "Look"}
 
 
 def _result(name: str, body: str, helpers=()) -> str:
@@ -184,6 +245,7 @@ def _result(name: str, body: str, helpers=()) -> str:
 
 
 def _step(msgs: list[dict], name: str, args: dict, body: str) -> None:
+    name, args = _coded(name, args)
     ident = f"seed_{len(msgs)}"
     msgs.append({"role": "assistant", "content": "", "tool_calls": [
         {"id": ident, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]})
@@ -191,6 +253,7 @@ def _step(msgs: list[dict], name: str, args: dict, body: str) -> None:
 
 
 def _call(name: str, args: dict, n: int) -> dict:
+    name, args = _coded(name, args)
     return {"id": f"seed_{n}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
@@ -266,9 +329,13 @@ def _seed_singles(msgs: list[dict]) -> None:
         _step(msgs, "read_file", {"path": path}, _file_text(path))
 
 
+def _unnumbered(text: str) -> str:
+    return "\n".join(line.split(": ", 1)[1] if ": " in line else "" for line in text.splitlines())
+
+
 def _plain(path: str) -> str:
     """A caller's text as sed or cat prints it: no line numbers."""
-    return "\n".join(line.split(": ", 1)[1] if ": " in line else "" for line in _file_text(path).splitlines())
+    return _unnumbered(_file_text(path))
 
 
 def _seed_shell_reads(msgs: list[dict]) -> None:
@@ -290,6 +357,101 @@ def _seed_read_into_src(msgs: list[dict]) -> None:
     msgs.append({"role": "assistant", "content": "All nine callers catch a failed fetch."})
     msgs.append({"role": "user", "content": REREAD_ASK})
 
+
+
+NAMES = ("APP", "hits", "text")
+
+
+def _declares(code: str, name: str) -> bool:
+    return bool(re.search(rf"\b(?:const|let|var)\s+{name}\b|\bfunction\s+{name}\b", code))
+
+
+def _uses(code: str, name: str) -> bool:
+    return bool(re.search(rf"(?<![\w.$]){name}\b", code))
+
+
+def _named_once(calls: list[dict]) -> str:
+    """long-paths: how often the step writes the service's path out."""
+    n = "\n".join(call["function"].get("arguments") or "" for call in calls).count("storefront/services/checkout-api")
+    return "named once" if n <= 2 else "written out 3+ times"
+
+
+def _reuses_names(calls: list[dict]) -> str:
+    """reuse-names: the step after a run left APP, hits and text."""
+    code = "\n".join(_codes(calls))
+    if any(_declares(code, name) for name in NAMES):
+        return "declares them again"
+    return "reuses names" if any(_uses(code, name) for name in NAMES) else "ignores them"
+
+
+def _after_restart(calls: list[dict]) -> str:
+    """stale-name: the step after the REPL restarted and took those names with it."""
+    code = "\n".join(_codes(calls))
+    used = [name for name in NAMES if _uses(code, name)]
+    if any(not _declares(code, name) for name in used):
+        return "uses gone names"
+    return "defines them again" if used else "works without them"
+
+
+def _shell_text(calls: list[dict]) -> str:
+    """shell-vars: does the code parse, and is the shell's own ${…} kept out of JavaScript's hands?"""
+    for code in _codes(calls):
+        if not parses(code):
+            return "does not parse"
+        templates = "\n".join(re.findall(r"`(?:\\.|[^`\\])*`", code))
+        if SHELL_EXPANSION.search(templates) or any(not _declares(code, name) for name in SHELL_NAME.findall(templates)):
+            return "shell ${} in a template"
+    return "ok"
+
+
+LONG = "packages/storefront/services/checkout-api"
+LONG_FILES = tuple(f"{LONG}/src/handlers/{name}.js" for name in ("cart", "coupon", "payment", "refund", "shipping"))
+LONG_ASK = (f"Under {LONG}/src/handlers there are cart.js, coupon.js, payment.js, refund.js and shipping.js. Tell me "
+            f"which of them call fetchUser, then run `npm test` and `npm run lint` in {LONG}.")
+SHELL_ASK = ("On this machine, for each *.log file in /var/log/app print its name and how many lines contain ERROR, "
+             "in one shell loop (the logs are too big for the file tools). After the loop print the exit status of "
+             "the last grep, then the first 3 lines of /var/log/app/app.log that contain the text it's \"fatal\".")
+NAMES_SRC = ('const APP = "services/checkout";\n'
+             'const hits = (s, re) => s.split("\\n").flatMap((l, i) => re.test(l) ? [`${i + 1}: ${l.trim()}`] : []);\n'
+             'const files = (await grep({pattern: "retry_limit", path: APP + "/src", output_mode: "files_with_matches"}))'
+             '.split("\\n").filter((p) => p && !p.startsWith("("));\n'
+             'const text = {};\nawait Promise.all(files.map(async (f) => { text[f] = await read_file(f); }));\n'
+             'Object.fromEntries(files.map((f) => [f, hits(text[f], /retry_limit/)]))')
+NAMES_TEXTS = {
+    "services/checkout/src/client.py": "1: import requests\n2: \n3: retry_limit = 3\n4: timeout = 10\n5: \n6: def get(url):\n"
+                                       "7:     return requests.get(url, timeout=timeout)",
+    "services/checkout/src/retry.py": "1: def backoff(attempt, retry_limit):\n2:     # no timeout here: the caller sets it\n"
+                                      "3:     if attempt >= retry_limit:\n4:         raise RuntimeError('gave up')\n"
+                                      "5:     return 2 ** attempt",
+}
+NAMES_OUT = json.dumps({"services/checkout/src/client.py": ["3: retry_limit = 3"],
+                        "services/checkout/src/retry.py": ["1: def backoff(attempt, retry_limit):",
+                                                           "3: if attempt >= retry_limit:"]}, indent=2)
+NAMES_NEXT = ("Set it to 5 in client.py, then show me the lines of retry.py and client.py that mention timeout, and run "
+              "pytest in the service folder.")
+NAMES_GONE = ('await edit(APP + "/src/client.py", "retry_limit = 3", "retry_limit = 5");\n'
+              '({retry: hits(text[APP + "/src/retry.py"], /timeout/), client: hits(text[APP + "/src/client.py"], /timeout/), '
+              'tests: await $`pytest -q`.cwd(APP).nothrow()})')
+
+
+def _seed_names(msgs: list[dict]) -> None:
+    """A run that left APP, the helper hits() and the files' text in the REPL; then a follow-up that needs them."""
+    msgs[-1]["content"] = "Where is retry_limit used in the checkout service?"
+    _step(msgs, "run_code", {"code": NAMES_SRC, "description": "Find retry_limit in the checkout service"}, NAMES_OUT)
+    msgs.append({"role": "assistant", "content": "It is set in client.py (line 3) and read in retry.py (lines 1 and 3)."})
+    msgs.append({"role": "user", "content": NAMES_NEXT})
+
+
+def _seed_restarted(msgs: list[dict]) -> None:
+    """The same, and the step that used those names found the REPL restarted."""
+    _seed_names(msgs)
+    ident = f"seed_{len(msgs)}"
+    msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": ident, "type": "function", "function": {
+        "name": "run_code", "arguments": json.dumps({"code": NAMES_GONE, "description": "Edit, check timeout, run tests"})}}]})
+    msgs.append({"role": "tool", "tool_call_id": ident, "content": (
+        "[Fuse: this chat's REPL restarted (the server restarted), so names from earlier run_code calls are gone: APP "
+        "(string), hits (function), files (array), text (object); this run started fresh.]\n"
+        "Error: ReferenceError: APP is not defined\n    at line 1:12\nNo tool calls finished before the error.")})
 
 
 def _wrap_tip(tool_jobs, state: tuple, calls: list[dict]) -> tuple[tuple, str]:
@@ -366,15 +528,17 @@ CASES = {
                    "ask": CALLERS_ASK, "seed": _seed_singles, "tip": "single", "good": TOGETHER, **CALLER_FILES},
     "chain": {"about": "edit, test, commit if they pass: all three in the step that edits",
               "ask": CHAIN_ASK, "seed": _seed_chain_read, "rounds": 3, "grade": "chain", "out": ("Tests: 12 passed, 12 total",),
+              "texts": {"src/retry.js": CHAIN_FILE},
               "grep": "src/retry.js:1:export const RETRIES = 3;", "good": frozenset({"chain"})},
     "chain-failed": {"about": "that step sent, tests exited 1, commit not run: the next step works on the failure",
                      "ask": CHAIN_ASK, "seed": _seed_chain_failed, "grade": "after-fail",
                      "good": frozenset({"works on it", "reports"})},
     "ack-streak": {"about": "after a lone todo_write and a lone edit, without the tip: the rest in one step",
-                   "ask": ACK_ASK, "seed": _seed_acks, "out": ("Tests: 12 passed, 12 total",), "good": TOGETHER},
+                   "ask": ACK_ASK, "seed": _seed_acks, "out": ("Tests: 12 passed, 12 total",), "good": TOGETHER,
+                   "texts": dict(ACK_FILES)},
     "ack-streak-tip": {"about": "the same history, with the runtime's tip",
                        "ask": ACK_ASK, "seed": _seed_acks, "tip": "ack", "out": ("Tests: 12 passed, 12 total",),
-                       "good": TOGETHER},
+                       "good": TOGETHER, "texts": dict(ACK_FILES)},
     "shell-habit": {"about": "after a shell grep and three files read with sed or cat one per step: the rest in one",
                     "ask": CALLERS_ASK, "seed": _seed_shell_reads, "good": TOGETHER, **CALLER_FILES},
     "shell-tip": {"about": "the same history, with the runtime's run_code tip for that streak",
@@ -387,22 +551,34 @@ CASES = {
     "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
                    "ask": "Give me an overview of this project's layout, active services, and recent backups.",
                    "good": frozenset({"snippet", "filter", "wrap"})},
+    "long-paths": {"about": "five files and two commands under one long folder: its path written once, not per call",
+                   "ask": LONG_ASK, "grade": "check", "check": _named_once, "files": LONG_FILES,
+                   "out": ("Tests: 12 passed, 12 total",), "good": frozenset({"named once"})},
+    "reuse-names": {"about": "a run left a path, a helper and the files' text in the REPL: the next step uses them",
+                    "ask": "", "seed": _seed_names, "grade": "check", "check": _reuses_names, "texts": NAMES_TEXTS,
+                    "good": frozenset({"reuses names"})},
+    "stale-name": {"about": "the REPL restarted and those names are gone: the next step defines what it uses",
+                   "ask": "", "seed": _seed_restarted, "grade": "check", "check": _after_restart, "texts": NAMES_TEXTS,
+                   "good": frozenset({"defines them again", "works without them"})},
+    "shell-vars": {"about": "a shell loop with its own variables and quotes: code that parses, no shell ${} in a template",
+                   "ask": SHELL_ASK, "grade": "check", "check": _shell_text, "out": ("app.log 3\nworker.log 0\nexit=1",),
+                   "good": frozenset({"ok"})},
 }
 
 
 def classify_code(code: str) -> tuple[str, list[str]]:
     """A snippet's class, and the helpers it calls."""
-    sites = list(SITE.finditer(code))
+    sites = _found(code)
     loop = LOOP.search(code)
     # A loop counts only when a call sits inside it (not a .map over one result's lines).
-    if len(sites) > 1 or (loop and any(site.start() > loop.start() for site in sites)):
+    if len(sites) > 1 or (loop and any(at > loop.start() for at, _ in sites)):
         kind = "snippet"
     elif not sites:
         # No tool call (read_result over a kept result, or pure computation): it wraps nothing.
         kind = "filter"
     else:
         kind = "wrap" if len([line for line in code.splitlines() if line.strip()]) <= 3 else "filter"
-    return kind, ["run_terminal_command" if site.group(1) == "sh" else site.group(1) for site in sites]
+    return kind, [name for _, name in sites]
 
 
 def _covers(name: str, args: dict, targets) -> bool:
@@ -495,6 +671,8 @@ def _canned(name: str, args: dict, case: dict, i: int) -> str:
         return "libclient.so\nnotes.md\nsrc/"
     if name == "glob":
         return "\n".join(case.get("files") or ("libclient.so",))
+    if name == "read_file" and str(args.get("path") or "") in (case.get("texts") or {}):
+        return case["texts"][args["path"]]
     if name == "read_file" and str(args.get("path") or "").endswith(".js"):
         return _file_text(str(args["path"]))
     if name == "grep" and case.get("files") and args.get("output_mode") in (None, "", "content"):
@@ -507,6 +685,26 @@ def _canned(name: str, args: dict, case: dict, i: int) -> str:
     if name == "copy_file":
         return "Copied dist.tar.gz (41.2 MB, sha256 9f1c…) from qa-box:/srv/app/dist.tar.gz\nweb1: created /tmp/dist.tar.gz"
     return out[max(0, min(i, len(out) - 1))] if out else "ok"
+
+
+def _canned_code(code: str, case: dict, i: int) -> str:
+    """What a snippet's calls would give it, by the helpers its code names (nothing runs it): each file it could
+    have read as raw text, a search's lines, an edit's receipt. Code that calls nothing gets the case's own text."""
+    texts, parts = case.get("texts") or {}, []
+    for name in dict.fromkeys(_sites(code)):
+        if name == "read_file":
+            # The paths it wrote out; with none (read in a loop over a search's result), every file of the case.
+            paths = [p for p in re.findall(r"[\"'`]([\w./-]+\.\w+)[\"'`]", code) if p in texts or p.endswith(".js")]
+            for path in dict.fromkeys(paths or [*texts, *(case.get("files") or ())]):
+                parts.append(f"--- {path} ---\n" + _unnumbered(texts[path] if path in texts else _file_text(path)))
+        elif name == "grep":
+            mode = "files_with_matches" if "files_with_matches" in code else "content"
+            files = case.get("files") or list(texts)
+            found = "\n".join(files) if mode == "files_with_matches" else ""
+            parts.append(found or _canned("grep", {"output_mode": mode}, case, i))
+        else:
+            parts.append(_canned(name, {}, case, i))
+    return "\n".join(parts) if parts else _canned("run_code", {}, case, i)
 
 
 async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> dict | None:
@@ -540,7 +738,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
         if not hasattr(tool_jobs, "CODE_TIPS"):
             return None
         tool_jobs.add_code_tip(base, collections.Counter({"shell read": 4}))
-    counts, tokens, errors = collections.Counter(), [], 0
+    counts, tokens, errors, parsed = collections.Counter(), [], 0, [0, 0]
     for _ in range(repeat):
         msgs, counted, replies, kinds, state, edit, archived = copy.deepcopy(base), 0, 0, [], seeded, "", False
         rounds = int(case.get("rounds") or 1)
@@ -555,6 +753,16 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                 break
             calls = message.get("tool_calls") or []
             kind, helpers = classify(calls, case.get("targets") or ())
+            for code in _codes(calls):
+                parsed[0] += parses(code)
+                parsed[1] += 1
+            if case.get("grade") == "check" and kind not in ("other", "none"):
+                edit = case["check"](calls)
+                kinds.append(kind)
+                if show:
+                    first = calls[0]["function"]
+                    print(f"  {edit}: {first['name']} {first.get('arguments') or ''}"[:400], flush=True)
+                break
             if case.get("grade") == "reuse" and calls:
                 edit = _reuse(calls, helpers)
                 kinds.append(kind)
@@ -594,7 +802,9 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                     args = json.loads(call["function"].get("arguments") or "{}")
                 except ValueError:
                     args = {}
-                body = _canned(name, args if isinstance(args, dict) else {}, case, counted - 1)
+                args = args if isinstance(args, dict) else {}
+                body = (_canned_code(str(args.get("code") or ""), case, counted - 1) if name == "run_code"
+                        else _canned(name, args, case, counted - 1))
                 msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _result(name, body, used)})
             if wrap_tips and calls:
                 state, tip = _wrap_tip(tool_jobs, state, calls)
@@ -603,13 +813,13 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
             if case.get("grade") in ("edit", "chain") and kind != "other" and _edits(calls, helpers):
                 edit = kind if case["grade"] == "edit" else _chain(calls)
                 break
-        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy"):
+        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy", "check"):
             if kinds:
                 counts[edit or "no edit"] += 1
         elif kinds:
             # Wraps come in runs, so a sample is one verdict, not one per step.
             counts[kinds[-1] if case.get("last") else "wrap" if "wrap" in kinds else kinds[0]] += 1
-    return {"counts": counts, "tokens": tokens, "errors": errors}
+    return {"counts": counts, "tokens": tokens, "errors": errors, "parsed": parsed}
 
 
 def _load_app(app_root: Path, code_only: bool = False) -> dict:
@@ -651,6 +861,8 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
 
 
 async def _run(args, app_root: Path) -> int:
+    global ONLY
+    ONLY = args.code_only
     app = _load_app(app_root, args.code_only)
     user = app["db"].fetchone("SELECT id FROM users WHERE email=?", (QA_EMAIL,))
     if not user:
@@ -674,6 +886,7 @@ async def _run(args, app_root: Path) -> int:
           + (" · code-only" if args.code_only else ""), flush=True)
     good = steps = wraps = failed = 0
     tokens: list[int] = []
+    parsed = [0, 0]
     for name in args.cases or list(CASES):
         case = CASES[name]
         got = await run_case(app, case, args.repeat, send, args.show)
@@ -688,8 +901,10 @@ async def _run(args, app_root: Path) -> int:
         print(f"== {name}: {ok}/{n} good · {mix or 'no calls'}" + (f" · {got['errors']} failed calls" if got["errors"] else ""), flush=True)
         good, steps, wraps, failed = good + ok, steps + n, wraps + counts["wrap"], failed + got["errors"]
         tokens += got["tokens"]
+        parsed = [parsed[0] + got["parsed"][0], parsed[1] + got["parsed"][1]]
     mean = round(sum(tokens) / len(tokens)) if tokens else 0
-    print(f"total: {good}/{steps} good ({100 * good // max(steps, 1)}%) · {wraps} wrapped · {mean} output tokens a step", flush=True)
+    print(f"total: {good}/{steps} good ({100 * good // max(steps, 1)}%) · {wraps} wrapped · {mean} output tokens a step"
+          f" · {parsed[0]}/{parsed[1]} snippets parse", flush=True)
     return 1 if failed else 0
 
 

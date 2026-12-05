@@ -618,7 +618,7 @@ def test_a_one_host_list_in_code_is_that_host_and_an_empty_one_is_not():
 
 def test_a_shell_variable_left_in_a_template_string_gets_the_template_hint_not_the_helpers_hint():
     text, _ = run_code("return await run_terminal_command(`grep -n x ${sel}`);", Runner())
-    assert "sel is not defined" in text and "write \\${sel}" in text and "run_code provides only" not in text
+    assert "sel is not defined" in text and "or \\${sel}" in text and "run_code provides only" not in text
 
     text, _ = run_code("return await monitor({command: 'x'});", Runner())
     assert "run_code provides only" in text and "backtick" not in text

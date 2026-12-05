@@ -257,7 +257,12 @@ and errors keep the edit numbers of the model's own list. When the code throws
 after calls finished, their results stay in the REPL global `lastCalls` (up to
 `LAST_CALLS_CHARS` of values) until a later run succeeds, and the error says
 so, so the retry reuses them instead of calling again. `$` and `sh` treat exit 1 from grep, rg, find,
-diff or test as no match, not a failure. A background command
+diff or test as no match, not a failure. `sh(…)` takes `$`'s chained options (`.nothrow()`, `.cwd()`, `.timeout()`,
+`.host()`, `.env()`, `.lines()`, `.json()`) and still resolves to the output text: it starts one tick later, so
+they land first (models wrote `sh(…).nothrow()`). `$` also has `.background()`. `nothrow` travels with the call
+(never to the tool): a command sent with it does not stop the changes sent beside it when it exits non-zero
+(`_Run.nothrow`; probes in a `Promise.all` used to stop each other). Code that ends in one
+`const r = …;` and logged nothing returns `r`. A background command
 (`background: true`) is allowed and answers `running` with its id.
 run_terminal_command's result also takes `exitCode` (left out of its JSON), as
 `$`'s takes `exit_code`; the descriptions name one spelling each. The value
@@ -334,7 +339,10 @@ stay, the timeout) are run_code's description's and strategy the section's,
 each said once. With code mode the session paragraph's several-hosts line
 (`chat_prompts._several_hosts`, apart from `session_frame`, which the runtime
 compares with a frozen prompt) says that in code it is one call per host.
-`scripts/qa/tool_choice.py --code-only` measures that form.
+`scripts/qa/tool_choice.py --code-only` measures that form: its seeded histories then make their reads and
+commands in run_code, a snippet's canned result is built from the helpers its code names (`_canned_code`), and
+the cases `long-paths`, `reuse-names`, `stale-name` and `shell-vars` grade what a snippet names once, reuses
+and quotes; the summary gives the share of snippets that parse.
 
 A result's value is plain text unless the run also logged: then the value comes
 in `<result>` and the console in `<console>` (the views draw them as text). An
@@ -345,7 +353,14 @@ promise is a `Tracked` one whose `then`, which `await`, `Promise.all` and
 `.catch` reach, marks it handled; the code's own promises are not tracked), helper names a run's code declared at its top level (they stay in
 that run), and a promise the code turned into text. The trace carries `calls`,
 `failed_calls`, `refused_calls`, `code_chars`, `lane` (foreground or background)
-and `outcome`, which `run_code_usage.py` reads. In an unattended chat a run that
+and `outcome`, which `run_code_usage.py` reads. Beside the row `code_mode._counted` notes how the run used the
+REPL: `calls_1`, `calls_2_4` or `calls_5p`; `reuse` (the code read a name an earlier run left: the worker lists
+the names the code reads without binding them, `used`, and the kernel holds the rest); `long_literal` (a folder
+of 20+ characters written out three times); `ref_plain` and `ref_template` (an undefined name that was taken
+for held, or was a shell `${x}` in a backtick string); `no_value` only when nothing came back (not a run that
+logged or whose call results were shown). An error's hint (`_user_lines`) gets the code and the names the REPL
+holds: an undefined name outside a `${}` is answered with those names, a syntax error on a line that opens a
+shell command in a quoted string or holds a Python literal with that fix. In an unattended chat a run that
 passed no timeout moves to the background after `UNATTENDED_DETACH_S` (30 s).
 
 Calls of one step that change a host (write_file, search_replace,
@@ -406,7 +421,8 @@ and classifies the calls it answers with, running nothing. Its cases
 after the tests failed and the commit was not run) and `ack-streak`/`-tip`
 (after lone steps whose result was not needed) cover the gate. What real chats
 did is `scripts/qa/run_code_usage.py`: read-only counts per model for a date
-window, to compare before and after a release; besides run_code use it counts
+window, to compare before and after a release (a second block: mean code size, the share of runs that reuse a
+name an earlier run declared, and the share that write a long folder out three times); besides run_code use it counts
 the share of steps that carry one call, acknowledgement-only steps, `not_run`
 calls and `command_failed` runs.
 

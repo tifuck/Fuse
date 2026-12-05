@@ -662,6 +662,23 @@ _NOT_HERE = frozenset({
     "kill_subagent", "create_artifact", "update_artifact", "read_artifact", "edit_artifact", "remember", "recall",
     "forget", "run_code",
 })
+# Of them, the tools the agent calls directly.
+_DIRECT = _NOT_HERE - {"require", "module", "exports", "process", "Buffer", "__dirname", "__filename", "fs", "path",
+                       "os", "child_process", "fetch", "setTimeout", "setInterval"}
+# Names other languages and runtimes have, and what to write here instead.
+_INSTEAD = {
+    "print": "Use log(...), or end the code with the value.",
+    "btoa": "base64 is not built in: use the shell, e.g. $`base64 -w0 ${path}`.",
+    "atob": "base64 is not built in: use the shell, e.g. $`base64 -d ${path}`.",
+    "TextEncoder": "It is not available: a string's .length counts characters; for bytes use the shell (wc -c).",
+    "TextDecoder": "It is not available: helpers already return text.",
+    "lastCalls": "lastCalls exists only in the run after one that threw with calls finished.",
+    "True": "That is Python: JavaScript has true, false and null.",
+    "False": "That is Python: JavaScript has true, false and null.",
+    "None": "That is Python: JavaScript has true, false and null.",
+}
+# A line of the code that opens a shell command in a '…' or "…" string.
+_QUOTED_COMMAND = re.compile(r"""(?:\b(?:sh|run_terminal_command)|\$)\s*\(\s*\{?\s*(?:command\s*:\s*)?['"]""")
 
 
 _EXAMPLE_ARGS = {
@@ -766,10 +783,14 @@ def _positions(stack: str, last: int) -> str:
     return "\n".join(out)
 
 
-def _user_lines(stack: str, last: int) -> str:
-    """The stack in the model's own line numbers, and a Node habit gets its fix."""
+def _user_lines(stack: str, last: int, code: str = "", held=()) -> str:
+    """The stack in the model's own line numbers, and a Node habit gets its fix. code and held (the names the
+    chat's REPL holds) tell a shell variable in a template from a name an earlier run never left."""
     text = _positions(stack, last)
     fix = " Fix the code and call run_code again."
+    at = re.search(r"\bline (\d+)", text) if "SyntaxError" in text else None
+    lines = code.split("\n")
+    bad = lines[int(at.group(1)) - 1] if at and 0 < int(at.group(1)) <= len(lines) else ""
     # A helper the code shadowed (`const { grep } = globalThis`) is undefined, not un-awaited.
     shadowed = re.search(r"\b(\w+) is not a function", text)
     undefined = re.search(r"\b(\w+) is not defined", text)
@@ -780,18 +801,35 @@ def _user_lines(stack: str, last: int) -> str:
         text += ("\n(await works at the code's top level, not in a plain callback such as forEach's: use "
                  f"`for (const x of list) {{ ... }}` or `await Promise.all(list.map(async (x) => ...))`.{fix})")
     elif "Missing } in template expression" in text or "Unterminated template" in text:
-        text += ("\n(In a backtick string `${` starts JavaScript: for the shell or for file text, use a '…' or \"…\" "
-                 f"string there, or write \\${{.{fix})")
+        text += ("\n(In a backtick string `${` starts JavaScript: write the shell's own variable as $VAR or \\${VAR}, "
+                 f"and file text in a '…' or \"…\" string.{fix})")
+    elif bad and re.search(r"\b(?:True|False|None)\b|\br'''|\"\"\"", bad):
+        text += ("\n(That line is Python: run_code is JavaScript (true, false, null; no r''' or \"\"\" strings). To run "
+                 f"Python, write the script to a file and run it with sh.{fix})")
+    elif bad and _QUOTED_COMMAND.search(bad):
+        text += ("\n(A shell command with quotes of its own, or of several lines, breaks a '…' or \"…\" string: write it "
+                 f"as $`…`, where quotes and backslashes stay as written, or put a script in a file and run it.{fix})")
     elif re.search(r"\b(setTimeout|setInterval) is not a function", text):
         text += f"\n(Timers are not available in run_code: to wait, use `await sleep(5000)`.{fix})"
+    elif undefined and undefined.group(1) in _INSTEAD:
+        text += f"\n({_INSTEAD[undefined.group(1)]}{fix})"
     elif undefined and undefined.group(1) not in _NOT_HERE:
         name = undefined.group(1)
-        text += (f"\n(If `${{{name}}}` sits in a backtick string meant for the shell or for file text, JavaScript "
-                 f"filled it in: use a '…' or \"…\" string there, or write \\${{{name}}}. If {name} came from an "
-                 "earlier run_code call, define it again: names declared inside a block or function do not last, "
-                 f"and a restarted REPL has none.{fix})")
+        if code and not re.search(r"\$\{\s*" + re.escape(name) + r"\b", code):
+            # Not a shell variable in a template: a name it took for held.
+            has = f"it holds {_held_text(dict(held))}" if held else "it holds no names from earlier snippets"
+            text += (f"\n({name} is not defined in this chat's REPL: {has}. Define {name} in this snippet: a name declared "
+                     "inside a block or function, in another agent's REPL or before a restart is not "
+                     f"here.{fix})")
+        else:
+            text += (f"\n(If `${{{name}}}` sits in a backtick string meant for the shell or for file text, JavaScript "
+                     f"filled it in: write the shell's own variable as ${name} or \\${{{name}}}, and file text in a '…' "
+                     f"or \"…\" string. If {name} came from an earlier run_code call, define it again: names declared "
+                     f"inside a block or function do not last, and a restarted REPL has none.{fix})")
     elif undefined:
-        text += f"\n(run_code provides only: {', '.join(PROVIDED)}, e.g. `await read_file(\"a.py\")`.{fix})"
+        direct = (f" {undefined.group(1)} is a tool of its own: call it directly, as its own tool call."
+                  if undefined.group(1) in _DIRECT else "")
+        text += f"\n(run_code provides only: {', '.join(PROVIDED)}, e.g. `await read_file(\"a.py\")`.{direct}{fix})"
     elif text.startswith("Not supported") or "Error: Not supported" in text:
         text += f"\n(import() is not available: run_code is not Node.js. Use {', '.join(PROVIDED)}.{fix})"
     elif shadowed and shadowed.group(1) in PROVIDED:
@@ -810,6 +848,11 @@ def _user_lines(stack: str, last: int) -> str:
         text += ("\n(Helpers return text, except run_terminal_command, which returns {status, exit_code, output}: use "
                  "its .output (sh returns the text). Split glob, grep and list_dir text into lines with .split(\"\\n\") before array methods, "
                  f"and await every call.{fix})")
+    elif re.search(r"\bfile\(\.\.\.\)\.(then|catch|finally) is not a function", text):
+        text += f"\n(file(path) is not a promise: await one of its methods, e.g. `await file(path).text()`.{fix})"
+    elif re.search(r"\.(nothrow|cwd|timeout|host|env|background) is not a function", text):
+        text += ("\n(Only $`…` and sh(…) take .nothrow(), .cwd(dir), .timeout(ms) and .host(alias) after them; the other "
+                 f"helpers take those as arguments.{fix})")
     elif "is not a function" in text or "[object Promise]" in text:
         text += f"\n(Each helper is async: write `await read_file(...)`, and `await Promise.all(...)` over a map.{fix})"
     return text
@@ -920,6 +963,9 @@ class _Kernel:
                 if "done" in msg:
                     done = msg["done"] if isinstance(msg["done"], dict) else None
                     if done is not None:
+                        # Before this run's names join them: did it read one an earlier run left?
+                        used = done.pop("used", None)
+                        done["reuse"] = isinstance(used, list) and any(isinstance(n, str) and n in self.held for n in used)
                         self.hold(done.pop("held", None))
                     run = self.runs.get(msg.get("run"))
                     if run is not None:
@@ -1251,6 +1297,8 @@ class _Run:
         self.mutated: list[tuple[asyncio.Task, str, int]] = []
         # Calls that failed, by number: how, as the refusal of a later change names it.
         self.failed: dict[int, str] = {}
+        # Commands sent with nothrow: a non-zero exit of one does not stop the changes sent beside it.
+        self.nothrow: set[int] = set()
         self.crashed: list[BaseException] = []
         self.abort = asyncio.Event()
         self.started = self.messages = self.received = 0
@@ -1327,6 +1375,9 @@ class _Run:
                 # One host in a list, as a direct run_terminal_command takes it: that host, for its ordering too
                 # (only direct calls are split per host).
                 call_args["host"] = one[0]
+            if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
+                # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
+                self.nothrow.add(n)
             if not isinstance(call_args, dict):
                 self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
                             name)
@@ -1397,7 +1448,8 @@ class _Run:
             self.crashed.append(exc)
             self.abort.set()
             text, trace = "Tool failed.", {"status": "error"}
-        if what := _failure(name, trace, call_args):
+        what = _failure(name, trace, call_args)
+        if what and not (n in self.nothrow and what.startswith("exited")):
             self.failed[n] = " ".join(f"{name} {subject(call_args)} {what}".split())
         entry = {"name": name, "subject": subject(call_args), "status": str(trace.get("status") or ""),
                  "kind": str(trace.get("kind") or "")}
@@ -1809,7 +1861,7 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         frames = _positions(str(outcome.get("frames") or ""), code.count("\n") + 1).strip("\n")
         error = first + ("\n" + frames if frames else "") + sep + rest
     else:
-        error = _user_lines(error, code.count("\n") + 1).removeprefix("Error: ")
+        error = _user_lines(error, code.count("\n") + 1, code, getattr(one.k, "held", ())).removeprefix("Error: ")
     # The calls come before the console output: a result over the limit is
     # cut from its end, and which calls ran must survive the cut.
     lines = [*head, f"Error: {error}"]
@@ -1833,16 +1885,34 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                      "code": code, "outcome": kind or "code_error", **stats})
 
 
+_PATHISH = re.compile(r"(?:[\w.~-]*/){3,}[\w.-]*")
+
+
+def long_literal(code: str) -> bool:
+    """A folder of 20 characters or more written out three times or more: a path the code could have named once."""
+    dirs = collections.Counter(m.rsplit("/", 1)[0] for m in _PATHISH.findall(code))
+    return any(len(d) >= 20 and n >= 3 for d, n in dirs.items())
+
+
 def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str, trace: dict) -> tuple[str, dict]:
     """The run's result, after counting what it shows about the code beside its own row (app/tool_stats.py):
-    the slips a model makes (a promise used as text, calls left running, a name that hides a helper, no value),
-    what Fuse did to the run (a restarted REPL, a value cut, a move to the background), and how a run that
+    the slips a model makes (a promise used as text, calls left running, a name that hides a helper, no value,
+    a long path written out again and again, a name it took for held), how it used the REPL (calls per run, a
+    name an earlier run left), what Fuse did to the run (a restarted REPL, a value cut, a move to the background), and how a run that
     moved to the background ended."""
     try:
+        calls = trace.get("calls") or 0
         marks = {
+            "calls_1": calls == 1, "calls_2_4": 2 <= calls <= 4, "calls_5p": calls >= 5,
+            "reuse": bool(outcome.get("reuse")), "long_literal": long_literal(str(trace.get("code") or "")),
+            "ref_plain": "is not defined in this chat's REPL" in text,
+            "ref_template": "sits in a backtick string" in text or "starts JavaScript" in text,
             "kernel_restart": bool(one.restart), "own_repl": "a REPL of its own" in note,
             "calls_stopped": bool(stopped), "promise_text": bool(outcome.get("promise_text")),
-            "helper_shadowed": bool(outcome.get("kept")), "no_value": bool(outcome.get("ok") and outcome.get("undef")),
+            "helper_shadowed": bool(outcome.get("kept")), 
+            # Nothing came back at all: not a run that logged, nor one whose call results were shown instead.
+            "no_value": bool(outcome.get("ok") and outcome.get("undef") and not outcome.get("recovered")
+                             and not outcome.get("logs")),
             "value_cut": isinstance(outcome.get("full"), str), "detached": one.detached,
             "permission_refused": any("refused" in c for c in one.done),
             "unhandled_failed": bool(outcome.get("unhandled")),

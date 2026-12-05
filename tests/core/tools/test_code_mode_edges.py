@@ -172,14 +172,15 @@ def test_outcomes_without_a_value_still_close_with_the_calls_line():
     recovered_note = ("[Fuse: no return value; showing finished call results below. End the code with an expression "
                       "or `return …` next time.]\n")
     for code, want in (("await read_file('a');\nconsole.log('a', {b: 1});\nreturn;", "<console>\na {\"b\":1}\n</console>\n[Fuse: 1 call: read_file×1]"),
-                       ("const a = await read_file('a');", f"{recovered_note}ok\n[Fuse: 1 call: read_file×1]"),
-                       ("const x = 1;", "(no value: end the code with an expression or `return …`)\n[Fuse: no tool calls]"),
+                       ("const [a] = [await read_file('a')];", f"{recovered_note}ok\n[Fuse: 1 call: read_file×1]"),
+                       ("const a = await read_file('a');", "ok\n[Fuse: 1 call: read_file×1]"),
+                       ("const [x] = [1];", "(no value: end the code with an expression or `return …`)\n[Fuse: no tool calls]"),
                        ("await read_file('a');", "ok\n[Fuse: 1 call: read_file×1]"),
                        ("return '';", "\n[Fuse: no tool calls]")):
         text, trace = run_code(code, Runner())
         assert (text, trace["status"]) == (want, "done")
     # Multiple calls with no return value recover each call's output.
-    text, trace = run_code("const a = await read_file('a');\nconst b = await read_file('b');", Runner())
+    text, trace = run_code("const a = await read_file('a');\nconst [b] = [await read_file('b')];", Runner())
     assert trace["status"] == "done" and text.startswith(recovered_note) and '"1_read_file_a": "ok"' in text and '"2_read_file_b": "ok"' in text
 
 

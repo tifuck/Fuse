@@ -29,7 +29,14 @@ background (bg) and calls the permission gate refused inside runs (refsd); the
 share of run_code calls refused for arguments that were not a valid JSON object
 (kind invalid_arguments, %badA); get_command_output calls on a run_code moved to
 the background (a job of kind code: gco), and of them the ones in the same reply
-at most POLL_STEPS steps after the move (poll). Tracked on dev with the QA
+at most POLL_STEPS steps after the move (poll).
+
+A second block says how each model writes its snippets, from the code the chats
+kept: runs with code, mean characters of code a run, the share of runs that read
+a top-level name an earlier run of the chat declared (reuse%: by the names'
+text, names of one letter left out, so an estimate), and the share that write a
+folder of 20 characters or more out three times or more (long%: a path the code
+could have named once; code_mode.long_literal). Tracked on dev with the QA
 harness, never released.
 """
 from __future__ import annotations
@@ -52,6 +59,23 @@ STEP = re.compile(r"ts_(\d+)_(\d+)")
 POLL_STEPS = 2
 # A code job's command (tool_runner.code_background launch).
 CODE_JOB = "run_code: "
+# A snippet's top-level declarations (they stay in the chat's REPL), and the words its code reads.
+DECL = re.compile(r"^(?:const|let|var)\s+(?:([A-Za-z_$][\w$]+)|[\[{]([^\]}=]*)[\]}])|^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]+)", re.M)
+WORD = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]+")
+PATHISH = re.compile(r"(?:[\w.~-]*/){3,}[\w.-]*")
+
+
+def declared(code: str) -> set:
+    out = set()
+    for one, many, fn in DECL.findall(code):
+        out |= {one, fn} | {name.strip().split(":")[-1].strip() for name in many.split(",")}
+    return {name for name in out if len(name) > 1}
+
+
+def long_literal(code: str) -> bool:
+    """As app/code_mode.py long_literal (an instance this is piped to may not have it yet)."""
+    dirs = collections.Counter(m.rsplit("/", 1)[0] for m in PATHISH.findall(code))
+    return any(len(d) >= 20 and n >= 3 for d, n in dirs.items())
 
 
 def acknowledged(t: dict) -> bool:
@@ -66,6 +90,7 @@ def acknowledged(t: dict) -> bool:
 
 def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) -> None:
     jobs = {}  # code job id -> (reply index, step) of the run_code that moved to the background
+    held: set = set()  # the top-level names the chat's earlier snippets declared
     for at, m in enumerate(messages):
         if not isinstance(m, dict) or m.get("role") != "assistant" or not since <= str(m.get("endedAt") or "") < until:
             continue
@@ -108,6 +133,14 @@ def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) ->
             # Runs since the run_code trace carries them: which lane its result came on, refused calls.
             c["bg"] += t.get("lane") == "background"
             c["refused"] += t.get("refused_calls") or 0
+            code = str(t.get("code") or "")
+            if code:
+                names = declared(code)
+                c["coded"] += 1
+                c["code_chars"] += len(code)
+                c["long"] += long_literal(code)
+                c["reuse"] += bool((held - names) & set(WORD.findall(STRINGS.sub("''", code))))
+                held |= names
             if t.get("status") != "done":
                 c["failed"] += 1
                 c["cmd_failed"] += t.get("kind") == "command_failed"
@@ -178,6 +211,11 @@ def main(argv: list[str] | None = None) -> int:
         total["one_shell"], total["pass"], total["multi"], total["multi_calls"] / max(total["multi"], 1), total["failed"],
         total["cmd_failed"], "", 100 * total["lone"] // max(total["steps"], 1), total["ack"], total["held"], total["bg"],
         total["refused"], 100 * total["bad_args"] / max(total["code_calls"], 1), total["gco"], total["poll"]))
+    print("\n%-28s %7s %9s %7s %6s" % ("model", "coded", "chars/run", "reuse%", "long%"))
+    for model, c in [*sorted(stats.items(), key=lambda kv: -kv[1]["runs"]), ("all models", total)]:
+        if c["coded"] and (model == "all models" or c["runs"] + c["direct"] >= args.min):
+            print("%-28s %7d %9d %6d%% %5d%%" % (model[:28], c["coded"], c["code_chars"] // c["coded"],
+                                                 100 * c["reuse"] // c["coded"], 100 * c["long"] // c["coded"]))
     return 0
 
 
