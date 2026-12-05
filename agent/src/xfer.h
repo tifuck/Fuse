@@ -14,6 +14,8 @@
 
 /* A transfer idle this long is aborted. Tests lower it. */
 extern int64_t g_xfer_idle_ms;
+/* Tests only: runs in open just before the transfer is added. */
+extern void (*g_xfer_open_hook)(void);
 
 struct tls;
 

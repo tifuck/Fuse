@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 )
@@ -211,6 +212,108 @@ func TestWriteBinary(t *testing.T) {
 		t.Fatal("idle transfer not reaped")
 	}
 	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "transfer not found")
+}
+
+func TestWriteBinaryEdges(t *testing.T) {
+	defer xferAbortAll()
+	dir := t.TempDir()
+	const xferID2 = "fedcba9876543210fedc"
+
+	// Zero bytes: no chunk, the sha256 of empty input, an empty file.
+	empty := sha256.Sum256(nil)
+	zero := filepath.Join(dir, "zero")
+	xferOK(t, "open", xferID, map[string]any{"path": zero, "size": 0})
+	xferOK(t, "commit", xferID, map[string]any{"sha256": hex.EncodeToString(empty[:])})
+	if st, err := os.Lstat(zero); err != nil || !st.Mode().IsRegular() || st.Size() != 0 || partExists(dir, xferID) {
+		t.Fatal(st, err)
+	}
+
+	// The target swapped for a symlink or a directory after open: commit
+	// refuses, leaves it as it is and removes the temp.
+	swap := filepath.Join(dir, "swap")
+	if runtime.GOOS != "windows" {
+		xferOK(t, "open", xferID, map[string]any{"path": swap, "size": 1})
+		xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("x")))
+		if err := os.Symlink("zero", swap); err != nil {
+			t.Fatal(err)
+		}
+		xferFails(t, "commit", xferID, nil, "write target must be a regular file")
+		if dest, err := os.Readlink(swap); err != nil || dest != "zero" || partExists(dir, xferID) {
+			t.Fatal("symlink target touched or part file left", dest, err)
+		}
+		if err := os.Remove(swap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	xferOK(t, "open", xferID, map[string]any{"path": swap, "size": 1})
+	xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("x")))
+	if err := os.Mkdir(swap, 0700); err != nil {
+		t.Fatal(err)
+	}
+	xferFails(t, "commit", xferID, nil, "is a directory")
+	if st, err := os.Lstat(swap); err != nil || !st.IsDir() || partExists(dir, xferID) {
+		t.Fatal("directory target touched or part file left", err)
+	}
+
+	// Two transfers to one target: separate temps, the last commit wins.
+	same := filepath.Join(dir, "same")
+	xferOK(t, "open", xferID, map[string]any{"path": same, "size": 3})
+	xferOK(t, "open", xferID2, map[string]any{"path": same, "size": 3})
+	if !partExists(dir, xferID) || !partExists(dir, xferID2) {
+		t.Fatal("temps not separate")
+	}
+	xferOK(t, "chunk", xferID2, xferChunkArgs(0, []byte("two")))
+	xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("one")))
+	xferOK(t, "commit", xferID2, nil)
+	if got, _ := os.ReadFile(same); string(got) != "two" || !partExists(dir, xferID) {
+		t.Fatal("first commit", string(got))
+	}
+	xferOK(t, "commit", xferID, nil)
+	if got, _ := os.ReadFile(same); string(got) != "one" || partExists(dir, xferID) || partExists(dir, xferID2) {
+		t.Fatal("last commit", string(got))
+	}
+
+	// The same in parallel: both commit, and the file is one of them whole.
+	put := func(tid string, data []byte) error {
+		sum := sha256.Sum256(data)
+		for _, m := range []map[string]any{
+			{"action": "open", "path": same, "size": float64(len(data))},
+			{"action": "chunk", "offset": float64(0), "data": base64.StdEncoding.EncodeToString(data)},
+			{"action": "commit", "sha256": hex.EncodeToString(sum[:])},
+		} {
+			m["transfer"] = tid
+			if _, err := writeBinary(m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	contents := [][]byte{bytes.Repeat([]byte("a"), 100000), bytes.Repeat([]byte("b"), 100000)}
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, tid := range []string{xferID, xferID2} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = put(tid, contents[i])
+		}()
+	}
+	wg.Wait()
+	got, _ := os.ReadFile(same)
+	if errs[0] != nil || errs[1] != nil || !(bytes.Equal(got, contents[0]) || bytes.Equal(got, contents[1])) ||
+		partExists(dir, xferID) || partExists(dir, xferID2) {
+		t.Fatal("parallel transfers", errs, len(got))
+	}
+
+	// A session end between open's start and its insert: refused, no temp.
+	xferOpenHook = xferAbortAll
+	xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "late"), "size": 1}, "session ended")
+	xferOpenHook = nil
+	if partExists(dir, xferID) {
+		t.Fatal("session ended left a part file")
+	}
+	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "late"), "size": 1})
+	xferOK(t, "abort", xferID, nil)
 }
 
 func TestWriteBinaryDispatch(t *testing.T) {

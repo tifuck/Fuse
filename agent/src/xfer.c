@@ -17,7 +17,8 @@
 #include "reconnect.h"
 #include "xfer.h"
 
-int64_t g_xfer_idle_ms = 120000;
+int64_t g_xfer_idle_ms = 300000;
+void (*g_xfer_open_hook)(void);
 
 /* used and id change under g_xfer_mu, with the slot's mu held when the
  * transfer is dropped; everything else belongs to the holder of mu. Lock
@@ -36,6 +37,9 @@ struct xfer {
 };
 
 static pthread_mutex_t g_xfer_mu = PTHREAD_MUTEX_INITIALIZER;
+/* Bumped under g_xfer_mu by each session end: an open that began before
+ * one must not add its transfer after it. */
+static uint64_t g_xfer_gen;
 static struct xfer g_xfers[XFER_MAX];
 static pthread_once_t g_xfer_once = PTHREAD_ONCE_INIT;
 
@@ -125,6 +129,7 @@ static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t 
     }
     pthread_once(&g_xfer_once, xfer_init);
     pthread_mutex_lock(&g_xfer_mu);
+    uint64_t gen = g_xfer_gen;
     int open_n = xfer_count_locked(tid);
     pthread_mutex_unlock(&g_xfer_mu);
     if (open_n < 0) return fail(why, cap, "transfer already open");
@@ -157,10 +162,13 @@ static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t 
     }
     EVP_MD_CTX *sha = EVP_MD_CTX_new();
     struct xfer *x = NULL;
+    int ended = 0;
+    if (g_xfer_open_hook) g_xfer_open_hook();
     if (sha && EVP_DigestInit_ex(sha, EVP_sha256(), NULL) == 1) {
         pthread_mutex_lock(&g_xfer_mu);
+        ended = g_xfer_gen != gen;
         open_n = xfer_count_locked(tid);
-        for (int i = 0; open_n >= 0 && open_n < XFER_MAX && i < XFER_MAX && !x; i++) {
+        for (int i = 0; !ended && open_n >= 0 && open_n < XFER_MAX && i < XFER_MAX && !x; i++) {
             if (g_xfers[i].used) continue;
             x = &g_xfers[i];
             x->used = 1;
@@ -180,6 +188,7 @@ static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t 
     }
     if (!x) {
         if (!sha) fail(why, cap, strerror(ENOMEM));
+        else if (ended) fail(why, cap, "session ended");
         else if (open_n < 0) fail(why, cap, "transfer already open");
         else fail(why, cap, "too many open transfers");
         EVP_MD_CTX_free(sha);
@@ -349,6 +358,11 @@ void write_binary_op(struct tls *t, const char *id, cJSON *msg) {
 
 static void xfer_sweep(int64_t now_ms, int all) {
     pthread_once(&g_xfer_once, xfer_init);
+    if (all) {
+        pthread_mutex_lock(&g_xfer_mu);
+        g_xfer_gen++;
+        pthread_mutex_unlock(&g_xfer_mu);
+    }
     for (int i = 0; i < XFER_MAX; i++) {
         struct xfer *x = &g_xfers[i];
         if (all) pthread_mutex_lock(&x->mu);

@@ -106,8 +106,11 @@ func readBinary(path string, offset int64, limit int) (map[string]any, error) {
 	if before.IsDir() {
 		return nil, fmt.Errorf("binary source is a directory")
 	}
-	if !before.Mode().IsRegular() || before.Size() > binaryFileMax {
-		return nil, fmt.Errorf("binary source must be a regular file of at most 2 GiB")
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("binary source must be a regular file")
+	}
+	if before.Size() > binaryFileMax {
+		return nil, fmt.Errorf("binary source is too large (maximum 2 GiB)")
 	}
 	f, err := os.Open(path)
 	if err != nil {
