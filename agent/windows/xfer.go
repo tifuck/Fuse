@@ -29,7 +29,10 @@ const (
 )
 
 // A transfer idle this long is aborted. Tests lower it.
-var xferIdle = 120 * time.Second
+var xferIdle = 300 * time.Second
+
+// xferOpenHook, for tests only, runs in open just before the transfer is added.
+var xferOpenHook func()
 
 type xfer struct {
 	mu            sync.Mutex // held for one operation on this transfer
@@ -47,6 +50,9 @@ type xfer struct {
 var (
 	xferMu sync.Mutex
 	xfers  = map[string]*xfer{}
+	// Bumped under xferMu by each session end: an open that began before
+	// one must not add its transfer after it.
+	xferGen uint64
 )
 
 func validTransfer(t string) bool {
@@ -144,6 +150,7 @@ func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
 	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	xferMu.Lock()
+	gen := xferGen
 	_, dup := xfers[tid]
 	n := len(xfers)
 	xferMu.Unlock()
@@ -197,15 +204,22 @@ func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
 			return nil, fmt.Errorf("cannot carry the target's access control over: %v", bareErr(err))
 		}
 	}
+	if xferOpenHook != nil {
+		xferOpenHook()
+	}
 	xferMu.Lock()
+	ended := xferGen != gen
 	_, dup = xfers[tid]
 	n = len(xfers)
-	if !dup && n < xferMax {
+	if !ended && !dup && n < xferMax {
 		xfers[tid] = x
 	}
 	xferMu.Unlock()
-	if dup || n >= xferMax {
+	if ended || dup || n >= xferMax {
 		x.drop(true)
+		if ended {
+			return nil, errors.New("session ended")
+		}
 		if dup {
 			return nil, errors.New("transfer already open")
 		}
@@ -272,7 +286,7 @@ func xferCommit(tid string, msg map[string]any) (map[string]any, error) {
 	if hasWant && want != sum {
 		return fail(errors.New("sha256 mismatch: the written file does not match the source"))
 	}
-	// writeFileAtomic's modes: the replaced file's, else 0644.
+	// writeFileAtomic's modes: the replaced file's, else 0644 (not the umask: Go can only read it racily).
 	mode := os.FileMode(0644)
 	if x.old != nil {
 		mode = x.old.Mode().Perm()
@@ -297,6 +311,11 @@ func xferCommit(tid string, msg map[string]any) (map[string]any, error) {
 	// Renamed through the still open handle: on Windows that handle is what
 	// carries the rename, relative to the pinned folder.
 	if err := x.pin.rename(x.f, x.base); err != nil {
+		// Off Windows the rename goes through the os.Root pin: a path rename
+		// would bypass it, so the commit fails instead.
+		if runtime.GOOS != "windows" {
+			return fail(err)
+		}
 		// writeFileAtomic's fallback: rename by path after re-checking the
 		// temp file still sits in the pinned folder.
 		log.Printf("fuse-agent: rename by folder handle failed (%v); renaming by path", err)
@@ -315,6 +334,9 @@ func xferCommit(tid string, msg map[string]any) (map[string]any, error) {
 
 func xferSweep(now time.Time, all bool) {
 	xferMu.Lock()
+	if all {
+		xferGen++
+	}
 	list := make([]*xfer, 0, len(xfers))
 	for _, x := range xfers {
 		list = append(list, x)

@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
 )
 
@@ -36,8 +36,13 @@ func TestReadBinary(t *testing.T) {
 			t.Fatal("accepted", args)
 		}
 	}
-	if _, err := readBinary(dir, 0, 1); err == nil || !strings.Contains(err.Error(), "is a directory") {
+	if _, err := readBinary(dir, 0, 1); err == nil || err.Error() != "binary source is a directory" {
 		t.Fatal("accepted directory", err)
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := readBinary(os.DevNull, 0, 1); err == nil || err.Error() != "binary source must be a regular file" {
+			t.Fatal("accepted device", err)
+		}
 	}
 	whole, err := readBinary(path, 0, binaryChunkMax)
 	if err != nil || whole["eof"] != true || whole["identity"] != first["identity"] {
@@ -56,8 +61,8 @@ func TestReadBinary(t *testing.T) {
 	if err := os.Truncate(path, binaryFileMax+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readBinary(path, 0, 1); err == nil {
-		t.Fatal("accepted oversized source")
+	if _, err := readBinary(path, 0, 1); err == nil || err.Error() != "binary source is too large (maximum 2 GiB)" {
+		t.Fatal("accepted oversized source", err)
 	}
 	// 2 GiB exactly (sparse): offsets past 2^31 - 1 read without overflow.
 	if err := os.Truncate(path, binaryFileMax); err != nil {

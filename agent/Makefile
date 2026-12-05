@@ -1,7 +1,7 @@
 VERSION := $(shell cat VERSION)
 CC ?= gcc
 CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE
-CPPFLAGS += -Ithird_party -Isrc -DFUSE_AGENT_VERSION=\"$(VERSION)\" -include src/glibc_floor.h
+CPPFLAGS += -D_FILE_OFFSET_BITS=64 -Ithird_party -Isrc -DFUSE_AGENT_VERSION=\"$(VERSION)\" -include src/glibc_floor.h
 # Oldest glibc the Linux binaries may need: RHEL 9, Ubuntu 22.04, Debian 12.
 GLIBC_FLOOR := 2.34
 # Fails, and keeps the last good binary, if the build needs a newer glibc.

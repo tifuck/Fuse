@@ -14,6 +14,10 @@
 
 static char dir[] = "/tmp/fuse/xfer-XXXXXX";
 
+static void abort_all_hook(void) {
+    xfer_abort_all();
+}
+
 /* The result frame of one write_binary job; its "out" parsed into *out. */
 static cJSON *call(const char *action, const char *tid, const char *fields, cJSON **out) {
     char buf[1024 * 1024];
@@ -239,9 +243,57 @@ int main(void) {
     assert(!part_exists(t1));
     expect_error("chunk", t1, "\"offset\":0,\"data\":\"AA==\"", "transfer not found");
 
+    /* Zero bytes: no chunk, the sha256 of empty input, an empty file. */
+    open_file(t1, "zero", 0);
+    sha_hex((const unsigned char *)"", 0, hex);
+    snprintf(f, sizeof(f), "\"sha256\":\"%s\"", hex);
+    cJSON_Delete(expect_ok("commit", t1, f));
+    snprintf(p, sizeof(p), "%s/zero", dir);
+    assert(lstat(p, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0 && !part_exists(t1));
+
+    /* The target swapped for a symlink or a directory after open: commit
+     * refuses, leaves it as it is and removes the temp. */
+    char dest[16];
+    snprintf(p, sizeof(p), "%s/swap", dir);
+    open_file(t1, "swap", 1);
+    assert(chunk(t1, 0, data, 1) == 1);
+    assert(symlink("zero", p) == 0);
+    expect_error("commit", t1, "", "write target must be a regular file");
+    assert(!part_exists(t1) && readlink(p, dest, sizeof(dest)) == 4 && !memcmp(dest, "zero", 4));
+    assert(unlink(p) == 0);
+    open_file(t1, "swap", 1);
+    assert(chunk(t1, 0, data, 1) == 1);
+    assert(mkdir(p, 0700) == 0);
+    expect_error("commit", t1, "", "is a directory");
+    assert(!part_exists(t1) && lstat(p, &st) == 0 && S_ISDIR(st.st_mode));
+    assert(rmdir(p) == 0);
+
+    /* Two transfers to one target: separate temps, the last commit wins. */
+    const char *t2 = "fedcba9876543210fedc";
+    open_file(t1, "same", 3);
+    open_file(t2, "same", 3);
+    assert(part_exists(t1) && part_exists(t2));
+    assert(chunk(t2, 0, (const unsigned char *)"two", 3) == 3);
+    assert(chunk(t1, 0, (const unsigned char *)"one", 3) == 3);
+    cJSON_Delete(expect_ok("commit", t2, ""));
+    read_whole("same", back, 3);
+    assert(!memcmp(back, "two", 3) && part_exists(t1));
+    cJSON_Delete(expect_ok("commit", t1, ""));
+    read_whole("same", back, 3);
+    assert(!memcmp(back, "one", 3) && !part_exists(t1) && !part_exists(t2));
+
+    /* A session end between open's start and its insert: refused, no temp. */
+    g_xfer_open_hook = abort_all_hook;
+    snprintf(f, sizeof(f), "\"path\":\"%s/late\",\"size\":1", dir);
+    expect_error("open", t1, f, "session ended");
+    g_xfer_open_hook = NULL;
+    assert(!part_exists(t1));
+    open_file(t1, "late", 1);
+    cJSON_Delete(expect_ok("abort", t1, ""));
+
     unlink(p);
-    const char *names[] = {"new", "old", "link"};
-    for (int i = 0; i < 3; i++) {
+    const char *names[] = {"new", "old", "link", "zero", "same"};
+    for (int i = 0; i < 5; i++) {
         snprintf(p, sizeof(p), "%s/%s", dir, names[i]);
         unlink(p);
     }
