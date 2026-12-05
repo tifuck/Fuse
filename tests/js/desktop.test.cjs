@@ -37,6 +37,17 @@ test('context menu: text fields get the edit menu, enabled from their edit flags
   assert.deepEqual(calls, [['paste']]);
 });
 
+test('context menu: a chat terminal gets Copy, Paste and its own Select all', () => {
+  const { wc, calls } = fakeContents();
+  let all = 0;
+  const items = contextMenuTemplate({ ...page, isEditable: true, editFlags: { canCopy: false, canPaste: true, canCut: true, canSelectAll: true } }, wc, { selectAllTerminal: () => { all += 1; } });
+  assert.deepEqual(labels(items), ['Copy', 'Paste', '-', 'Select all']);
+  assert.deepEqual(items.filter((item) => item.label).map((item) => item.enabled), [false, true, undefined]);
+  items.at(-1).click();
+  items[1].click();
+  assert.deepEqual([all, calls], [1, [['paste']]]);
+});
+
 test('context menu: misspellings list suggestions first and can be learned', () => {
   const { wc, calls } = fakeContents();
   const items = contextMenuTemplate({ ...page, isEditable: true, misspelledWord: 'teh', dictionarySuggestions: ['the', 'ten'] }, wc, {});
