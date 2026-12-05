@@ -648,6 +648,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-backdrop]:not([dat
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-mark strong { color: var(--brass); font-weight: 560; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner { margin: 0.7rem 0; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-handoff { margin: 0.5rem 0 0.6rem; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-compact-banner > .chat-compact-mark { margin: 0; }
 /* A row the work strip jumped to: one accent sweep across its call text. */
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-step.is-work-highlight > .chat-step-main > .chat-step-head .chat-console-call {
   background: linear-gradient(100deg, currentColor 35%, var(--brass) 50%, currentColor 65%) no-repeat;
