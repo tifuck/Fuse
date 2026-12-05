@@ -1278,4 +1278,49 @@ CREATE TABLE `users` (
   KEY `users_email` (`email`(191))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
 /*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `zai_claims` (
+  `user_id` bigint(20) NOT NULL,
+  `plan_id` varchar(128) NOT NULL,
+  `status` varchar(16) NOT NULL,
+  `message` varchar(500) NOT NULL DEFAULT '',
+  `created_at` double NOT NULL,
+  PRIMARY KEY (`user_id`,`plan_id`),
+  CONSTRAINT `zai_claims_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `zai_links` (
+  `user_id` bigint(20) NOT NULL,
+  `zcode_user_id` varchar(128) NOT NULL,
+  `email` varchar(200) NOT NULL DEFAULT '',
+  `jwt` longtext NOT NULL,
+  `jwt_expires_at` double DEFAULT NULL,
+  `balance` longtext DEFAULT NULL,
+  `balance_at` double DEFAULT NULL,
+  `claimable` longtext DEFAULT NULL,
+  `linked_at` double NOT NULL,
+  `error` varchar(300) NOT NULL DEFAULT '',
+  PRIMARY KEY (`user_id`),
+  KEY `zai_links_zcode_user` (`zcode_user_id`),
+  CONSTRAINT `zai_links_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `zai_promos` (
+  `plan_id` varchar(128) NOT NULL,
+  `name` varchar(120) NOT NULL DEFAULT '',
+  `description` varchar(500) NOT NULL DEFAULT '',
+  `entitlements` longtext NOT NULL,
+  `source` varchar(16) NOT NULL DEFAULT '',
+  `priority` int(11) NOT NULL DEFAULT 0,
+  `first_seen` double NOT NULL,
+  `last_seen` double NOT NULL,
+  `active` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`plan_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
 SET FOREIGN_KEY_CHECKS=1;

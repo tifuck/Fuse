@@ -63,6 +63,7 @@ def _view(row) -> dict:
         "title": row["title"],
         "body": row["body"],
         "count": len(data.get("items") or []),
+        "url": data.get("url") or None,
         "thread_id": row["thread_public_id"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -77,10 +78,14 @@ def _row(conn, user_id: int, key: str):
     ).fetchone()
 
 
-def post(user_id, key: str, *, title: str = "", body="", kind: str = "idle", thread_id=None, item=None) -> dict | None:
+def post(user_id, key: str, *, title: str = "", body="", kind: str = "idle", thread_id=None, item=None,
+         url: str | None = None) -> dict | None:
     """Show (or update) notice `key` for the user on every device. thread_id is
-    chat_threads.id. body may be a function of the item count. Returns the
-    notice, or None when `item` was announced already (nothing changes)."""
+    chat_threads.id. body may be a function of the item count. url: a
+    same-site page the notice's action opens. Returns the notice, or None
+    when `item` was announced already (nothing changes)."""
+    if url is not None and (not isinstance(url, str) or not url.startswith("/") or url.startswith("//") or len(url) > 500):
+        raise ValueError("invalid notice url")
     if not user_id or not isinstance(key, str) or not key or len(key) > KEY_MAX:
         raise ValueError("invalid notice key")
     if kind not in KINDS:
@@ -107,7 +112,7 @@ def post(user_id, key: str, *, title: str = "", body="", kind: str = "idle", thr
                  title=excluded.title, body=excluded.body, data=excluded.data, updated_at=excluded.updated_at,
                  dismissed_at=NULL""",
             (user_id, thread_id, key, kind, str(title or "")[:TITLE_MAX], str(text or "")[:BODY_MAX],
-             json.dumps({"items": items}), now, now),
+             json.dumps({"items": items, **({"url": url} if url else {})}), now, now),
         )
         view = _view(_row(conn, user_id, key))
         chat_tx.event(conn, user_id, "notice.updated", thread_id, view)

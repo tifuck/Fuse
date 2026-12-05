@@ -548,6 +548,78 @@ def _chat_payload(body: dict) -> dict:
     return payload
 
 
+# Header a fallback result carries: the chat shows it as a notice (chat_runtime).
+ROUTE_NOTICE = "X-Fuse-Route-Notice"
+_START_BUSY = ("3008", "3009", "3010")
+
+
+def _start_failure(user_id: int, model: str, status: int, raw: str) -> str:
+    """Why the Start Plan did not serve, as the notice the chat shows; a spent
+    or refused account is skipped until its balance is read again."""
+    from .. import zai_start
+
+    hit = re.search(r'"code"\s*:\s*"?(\d{3,5})', raw or "")
+    code = hit.group(1) if hit else ""
+    tail = " so this reply used your Z.ai Coding Plan."
+    if status in (401, 403):
+        zai_start.mark_expired(user_id)
+        return "Your Z.ai sign-in for the free Start Plan expired," + tail + " Sign in again at /zai/start."
+    if code == "1005" or (status == 429 and code not in _START_BUSY):
+        zai_start.note_spent(user_id)
+        return f"Your free Z.ai Start Plan tokens for {model} are used up," + tail
+    if code in _START_BUSY or status >= 500 or status == 429:
+        return "Z.ai's free Start Plan was busy," + tail
+    if code == "3007":
+        zai_start.note_spent(user_id)
+        return "Z.ai asked for a security check on free Start Plan requests," + tail
+    return f"Z.ai's free Start Plan could not serve this request ({status})," + tail
+
+
+async def _start_plan_chat(body: dict, user_id: int | None) -> tuple[ChatResult | None, str]:
+    """(result, "") when the user's Start Plan served the request; (None,
+    notice) when it was tried and failed; (None, "") when it does not apply
+    (not linked, no tokens left for this model)."""
+    from .. import zai_start
+    from ..providers.protocols import anthropic_messages
+    from .claude_stream import _aggregate, _translated_stream
+    from . import zcode
+
+    model = str(body.get("model") or "")
+    if not user_id or not model:
+        return None, ""
+    auth = await asyncio.to_thread(zai_start.start_plan_auth, user_id, model)
+    if not auth:
+        return None, ""
+    jwt = auth[0]
+    prepared = _chat_payload(body)
+    upstream = zcode.upstream_model(model)
+    payload = anthropic_messages.build_payload(prepared, upstream, max_tokens=32768)
+    if prepared.get("reasoning_effort") in ("low", "high", "max"):
+        payload["output_config"] = {"effort": prepared["reasoning_effort"]}
+    headers = {**zcode.headers(user_id, jwt), "x-api-key": jwt, "anthropic-version": "2023-06-01",
+               "Accept": "text/event-stream", "Content-Type": "application/json"}
+    client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
+    try:
+        resp = await client.send(client.build_request("POST", zcode.MESSAGES_URL, headers=headers, json=payload), stream=True)
+    except httpx.HTTPError:
+        return None, "Z.ai's free Start Plan could not be reached, so this reply used your Z.ai Coding Plan."
+    if resp.status_code != 200:
+        raw = (await http_pool.read_error_body(resp)).decode("utf-8", errors="replace")
+        await resp.aclose()
+        return None, await asyncio.to_thread(_start_failure, user_id, model, resp.status_code, raw)
+    if body.get("stream"):
+        collected: dict = {}
+        stream = _translated_stream(resp, upstream, collected, public_id=model)
+        return ChatResult(status=200, stream=UsageStream(stream, collected, on_close=lambda: zai_start.note_used(user_id),
+                                                         cleanup=(resp.aclose,)), model=model), ""
+    obj = await _aggregate(resp, upstream, public_id=model)
+    if isinstance(obj.get("error"), dict):
+        return None, await asyncio.to_thread(_start_failure, user_id, model, 502, json.dumps(obj["error"]))
+    zai_start.note_used(user_id)
+    usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
+    return ChatResult(status=200, body=obj, usage=usage, model=model), ""
+
+
 class ZaiSource:
     type_id = "zai"
     whole_catalog = True  # models() drops ids the provider retired
@@ -588,6 +660,17 @@ class ZaiSource:
         return list(ZAI_MODELS)
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
+        # The user's free Start Plan tokens first (app/zai_start.py); when it
+        # cannot serve, the Coding Plan does and the reply says why.
+        start, notice = await _start_plan_chat(body, user_id)
+        if start is not None:
+            return start
+        result = await self._pool_chat(body, session_id=session_id, user_id=user_id, affinity_id=affinity_id)
+        if notice:
+            result.response_headers = {**(result.response_headers or {}), ROUTE_NOTICE: notice}
+        return result
+
+    async def _pool_chat(self, body: dict, *, session_id: str | None, user_id: int | None, affinity_id: str | None) -> ChatResult:
         pool_refresh.start("zai", refresh_pool_quota)
         with db.read_memo():
             self.creds = await asyncio.to_thread(lambda: pool_policy.filter_credentials(

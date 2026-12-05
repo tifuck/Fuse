@@ -7,7 +7,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, model_caps, permissions as permissions_mod, skills, vault, context_meter
+from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, model_caps, permissions as permissions_mod, skills, vault, context_meter, zai_start
 from ..config import settings
 from ..search import egress
 from ..security import limiter
@@ -125,6 +125,7 @@ async def chat_sync_snapshot(request: Request):
         from ..chat_threads import LISTED_SQL, archived_counts, waiting_thread_ids
 
         changelog.announce(user["id"])
+        zai_start.announce(user["id"])
         with db.tx() as conn:
             conn.execute("BEGIN")
             rows = conn.execute(

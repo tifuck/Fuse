@@ -24,7 +24,7 @@ import copy
 import importlib
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .. import accounts, db
 from ..crypto import DecryptionError
@@ -186,6 +186,9 @@ def public(user_id: int, raw) -> dict | None:
     admin = _is_admin(user_id)
     own = row is not None and pool_policy.donated_by(row) == int(user_id)
     windows = _windows(billing)
+    start = _start_window(user_id, st["model"]) if kind == "zai" else None
+    if start:
+        windows = ([start] + windows)[:MAX_WINDOWS]
     return {
         "model": st["model"],
         "provider": kind,
@@ -205,6 +208,30 @@ def public(user_id: int, raw) -> dict | None:
         # The user's pick while a turn runs: its next request goes there.
         "next": {"id": st["next"], "name": names.get(st["next"], f"another {label} account")} if st["next"] else None,
     }
+
+
+def _start_window(user_id: int, model: str) -> dict | None:
+    """The user's free Z.ai Start Plan tokens for this model (app/zai_start.py),
+    as a row above the Coding Plan's windows: percent used, when it resets
+    or expires, and how many tokens are left."""
+    from .. import zai_start
+    from . import zcode
+
+    acct = zai_start.link(user_id) if zai_start.enabled() else None
+    if not acct or acct["expired"]:
+        return None
+    now = time.time()
+    bucket = zcode.bucket_for(acct["balance"], model, now, any_state=True)
+    if not bucket or (bucket.get("expires_at") and bucket["expires_at"] <= now):
+        return None
+    total, left = bucket["total"], bucket["remaining"]
+    detail = f"{zai_start._tokens(left)} of {zai_start._tokens(total)} free tokens left"
+    starts = bucket.get("starts_at")
+    if starts and starts > now:
+        detail = f"{zai_start._tokens(total)} free tokens, usable from {datetime.fromtimestamp(starts, timezone.utc):%b %-d %H:%M} UTC"
+    reset = bucket.get("resets_at") or bucket.get("expires_at")
+    return {"label": "Start", "short": "free", "percent": round(100 * (total - left) / total) if total else 100,
+            "reset_at": int(reset) if reset and reset > now else None, "detail": detail}
 
 
 def _account(row, names: dict[int, str], st: dict, settings: dict, user_id: int, admin: bool = False) -> dict:
