@@ -590,7 +590,8 @@ def _png(width: int, height: int) -> str:
 
 
 def notices_thread() -> list[dict]:
-    """Attachments, permission outcomes, run markers, notices, an unknown tool, a stored provider error.
+    """Attachments, permission outcomes, a resume marker, notices, an unknown tool, a stored provider error.
+    Compactions have chats of their own ("QA · Compacted", "QA · Auto compaction"): a handoff opens a session.
     By design no view draws a settled tool_permission, and notices show only
     on a stopped, failed or live reply."""
     import base64
@@ -610,8 +611,6 @@ def notices_thread() -> list[dict]:
                  execution_duration_ms=300, output=""),
             perm(kind="tool_permission", status="denied", command="git push --force origin main", **shell),
             perm(kind="tool_permission", status="timeout", tool="write_file", host=HOST, path="/etc/hosts", requester="Main agent"),
-            marker("prune", "Pruned 14 old tool outputs to save context"),
-            marker("compaction", "Context compacted", summary="## Summary\n\nThe build failed at upload (503). The build dir was cleaned; a force-push was denied."),
             marker("resume", "Resumed after the server restarted"),
             tool("browser_navigate", status="error", error="Unknown tool: browser_navigate"),
             "Cleaned the build directory. I did not force-push: you denied it.",
@@ -1171,7 +1170,36 @@ def compacted_thread() -> list[dict]:
     ]
 
 
+AUTO_SUMMARY = """1. Primary Request and Intent:
+   The user asked for an audit of the nginx configs on the demo box, then weekly access-log rotation keeping 8 files.
+
+2. Files and Code Sections:
+   - /etc/nginx/sites-enabled/demo.conf: audited; no changes.
+   - /etc/logrotate.d/nginx: to be written.
+
+3. Optional Next Step:
+   Write /etc/logrotate.d/nginx with `weekly` and `rotate 8`."""
+
+
+def auto_compacted_thread() -> list[dict]:
+    """A reply that auto-compacted mid-turn, as the run leaves it: the reply opens with its handoff marker (the
+    handoff as the model reads it) and _seed stores the provider checkpoint and retained history, so the view
+    starts at that reply and nothing above it is drawn."""
+    from app import context_compact as ctxmod
+
+    return [
+        user("Audit the nginx configs on the demo box.", id="qa-auto-1"),
+        reply("Read the enabled sites.", tool("read_file", path="/etc/nginx/sites-enabled/demo.conf", preview="server { listen 443 ssl; }"),
+              "One site, TLS only; nothing to change.", minutes_ago=90, elapsed_s=22, id="qa-auto-2"),
+        user("Now rotate the access logs weekly and keep 8.", id="qa-auto-3"),
+        reply(marker("compaction", ctxmod.compaction_marker_text("Context compacted"), summary=ctxmod.COMPACT_PREAMBLE + AUTO_SUMMARY),
+              tool("write_file", path="/etc/logrotate.d/nginx", preview="/var/log/nginx/*.log { weekly rotate 8 }"),
+              "Access logs now rotate weekly and the last 8 are kept.", minutes_ago=60, elapsed_s=48, id="qa-auto-4"),
+    ]
+
+
 THREADS = [
+    ("QA · Auto compaction", auto_compacted_thread),
     ("QA · Compacted", compacted_thread),
     ("QA · Long history", history_thread),
     ("QA · Long markdown", lambda: [user("Why did the background command never report back?"), reply(MARKDOWN, minutes_ago=300, elapsed_s=48)]),
@@ -1254,6 +1282,18 @@ def _seed(uid: int) -> list[str]:
                                                 trigger="manual", tokens_before=96_000, tokens_after=3_100)
             db.execute("UPDATE chat_threads SET compaction=? WHERE id=?",
                        (ctxmod.dump_state(ctxmod.append_checkpoint({}, checkpoint)), pk))
+        if build is auto_compacted_thread:
+            from app import chat_history, chats as chats_mod, context_compact as ctxmod
+
+            checkpoint = {**ctxmod.make_checkpoint(summary=AUTO_SUMMARY, strategy="summarize", trigger="auto", provider=True,
+                                                   tokens_before=118_000, tokens_after=4_200), "display_through_id": "qa-auto-4"}
+            state = ctxmod.append_checkpoint({}, checkpoint)
+            stored = chats_mod.parse_messages(db.fetchone("SELECT messages FROM chat_threads WHERE id=?", (pk,))["messages"])
+            # What the run retains: the handoff, then the rest of the turn.
+            provider = [*ctxmod.continuation(AUTO_SUMMARY), {"role": "user", "content": ctxmod.COMPACT_CONTINUE},
+                        {"role": "assistant", "content": "Access logs now rotate weekly and the last 8 are kept."}]
+            db.execute("UPDATE chat_threads SET compaction=?, retained_history=? WHERE id=?",
+                       (ctxmod.dump_state(state), chat_history.envelope(stored, provider, state), pk))
         if build is artifacts_thread:
             artifacts.update(uid, art, html=ARTIFACT_V2, thread_id=pk)
         titles.append(title)
