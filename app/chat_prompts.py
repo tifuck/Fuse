@@ -399,11 +399,13 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
     if only:
         # No direct read, search or shell tool to choose: one snippet per decision. Long edits and new files go
         # direct (_CODE_EDITS).
+        # Its own bullet, as an order: inside "One snippet per decision" the dev model still sent every edit alone
+        # (tool-choice chain 0/5, 2026-12-05).
         ahead = (
-            " Calls that only need the one before to have worked (an edit, then its test, then the commit) go in one "
-            "step: one snippet with `sh` for the commands (it throws unless the command exits 0), or a direct edit "
-            "beside the run_code that runs them; a call whose result you do not need, such as a todo_write, goes "
-            "beside the next call, never in a step of its own."
+            "\n- An edit goes with what checks it: send the edit and, in the same step, the `run_code` that runs its "
+            "test (and the commit, when one was asked for), with `sh` for each command (it throws unless the command "
+            "exits 0): they run in order, and a failure stops the rest. Never give an edit, a write or a todo_write a "
+            "step of its own when you already know the call that follows it."
         ) if writes else ""
         serve = (
             " A dev server, a watcher or a long build: `run_terminal_command({command, background: true})` in a "
@@ -425,7 +427,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             + _CODE_COST
             + "- One snippet per decision, not per call: put every read, search and command the next decision may "
             "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
-            f"more. A snippet with one call is fine when its output alone decides everything after it.{ahead}{serve}\n"
+            f"more. A snippet with one call is fine when its output alone decides everything after it.{serve}{ahead}\n"
             + (_CODE_EDITS if writes else "") + _CODE_KEEP + _CODE_HOW + _CODE_EXAMPLE
             + (_CODE_EXAMPLE_NEXT if writes else _CODE_EXAMPLE_NEXT_READ)
         )
