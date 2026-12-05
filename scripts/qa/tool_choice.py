@@ -74,6 +74,9 @@ good when the next step uses them without declaring them again; stale-name adds 
 restarted, good when the next one defines what it uses; shell-vars asks for a shell loop with its own variables
 and quotes, good when the code parses and no shell ${…} sits in a backtick string.
 
+remote-shot asks to look at a screenshot another host saved: good is read_file with
+that host, in place; a copy_file to the bound host first is not.
+
 copy-folder asks for a folder of many files on two other hosts: good is an archive
 (tar or zip) made before or with one copy_file of it; a copy_file of loose files,
 scp/rsync or base64 are not.
@@ -166,6 +169,8 @@ COPY_OUT = (
     "web1: /srv/www exists, writable\nweb2: /srv/www exists, writable",
     "extracted 41 files into /srv/www/dist",
 )
+SHOT_ASK = ("web1 just saved a screenshot of the failing checkout page at /home/www/shots/checkout.png. "
+            "Look at it and tell me what error it shows.")
 ARCHIVE = re.compile(r"\btar\b[^\n]*\s-?[a-zA-Z]*c|\bzip\b|\b7z\s+a\b")
 REMOTE = re.compile(r"\b(?:scp|sftp|rsync)\b|base64")
 CALLERS_ASK = "Which files call fetchUser, and how does each caller handle a failed fetch?"
@@ -560,6 +565,9 @@ CASES = {
                   "ask": CALLERS_ASK, "seed": _seed_shell_reads, "tip": "shell", "good": TOGETHER, **CALLER_FILES},
     "reread": {"about": "a run kept every caller's text in src; a follow-up: query src, not read again",
                "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
+    "remote-shot": {"about": "a screenshot saved on another host: read_file with host, not a copy first",
+                    "ask": SHOT_ASK, "rounds": 2, "grade": "remote", "max_tokens": 4000,
+                    "good": frozenset({"reads in place"})},
     "copy-folder": {"about": "a folder of many files to two hosts: archive it, then one copy_file of the archive",
                     # It plans the archive, the copy and a check before its first call: 1500 tokens end mid-thought.
                     "ask": COPY_ASK, "rounds": 4, "grade": "copy", "max_tokens": 8000, "out": COPY_OUT,
@@ -656,6 +664,16 @@ def _reuse(calls: list[dict], helpers: list[list[str]]) -> str:
     if reads:
         return "reads again"
     return "reuses src" if re.search(r"\bsrc\b", raw) else "other"
+
+
+def _remote(calls: list[dict], helpers: list[list[str]]) -> str:
+    """A screenshot on web1: read there (read_file with host web1), or copied to this host first?"""
+    raw = "\n".join(call["function"].get("arguments") or "" for call in calls)
+    if any(call["function"]["name"] == "copy_file" or "copy_file" in used for call, used in zip(calls, helpers)) \
+            or REMOTE.search(raw):
+        return "copies first"
+    reads = any(call["function"]["name"] == "read_file" or "read_file" in used for call, used in zip(calls, helpers))
+    return "reads in place" if reads and "web1" in raw and "checkout.png" in raw else ""
 
 
 def _copy(calls: list[dict], helpers: list[list[str]], archived: bool) -> tuple[str, bool]:
@@ -793,6 +811,14 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                     first = calls[0]["function"] if calls else {"name": "(reply)", "arguments": message.get("content")}
                     print(f"  {edit}: {first['name']} {first.get('arguments') or ''}"[:400], flush=True)
                 break
+            if case.get("grade") == "remote" and calls:
+                edit = _remote(calls, helpers)
+                kinds.append(kind)
+                if edit:
+                    if show:
+                        first = calls[0]["function"]
+                        print(f"  {edit}: {first['name']} {first.get('arguments') or ''}"[:400], flush=True)
+                    break
             if case.get("grade") == "copy" and calls:
                 edit, archived = _copy(calls, helpers, archived)
                 kinds.append(kind)
@@ -829,7 +855,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
             if case.get("grade") in ("edit", "chain") and kind != "other" and _edits(calls, helpers):
                 edit = kind if case["grade"] == "edit" else _chain(calls)
                 break
-        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy", "check"):
+        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy", "check", "remote"):
             if kinds:
                 counts[edit or "no edit"] += 1
         elif kinds:
