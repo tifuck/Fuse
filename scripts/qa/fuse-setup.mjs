@@ -445,6 +445,93 @@ async function clickIn(api, value) {
   await api.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
 
+// --rclick, --drag, --hold, --tap, --swipe, --clip, --edit: what selecting, a
+// context menu and the clipboard need. 'CSS|x,y' aims at a point of the
+// element, as fractions of its box (default its middle).
+async function pointsOf(api, value, flag, count = 1) {
+  const [css, at = ''] = String(value).split('|');
+  const nums = at.split(',').filter(Boolean).map(Number);
+  if (nums.some((n) => !(n >= 0 && n <= 1)) || (nums.length && nums.length !== 2 * count)) {
+    api.bad(`${flag} takes 'CSS' or 'CSS|${Array(count).fill('x,y').join(',')}' with fractions from 0 to 1`);
+  }
+  const box = await api.run(`(() => { const el = ${api.PICK}(${JSON.stringify(css)}); if (!el) return null;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+  if (!box) throw new Error(`${flag}: nothing visible matches ${css}`);
+  const pairs = nums.length ? nums : Array(2 * count).fill(0.5);
+  return Array.from({ length: count }, (_, i) => ({ x: Math.round(box[0] + box[2] * pairs[2 * i]), y: Math.round(box[1] + box[3] * pairs[2 * i + 1]) }));
+}
+// What a right-click (or a long press) led to: a menu of the page's own, or
+// the browser's (Fuse Desktop's), which offers Paste in a field and Copy on a
+// selection. Printed, since headless Chromium draws no menu.
+const MENU_PROBE = `window.__qaMenu = null; window.addEventListener('contextmenu', (event) => setTimeout(() => {
+  const hit = document.elementFromPoint(event.clientX, event.clientY);
+  const field = hit && (hit.isContentEditable || /^(INPUT|TEXTAREA)$/.test(hit.tagName)) ? hit : null;
+  const name = (el) => el ? el.tagName.toLowerCase() + [...el.classList].slice(0, 2).map((c) => '.' + c).join('') : '';
+  const picked = field && field.value !== undefined ? field.value.slice(field.selectionStart, field.selectionEnd) : String(getSelection());
+  window.__qaMenu = { menu: event.defaultPrevented ? 'page' : 'browser', on: name(hit), field: Boolean(field), selection: picked.slice(0, 200) };
+}, 0), { capture: true, once: true })`;
+async function menuResult(api) {
+  await api.sleep(150);
+  console.log(JSON.stringify(await api.run('window.__qaMenu') || { menu: 'none: no contextmenu event' }));
+}
+async function rightClick(api, value) {
+  const [point] = await pointsOf(api, value, '--rclick');
+  await api.run(MENU_PROBE);
+  await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  await api.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', buttons: 2, clickCount: 1 });
+  await api.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'right', clickCount: 1 });
+  await menuResult(api);
+}
+async function drag(api, value) {
+  const [from, to] = await pointsOf(api, String(value).includes('|') ? value : `${value}|0.1,0.5,0.9,0.5`, '--drag', 2);
+  await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...from });
+  await api.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 8; i += 1) {
+    await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8, button: 'left', buttons: 1 });
+  }
+  await api.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
+}
+// A finger: held still, a tap, or a swipe between two points. All need --touch.
+const finger = (api, flag) => opts.touch || api.bad(`${flag} needs --touch`);
+async function hold(api, value) {
+  finger(api, '--hold');
+  const [point] = await pointsOf(api, value, '--hold');
+  await api.run(MENU_PROBE);
+  await api.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await api.sleep(900);
+  await api.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await menuResult(api);
+}
+async function tap(api, value) {
+  finger(api, '--tap');
+  const [point] = await pointsOf(api, value, '--tap');
+  await api.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await api.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+async function swipe(api, value) {
+  finger(api, '--swipe');
+  const [from, to] = await pointsOf(api, value, '--swipe', 2);
+  await api.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  for (let i = 1; i <= 8; i += 1) {
+    await api.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 }] });
+    await api.sleep(30);
+  }
+  await api.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+// The page may use the clipboard, which now holds TEXT ('' leaves it as it is).
+async function clip(api, text) {
+  await api.send('Browser.grantPermissions', { origin: new URL(opts.base).origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+  await api.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  if (text) await api.run(`navigator.clipboard.writeText(${JSON.stringify(text)}).then(() => true)`);
+}
+// A browser menu's (or Fuse Desktop's) Copy, Cut, Paste or Select all, on whatever has the focus.
+const EDITS = { copy: 'copy', cut: 'cut', paste: 'paste', all: 'selectAll' };
+async function edit(api, name) {
+  if (!EDITS[name]) api.bad(`--edit ${name}: use ${Object.keys(EDITS).join(', ')}`);
+  await api.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Unidentified', commands: [EDITS[name]] });
+  await api.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Unidentified' });
+}
+
 export default {
   help: join(ROOT, 'scripts', 'qa', 'shot.mjs'),
   base: 'https://127.0.0.1:8088',
@@ -456,6 +543,13 @@ export default {
     'open-groups': (api) => openSteps(api, false),
     'open-rows': (api) => openSteps(api, true),
     'click-in:': clickIn,
+    'rclick:': rightClick,
+    'drag:': drag,
+    'hold:': hold,
+    'tap:': tap,
+    'swipe:': swipe,
+    'clip:': clip,
+    'edit:': edit,
   },
 
   configure(api) {
@@ -509,6 +603,8 @@ export default {
   },
 
   async start(api) {
+    // A touch screen has touch points: pages (xterm among them) ask for them.
+    if (opts.touch) await api.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     if (fake.has('stats')) await api.send('Page.addScriptToEvaluateOnNewDocument', { source: STATS_FAKE });
     if (fake.has('terminal')) await api.send('Page.addScriptToEvaluateOnNewDocument', { source: TERMINAL_FAKE });
   },
