@@ -139,6 +139,7 @@
 }
 .code-head button { color: var(--mute); font-family: var(--mono); font-size: var(--fs-2xs); text-transform: uppercase; }
 .code-head button:hover { color: var(--mist); }
+@media (pointer: coarse) { .code-head button { min-width: 2.75rem; min-height: 2.75rem; } }
 .code-frame pre {
   margin: 0;
   padding: 1rem 1.1rem;

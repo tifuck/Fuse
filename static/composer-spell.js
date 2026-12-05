@@ -968,9 +968,10 @@
       openAtCaret();
     });
     // Right-click on an underlined word offers the same corrections; anywhere
-    // else it keeps the browser's (or Fuse Desktop's) Cut/Copy/Paste menu.
+    // else, and on a selection, it keeps the browser's (or Fuse Desktop's)
+    // Cut/Copy/Paste menu.
     input.addEventListener("contextmenu", (event) => {
-      if (composing || !prefs().spell || !env.mirror) return;
+      if (composing || !prefs().spell || !env.mirror || input.selectionStart !== input.selectionEnd) return;
       const hit = (rect) => event.clientX >= rect.left && event.clientX <= rect.right
         && event.clientY >= rect.top && event.clientY <= rect.bottom;
       const span = [...env.mirror.querySelectorAll(".chat-misspell")]

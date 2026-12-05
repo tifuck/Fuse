@@ -52,9 +52,10 @@ function renderAssistant(msg, live) {
       });
     });
     // Tool output that scrolls sideways draws no scrollbar, so a mouse drags it
-    // as a finger does. A double or triple click still selects text.
+    // as a finger does, with Shift held: a plain drag selects text, and scrolls
+    // the box too once it passes an edge.
     article.addEventListener("mousedown", (event) => {
-      const box = event.button === 0 && event.detail === 1 && event.target.closest(".chat-console-lines, pre.chat-console-out.is-code");
+      const box = event.button === 0 && event.shiftKey && event.detail === 1 && event.target.closest(".chat-console-lines, pre.chat-console-out.is-code");
       if (!box || box.scrollWidth <= box.clientWidth) return;
       const x = event.clientX;
       const left = box.scrollLeft;

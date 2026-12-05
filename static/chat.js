@@ -885,9 +885,12 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     try { url = new URL(link.href, location.href); } catch (_) { return; }
     if (url.protocol !== "http:" && url.protocol !== "https:") return;
     event.preventDefault();
+    // This menu stands in for the browser's, so a selection under it still needs its Copy.
+    const picked = String(window.getSelection() || "");
     overlays.showPop(null, [
       { label: "Open in browser", run: () => window.open(url.href, "_blank", "noopener") },
       { label: "Copy link", run: () => navigator.clipboard.writeText(url.href).then(() => picker.setHint("Link copied.")) },
+      ...(picked.trim() ? [{ label: "Copy", run: () => navigator.clipboard.writeText(picked).then(() => picker.setHint("Copied.")) }] : []),
     ], { x: event.clientX, y: event.clientY });
   });
 
