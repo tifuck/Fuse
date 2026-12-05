@@ -348,9 +348,11 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
         return rc;
     }
     SSL *ssl = SSL_new(s_ctx);
-    /* As tls_connect: an unchecked hostname is refused, never accepted. */
+    /* As tls_connect: an unchecked hostname is refused, never accepted.
+     * Only the groups browsers lead with: some sites (Yahoo search) answer
+     * OpenSSL 3.5's default post-quantum hybrid key share with HTTP 500. */
     if (!ssl || SSL_set_fd(ssl, fd) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1 ||
-        SSL_set1_host(ssl, host) != 1)
+        SSL_set1_host(ssl, host) != 1 || SSL_set1_groups_list(ssl, "X25519:P-256:P-384") != 1)
         rc = TLS_HANDSHAKE;
 #ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
     /* Many servers close without close_notify; the Fuse server checks the
