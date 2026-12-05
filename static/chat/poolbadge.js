@@ -426,7 +426,8 @@ function fillMenu(pool) {
 }
 
 function fillUsage(pool) {
-  const limit = (w) => line(`<span class="chat-pool-label">${escapeHtml(w.label)}</span>`, w.percent, w.reset_at ? escapeHtml(span(w.reset_at)) : "");
+  const limit = (w) => line(`<span class="chat-pool-label">${escapeHtml(w.label)}</span>`, w.percent, w.reset_at ? escapeHtml(span(w.reset_at)) : "") +
+    (w.detail ? `<li class="chat-perms-hint chat-pool-note chat-pool-detail">${escapeHtml(w.detail)}</li>` : "");
   const plan = escapeHtml(`${pool.pool}${pool.plan ? " " + pool.plan : ""}`);
   const windows = windowsOf(pool.windows);
   const limits = windowsOf(pool.limits);

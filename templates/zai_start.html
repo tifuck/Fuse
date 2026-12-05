@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Z.ai Start Plan · Fuse{% endblock %}
+{% block page_title %}Z.ai Start Plan{% endblock %}
+{% block page_lead %}<p>Z.ai gives away free GLM tokens through its ZCode app. Claim them here with your Z.ai account and Fuse spends them first.</p>{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ asset('styles/pages/zai-start.css') }}">{% endblock %}
+{% block body %}
+<div class="zs" data-zai-start>
+  <p class="callout zs-off" data-zs-off hidden>Free Z.ai tokens are turned off on this Fuse.</p>
+  <div class="zs-steps" data-zs-steps hidden>
+    <section class="panel zs-step" aria-labelledby="zs-account-title">
+      <h2 id="zs-account-title"><span class="zs-num" aria-hidden="true">1</span>Your Z.ai account</h2>
+      <div class="zs-body" data-zs-account></div>
+      <p class="zs-status" role="status" aria-live="polite" data-zs-account-status></p>
+    </section>
+
+    <section class="panel zs-step" aria-labelledby="zs-claim-title">
+      <h2 id="zs-claim-title"><span class="zs-num" aria-hidden="true">2</span>Claim free tokens</h2>
+      <div class="zs-body" data-zs-promos></div>
+      <p class="zs-status" role="status" aria-live="polite" data-zs-claim-status></p>
+      <div id="zai-captcha"></div>
+      <button type="button" id="zai-captcha-button" class="visually-hidden" tabindex="-1" aria-hidden="true">Security check</button>
+    </section>
+
+    <section class="panel zs-step" aria-labelledby="zs-balance-title">
+      <div class="zs-row">
+        <h2 id="zs-balance-title"><span class="zs-num" aria-hidden="true">3</span>Your free tokens</h2>
+        <button type="button" class="btn ghost sm" data-zs-refresh data-focus-key="refresh" hidden>Refresh</button>
+      </div>
+      <div class="zs-body" data-zs-balance></div>
+      <p class="zs-status" role="status" aria-live="polite" data-zs-balance-status></p>
+    </section>
+
+    <section class="panel zs-step zs-how" aria-labelledby="zs-how-title" data-zs-how hidden>
+      <h2 id="zs-how-title">How to use them</h2>
+      <p>In Fuse: pick a Z.ai GLM model (for example glm-5.4) in the chat model picker, or use it through /v1 with your Fuse key.</p>
+      <p>Fuse spends these free tokens first; the usage meter beside the model shows them as a Start row. When they run out or expire, Fuse switches to your Coding Plan and says so in the chat.</p>
+      <p class="zs-note" data-zs-own-key hidden>To use them in Fuse, connect your own Z.ai Coding Plan key on <a href="/sources">Sources</a>.</p>
+    </section>
+  </div>
+</div>
+<script type="application/json" id="zai-start-state">{{ start_json | tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script src="{{ asset('zai-start.js') }}"></script>
+{% endblock %}

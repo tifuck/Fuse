@@ -1,0 +1,59 @@
+/* —— Z.ai Start Plan (/zai/start) ——
+   Three numbered steps (sign in, claim, what is left) and how to use the
+   tokens. One column at every width; buttons are full-width taps on a phone. */
+.zs { display: flex; flex-direction: column; gap: var(--gap); max-width: 46rem; }
+.zs-steps { display: flex; flex-direction: column; gap: var(--gap); }
+.zs-steps[hidden] { display: none; }
+.zs :is(p, li) { margin: 0; font-size: 1rem; line-height: 1.55; }
+.zs .btn { min-height: 2.75rem; }
+.zs .btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.zs a { color: var(--steel); }
+
+.zs-step { display: flex; flex-direction: column; gap: 0.75rem; }
+.zs .zs-step h2 { display: flex; align-items: center; gap: 0.6rem; margin: 0; }
+.zs-num {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--mute);
+  font: 600 0.8rem/1 var(--mono);
+}
+.zs-body { display: flex; flex-direction: column; gap: 0.75rem; }
+.zs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
+.zs-act { display: flex; flex-wrap: wrap; gap: 0.5rem; width: 100%; }
+.zs-act .btn { flex: 1 1 100%; }
+.zs .zs-meta { color: var(--mute); font-size: var(--fs-md); }
+.zs .zs-status:empty { display: none; }
+.zs .zs-status, .zs-muted { color: var(--mute); }
+.zs .zs-ok { color: var(--ok); }
+.zs .zs-err { color: var(--fault); }
+.zs-email { font-weight: 600; overflow-wrap: anywhere; }
+
+.zs-list { display: flex; flex-direction: column; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.zs-promo, .zs-bucket {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.zs-promo.is-focus { border-color: var(--steel); box-shadow: inset 3px 0 0 var(--steel); }
+.zs-promo:not(.is-open) { color: var(--mute); }
+.zs .zs-promo h3, .zs .zs-bucket h3 { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.zs .zs-summary { color: var(--brass); font-family: var(--mono); font-size: var(--fs-base); }
+
+.zs-bucket.is-off { color: var(--mute); }
+.zs .zs-left { font-family: var(--mono); font-size: var(--fs-base); }
+.zs-bar { height: 0.5rem; overflow: hidden; border-radius: var(--radius-pill); background: var(--raise); }
+.zs-bar > i { display: block; height: 100%; background: var(--steel); }
+.zs-bucket.is-off .zs-bar > i { background: var(--mute); }
+
+@media (min-width: 30rem) {
+  .zs-act { width: auto; }
+  .zs-act .btn { flex: 0 0 auto; }
+}
