@@ -906,21 +906,6 @@
     btn.addEventListener("click", startConnector);
   });
   if (connector) {
-    [["[data-copy-install]", installLine], ["[data-copy-mac]", installMac], ["[data-copy-windows]", installWindows]].forEach(([sel, code]) => {
-      const btn = connector.querySelector(sel);
-      if (!btn) return;
-      btn.addEventListener("click", async () => {
-        const line = (code && code.textContent) || "";
-        try {
-          await navigator.clipboard.writeText(line.trim());
-          btn.classList.add("ok");
-          window.setTimeout(() => btn.classList.remove("ok"), 800);
-        } catch (_) {
-          btn.classList.add("err");
-          window.setTimeout(() => btn.classList.remove("err"), 1200);
-        }
-      });
-    });
     // Leaving the connector deletes its unused install code.
     async function dropPairing() {
       const id = activePairing && activePairing.id;

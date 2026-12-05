@@ -755,11 +755,18 @@ export function createArtifacts(ctx) {
     try { S.input.setSelectionRange(S.input.value.length, S.input.value.length); } catch (_) {}
   }
 
+  // `text` may be a promise (a fetch still out): the write starts now, inside
+  // the click as Safari requires, and takes the text when it arrives.
   async function copyText(text, done) {
     try {
-      await navigator.clipboard.writeText(text);
+      if (typeof text === "string") await navigator.clipboard.writeText(text);
+      else if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((got) => new Blob([got], { type: "text/plain" })) })]);
+      else await navigator.clipboard.writeText(await text);
       hint(done || "Copied.");
     } catch (error) {
+      // A text that never arrived failed for its own reason, not the clipboard's.
+      const own = typeof text === "string" ? null : await text.then(() => null, (reason) => reason);
+      if (own) throw own;
       showFailure("Could not copy", error);
     }
   }
@@ -943,11 +950,17 @@ export function createArtifacts(ctx) {
     const post = (path, body) => net.api(base + path, { method: "POST", body: JSON.stringify(body || {}) });
     try {
       if (name === "share") {
-        const data = await post("/visibility", { visibility: cur.visibility === "public" ? "private" : "public" });
-        cur.visibility = data.visibility;
-        cur.share_url = data.share_url;
-        if (data.visibility === "public") await copyText(absolute(data.share_url), "Shared. Link copied: anyone with it can view the page.");
-        else hint("Stopped sharing. The link no longer works for anyone else.");
+        const going = cur.visibility === "public" ? "private" : "public";
+        const made = post("/visibility", { visibility: going }).then((data) => {
+          cur.visibility = data.visibility;
+          cur.share_url = data.share_url;
+          return absolute(data.share_url || "");
+        });
+        if (going === "public") await copyText(made, "Shared. Link copied: anyone with it can view the page.");
+        else {
+          await made;
+          hint("Stopped sharing. The link no longer works for anyone else.");
+        }
       } else if (name === "copy-link") {
         await copyText(absolute(cur.visibility === "public" ? cur.share_url || cur.url : cur.url), cur.visibility === "public" ? "Share link copied." : "Link copied. Only you can open it.");
       } else if (name === "pin") {
@@ -956,13 +969,17 @@ export function createArtifacts(ctx) {
         hint(data.shared_version ? `Viewers now see v${data.shared_version} only.` : "Viewers now see the latest version.");
       } else if (name === "rotate") {
         if (!(await window.fuseConfirm("Reset the share link? The current link stops working for everyone.", { confirmLabel: "Reset link", danger: true }))) return;
-        const data = await post("/rotate-link");
-        cur.share_url = data.share_url;
-        await copyText(absolute(data.share_url), "New share link copied. The old one no longer works.");
+        const made = post("/rotate-link").then((data) => {
+          cur.share_url = data.share_url;
+          return absolute(data.share_url);
+        });
+        await copyText(made, "New share link copied. The old one no longer works.");
       } else if (name === "copy-source") {
-        const res = await fetch(`${base}/source${cur.version ? `?v=${cur.version}` : ""}`, { credentials: "same-origin" });
-        if (!res.ok) throw new Error("Could not load source");
-        await copyText(await res.text(), "Source copied.");
+        const source = fetch(`${base}/source${cur.version ? `?v=${cur.version}` : ""}`, { credentials: "same-origin" }).then((res) => {
+          if (!res.ok) throw new Error("Could not load source");
+          return res.text();
+        });
+        await copyText(source, "Source copied.");
       } else if (name === "diff") {
         const items = versionsOf(cur);
         const at = viewing(cur);
