@@ -63,6 +63,8 @@
   let hostsEpoch = 0;
   let hostsRetry = 0;
   let testingId = null;
+  let rowDrag = null;
+  let rowDragClickBlock = 0;
   const browseState = {
     open: false,
     hostId: null,
@@ -337,7 +339,7 @@
     const stamp = host.last_ok_at || host.last_seen_at;
     return (
       `<article class="hosts-row${on ? " is-on" : ""}" data-host-id="${host.id}" data-kind="${agent ? "agent" : "ssh"}">` +
-      `<button type="button" class="hosts-row-head" data-toggle-card="${host.id}" aria-pressed="${on}" title="${esc(statusTitle(host))}">` +
+      `<button type="button" class="hosts-row-head" data-toggle-card="${host.id}" aria-pressed="${on}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="${esc(statusTitle(host))}${(bundle.hosts || []).length > 1 ? " · drag to reorder" : ""}">` +
       `<span class="hosts-dot is-${st}" aria-hidden="true"></span>` +
       `<span class="hosts-row-name"><b>${esc(host.alias)}</b></span>` +
       `<span class="hosts-row-meta"><span class="hosts-chip">${agent ? "connector" : "ssh"}</span><span class="hosts-row-addr">${esc(addr)}</span></span>` +
@@ -488,6 +490,8 @@
   }
 
   function paint() {
+    // A repaint would rebuild the rows under an active drag; the drop paints.
+    if (rowDrag && rowDrag.dragging) return;
     setVault(bundle.vault);
     const hosts = bundle.hosts || [];
     const pending = bundle.pending || [];
@@ -823,7 +827,7 @@
     } else {
       hosts.push({ ...host, projects: host.projects || [] });
     }
-    hosts.sort((a, b) => String(a.alias || "").localeCompare(String(b.alias || "")));
+    hosts.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.alias || "").localeCompare(String(b.alias || "")));
     bundle.hosts = hosts;
   }
 
@@ -1018,7 +1022,98 @@
     });
   }
 
+  // Machine order, saved for the account so every device lists machines
+  // alike. A mouse drags a row straight away; a finger holds still first, so
+  // a plain swipe keeps scrolling. Alt+Arrow moves the focused row.
+  const rowEls = () => [...list.querySelectorAll("[data-host-id]")];
+
+  function saveOrder(ids) {
+    const byId = new Map((bundle.hosts || []).map((h) => [String(h.id), h]));
+    bundle.hosts = ids.map((id) => byId.get(String(id))).filter(Boolean);
+    bundle.hosts.forEach((h, i) => { h.sort_order = i + 1; });
+    paint();
+    api("/hosts/order", { method: "POST", body: JSON.stringify({ ids: bundle.hosts.map((h) => h.id) }) }).catch((err) => {
+      showErr(pageError, err.message || "Could not save machine order");
+      reload().catch(() => {});
+    });
+  }
+
+  function endRowDrag(commit) {
+    const drag = rowDrag;
+    rowDrag = null;
+    if (!drag) return;
+    window.clearTimeout(drag.holdTimer);
+    if (!drag.dragging) return;
+    drag.row.classList.remove("is-dragging");
+    list.classList.remove("is-reordering");
+    // The pointerup that ends a drag also clicks the row it started on.
+    rowDragClickBlock = Date.now() + 400;
+    if (commit) saveOrder(rowEls().map((el) => el.getAttribute("data-host-id")));
+    else paint();
+  }
+
+  list.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || rowDrag) return;
+    const row = event.target.closest("[data-host-id]");
+    if (!row || rowEls().length < 2) return;
+    const touch = event.pointerType !== "mouse";
+    rowDrag = { row, id: event.pointerId, x: event.clientX, y: event.clientY, armed: !touch, dragging: false, holdTimer: 0 };
+    if (!touch) return;
+    rowDrag.holdTimer = window.setTimeout(() => {
+      if (!rowDrag || rowDrag.dragging) return;
+      rowDrag.armed = true;
+      if (navigator.vibrate) navigator.vibrate(10);
+    }, 260);
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!rowDrag || event.pointerId !== rowDrag.id) return;
+    if (!rowDrag.dragging) {
+      const dist = Math.hypot(event.clientX - rowDrag.x, event.clientY - rowDrag.y);
+      if (!rowDrag.armed) {
+        if (dist > 8) endRowDrag(false);
+        return;
+      }
+      if (dist < 3) return;
+      rowDrag.dragging = true;
+      rowDrag.row.classList.add("is-dragging");
+      list.classList.add("is-reordering");
+    }
+    const rows = rowEls().filter((el) => el !== rowDrag.row);
+    const target = rows.find((el) => {
+      const box = el.getBoundingClientRect();
+      return event.clientY < box.top + box.height / 2;
+    });
+    if (target) list.insertBefore(rowDrag.row, target);
+    else if (rows.length) rows[rows.length - 1].after(rowDrag.row);
+  }, { passive: true });
+  window.addEventListener("pointerup", (event) => {
+    if (!rowDrag || (rowDrag.dragging && event.pointerId !== rowDrag.id)) return;
+    endRowDrag(rowDrag.dragging);
+  });
+  window.addEventListener("pointercancel", () => endRowDrag(false));
+  // Once the hold arms a touch drag, the row moves instead of the page.
+  list.addEventListener("touchmove", (event) => {
+    if (rowDrag && rowDrag.armed) event.preventDefault();
+  }, { passive: false });
+  list.addEventListener("contextmenu", (event) => {
+    if (rowDrag && rowDrag.armed) event.preventDefault();
+  });
+  list.addEventListener("keydown", (event) => {
+    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+    const row = event.target.closest("[data-host-id]");
+    if (!row) return;
+    event.preventDefault();
+    const ids = rowEls().map((el) => el.getAttribute("data-host-id"));
+    const from = ids.indexOf(row.getAttribute("data-host-id"));
+    const to = from + (event.key === "ArrowUp" ? -1 : 1);
+    if (to < 0 || to >= ids.length) return;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    saveOrder(ids);
+    list.querySelector(`[data-host-id="${ids[to]}"] [data-toggle-card]`)?.focus();
+  });
+
   root.addEventListener("click", async (event) => {
+    if (Date.now() < rowDragClickBlock && event.target.closest("[data-host-id]")) return;
     const toggle = event.target.closest("[data-toggle-card]");
     const addBtn = event.target.closest("[data-add-project]");
     const probe = event.target.closest("[data-probe]");
