@@ -602,7 +602,7 @@ return await read_file("b.txt");""")
     assert {j.call_id for j in jobs} == {"call-1"} and {j.parent for j in children} == {head.event_id}
     assistant, *rest = tool_jobs._tool_messages(jobs)
     assert [c["function"]["name"] for c in assistant["tool_calls"]] == ["run_code"] and len(rest) == 1
-    assert text == "alpha\nbeta\n\n[Fuse: 4 calls: read_file×2, read_result×1, write_file×1]"
+    assert text == "alpha\nbeta\n\n[Fuse: kept for later snippets: a]\n[Fuse: 4 calls: read_file×2, read_result×1, write_file×1]"
     rows = [e for e in events if e.get("event") == "tool" and e.get("id") != head.event_id]
     assert {e["id"] for e in rows} == {j.event_id for j in children}
     assert all(e.get("parent") == head.event_id for e in rows)

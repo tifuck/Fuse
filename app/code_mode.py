@@ -84,6 +84,8 @@ KERNELS_PER_USER = 16
 # the server is announced too.
 HELD_MAX = 200
 HELD_SHOWN = 30
+# Of a run's own names, how many its result lists as kept (_run_notes).
+KEPT_SHOWN = 6
 _HELD_NAME = re.compile(r"[A-Za-z_$][\w$]{0,63}")
 EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
@@ -979,7 +981,12 @@ class _Kernel:
                         # Before this run's names join them: did it read one an earlier run left?
                         used = done.pop("used", None)
                         done["reuse"] = isinstance(used, list) and any(isinstance(n, str) and n in self.held for n in used)
-                        self.hold(done.pop("held", None))
+                        held = done.pop("held", None)
+                        # The run's own names the REPL holds now, for its result: only where they last.
+                        done["named"] = [item[0] for item in held if isinstance(item, list) and item
+                                         and isinstance(item[0], str) and _HELD_NAME.fullmatch(item[0])] \
+                            if self.keeps and isinstance(held, list) else []
+                        self.hold(held)
                     run = self.runs.get(msg.get("run"))
                     if run is not None:
                         run.settle(done)
@@ -1805,6 +1812,11 @@ def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
         names = ", ".join(f"`{n}`" for n in kept[:8])
         out.append(f"[Fuse: this run's own {names} stayed in this run: a helper has that name, so later runs get the "
                    "helper, not this value. Use another name to keep it.]")
+    named = [n for n in outcome.get("named") or [] if isinstance(n, str)]
+    if named:
+        # Models declared a path or a helper again in every snippet, or guarded it (globalThis.X = X): say it stayed.
+        more = len(named) - KEPT_SHOWN
+        out.append(f"[Fuse: kept for later snippets: {', '.join(named[-KEPT_SHOWN:])}" + (f" and {more} more" if more > 0 else "") + "]")
     if outcome.get("promise_text"):
         out.append("[Fuse: the code turned a promise into text (\"[object Promise]\"): a call's result used inline, in a "
                    "string, a template or another call's arguments, needs await, e.g. `const text = await read_file(p)`.]")

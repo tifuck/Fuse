@@ -120,6 +120,9 @@ ALIAS = {"sh": "run_terminal_command", "$": "run_terminal_command", "edit": "sea
          "replaceLines": "search_replace", "write": "write_file", "file": "read_file"}
 # --code-only: seeded histories make their read, search and shell calls as a code-only agent does, in run_code.
 ONLY = False
+# How many of a run's own names the checkout's results list as kept (code_mode.KEPT_SHOWN), 0 when it lists none.
+KEPT = 0
+TOP_LEVEL = re.compile(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)|^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)", re.M)
 HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "copy_file")
 ACORN = ROOT / "app" / "vendor" / "acorn.js"
 _PARSE = ("const acorn = require(process.argv[1]); let s = ''; process.stdin.on('data', (d) => s += d).on('end', () => { "
@@ -240,13 +243,16 @@ def _coded(name: str, args: dict) -> tuple[str, dict]:
     return "run_code", {"code": code, "description": args.get("description") or "Look"}
 
 
-def _result(name: str, body: str, helpers=()) -> str:
-    """A canned result in the shape the runtime gives the model; helpers are the calls a run_code made."""
+def _result(name: str, body: str, helpers=(), code: str = "") -> str:
+    """A canned result in the shape the runtime gives the model; helpers are the calls a run_code made, and
+    code is what it ran (a checkout that lists a run's kept names gets them listed)."""
     if name == "run_code":
+        kept = [a or b for a, b in TOP_LEVEL.findall(code)] if KEPT else []
+        note = f"[Fuse: kept for later snippets: {', '.join(kept[-KEPT:])}]\n" if kept else ""
         used = collections.Counter(helpers)
         n = sum(used.values())
         calls = f"{n} call{'' if n == 1 else 's'}: " + ", ".join(f"{k}×{v}" for k, v in used.items()) if n else "no tool calls"
-        return f"<result>\n{body}\n</result>\n[Fuse: {calls}]"
+        return f"<result>\n{body}\n</result>\n{note}[Fuse: {calls}]"
     if name == "run_terminal_command":
         return f"From host qa-box:\nstatus: completed\nexit_code: 0\nduration_ms: 41\n\n{body}"
     return f"From host qa-box:\n{body}" if name in WORK else "ok"
@@ -257,7 +263,8 @@ def _step(msgs: list[dict], name: str, args: dict, body: str) -> None:
     ident = f"seed_{len(msgs)}"
     msgs.append({"role": "assistant", "content": "", "tool_calls": [
         {"id": ident, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]})
-    msgs.append({"role": "tool", "tool_call_id": ident, "content": _result(name, body, _sites(args.get("code") or ""))})
+    msgs.append({"role": "tool", "tool_call_id": ident, "content": _result(name, body, _sites(args.get("code") or ""),
+                                                                          str(args.get("code") or ""))})
 
 
 def _call(name: str, args: dict, n: int) -> dict:
@@ -814,7 +821,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                 args = args if isinstance(args, dict) else {}
                 body = (_canned_code(str(args.get("code") or ""), case, counted - 1) if name == "run_code"
                         else _canned(name, args, case, counted - 1))
-                msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _result(name, body, used)})
+                msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _result(name, body, used, str(args.get("code") or ""))})
             if wrap_tips and calls:
                 state, tip = _wrap_tip(tool_jobs, state, calls)
                 if tip:
@@ -866,13 +873,16 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
         tools = [copy.deepcopy(code_mode.SCHEMA_ONLY) if s["function"]["name"] == "run_code"
                  else (copy.deepcopy(st_only) if st_only and s["function"]["name"] == "search_tools" else s)
                  for s in tools]
-    return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources}
+    return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources,
+            "kept": getattr(code_mode, "KEPT_SHOWN", 0)}
 
 
 async def _run(args, app_root: Path) -> int:
     global ONLY
     ONLY = args.code_only
     app = _load_app(app_root, args.code_only)
+    global KEPT
+    KEPT = app["kept"]
     user = app["db"].fetchone("SELECT id FROM users WHERE email=?", (QA_EMAIL,))
     if not user:
         raise SystemExit("tool_choice: no QA login in this database (scripts/qa/dev_qa_account.py)")
