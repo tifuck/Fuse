@@ -49,6 +49,14 @@ test('a fence opens whatever one word follows it: paths, lang:path, line citatio
   assert.deepEqual(kinds(parseBlocks('~~~struck~~~ at line start\n\nmore')), ['paragraph', 'paragraph']);
 });
 
+test('a long info with a lone close below is a titled fence, not prose with the close as an opener', async () => {
+  const { parseBlocks } = await md();
+  const blocks = parseBlocks(`${T}🎁 Weekend Bonus: 100M GLM-5.4 Tokens on ZCode\nGet tokens!\n${T}\n\nCan you look?`);
+  assert.deepEqual(blocks.map((t) => t.type === 'code' ? [t.label, t.lang, t.text] : t.type), [['🎁 Weekend Bonus: 100M GLM-5.4 Tokens on ZCode', '', 'Get tokens!'], 'paragraph']);
+  // Fences below that pair up on their own keep the sentence a sentence.
+  assert.deepEqual(kinds(parseBlocks(`${T} alone opens a box, like this:\n\n${T}\ncode\n${T}\n\nend`)), ['paragraph', 'code', 'paragraph']);
+});
+
 test('fences: languages, tildes, longer fences, quotes, list items, unclosed streams', async () => {
   const { parseBlocks } = await md();
   const [code] = parseBlocks(`${T}py title="a.py"\nx = 1\n${T}`);

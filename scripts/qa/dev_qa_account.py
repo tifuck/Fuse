@@ -1145,6 +1145,7 @@ def history_thread() -> list[dict]:
 THREADS = [
     ("QA · Long history", history_thread),
     ("QA · Long markdown", lambda: [user("Why did the background command never report back?"), reply(MARKDOWN, minutes_ago=300, elapsed_s=48)]),
+    ("QA · Titled fence", lambda: [user("```📦 Release notes: v2.1 ships Friday for every plan\nThe new dashboard is live for everyone.\n\n📅 Rollout: Friday, 09:00 UTC\n⏳ Old dashboard: until the end of the month\n\nHow to try it:\nSign in again.\nOpen Settings and pick the new layout.\n\n🔗 https://example.invalid/notes @team\n```\n\nCan you check what this release changes for our setup? A fence with a title on its opener."), reply("A titled fence: the opener's words name the block.", minutes_ago=30, elapsed_s=3)]),
     ("QA · Summary lines", summary_thread),
     ("QA · File copies", copies_thread),
     ("QA · Live command", live_thread),
