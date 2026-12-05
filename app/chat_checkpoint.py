@@ -656,6 +656,26 @@ def save_pool(user_id, thread_id, update):
         return state["pool"]
 
 
+def save_auto_compact(user_id, thread_id, *, auto, at):
+    """Set a chat's own auto-compact choice (context_compact.auto_compact):
+    auto True/False/None, at a share of the window or None. Returns the new
+    (auto, at), or None for a thread the user does not have."""
+    from . import context_compact as ctxmod, chats
+
+    with chat_tx.transaction() as conn:
+        pk = chats.resolve_thread_pk(user_id, thread_id, conn)
+        row = conn.execute("SELECT compaction FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
+                           (pk, user_id)).fetchone() if pk is not None else None
+        if row is None:
+            return None
+        state = ctxmod.parse_state(row["compaction"])
+        state["auto_compact"] = auto
+        state["auto_compact_at"] = ctxmod.auto_compact_at(at)
+        conn.execute("UPDATE chat_threads SET compaction=? WHERE id=? AND user_id=?", (ctxmod.dump_state(state), pk, user_id))
+        chat_tx.thread_event(conn, user_id, pk)
+        return state["auto_compact"], state["auto_compact_at"]
+
+
 def save_meter(user_id, thread_id, meter):
     from . import context_compact as ctxmod, chats, hosts, context_meter
 

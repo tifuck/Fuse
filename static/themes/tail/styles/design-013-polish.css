@@ -3,7 +3,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] { --tty: calc(0
 
 /* Tool rows and prompts: one size, so host tags, timings and notes stop shrinking. Replies keep their markdown scale. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] [data-chat-log] :is(.chat-step, .chat-turn.is-user, .chat-notice-line) :not(svg, svg *, img, .chat-md, .chat-md *) { font-size: var(--tty) !important; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] [data-chat-log] :is(.chat-compact-mark, .chat-compact-banner) :is(strong, summary, summary *) { text-transform: none !important; letter-spacing: 0 !important; font-size: var(--tty) !important; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] [data-chat-log] .chat-compact-mark strong { text-transform: none !important; letter-spacing: 0 !important; font-size: var(--tty) !important; }
 
 /* A folded call prints one line under it: long lines end in an ellipsis and
    the body waits for the open, which turns the row into a grey panel. */

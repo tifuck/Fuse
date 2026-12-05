@@ -390,6 +390,8 @@ export function createThreads(ctx) {
     acceptPool(data.compaction?.pool);
     picker.renderPickerButton();
     S.contextCut = data.context_cut || null;
+    S.threadAuto = null;
+    context.acceptAutoCompact(data.compaction);
     S.threadRecaps = transcript.visibleRecaps(data);
     S.messages = (data.messages || []).map(openedMessage);
     S.serverRevision = data.revision;

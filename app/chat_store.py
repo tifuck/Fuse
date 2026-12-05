@@ -259,6 +259,7 @@ from .chat_checkpoint import (
     prepare_compact,
     read_file_image,
     remember_compact,
+    save_auto_compact,
     save_child_meter,
     save_meter,
     save_provider_messages,

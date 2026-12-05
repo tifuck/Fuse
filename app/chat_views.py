@@ -185,16 +185,25 @@ def compaction_cut(messages: list, state: dict) -> dict | None:
     (Output.fold_handoff), so the view starts at that reply; otherwise it
     starts after the boundary under a banner carrying the summary.
     """
+    from . import context_compact as ctxmod
+
     checkpoint = (state.get("checkpoints") or [{}])[-1]
     boundary = checkpoint.get("display_through_id" if checkpoint.get("provider") else "through_message_id")
     index = next((i for i, msg in enumerate(messages) if boundary and msg.get("id") == boundary), None)
     if index is None:
         return None
-    include = bool(checkpoint.get("provider")) and _has_handoff(messages[index])
+    # A mid-turn auto compact names its own reply, which takes the handoff
+    # marker only once the handoff event lands: published before that, the
+    # view must keep the live reply rather than start after it.
+    include = bool(checkpoint.get("provider")) and (_has_handoff(messages[index]) or checkpoint.get("trigger") == "auto")
     start = index if include else index + 1
-    opens = start < len(messages) and _has_handoff(messages[start])
-    summary = "" if opens else str(checkpoint.get("summary") or "")
-    return {"id": boundary, "include": include, "summary": summary}
+    # A boot compact's durable boundary sits before the request it re-sent;
+    # the reply after that request carries the handoff, so no banner repeats it.
+    opens = any(_has_handoff(msg) for msg in messages[start:]) or (include and checkpoint.get("trigger") == "auto")
+    summary = checkpoint.get("summary") or ""
+    # The banner is the handoff row as the model reads it (project_transcript).
+    handoff = "" if opens or not summary.strip() else ctxmod.COMPACT_PREAMBLE + summary.strip()
+    return {"id": boundary, "include": include, "summary": handoff}
 
 
 def child_display_messages(run: dict, *, include_current: bool = False) -> list[dict]:
@@ -366,7 +375,7 @@ def _child_display(run: dict, *, include_current: bool = False) -> tuple[list[di
         flush_pending()
         n += 1
         if ctxmod.is_compact_preamble(text):
-            summary = ctxmod.compact_summary_body(text) or "Context compacted"
+            summary = ctxmod.scrub_retired_preamble(text).strip()
             out.append({
                 "id": f"agent-hist-{n}",
                 "role": "marker",

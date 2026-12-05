@@ -239,6 +239,7 @@ export function createApply(ctx) {
     }
     context.acceptCacheProbe(data.compaction?.cache);
     acceptPool(data.compaction?.pool);
+    context.acceptAutoCompact(data.compaction);
     if (data.compaction && data.compaction.meter) context.acceptMeter(data.compaction.meter);
     else context.syncContextMeter();
     S.transcriptDirty = keepLocalTranscript;

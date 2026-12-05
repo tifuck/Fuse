@@ -1142,8 +1142,7 @@ def history_thread() -> list[dict]:
     return messages
 
 
-COMPACT_SUMMARY = """<summary>
-1. Primary Request and Intent:
+COMPACT_SUMMARY = """1. Primary Request and Intent:
    The user wants the nightly backup job on the demo box moved from cron to a systemd timer, with the old crontab line removed.
 
 2. Files and Code Sections:
@@ -1154,8 +1153,7 @@ COMPACT_SUMMARY = """<summary>
    - Remove the crontab line once the timer has run once.
 
 4. Optional Next Step:
-   Check `systemctl list-timers demo-backup.timer` after 02:30.
-</summary>"""
+   Check `systemctl list-timers demo-backup.timer` after 02:30."""
 
 
 def compacted_thread() -> list[dict]:

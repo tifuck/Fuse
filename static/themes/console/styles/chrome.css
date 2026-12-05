@@ -39,7 +39,6 @@ html[data-chat-console="true"] body.is-chat.is-chat.is-chat :is(.ap-note, .chat-
 html[data-chat-console="true"] body.is-chat.is-chat.is-chat .chat-view-sheet-close { color: color-mix(in srgb, var(--mist) 76%, var(--mute)); }
 /* Compaction marks sit on the transcript's text column. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-compact-mark { padding-left: 18px; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-compact-banner > summary { padding-left: 3px; }
 /* Folded work lines and call rows answer the pointer like the composer's buttons. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-toggle:hover { background: var(--con-hover); }
 

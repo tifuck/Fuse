@@ -669,15 +669,17 @@ def should_auto_compact(
     estimated: bool = False,
     prior_used: int = 0,
     auto_ratio: float | None = None,
+    enabled: bool | None = None,
 ) -> bool:
-    """Whether to run auto-compact now.
+    """Whether to run auto-compact now. enabled and auto_ratio are a chat's
+    own choice (context_compact.auto_compact); None follows the settings.
 
     Provider occupancy can trigger immediately. A 4-char estimate is allowed
     to warn, but must not compact unless the last standing snapshot was
     already over the line — otherwise a send flashes 150%+ and compacts a
     4k-token chat.
     """
-    if not config().auto:
+    if not (config().auto if enabled is None else enabled):
         return False
     if not should_compact(used, limit, auto_ratio=auto_ratio):
         return False

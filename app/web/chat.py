@@ -1346,16 +1346,24 @@ async def chat_compact(request: Request, thread_id: str):
             cache_key=f"thread:{pk}",
         )
 
-    checkpoint = await ctxmod.build_checkpoint(
-        messages,
-        strategy=strategy,
-        instructions=instructions.strip(),
-        trigger="manual",
-        summarize=_sum,
-        tokens_before=((thread.get("compaction") or {}).get("meter") or {}).get("used") or 0,
-        keep_tail=(thread.get("compaction") or {}).get("keep_tail"),
-        provider=True,
-    )
+    try:
+        checkpoint = await chat_runtime.cancellable_compaction((user["id"], pk), ctxmod.build_checkpoint(
+            messages,
+            strategy=strategy,
+            instructions=instructions.strip(),
+            trigger="manual",
+            summarize=_sum,
+            tokens_before=((thread.get("compaction") or {}).get("meter") or {}).get("used") or 0,
+            keep_tail=(thread.get("compaction") or {}).get("keep_tail"),
+            provider=True,
+        ))
+    except chat_runtime.CompactionCancelled:
+        def _cancelled():
+            chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
+            return _json({"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": "cancelled"},
+                         headers={"Cache-Control": "no-store"})
+
+        return await asyncio.to_thread(_cancelled)
     if checkpoint and ctxmod.summary_fell_back(strategy, checkpoint.get("strategy")):
         # A manual compact asked for a summary; silently keeping a clipped
         # handoff instead would lose detail the user never agreed to drop.
@@ -1389,6 +1397,38 @@ async def chat_compact(request: Request, thread_id: str):
         )
 
     return await asyncio.to_thread(_finish)
+
+
+@router.post("/chat/threads/{thread_id}/compact/cancel")
+async def chat_compact_cancel(request: Request, thread_id: str):
+    """Stop the chat's compaction in flight: a manual one, or an auto-compact
+    in its running reply (which then goes on without compacting)."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    pk = await asyncio.to_thread(_chat_thread_pk, user, thread_id)
+    return _json({"cancelled": chat_runtime.cancel_compaction(user["id"], pk)}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/chat/threads/{thread_id}/compaction")
+async def chat_compaction_settings(request: Request, thread_id: str):
+    """The chat's own auto-compact choice. auto: true, false or null (the
+    server's setting); at: the share of the window it runs at, or null."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    if set(raw) - {"auto", "at"}:
+        raise HTTPException(422, "Unsupported compaction fields")
+    auto, at = raw.get("auto"), raw.get("at")
+    if auto is not None and not isinstance(auto, bool):
+        raise HTTPException(400, "Invalid auto")
+    if at is not None and ctxmod.auto_compact_at(at) is None:
+        raise HTTPException(400, f"at must be between {ctxmod.AUTO_AT_MIN} and {ctxmod.AUTO_AT_MAX}")
+    saved = await asyncio.to_thread(chat_store.save_auto_compact, user["id"], thread_id, auto=auto, at=at)
+    if saved is None:
+        raise HTTPException(404, "Chat not found")
+    return _json({"auto_compact": saved[0], "auto_compact_at": saved[1]}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/chat/threads/{thread_id}/fork")

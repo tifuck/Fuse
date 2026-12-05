@@ -86,16 +86,18 @@ function workHeadHtml(title, note) {
     return `<header class="chat-work-head"><span>${deps.escapeHtml(title)}</span>${note ? `<small>${deps.escapeHtml(note)}</small>` : ""}</header>`;
   }
 
+// A compaction with its handoff is a message of its own: a mark, then the
+// handoff as the model reads it, always shown in full.
 function compactionMarkHtml(text, summary) {
     const body = String(text || "").trim();
-    const title = body.startsWith("Context pruned") ? "Context pruned" : "Context compacted";
+    const title = /^(Context pruned|Pruned\b)/.test(body) ? "Context pruned" : "Context compacted";
     const handoff = String(summary || "").trim();
     if (title === "Context compacted" && handoff) {
       return (
-        `<details class="chat-compact-banner" data-compaction open>` +
-        `<summary><strong>Compaction</strong><span>Handoff sent to the model</span></summary>` +
+        `<div class="chat-compact-banner" data-compaction>` +
+        `<p class="chat-compact-mark"><strong>Context compacted</strong><span>The model continues from this handoff</span></p>` +
         `<div class="chat-compact-handoff chat-md">${deps.renderMarkdown(handoff, false, [])}</div>` +
-        `</details>`
+        `</div>`
       );
     }
     const detail = body.startsWith(title) ? body.slice(title.length).replace(/^[.\s]+/, "") : body;

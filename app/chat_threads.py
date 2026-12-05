@@ -412,6 +412,8 @@ def _open_fields(data, row, state, meter, preamble, messages) -> None:
         "auto_ratio": state.get("auto_ratio"),
         "keep_tail": state.get("keep_tail"),
         "window_override": state.get("window_override"),
+        "auto_compact": state.get("auto_compact"),
+        "auto_compact_at": state.get("auto_compact_at"),
         "cache": cache_watch.public(state.get("cache")),
         "pool": pool_badge.public(row["user_id"], state.get("pool")),
         "checkpoints": [
