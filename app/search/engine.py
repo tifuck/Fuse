@@ -362,6 +362,11 @@ _URL_WORDS = re.compile(r"[/._\-?=&+]+")
 # (Bing returned dictionary pages for "won" to "who won the 2026 world cup").
 MIN_COVERAGE = 0.3
 COVERAGE_FLOOR = 0.4
+# HN and Wikipedia match a word anywhere in a page ("postgres vacuum" found
+# the UC Berkeley article): a hit only they found that covers under half the
+# query is a tangent, whatever else came back.
+SUPPLEMENTS = frozenset({"hn", "wikipedia"})
+SUPPLEMENT_COVERAGE = 0.5
 
 
 def _hit_coverage(qterms: set[str], hit: SearchHit) -> float:
@@ -407,7 +412,10 @@ def _merge_hits(groups: list[list[SearchHit]], query: str) -> list[SearchHit]:
         else:
             entry["cov"] = None
             entry["score"] = base
-    candidates = list(fused.values())
+    candidates = [
+        e for e in fused.values()
+        if not (e["cov"] is not None and e["cov"] < SUPPLEMENT_COVERAGE and set(e["providers"]) <= SUPPLEMENTS)
+    ]
     on_topic = sum(1 for e in candidates if e["cov"] is not None and e["cov"] >= 0.5)
     if on_topic >= 4:
         candidates = [e for e in candidates if e["cov"] is None or e["cov"] >= MIN_COVERAGE]
