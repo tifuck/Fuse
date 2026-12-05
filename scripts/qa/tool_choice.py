@@ -382,7 +382,8 @@ CASES = {
     "reread": {"about": "a run kept every caller's text in src; a follow-up: query src, not read again",
                "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
     "copy-folder": {"about": "a folder of many files to two hosts: archive it, then one copy_file of the archive",
-                    "ask": COPY_ASK, "rounds": 3, "grade": "copy", "good": frozenset({"archive+copy"})},
+                    # It plans the archive, the copy and a check before its first call: 1500 tokens end mid-thought.
+                    "ask": COPY_ASK, "rounds": 3, "grade": "copy", "max_tokens": 8000, "good": frozenset({"archive+copy"})},
     "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
                    "ask": "Give me an overview of this project's layout, active services, and recent backups.",
                    "good": frozenset({"snippet", "filter", "wrap"})},
@@ -547,7 +548,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
         while counted < rounds and replies < rounds + 2 and errors < 3:
             replies += 1
             try:
-                message, used = await send(msgs)
+                message, used = await send(msgs, case.get("max_tokens", 1500))
             except Exception as exc:
                 errors += 1
                 print(f"  (call failed: {type(exc).__name__}: {str(exc)[:160]})", file=sys.stderr)
@@ -661,8 +662,8 @@ async def _run(args, app_root: Path) -> int:
         raise SystemExit(f"tool_choice: {model} is not a model of this instance's {' or '.join(SOURCES)} source; only those are called")
     src, upstream = picked
 
-    async def send(msgs):
-        body = {"model": upstream, "messages": msgs, "tools": app["tools"], "stream": False, "max_tokens": 1500}
+    async def send(msgs, max_tokens=1500):
+        body = {"model": upstream, "messages": msgs, "tools": app["tools"], "stream": False, "max_tokens": max_tokens}
         result = await asyncio.wait_for(app["api"]._run_chat(src, body, uid), CALL_TIMEOUT_S)
         if result.status != 200:
             raise RuntimeError(f"HTTP {result.status}: {str(result.body)[:160]}")
