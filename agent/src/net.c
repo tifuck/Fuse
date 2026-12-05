@@ -349,11 +349,14 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
     }
     SSL *ssl = SSL_new(s_ctx);
     /* As tls_connect: an unchecked hostname is refused, never accepted.
-     * Classic groups only: some sites (Yahoo search) answer
-     * OpenSSL 3.5's default post-quantum hybrid key share with HTTP 500. */
+     * The hello offers ALPN http/1.1 and no session ticket, as a browser's
+     * does: Yahoo search answers OpenSSL's default hello with HTTP 500. Each
+     * request has its own connection, so a ticket would never be used. */
+    static const unsigned char alpn[] = "\x08http/1.1";
     if (!ssl || SSL_set_fd(ssl, fd) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1 ||
-        SSL_set1_host(ssl, host) != 1 || SSL_set1_groups_list(ssl, "X25519:P-256:P-384") != 1)
+        SSL_set1_host(ssl, host) != 1 || SSL_set_alpn_protos(ssl, alpn, sizeof(alpn) - 1) != 0)
         rc = TLS_HANDSHAKE;
+    if (ssl) SSL_set_options(ssl, SSL_OP_NO_TICKET);
 #ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
     /* Many servers close without close_notify; the Fuse server checks the
      * response length itself, so that is an end of stream, not an error. */

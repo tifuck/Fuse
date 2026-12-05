@@ -134,12 +134,12 @@ func TestHTTPOpRelaysResponseAsOrderedChunks(t *testing.T) {
 	}
 }
 
-// Only X25519, P-256 and P-384 are offered, never a post-quantum hybrid.
-func TestHTTPOpOffersClassicGroupsOnly(t *testing.T) {
-	offered := make(chan []tls.CurveID, 1)
+// The hello offers ALPN http/1.1, as a browser's does.
+func TestHTTPOpOffersHTTP11ALPN(t *testing.T) {
+	offered := make(chan []string, 1)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	srv.TLS = &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-		offered <- h.SupportedCurves
+		offered <- h.SupportedProtos
 		return nil, nil
 	}}
 	srv.StartTLS()
@@ -154,7 +154,7 @@ func TestHTTPOpOffersClassicGroupsOnly(t *testing.T) {
 	if _, _, res := httpOpFrames(t, s); !res.OK {
 		t.Fatalf("want a response, got %+v", res)
 	}
-	if got, want := <-offered, []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}; !slices.Equal(got, want) {
+	if got, want := <-offered, []string{"http/1.1"}; !slices.Equal(got, want) {
 		t.Fatalf("offered %v, want %v", got, want)
 	}
 }

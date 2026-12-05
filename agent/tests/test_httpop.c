@@ -1,8 +1,8 @@
 /* The http op against a local TLS server: bad arguments are refused before
  * any connection, the response arrives as ordered base64 chunks ahead of
  * the result, max_bytes and cancel end the read, a certificate for
- * another name is refused even though the address is pinned, and only
- * X25519, P-256 and P-384 are offered. */
+ * another name is refused even though the address is pinned, and the hello
+ * offers ALPN http/1.1 and no session ticket. */
 #include "../src/agent.h"
 #include "../src/httpop.h"
 #include "../src/jobs.h"
@@ -24,6 +24,25 @@
 
 static SSL_CTX *g_sctx;
 static int g_listen, g_port, g_timeout_ms = 10000;
+static int g_ticket = -1;
+static char g_alpn[32];
+
+/* What the last client hello offered: a session ticket, and its ALPN list
+ * (one protocol: two bytes of list length, one of name length, the name). */
+static int hello_cb(SSL *s, int *alert, void *arg) {
+    const unsigned char *p;
+    size_t n;
+    (void)alert;
+    (void)arg;
+    g_ticket = SSL_client_hello_get0_ext(s, TLSEXT_TYPE_session_ticket, &p, &n);
+    g_alpn[0] = 0;
+    if (SSL_client_hello_get0_ext(s, TLSEXT_TYPE_application_layer_protocol_negotiation, &p, &n) && n > 3 &&
+        n - 3 < sizeof(g_alpn)) {
+        memcpy(g_alpn, p + 3, n - 3);
+        g_alpn[n - 3] = 0;
+    }
+    return SSL_CLIENT_HELLO_SUCCESS;
+}
 
 static unsigned char body_at(size_t i) {
     return (unsigned char)(i * 7 + (i >> 8)); /* every byte value, NUL included */
@@ -255,15 +274,11 @@ int main(void) {
     free(r.data);
     g_timeout_ms = 10000;
 
-    /* Only X25519, P-256 and P-384 are offered: a server that takes X448
-     * alone finds no shared group, one that takes P-384 alone still works. */
-    assert(SSL_CTX_set1_groups_list(g_sctx, "X448") == 1);
-    r = run("x448", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
-    assert(!r.ok && r.chunks == 0 && !strcmp(r.error, "tls failed"));
-    free(r.data);
-    assert(SSL_CTX_set1_groups_list(g_sctx, "P-384") == 1);
-    r = run("p384", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
-    assert(r.ok && !strcmp(r.out, "eof"));
+    /* The hello offers ALPN http/1.1 and no session ticket, as a browser's
+     * does (Yahoo search answers OpenSSL's default hello with HTTP 500). */
+    SSL_CTX_set_client_hello_cb(g_sctx, hello_cb, NULL);
+    r = run("hello", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
+    assert(r.ok && !strcmp(r.out, "eof") && g_ticket == 0 && !strcmp(g_alpn, "http/1.1"));
     body_matches(&r, BODY);
     free(r.data);
 
