@@ -66,6 +66,22 @@ export function create(deps) {
     for (const msg of deps.messages || []) {
       if (!msg || msg.role !== "assistant") continue;
       (msg.tools || []).forEach((trace, index) => {
+        if (trace?.name === "copy_file") {
+          // A copy changed its destinations, not its source: each host that took the file.
+          if (deps.toolPresentation(trace, false).running) return;
+          for (const dest of trace.dests || []) {
+            if (!dest || dest.status !== "done" || !dest.path) continue;
+            const key = `${dest.host}:${dest.path}`;
+            const file = files.get(key) || { path: key, added: 0, removed: 0, edits: 0, copied: true };
+            file.edits += 1;
+            file.step = deps.toolKey(trace, index);
+            file.message = msg.id || "";
+            file.label = `${dest.host}:${deps.compactPath(dest.path, trace, 56)}`;
+            files.delete(key);
+            files.set(key, file);
+          }
+          return;
+        }
         if (!trace || !CHANGE_TOOLS.has(trace.name) || !trace.path) return;
         const state = deps.toolPresentation(trace, false);
         if (state.failed || state.interrupted || state.running) return;
@@ -87,7 +103,7 @@ export function create(deps) {
   function changeRowHtml(file) {
     const cut = file.label.lastIndexOf("/") + 1;
     const stat = file.added || file.removed
-      ? `<span class="tail-plus">+${file.added}</span>${file.removed ? ` <span class="tail-minus">−${file.removed}</span>` : ""}` : "written";
+      ? `<span class="tail-plus">+${file.added}</span>${file.removed ? ` <span class="tail-minus">−${file.removed}</span>` : ""}` : file.copied ? "copied" : "written";
     return `<button type="button" class="tail-change" data-tail-change="${esc(file.step)}" data-tail-message="${esc(file.message)}" title="${esc(file.path)}">` +
       `<span class="tail-change-path"><i>${esc(file.label.slice(0, cut))}</i>${esc(file.label.slice(cut))}</span>` +
       (file.edits > 1 ? `<span class="tail-change-edits">${file.edits} edits</span>` : "") +

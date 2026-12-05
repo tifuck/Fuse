@@ -237,6 +237,19 @@ export function createMerge(ctx) {
       if (trace[key] != null && Number.isInteger(n) && n >= 0) rec[key] = n;
     }
     if (Array.isArray(trace.todos)) rec.todos = transcript.normalizeTodos(trace.todos);
+    // Where a copy_file went (app/chat_schema.py keeps the same fields).
+    if (Array.isArray(trace.to_host)) rec.to_host = trace.to_host.filter((h) => typeof h === "string").slice(0, 8).map((h) => h.slice(0, 40));
+    if (trace.to_path) rec.to_path = String(trace.to_path).slice(0, 400);
+    if (trace.sha256) rec.sha256 = String(trace.sha256).slice(0, 64);
+    if (Array.isArray(trace.dests)) {
+      rec.dests = trace.dests.filter((d) => d && typeof d === "object").slice(0, 8).map((d) => {
+        const dest = { host: String(d.host || "").slice(0, 40), path: String(d.path || "").slice(0, 400), status: d.status === "error" ? "error" : "done" };
+        if (d.error) dest.error = String(d.error).slice(0, 400);
+        if (typeof d.existed === "boolean") dest.existed = d.existed;
+        if (Number.isInteger(d.old_size) && d.old_size >= 0) dest.old_size = d.old_size;
+        return dest;
+      });
+    }
     if (trace.exit_code != null && Number.isFinite(Number(trace.exit_code))) rec.exit_code = Number(trace.exit_code);
     EXECUTION_FIELDS.forEach(key => { if (Object.prototype.hasOwnProperty.call(trace, key)) rec[key] = trace[key]; });
     if (Array.isArray(trace.results)) {
@@ -306,6 +319,8 @@ export function createMerge(ctx) {
       "http_status",
       "max_events",
       "agent_tool_uses", "agent_tokens", "agent_gen_ms", "agent_gen_out", "agent_gen_est",
+      // Where a copy_file went.
+      "to_host", "to_path", "sha256", "dests",
     ];
     fields.forEach((key) => {
       if (event[key] != null && event[key] !== "") rec[key] = event[key];

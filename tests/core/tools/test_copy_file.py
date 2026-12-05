@@ -12,7 +12,10 @@ from app import permissions, workspace
 from app.chat_generation import tool_runner
 from app.workspace_ops import copy as copy_ops
 from tests.core.helpers import quick_user
-from tests.core.tools._support import CardUser, FakeConn, FakeConnector, FakeFS, FakeShell, make_host, new_thread
+from app import db
+from tests.core.helpers import wait_until_async
+from tests.core.tools._support import (CardUser, FakeConn, FakeConnector, FakeFS, FakeShell, make_host, make_project,
+                                        new_thread)
 
 ROOT = "/srv/app"
 
@@ -50,9 +53,16 @@ def lab(fresh_db, monkeypatch):
     return SimpleNamespace(uid=uid, box=box, pc=pc, pc2=pc2, old=old)
 
 
-def copy(lab, bound, **args):
+def copy(lab, bound, gate=None, **args):
     return asyncio.run(workspace.execute("copy_file", json.dumps(args), user_id=lab.uid,
-                                         bound_host_id=bound.host_id, bound_cwd=ROOT))
+                                         bound_host_id=bound.host_id, bound_cwd=ROOT, gate=gate))
+
+
+def gate(lab, answer=None, *, unattended=False, scope=""):
+    _, tid = new_thread(lab.uid)
+    user = CardUser(lab.uid, tid, answer)
+    return permissions.Gate(user_id=lab.uid, thread_id=tid, run_id="run-1", requester=None, unattended=unattended,
+                            notify=user, cancel=None, scope=scope), user
 
 
 def parts(fs):
@@ -187,3 +197,140 @@ def test_run_code_copies_with_the_helper_and_orders_it_after_the_archive(lab):
     assert "pc2: created /srv/app/site.tgz" in text, text
     assert lab.pc2.fs.read(f"{ROOT}/site.tgz") == lab.box.fs.read(f"{ROOT}/site.tgz")
     assert [j.name for j in jobs if j.parent] == ["copy_file"]
+
+
+def test_an_approved_path_outside_the_root_copies_the_file_that_was_approved(lab):
+    shared = os.urandom(5000)
+    lab.box.fs.write("/srv/shared/a.bin", shared)
+    lab.box.fs.symlink("/srv/shared", f"{ROOT}/link")
+
+    for path in ("../shared/a.bin", "link/a.bin"):
+        g, user = gate(lab, "allow")
+        text, rec = copy(lab, lab.box, g, path=path, to_host="pc", to_path=f"got-{path[:4]}.bin")
+        assert rec["status"] == "done", (path, text)
+        assert rec["path"] == f"{ROOT}/{path}" if path.startswith("link") else rec["path"] == "/srv/shared/a.bin"
+        assert lab.pc.fs.read(f"{ROOT}/got-{path[:4]}.bin") == shared and user.events
+
+
+def test_a_copy_to_another_host_after_a_secret_read_in_run_code_asks(lab):
+    g, _ = gate(lab, unattended=True, scope="job-1")
+    permissions._taint(g)
+
+    def review(cross_host):
+        return asyncio.run(permissions.review(
+            tool="copy_file", args={"path": "notes.txt", "copy_role": "source", "cross_host": cross_host},
+            user_id=lab.uid, host_id=lab.box.host_id, host_alias="box", root=ROOT, windows=False, gate=g))
+
+    assert review(False).allowed and not review(True).allowed
+
+
+def test_a_copy_card_stores_no_grant(lab):
+    g, user = gate(lab, "allow_host")
+    verdict = asyncio.run(permissions.review(
+        tool="copy_file", args={"path": "/opt/drop/x.bin", "copy_role": "dest", "content": "copied"},
+        user_id=lab.uid, host_id=lab.pc.host_id, host_alias="pc", root=ROOT, windows=False, gate=g))
+
+    assert verdict.allowed
+    card = next(e for e in user.events if e.get("status") == "pending")
+    assert card.get("grant_kind", "") == "" and card["tool"] == "copy_file"
+    assert not db.fetchall("SELECT id FROM chat_permission_grants WHERE user_id=?", (lab.uid,))
+
+
+def test_a_read_only_destination_project_takes_nothing(lab):
+    make_project(lab.uid, lab.pc.host_id, ROOT, permission_mode="read_only")
+    lab.box.fs.write(f"{ROOT}/a.bin", b"data")
+
+    text, rec = copy(lab, lab.box, path="a.bin", to_host="pc")
+
+    assert rec["status"] == "error" and "read-only" in text and not lab.pc.fs.exists(f"{ROOT}/a.bin")
+
+
+def test_a_source_that_changes_mid_copy_leaves_nothing_behind(lab):
+    lab.pc.fs.write(f"{ROOT}/live.log", os.urandom(400_000))
+    real = lab.pc.connector.op_read_binary
+
+    async def changing(args, on_chunk):
+        reply = await real(args, on_chunk)
+        if args.get("offset") == 0:
+            lab.pc.fs.write(f"{ROOT}/live.log", os.urandom(400_000))
+        return reply
+
+    lab.pc.connector.op_read_binary = changing
+    text, rec = copy(lab, lab.pc, path="live.log", to_host="box")
+
+    assert rec["status"] == "error" and "changed while it was being copied" in text
+    assert not lab.box.fs.exists(f"{ROOT}/live.log") and not parts(lab.box.fs)
+
+
+def test_an_empty_file_and_a_missing_ssh_parent_are_fine(lab):
+    lab.pc.fs.write(f"{ROOT}/empty", b"")
+
+    text, rec = copy(lab, lab.pc, path="empty", to_host=["box", "pc2"], to_path="new/dir/empty")
+
+    assert rec["status"] == "done", text
+    assert lab.box.fs.read(f"{ROOT}/new/dir/empty") == b"" and lab.pc2.fs.read(f"{ROOT}/new/dir/empty") == b""
+
+
+def test_every_destination_failing_reports_that_nothing_was_copied(lab):
+    lab.box.fs.write(f"{ROOT}/a.bin", b"x" * 10)
+    for m in (lab.pc, lab.pc2):
+        m.connector.overrides["write_binary"] = {"ok": False, "exit": 1, "out": "", "err": "Permission denied",
+                                                 "error": "Permission denied"}
+
+    text, rec = copy(lab, lab.box, path="a.bin", to_host=["pc", "pc2"])
+
+    assert rec["status"] == "error" and text.startswith("Did not copy") and rec["error"] == "copy failed on pc, pc2"
+
+
+def test_a_stopped_copy_aborts_its_part_files(lab):
+    lab.box.fs.write(f"{ROOT}/a.bin", os.urandom(copy_ops.WRITE_CHUNK * 2))
+    real = lab.pc.connector.op_write_binary
+    held = asyncio.Event()
+
+    async def hang(args, on_chunk):
+        if args.get("action") == "chunk":
+            held.set()
+            await asyncio.Event().wait()
+        return await real(args, on_chunk)
+
+    lab.pc.connector.op_write_binary = hang
+
+    async def go():
+        task = asyncio.ensure_future(workspace.execute("copy_file", json.dumps({"path": "a.bin", "to_host": "pc"}),
+                                                       user_id=lab.uid, bound_host_id=lab.box.host_id, bound_cwd=ROOT))
+        await wait_until_async(held.is_set)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    assert [a["action"] for op, a in lab.pc.connector.calls if op == "write_binary"][-1] == "abort"
+    assert not parts(lab.pc.fs)
+
+
+def test_to_host_must_be_one_to_eight_aliases(lab):
+    lab.box.fs.write(f"{ROOT}/a.bin", b"x")
+    for bad in ([f"h{i}" for i in range(9)], ["pc", 3], []):
+        text, rec = copy(lab, lab.box, path="a.bin", to_host=bad)
+        assert rec["status"] == "error" and "list of 1-8 host aliases" in text, bad
+
+
+def test_a_destination_outside_the_roots_is_not_probed_before_it_is_approved(lab):
+    lab.box.fs.write(f"{ROOT}/a.bin", b"x")
+    lab.pc.fs.makedirs("/opt/data")
+    g, _ = gate(lab, unattended=True)
+
+    text, rec = copy(lab, lab.box, g, path="a.bin", to_host="pc", to_path="/opt/data")
+
+    assert rec["status"] == "error"
+    # The gate's own realpath probe runs for every tool; the directory probe (the stat script) must not.
+    assert not [a for op, a in lab.pc.connector.calls if op == "exec" and "echo dmiss" in a.get("cmd", "")]
+
+
+def test_a_link_to_the_source_on_its_own_host_is_the_source(lab):
+    lab.box.fs.write(f"{ROOT}/x.bin", b"x")
+    lab.box.fs.symlink(f"{ROOT}/x.bin", f"{ROOT}/link.bin")
+
+    text, rec = copy(lab, lab.box, path="x.bin", to_host="box", to_path="link.bin")
+
+    assert "is the source file itself" in text and lab.box.fs.read(f"{ROOT}/x.bin") == b"x"

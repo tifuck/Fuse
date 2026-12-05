@@ -498,6 +498,19 @@ test('a live tool event keeps the fields a stored trace has: a script and the ca
   assert.equal(m.mergeToolEvent(call, { id: 'r_c1', name: 'grep' }, 'done').parent, 'r');
 });
 
+test('a live copy_file event and its saved trace keep where the file went', () => {
+  reset();
+  const m = merge();
+  const dests = [{ host: 'web1', path: '/srv/www/site.tgz', status: 'done', existed: false },
+    { host: 'web2', path: '/srv/www/site.tgz', status: 'error', error: 'No space left on device' }];
+  const copy = m.mergeToolEvent(m.mergeToolEvent(null, { id: 'c', name: 'copy_file', path: 'site.tgz', to_host: ['web1', 'web2'] }, 'running'),
+    { id: 'c', name: 'copy_file', path: '/srv/app/site.tgz', to_path: '/srv/www/', sha256: 'ab'.repeat(32), dests }, 'error');
+  assert.deepEqual(copy.to_host, ['web1', 'web2'], 'a later event without the field keeps it');
+  assert.deepEqual(copy.dests, dests);
+  const saved = m.persistToolTrace(copy);
+  assert.deepEqual([saved.to_host, saved.to_path, saved.sha256, saved.dests], [['web1', 'web2'], '/srv/www/', 'ab'.repeat(32), dests]);
+});
+
 test('a live artifact event keeps where it is shown, so an inline chart never opens the pane', () => {
   reset();
   const m = merge();

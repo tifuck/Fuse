@@ -381,7 +381,7 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             " A dev server, a watcher or a long build: `run_terminal_command({command, background: true})` in a "
             "snippet, then `monitor`, `get_command_output` or `kill_command` directly."
         ) if shell else ""
-        hidden_names = ("`read_file`, `list_dir`, `grep`, `glob`, `run_terminal_command` and `copy_file`" if shell
+        hidden_names = ("`read_file`, `list_dir`, `grep`, `glob` and `run_terminal_command`" if shell
                         else "`read_file`, `list_dir`, `grep` and `glob`")
         return (
             ("Code mode: `run_code` is your file and shell tool, apart from the direct edits below. Every read, search "
@@ -474,7 +474,8 @@ _EDITS = (
     "changes to one file); `write_file` for new files or intentional full rewrites.\n"
     "- Copy files between hosts with `copy_file`, never scp, sftp or base64 through your context. For more than "
     "one file, and always for large ones, archive first (`tar czf` or `zip`), copy the one archive, then extract "
-    "it on each destination."
+    "it on each destination. Over its 2 GB limit: archive, split the archive into parts (`split -b 1G`), copy the "
+    "parts, rebuild it on each destination (`cat` the parts in order), then unpack it."
 )
 _SHELL = (
     "Shell:\n"

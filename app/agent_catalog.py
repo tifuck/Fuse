@@ -544,7 +544,9 @@ SCHEMAS = {
                 "through Fuse and verified by sha256; up to 2 GB, nothing is stored on Fuse. To transfer more than "
                 "one file, and always for large files, archive and compress them on the source first (tar czf or "
                 "zip), copy the one archive, then extract it on each destination: one compressed stream is much "
-                "faster and keeps the folder layout and permissions. Directories are refused. Each destination "
+                "faster and keeps the folder layout and permissions. Over 2 GB: archive, split the archive into "
+                "parts under 2 GB (split -b 1G), copy the parts, rebuild it on each destination (cat the parts in "
+                "order into one file), then unpack it. Directories are refused. Each destination "
                 "writes a temporary file that replaces the target only once it is complete; the result says per "
                 "host whether it created or overwrote the file, and which destinations failed."
             ),

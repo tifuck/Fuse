@@ -207,7 +207,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall .chat-tool-action { flex: none; min-width: var(--tl-verb) !important; margin-right: 1ch; color: var(--tl-dim) !important; font-weight: 400 !important; text-transform: lowercase; }
   & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--fault) !important; }
   & .chat-console-codecall.is-running > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
-  & .chat-console-codecall:is([data-tool="search_replace"], [data-tool="write_file"]):not(.is-error) > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
+  & .chat-console-codecall:is([data-tool="search_replace"], [data-tool="write_file"], [data-tool="copy_file"]):not(.is-error) > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
   /* Opened, a failed call's error is the red text under it, not the cut copy on its line too. */
   & .chat-console-codecall.is-error:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { display: none; }
   /* A failed script's source: numbered, the lines its trace passed through tinted, what was thrown in red under the line that threw it. */

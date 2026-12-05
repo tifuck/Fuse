@@ -50,7 +50,8 @@ function permQueueCardHtml(rec) {
     // The server clears grant_kind on shell asks no grant could ever cover;
     // artifact and skill asks are answered once. Their caret stays, disabled,
     // so Allow keeps its width from one ask to the next.
-    const ungrantable = (shell && !rec.grant_kind) || copy.once;
+    // A card with nothing to grant (a copy, a write to what runs later, a shell form) offers no Always.
+    const ungrantable = !rec.grant_kind || copy.once;
     // Asks waiting together from one agent's run (a run_code burst) are answered together from here too;
     // the server leaves the ones only the user may answer (denylist, secrets) to their own card.
     const many = rec.batch > 1 && !copy.once;

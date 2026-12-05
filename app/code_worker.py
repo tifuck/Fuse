@@ -86,7 +86,7 @@ for (const name of ["setTimeout", "clearTimeout", "setInterval", "clearInterval"
 globalThis.require = (name) => {
   throw new Error(`require(${JSON.stringify(String(name))}) is not available: run_code is not Node.js. ` +
     "Read files with `const text = await read_file(\"src/app.py\")` (and list_dir, glob, grep, write_file, search_replace, " +
-    "run_terminal_command, sh and $ the same way). %FIX%");
+    "run_terminal_command, copy_file, sh and $ the same way). %FIX%");
 };
 const hidden = (name, value) => Object.defineProperty(globalThis, name, {value, enumerable: false});
 const HELPERS = %HELPERS%;

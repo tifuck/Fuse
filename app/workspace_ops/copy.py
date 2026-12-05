@@ -35,10 +35,14 @@ WRITE_CHUNK = 512 * 1024
 READ_AHEAD = 4
 CALL_S = 60
 COMMIT_S = 300
+ABORT_S = 5
 COPY_DEADLINE_S = 30 * 60
 CONNECTOR_COPY_VERSION = (1, 14, 0)
 _PROGRESS_S = 0.5
 ARCHIVE_HINT = "archive it first (tar czf or zip) and copy the archive"
+SPLIT_HINT = ("archive it if it is not one already (tar czf or zip), split the archive into parts under 2 GB "
+              "(split -b 1G site.tar.gz site.tar.gz.part-), copy the parts, rebuild it on each destination "
+              "(cat site.tar.gz.part-* > site.tar.gz) and unpack it there")
 
 
 def _human(n: int) -> str:
@@ -73,15 +77,9 @@ def dest_raw(path: str, to_path: str, src_windows: bool, dest_windows: bool, ali
             kind = "a Windows" if src_windows else "a Linux/macOS"
             raise WorkspaceError(f"{path} is {kind} path and {alias} is not the same OS: pass to_path")
         raw = raw.replace("/", "\\") if dest_windows else raw.replace("\\", "/")
-    if raw.endswith(("/", "\\")):
+    if raw.endswith(("/", "\\") if dest_windows else "/"):
         raw += _base_name(path, src_windows)
     return raw
-
-
-def _lexical(raw: str, root: str, windows: bool) -> str:
-    if raw.startswith("~") or _absolute(raw, windows):
-        return raw
-    return _paths(windows).join(root or "~", raw)
 
 
 class _Leg:
@@ -95,6 +93,8 @@ class _Leg:
         self.host_id = ws._row_id(row)
         self.root = ws.host_root(row, bound_host_id, bound_cwd)
         self.windows = ws._is_windows_row(row)
+        self.agent = ws._row_get(row, "auth_type") == "agent"
+        self.version = ws._parse_version(ws._row_get(row, "agent_version"))
         self.raw = ""
         self.path = ""
 
@@ -152,7 +152,10 @@ class _AgentSource:
         from .. import workspace as ws
 
         self.limit = ws._BINARY_CHUNK
-        self.first, self.size, self.identity, _ = await self._read(0, self.limit)
+        self.first, self.size, self.identity, eof = await self._read(0, self.limit)
+        want = min(self.limit, self.size)
+        if len(self.first) != want or eof != (want >= self.size):
+            raise WorkspaceError("incomplete connector read")
         return self.size
 
     async def chunks(self):
@@ -286,7 +289,7 @@ class _AgentDest:
         self.opened = False
         with contextlib.suppress(Exception):
             await _agent_op(self.leg, self.user_id, "write_binary",
-                            {"action": "abort", "transfer": self.transfer}, 15)
+                            {"action": "abort", "transfer": self.transfer}, ABORT_S)
 
 
 class _SshDest:
@@ -367,6 +370,16 @@ class _SshDest:
                 with contextlib.suppress(Exception):
                     await self.sftp.chown(self.tmp, uid, gid)
         try:
+            now = await self.sftp.lstat(path)
+        except Exception as exc:
+            if ws._sftp_transport_error(exc):
+                raise
+            if not ws._sftp_missing(exc):
+                raise ws._sftp_error(exc, path, "write") from exc
+            now = None
+        if now is not None and not stat.S_ISREG(now.permissions or 0):
+            raise WorkspaceError(f"{path} changed into a directory or link during the copy; it was not replaced")
+        try:
             await self.sftp.posix_rename(self.tmp, path)
         except asyncssh.SFTPOpUnsupported:
             if self.attrs is not None:
@@ -410,7 +423,7 @@ async def _is_dir(leg: _Leg, user_id, path: str) -> bool:
     """Whether a destination path is an existing directory (best effort, read-only)."""
     from .. import workspace as ws
 
-    if ws._is_agent(user_id, leg.host_id):
+    if leg.agent:
         info = await ws._agent_probe_file(user_id, leg.host_id, path, windows=leg.windows)
         return bool(info) and info.get("kind") == "dir"
     try:
@@ -441,6 +454,8 @@ async def _review(leg: _Leg, user_id, gate, mode, args: dict, *, write: bool) ->
         if not verdict.allowed:
             return "", verdict.detail
         if verdict.root is not None:
+            # Allowed outside the working root: relative targets become absolute first, as for the other tools.
+            ws._relax_paths(args, root, leg.windows, "copy_file")
             root = verdict.root
         resolved = verdict.resolved or ""
     path = ws._confine(args["path"], root, windows=leg.windows)
@@ -451,10 +466,32 @@ async def _review(leg: _Leg, user_id, gate, mode, args: dict, *, write: bool) ->
     return path, ""
 
 
+async def _abort_all(writers) -> None:
+    await asyncio.gather(*(asyncio.wait_for(w.abort(), ABORT_S * 2) for w in writers), return_exceptions=True)
+
+
+async def _cleanup(writers, reader) -> None:
+    await _abort_all(writers)
+    with contextlib.suppress(Exception):
+        await reader.close()
+
+
+async def _same_file(src: _Leg, dest: _Leg, user_id) -> bool:
+    """Whether a destination on the source's host is the source itself (case, ~ and links included)."""
+    from .. import workspace as ws
+
+    norm = (lambda p: ntpath.normcase(ntpath.normpath(p))) if src.windows else posixpath.normpath
+    if norm(src.path) == norm(dest.path):
+        return True
+    with contextlib.suppress(Exception):
+        reals = await ws._realpaths(user_id, src.host_id, [src.path, dest.path])
+        return bool(reals and reals[0] and len(reals) > 1 and norm(reals[0]) == norm(reals[1] or ""))
+    return False
+
+
 def _too_big(path: str, size) -> str:
     what = f" is {_human(size)}" if isinstance(size, int) else " is over 2 GB"
-    return (f"{path}{what}; copy_file copies up to 2 GB. "
-            "Split it (e.g. split -b 1G, then cat the parts back together on the destination)")
+    return f"{path}{what}; copy_file copies up to 2 GB: {SPLIT_HINT}."
 
 
 def _targets(raw) -> list[str]:
@@ -519,19 +556,14 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
         on_started({"name": "copy_file", "status": "running", "host": src.alias, "cwd": src.root,
                     "project_root": src.root, "platform": "windows" if src.windows else "posix",
                     "path": path, "to_host": aliases, **({"to_path": to_path} if to_path else {})})
-    base = _base_name(path, src.windows)
-    for leg in dests:
-        raw = dest_raw(path, to_path, src.windows, leg.windows, leg.alias)
-        if to_path and not to_path.endswith(("/", "\\")):
-            if await _is_dir(leg, user_id, _lexical(raw, leg.root, leg.windows)):
-                raw = _paths(leg.windows).join(raw, base)
-        leg.raw = raw
-
     for leg in [src, *dests]:
-        if ws._is_agent(user_id, leg.host_id) and ws._agent_version(user_id, leg.host_id) < CONNECTOR_COPY_VERSION:
+        if leg.agent and leg.version < CONNECTOR_COPY_VERSION:
             version = ".".join(map(str, CONNECTOR_COPY_VERSION))
             raise WorkspaceError(f"copy_file needs connector {version} or newer on {leg.alias}. "
                                  "It updates itself when idle.")
+    base = _base_name(path, src.windows)
+    for leg in dests:
+        leg.raw = dest_raw(path, to_path, src.windows, leg.windows, leg.alias)
 
     others = sorted({leg.alias for leg in dests if leg.host_id != src.host_id})
     src.path, refusal = await _review(src, user_id, gate, mode, {
@@ -540,19 +572,24 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     }, write=False)
     if refusal:
         raise WorkspaceError(refusal)
+    content = f"(binary file copied here by copy_file from {src.alias}:{src.path})"
     for leg in dests:
         leg.path, refusal = await _review(leg, user_id, gate, mode, {
-            "path": leg.raw, "copy_role": "dest",
-            "content": f"(binary file copied here by copy_file from {src.alias}:{src.path})",
-        }, write=True)
+            "path": leg.raw, "copy_role": "dest", "content": content}, write=True)
+        # An existing directory takes the source's name: probed only once the path is approved, and the file
+        # in it is reviewed on its own (it may be secret-named, or run later).
+        if not refusal and to_path and not to_path.endswith(("/", "\\") if leg.windows else "/") \
+                and await _is_dir(leg, user_id, leg.path):
+            leg.path, refusal = await _review(leg, user_id, gate, mode, {
+                "path": _paths(leg.windows).join(leg.path, base), "copy_role": "dest", "content": content}, write=True)
         if refusal:
             raise WorkspaceError(f"{leg.alias}: {refusal}; nothing was copied")
-        if leg.host_id == src.host_id and _paths(leg.windows).normpath(leg.path) == _paths(src.windows).normpath(src.path):
+        if leg.host_id == src.host_id and await _same_file(src, leg, user_id):
             raise WorkspaceError(f"{leg.alias}:{leg.path} is the source file itself; pass another to_path")
         secret_scan.mark_dirty(user_id, leg.host_id)
 
-    reader = (_AgentSource if ws._is_agent(user_id, src.host_id) else _SshSource)(src, user_id)
-    writers = [(_AgentDest if ws._is_agent(user_id, leg.host_id) else _SshDest)(leg, user_id) for leg in dests]
+    reader = (_AgentSource if src.agent else _SshSource)(src, user_id)
+    writers = [(_AgentDest if leg.agent else _SshDest)(leg, user_id) for leg in dests]
     errors: dict[int, str] = {}
     digest = hashlib.sha256()
     copied = 0
@@ -564,13 +601,16 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
 
             async def each(fn, live):
                 results = await asyncio.gather(*(fn(w) for w in live), return_exceptions=True)
+                failed = []
                 for w, res in zip(live, results):
                     if isinstance(res, asyncio.CancelledError):
                         raise res
                     if isinstance(res, BaseException):
                         errors[id(w)] = res.detail if isinstance(res, WorkspaceError) else (
                             ws._host_failure(res) or (str(res) or res.__class__.__name__, ""))[0]
-                        await w.abort()
+                        failed.append(w)
+                # Together and short: the healthy destinations wait meanwhile, under their connectors' idle limit.
+                await _abort_all(failed)
 
             def live() -> list:
                 return [w for w in writers if id(w) not in errors]
@@ -603,8 +643,13 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
                     raise WorkspaceError(f"read {copied} of {size} bytes from {src.path}; nothing was kept")
                 await each(lambda w: w.commit(size, digest.hexdigest()), live())
     finally:
-        await asyncio.shield(asyncio.gather(*(w.abort() for w in writers), return_exceptions=True))
-        await reader.close()
+        # Part files go and the source closes even when the call is stopped meanwhile.
+        cleanup = asyncio.ensure_future(_cleanup(writers, reader))
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            await asyncio.wait({cleanup}, timeout=ABORT_S * 3)
+            raise
 
     for leg in dests:
         ws.invalidate_agents_cache(user_id, leg.host_id, leg.path)

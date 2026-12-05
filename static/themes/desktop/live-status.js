@@ -24,8 +24,9 @@ function ccThinkingState(msg, phase) {
 function actionText(trace) {
     const live = deps.ccLiveText(trace);
     if (live) return live;
-    const path = (trace.name === "search_replace" || trace.name === "write_file") ? deps.ccPathHint(trace) : "";
-    return path ? `${trace.name === "write_file" ? "Writing" : "Editing"} ${path}` : "";
+    const path = ["search_replace", "write_file", "copy_file"].includes(trace.name) ? deps.ccPathHint(trace) : "";
+    const verb = { write_file: "Writing", copy_file: "Copying" }[trace.name] || "Editing";
+    return path ? `${verb} ${path}` : "";
   }
 
 function ccSpinnerState(status) {

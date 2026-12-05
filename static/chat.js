@@ -635,6 +635,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     glob: "Glob",
     write_file: "Wrote",
     search_replace: "Edited",
+    copy_file: "Copied",
     run_terminal_command: "Shell",
     get_command_output: "Job",
     kill_command: "Kill",

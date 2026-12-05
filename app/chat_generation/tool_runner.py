@@ -54,6 +54,7 @@ _DURATION_SUFFIX_TOOLS = frozenset(
         "glob",
         "write_file",
         "search_replace",
+        "copy_file",
         "web_search",
         "read_url",
         "load_skill",

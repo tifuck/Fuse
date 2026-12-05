@@ -234,7 +234,7 @@ def available() -> bool:
 # The direct tools a code-only agent is not offered: it makes these calls from run_code. search_replace and
 # write_file stay direct: a long edit written as a JavaScript string carries two layers of escaping (JSON, then
 # JavaScript) and fails whole when one slips, where a direct call takes its text as written.
-CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "copy_file")
+CODE_ONLY_HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command")
 
 
 def _instead(only: bool) -> str:
@@ -308,7 +308,8 @@ SCHEMA = {
             "to the background and its result arrives later\n"
             "declare function copy_file(a: {path: string, to_host: string | string[], to_path?: string, host?: string}): "
             "Promise<string>; // copies one file (up to 2 GB) from host to each to_host; receipt with one line per "
-            "destination; throws if any failed. Several or large files: archive them first (tar czf or zip)\n"
+            "destination; throws if any failed. Several or large files: archive them first (tar czf or zip); over 2 GB, split "
+            "the archive (split -b 1G), copy the parts and cat them back together on each destination\n"
             "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, "
             "host?: string, env?: string[], nothrow?: boolean}): Promise<string>; // the output text; throws (exit code, output) unless "
             "the command exits 0 (or nothrow: true), and the code stops there: for steps that must succeed before the next (edit, "

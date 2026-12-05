@@ -421,13 +421,19 @@ read (a connector's `write_binary` op, or SFTP). Each destination writes a
 `.fuse-copy-<id>.part` file beside its target and renames it into place only
 when the size, and on a connector the sha256, matches what was read. A failed,
 cancelled or timed-out copy removes its part files; connectors also drop
-transfers idle for 120 s or left open when their session ends. One failed
+transfers idle for 300 s or left open when their session ends. One failed
 destination does not stop the others; the call then ends in error, so the step
 gate holds later changes. Directories are refused: the tool description and
 the coding prompt tell the model to archive several or large files first
-(`tar czf` / `zip`) and copy the one archive.
+(`tar czf` / `zip`) and copy the one archive, and over 2 GiB to archive,
+split (`split -b 1G`), copy the parts, rebuild them with `cat` and unpack.
+A destination `to_path` naming an existing directory keeps the source's file
+name: it is probed only after the path was approved, and the file in it is
+reviewed again on its own.
 
-Connector endpoints need connector 1.14.0 (`CONNECTOR_COPY_VERSION`). It runs in
+Connector endpoints need connector 1.14.0 (`CONNECTOR_COPY_VERSION`). It is
+offered directly in code-only mode too (not in `CODE_ONLY_HIDDEN`): a large copy
+can outlast run_code's 10-minute limit. It runs in
 the foreground with live progress (`COPY_DEADLINE_S`, 30 minutes) and is no
 command job. In a step it orders against every host, as `run_code` does
 (`tool_runner._ALL_HOSTS`, `code_mode` forces its host to `""`), so an

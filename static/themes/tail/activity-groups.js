@@ -25,6 +25,10 @@ function ccTurnLineHtml(msg, latest) {
         if (trace.kind !== "not_run" && (p.failed || (trace.name === "run_terminal_command" && p.state === "warning" &&
           deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError))) failed += 1;
       }
+      if (trace.name === "copy_file") {
+        // Each host that took the file is a changed file, with no line counts.
+        (trace.dests || []).forEach((dest) => { if (dest?.status === "done") files.add(`${dest.host}:${dest.path}`); });
+      }
       if (!p.failed && (trace.name === "search_replace" || trace.name === "write_file")) {
         const counts = deps.consoleEditCounts(trace);
         files.add(String(trace.path || trace.id));
