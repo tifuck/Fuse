@@ -367,7 +367,7 @@ SCHEMA = {
                 },
                 "timeout": {
                     "type": "integer",
-                    "description": "Milliseconds: default 300000 (5 min), max 600000; then the code moves to the background.",
+                    "description": "Milliseconds.",
                 },
                 "background": {
                     "type": "boolean",
@@ -447,6 +447,11 @@ def _only_description(text: str) -> str:
     steer = "// a non-zero exit does not throw;"
     assert tools.count(steer) == 1
     tools = tools.replace(steer, "// for background: true (other commands: $ or sh); a non-zero exit does not throw;")
+    # The opening says that what the code logs comes back.
+    echo = " console.log output comes back too."
+    assert calls.count(echo) == 1
+    calls = calls.replace(echo, "")
+    names = calls.index(" Names the code defines at its top level")
     return ("Your file and shell work in this chat: a JavaScript snippet in a REPL that lasts the chat, where every "
             "function below makes a real, permission-checked tool call; only what the snippet returns, and what it "
             "logs, comes back to you.\n" + rules.rstrip() + "\n" + _HELPERS_FULL + tools + "." + calls[names:])

@@ -338,16 +338,16 @@ _CODE_KEEP = (
     "- Name and keep it once: put a repeated path, host or helper function in a top-level `const` "
     "(`const SVC = \"…\"`), and keep read text in top-level variables. Later snippets reuse those names directly; when "
     "querying held data, ask every remaining question in one snippet (with your next calls if you have them), not "
-    "one slice a step. `preview(out, 2000)` shows the start of a long output without taking all of it into your "
-    "context.\n"
+    "one slice a step."
 )
+_CODE_PREVIEW = " `preview(out, 2000)` shows the start of a long output without taking all of it into your context."
 # A code-only agent's edits (2026-11-30): a long edit written as a JavaScript string carries two layers of
 # escaping (JSON, then JavaScript) and fails whole when one slips; a direct call takes its text as written.
 _CODE_EDITS = (
     "- Edits: a long or literal edit (a block of code; text with quotes, backslashes, backticks or `${`) and a new "
     "file go as a direct `search_replace` or `write_file` call: its text is sent as written, with no JavaScript "
     "string to escape. Short edits, and edits computed from what the code read or repeated across files, go in the "
-    "snippet: `edit()`, `replaceLines()` (lines by number, without writing the old text out) or `write()`.\n"
+    "snippet: `edit()`, `replaceLines()` or `write()`.\n"
 )
 _CODE_HOW = (
     "- Code cannot do: monitor, get_command_output, kill_command, artifacts, todo_write, scratch, skills.\n"
@@ -355,9 +355,9 @@ _CODE_HOW = (
     "you, while one used inline (in a string, a template or another call's arguments) needs `await`. The code is "
     "JavaScript whatever the project is written in: run the project's own tools (pytest, cargo, go test, npm) with "
     "`sh` or `$`. Line numbers "
-    "come from grep, or are the index + 1 after splitting a file's text. read_file on a picture (png, jpg, webp, gif) "
-    "shows it to you with the snippet's result. "
+    "come from grep, or are the index + 1 after splitting a file's text. "
 )
+_CODE_PICTURE = "read_file on a picture (png, jpg, webp, gif) shows it to you with the snippet's result. "
 # Small models copy the example nearly token for token (tool-choice eval, 2026-12-05), so it shows what the rules
 # ask for: a path and a helper named once, a wide read kept, and a second snippet that reuses the names while it
 # does the next work. Its names differ from the eval's own seeds (scripts/qa/tool_choice.py reuse-names).
@@ -422,13 +422,12 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
             f"{hidden_names} are not in your tool list and calling them directly fails — call them inside `run_code`, "
             "e.g. `run_code({code: 'await list_dir({path: \".\", depth: 2})', description: 'List project layout'})`. "
             "Pictures (png, jpg, webp, gif) also go through `await read_file(path)` inside `run_code`, never a direct "
-            "`read_file` call. Only what a snippet returns comes back to you. Each call is still permission-checked "
-            "and shown to the user.\n"
+            "`read_file` call.\n"
             + _CODE_COST
-            + "- One snippet per decision, not per call: put every read, search and command the next decision may "
-            "need into the snippet you are writing, and read wider than strictly needed rather than coming back for "
+            + "- One snippet per decision, not per call: read wider than strictly needed rather than coming back for "
             f"more. A snippet with one call is fine when its output alone decides everything after it.{serve}{ahead}\n"
-            + (_CODE_EDITS if writes else "") + _CODE_KEEP + _CODE_HOW + _CODE_EXAMPLE
+            # What the code-only description already says (how preview and a picture's read work) is left to it.
+            + (_CODE_EDITS if writes else "") + _CODE_KEEP + "\n" + _CODE_HOW + _CODE_EXAMPLE
             + (_CODE_EXAMPLE_NEXT if writes else _CODE_EXAMPLE_NEXT_READ)
         )
     whole = "the whole result and a command's exit code" if shell else "the whole result"
@@ -459,7 +458,8 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
         f"{ahead}"
         "  - Several whole results with no code needed between them can also go as direct calls in one step.\n"
         f"- A snippet suits: {uses}\n"
-        + _CODE_KEEP + _CODE_HOW + _CODE_EXAMPLE + (_CODE_EXAMPLE_NEXT if writes else _CODE_EXAMPLE_NEXT_READ)
+        + _CODE_KEEP + _CODE_PREVIEW + "\n" + _CODE_HOW + _CODE_PICTURE + _CODE_EXAMPLE
+        + (_CODE_EXAMPLE_NEXT if writes else _CODE_EXAMPLE_NEXT_READ)
         + f"  Not a snippet: when one call's output alone decides where you look next, make it one direct {direct}."
     )
 
