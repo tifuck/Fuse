@@ -1142,7 +1142,39 @@ def history_thread() -> list[dict]:
     return messages
 
 
+COMPACT_SUMMARY = """<summary>
+1. Primary Request and Intent:
+   The user wants the nightly backup job on the demo box moved from cron to a systemd timer, with the old crontab line removed.
+
+2. Files and Code Sections:
+   - /srv/demo/ops/backup.sh: the job itself; unchanged.
+   - /etc/systemd/system/demo-backup.timer: new, `OnCalendar=*-*-* 02:30`.
+
+3. Pending Tasks:
+   - Remove the crontab line once the timer has run once.
+
+4. Optional Next Step:
+   Check `systemctl list-timers demo-backup.timer` after 02:30.
+</summary>"""
+
+
+def compacted_thread() -> list[dict]:
+    """A chat compacted after its fourth message: the view starts at the handoff (COMPACT_SUMMARY, set as its
+    checkpoint by _seed), and the rows before it are not drawn."""
+    return [
+        user("Move the nightly backup on the demo box from cron to a systemd timer.", id="qa-cut-1"),
+        reply("Reading the crontab and the backup script first.", tool("run_terminal_command", command="crontab -l", preview="30 2 * * * /srv/demo/ops/backup.sh"),
+              "The job runs at 02:30 from cron.", minutes_ago=200, elapsed_s=14, id="qa-cut-2"),
+        user("Use the same time. Keep the script as it is.", id="qa-cut-3"),
+        reply("Added demo-backup.service and demo-backup.timer and enabled the timer.", minutes_ago=190, elapsed_s=31, id="qa-cut-4"),
+        user("Did the timer get picked up?", id="qa-cut-5"),
+        reply("Yes: `systemctl list-timers` shows demo-backup.timer next at 02:30. The crontab line goes once it has run.",
+              minutes_ago=20, elapsed_s=9, id="qa-cut-6"),
+    ]
+
+
 THREADS = [
+    ("QA · Compacted", compacted_thread),
     ("QA · Long history", history_thread),
     ("QA · Long markdown", lambda: [user("Why did the background command never report back?"), reply(MARKDOWN, minutes_ago=300, elapsed_s=48)]),
     ("QA · Titled fence", lambda: [user("```📦 Release notes: v2.1 ships Friday for every plan\nThe new dashboard is live for everyone.\n\n📅 Rollout: Friday, 09:00 UTC\n⏳ Old dashboard: until the end of the month\n\nHow to try it:\nSign in again.\nOpen Settings and pick the new layout.\n\n🔗 https://example.invalid/notes @team\n```\n\nCan you check what this release changes for our setup? A fence with a title on its opener."), reply("A titled fence: the opener's words name the block.", minutes_ago=30, elapsed_s=3)]),
@@ -1217,6 +1249,13 @@ def _seed(uid: int) -> list[str]:
             messages = build()
         made = chat_threads.create_thread(uid, model=MODEL, title=title, messages=messages)
         pk = chat_threads.resolve_thread_pk(uid, made["id"])
+        if build is compacted_thread:
+            from app import context_compact as ctxmod
+
+            checkpoint = ctxmod.make_checkpoint(summary=COMPACT_SUMMARY, through_message_id="qa-cut-4", strategy="summarize",
+                                                trigger="manual", tokens_before=96_000, tokens_after=3_100)
+            db.execute("UPDATE chat_threads SET compaction=? WHERE id=?",
+                       (ctxmod.dump_state(ctxmod.append_checkpoint({}, checkpoint)), pk))
         if build is artifacts_thread:
             artifacts.update(uid, art, html=ARTIFACT_V2, thread_id=pk)
         titles.append(title)
