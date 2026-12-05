@@ -148,6 +148,21 @@ def test_boot_compaction_holds_the_new_request_out_of_the_summary_and_the_next_t
     assert f"{OLD} part 0" not in later
 
 
+def test_a_compacting_reply_opens_with_the_handoff_the_model_reads(fresh_db, meter_settings):
+    uid = make_user()
+    thread = _long_chat(uid)
+    _set_window(uid, thread["id"], 3_000)
+
+    with patch.object(chat_runtime, "summarize_conversation", new=AsyncMock(return_value="SUMMARY: boot handoff")), \
+            fake_provider(text_frames("ok")):
+        _, run = run_async(run_turn(uid, "carry on", thread=chats.get_thread(uid, thread["id"])))
+
+    reply = next(m for m in chats.get_thread(uid, thread["id"])["messages"] if m["id"] == run["message_id"])
+    marker = reply["segments"][0]
+    assert marker["type"] == "marker" and marker["kind"] == "compaction"
+    assert marker["summary"].startswith(context_compact.COMPACT_PREAMBLE) and "SUMMARY: boot handoff" in marker["summary"]
+
+
 def test_a_durable_twin_of_a_boot_checkpoint_stops_before_the_held_request():
     rows = []
     for n in range(4):
