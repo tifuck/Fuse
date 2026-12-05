@@ -123,6 +123,14 @@ test('the palette comes from the theme tokens, with a dark or light set for the 
   assert.equal(cssColorHex('oklch(0.5 0.1 200)'), '');
 });
 
+test('the select view gets the buffer as text: wrapped lines joined, trailing blank rows dropped', async () => {
+  const { screenText } = await core();
+  const rows = [['$ echo a-long-comma', false], ['nd', true], ['', false], ['out  ', false], ['', false], ['', false]];
+  const buffer = { length: rows.length + 1, getLine: (i) => rows[i] && { isWrapped: rows[i][1], translateToString: (trim) => (trim ? rows[i][0].trimEnd() : rows[i][0]) } };
+  assert.equal(screenText(buffer), '$ echo a-long-command\n\nout');
+  assert.equal(screenText({ length: 0, getLine: () => undefined }), '');
+});
+
 test('only http(s) links open; any paste with a line break asks first', async () => {
   const { safeLink, pasteNeedsConfirm } = await core();
   assert.equal(safeLink('https://example.com/a?b=1'), 'https://example.com/a?b=1');

@@ -6,7 +6,7 @@ import { keySequence, modifierOff, spendModifier, tapModifier, withModifiers } f
 
 const TOP = {
   a: [["esc", "Esc"], ["|", "|"], ["~", "~"], ["/", "/"], ["-", "-"], ["up", "↑", "Up"], ["page", "›", "More keys"]],
-  b: [["home", "Home"], ["end", "End"], ["pgup", "PgUp", "Page up"], ["pgdn", "PgDn", "Page down"], ["paste", "Paste"], ["up", "↑", "Up"], ["page", "‹", "Back"]],
+  b: [["home", "Home"], ["end", "End"], ["pgup", "PgUp", "Page up"], ["pgdn", "PgDn", "Page down"], ["select", "Copy", "Select text to copy"], ["paste", "Paste"], ["page", "‹", "Back"]],
 };
 const BOTTOM = [["tab", "Tab"], ["ctrl", "Ctrl"], ["alt", "Alt"], ["left", "←", "Left"], ["down", "↓", "Down"], ["right", "→", "Right"], ["keyboard", "⌨", "Hide keyboard"]];
 
@@ -75,6 +75,7 @@ export function createKeyBar(bar, deps) {
     if (name === "page") { page = page === "a" ? "b" : "a"; render(); return; }
     if (name === "keyboard") { deps.toggleKeyboard(); return; }
     if (name === "paste") { deps.paste(); return; }
+    if (name === "select") { deps.select(); return; }
     const session = deps.session();
     if (!session) return;
     session.input(keySequence(name, { ...armed(), appCursor: session.term.modes.applicationCursorKeysMode }));

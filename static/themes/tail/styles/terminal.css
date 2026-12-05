@@ -65,6 +65,12 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .term-note-btn { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; background: none; color: var(--mist); font: inherit; cursor: pointer; }
   & .term-note-btn:hover { background: var(--tl-soft); }
   & .term-note-btn:first-child { border-color: var(--tl-ac); color: var(--tl-ac); }
+  /* Touch select view (static/chat/terminal.js): the screen as plain text, selected and copied the system's way. */
+  & .term-select { position: absolute; z-index: 5; inset: 0; display: flex; flex-direction: column; background: var(--term-bg); }
+  & .term-select-text { flex: 1; min-height: 0; margin: 0; padding: 6px 10px; overflow: auto; overscroll-behavior: contain; color: var(--term-fg); font: 13px/1.3 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; outline: 0; }
+  & .term-select-bar { flex: none; display: flex; gap: 6px; padding: 6px; border-top: 1px solid var(--line); }
+  & .term-select-bar .term-note-btn { height: 40px; padding: 0 14px; }
+  & .term-select-bar .term-note-btn:last-child { margin-left: auto; }
   & .term-empty { position: absolute; inset: 0; overflow: auto; padding: 14px 16px; }
   & .term-empty-title { margin: 0 0 6px 10px; color: var(--mute); }
   & .term-empty .term-choices { max-width: 30rem; }
