@@ -349,7 +349,7 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
     }
     SSL *ssl = SSL_new(s_ctx);
     /* As tls_connect: an unchecked hostname is refused, never accepted.
-     * Only the groups browsers lead with: some sites (Yahoo search) answer
+     * Classic groups only: some sites (Yahoo search) answer
      * OpenSSL 3.5's default post-quantum hybrid key share with HTTP 500. */
     if (!ssl || SSL_set_fd(ssl, fd) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1 ||
         SSL_set1_host(ssl, host) != 1 || SSL_set1_groups_list(ssl, "X25519:P-256:P-384") != 1)
