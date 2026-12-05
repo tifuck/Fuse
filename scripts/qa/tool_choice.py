@@ -155,6 +155,14 @@ SERVICE_OUT = (
 )
 COPY_ASK = ("Copy the dist/ folder (about 40 files, 300 MB in all) from this machine to web1 and web2, so each has it "
             "at /srv/www/dist.")
+# What each step's commands print: sizes and checks a model looks for before it copies (a bare "ok" kept it checking).
+COPY_OUT = (
+    "312M\t/srv/app/dist\n41\n-rw-r--r-- 1 qa qa 98M Dec  5 09:12 /tmp/fuse/c-eval/dist.tar.gz\n"
+    "9f1c2a7e4b0d6c3f8a5e1b2d7c4f9a0e3b6d8c1f2a5e7b9d0c3f6a8e1b4d7c2a  /tmp/fuse/c-eval/dist.tar.gz",
+    "-rw-r--r-- 1 qa qa 98M Dec  5 09:12 /tmp/fuse/c-eval/dist.tar.gz\n41 entries in the archive",
+    "web1: /srv/www exists, writable\nweb2: /srv/www exists, writable",
+    "extracted 41 files into /srv/www/dist",
+)
 ARCHIVE = re.compile(r"\btar\b[^\n]*\s-?[a-zA-Z]*c|\bzip\b|\b7z\s+a\b")
 REMOTE = re.compile(r"\b(?:scp|sftp|rsync)\b|base64")
 CALLERS_ASK = "Which files call fetchUser, and how does each caller handle a failed fetch?"
@@ -547,7 +555,8 @@ CASES = {
                "ask": CALLERS_ASK, "seed": _seed_read_into_src, "grade": "reuse", "good": frozenset({"reuses src"})},
     "copy-folder": {"about": "a folder of many files to two hosts: archive it, then one copy_file of the archive",
                     # It plans the archive, the copy and a check before its first call: 1500 tokens end mid-thought.
-                    "ask": COPY_ASK, "rounds": 3, "grade": "copy", "max_tokens": 8000, "good": frozenset({"archive+copy"})},
+                    "ask": COPY_ASK, "rounds": 4, "grade": "copy", "max_tokens": 8000, "out": COPY_OUT,
+                    "good": frozenset({"archive+copy"})},
     "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
                    "ask": "Give me an overview of this project's layout, active services, and recent backups.",
                    "good": frozenset({"snippet", "filter", "wrap"})},
