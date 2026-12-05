@@ -447,9 +447,10 @@ async function clickIn(api, value) {
 
 // --rclick, --drag, --hold, --tap, --swipe, --clip, --edit: what selecting, a
 // context menu and the clipboard need. 'CSS|x,y' aims at a point of the
-// element, as fractions of its box (default its middle).
+// element, as fractions of its box (default its middle); 'shift:CSS' holds
+// Shift for a right-click or a drag.
 async function pointsOf(api, value, flag, count = 1) {
-  const [css, at = ''] = String(value).split('|');
+  const [css, at = ''] = String(value).replace(/^shift:/, '').split('|');
   const nums = at.split(',').filter(Boolean).map(Number);
   if (nums.some((n) => !(n >= 0 && n <= 1)) || (nums.length && nums.length !== 2 * count)) {
     api.bad(`${flag} takes 'CSS' or 'CSS|${Array(count).fill('x,y').join(',')}' with fractions from 0 to 1`);
@@ -474,8 +475,10 @@ async function menuResult(api) {
   await api.sleep(150);
   console.log(JSON.stringify(await api.run('window.__qaMenu') || { menu: 'none: no contextmenu event' }));
 }
+const shiftOf = (value) => (String(value).startsWith('shift:') ? { modifiers: 8 } : {});
 async function rightClick(api, value) {
-  const [point] = await pointsOf(api, value, '--rclick');
+  const [at] = await pointsOf(api, value, '--rclick');
+  const point = { ...at, ...shiftOf(value) };
   await api.run(MENU_PROBE);
   await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
   await api.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', buttons: 2, clickCount: 1 });
@@ -483,11 +486,11 @@ async function rightClick(api, value) {
   await menuResult(api);
 }
 async function drag(api, value) {
-  const [from, to] = await pointsOf(api, String(value).includes('|') ? value : `${value}|0.1,0.5,0.9,0.5`, '--drag', 2);
+  const [from, to] = (await pointsOf(api, String(value).includes('|') ? value : `${value}|0.1,0.5,0.9,0.5`, '--drag', 2)).map((at) => ({ ...at, ...shiftOf(value) }));
   await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...from });
   await api.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
   for (let i = 1; i <= 8; i += 1) {
-    await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8, button: 'left', buttons: 1 });
+    await api.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...shiftOf(value), x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8, button: 'left', buttons: 1 });
   }
   await api.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
 }

@@ -107,6 +107,24 @@
 //   --click-in 'FRAME|CSS'  click CSS inside a frame (an artifact page, e.g.
 //                       '.chat-artifact-inline-frame|.cx-use'); page script
 //                       cannot reach into one
+//   --rclick CSS        right-click it and print what a menu would hold, since
+//                       headless Chromium draws none: {menu: "page" (the
+//                       page drew its own) | "browser" (the browser's, or
+//                       Fuse Desktop's: Paste when field, Copy when there
+//                       is a selection), on, field, selection}
+//   --drag 'CSS|x,y,x,y'  press, move and release the mouse between two
+//                       points of the element (fractions of its box; with no
+//                       points, across its middle): selects text. For
+//                       --rclick, --hold and --tap 'CSS|x,y' is one point;
+//                       'shift:CSS' holds Shift for --rclick and --drag
+//   --hold CSS          with --touch: a finger held 900 ms; prints as --rclick
+//   --tap CSS           with --touch: a finger tap
+//   --swipe 'CSS|x,y,x,y'  with --touch: a finger moved between two points
+//   --clip TEXT         let the page use the clipboard, and put TEXT on it
+//                       ('' only allows). Read it back with --eval
+//                       'navigator.clipboard.readText()'
+//   --edit NAME         copy, cut, paste or all (select all) on whatever has
+//                       the focus, as a menu's Copy or Paste would
 //   --hover CSS         move the pointer onto it
 //   --type TEXT         type into whatever has focus (click it first)
 //   --key KEY           Enter, Escape, Tab, ArrowDown, a, Control+k ...
