@@ -86,6 +86,43 @@ def test_a_bad_hello_is_refused_without_registering(box, first, close_code, auth
         assert (ws.sent[0]["t"], ws.sent[0].get("code")) == ("hello_err", "auth")
 
 
+def test_a_removed_machines_token_is_refused_as_revoked_a_disabled_ones_is_not(box):
+    uid, hid, token = box
+    hosts.patch_host(uid, hid, {"disabled": True})
+    ws = ConnectorWS(_hello(token))
+    run_async(agent_hub.handle_socket(ws, hello_timeout=1))
+    assert ws.sent[0]["code"] == "auth" and "revoked" not in ws.sent[0]
+    hosts.delete_host(uid, hid)
+    ws = ConnectorWS(_hello(token))
+    run_async(agent_hub.handle_socket(ws, hello_timeout=1))
+    assert (ws.sent[0]["t"], ws.sent[0]["code"], ws.sent[0]["revoked"]) == ("hello_err", "auth", True)
+
+
+def test_a_reused_pairing_leaves_the_live_connector_alone_and_survives_a_lost_reply(box):
+    uid, hid, token = box
+
+    class LostReply(ConnectorWS):
+        async def send_json(self, obj):
+            if obj.get("t") == "hello_ok":
+                raise OSError("gone")
+            await super().send_json(obj)
+
+    async def body():
+        live, task = await _connect(uid, hid, token)
+        pairing = hosts.mint_pairing(uid)
+        ws = ConnectorWS({"v": 1, "t": "hello", "code": pairing["code"], "have": [token], "hostname": "box"})
+        await agent_hub.handle_socket(ws)
+        assert ws.sent[0]["token"] == token and ws.closed
+        assert agent_hub._conns[(uid, hid)]["ws"] is live  # not replaced
+        lost = LostReply({"v": 1, "t": "hello", "code": hosts.mint_pairing(uid)["code"], "have": [token]})
+        with pytest.raises(OSError):
+            await agent_hub.handle_socket(lost)
+        await _hang_up(live, task)
+
+    run_async(body())
+    assert int(hosts.host_by_device_token(token)["id"]) == hid  # the machine was kept
+
+
 def test_a_disabled_host_is_refused_at_hello(box):
     uid, hid, token = box
     hosts.patch_host(uid, hid, {"disabled": True})

@@ -705,13 +705,16 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
         await ws.close(code=4400)
         return
     try:
-        user_id, host_id, alias, minted = await _hello(msg)
+        user_id, host_id, alias, minted, paired = await _hello(msg)
     except HostError as exc:
         err = {"v": 1, "t": "hello_err", "error": exc.detail}
         if exc.status_code == 401:
             # Connectors back off slowly on auth failures; the code spares
             # them guessing from the wording.
             err["code"] = "auth"
+        if getattr(exc, "revoked", False):
+            # No machine has this token any more: the connector may forget it.
+            err["revoked"] = True
         try:
             await ws.send_json(err)
         except Exception:
@@ -721,17 +724,31 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
     hello_ok = {"v": 1, "t": "hello_ok", "host_id": host_id, "alias": alias}
     if minted:
         hello_ok["token"] = minted
+    if paired.get("dead"):
+        hello_ok["dead"] = paired["dead"]
     try:
         await ws.send_json(hello_ok)
     except Exception:
-        if minted:
+        code = str(msg.get("code") or "")
+        if paired.get("reused"):
+            # The machine existed before this pairing: keep it, reopen the code.
+            try:
+                await asyncio.to_thread(hosts.reopen_pairing, user_id, code)
+            except Exception:
+                logger.exception("Could not reopen pairing for host %s", host_id)
+        elif minted:
             # hello_ok carried the only copy of the device token: undo the
             # pairing so the connector can retry with the same install code.
             try:
-                await asyncio.to_thread(hosts.undo_pairing, user_id, host_id, str(msg.get("code") or ""))
+                await asyncio.to_thread(hosts.undo_pairing, user_id, host_id, code)
             except Exception:
                 logger.exception("Could not undo pairing for host %s", host_id)
         raise
+    if paired.get("reused"):
+        # This account already had the machine and its connector is likely
+        # online: the installer's one-shot socket must not replace that one.
+        await ws.close()
+        return
     key = (int(user_id), int(host_id))
     inst = str(msg.get("inst") or "")[:64]
     version = str(msg.get("ver") or msg.get("version") or "")
@@ -910,7 +927,7 @@ async def _after_hello(user_id: int, host_id: int, msg: dict) -> None:
         logger.exception("enable coding after agent hello failed")
 
 
-async def _hello(msg: dict) -> tuple[int, int, str, str]:
+async def _hello(msg: dict) -> tuple[int, int, str, str, dict]:
     code = str(msg.get("code") or "").strip()
     token = str(msg.get("token") or "").strip()
     meta = {
@@ -921,11 +938,13 @@ async def _hello(msg: dict) -> tuple[int, int, str, str]:
         "arch": msg.get("arch") or "",
     }
     if code:
-        view, minted = await asyncio.to_thread(hosts.redeem_pairing, code, meta)
-        return int(view["user_id"]), int(view["id"]), view["alias"], minted
+        view, minted = await asyncio.to_thread(hosts.redeem_pairing, code, meta, msg.get("have"))
+        return int(view["user_id"]), int(view["id"]), view["alias"], minted, view
     if token:
         row = await asyncio.to_thread(hosts.host_by_device_token, token)
         if row is None:
-            raise AgentError("invalid token", 401)
-        return int(row["user_id"]), int(row["id"]), row["alias"], ""
+            exc = AgentError("invalid token", 401)
+            exc.revoked = not await asyncio.to_thread(hosts.device_token_known, token)
+            raise exc
+        return int(row["user_id"]), int(row["id"]), row["alias"], "", {}
     raise AgentError("install code or token required", 401)

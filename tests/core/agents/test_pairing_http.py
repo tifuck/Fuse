@@ -116,6 +116,39 @@ def test_an_undone_pairing_reopens_the_code(fresh_db):
     assert [h["id"] for h in hosts.list_bundle(uid)["hosts"]] == [again["id"]]
 
 
+def test_a_second_account_pairs_beside_the_first_and_a_reinstall_reuses_its_machine(fresh_db):
+    uid, other = quick_user(), quick_user("other@core.test")
+    first, first_token = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "box"})
+    # Another account installs on the same machine, which already holds uid's token.
+    second, second_token = hosts.redeem_pairing(hosts.mint_pairing(other)["code"], {"hostname": "box"},
+                                                [first_token])
+    assert second["user_id"] == other and second_token not in (first_token, "")
+    assert "reused" not in second and second["dead"] == []
+    assert int(hosts.host_by_device_token(first_token)["id"]) == first["id"]
+    # uid installs again: its own machine comes back, nothing new is created.
+    pairing = hosts.mint_pairing(uid)
+    again, token = hosts.redeem_pairing(pairing["code"], {"hostname": "box"}, [second_token, first_token])
+    assert (again["reused"], again["id"], token) == (True, first["id"], first_token)
+    assert len(hosts.list_bundle(uid)["hosts"]) == 1 and hosts.list_pending_pairings(uid) == []
+    with pytest.raises(HostError):
+        hosts.redeem_pairing(pairing["code"], {}, [first_token])  # still single-use
+    hosts.reopen_pairing(uid, pairing["code"])
+    assert hosts.redeem_pairing(pairing["code"], {}, [first_token])[0]["reused"]
+
+
+def test_pairing_reports_held_tokens_whose_machine_was_removed(fresh_db):
+    uid = quick_user()
+    gone, gone_token = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "a"})
+    off, off_token = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "b"})
+    hosts.delete_host(uid, gone["id"])
+    hosts.patch_host(uid, off["id"], {"disabled": True})
+    view, token = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "c"},
+                                       [gone_token, off_token, "not-a-token", 7])
+    # Removed: dead. Disabled: neither dead nor reused (it may come back).
+    assert view["dead"] == [gone_token] and "reused" not in view and token not in (gone_token, off_token)
+    assert not hosts.device_token_known(gone_token) and hosts.device_token_known(off_token)
+
+
 def test_a_connector_host_has_no_ssh_secret_and_is_refused_when_disabled(fresh_db):
     import asyncio
     import json
@@ -295,7 +328,8 @@ def test_disabling_or_deleting_a_machine_drops_its_live_connector(fresh_db, acti
             else:
                 res = client.delete(f"/hosts/{hid}")
             assert res.status_code == 200, res.text
-            assert ws.receive_json() == {"v": 1, "t": "bye", "reason": "disabled"}
+            reason = "disabled" if action == "disable" else "removed"
+            assert ws.receive_json() == {"v": 1, "t": "bye", "reason": reason}
         assert not agent_hub.is_online(uid, hid)
         assert _locked_out(client, token) == 4401
 
