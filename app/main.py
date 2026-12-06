@@ -179,6 +179,19 @@ class WorkerLock:
                 pass
 
 
+# Up this long, the release counts as healthy: scripts/upgrade_db drops what no
+# code uses only once the release a rollback would restart was recorded so.
+HEALTHY_AFTER = 600
+
+
+async def _healthy_marker():
+    await asyncio.sleep(HEALTHY_AFTER)
+    try:
+        await asyncio.to_thread(changelog.record_healthy)
+    except Exception:
+        logger.exception("Could not record this release as healthy")
+
+
 async def _update_check_loop():
     while True:
         try:
@@ -393,6 +406,7 @@ async def lifespan(app: FastAPI):
         recap_task = asyncio.create_task(chat_recaps.loop(), name="fuse-recaps")
         title_task = asyncio.create_task(chat_titles.loop(), name="fuse-titles")
         update_task = asyncio.create_task(_update_check_loop(), name="fuse-update-check")
+        healthy_task = asyncio.create_task(_healthy_marker(), name="fuse-healthy-marker")
         from . import zai_start
 
         zai_task = asyncio.create_task(zai_start.loop(), name="fuse-zai-start")
@@ -416,6 +430,9 @@ async def lifespan(app: FastAPI):
         if "update_task" in locals():
             update_task.cancel()
             await asyncio.gather(update_task, return_exceptions=True)
+        if "healthy_task" in locals():
+            healthy_task.cancel()
+            await asyncio.gather(healthy_task, return_exceptions=True)
         if "zai_task" in locals():
             zai_task.cancel()
             await asyncio.gather(zai_task, return_exceptions=True)

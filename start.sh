@@ -20,6 +20,18 @@ fi
 # stay resident for the life of the process. Two arenas and a fixed 1 MiB
 # threshold hand large blocks back to the OS when they are freed.
 export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.arena_max=2:glibc.malloc.mmap_threshold=1048576}"
+# Bring the database to this tree's schema before serving (scripts/upgrade_db.py).
+# 78 is a problem a restart cannot fix: the systemd unit does not restart on
+# it (RestartPreventExitStatus); elsewhere (Docker) wait before exiting so a
+# restart policy does not retry it in a tight loop.
+status=0
+python -m scripts.upgrade_db || status=$?
+if [ "$status" -ne 0 ]; then
+  if [ "$status" -eq 78 ] && [ -z "${INVOCATION_ID:-}" ]; then
+    sleep 60
+  fi
+  exit "$status"
+fi
 exec python -m uvicorn app.main:app \
   --host "${HOST:-0.0.0.0}" \
   --port "${PORT:-8088}" \
