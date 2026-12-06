@@ -29,7 +29,7 @@ func xferCall(t *testing.T, action, tid string, fields map[string]any) (map[stri
 	if err := json.Unmarshal(b, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	return writeBinary(parsed)
+	return writeBinary(nil, parsed)
 }
 
 func xferOK(t *testing.T, action, tid string, fields map[string]any) map[string]any {
@@ -58,7 +58,7 @@ func partExists(dir, tid string) bool {
 }
 
 func TestWriteBinary(t *testing.T) {
-	defer xferAbortAll()
+	defer xferAbortAll(nil)
 	dir := t.TempDir()
 	data := make([]byte, 70000)
 	for i := range data {
@@ -191,7 +191,7 @@ func TestWriteBinary(t *testing.T) {
 		xferOK(t, "open", id, map[string]any{"path": filepath.Join(dir, id), "size": 1})
 	}
 	xferFails(t, "open", ids[xferMax], map[string]any{"path": filepath.Join(dir, "over"), "size": 1}, "too many open transfers")
-	xferAbortAll()
+	xferAbortAll(nil)
 	for _, id := range ids[:xferMax] {
 		if partExists(dir, id) {
 			t.Fatal("abort all left", id)
@@ -215,7 +215,7 @@ func TestWriteBinary(t *testing.T) {
 }
 
 func TestWriteBinaryEdges(t *testing.T) {
-	defer xferAbortAll()
+	defer xferAbortAll(nil)
 	dir := t.TempDir()
 	const xferID2 = "fedcba9876543210fedc"
 
@@ -282,7 +282,7 @@ func TestWriteBinaryEdges(t *testing.T) {
 			{"action": "commit", "sha256": hex.EncodeToString(sum[:])},
 		} {
 			m["transfer"] = tid
-			if _, err := writeBinary(m); err != nil {
+			if _, err := writeBinary(nil, m); err != nil {
 				return err
 			}
 		}
@@ -306,7 +306,7 @@ func TestWriteBinaryEdges(t *testing.T) {
 	}
 
 	// A session end between open's start and its insert: refused, no temp.
-	xferOpenHook = xferAbortAll
+	xferOpenHook = func() { xferAbortAll(nil) }
 	xferFails(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "late"), "size": 1}, "session ended")
 	xferOpenHook = nil
 	if partExists(dir, xferID) {
@@ -317,7 +317,8 @@ func TestWriteBinaryEdges(t *testing.T) {
 }
 
 func TestWriteBinaryDispatch(t *testing.T) {
-	defer xferAbortAll()
+	s := &session{}
+	defer xferAbortAll(s)
 	dir := t.TempDir()
 	run := func(fields map[string]any) jobRes {
 		t.Helper()
@@ -327,7 +328,7 @@ func TestWriteBinaryDispatch(t *testing.T) {
 		}
 		h := newJobHub()
 		h.live["wb"] = &liveJob{id: "wb", cancel: make(chan struct{})}
-		s := &session{}
+		s.results = nil
 		h.run(s, msg)
 		if len(h.live) != 0 || len(s.results) != 1 {
 			t.Fatal("job not finalized")

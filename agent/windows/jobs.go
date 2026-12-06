@@ -76,6 +76,19 @@ func (h *jobHub) handle(s *session, msg map[string]any) {
 	go h.run(s, msg)
 }
 
+// cancelAll cancels every live job: their account was removed.
+func (h *jobHub) cancelAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, j := range h.live {
+		select {
+		case <-j.cancel:
+		default:
+			close(j.cancel)
+		}
+	}
+}
+
 func (h *jobHub) cancel(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -325,7 +338,7 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: string(out), TerminationConfirmed: true})
 	case "write_binary":
 		// Not under mutationMu: each transfer has its own lock.
-		result, err := writeBinary(msg)
+		result, err := writeBinary(s, msg)
 		if err != nil {
 			s.sendRes(id, false, 1, "", err.Error(), err.Error())
 			return

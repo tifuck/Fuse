@@ -20,7 +20,7 @@ func (m *fuseSvc) Execute(args []string, r <-chan svc.ChangeRequest, changes cha
 		return false, 1
 	}
 	stop := make(chan struct{})
-	go runSession(cfg, stop)
+	go runAll(cfg, stop)
 	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for c := range r {
 		switch c.Cmd {

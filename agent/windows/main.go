@@ -63,12 +63,17 @@ func main() {
 			cfg.Path = defaultUserConfigPath()
 		}
 	}
+	hasConfig := false
 	if loaded, err := loadConfig(cfg.Path); err == nil {
+		hasConfig = true
 		if cfg.URL == "" {
 			cfg.URL = loaded.URL
 		}
-		if cfg.Token == "" {
+		// --code pairs one more account and --token is one session: the
+		// config's profiles join only when neither is given.
+		if cfg.Token == "" && cfg.Code == "" {
 			cfg.Token = loaded.Token
+			cfg.Extra = loaded.Extra
 		}
 		cfg.AutoUpdate = loaded.AutoUpdate
 		cfg.Path = loaded.Path
@@ -84,10 +89,11 @@ func main() {
 	case "service":
 		os.Exit(runAsService(cfg.Path))
 	case "run":
-		if cfg.URL == "" {
+		if cfg.URL == "" && len(cfg.Extra) == 0 {
 			die("missing --url or config url")
 		}
-		if cfg.Token == "" && cfg.Code == "" {
+		// A config whose accounts were all removed idles (runAll).
+		if cfg.Token == "" && cfg.Code == "" && !hasConfig {
 			die("missing --code/--token")
 		}
 		runInteractive(cfg, headless)
@@ -130,22 +136,22 @@ func runInteractive(cfg *agentConfig, headless bool) {
 			log.Printf("fuse-agent: update is owned by the running FuseAgent service; it will apply the update itself")
 			return
 		}
-		s := activeSession.Load()
-		if s == nil {
+		if len(liveSessions()) == 0 {
 			log.Printf("fuse-agent: update skipped; connector session is not running")
 			return
 		}
 		// Tray-triggered updates bypass the auto-update flag, not admission:
-		// maybeUpdate holds the reservation across swap and exit.
-		maybeUpdate(cfg, true, s.reserveUpdateAdmission)
+		// maybeUpdate holds the reservation (in every session) across swap
+		// and exit.
+		maybeUpdate(cfg, true, reserveAllUpdateAdmission)
 	}
 	startSession := traySessionWanted(cfg.Path, serviceInstalled())
 	if headless {
-		runSession(cfg, stop)
+		runAll(cfg, stop)
 		return
 	}
 	if startSession {
-		go runSession(cfg, stop)
+		go runAll(cfg, stop)
 	} else {
 		traySetStatus("online")
 	}
