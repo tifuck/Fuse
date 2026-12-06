@@ -29,7 +29,7 @@ from .sources.chatgpt import refresh_due as chatgpt_refresh_due
 from .sources.grok import refresh_due
 from .sources.grok_version import refresh_due as grok_version_refresh_due
 from .sources.kimi import refresh_due as kimi_refresh_due
-from .sources.antigravity import refresh_due as antigravity_refresh_due
+from .sources.antigravity import refresh_due as antigravity_refresh_due, refresh_stale_quotas as antigravity_refresh_stale_quotas
 from .sources.antigravity_version import refresh_due as antigravity_version_refresh_due
 from .sources.claude import refresh_due as claude_refresh_due
 from .sources.cursor import refresh_due as cursor_refresh_due
@@ -230,6 +230,7 @@ async def _refresh_loop(app: FastAPI):
         ("kimi credentials", kimi_refresh_due),
         ("antigravity client version", antigravity_version_refresh_due),
         ("antigravity credentials", antigravity_refresh_due),
+        ("antigravity stale quota", antigravity_refresh_stale_quotas),
         ("claude credentials", claude_refresh_due),
         ("cursor credentials", cursor_refresh_due),
         ("openrouter catalog", openrouter_refresh_due),

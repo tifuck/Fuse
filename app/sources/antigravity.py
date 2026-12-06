@@ -7,7 +7,9 @@ CLI's own headers in its wire order (see antigravity_payload); chat posts to
 `v1internal:streamGenerateContent?alt=sse`. Probes read quota and catalog
 only — never a completion. Beside chat, an account sends what an open CLI
 sends and nothing else: its start, a title request per conversation, a
-quota read after a turn and its 60-second ticker (see TICK).
+quota read after a turn and its 60-second ticker (see TICK). The one read
+without a chat: an idle account's quota once it shows a spent or reset
+window (see STALE_QUOTA_TTL).
 """
 from __future__ import annotations
 
@@ -478,7 +480,8 @@ MARKETPLACE_URLS = (
 # beside each conversation's first model request; a quota read after a turn
 # once the last one is USAGE_TTL old; and, while it stays open, a 60-second
 # ticker sending fetchConfig, with fetchAvailableModels and loadCodeAssist on
-# every sixth tick. Quitting sends one fetchUserInfo. No quota read while idle.
+# every sixth tick. Quitting sends one fetchUserInfo. No quota read while idle
+# (except refresh_stale_quotas).
 # A pool account runs as one open CLI from its first request until it has
 # been idle SESSION_IDLE.
 TICK = 60.0
@@ -837,6 +840,40 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
         except Exception as exc:
             last_error = type(exc).__name__
         return _save_quota(row, windows, last_error, plan_type=plan_type, project_id=project_id, tier_id=tier_id)
+
+
+# Quota is read only around a turn, so an idle account keeps its last read.
+# One at 100% gets no turns, and Google resets quotas before their stated
+# reset time: a read with a spent window, or one whose reset time has passed,
+# is read again this often until it is not.
+STALE_QUOTA_TTL = 15 * 60
+
+
+def _quota_stale(row) -> bool:
+    try:
+        billing = accounts.cred_extra(row).get("billing")
+    except Exception:
+        return False
+    if not isinstance(billing, dict) or creds.usage_fresh(billing, STALE_QUOTA_TTL):
+        return False
+    now = datetime.now(timezone.utc)
+    for win in billing.get("windows") or []:
+        if not isinstance(win, dict):
+            continue
+        reset = _parse_ts(str(win.get("resets_at") or ""))
+        if (win.get("percent") or 0) >= 100 or (reset and reset <= now):
+            return True
+    return False
+
+
+async def refresh_stale_quotas() -> None:
+    """Background job: reread the quota of accounts whose read is spent or past its reset."""
+    rows = await asyncio.to_thread(
+        db.fetchall,
+        "SELECT c.* FROM credentials c JOIN sources s ON s.id=c.source_id WHERE s.type='antigravity' AND c.disabled=0",
+    )
+    rows = await asyncio.to_thread(lambda: [r for r in rows if _quota_stale(r)])
+    await pool_refresh.sweep("antigravity", rows, refresh_quota, "Antigravity quota refresh", ttl=STALE_QUOTA_TTL)
 
 
 def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "", project_id: str = "", tier_id: str = "") -> dict:

@@ -395,6 +395,22 @@ def test_quota_is_reread_after_a_turn_ends_not_after_a_tool_step(pool, monkeypat
     assert quota.await_args.args[0]["id"] == cred
 
 
+def test_idle_quota_is_reread_only_when_spent_or_past_its_reset(fresh_db):
+    owner = user()
+    old = iso(-antigravity.STALE_QUOTA_TTL - 60)
+
+    def linked(checked_at, percent, resets_at):
+        return account("antigravity", owner, {"auth_kind": "oauth", "access_token": "at-1", "billing": {
+            "checked_at": checked_at, "windows": [{"id": "w", "percent": percent, "resets_at": resets_at}]}})
+
+    spent, reset, fresh_spent, live = (linked(old, 100.0, iso(2 * 86400)), linked(old, 40.0, iso(-60)),
+                                       linked(iso(0), 100.0, iso(2 * 86400)), linked(old, 40.0, iso(3600)))
+    with patch.object(antigravity, "refresh_quota", new_callable=AsyncMock) as quota:
+        run(antigravity.refresh_stale_quotas())
+    assert sorted(c.args[0]["id"] for c in quota.await_args_list) == sorted([spent, reset])
+    assert fresh_spent and live
+
+
 def test_quota_buckets_that_count_what_is_left():
     windows = antigravity._parse_quota_summary({"buckets": [
         {"bucketId": "credits", "displayName": "Credits", "remainingAmount": "12"},
