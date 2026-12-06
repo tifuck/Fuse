@@ -181,7 +181,7 @@ export function createStream(ctx) {
         // The event is the whole recap, as a snapshot attaches it; only one
         // on a reply this view does not hold needs the thread.
         if (S.messages.some((msg) => msg.id === anchor)) {
-          const recaps = S.threadRecaps.filter((row) => String(row.anchor_id) !== anchor).concat({ anchor_id: payload.anchor_id, text: payload.text });
+          const recaps = S.threadRecaps.filter((row) => String(row.anchor_id) !== anchor).concat({ anchor_id: payload.anchor_id, text: payload.text, next: payload.next });
           S.threadRecaps = transcript.visibleRecaps({ id: S.currentId, recaps });
           transcript.paintRecaps();
         } else await apply.reconcileThread();

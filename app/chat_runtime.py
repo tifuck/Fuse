@@ -22,6 +22,7 @@ from .sources import POOL_TYPES, pool_badge
 
 from .chat_prompts import (
     INIT_PROMPT,
+    NEXT_SYSTEM,
     RECAP_SYSTEM,
     TITLE_SYSTEM,
     build_system_prompt,
@@ -212,6 +213,11 @@ async def generate_thread_title(request: Request, user, model: str, text: str, *
 
 async def generate_recap(request: Request, user, model: str, text: str) -> str:
     return await _generate_metadata(request, user, model, text, RECAP_SYSTEM, 6000, chats.parse_generated_recap)
+
+
+async def generate_next(request: Request, user, model: str, text: str, recap: bool) -> dict:
+    source = ("Recap: yes" if recap else "Recap: no") + "\n" + text
+    return await _generate_metadata(request, user, model, source, NEXT_SYSTEM, 6000, chats.parse_generated_next)
 
 
 async def _generate_metadata(request, user, model, text, system, limit, parser):

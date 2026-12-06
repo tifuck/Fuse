@@ -194,6 +194,12 @@ function initState() {
   S.threadRecaps = [];
   S.dismissedRecapAnchors = new Map();
   S.recapsEnabled = S.config.context?.recaps !== false;
+  // Suggested replies (Settings › Chat defaults): opt-in. S.suggestion is the
+  // one the composer shows; Esc hides it until the next one.
+  S.suggestionsEnabled = S.config.context?.suggestions === true;
+  S.suggestion = "";
+  S.suggestionHidden = "";
+  S.basePlaceholder = "";
   // Memory (app/memory.py): the account's opt-in, and the open chat's own off switch.
   S.memoryEnabled = S.config.context?.memory === true;
   S.threadMemoryOff = false;

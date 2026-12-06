@@ -70,6 +70,7 @@ export function createApply(ctx) {
 
     const recapsToggle = S.viewMenu?.querySelector("[data-recaps-toggle]");
     const pickModelToggle = S.viewMenu?.querySelector("[data-pick-model-toggle]");
+    const suggestionsToggle = S.viewMenu?.querySelector("[data-suggestions-toggle]");
 
     function acceptContext(data) {
     if (!data || Number(data.revision) < S.contextRevision) return;
@@ -82,6 +83,11 @@ export function createApply(ctx) {
     S.contextRevision = Number(data.revision || 0);
     S.recapsEnabled = data.recaps !== false;
     if (recapsToggle) recapsToggle.checked = S.recapsEnabled;
+    if (S.suggestionsEnabled !== (data.suggestions === true)) {
+      S.suggestionsEnabled = data.suggestions === true;
+      transcript.paintRecaps();
+    }
+    if (suggestionsToggle) suggestionsToggle.checked = S.suggestionsEnabled;
     const pick = data.pick_model === true;
     if (pick !== S.pickModel) {
       S.pickModel = pick;
@@ -624,6 +630,7 @@ export function createApply(ctx) {
     applyFuseEvent,
     applyProgressPayload,
     pickModelToggle,
+    suggestionsToggle,
     recapsToggle,
     reconcileThread,
     runRecap,

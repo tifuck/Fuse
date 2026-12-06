@@ -396,7 +396,46 @@ export function createPaint(ctx) {
       S.dismissedRecapAnchors.set(S.currentId, dismissed);
     }
     S.threadRecaps = [];
-    S.log.querySelectorAll("[data-recap]").forEach(node => node.remove());
+    S.log.querySelectorAll("[data-recap], [data-recap-next]").forEach(node => node.remove());
+    syncSuggestion();
+  }
+
+    // Suggested replies (app/chat_recaps.py): the latest reply's only, and
+  // only while the account wants them.
+  function currentSuggestions() {
+    const last = S.messages[S.messages.length - 1];
+    if (!S.suggestionsEnabled || last?.role !== "assistant") return [];
+    const row = S.threadRecaps.find(item => String(item.anchor_id) === String(last.id));
+    return Array.isArray(row?.next) ? row.next : [];
+  }
+
+    // The first suggestion is the composer's placeholder (the gray text Tab
+  // takes), with a Tab button for touch.
+  function syncSuggestion() {
+    if (!S.input) return;
+    const first = currentSuggestions()[0] || "";
+    S.suggestion = first && first !== S.suggestionHidden ? first : "";
+    if (!S.suggestion) S.basePlaceholder = S.basePlaceholder || S.input.dataset.placeholder || S.input.placeholder;
+    const wanted = S.suggestion || S.basePlaceholder || "";
+    if (S.input.dataset.placeholder !== wanted) {
+      S.input.dataset.placeholder = wanted;
+      S.input.placeholder = wanted;
+    }
+    const accept = S.form?.querySelector("[data-suggest-accept]");
+    if (accept) accept.hidden = !S.suggestion || Boolean(S.input.value) || S.pendingAttachments.length > 0;
+  }
+
+    function acceptSuggestion(text = S.suggestion) {
+    if (!text) return;
+    S.input.value = text;
+    S.input.dispatchEvent(new Event("input", { bubbles: true }));
+    S.input.focus();
+    S.input.setSelectionRange(text.length, text.length);
+  }
+
+    function hideSuggestion() {
+    S.suggestionHidden = S.suggestion;
+    syncSuggestion();
   }
 
     // The first child of `el` with the attribute. The recap and its home sit at
@@ -408,6 +447,9 @@ export function createPaint(ctx) {
 
     function paintRecaps(target = null) {
     const byAnchor = new Map(S.threadRecaps.map(row => [String(row.anchor_id), String(row.text || "")]));
+    const next = currentSuggestions();
+    const nextAnchor = next.length ? String(S.messages[S.messages.length - 1].id) : "";
+    const nextHtml = next.length && ui.nextHtml ? ui.nextHtml(next) : "";
     for (const article of target ? [target] : S.log.children) {
       const text = byAnchor.get(article.dataset.messageId);
       // A theme may give the recap a home in the reply ([data-recap-home], a
@@ -418,13 +460,23 @@ export function createPaint(ctx) {
         if (found) { home = found; break; }
       }
       let node = childWith(home, "data-recap");
-      if (!text || article.hasAttribute("data-deferred-message")) { node?.remove(); continue; }
+      const card = childWith(home, "data-recap-next");
+      const deferred = article.hasAttribute("data-deferred-message");
+      const cardHtml = !deferred && article.dataset.messageId === nextAnchor ? nextHtml : "";
+      if (!cardHtml) card?.remove();
+      else if (card?.dataset.html !== cardHtml) {
+        const fresh = fromHtml(cardHtml);
+        fresh.dataset.html = cardHtml;
+        if (card) card.replaceWith(fresh); else home.appendChild(fresh);
+      }
+      if (!text || deferred) { node?.remove(); continue; }
       if (node?.dataset.text !== text) {
         const fresh = fromHtml(ui.recapHtml(text));
         fresh.dataset.text = text;
-        if (node) node.replaceWith(fresh); else home.appendChild(fresh);
+        if (node) node.replaceWith(fresh); else home.insertBefore(fresh, childWith(home, "data-recap-next"));
       }
     }
+    if (!target) syncSuggestion();
   }
 
     function paint() {
@@ -523,6 +575,10 @@ export function createPaint(ctx) {
   return {
     activeAssistant,
     dismissRecaps,
+    acceptSuggestion,
+    currentSuggestions,
+    hideSuggestion,
+    syncSuggestion,
     hydrateHistoricalMessage,
     paint,
     paintRecaps,

@@ -316,7 +316,7 @@ def _recaps(user_id: int, settings: dict) -> list[dict]:
     rows = db.fetchall(
         f"""SELECT r.text, r.updated_at, t.public_id, t.title, t.project_id FROM chat_recaps r
             JOIN chat_threads t ON t.id=r.thread_id
-            WHERE r.user_id=? AND r.state='ready' AND t.archived=0 AND t.kind<>'assistant' AND r.updated_at>?
+            WHERE r.user_id=? AND r.state='ready' AND r.text<>'' AND t.archived=0 AND t.kind<>'assistant' AND r.updated_at>?
             ORDER BY r.updated_at DESC LIMIT {BRIEF_RECAPS}""", (int(user_id), since))
     return [dict(row) for row in rows if reaches(level_for(settings, row["project_id"]), "see")]
 

@@ -121,5 +121,48 @@ def test_turning_recaps_off_disables_pending_work_but_not_manual_requests(fresh_
 
 
 def test_a_recap_a_little_over_its_word_target_is_kept_and_a_rambling_one_is_not():
-    assert chats.parse_generated_recap(" ".join(["word"] * 52)) == " ".join(["word"] * 52)
-    assert chats.parse_generated_recap(" ".join(["word"] * 61)) == ""
+    assert chats.parse_generated_recap(" ".join(["word"] * 45)) == " ".join(["word"] * 45)
+    assert chats.parse_generated_recap(" ".join(["word"] * 51)) == ""
+
+
+def test_a_recap_keeps_only_its_first_two_sentences():
+    assert chats.parse_generated_recap("Import dropped. Tests fail in app.py. Tag waits.") == "Import dropped. Tests fail in app.py."
+
+
+def test_suggestions_parse_in_priority_order_and_an_empty_list_is_an_answer():
+    raw = '<think>x</think>{"recap": "Done.", "next": ["1. Fix test_retry_limit", "fix test_retry_limit", "x" , "a", "b", 7]}'
+    assert chats.parse_generated_next(raw) == {"recap": "Done.", "next": ["Fix test_retry_limit", "x", "a"]}
+    assert chats.parse_generated_next('{"recap": "", "next": []}') == {"recap": "", "next": []}
+    assert chats.parse_generated_next("no json here") == {}
+
+
+def test_a_suggestion_never_names_an_irreversible_step_the_request_did_not():
+    items = ["Fix the failing test", "Push the fix to main", "Tag the release"]
+    assert chat_recaps.safe_next(items, "Fix the tests") == ["Fix the failing test"]
+    assert chat_recaps.safe_next(items, "Fix it, then push and tag the release") == items
+
+
+def test_suggestions_skip_the_idle_wait_and_land_with_the_reply(fresh_db):
+    uid = make_user()
+    chats.set_user_context(uid, recaps=False, suggestions=True)
+    thread = _finished_chat(uid, reply="ok")  # short: no recap is due, a suggestion still is
+    job_id = _recaps(uid, thread["id"])[-1]["id"]
+    cursor = chat_store.cursor(uid)
+
+    job = chat_recaps.claim(job_id)
+    assert job is not None and job["next"] and not job["recap"]
+    chat_recaps.finish(job, {"recap": "ignored", "next": ["Run the tests", "Delete the branch"]})
+
+    with db.tx() as conn:
+        view = chat_recaps.attach(conn, uid, pk(uid, thread["id"]), chats.get_thread(uid, thread["id"]))
+    assert [(r["text"], r["next"]) for r in view["recaps"]] == [("", ["Run the tests"])]
+    assert [e["type"] for e in events(uid, cursor)] == ["recap.updated"]
+
+
+def test_turning_recaps_off_keeps_suggestion_work(fresh_db):
+    uid = make_user()
+    chats.set_user_context(uid, suggestions=True)
+    thread = _finished_chat(uid)
+    chats.set_user_context(uid, recaps=False)
+    assert _recaps(uid, thread["id"])[-1]["state"] == "pending"
+    assert chats.get_user_context(uid)["suggestions"] is True

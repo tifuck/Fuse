@@ -112,6 +112,7 @@ from .chat_titles import (
     title_source,
     title_tail_source,
     parse_generated_recap,
+    parse_generated_next,
     is_placeholder_title,
     title_needs_generation,
     title_from_messages,

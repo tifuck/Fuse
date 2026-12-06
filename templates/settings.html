@@ -86,6 +86,12 @@
     </div>
   </div>
   <div class="set-row">
+    <div class="set-label"><strong>Suggested replies</strong><span>After each reply, the clear next step waits in the composer as gray text: Tab fills it, Enter sends. One extra model request each.</span></div>
+    <div class="set-control">
+      <label class="check"><input type="checkbox" name="suggestions"{% if context.suggestions %} checked{% endif %}> Suggest the next message</label>
+    </div>
+  </div>
+  <div class="set-row">
     <div class="set-label"><strong>Choose a model first</strong><span>New chats and project sessions start with no model selected, and Send asks you to pick one. Off: a new chat starts on the model you used last.</span></div>
     <div class="set-control">
       <label class="check"><input type="checkbox" name="pick_model"{% if context.pick_model %} checked{% endif %}> Ask for a model in every new chat</label>
