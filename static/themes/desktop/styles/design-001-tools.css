@@ -32,7 +32,7 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-recap {
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-suggest-accept {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: 0.4rem;
   z-index: 1;
   margin: 0;
   padding: 0 0.4rem;
