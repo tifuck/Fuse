@@ -114,14 +114,8 @@ func doInstall(cfg *agentConfig) int {
 	}
 	cfg.Path = conf
 	cfg.AutoUpdate = true
-	if cfg.Code != "" || cfg.Token == "" {
-		if err := pairOnce(cfg); err != nil {
-			log.Printf("fuse-agent: %v", err)
-			return 1
-		}
-	}
-	if err := saveConfig(cfg); err != nil {
-		log.Printf("fuse-agent: could not write %s: %v", conf, err)
+	if err := installAccount(cfg, conf); err != nil {
+		log.Printf("fuse-agent: %v", err)
 		return 1
 	}
 	env := map[string]string{"PATH": launchdPath(os.Getenv("PATH")), "HOME": home, "LANG": os.Getenv("LANG")}

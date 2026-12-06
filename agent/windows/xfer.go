@@ -37,7 +37,8 @@ var xferOpenHook func()
 type xfer struct {
 	mu            sync.Mutex // held for one operation on this transfer
 	id            string
-	gone          bool // dropped: a caller that waited on mu finds nothing
+	owner         *session // only its session may use or end it
+	gone          bool     // dropped: a caller that waited on mu finds nothing
 	pin           *pinnedDir
 	f             *os.File
 	tmp, base     string
@@ -50,9 +51,9 @@ type xfer struct {
 var (
 	xferMu sync.Mutex
 	xfers  = map[string]*xfer{}
-	// Bumped under xferMu by each session end: an open that began before
-	// one must not add its transfer after it.
-	xferGen uint64
+	// Bumped under xferMu by each end of the owning session: an open that
+	// began before one must not add its transfer after it.
+	xferGen = map[*session]uint64{}
 )
 
 func validTransfer(t string) bool {
@@ -81,21 +82,21 @@ func bareErr(err error) error {
 	return err
 }
 
-func writeBinary(msg map[string]any) (map[string]any, error) {
+func writeBinary(owner *session, msg map[string]any) (map[string]any, error) {
 	tid, _ := msg["transfer"].(string)
 	if !validTransfer(tid) {
 		return nil, errors.New("invalid transfer id")
 	}
 	switch action, _ := msg["action"].(string); action {
 	case "open":
-		return xferOpen(tid, msg)
+		return xferOpen(owner, tid, msg)
 	case "chunk":
-		return xferChunk(tid, msg)
+		return xferChunk(owner, tid, msg)
 	case "commit":
-		return xferCommit(tid, msg)
+		return xferCommit(owner, tid, msg)
 	case "abort":
 		// Idempotent: an unknown transfer is already gone.
-		if x := xferLock(tid); x != nil {
+		if x := xferLock(owner, tid); x != nil {
 			x.drop(true)
 			x.mu.Unlock()
 		}
@@ -104,12 +105,12 @@ func writeBinary(msg map[string]any) (map[string]any, error) {
 	return nil, errors.New("unknown write_binary action")
 }
 
-// xferLock is the open transfer named id with its mu held, or nil.
-func xferLock(id string) *xfer {
+// xferLock is owner's open transfer named id with its mu held, or nil.
+func xferLock(owner *session, id string) *xfer {
 	xferMu.Lock()
 	x := xfers[id]
 	xferMu.Unlock()
-	if x == nil {
+	if x == nil || x.owner != owner {
 		return nil
 	}
 	x.mu.Lock()
@@ -139,7 +140,7 @@ func (x *xfer) drop(remove bool) {
 	xferMu.Unlock()
 }
 
-func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
+func xferOpen(owner *session, tid string, msg map[string]any) (map[string]any, error) {
 	size, ok := binaryInt(msg, "size", -1, 0, binaryFileMax)
 	if !ok || size < 0 {
 		return nil, errors.New("invalid size")
@@ -150,7 +151,7 @@ func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
 	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	xferMu.Lock()
-	gen := xferGen
+	gen := xferGen[owner]
 	_, dup := xfers[tid]
 	n := len(xfers)
 	xferMu.Unlock()
@@ -195,7 +196,7 @@ func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
 		pin.release()
 		return nil, bareErr(err)
 	}
-	x := &xfer{id: tid, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old}
+	x := &xfer{id: tid, owner: owner, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old}
 	if old != nil {
 		// Before any content lands: the temp file starts with the folder's
 		// inherited ACL, not the original file's.
@@ -208,7 +209,7 @@ func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
 		xferOpenHook()
 	}
 	xferMu.Lock()
-	ended := xferGen != gen
+	ended := xferGen[owner] != gen
 	_, dup = xfers[tid]
 	n = len(xfers)
 	if !ended && !dup && n < xferMax {
@@ -232,7 +233,7 @@ func xferOpen(tid string, msg map[string]any) (map[string]any, error) {
 	return res, nil
 }
 
-func xferChunk(tid string, msg map[string]any) (map[string]any, error) {
+func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, error) {
 	offset, ok := binaryInt(msg, "offset", -1, 0, binaryFileMax)
 	if !ok || offset < 0 {
 		return nil, errors.New("invalid chunk offset")
@@ -246,7 +247,7 @@ func xferChunk(tid string, msg map[string]any) (map[string]any, error) {
 	if err != nil || len(buf) < 1 || len(buf) > xferChunkMax {
 		return nil, errors.New("invalid chunk data")
 	}
-	x := xferLock(tid)
+	x := xferLock(owner, tid)
 	if x == nil {
 		return nil, errors.New("transfer not found")
 	}
@@ -268,9 +269,9 @@ func xferChunk(tid string, msg map[string]any) (map[string]any, error) {
 	return map[string]any{"ok": true, "written": x.written}, nil
 }
 
-func xferCommit(tid string, msg map[string]any) (map[string]any, error) {
+func xferCommit(owner *session, tid string, msg map[string]any) (map[string]any, error) {
 	want, hasWant := msg["sha256"].(string)
-	x := xferLock(tid)
+	x := xferLock(owner, tid)
 	if x == nil {
 		return nil, errors.New("transfer not found")
 	}
@@ -332,14 +333,17 @@ func xferCommit(tid string, msg map[string]any) (map[string]any, error) {
 	return map[string]any{"ok": true, "size": x.size, "sha256": sum}, nil
 }
 
-func xferSweep(now time.Time, all bool) {
+// xferSweep drops idle transfers, or with all every transfer of owner.
+func xferSweep(now time.Time, all bool, owner *session) {
 	xferMu.Lock()
 	if all {
-		xferGen++
+		xferGen[owner]++
 	}
 	list := make([]*xfer, 0, len(xfers))
 	for _, x := range xfers {
-		list = append(list, x)
+		if !all || x.owner == owner {
+			list = append(list, x)
+		}
 	}
 	xferMu.Unlock()
 	for _, x := range list {
@@ -356,7 +360,8 @@ func xferSweep(now time.Time, all bool) {
 }
 
 // xferReap aborts idle transfers; it never waits on a busy one.
-func xferReap(now time.Time) { xferSweep(now, false) }
+func xferReap(now time.Time) { xferSweep(now, false, nil) }
 
-// xferAbortAll aborts every transfer: the server session ended.
-func xferAbortAll() { xferSweep(time.Time{}, true) }
+// xferAbortAll aborts every transfer of owner: its server session ended.
+// Another account's session keeps its own.
+func xferAbortAll(owner *session) { xferSweep(time.Time{}, true, owner) }
