@@ -350,9 +350,7 @@ int main(void) {
         snprintf(conf, sizeof(conf), "%s/agent.conf", dir);
         assert(write_file_atomic(hard, "abc") == 0);
         assert(linkat(AT_FDCWD, hard, AT_FDCWD, twin, 0) == 0); /* `link` is shadowed here */
-        strcpy(g_url, "https://fuse.test");
-        strcpy(g_token, "fa_token");
-        assert(save_config(conf) == 0);
+        assert(config_update(conf, "https://fuse.test", "fa_token", NULL, 0, -1) == 0);
         signal(SIGXFSZ, SIG_IGN);
         struct rlimit old, lim;
         assert(getrlimit(RLIMIT_FSIZE, &old) == 0);
@@ -360,8 +358,8 @@ int main(void) {
         lim.rlim_max = old.rlim_max;
         assert(setrlimit(RLIMIT_FSIZE, &lim) == 0);
         assert(write_file_atomic(hard, "a much longer replacement that does not fit") == -1); /* restored */
-        strcpy(g_token, "fa_a_much_longer_replacement_token");
-        assert(save_config(conf) != 0);
+        const char *drop[] = {"fa_token"};
+        assert(config_update(conf, "https://fuse.test", "fa_a_much_longer_replacement_token", drop, 1, -1) != 0);
         assert(setrlimit(RLIMIT_FSIZE, &old) == 0);
         assert(read_file_slice(hard, 1, 10, back, sizeof(back)) == 0 && strcmp(back, "abc") == 0);
         /* A write refused before its first byte (and so is the restore): the
@@ -374,7 +372,9 @@ int main(void) {
         assert(read_file_slice(hard, 1, 10, back, sizeof(back)) == 0 && strcmp(back, "abc") == 0);
         g_token[0] = 0;
         assert(load_config(conf) == 0 && strcmp(g_token, "fa_token") == 0);
-        assert(unlink(twin) == 0 && unlink(hard) == 0 && unlink(conf) == 0);
+        char lock[PATH_MAX + 8];
+        snprintf(lock, sizeof(lock), "%s.lock", conf);
+        assert(unlink(twin) == 0 && unlink(hard) == 0 && unlink(conf) == 0 && unlink(lock) == 0);
     }
     assert(unlink(link) == 0);
     assert(unlink(path) == 0);

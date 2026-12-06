@@ -13,6 +13,8 @@ int update_is_self(const char *self, const char *expect_sha);
 int update_lock_acquire(const char *self, char *lockpath, size_t cap);
 int format_update_staging(char *dst, size_t cap, const char *self);
 int maybe_update(int mode);
+/* Call once at start, before any update can replace the binary. */
+void update_remember_self(void);
 /* Parse an HTTP 200 response (Content-Length, chunked, or to close) from rd
  * into f, at most max_bytes of body. Exposed for tests. */
 int http_read_response(int (*rd)(void *ctx, char *buf, size_t n), void *ctx, FILE *f, size_t max_bytes);

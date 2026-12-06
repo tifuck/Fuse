@@ -1,8 +1,10 @@
 /* Fuse connector: CLI entry, systemd install/uninstall. */
 #include <fcntl.h>
 #include <signal.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include <openssl/ssl.h>
 
@@ -176,15 +178,20 @@ static int install_service(void) {
     default_config_path(g_config, sizeof(g_config), root);
     g_auto_update = 1;
     if (g_code[0] || !g_token[0]) pair_once();
-    if (save_config(g_config) != 0) die("could not write %s", g_config);
+    else if (config_update(g_config, NULL, NULL, NULL, 0, 1) != 0) die("could not write %s", g_config);
     if (write_unit(root, bin, g_config) != 0) die("could not write systemd unit");
     if (root && write_sleep_hook() != 0)
         fprintf(stderr, "fuse-agent: could not write /usr/lib/systemd/system-sleep/fuse-agent\n");
+    /* restart, not enable --now: a connector already running must pick up
+     * the profile just added (its running jobs end). */
     char cmd[640];
     if (root) {
-        snprintf(cmd, sizeof(cmd), "systemctl daemon-reload && systemctl enable --now fuse-agent");
+        snprintf(cmd, sizeof(cmd),
+                 "systemctl daemon-reload && systemctl enable fuse-agent && systemctl restart fuse-agent");
     } else {
-        snprintf(cmd, sizeof(cmd), "systemctl --user daemon-reload && systemctl --user enable --now fuse-agent");
+        snprintf(cmd, sizeof(cmd),
+                 "systemctl --user daemon-reload && systemctl --user enable fuse-agent && "
+                 "systemctl --user restart fuse-agent");
     }
     int st = system(cmd);
     if (st != 0) die("systemd enable failed (is systemd running?)");
@@ -219,6 +226,8 @@ static int uninstall_service(void) {
     }
     /* Remove the credential last so the service is gone before the token is. */
     unlink(cfg);
+    char lock[PATH_MAX];
+    if (snprintf(lock, sizeof(lock), "%s.lock", cfg) < (int)sizeof(lock)) unlink(lock);
     if (root) rmdir("/etc/fuse-agent");
     else {
         const char *home = getenv("HOME");
@@ -230,6 +239,96 @@ static int uninstall_service(void) {
     fprintf(stderr,
             "fuse-agent: uninstalled (service, binary and credentials removed)\n"
             "fuse-agent: also remove this machine in the Fuse dashboard to revoke its token\n");
+    return 0;
+}
+
+/* Names the profile a worker process serves (profile_id: not a secret). */
+#define PROFILE_ENV "FUSE_AGENT_PROFILE"
+#define WORKER_RESTART_MS 5000
+
+/* Several profiles: one worker process per profile, each this binary with
+ * the same argv and PROFILE_ENV set, running the single-profile session.
+ * shortcut: the session code keeps one account in process globals (url,
+ * token, jobs, live socket), so a process per profile isolates them without
+ * a rewrite; profiles change only at install, which restarts the service.
+ * The supervisor itself never self-updates: each worker updates and re-execs
+ * on its own when its own session is idle; the supervisor runs its start
+ * build until the service restarts. */
+static int supervise(char **argv, const struct profiles *ps) {
+    char self[PATH_MAX];
+    ssize_t k = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (k < 0) die("cannot locate the running binary");
+    self[k] = 0;
+    struct {
+        char id[17];
+        pid_t pid;
+        int gone;
+        int64_t start_at;
+    } w[MAX_PROFILES];
+    int n = 0;
+    for (int i = 0; i < ps->n; i++) {
+        profile_id(ps->p[i].token, w[n].id);
+        if (!w[n].id[0]) continue;
+        w[n].pid = 0;
+        w[n].gone = 0;
+        w[n].start_at = 0;
+        n++;
+    }
+    fprintf(stderr, "fuse-agent: serving %d Fuse accounts\n", n);
+    while (!g_stop_main) {
+        int live = 0;
+        for (int i = 0; i < n; i++) {
+            if (w[i].gone) continue;
+            live++;
+            if (w[i].pid > 0 || now_mono_ms() < w[i].start_at) continue;
+            pid_t pid = fork();
+            if (pid == 0) {
+                signal(SIGTERM, SIG_DFL);
+                signal(SIGINT, SIG_DFL);
+                signal(SIGUSR1, SIG_DFL);
+                setenv(PROFILE_ENV, w[i].id, 1);
+                execv(self, argv);
+                _exit(127);
+            }
+            if (pid < 0) w[i].start_at = now_mono_ms() + WORKER_RESTART_MS;
+            else w[i].pid = pid;
+        }
+        if (!live) {
+            idle_until_stopped();
+            break;
+        }
+        struct pollfd p[2] = {{g_main_stop_rd, POLLIN, 0}, {g_wake_rd, POLLIN, 0}};
+        if (poll(p, 2, 1000) > 0) {
+            if (p[0].revents & POLLIN) record_main_stop();
+            if (p[1].revents & POLLIN) consume_wake();
+        }
+        /* systemd signals the main process only (KillMode=process); the
+         * sleep hook's SIGUSR1 means drop half-open sockets. */
+        if (wake_take() == WAKE_RESUME)
+            for (int i = 0; i < n; i++)
+                if (w[i].pid > 0) kill(w[i].pid, SIGUSR1);
+        int st;
+        pid_t pid;
+        while ((pid = waitpid(-1, &st, WNOHANG)) > 0) {
+            for (int i = 0; i < n; i++) {
+                if (w[i].pid != pid) continue;
+                w[i].pid = 0;
+                if (WIFEXITED(st) && WEXITSTATUS(st) == EXIT_REVOKED) {
+                    w[i].gone = 1;
+                } else if (!g_stop_main) {
+                    fprintf(stderr, "fuse-agent: account worker %s exited (status %d); restarting\n", w[i].id, st);
+                    w[i].start_at = now_mono_ms() + WORKER_RESTART_MS;
+                }
+            }
+        }
+    }
+    /* Stop: each worker ends its own jobs, as a single connector would. */
+    for (int i = 0; i < n; i++)
+        if (w[i].pid > 0) kill(w[i].pid, SIGTERM);
+    for (int i = 0; i < n; i++)
+        if (w[i].pid > 0)
+            while (waitpid(w[i].pid, NULL, 0) < 0 && errno == EINTR) {
+            }
     return 0;
 }
 
@@ -245,6 +344,7 @@ static void usage(void) {
 
 int main(int argc, char **argv) {
     ensure_home_env(); /* before any thread: setenv is not thread-safe */
+    update_remember_self();
     srand((unsigned)(time(NULL) ^ getpid()));
     setvbuf(stderr, NULL, _IOLBF, 0);
     /* No openssl.cnf: the static build's OPENSSLDIR is a writable /tmp path,
@@ -278,12 +378,17 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "install") == 0) {
         /* Load an existing config so a re-install over a paired machine
          * reuses its token instead of demanding a fresh pairing code. */
+        char cli_url[sizeof(g_url)];
+        snprintf(cli_url, sizeof(cli_url), "%s", g_url);
         load_config(g_config);
+        /* --url names the server to pair with; the config may hold others. */
+        if (cli_url[0]) snprintf(g_url, sizeof(g_url), "%s", cli_url);
         if (!g_url[0]) die("install requires --url");
         return install_service();
     }
     if (strcmp(cmd, "uninstall") == 0) return uninstall_service();
-    if (g_config[0]) load_config(g_config);
+    int cli_cred = g_code[0] || g_token[0];
+    int have_file = g_config[0] && load_config(g_config) == 0;
     if (strcmp(cmd, "update") == 0) {
         g_auto_update = 1;
         /* A manual update stages the verified binary and never execs a
@@ -294,8 +399,23 @@ int main(int argc, char **argv) {
         usage();
         return 1;
     }
+    /* --code/--token on the command line: one session, as before profiles. */
+    const char *profile = cli_cred ? NULL : getenv(PROFILE_ENV);
+    if (profile && !profile[0]) profile = NULL;
+    if (profile) {
+        /* Its profile left the config (revoked, reinstalled): nothing to serve. */
+        if (config_pick(g_config, profile) != 0) return EXIT_REVOKED;
+    } else if (!cli_cred && have_file) {
+        struct profiles ps;
+        config_read(g_config, &ps);
+        if (ps.n > 1) return supervise(argv, &ps);
+    }
     if (!g_url[0]) die("missing --url or config url");
-    if (!g_token[0] && !g_code[0]) die("missing --code/--token");
+    if (!g_token[0] && !g_code[0]) {
+        if (!have_file) die("missing --code/--token");
+        idle_until_stopped();
+        return 0;
+    }
     int rc = session_loop();
     /* KillMode=process leaves the unit's processes alone on stop: end the
      * jobs still running, as a cancel would (their process groups). What a
@@ -304,5 +424,9 @@ int main(int argc, char **argv) {
     for (int k = 0; k < MAX_JOBS; k++)
         if (g_jobs[k].pid > 0) kill(-g_jobs[k].pid, SIGKILL);
     pthread_mutex_unlock(&g_job_mu);
+    if (rc == EXIT_REVOKED && !profile) {
+        idle_until_stopped();
+        return 0;
+    }
     return rc;
 }
