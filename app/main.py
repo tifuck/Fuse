@@ -424,6 +424,12 @@ async def lifespan(app: FastAPI):
             await asyncio.gather(recap_task, return_exceptions=True)
         await chat_recaps.drain()
         await chat_runs.stop()
+        try:
+            from . import code_mode
+
+            await asyncio.wait_for(code_mode.close_kernels(), 5)
+        except Exception:
+            logger.exception("Failed while closing run_code kernels")
         # After the runs drain: flush any publications still queued so their
         # waiters resolve and terminal events are not lost mid-shutdown.
         await chat_store.stop_publisher()

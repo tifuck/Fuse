@@ -144,8 +144,9 @@ def program(command) -> str:
     set, a pipe's tail), without variables, wrappers (sudo, env) or path; "<cmd>" when that is no plain name."""
     names = []
     text = _HEREDOC.sub(lambda m: f"<<{m.group(2)}{m.group(3)}", str(command or ""))
-    # A quoted program path is one word: "C:\Program Files\x\py.exe".
-    text = re.sub(r"([\"'])([^\"'\n]*)\1", lambda m: m.group(2).replace(" ", "_"), text)
+    # A quoted span (including multiline inline scripts like `node -e "a; return x"`) is one token,
+    # never split on ; | & or newlines inside it; a quoted program path keeps its basename.
+    text = re.sub(r"([\"'])([\s\S]*?)\1", lambda m: re.sub(r"[ \t\r\n;|&]+", "_", m.group(2)), text)
     for part in re.split(r"&&|\|\||[;|\n]", text):
         words = [word for word in part.split() if not re.match(r"^\w+=", word)]
         if len(words) > 2 and words[0].startswith("$") and words[1] == "=":
@@ -157,7 +158,7 @@ def program(command) -> str:
             continue
         if name := re.sub(r"\.exe$", "", re.split(r"[/\\]", words[0].lstrip("({"))[-1], flags=re.I):
             names.append(name)
-    plain = [n for n in names if re.fullmatch(r"[A-Za-z0-9_.+-]{1,32}", n)]
+    plain = [n for n in names if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,31}", n)]
     return next((n for n in reversed(plain) if n.lower() not in _PLUMBING), plain[-1] if plain else "<cmd>")
 
 
@@ -171,10 +172,10 @@ def exit_bucket(code: int, os: str = "") -> str:
     return "signal" if code > 128 and os != "windows" else "other"
 
 
-def _no_match(command, code) -> bool:
+def _no_match(command, code, output: str = "") -> bool:
     from .code_mode import no_match
 
-    return no_match(command, code)
+    return no_match(command, code, output)
 
 
 def context(diag: dict | None, session: dict | None, *, coding: bool = False) -> dict:
@@ -255,7 +256,7 @@ def count(name: str, status: str, *, kind: str = "", sig: str = "", phase: str =
 
 
 def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | None = None, in_chars: int = 0,
-           **ctx) -> None:
+           truncated: bool | None = None, **ctx) -> None:
     """Count one settled call from its trace. ctx: count's model, mode, agent, os, source and run."""
     try:
         trace = trace or {}
@@ -272,12 +273,13 @@ def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | 
             kind = str(trace.get("stats_kind") or kind)
             sig = str(trace.get("sig") or "") or ("" if kind == "command_failed" else signature(trace.get("error")))
         elif (name == "run_terminal_command" and type(code) is int and code != 0
-              and not _no_match(trace.get("command"), code)):
+              and not _no_match(trace.get("command"), code, str(trace.get("output") or ""))):
             status, kind, sig = "exit", exit_bucket(code, ctx.get("os", "")), program(trace.get("command"))
         else:
             status, kind = "ok", ""
         count(name, status, kind=kind, sig=sig, phase=phase, ms=latency_ms, in_chars=in_chars,
-              out_chars=trace.get("output_chars"), truncated=bool(trace.get("truncated")), **ctx)
+              out_chars=trace.get("output_chars"),
+              truncated=bool(trace.get("truncated")) if truncated is None else bool(truncated), **ctx)
     except Exception:
         logger.debug("tool stats skipped", exc_info=True)
 
@@ -293,7 +295,7 @@ def job(rec: dict) -> None:
     try:
         name = "monitor" if rec.get("kind") == "monitor" else "run_terminal_command"
         state, code, kind, sig = str(rec.get("status") or ""), rec.get("exit_code"), "", ""
-        if state == "completed" and type(code) is int and code != 0 and not _no_match(rec.get("command"), code):
+        if state == "completed" and type(code) is int and code != 0 and not _no_match(rec.get("command"), code, str(rec.get("out") or "")):
             status, kind, sig = "exit", exit_bucket(code), program(rec.get("command"))
         elif state == "completed":
             status = "ok"
@@ -472,7 +474,7 @@ _CAUSES = {
               "not_allowed", "not_found", "unknown_skill", "refused", "code_error", "timeout", "memory", "cpu", "firehose",
               "unknown_helper", "bad_args", "args_not_object", "args_too_big", "run_ended", "not_in_background",
               "over_result_budget", "not_in_mode", "truncated_call", "too_large", "not_text"),
-    "command": ("command_failed", "timed_out"),
+    "command": ("command_failed", "command_moved", "timed_out"),
     "environment": ("upstream_error", "vault_locked", "lost", "failed", "outdated_connector", "unsafe_temp", "interrupted"),
     "limit": ("budget_exhausted", "rate_limited"),
     "user": ("permission_denied",),
