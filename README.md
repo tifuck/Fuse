@@ -378,6 +378,14 @@ connector machines keep working.
 - Bare metal: `git pull && ./venv/bin/pip install -r requirements.txt && sudo systemctl restart fuse`
 - Docker: `git pull && docker compose up -d --build`
 
+Fuse upgrades its database when it starts, before it serves anything: no
+migrations to run by hand, from any earlier release (MariaDB 10.5 or newer).
+Back up the database before updating. A change that would lock a large table
+for a while stops the start with a message saying so; set
+`FUSE_ALLOW_BLOCKING_DDL=1` for that one start to let it run (expect a longer
+start). `./venv/bin/python -m scripts.upgrade_db --plan` shows what the next
+start would change, without changing anything.
+
 ---
 
 ## Configuration
