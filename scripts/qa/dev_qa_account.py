@@ -565,8 +565,8 @@ BLEED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><titl
 body{margin:0;font-family:var(--fuse-font)}
 header{padding:1.5rem 2rem;background:var(--fuse-surface);border-bottom:1px solid var(--fuse-line)}
 header h1{margin:0;font-size:1.5rem}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:1px;background:var(--fuse-line)}
-.tile{padding:1.5rem 2rem;background:var(--fuse-bg)}.tile b{display:block;font-size:2rem}.tile span{color:var(--fuse-muted)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))}
+.tile{padding:1.5rem 2rem;border-bottom:1px solid var(--fuse-line)}.tile b{display:block;font-size:2rem}.tile span{color:var(--fuse-muted)}
 </style></head><body>
 <header><h1>Uptime, last 30 days</h1></header>
 <div class="tiles"><div class="tile"><b>99.98%</b><span>API</span></div><div class="tile"><b>99.91%</b><span>Dashboard</span></div><div class="tile"><b>100%</b><span>Webhooks</span></div><div class="tile"><b>99.4%</b><span>Search</span></div></div>
