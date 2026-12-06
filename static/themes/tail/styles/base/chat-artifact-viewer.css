@@ -152,7 +152,9 @@
 :where(html.is-chat-root[data-chat-view="tail"]) .chat.is-artifact-resizing { cursor: col-resize; user-select: none; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat.is-artifact-resizing .chat-artifact-frame { pointer-events: none; }
 @media (min-width: 801px) {
-  :where(html.is-chat-root[data-chat-view="tail"]) .chat.is-artifact.is-artifact-wide { --chat-artifact: max(36rem, calc(100% - var(--chat-history) - 26rem)) !important; }
+  /* Full window: the pane covers the whole window until pressed again. */
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat.is-artifact.is-artifact-wide .chat-artifact { position: fixed; inset: 0; z-index: 40; border-left: 0; }
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat.is-artifact.is-artifact-wide .chat-artifact-resize { display: none; }
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-artifact-pick {
   display: inline-flex;

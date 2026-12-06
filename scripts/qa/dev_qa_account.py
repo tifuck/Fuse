@@ -507,6 +507,119 @@ def artifacts_thread(ident: str) -> list[dict]:
     ]
 
 
+# Panel artifacts of every kind a model writes: plain HTML on the base
+# stylesheet alone, a page with its own CSS, a full-bleed page that resets the
+# body, a markdown document and a chart in the pane.
+E2EE_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>End-to-end encryption</title></head><body>
+<h1>How end-to-end encryption works</h1>
+<p>Only the two phones can read a message. The server in the middle passes it on but holds no key that opens it.</p>
+<h2>The exchange, step by step</h2>
+<ol>
+<li><strong>Each phone makes a key pair.</strong> The private key never leaves the phone; the public key goes to the server.</li>
+<li><strong>Ana fetches Ben's public key</strong> and checks its safety number with him once, in person or on a call.</li>
+<li><strong>Ana's phone derives a shared secret</strong> from her private key and Ben's public key (X25519).</li>
+<li><strong>Each message gets a fresh key</strong> from that secret, so one leaked key opens one message, not the chat.</li>
+<li><strong>Ben's phone derives the same secret</strong> from his private key and Ana's public key, and decrypts.</li>
+</ol>
+<figure>
+<svg viewBox="0 0 600 120" width="600" role="img" aria-label="Ana's phone, the server, Ben's phone">
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="10" y="30" width="140" height="60" rx="8"/><rect x="230" y="30" width="140" height="60" rx="8" stroke-dasharray="4 4"/><rect x="450" y="30" width="140" height="60" rx="8"/><path d="M150 60h80M370 60h80"/></g>
+<g fill="currentColor" font-size="15" text-anchor="middle"><text x="80" y="65">Ana's phone</text><text x="300" y="65">Server</text><text x="520" y="65">Ben's phone</text></g>
+</svg>
+<figcaption>The server sees ciphertext and who talks to whom, never the text.</figcaption>
+</figure>
+<h2>Who can read what</h2>
+<table><thead><tr><th>Party</th><th>Message text</th><th>Metadata</th></tr></thead><tbody>
+<tr><td>Ana and Ben</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>The server</td><td>No</td><td>Sender, receiver, time</td></tr>
+<tr><td>Someone on the network</td><td>No</td><td>That a message was sent</td></tr>
+</tbody></table>
+<h2>In code</h2>
+<pre><code>shared = x25519(ana.private, ben.public)
+key = hkdf(shared, info="msg-1")
+box = aes_gcm_encrypt(key, "see you at 6")</code></pre>
+<p>Keys rotate with every message (<code>hkdf</code> with a counter); press <kbd>Verify</kbd> in the app to compare safety numbers.</p>
+<details><summary>What if the server lies about Ben's key?</summary><p>Then Ana encrypts to the attacker. Comparing safety numbers once is what catches it.</p></details>
+<blockquote>Encryption protects the content. It does not hide that two people talk.</blockquote>
+<p><button type="button">Copy summary</button> <input type="text" placeholder="Search terms" aria-label="Search terms"></p>
+</body></html>"""
+
+LOGOS_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Harbor logos</title><style>
+body{font-family:var(--fuse-font)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem}
+.opt{padding:1.25rem;border:1px solid var(--fuse-line);border-radius:12px;background:var(--fuse-surface)}
+.opt svg{display:block;width:100%;height:auto;margin-bottom:1rem;color:var(--fuse-accent)}
+.opt h3{margin:0 0 .25rem}.opt p{margin:0;color:var(--fuse-muted);font-size:.95rem}
+</style></head><body>
+<h1>Four marks for Harbor</h1>
+<p>Each works at 16 px and in one color. Pick one and I will draw the full set.</p>
+<div class="grid">
+<div class="opt"><svg viewBox="0 0 120 80"><path d="M20 60h80M30 60V30l30-15 30 15v30" fill="none" stroke="currentColor" stroke-width="5"/></svg><h3>Boathouse</h3><p>A roof over the waterline: shelter, plainly.</p></div>
+<div class="opt"><svg viewBox="0 0 120 80"><circle cx="60" cy="40" r="24" fill="none" stroke="currentColor" stroke-width="5"/><path d="M60 16v48M42 52q18 14 36 0" fill="none" stroke="currentColor" stroke-width="5"/></svg><h3>Anchor ring</h3><p>The anchor reduced to a circle and a hook.</p></div>
+<div class="opt"><svg viewBox="0 0 120 80"><path d="M15 50q15-12 30 0t30 0 30 0" fill="none" stroke="currentColor" stroke-width="5"/><path d="M35 30h50" stroke="currentColor" stroke-width="5"/></svg><h3>Breakwater</h3><p>Calm line above the wave: the harbor's job.</p></div>
+<div class="opt"><svg viewBox="0 0 120 80"><path d="M30 65 60 15l30 50z" fill="currentColor"/></svg><h3>Beacon</h3><p>A single solid shape, strongest at small sizes.</p></div>
+</div>
+</body></html>"""
+
+BLEED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Uptime board</title><style>
+body{margin:0;font-family:var(--fuse-font)}
+header{padding:1.5rem 2rem;background:var(--fuse-surface);border-bottom:1px solid var(--fuse-line)}
+header h1{margin:0;font-size:1.5rem}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:1px;background:var(--fuse-line)}
+.tile{padding:1.5rem 2rem;background:var(--fuse-bg)}.tile b{display:block;font-size:2rem}.tile span{color:var(--fuse-muted)}
+</style></head><body>
+<header><h1>Uptime, last 30 days</h1></header>
+<div class="tiles"><div class="tile"><b>99.98%</b><span>API</span></div><div class="tile"><b>99.91%</b><span>Dashboard</span></div><div class="tile"><b>100%</b><span>Webhooks</span></div><div class="tile"><b>99.4%</b><span>Search</span></div></div>
+</body></html>"""
+
+NOTES_DOC = """# Release notes: 2.5
+
+The dashboard loads twice as fast, and exports now include archived projects.
+
+## What changed
+
+- **Faster first load.** The chat list streams in instead of waiting for every thread.
+- **Exports.** Archived projects are included; pass `--active` for the old behaviour.
+- **Fixed:** the usage page no longer double-counts retried requests.
+
+## Upgrading
+
+```bash
+./fuse-update.sh --channel stable
+```
+
+| Setting | Old default | New default |
+| --- | --- | --- |
+| `export.archived` | off | on |
+| `chat.stream_list` | off | on |
+
+> Roll back with `--to 2.4.3` if exports grow too large.
+"""
+
+PANEL_CHART = {"type": "line", "x": "day", "y": ["api", "web"], "unit": " ms",
+               "headline": {"value": "182 ms", "label": "p95 latency today", "delta": "-12%", "good": True},
+               "data": [{"day": f"Nov {d}", "api": 180 + (d * 7) % 40, "web": 240 + (d * 11) % 60} for d in range(1, 15)]}
+
+PANELS = (
+    ("e2ee", "How end-to-end encryption works", "html", E2EE_PAGE,
+     "Make me a visual rundown of how end-to-end encryption works."),
+    ("logos", "Logo ideas for Harbor", "html", LOGOS_PAGE, "Show me a few logo options for Harbor."),
+    ("bleed", "Uptime board", "html", BLEED_PAGE, "Make an uptime board for the last 30 days."),
+    ("notes", "Release notes 2.5", "markdown", NOTES_DOC, "Write the 2.5 release notes as a document."),
+    ("latency", "Latency, last two weeks", "chart", json.dumps(PANEL_CHART), "Chart latency for the last two weeks in a page."),
+)
+
+
+def artifact_pages_thread(idents: dict) -> list[dict]:
+    """One panel artifact per kind of page (PANELS): real rows the seed makes."""
+    out = []
+    for key, title, fmt, _text, ask in PANELS:
+        out += [user(ask), reply(tool("create_artifact", version=1, visibility="private", identifier=idents[key], title=title,
+                                      format=fmt, host="", project_root=""),
+                                 f"{title} is open beside the chat.", minutes_ago=60, elapsed_s=20)]
+    return out
+
+
 # Inline artifacts: charts drawn by the kit (app/artifact_chart.js) in the reply.
 INLINE_LOGINS = {
     "type": "line", "x": "day", "y": "logins",
@@ -1223,6 +1336,7 @@ THREADS = [
     ("QA · Live code", live_code_thread),
     ("QA · Live agents", live_agents_thread),
     ("QA · Notices and attachments", notices_thread),
+    ("QA · Artifact pages", artifact_pages_thread),
     ("QA · Artifacts", artifacts_thread),
     ("QA · Inline artifacts", inline_thread),
     ("QA · Inline edge cases", inline_edges_thread),
@@ -1271,6 +1385,14 @@ def _seed(uid: int) -> list[str]:
                               for key, title, spec in (("logins", "Logins, last 30 days", INLINE_LOGINS),
                                                        ("week", "This week vs last week", INLINE_WEEK),
                                                        ("models", "Requests by model, November", INLINE_MODELS))})
+        elif build is artifact_pages_thread:
+            made = chat_threads.create_thread(uid, model=MODEL, title=title)
+            pk = chat_threads.resolve_thread_pk(uid, made["id"])
+            chat_threads.update_thread(uid, made["id"], messages=build({
+                key: artifacts.create(uid, title=art_title, html=text, fmt=fmt, thread_id=pk)["identifier"]
+                for key, art_title, fmt, text, _ask in PANELS}))
+            titles.append(title)
+            continue
         elif build is choices_thread:
             host_id, project_id = _choices_project(uid)
             made = chat_threads.create_thread(uid, model=MODEL, title=title, kind="project", host_id=host_id, project_id=project_id)

@@ -542,6 +542,14 @@ def test_inline_pages_are_transparent_sized_and_in_the_chat_font():
     assert "window.FUSE_CHART=" in chart and "</script><b>" not in chart
 
 
+def test_panel_pages_and_documents_start_on_the_base_stylesheet_in_a_layer():
+    page = artifacts.render_document(PAGE.format("x"))
+    assert artifacts.BASE_CSS.startswith("@layer fuse-base{") and artifacts.BASE_CSS in page
+    assert page.index(artifacts.BASE_CSS) < page.index("<body")
+    assert artifacts.BASE_CSS in artifacts.render_document("# x", "markdown")
+    assert artifacts.BASE_CSS not in artifacts.render_document(PAGE.format("x"), inline=True)
+
+
 def test_a_chart_call_is_inline_while_it_streams_and_runs():
     from app.chat_generation.tool_jobs import ToolJob, _running_event
     from app.chat_output import Output
