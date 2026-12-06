@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -185,7 +187,8 @@ func installWindowsService(bin, cfg string) error {
 		Description: "Outbound Fuse connector. Lets your Fuse account run PowerShell on this machine.",
 	}
 	s, err := m.OpenService(serviceName)
-	if err == nil {
+	existed := err == nil
+	if existed {
 		_ = s.UpdateConfig(c)
 		s.Close()
 	} else {
@@ -209,7 +212,94 @@ func installWindowsService(bin, cfg string) error {
 	}, 86400); err != nil {
 		fmt.Fprintf(os.Stderr, "fuse-agent: could not set service recovery actions: %v\n", err)
 	}
+	// A running service must reload the profiles: Start alone fails on it.
+	if existed {
+		if err := stopServiceWait(s); err != nil {
+			return err
+		}
+	}
 	return s.Start()
+}
+
+// stopServiceWait stops s and waits until it has stopped.
+func stopServiceWait(s *mgr.Service) error {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		st, err := s.Query()
+		if err != nil {
+			return err
+		}
+		if st.State == svc.Stopped {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the service did not stop")
+		}
+		if st.State == svc.Running {
+			_, _ = s.Control(svc.Stop)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// stopOtherConnectors ends this user's other connector processes started
+// from bin (or a .old copy an update left running), so the one install
+// starts next is the only process serving the config. Matching both image
+// path and user SID never reaches another user's connector or the service
+// (LocalSystem).
+func stopOtherConnectors(bin string) {
+	tok, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		return
+	}
+	defer tok.Close()
+	me, err := tok.GetTokenUser()
+	if err != nil {
+		return
+	}
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(snap)
+	self := uint32(os.Getpid())
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		if pe.ProcessID != self {
+			stopIfConnector(pe.ProcessID, bin, me.User.Sid)
+		}
+	}
+}
+
+func stopIfConnector(pid uint32, bin string, me *windows.SID) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 4096)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return
+	}
+	img, want := strings.ToLower(windows.UTF16ToString(buf[:n])), strings.ToLower(bin)
+	if img != want && !strings.HasPrefix(img, want+".old") {
+		return
+	}
+	var tok windows.Token
+	if windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok) != nil {
+		return
+	}
+	tu, err := tok.GetTokenUser()
+	same := err == nil && tu.User.Sid.Equals(me)
+	tok.Close()
+	if !same {
+		return
+	}
+	if windows.TerminateProcess(h, 1) == nil {
+		_, _ = windows.WaitForSingleObject(h, 5000)
+	}
 }
 
 func removeWindowsService() {
@@ -262,14 +352,8 @@ func doInstall(cfg *agentConfig) int {
 	}
 	cfg.Path = conf
 	cfg.AutoUpdate = true
-	if cfg.Code != "" || cfg.Token == "" {
-		if err := pairOnce(cfg); err != nil {
-			log.Printf("fuse-agent: %v", err)
-			return 1
-		}
-	}
-	if err := saveConfig(cfg); err != nil {
-		log.Printf("fuse-agent: could not write %s: %v", conf, err)
+	if err := installAccount(cfg, conf); err != nil {
+		log.Printf("fuse-agent: %v", err)
 		return 1
 	}
 	cmdline := runCommandLine(bin, conf)
@@ -281,12 +365,15 @@ func doInstall(cfg *agentConfig) int {
 			log.Printf("fuse-agent: could not install boot service: %v", err)
 			return 1
 		}
+		stopOtherConnectors(bin)
 		if err := startDetached(bin, "run", "--config", conf); err != nil {
 			log.Printf("fuse-agent: started service; tray launch failed: %v", err)
 		}
 		fmt.Fprintln(os.Stderr, "fuse-agent: installed and started (service + tray)")
 		return 0
 	}
+	// The running tray serves the old profiles: the new process replaces it.
+	stopOtherConnectors(bin)
 	if err := startDetached(bin, "run", "--config", conf); err != nil {
 		log.Printf("fuse-agent: installed but could not start: %v", err)
 		return 1

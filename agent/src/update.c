@@ -271,6 +271,16 @@ static char s_staged_self[PATH_MAX];
 
 int update_exec_pending(void) { return __atomic_load_n(&s_exec_pending, __ATOMIC_ACQUIRE); }
 
+/* The installed path, read at start: once another process (a sibling
+ * profile worker, a manual update) renames a build over it, /proc/self/exe
+ * reads "... (deleted)", which must never become a staging or exec path. */
+static char s_self[PATH_MAX];
+
+void update_remember_self(void) {
+    ssize_t k = readlink("/proc/self/exe", s_self, sizeof(s_self) - 1);
+    s_self[k > 0 ? k : 0] = 0;
+}
+
 static void exec_self(const char *self) {
     char *argv[] = {(char *)self, "run", "--config", g_config, NULL};
     execv(self, argv); /* O_CLOEXEC fds (incl. the lock) close here */
@@ -297,11 +307,12 @@ int maybe_update(int mode) {
         return 1;
     }
     char self[PATH_MAX];
-    ssize_t k = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    ssize_t k = s_self[0] ? (ssize_t)strlen(s_self) : readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (k < 0) {
         fprintf(stderr, "fuse-agent: update failed: cannot locate the running binary: %s\n", strerror(errno));
         return 1;
     }
+    if (s_self[0]) memcpy(self, s_self, (size_t)k);
     self[k] = 0;
     int lockfd = update_lock_acquire(self, lockpath, sizeof(lockpath));
     if (lockfd < 0) {
@@ -362,7 +373,9 @@ int maybe_update(int mode) {
     /* The path goes into a raw HTTP request line: spaces or CR/LF in a
      * crafted manifest would inject extra headers. Require a clean path. */
     if (path[0] != '/' || !expect[0] || strpbrk(path, " \t\r\n\"?#")) UPDATE_FAIL("manifest has no usable binary for " FUSE_ARCH_LABEL);
-    if (update_is_self(self, expect)) goto out;
+    if (update_is_self("/proc/self/exe", expect)) goto out;
+    /* Another profile worker of this install already put it in place. */
+    if (update_is_self(self, expect)) goto installed;
     if (format_update_staging(neu, sizeof(neu), self) != 0) UPDATE_FAIL("install path is too long");
     int sfd = mkostemp(neu, O_CLOEXEC);
     if (sfd < 0) UPDATE_FAIL("could not create the staging file next to the binary (is the directory writable?)");
@@ -385,6 +398,7 @@ int maybe_update(int mode) {
         unlink(neu);
         UPDATE_FAIL("could not replace the installed binary");
     }
+installed:
     if (mode == UPDATE_MANUAL) {
         fprintf(stderr, "fuse-agent: updated to %s\n", ver);
         fprintf(stderr,

@@ -42,6 +42,14 @@ static void sanitize_log(char *s) {
     }
 }
 
+/* hello_err replies in a row that said this token matches no machine. */
+int revoked_streak(int streak, cJSON *reply) {
+    if (strcmp(json_cstr(reply, "t", ""), "hello_ok") != 0 && strcmp(json_cstr(reply, "code", ""), "auth") == 0 &&
+        json_bool(reply, "revoked"))
+        return streak + 1;
+    return 0;
+}
+
 static void wait_interruptible_ms(int ms) {
     if (ms <= 0) return;
     int64_t deadline = now_mono_ms() + ms;
@@ -75,6 +83,22 @@ static void wait_interruptible_ms(int ms) {
     }
 }
 
+void idle_until_stopped(void) {
+    fprintf(stderr, "fuse-agent: no Fuse account is paired any more; idle until reinstalled\n");
+    while (!g_stop_main) {
+        wait_interruptible_ms(60000);
+        wake_take();
+    }
+}
+
+/* The account removed this machine: forget its token (other profiles stay). */
+static void drop_revoked_profile(void) {
+    fprintf(stderr, "fuse-agent: %s removed this machine (token %.6s...); dropping that account\n", g_url, g_token);
+    const char *drop[] = {g_token};
+    if (g_config[0] && config_update(g_config, NULL, NULL, drop, 1, -1) != 0)
+        fprintf(stderr, "fuse-agent: could not remove it from %s: %s\n", g_config, strerror(errno));
+}
+
 int session_loop(void) {
     struct url base, u;
     if (parse_url(g_url, &base) != 0) die("invalid url");
@@ -85,6 +109,7 @@ int session_loop(void) {
     hostname_user(host, sizeof(host), user, sizeof(user));
     int fail_index = 0;
     int auth_backoff = 0;
+    int revoked = 0;
     int ever_connected = 0;
     int attempts = 0;
     /* Rock-solid connections never see the top-of-loop check, so poll the
@@ -186,8 +211,13 @@ int session_loop(void) {
             const char *code = json_cstr(reply, "code", "");
             int auth = code[0] ? strcmp(code, "auth") == 0
                                : strstr(errbuf, "invalid") || strstr(errbuf, "expired") || strstr(errbuf, "token");
+            revoked = revoked_streak(revoked, reply);
             cJSON_Delete(reply);
             tls_close(&t);
+            if (revoked >= REVOKED_DROP_AFTER) {
+                drop_revoked_profile();
+                return EXIT_REVOKED;
+            }
             if (auth) {
                 /* Revoked or expired credential. Never hot-exit: systemd would
                    restart-loop. Retry slowly; the host may be re-enabled. */
@@ -213,7 +243,7 @@ int session_loop(void) {
             }
             strcpy(g_token, tok);
             g_code[0] = 0;
-            if (g_config[0] && save_config(g_config) != 0)
+            if (g_config[0] && config_update(g_config, g_url, g_token, NULL, 0, -1) != 0)
                 fprintf(stderr, "fuse-agent: could not save the device token to %s: %s; "
                         "this connector will need a new install code after it restarts\n",
                         g_config, strerror(errno));
@@ -227,6 +257,7 @@ int session_loop(void) {
         cJSON_Delete(reply);
         pty_reconnected();
         auth_backoff = 0;
+        revoked = 0;
         attempts = 0;
         ever_connected = 1;
         next_update_ms = update_check_after_connect(next_update_ms, now_mono_ms());
@@ -434,7 +465,7 @@ int session_loop(void) {
     return 0;
 }
 
-/* One-shot pair: connect, hello, save token, return. */
+/* One-shot pair: connect, hello, merge the token into the config, return. */
 int pair_once(void) {
     struct url base, u;
     if (parse_url(g_url, &base) != 0) die("invalid url");
@@ -448,8 +479,18 @@ int pair_once(void) {
     cJSON *hello = cJSON_CreateObject();
     cJSON_AddNumberToObject(hello, "v", 1);
     cJSON_AddStringToObject(hello, "t", "hello");
-    if (g_code[0]) cJSON_AddStringToObject(hello, "code", g_code);
-    if (g_token[0]) cJSON_AddStringToObject(hello, "token", g_token);
+    /* The tokens this config already holds for this server: an account that
+     * already has this machine gets its own token back, not a second one. */
+    struct profiles ps;
+    config_read(g_config, &ps);
+    const char *have[PAIR_HAVE_MAX];
+    int nhave = 0;
+    if (g_code[0]) {
+        cJSON_AddStringToObject(hello, "code", g_code);
+        for (int i = 0; i < ps.n && nhave < PAIR_HAVE_MAX; i++)
+            if (url_same(ps.p[i].url, g_url)) have[nhave++] = ps.p[i].token;
+        if (nhave) cJSON_AddItemToObject(hello, "have", cJSON_CreateStringArray(have, nhave));
+    } else if (g_token[0]) cJSON_AddStringToObject(hello, "token", g_token);
     cJSON_AddStringToObject(hello, "hostname", host);
     cJSON_AddStringToObject(hello, "user", user);
     cJSON_AddStringToObject(hello, "os", "linux");
@@ -475,6 +516,17 @@ int pair_once(void) {
         strcpy(g_token, tok);
     }
     g_code[0] = 0;
+    /* Accounts that removed this machine: only tokens sent in have count. */
+    const char *dead[PAIR_HAVE_MAX];
+    int ndead = 0;
+    cJSON *d;
+    cJSON_ArrayForEach(d, cJSON_GetObjectItemCaseSensitive(reply, "dead")) {
+        if (!cJSON_IsString(d) || !d->valuestring) continue;
+        for (int i = 0; i < nhave && ndead < PAIR_HAVE_MAX; i++)
+            if (strcmp(have[i], d->valuestring) == 0) dead[ndead++] = have[i];
+    }
+    for (int i = 0; i < ndead; i++) fprintf(stderr, "fuse-agent: dropping removed account (token %.6s...)\n", dead[i]);
+    if (config_update(g_config, g_url, g_token, dead, ndead, 1) != 0) die("could not write %s", g_config);
     {
         char alias[128];
         snprintf(alias, sizeof(alias), "%s", json_cstr(reply, "alias", "machine"));

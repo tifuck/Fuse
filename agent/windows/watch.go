@@ -1,6 +1,9 @@
 package main
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Wake callbacks fire from non-Go-origin threads (IPN change callback,
 // tray window thread). Publication is atomic so those threads read a fully
@@ -15,7 +18,17 @@ func notifyWake(reason int) {
 	}
 }
 
-func startWatch(s *session) {
-	setWakeFn(func(reason int) { s.requestWake(reason) })
-	startWatchOS()
+var watchOnce sync.Once
+
+// startWatch makes a resume or network change wake every session; the OS
+// watch starts once per process.
+func startWatch() {
+	watchOnce.Do(func() {
+		setWakeFn(func(reason int) {
+			for _, s := range liveSessions() {
+				s.requestWake(reason)
+			}
+		})
+		startWatchOS()
+	})
 }

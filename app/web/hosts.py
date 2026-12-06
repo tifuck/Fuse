@@ -214,7 +214,7 @@ async def hosts_delete(request: Request, host_id: int):
         logger.exception("terminal close on host delete failed")
     try:
         from .. import agent_hub
-        await agent_hub.disconnect(user["id"], host_id, "disabled")
+        await agent_hub.disconnect(user["id"], host_id, "removed")
     except Exception:
         logger.exception("agent disconnect on host delete failed")
     return JSONResponse({"ok": True})

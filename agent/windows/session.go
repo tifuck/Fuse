@@ -13,9 +13,9 @@ import (
 	"os"
 	"os/user"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -31,11 +31,6 @@ var processInst = fmt.Sprintf("%016x", rand.Uint64())
 // the default verification. The session cache lives as long as the process,
 // so a reconnect resumes TLS instead of a full handshake.
 var tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, ClientSessionCache: tls.NewLRUClientSessionCache(1)}
-
-// activeSession exposes the in-process session to other goroutines (tray
-// update admission). Atomic publication: the tray menu goroutine must read a
-// fully constructed session. nil in CLI/headless processes.
-var activeSession atomic.Pointer[session]
 
 type session struct {
 	cfg           *agentConfig
@@ -56,6 +51,7 @@ type session struct {
 	droppedChunks map[string]bool
 	nextUpdate    time.Time
 	ptys          *ptyHub
+	unread        func() int // frames the pump has not read yet, while it runs
 }
 
 // Chunks leave this many result slots free for terminal results.
@@ -72,6 +68,10 @@ func (s *session) reserveUpdateAdmission() (hold func(), ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.results) != 0 || len(s.refusals) != 0 {
+		return nil, false
+	}
+	// Frames waiting unread would be dropped by the exit.
+	if s.unread != nil && s.unread() != 0 {
 		return nil, false
 	}
 	s.jobs.mu.Lock()
@@ -420,7 +420,7 @@ func (s *session) setStatus(st string) {
 	s.mu.Lock()
 	s.status = st
 	s.mu.Unlock()
-	traySetStatus(st)
+	traySetStatus(aggregateStatus())
 }
 
 func (s *session) Status() string {
@@ -455,10 +455,13 @@ func (s *session) requestWake(reason int) {
 	s.closeConn()
 }
 
-func pairOnce(cfg *agentConfig) error {
+// pairOnce runs one hello. With a code, have names the tokens this config
+// already holds for the same url; dead returns those the server no longer
+// knows.
+func pairOnce(cfg *agentConfig, have []string) (dead []string, err error) {
 	conn, err := dialAgent(cfg.URL)
 	if err != nil {
-		return fmt.Errorf("tls connect failed (need outbound HTTPS to %s): %w", cfg.URL, err)
+		return nil, fmt.Errorf("tls connect failed (need outbound HTTPS to %s): %w", cfg.URL, err)
 	}
 	defer conn.Close()
 	host, userName := hostnameUser()
@@ -469,29 +472,32 @@ func pairOnce(cfg *agentConfig) error {
 	}
 	if cfg.Code != "" {
 		hello["code"] = cfg.Code
+		if len(have) > 0 {
+			hello["have"] = have
+		}
 	}
 	if cfg.Token != "" {
 		hello["token"] = cfg.Token
 	}
 	conn.SetWriteDeadline(time.Now().Add(ioTimeoutMS * time.Millisecond))
 	if err := conn.WriteJSON(hello); err != nil {
-		return fmt.Errorf("hello failed: %w", err)
+		return nil, fmt.Errorf("hello failed: %w", err)
 	}
 	conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	_, data, err := conn.ReadMessage()
 	if err != nil {
-		return fmt.Errorf("no hello reply: %w", err)
+		return nil, fmt.Errorf("no hello reply: %w", err)
 	}
 	var reply map[string]any
 	if err := json.Unmarshal(data, &reply); err != nil {
-		return fmt.Errorf("pairing failed")
+		return nil, fmt.Errorf("pairing failed")
 	}
 	if fmt.Sprint(reply["t"]) != "hello_ok" {
 		errText := fmt.Sprint(reply["error"])
 		if errText == "" || errText == "<nil>" {
 			errText = "pairing failed"
 		}
-		return fmt.Errorf("%s", errText)
+		return nil, fmt.Errorf("%s", errText)
 	}
 	if tok, _ := reply["token"].(string); tok != "" {
 		cfg.Token = tok
@@ -501,11 +507,21 @@ func pairOnce(cfg *agentConfig) error {
 	if alias == "" {
 		alias = "machine"
 	}
+	// Only tokens offered in have may be dropped.
+	list, _ := reply["dead"].([]any)
+	for _, d := range list {
+		if tok, _ := d.(string); slices.Contains(have, tok) {
+			dead = append(dead, tok)
+		}
+	}
 	log.Printf("fuse-agent: paired as %s", alias)
-	return nil
+	return dead, nil
 }
 
-func runSession(cfg *agentConfig, stop chan struct{}) {
+// runSession serves one profile until stop closes. It returns true early
+// when the account was removed (revokedDropAfter revoked replies in a row):
+// the profile is gone from the config and its jobs are cancelled.
+func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 	s := &session{
 		cfg:  cfg,
 		stop: stop,
@@ -513,11 +529,13 @@ func runSession(cfg *agentConfig, stop chan struct{}) {
 		jobs: newJobHub(),
 	}
 	s.ptys = newPtyHub(s.kickWriter)
-	activeSession.Store(s)
-	startWatch(s)
+	addSession(s)
+	defer removeSession(s)
+	startWatch()
 	host, userName := hostnameUser()
 	failIndex := 0
 	authBackoff := 0
+	strikes := 0
 	ever := false
 	attempts := 0
 	s.setStatus("offline")
@@ -607,6 +625,12 @@ func runSession(cfg *agentConfig, stop chan struct{}) {
 			errText := fmt.Sprint(reply["error"])
 			log.Printf("fuse-agent: %s", errText)
 			s.closeConn()
+			if strikes = revokedStrikes(strikes, reply); strikes >= revokedDropAfter {
+				s.dropRevoked()
+				xferAbortAll(s)
+				s.setStatus("offline")
+				return true
+			}
 			// A server that sends "code" says auth outright; older ones are
 			// classified by their wording.
 			code, _ := reply["code"].(string)
@@ -637,10 +661,13 @@ func runSession(cfg *agentConfig, stop chan struct{}) {
 			}
 			continue
 		}
+		strikes = 0
 		if tok, _ := reply["token"].(string); tok != "" {
+			old := cfg.Token
 			cfg.Token = tok
 			cfg.Code = ""
-			if err := saveConfig(cfg); err != nil {
+			// Added to the file as it is now, beside the other profiles.
+			if err := updateConfig(cfg.Path, func(c *agentConfig) { c.addToken(cfg.URL, old, tok) }); err != nil {
 				log.Printf("fuse-agent: could not save the device token to %s: %v; this connector will need a new install code after it restarts", cfg.Path, err)
 			}
 		}
@@ -666,7 +693,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) {
 		replaced, drop, gotFrame := s.pump(conn, stop, cfg)
 		s.closeConn()
 		// The server forgets its transfers with the session: drop their part files.
-		xferAbortAll()
+		xferAbortAll(s)
 		s.setStatus("offline")
 		if isStopped(stop) {
 			return
@@ -729,6 +756,14 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 				return
 			}
 		}
+	}()
+	s.mu.Lock()
+	s.unread = func() int { return len(incoming) }
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.unread = nil
+		s.mu.Unlock()
 	}()
 	// Fires at the next ping/pong deadline (at most 1 s): a fixed 50 ms
 	// ticker woke an idle connector 20 times a second.
@@ -799,21 +834,15 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 			s.mu.Lock()
 			due := !time.Now().Before(s.nextUpdate)
 			s.mu.Unlock()
-			if due && s.idleForUpdate() {
+			if due && allIdleForUpdate() {
 				s.mu.Lock()
 				s.nextUpdate = time.Now().Add(updateEvery)
 				s.mu.Unlock()
 				// Off the pump: jobs, cancels and pings keep flowing while the
 				// manifest and binary download.
 				go func() {
-					err := maybeUpdate(cfg, false, func() (func(), bool) {
-						// Frames waiting unread in incoming would be dropped
-						// by the exit.
-						if len(incoming) != 0 {
-							return nil, false
-						}
-						return s.reserveUpdateAdmission()
-					})
+					// The restart ends every session: all must admit it.
+					err := maybeUpdate(cfg, false, reserveAllUpdateAdmission)
 					if errors.Is(err, errUpdateDeferred) {
 						s.mu.Lock()
 						s.nextUpdate = time.Now().Add(time.Minute)

@@ -1487,12 +1487,40 @@ def undo_pairing(user_id: int, host_id: int, code: str) -> None:
     delete_host(user_id, host_id, reopen_pairing=code or "")
 
 
-def redeem_pairing(code: str, meta: dict | None = None) -> tuple[dict, str]:
-    """Burn a pairing code. Returns (public host, raw device token). No vault."""
+def reopen_pairing(user_id: int, code: str) -> None:
+    """A pairing that reused an existing machine never reached the connector:
+    let the same install code be redeemed again, keeping the machine."""
+    db.execute(
+        "UPDATE host_pairings SET used_at=NULL WHERE code_hash=? AND user_id=?",
+        (token_hash((code or "").strip()), int(user_id)),
+    )
+
+
+MAX_HAVE_TOKENS = 16
+
+
+def _have_tokens(raw) -> list[str]:
+    """The device tokens a pairing connector already holds for this server."""
+    out: list[str] = []
+    for item in raw[:MAX_HAVE_TOKENS] if isinstance(raw, list) else []:
+        tok = item.strip() if isinstance(item, str) else ""
+        if tok.startswith(AGENT_TOKEN_PREFIX) and 20 <= len(tok) <= 200 and tok not in out:
+            out.append(tok)
+    return out
+
+
+def redeem_pairing(code: str, meta: dict | None = None, have=None) -> tuple[dict, str]:
+    """Burn a pairing code. Returns (public host, raw device token). No vault.
+
+    have: tokens the connector already holds (one install can serve several
+    accounts). One of this account's own enabled machines among them is
+    reused rather than paired twice: its token comes back and view["reused"]
+    is set. view["dead"] lists the held tokens no machine has any more."""
     token = (code or "").strip()
     if not _CODE_RE.match(token):
         raise HostError("invalid install code", 401)
     meta = meta if isinstance(meta, dict) else {}
+    held = _have_tokens(have)
     hostname = _text(str(meta.get("hostname") or "machine"), "hostname", 253).lower().rstrip(".")
     username = _agent_username(meta.get("username") or meta.get("user"))
     version = meta.get("ver") or meta.get("version") or ""
@@ -1529,61 +1557,90 @@ def redeem_pairing(code: str, meta: dict | None = None) -> tuple[dict, str]:
         if claimed.rowcount != 1:
             raise HostError("invalid install code", 401)
         user_id = int(row["user_id"])
-        agents = conn.execute(
-            "SELECT COUNT(*) AS c FROM user_hosts WHERE user_id=? AND auth_type='agent'",
-            (user_id,),
-        ).fetchone()["c"]
-        if int(agents) >= MAX_AGENT_HOSTS:
-            raise HostError("too many connector machines", 409)
-        hint = row["alias_hint"] or hostname
-        for _ in range(8):
-            alias = _unique_alias(conn, user_id, hint)
-            try:
-                conn.execute(
-                    """INSERT INTO user_hosts(
-                        user_id, alias, label, hostname, port, username, auth_type, secret, passphrase,
-                        default_cwd, device_token_hash, agent_version, agent_os, agent_arch,
-                        last_seen_at, last_ok_at, last_error,
-                        created_at, updated_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        user_id,
-                        alias,
-                        "",
-                        hostname,
-                        0,
-                        username,
-                        "agent",
-                        "",
-                        "",
-                        "",
-                        token_hash(device),
-                        version.strip(),
-                        os_name,
-                        arch,
-                        now,
-                        now,
-                        "",
-                        now,
-                        now,
-                    ),
-                )
-            except IntegrityError:
-                # A concurrent redeem took the alias first; pick another.
-                hint = f"{hint}-{secrets.token_hex(2)}"
-                continue
-            break
-        else:
-            raise HostError("could not register connector machine", 500)
-        host_id = db.last_id(conn)
-        host_row = conn.execute("SELECT * FROM user_hosts WHERE id=?", (host_id,)).fetchone()
-        view = _public_host(host_row, [])
+        dead, reuse = [], None
+        for raw in held:
+            known = conn.execute(
+                "SELECT id, user_id, disabled FROM user_hosts WHERE device_token_hash=? AND auth_type='agent'",
+                (token_hash(raw),),
+            ).fetchone()
+            if known is None:
+                dead.append(raw)
+            elif reuse is None and int(known["user_id"]) == user_id and not known["disabled"]:
+                reuse = (int(known["id"]), raw)
         pairing_id = int(row["id"])
+        if reuse is not None:
+            host_id, device = reuse
+            host_row = conn.execute("SELECT * FROM user_hosts WHERE id=?", (host_id,)).fetchone()
+            view = _public_host(host_row, _projects(conn, user_id, host_id))
+        else:
+            agents = conn.execute(
+                "SELECT COUNT(*) AS c FROM user_hosts WHERE user_id=? AND auth_type='agent'",
+                (user_id,),
+            ).fetchone()["c"]
+            if int(agents) >= MAX_AGENT_HOSTS:
+                raise HostError("too many connector machines", 409)
+            hint = row["alias_hint"] or hostname
+            for _ in range(8):
+                alias = _unique_alias(conn, user_id, hint)
+                try:
+                    conn.execute(
+                        """INSERT INTO user_hosts(
+                            user_id, alias, label, hostname, port, username, auth_type, secret, passphrase,
+                            default_cwd, device_token_hash, agent_version, agent_os, agent_arch,
+                            last_seen_at, last_ok_at, last_error,
+                            created_at, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            user_id,
+                            alias,
+                            "",
+                            hostname,
+                            0,
+                            username,
+                            "agent",
+                            "",
+                            "",
+                            "",
+                            token_hash(device),
+                            version.strip(),
+                            os_name,
+                            arch,
+                            now,
+                            now,
+                            "",
+                            now,
+                            now,
+                        ),
+                    )
+                except IntegrityError:
+                    # A concurrent redeem took the alias first; pick another.
+                    hint = f"{hint}-{secrets.token_hex(2)}"
+                    continue
+                break
+            else:
+                raise HostError("could not register connector machine", 500)
+            host_id = db.last_id(conn)
+            host_row = conn.execute("SELECT * FROM user_hosts WHERE id=?", (host_id,)).fetchone()
+            view = _public_host(host_row, [])
     view["online"] = True
     view["user_id"] = user_id
     _publish(user_id, {"type": "pending_gone", "id": pairing_id})
+    if reuse is not None:
+        return {**view, "reused": True, "dead": dead}, device
     _publish(user_id, {"type": "host", "host": view})
-    return view, device
+    return {**view, "dead": dead}, device
+
+
+def device_token_known(raw: str) -> bool:
+    """Whether any machine, disabled ones included, still has this token. A
+    refused token no machine has was removed for good: the connector may
+    forget it (a disabled machine may come back)."""
+    token = (raw or "").strip()
+    if not token:
+        return False
+    return db.fetchone(
+        "SELECT 1 FROM user_hosts WHERE device_token_hash=? AND auth_type='agent'", (token_hash(token),)
+    ) is not None
 
 
 def host_by_device_token(raw: str):
