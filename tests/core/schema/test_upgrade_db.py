@@ -35,6 +35,22 @@ LARGE = {"chat_runs": 2345, "chat_events": 754, "chat_threads": 746, "chat_image
          "usage_events": 148}
 
 
+@pytest.fixture(autouse=True)
+def _one_heavy_test_at_a_time(request):
+    """Whole-schema loads on several workers at once starve the other schema
+    tests of disk: the slow ones here run one at a time (the wait is setup,
+    which the timeout does not count)."""
+    if not request.node.get_closest_marker("timeout"):
+        yield
+        return
+    with admin() as conn, conn.cursor() as cur:
+        cur.execute("SELECT GET_LOCK('fuse_test_upgrade_db', 3600)")
+        try:
+            yield
+        finally:
+            cur.execute("SELECT RELEASE_LOCK('fuse_test_upgrade_db')")
+
+
 @pytest.fixture
 def production_sizes(monkeypatch):
     monkeypatch.setattr(upgrade_db.Database, "table_mb", lambda self, table: float(LARGE.get(table, 0)))
