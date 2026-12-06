@@ -439,14 +439,42 @@ def parse_generated_recap(raw: str) -> str:
     text = re.sub(r"`|\*\*|__", "", text)
     text = re.sub(r"^\s*(?:[-•#>]+|\d+\.)\s*", "", re.sub(r"\s+", " ", text).strip())
     text = re.sub(r"^(?:recap|summary)\s*:\s*", "", text, flags=re.I)
+    # At most two sentences: a third is trimmed, not rejected (a rejection
+    # costs a retry 30s later).
+    text = " ".join(re.split(r"(?<=[.!?])\s+(?=\S)", text)[:2])
     lowered = text.lower()
-    # Models asked for "under 40 words" often land at 45-55; rejecting those
-    # cost a retry 30s later. 400 characters is the real display bound.
-    if not text or len(text) > 400 or len(text.split()) > 60 or lowered.startswith((
+    # Models asked for "under 30 words" often land a little over; 300
+    # characters is the display bound.
+    if not text or len(text) > 300 or len(text.split()) > 50 or lowered.startswith((
         "i cannot", "i can't", "i am unable", "i'm unable", "sorry", "as an ai",
     )):
         return ""
     return text
+NEXT_MAX = 3
+NEXT_CHARS = 160
+def parse_generated_next(raw: str) -> dict:
+    """The recap-and-suggestions JSON ({"recap", "next"}), or {} when the reply
+    is not one. An empty "next" is a valid answer: no clear next step."""
+    text = _TITLE_THINK_BLOCK.sub(" ", raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    if _TITLE_THINK.search(text) or start < 0 or end < start:
+        return {}
+    try:
+        data = json.loads(text[start:end + 1])
+    except ValueError:
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("next", []), list):
+        return {}
+    recap = data.get("recap")
+    items, seen = [], set()
+    for item in data.get("next") or []:
+        if not isinstance(item, str):
+            continue
+        item = re.sub(r"^\s*(?:[-•>]+|\d+\.)\s*", "", re.sub(r"\s+", " ", _HTML_TAG.sub(" ", item)).strip()).strip("\"'")
+        if item and len(item) <= NEXT_CHARS and item.lower() not in seen:
+            seen.add(item.lower())
+            items.append(item)
+    return {"recap": parse_generated_recap(recap) if isinstance(recap, str) else "", "next": items[:NEXT_MAX]}
 def is_placeholder_title(title: str | None, *, project_name: str = "") -> bool:
     text = (title or "").strip()
     if not text or text.lower() in _PLACEHOLDER_TITLES:

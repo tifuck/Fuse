@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -42,6 +44,7 @@ _wake_loop: asyncio.AbstractEventLoop | None = None
 
 def init_schema(conn):
     db._ensure_column(conn, "users", "chat_recaps", "INTEGER NOT NULL DEFAULT 1")
+    db._ensure_column(conn, "users", "chat_suggestions", "INTEGER NOT NULL DEFAULT 0")
     db._ensure_column(conn, "chat_threads", "recap_epoch", "INTEGER NOT NULL DEFAULT 0")
     db._ensure_column(conn, "chat_threads", "recap_start_id", "TEXT NOT NULL DEFAULT ''")
     conn.executescript("""
@@ -66,6 +69,7 @@ def init_schema(conn):
         );
         CREATE INDEX IF NOT EXISTS chat_recaps_pending ON chat_recaps(state, next_at);
     """)
+    db._ensure_column(conn, "chat_recaps", "suggestions", "TEXT NOT NULL DEFAULT ''")
 
 
 def later(seconds: int) -> str:
@@ -101,11 +105,11 @@ def activity(conn, user_id: int, thread_id: int):
         return  # Legacy histories are never automatically backfilled.
     if row["kind"] == "assistant":
         return  # The assistant's own thread: the brief covers it, no recap call per episode.
-    owner = conn.execute("SELECT chat_recaps FROM users WHERE id=?", (user_id,)).fetchone()
+    owner = conn.execute("SELECT chat_recaps,chat_suggestions FROM users WHERE id=?", (user_id,)).fetchone()
     conn.execute("""INSERT INTO chat_recaps(user_id,thread_id,epoch,episode_id,state,next_at,updated_at)
                     VALUES(?,?,?,?,?,?,?)""",
                  (user_id, thread_id, row["recap_epoch"], row["recap_start_id"],
-                  "pending" if owner and owner["chat_recaps"] else "disabled", db.now(), db.now()))
+                  "pending" if owner and (owner["chat_recaps"] or owner["chat_suggestions"]) else "disabled", db.now(), db.now()))
 
 
 def disable(conn, user_id: int):
@@ -258,9 +262,10 @@ def substantial(messages: list[dict], start_id: str = "") -> bool:
 
 def attach(conn, user_id: int, thread_id: int, view: dict) -> dict:
     anchors = {m.get("id") for m in view.get("messages", [])}
-    rows = conn.execute("""SELECT anchor_id,text FROM chat_recaps WHERE user_id=? AND thread_id=? AND state='ready'
+    rows = conn.execute("""SELECT anchor_id,text,suggestions FROM chat_recaps WHERE user_id=? AND thread_id=? AND state='ready'
                            ORDER BY epoch""", (user_id, thread_id)).fetchall()
-    view["recaps"] = [{"anchor_id": r["anchor_id"], "text": r["text"]} for r in rows if r["anchor_id"] in anchors]
+    view["recaps"] = [{"anchor_id": r["anchor_id"], "text": r["text"], "next": json.loads(r["suggestions"] or "[]")}
+                      for r in rows if r["anchor_id"] in anchors]
     return view
 
 
@@ -300,13 +305,17 @@ def claim(job_id: int):
             conn.execute("UPDATE chat_recaps SET state='stale' WHERE id=?", (job_id,))
             return None
         owner = conn.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
-        if not owner or (not job["manual"] and not owner["chat_recaps"]):
+        wants_recap = bool(owner and (job["manual"] or owner["chat_recaps"]))
+        wants_next = bool(owner and owner["chat_suggestions"])
+        if not wants_recap and not wants_next:
             conn.execute("UPDATE chat_recaps SET state='disabled',lease_token='' WHERE id=?", (job_id,))
             return None
         if not _settled(conn, job["user_id"], job["thread_id"]):
             conn.execute("UPDATE chat_recaps SET quiet_since='',next_at=? WHERE id=?", (later(SETTLE_RECHECK_SECONDS), job_id))
             return None
-        if not job["manual"]:  # An explicit /recap is already refused while busy; it needn't wait.
+        # An explicit /recap is already refused while busy, and a suggestion
+        # that lands after the user starts typing is useless: neither waits.
+        if not job["manual"] and not wants_next:
             if not job["quiet_since"]:
                 conn.execute("UPDATE chat_recaps SET quiet_since=?,next_at=? WHERE id=?", (db.now(), later(IDLE_SECONDS), job_id))
                 return None
@@ -319,7 +328,8 @@ def claim(job_id: int):
         messages = chat_store.settle_spawn_traces(conn, job["user_id"], messages)
         messages = chat_store.settle_command_traces(conn, job["user_id"], job["thread_id"], messages)
         anchor, source = episode(messages, job["episode_id"])
-        if not anchor or not source or not row["model"] or (not job["manual"] and not substantial(messages, job["episode_id"])):
+        recap = wants_recap and (job["manual"] or substantial(messages, job["episode_id"]))
+        if not anchor or not source or not row["model"] or not (recap or wants_next):
             conn.execute("UPDATE chat_recaps SET state='skipped' WHERE id=?", (job_id,))
             return None
         cur = conn.execute("""UPDATE chat_recaps SET state='generating',lease_token=?,next_at=?,attempts=attempts+1,
@@ -328,11 +338,26 @@ def claim(job_id: int):
                            (token, later(LEASE_SECONDS), anchor, fingerprint, row["model"], db.now(), job_id, db.now(), MAX_ATTEMPTS))
         if not cur.rowcount:
             return None
+        request = next((chats._message_plain_text(m.get("content")) for m in reversed(messages)
+                        if m.get("role") == "user" and not m.get("auto")), "")
         return {**dict(job), "token": token, "source": source, "model": row["model"], "fingerprint": fingerprint,
-                "owner": dict(owner)}
+                "owner": dict(owner), "recap": recap, "next": wants_next, "request": request}
 
 
-def finish(job: dict, text: str):
+# Suggestions the user sends with one key never name an irreversible step the
+# latest request did not ask for, whatever the summarized (untrusted) chat says.
+_RISKY = re.compile(r"\b(?:push\w*|deploy\w*|release\w*|publish\w*|delet\w*|drop\w*|wipe\w*|force\w*|reset\w*|"
+                    r"rollback|roll back|prod|production|migrat\w*|rm)\b", re.I)
+
+
+def safe_next(items: list[str], request: str) -> list[str]:
+    asked = {word.lower() for word in _RISKY.findall(request or "")}
+    return [item for item in items if all(word.lower() in asked for word in _RISKY.findall(item))]
+
+
+def finish(job: dict, result):
+    """result: the recap text, the parsed {"recap", "next"} of a suggestions
+    job, or "" when generation failed."""
     with chat_store.transaction(immediate=False) as conn:
         # Acquire the thread without run locks before checking work state.
         conn.execute("UPDATE chat_threads SET recap_epoch=recap_epoch WHERE id=?", (job["thread_id"],))
@@ -340,8 +365,9 @@ def finish(job: dict, text: str):
         current = conn.execute("SELECT * FROM chat_recaps WHERE id=?", (job["id"],)).fetchone()
         if not current or current["lease_token"] != job["token"] or current["state"] != "generating":
             return
-        owner = conn.execute("SELECT chat_recaps FROM users WHERE id=?", (job["user_id"],)).fetchone()
-        valid = row and row["recap_epoch"] == job["epoch"] and owner and (current["manual"] or owner["chat_recaps"])
+        owner = conn.execute("SELECT chat_recaps,chat_suggestions FROM users WHERE id=?", (job["user_id"],)).fetchone()
+        valid = row and row["recap_epoch"] == job["epoch"] and owner and (
+            current["manual"] or owner["chat_recaps"] or owner["chat_suggestions"])
         if valid:
             valid = hashlib.sha256(chats.dump_messages(chats.parse_messages(row["messages"])).encode()).hexdigest() == job["fingerprint"]
         if not valid:
@@ -350,20 +376,29 @@ def finish(job: dict, text: str):
         # A command may have started independently while the model was working.
         busy = not _settled(conn, job["user_id"], job["thread_id"])
         if busy:
-            text = ""
-        text = chats.parse_generated_recap(text)
+            result = ""
+        if isinstance(result, dict) and result:
+            # An empty list is an answer (no clear next step), not a failure.
+            text = result.get("recap", "") if job.get("recap") else ""
+            suggestions = safe_next(result.get("next") or [], job.get("request", ""))
+            done = True
+        else:
+            text = chats.parse_generated_recap(result if isinstance(result, str) else "")
+            suggestions = []
+            done = bool(text)
         # Work restarting under the request is not a generation failure.
         attempts = current["attempts"] - (1 if busy else 0)
-        state = "ready" if text else "failed" if attempts >= MAX_ATTEMPTS else "pending"
-        cur = conn.execute("""UPDATE chat_recaps SET state=?,text=?,attempts=?,lease_token='',next_at=?,quiet_since=?,updated_at=?
+        state = "ready" if done else "failed" if attempts >= MAX_ATTEMPTS else "pending"
+        cur = conn.execute("""UPDATE chat_recaps SET state=?,text=?,suggestions=?,attempts=?,lease_token='',next_at=?,quiet_since=?,updated_at=?
                               WHERE id=? AND state='generating' AND lease_token=?""",
-                           (state, text, attempts, later(SETTLE_RECHECK_SECONDS if busy else 30 * attempts),
+                           (state, text, json.dumps(suggestions) if suggestions else "", attempts,
+                            later(SETTLE_RECHECK_SECONDS if busy else 30 * attempts),
                             "" if busy else current["quiet_since"], db.now(), job["id"], job["token"]))
         if not cur.rowcount:
             return
-        if text:
+        if text or suggestions:
             chat_store.event(conn, job["user_id"], "recap.updated", job["thread_id"],
-                             {"anchor_id": current["anchor_id"], "text": text})
+                             {"anchor_id": current["anchor_id"], "text": text, "next": suggestions})
         elif state == "failed" and current["manual"]:
             chat_store.event(conn, job["user_id"], "recap.failed", job["thread_id"], {})
 
@@ -376,8 +411,11 @@ async def _generate(job_id: int):
             return
         from . import chat_runtime, chat_runs
         request = chat_runs.internal_request(job["user_id"])
-        text = await chat_runtime.generate_recap(request, job["owner"], job["model"], job["source"])
-        await asyncio.to_thread(finish, job, text)
+        if job["next"]:
+            result = await chat_runtime.generate_next(request, job["owner"], job["model"], job["source"], job["recap"])
+        else:
+            result = await chat_runtime.generate_recap(request, job["owner"], job["model"], job["source"])
+        await asyncio.to_thread(finish, job, result)
     except asyncio.CancelledError:
         raise  # Lease expiration handles restart; disabled jobs cannot publish.
     except Exception:

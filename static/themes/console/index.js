@@ -521,6 +521,7 @@ export function createConsoleTheme(runtime) {
     jobDetailHtml: theme.jobDetailHtml,
     jobRowHtml: theme.jobRowHtml,
     markerTurnHtml: theme.markerTurnHtml,
+    nextHtml: theme.nextHtml,
     parseProviderError: theme.parseProviderError,
     patchMarkdown: theme.patchMarkdown,
     pendingSendHtml: theme.pendingSendHtml,

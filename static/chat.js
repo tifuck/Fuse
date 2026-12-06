@@ -60,6 +60,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     jobDetailHtml,
     jobRowHtml,
     markerTurnHtml,
+    nextHtml,
     parseProviderError,
     patchMarkdown,
     pendingSendHtml,
@@ -232,6 +233,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     jobDetailHtml,
     jobRowHtml,
     markerTurnHtml,
+    nextHtml,
     parseProviderError,
     patchMarkdown,
     pendingSendHtml,
@@ -539,6 +541,22 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         sync.recapsToggle.checked = S.recapsEnabled;
         sync.showFailure("Could not save recap preference", error);
       } finally { sync.recapsToggle.disabled = false; }
+    });
+  }
+
+    if (sync.suggestionsToggle) {
+    sync.suggestionsToggle.checked = S.suggestionsEnabled;
+    sync.suggestionsToggle.addEventListener("change", async () => {
+      sync.suggestionsToggle.disabled = true;
+      try {
+        const data = await net.api("/chat/context", { method: "PUT", body: JSON.stringify({
+          suggestions: sync.suggestionsToggle.checked, expected_revision: S.contextRevision, command_id: newSession(),
+        }) });
+        sync.acceptContext(data);
+      } catch (error) {
+        sync.suggestionsToggle.checked = S.suggestionsEnabled;
+        sync.showFailure("Could not save suggestion preference", error);
+      } finally { sync.suggestionsToggle.disabled = false; }
     });
   }
 
@@ -1264,6 +1282,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     composer.syncComposer();
     context.queueContextMeter();
     composer.syncEmptyComposer();
+    transcript.syncSuggestion();
     S.slashIndex = 0;
     if (window.FuseComposerSpell && FuseComposerSpell.composing) {
       composer.closeSlash();
@@ -1271,6 +1290,13 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     }
     composer.renderComposerSuggestions();
     if (window.FuseComposerSpell) FuseComposerSpell.debounceCheck();
+  });
+
+    S.root.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const fill = target?.closest("[data-suggest-fill]");
+    if (fill) transcript.acceptSuggestion(transcript.currentSuggestions()[Number(fill.dataset.suggestFill)]);
+    else if (target?.closest("[data-suggest-accept]")) transcript.acceptSuggestion();
   });
 
     S.input.addEventListener("focus", () => {
@@ -1300,6 +1326,21 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     S.input.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) return;
+
+    // The suggested reply (gray text): Tab or Right fills it, Esc hides it.
+    // Enter never sends it unfilled.
+    if (S.suggestion && !S.input.value && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (event.key === "Tab" || event.key === "ArrowRight") {
+        event.preventDefault();
+        transcript.acceptSuggestion();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        transcript.hideSuggestion();
+        return;
+      }
+    }
 
     const spellOpen = window.FuseComposerSpell && FuseComposerSpell.isOpen();
     const slashOpen = S.slashMenu && !S.slashMenu.hidden;

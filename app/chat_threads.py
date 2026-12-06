@@ -183,7 +183,7 @@ def _session_root(cwd: str = "", path: str = "", *, tool: str = "") -> str:
         return (text.rsplit("/", 1)[0] or "/") if "/" in text else "."
     return text
 def get_user_context(user_id: int) -> dict:
-    row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_artifacts,chat_memory,chat_pick_model,chat_code_mode FROM users WHERE id=?", (user_id,))
+    row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_suggestions,chat_artifacts,chat_memory,chat_pick_model,chat_code_mode FROM users WHERE id=?", (user_id,))
     return _context_view(row)
 def _context_view(row):
     stored = (row["chat_instructions"] or "") if row else ""
@@ -194,6 +194,8 @@ def _context_view(row):
         "default_instructions": DEFAULT_INSTRUCTIONS,
         "revision": row["chat_context_revision"] if row else 0,
         "recaps": bool(row["chat_recaps"]) if row and "chat_recaps" in row.keys() else True,
+        # Opt-in: suggested next messages after each turn (app/chat_recaps.py).
+        "suggestions": bool(row["chat_suggestions"]) if row and "chat_suggestions" in row.keys() else False,
         "artifacts": bool(row["chat_artifacts"]) if row and "chat_artifacts" in row.keys() else True,
         # Opt-in: off until the account turns it on (app/memory.py).
         "memory": bool(row["chat_memory"]) if row and "chat_memory" in row.keys() else False,
@@ -203,14 +205,15 @@ def _context_view(row):
         "code_mode": row["chat_code_mode"] if row and "chat_code_mode" in row.keys() and row["chat_code_mode"] in CODE_MODES else "only",
     }
 def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=None, artifacts=None, memory=None,
-                     pick_model=None, code_mode=None, strict: bool = False, expected_revision=None, command_id=None) -> dict:
+                     pick_model=None, code_mode=None, suggestions=None, strict: bool = False, expected_revision=None, command_id=None) -> dict:
     from . import chat_store as store
 
     with store.transaction() as conn:
         fingerprint, previous = store.command(conn, user_id, command_id,
             ["context", instructions, profile, recaps, artifacts, expected_revision, *([memory] if memory is not None else []),
              *([["pick_model", pick_model]] if pick_model is not None else []),
-             *([["code_mode", code_mode]] if code_mode is not None else [])])
+             *([["code_mode", code_mode]] if code_mode is not None else []),
+             *([["suggestions", suggestions]] if suggestions is not None else [])])
         if previous is not None:
             return previous
         row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
@@ -238,6 +241,8 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
             stored_artifacts = 1 if artifacts else 0
         if memory is not None and not isinstance(memory, bool):
             raise ChatValidationError("memory must be true or false")
+        if suggestions is not None and not isinstance(suggestions, bool):
+            raise ChatValidationError("suggestions must be true or false")
         if pick_model is not None and not isinstance(pick_model, bool):
             raise ChatValidationError("pick_model must be true or false")
         if code_mode is not None and code_mode not in CODE_MODES:
@@ -253,7 +258,9 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
             conn.execute("UPDATE users SET chat_pick_model=? WHERE id=?", (1 if pick_model else 0, user_id))
         if code_mode is not None:
             conn.execute("UPDATE users SET chat_code_mode=? WHERE id=?", (code_mode, user_id))
-        if not stored_recaps:
+        if suggestions is not None:
+            conn.execute("UPDATE users SET chat_suggestions=? WHERE id=?", (1 if suggestions else 0, user_id))
+        if not stored_recaps and not (suggestions if suggestions is not None else row["chat_suggestions"]):
             from . import chat_recaps
             chat_recaps.disable(conn, user_id)
         result = _context_view(conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())

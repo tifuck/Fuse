@@ -31,6 +31,33 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .chat-recap {
 
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-recap-copy { grid-column: 2; min-width: 0; }
 
+/* Suggested reply: the composer's placeholder is the suggestion; this Tab
+   button takes it (the key for touch, a hint elsewhere). */
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0 0.4rem;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+  color: var(--mute);
+  font: 500 0.68rem/1.4 var(--mono);
+  cursor: pointer;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept[hidden] { display: none; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept:is(:hover, :focus-visible) { color: var(--mist); border-color: var(--mute); }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-compose:has(.chat-suggest-accept:not([hidden])) [data-chat-input] { padding-right: 3rem !important; }
+/* The empty composer's Send does nothing and sits where the Tab button goes. */
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-box:has(.chat-suggest-accept:not([hidden])) .chat-send { visibility: hidden; }
+@media (pointer: coarse) {
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept { padding: 0.3rem 0.6rem; }
+}
+
+
 
 html[data-chat-font] .chat-console-out:not(.is-web, .is-structured), html[data-chat-font] .chat-console-out:not(.is-web, .is-structured) *,
 html[data-chat-font] .chat-console-preview, html[data-chat-font] .chat-console-preview *,

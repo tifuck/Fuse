@@ -21,6 +21,11 @@ export function create(deps) {
     return `<p class="chat-recap" aria-label="Work recap" data-recap><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
   }
 
+  // Suggested replies show only as the composer's gray text in this view.
+  function nextHtml() {
+    return "";
+  }
+
   // A compaction checkpoint as its own turn.
   function markerTurnHtml(title, summary) {
     return `<article class="chat-turn is-marker">${deps.compactionMarkHtml(title, summary)}</article>`;
@@ -57,5 +62,5 @@ export function create(deps) {
       "</span></span></span></li>";
   }
 
-  return { deferredShellHtml, markerTurnHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
+  return { deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
 }

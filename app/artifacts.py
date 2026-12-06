@@ -104,17 +104,54 @@ window.addEventListener("message",function(e){var d=e.data;if(e.source!==P||!d||
 window.addEventListener("load",function(){send("ready",{})});
 })();</script>"""
 
+# Every panel page and markdown document starts on this stylesheet: plain HTML
+# in the viewer's theme, in one reading column. It sits in a cascade layer, so
+# any CSS of the page's own wins over it whatever its specificity, and a page
+# that resets the body's margin gets the whole width back.
+BASE_CSS = (
+    "@layer fuse-base{"
+    "html{-webkit-text-size-adjust:100%;text-size-adjust:100%}"
+    "body{margin:clamp(1.5rem,5vw,3rem) max(1.25rem,calc((100% - 60rem) / 2)) 4rem;background:var(--fuse-bg);"
+    "color:var(--fuse-text);font:calc(16px * var(--fuse-scale,1))/1.6 var(--fuse-font,system-ui,sans-serif);"
+    "overflow-wrap:break-word}"
+    "h1,h2,h3,h4,h5,h6{margin:2em 0 .5em;line-height:1.2;font-weight:650;letter-spacing:-.01em;text-wrap:balance}"
+    "h1{margin-top:0;font-size:2em;letter-spacing:-.02em}h2{font-size:1.4em}h3{font-size:1.15em}h4,h5,h6{font-size:1em}"
+    "h1+p{font-size:1.125em;color:var(--fuse-muted)}"
+    "p,ul,ol,dl,table,pre,figure,blockquote,details{margin:0 0 1.1em}"
+    "p,li,dd,blockquote,figcaption{max-width:72ch}"
+    "ul,ol{padding-left:1.4em}li+li{margin-top:.3em}li::marker{color:var(--fuse-muted)}"
+    "dt{font-weight:600}dd{margin:0 0 .6em}strong,b{font-weight:650}small{color:var(--fuse-muted)}"
+    "a{color:var(--fuse-accent);text-underline-offset:.18em}"
+    "hr{margin:2.5em 0;border:0;border-top:1px solid var(--fuse-line)}"
+    "blockquote{padding-left:1em;border-left:3px solid var(--fuse-line);color:var(--fuse-muted)}"
+    "code,kbd,samp,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em}"
+    ":not(pre)>code,kbd{padding:.12em .35em;border-radius:4px;background:var(--fuse-raise)}"
+    "kbd{border:1px solid var(--fuse-line);border-bottom-width:2px}"
+    "pre{padding:1em 1.1em;overflow:auto;border:1px solid var(--fuse-line);border-radius:8px;background:var(--fuse-code);"
+    "line-height:1.5}pre code{font-size:1em}"
+    "table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}"
+    "th,td{padding:.55em .75em;border-bottom:1px solid var(--fuse-line);text-align:left;vertical-align:top}"
+    "th{color:var(--fuse-muted);font-size:.9em;font-weight:600}"
+    "img,video{max-width:100%;height:auto}svg,canvas{max-width:100%}"
+    "figure{margin-inline:0}figcaption{margin-top:.5em;color:var(--fuse-muted);font-size:.9em}"
+    "details{padding:.7em 1em;border:1px solid var(--fuse-line);border-radius:8px;background:var(--fuse-surface)}"
+    "summary{cursor:pointer;font-weight:600}details[open]>summary{margin-bottom:.6em}"
+    "mark{padding:0 .15em;border-radius:3px;background:color-mix(in srgb,var(--fuse-accent) 30%,transparent);color:inherit}"
+    "button,input,select,textarea{font:inherit;color:inherit}"
+    "button{min-height:2.75rem;padding:.5em 1.1em;border:1px solid var(--fuse-line);border-radius:6px;"
+    "background:var(--fuse-raise);cursor:pointer}button:hover{border-color:var(--fuse-muted)}"
+    "input:not([type=checkbox],[type=radio],[type=range]),select,textarea{min-height:2.75rem;padding:.5em .75em;"
+    "border:1px solid var(--fuse-line);border-radius:6px;background:var(--fuse-surface)}"
+    ":focus-visible{outline:2px solid var(--fuse-accent);outline-offset:2px}"
+    "::selection{background:var(--fuse-accent);color:var(--fuse-on-accent)}"
+    "}"
+)
+
 _MD_SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>{bridge}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/{hljs}.min.css" integrity="{hljs_sri}" crossorigin="anonymous">
 <style>
-:root{{color-scheme:{scheme};--fg:var(--fuse-text);--mute:var(--fuse-muted);--line:var(--fuse-line);--code:var(--fuse-code);--link:var(--fuse-accent);--bg:var(--fuse-bg)}}
-body{{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
-main{{max-width:46rem;margin:0 auto;padding:2.5rem 1.25rem 4rem}}
-h1,h2,h3,h4{{line-height:1.25;margin:1.6em 0 .6em}}h1{{font-size:2em;border-bottom:1px solid var(--line);padding-bottom:.3em}}h2{{font-size:1.45em;border-bottom:1px solid var(--line);padding-bottom:.3em}}
-a{{color:var(--link)}}code,pre{{font:.88em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}
-:not(pre)>code{{background:var(--code);padding:.15em .35em;border-radius:5px}}pre{{background:var(--code);padding:1em;border-radius:8px;overflow:auto}}pre code.hljs{{padding:0;background:none}}
-blockquote{{margin:1em 0;padding:0 1em;color:var(--mute);border-left:.25em solid var(--line)}}
-table{{border-collapse:collapse;display:block;overflow:auto}}th,td{{border:1px solid var(--line);padding:.4em .8em}}img{{max-width:100%}}hr{{border:0;border-top:1px solid var(--line)}}
+:root{{color-scheme:{scheme}}}{base}
+main{{max-width:46rem;margin:0 auto}}pre code.hljs{{padding:0;background:none}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
@@ -1498,10 +1535,13 @@ def render_document(text: str, fmt: str = "html", title: str = "", theme: tuple[
             title=html_lib.escape(title or "Artifact"),
             bridge=snippet,
             scheme=theme[0],
+            base=BASE_CSS,
             hljs=hljs,
             hljs_sri=hljs_sri,
             source=source,
         )
+    if not inline:
+        snippet += f"<style>:root{{color-scheme:{theme[0]}}}{BASE_CSS}</style>"
     return _inject(text, snippet)
 
 
