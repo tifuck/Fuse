@@ -1431,6 +1431,18 @@ def _seed(uid: int) -> list[str]:
                        (ctxmod.dump_state(state), chat_history.envelope(stored, provider, state), pk))
         if build is artifacts_thread:
             artifacts.update(uid, art, html=ARTIFACT_V2, thread_id=pk)
+        if build is rows_thread:
+            # A settled recap with suggested replies on the last reply (app/chat_recaps.py).
+            from app import chats as chats_mod
+
+            stored = chats_mod.parse_messages(db.fetchone("SELECT messages FROM chat_threads WHERE id=?", (pk,))["messages"])
+            db.execute("UPDATE users SET chat_suggestions=1 WHERE id=?", (uid,))
+            db.execute("""INSERT INTO chat_recaps(user_id,thread_id,epoch,anchor_id,text,suggestions,state,updated_at)
+                          VALUES(?,?,0,?,?,?,'ready',?)""",
+                       (uid, pk, stored[-1]["id"], "Unused import dropped from app/net.py. Release not tagged: test_retry_limit fails (expects 8).",
+                        json.dumps(["Fix test_retry_limit, rerun the tests, then tag the release.",
+                                    "Show the full test_retry_limit failure output.",
+                                    "Skip test_retry_limit for now and tag the release."]), db.now()))
         titles.append(title)
     db.execute("DELETE FROM memories WHERE user_id=?", (uid,))
     _host_id, project_id = _choices_project(uid)
