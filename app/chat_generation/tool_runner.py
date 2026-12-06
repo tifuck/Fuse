@@ -92,20 +92,30 @@ def _host_key(arguments: str) -> str:
     return host.strip().lower() if isinstance(host, str) else ""
 
 
-def _host_oses(user_id: int, bound_host_id) -> dict:
-    """Each of the user's hosts' OS by alias, and the bound one's as "", for the counts (app/tool_stats.py)."""
+def _host_meta_rows(user_id: int, bound_host_id) -> tuple[dict, dict, str]:
+    """One user_hosts query per round, returning (os_by_alias, shells_by_alias, bound_alias)."""
     from .. import db
 
-    out = {}
+    oses, shells, bound = {}, {}, ""
     try:
         for row in db.fetchall("SELECT id, alias, agent_os FROM user_hosts WHERE user_id=?", (int(user_id),)):
-            name = tool_stats.os_name(row["agent_os"])
-            out[str(row["alias"] or "").strip().lower()] = name
+            alias = str(row["alias"] or "").strip().lower()
+            os_name = tool_stats.os_name(row["agent_os"])
+            shell_kind = "powershell" if os_name == "windows" else "bash"
+            oses[alias] = os_name
+            shells[alias] = shell_kind
             if bound_host_id and int(row["id"]) == int(bound_host_id):
-                out[""] = name
+                oses[""] = os_name
+                shells[""] = shell_kind
+                bound = alias
     except Exception:
-        logger.debug("host OS lookup failed", exc_info=True)
-    return out
+        logger.debug("host metadata lookup failed", exc_info=True)
+    return oses, shells, bound
+
+
+def _host_oses(user_id: int, bound_host_id) -> dict:
+    """Each of the user's hosts' OS by alias, and the bound one's as "", for the counts (app/tool_stats.py)."""
+    return _host_meta_rows(user_id, bound_host_id)[0]
 
 
 def _same_host(a: str, b: str) -> bool:
@@ -300,16 +310,21 @@ async def run_tools(
     }
     diag = diag or {}
     stats = tool_stats.context(diag, session, coding=coding)
-    host_os: dict | None = None
+    host_meta: tuple[dict, dict, str] | None = None
+
+    async def load_host_meta() -> tuple[dict, dict, str]:
+        nonlocal host_meta
+        if host_meta is None:
+            bound = session.get("bound_host_id") if session else bound_host_id
+            host_meta = await asyncio.to_thread(_host_meta_rows, user_id, bound or bound_host_id)
+        return host_meta
 
     async def stats_os(job: ToolJob) -> str:
         """The OS of the host a host tool's call ran on; "" for other tools."""
-        nonlocal host_os
         if job.name == "run_code" or job.name not in _HOST_READ_TOOLS | _HOST_MUTATING_TOOLS:
             return ""
-        if host_os is None:
-            host_os = await asyncio.to_thread(_host_oses, user_id, session.get("bound_host_id") or bound_host_id)
-        return host_os.get(_host_key(job.arguments), "")
+        oses, _, _ = await load_host_meta()
+        return oses.get(_host_key(job.arguments), "")
     jobs = _split_host_lists(jobs_from_calls(calls, completion_i), user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
@@ -362,11 +377,13 @@ async def run_tools(
 
     async def run_job(job: ToolJob, phase: str):
         started, os_ = time.monotonic(), await stats_os(job)
+        tool_truncated: bool | None = None
         try:
-            await _run_job(job, phase)
+            tool_truncated = await _run_job(job, phase)
         finally:
             tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", os=os_, **stats,
-                              latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""))
+                              latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""),
+                              truncated=tool_truncated)
 
     async def _run_job(job: ToolJob, phase: str):
         started = time.monotonic()
@@ -478,15 +495,15 @@ async def run_tools(
                     user_id, thread_id, f"agent:{agent_run}" if subagent else "")
                 scope = code_mode.taint_scope(kernel) or job.event_id
                 parent_scopes[job.event_id] = scope
-                bound = session.get("bound_host_id") if session else bound_host_id
+                _, shells_map, bound_alias = await load_host_meta()
                 text, trace = await code_mode.run(
                     arguments, call=lambda name, args, probe=False: run_child(job, name, args, probe),
                     paused=lambda: bool(asking),
                     owner=(user_id, thread_id), kernel=kernel,
                     background=code_background(job, run_coding, scope) if thread_id else None,
-                    shells=await asyncio.to_thread(code_mode.shells, user_id, bound),
+                    shells=shells_map,
                     detach_s=code_mode.UNATTENDED_DETACH_S if session and session.get("unattended") else None,
-                    bound=await asyncio.to_thread(_bound_alias, user_id, bound),
+                    bound=bound_alias,
                     # Code-only stays code-only when run_code cannot run: the agent retries it or tells the user.
                     only=bool(session and session.get("code_only")),
                     model=stats["model"], stats=stats,
@@ -573,6 +590,8 @@ async def run_tools(
                 logger.exception("Post-tool bookkeeping failed for %s", job.name)
             if trace.get("status") == "running" and job.name in ("get_command_output", "get_subagent_output"):
                 trace.update(status="done", execution_status="running", background=True)
+            # Capture the tool's own truncation before UI row clipping (especially 1 KB child-read rows).
+            tool_truncated = bool(trace.get("truncated"))
             output = trace.get("output") if isinstance(trace.get("output"), str) else (text or "")
             keep = _CHILD_READ_OUTPUT_MAX if job.parent and job.name in _HOST_READ_TOOLS else chats.TOOL_OUTPUT_MAX
             trace["output"] = output[-keep:] if trace.get("output_mode") == "tail" else output[:keep]
@@ -686,6 +705,7 @@ async def run_tools(
         emit({"event": "tool", "id": job.event_id, **tool_trace})
         if extra_perm:
             emit(extra_perm)
+        return tool_truncated if "tool_truncated" in locals() else None
 
     async def run_child(parent: ToolJob, name: str, args: dict, probe: bool = False) -> tuple[str, dict]:
         """One run_code call as a job of this round, through run_job."""
@@ -762,7 +782,7 @@ async def run_tools(
             if trace.get("status") in ("error", "interrupted"):
                 child.trace = trace
                 await _record_failure(job=child, trace=trace, diag=diag, user_id=user_id, thread_id=thread_id,
-                                      phase="code", latency_ms=latency_ms)
+                                      phase="code_bg", latency_ms=latency_ms)
             return text, trace
 
         async def launch(description: str, finish) -> str:
@@ -903,7 +923,7 @@ async def run_tools(
             # no host and may change any, so it gates against every host.
             bound = ""
             if sum(j.name in _HOST_MUTATING_TOOLS for j in runnable) > 1:
-                bound = await asyncio.to_thread(_bound_alias, user_id, session.get("bound_host_id"))
+                _, _, bound = await load_host_meta()
             async with asyncio.TaskGroup() as tg:
                 for j in ordered:
                     host = (_host_key(j.arguments) if j.name in (_HOST_MUTATING_TOOLS | _HOST_READ_TOOLS) - _ALL_HOSTS

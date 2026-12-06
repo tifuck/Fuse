@@ -100,6 +100,11 @@ def test_a_signature_keeps_the_message_not_the_users_text(text, sig):
     ("$out = git push origin dev", "git"),
     ("try { & git push } catch { Write-Host $_ }", "git"),
     ("make test; exit $?", "make"),
+    # Quoted multiline scripts and flags/dots are not extracted as failing binaries.
+    ('node -e "const a = 1;\nreturn a;"', "node"),
+    ("python3 -c 'import sys; sys.exit(1)'", "python3"),
+    ("sed -n '1,5p' file.txt", "sed"),
+    ("grep '.cx-use' file.txt; -n", "grep"),
 ])
 def test_a_failed_commands_program_skips_plumbing_wrappers_and_paths(command, name):
     assert tool_stats.program(command) == name

@@ -92,6 +92,9 @@ SLOT_WAIT_S = 30
 # How long a worker may take to say it is ready.
 START_S = 60
 IDLE_S = 1800
+# A finished subagent's REPL stays warm briefly so a quick follow-up/resume keeps its state,
+# while yielding its slot immediately if another chat needs one.
+SUBAGENT_IDLE_S = 180
 # A shell command that only reads: a reader first (after any cd), no write.
 _SHELL_READER = re.compile(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)*(?:grep|egrep|fgrep|rg|sed|cat|head|tail|ls|wc|find|awk|nl|"
                            r"tree|file|stat|cut|sort|uniq|for)\b")
@@ -559,6 +562,17 @@ def subject(args: dict) -> str:
 
 
 _SEARCHES = re.compile(r"^(?:grep|egrep|fgrep|rg|find|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)")
+_CD_PREFIX = re.compile(r"^cd\s+\S+\s*&&\s*")
+_CD_ERR = re.compile(r"\bcd:|no such file|not a directory|cannot find", re.I)
+_ROBOCOPY = re.compile(r"^robocopy(?:\.exe)?(?:\s|$)", re.I)
+
+
+def _strip_safe_cd(top: str, output: str = "") -> str:
+    stripped = top.lstrip()
+    m = _CD_PREFIX.match(stripped)
+    if m and not _CD_ERR.search(str(output or "")):
+        return stripped[m.end():]
+    return top
 
 
 def _unquoted(text: str) -> str:
@@ -586,17 +600,21 @@ def _unquoted(text: str) -> str:
     return "".join(out)
 
 
-def no_match(command, exit_code) -> bool:
+def no_match(command, exit_code, output: str = "") -> bool:
     """Exit 1 of one pipeline whose last command is a search (grep, rg, find,
-    diff, test, [, git diff or git grep): no match or a difference, not a
-    failure. The same rule as $ and sh in the code (code_worker noMatch):
-    after && or ; an exit 1 may be an earlier command's."""
-    top = _unquoted(str(command))
-    if exit_code != 1 or re.search(r"&&|\|\||[;&\n]", re.sub(r"[0-9]*>&[0-9]+", "", top)):
-        return False
-    parts = [part.strip() for part in top.split("|") if part.strip()]
-    last = re.sub(r"^(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*", "", parts[-1] if parts else "")
-    return bool(_SEARCHES.match(last))
+    diff, test, [, git diff or git grep), or after a simple `cd <dir> &&` that
+    did not fail, or robocopy exit 1-7 (success). The same rule as $ and sh in
+    the code (code_worker okExitNote)."""
+    top = _strip_safe_cd(_unquoted(str(command)), output)
+    if exit_code == 1 and not re.search(r"&&|\|\||[;&\n]", re.sub(r"[0-9]*>&[0-9]+", "", top)):
+        parts = [part.strip() for part in top.split("|") if part.strip()]
+        last = re.sub(r"^(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*", "", parts[-1] if parts else "")
+        if _SEARCHES.match(last):
+            return True
+    if type(exit_code) is int and 1 <= exit_code <= 7:
+        if not re.search(r"&&|\|\||[;&\n|]", re.sub(r"[0-9]*>&[0-9]+", "", top)) and _ROBOCOPY.match(top.lstrip()):
+            return True
+    return False
 
 
 def _failure(name: str, trace: dict, args: dict | None = None) -> str:
@@ -610,8 +628,8 @@ def _failure(name: str, trace: dict, args: dict | None = None) -> str:
     if name != "run_terminal_command":
         return ""
     if type(code) is int and code != 0:
-        # A search that found nothing is no failure, as $ and sh treat it.
-        return "" if no_match((args or {}).get("command"), code) else f"exited {code}"
+        # A search that found nothing (or robocopy 1-7) is no failure, as $ and sh treat it.
+        return "" if no_match((args or {}).get("command"), code, str(trace.get("output") or "")) else f"exited {code}"
     from .workspace_ops.common import _as_bool
 
     # Parsed as the tool parses it (tool_runner._gate_failure does the same).
@@ -820,6 +838,10 @@ def _user_lines(stack: str, last: int, code: str = "", held=()) -> str:
     elif "await is only valid in async functions" in text or "Cannot use keyword 'await' outside" in text:
         text += ("\n(await works at the code's top level, not in a plain callback such as forEach's: use "
                  f"`for (const x of list) {{ ... }}` or `await Promise.all(list.map(async (x) => ...))`.{fix})")
+    elif dup := re.search(r"SyntaxError: Identifier '([\w$]+)' has already been declared", text):
+        name = dup.group(1)
+        text += (f"\n(`{name}` is declared twice in this snippet: reassign it without `const`/`let`, or put one "
+                 f"declaration in a `{{ ... }}` block.{fix})")
     elif "Missing } in template expression" in text or "Unterminated template" in text:
         text += ("\n(In a backtick string `${` starts JavaScript: write the shell's own variable as $VAR or \\${VAR}, "
                  f"and file text in a '…' or \"…\" string.{fix})")
@@ -1108,22 +1130,29 @@ def _pool_here() -> None:
 
 
 def _after_run(kernel: _Kernel) -> None:
-    """A run left the kernel: one kept for no chat, or a finished subagent's,
-    ends once no run of it is going; a kept one ends once idle for IDLE_S, even
-    if no other run comes along to sweep it."""
+    """A run left the kernel: one kept for no chat ends once no run of it is
+    going; a finished subagent's stays warm for SUBAGENT_IDLE_S (evictable at
+    once under pressure); a kept one ends once idle for IDLE_S, even if no
+    other run comes along to sweep it."""
     kernel.used = _clock()
-    if not kernel.keeps or kernel.closing:
+    if not kernel.keeps:
         if not kernel.active():
-            kernel.kill("its subagent's run ended" if kernel.closing else "")
+            kernel.kill("")
         return
+    if kernel.closing and SUBAGENT_IDLE_S <= 0:
+        if not kernel.active():
+            kernel.kill("its subagent's run ended")
+        return
+    limit = SUBAGENT_IDLE_S if kernel.closing else IDLE_S
+    reason = "its subagent's run ended" if kernel.closing else f"it was idle for {IDLE_S // 60} minutes"
 
     def check() -> None:
-        if _pool.get(kernel.key) is kernel and not kernel.active() and kernel.used + IDLE_S <= _clock():
-            kernel.kill(f"it was idle for {IDLE_S // 60} minutes")
+        if _pool.get(kernel.key) is kernel and not kernel.active() and kernel.used + limit <= _clock():
+            kernel.kill(reason)
 
     if kernel.idle is not None:
         kernel.idle.cancel()
-    kernel.idle = asyncio.get_running_loop().call_later(IDLE_S + 1, check)
+    kernel.idle = asyncio.get_running_loop().call_later(limit + 1, check)
 
 
 # What ended a chat's REPL, by words of its reason: the sig of a kernel_restart count (app/tool_stats.py).
@@ -1227,8 +1256,9 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
     _pool_here()
     now = _clock()
     for kernel in list(_pool.values()):
-        if not kernel.active() and kernel.used + IDLE_S <= now:
-            kernel.kill(f"it was idle for {IDLE_S // 60} minutes")
+        limit = SUBAGENT_IDLE_S if kernel.closing else IDLE_S
+        if not kernel.active() and kernel.used + limit <= now:
+            kernel.kill("its subagent's run ended" if kernel.closing else f"it was idle for {IDLE_S // 60} minutes")
     user = key[0] if key is not None else None
     waited = _clock() + SLOT_WAIT_S
     kept = key
@@ -1236,6 +1266,7 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
         # Checked again after each wait: another run of the chat may have started its kernel meanwhile.
         if key is not None and key in _pool:
             kernel = _pool[key]
+            kernel.closing = False
             kernel.used = _clock()
             # A second run of the chat while its kernel starts waits for it.
             try:
@@ -1253,10 +1284,14 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
         full = len(mine) >= KERNELS_PER_USER
         if not full and len(_pool) < KERNELS:
             break
-        # Room comes only from a kernel idle long enough that no agent is between its steps:
-        # the account's own when it is at its share, else the server's.
-        stale = [k for k in (mine if full else _pool.values())
-                 if not k.active() and k.used + EVICT_IDLE_S <= _clock()]
+        # Room comes from a finished subagent's closing REPL first, else a kernel idle long enough
+        # that no agent is between its steps: the account's own when at its share, else the server's.
+        candidates = mine if full else list(_pool.values())
+        closing = [k for k in candidates if k.closing and not k.active()]
+        if closing:
+            min(closing, key=lambda k: k.used).kill("its subagent's run ended")
+            continue
+        stale = [k for k in candidates if not k.active() and k.used + EVICT_IDLE_S <= _clock()]
         if stale:
             min(stale, key=lambda k: k.used).kill("it was idle while other chats needed the server's REPL slots")
             continue
@@ -1326,7 +1361,8 @@ class _Run:
         self.nothrow: set[int] = set()
         self.crashed: list[BaseException] = []
         self.abort = asyncio.Event()
-        self.started = self.messages = self.received = 0
+        self.started = self.messages = self.received = self.cap_refused = 0
+        self.cap_tools: collections.Counter[str] = collections.Counter()
         self.over = False
         self.detached = False
         self.web = False
@@ -1410,7 +1446,10 @@ class _Run:
                 # The argument names it used or left out ("has no argument file"), not their values.
                 self.refuse(n, bad, "bad_args", name, tool_stats.signature(bad.split(";")[0].removeprefix(f"{name} ")))
             elif self.started >= MAX_CALLS:
-                self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.", "over_call_cap", name)
+                self.cap_refused += 1
+                self.cap_tools[name] += 1
+                # Counted once per run in _counted (with its total) so a .catch() loop does not flood telemetry.
+                self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.")
             elif self.received >= RESULT_BUDGET:
                 self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
                                "you have and continue in another run_code call.", "over_result_budget", name)
@@ -1672,7 +1711,7 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         hung_parse = background is not None and not one.parsed.done()
         stopped = await one.stop("it did not finish parsing" if hung_parse else "it reached its time limit")
         outcome = {"ok": False, "error": (
-            f"run_code stopped: its code ran for {int(timeout_s) + PARSE_S} s without awaiting anything (most likely an "
+            f"run_code stopped: its code ran for {int(0 if start_there else timeout_s) + PARSE_S} s without awaiting anything (most likely an "
             "endless loop), so it could not move to the background. Await something in long work, or do less per run."
             if hung_parse else
             f"run_code timed out after {int(timeout_s * 1000)}ms. Pass a larger timeout (up to {MAX_TIMEOUT_MS}) or "
@@ -1785,12 +1824,14 @@ def _calls_line(done: list[dict], stopped: list[str]) -> str:
     return line
 
 
-def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
+def _run_notes(outcome: dict, done: list[dict], cap_refused: int = 0) -> list[str]:
     """Lines beside a run's value: calls the permission gate refused (the code
     may have caught the throw and gone on), calls that failed while nothing
     awaited them (code_worker __unhandled), helper names its code kept to
     itself, and a promise it turned into text."""
     out = []
+    if cap_refused:
+        out.append(f"[Fuse: {cap_refused} {'call was' if cap_refused == 1 else 'calls were'} refused past the {MAX_CALLS}-call limit.]")
     refused = [c for c in done if "refused" in c]
     if refused:
         out.append(f"Calls refused while this ran ({len(refused)}):")
@@ -1800,18 +1841,20 @@ def _run_notes(outcome: dict, done: list[dict]) -> list[str]:
             out.append(f"- and {len(refused) - REFUSED_ROWS} more")
     unhandled = outcome.get("unhandled")
     unhandled = [" ".join(m.split()) for m in unhandled if isinstance(m, str)] if isinstance(unhandled, list) else []
+    unhandled_total = max(len(unhandled), int(outcome.get("unhandled_total") or 0))
     if unhandled:
-        out.append(f"Calls that failed while nothing awaited them ({len(unhandled)}):")
+        out.append(f"Calls that failed while nothing awaited them ({unhandled_total}):")
         out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unhandled[:REFUSED_ROWS])
-        if len(unhandled) > REFUSED_ROWS:
-            out.append(f"- and {len(unhandled) - REFUSED_ROWS} more")
+        if unhandled_total > REFUSED_ROWS:
+            out.append(f"- and {unhandled_total - REFUSED_ROWS} more")
     unstarted = outcome.get("unstarted_shells")
     unstarted = [" ".join(m.split()) for m in unstarted if isinstance(m, str)] if isinstance(unstarted, list) else []
+    unstarted_total = max(len(unstarted), int(outcome.get("unstarted_total") or 0))
     if unstarted:
-        out.append(f"Shell commands built with $ that were never awaited and did not run ({len(unstarted)}):")
+        out.append(f"Shell commands built with $ that were never awaited and did not run ({unstarted_total}):")
         out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unstarted[:REFUSED_ROWS])
-        if len(unstarted) > REFUSED_ROWS:
-            out.append(f"- and {len(unstarted) - REFUSED_ROWS} more")
+        if unstarted_total > REFUSED_ROWS:
+            out.append(f"- and {unstarted_total - REFUSED_ROWS} more")
     kept = [n for n in outcome.get("kept") or [] if isinstance(n, str)]
     if kept:
         names = ", ".join(f"`{n}`" for n in kept[:8])
@@ -1847,7 +1890,7 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
     logs = str(outcome.get("logs") or "")
     # Console output comes as a part of its own, and then the value too, so one is never read as the other.
     console = f"<console>\n{logs}\n</console>" if logs else ""
-    notes = _run_notes(outcome, done)
+    notes = _run_notes(outcome, done, getattr(one, "cap_refused", 0))
     # What the run did, for counts per model and release (scripts/qa/run_code_usage.py).
     stats = {"calls": sum(c["name"] != "read_result" for c in done),
              "failed_calls": sum(c["status"] in ("error", "interrupted") for c in done),
@@ -1954,11 +1997,19 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
             if hit:
                 # A restart's count says what ended the REPL.
                 tool_stats.note("run_code", kind, **({"sig": one.restart} if kind == "kernel_restart" else {}), **one.ctx)
+        for cap_tool, cap_n in (getattr(one, "cap_tools", None) or {}).items():
+            tool_stats.count(cap_tool, "refused", kind="over_call_cap", phase=one.phase, n=cap_n, **one.ctx)
         if trace.get("kind") == "command_failed":
-            # The command sh threw for, as its exit and program: its text may be anything.
-            failed = next((c for c in reversed(one.done) if c.get("exit_code")), None)
-            if failed:
-                trace["sig"] = f"exit {tool_stats.exit_bucket(failed['exit_code'])} {tool_stats.program(failed['subject'])}"
+            # The command sh threw for: the last shell call in one.done (an earlier failed command is unrelated).
+            last_cmd = next((c for c in reversed(one.done) if c.get("name") == "run_terminal_command"), None)
+            if outcome.get("moved") or (last_cmd and last_cmd.get("status") == "running"):
+                trace["stats_kind"] = "command_moved"
+                if last_cmd:
+                    trace["sig"] = f"moved {tool_stats.program(last_cmd['subject'])}"
+            elif last_cmd and last_cmd.get("exit_code"):
+                trace["sig"] = f"exit {tool_stats.exit_bucket(last_cmd['exit_code'])} {tool_stats.program(last_cmd['subject'])}"
+            elif last_cmd:
+                trace["sig"] = f"no_exit {tool_stats.program(last_cmd['subject'])}"
         elif trace.get("kind") == "code_error":
             # Thrown by a failed call the code did not catch: that call's own row holds the cause. Its subject
             # (a command, a path) stays out of the signature.

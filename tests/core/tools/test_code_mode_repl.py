@@ -285,6 +285,8 @@ def test_parallel_subagents_past_the_share_never_restart_each_other(monkeypatch)
 
 
 def test_a_finished_subagents_repl_ends_and_its_next_run_is_told(monkeypatch):
+    monkeypatch.setattr(code_mode, "SUBAGENT_IDLE_S", 0)
+
     async def go():
         await count_in(("u", 1, "agent:r1"))
         await count_in(("u", 1, ""))
