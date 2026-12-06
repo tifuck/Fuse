@@ -433,8 +433,8 @@ test('a turn end the view applied claims its event; a label change and a recap n
   assert.deepEqual([S.viewCursor, S.threadWatermark, S.serverRevision, calls.reconcile], [11, 11, 4, 1], 'its reconcile is answered unchanged');
   await stream.receiveEvent({ id: 12, type: 'thread.updated', thread_id: 't', payload: { id: 't', revision: 5, title: 'Renamed', labels_only: true } });
   assert.deepEqual([S.serverRevision, calls.labels, calls.reconcile], [5, 'Renamed', 1]);
-  await stream.receiveEvent({ id: 13, type: 'recap.updated', thread_id: 't', payload: { anchor_id: 'm', text: 'What happened' } });
-  assert.deepEqual(S.threadRecaps, [{ anchor_id: 'm', text: 'What happened' }]);
+  await stream.receiveEvent({ id: 13, type: 'recap.updated', thread_id: 't', payload: { anchor_id: 'm', text: 'What happened', next: ['Fix the test'] } });
+  assert.deepEqual(S.threadRecaps, [{ anchor_id: 'm', text: 'What happened', next: ['Fix the test'] }]);
   assert.deepEqual([calls.recaps, calls.reconcile], [1, 1]);
 });
 

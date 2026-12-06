@@ -295,6 +295,7 @@ CREATE TABLE `chat_recaps` (
   `quiet_since` varchar(32) NOT NULL DEFAULT '',
   `model` varchar(200) NOT NULL DEFAULT '',
   `updated_at` varchar(32) NOT NULL,
+  `suggestions` text NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   UNIQUE KEY `chat_recaps_generation` (`thread_id`,`epoch`),
   KEY `chat_recaps_pending` (`state`,`next_at`),
@@ -1309,6 +1310,7 @@ CREATE TABLE `users` (
   `session_stamp` varchar(32) DEFAULT NULL,
   `chat_pick_model` bigint(20) NOT NULL DEFAULT 0,
   `chat_code_mode` varchar(8) NOT NULL DEFAULT 'only',
+  `chat_suggestions` bigint(20) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_users_1` (`email`) USING HASH,
   KEY `users_email` (`email`(191))
