@@ -211,19 +211,6 @@ export function briefFallback(needs, moving) {
   return out.join(" ");
 }
 
-// Suggestion chips. A chip ending in an ellipsis fills the composer instead
-// of sending.
-export function suggestions(needs, moving) {
-  const out = [];
-  if (needs.length) out.push(needs.length > 1 ? "What should I do first?" : "Tell me more about this");
-  const failed = needs.find((i) => i.kind === "failed" || i.kind === "schedule");
-  if (failed) out.push("Why did " + clip(itemTitle(failed), 22) + " fail?");
-  if (moving.length) out.push("How is the work going?");
-  out.push(needs.length || moving.length ? "Catch me up" : "What happened today?");
-  out.push("Start a chat to…");
-  return [...new Set(out)].slice(0, 4);
-}
-
 export function clip(text, n) {
   const s = String(text || "");
   return s.length > n ? s.slice(0, n - 1).trimEnd() + "\u2026" : s;

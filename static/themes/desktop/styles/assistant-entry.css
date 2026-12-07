@@ -1,9 +1,9 @@
 /* The assistant's entry points (static/chat/assistant.js; sidebar.js
    assistantRowHtml, assistantHeadHtml): a sidebar action above New chat with
    the avatar, the name and what waits, and a toggle at the end of the top
-   bar (the avatar, the name and one count: what waits, else what runs),
-   edged in the theme's amber while something needs the user. A phone keeps
-   the avatar and the count. */
+   bar (the avatar and the name, with one count on the avatar's corner: what
+   waits, else what runs), edged in the theme's amber while something needs
+   the user. A phone keeps the avatar and its count. */
 @import url("../../../assistant/avatar/avatar.css");
 @import url("../../../assistant/page-transition.css");
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
@@ -15,18 +15,23 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-assistant-status { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--dk-mute); font-size: 0.75rem; }
   & .dk-assistant.is-needs .dk-assistant-status { color: var(--dk-warn); }
   & .dk-assistant-head {
-    display: inline-flex; flex: none; align-items: center; gap: 7px;
+    display: inline-flex; flex: none; align-items: center; gap: 10px;
     height: 28px; max-width: 224px; margin-left: 6px; padding: 0 10px 0 4px;
     border: 1px solid var(--dk-card-line, var(--line)); border-radius: 999px;
     color: var(--dk-text); font-size: 12.5px; line-height: 1; text-decoration: none; white-space: nowrap;
     transition: background-color var(--dur-hover) ease;
   }
   @media (hover: hover) { & .dk-assistant-head:hover { background: var(--dk-hover); } }
-  & .dk-assistant-head .dk-assistant-av { width: 20px; height: 20px; }
+  & .dk-assistant-head .dk-assistant-av { position: relative; width: 20px; height: 20px; }
   & .dk-assistant-hname { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-  & .dk-assistant-badge { flex: none; color: var(--dk-mute); font-variant-numeric: tabular-nums; }
-  & .dk-assistant-badge[data-tone="wait"] { color: var(--dk-warn); }
-  & .dk-assistant-badge[data-tone="run"] { color: var(--dk-link); }
+  & .dk-assistant-badge {
+    position: absolute; top: -5px; right: -7px;
+    min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px;
+    box-shadow: 0 0 0 1.5px var(--ink);
+    background: var(--dk-link); color: var(--ink);
+    font: 700 9px/14px var(--sans, system-ui, sans-serif); text-align: center; font-variant-numeric: tabular-nums;
+  }
+  & .dk-assistant-badge[data-tone="wait"] { background: var(--dk-warn); }
   & .dk-assistant-head.is-needs { border-color: color-mix(in srgb, var(--dk-warn) 60%, transparent); }
   & :is(.dk-assistant, .dk-assistant-head):focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
   @media (pointer: coarse) {
@@ -37,6 +42,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
   @media (max-width: 640px) {
     & .dk-assistant-head { gap: 4px; margin-left: 2px; padding: 0 8px 0 5px; }
-    & :is(.dk-assistant-hname, .dk-assistant-bword) { display: none; }
+    & .dk-assistant-hname { display: none; }
   }
 }

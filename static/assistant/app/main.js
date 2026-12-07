@@ -1,22 +1,20 @@
-// The assistant page (docs/assistant.md › Page): the overview (the brief,
-// the at-a-glance counts and the panels of waiting and moving work), the
-// assistant thread beside it on wide screens (a phone folds the overview into
-// it), and the live socket that keeps them current. Setup and the settings
-// sheet load on demand (setup.js, sheet.js).
+// The assistant page (docs/assistant.md › Page): a dashboard, with no
+// conversation. The brief, the at-a-glance counts and the panels of waiting
+// and moving work, kept current by the live socket. The assistant's thread
+// stays behind it: its open question and proposals show as waiting cards, and
+// answering one sends the answer there. Setup and the settings sheet load on
+// demand (setup.js, sheet.js).
 import { render as avatarSvg } from "../avatar/render.js";
 import * as S from "./state.js";
 import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
 import { esc, renderMarkdown } from "./md.js";
 import { ICONS, waitingCard, workRow } from "./cards.js";
-import { createThread } from "./thread.js";
-import { createComposer } from "./composer.js";
-import { buzz, createToast, fitViewport, holdable, morph, pullable, reducedMotion } from "./controls.js";
+import { buzz, createToast, fitViewport, holdable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const SNOOZE = "fuse.assistant.snoozed.v1";
 const SETTLED = "fuse.assistant.settled.v1";
-const VIEW = "fuse.assistant.view.v1";
 const LATER_MS = 2 * 3600 * 1000;
 const BRIEF_WAIT_MS = 15000;
 
@@ -45,16 +43,12 @@ const store = {
 const app = {
   model: S.initialModel(config),
   brief: { text: null, pending: true, loaded: false, since: Date.now() },
-  mode: sessionStorage.getItem(VIEW) === "thread" ? "thread" : "brief",
   snoozed: prune(store.get(SNOOZE, {})),
   settled: store.get(SETTLED, {}),
   flash: null,
-  briefMarks: [],
-  pending: [],
   status: "connecting",
   removed: new Map(),
   items: new Map(),
-  said: new Set(),
 };
 
 function prune(map) {
@@ -65,19 +59,15 @@ function prune(map) {
 // ---- shell ----------------------------------------------------------------
 
 const mount = document.querySelector("[data-assistant]");
-mount.innerHTML = '<div class="as" data-mode="brief">' +
+mount.innerHTML = '<div class="as">' +
   '<header class="as-top">' +
   '<a class="as-crumb" href="' + esc(backHref) + '">Chats</a>' +
-  '<span class="as-who"><span class="as-av is-sm" data-av="top"></span>' +
-  '<span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></span>' +
+  '<span class="as-who"><span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></span>' +
   '<span class="as-spacer"></span>' +
   '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
   '<a class="as-back" href="' + esc(backHref) + '" title="' + (fromChat ? "Back to the chat" : "Chats") + ' (Ctrl+J)">' + ICONS.chats +
   '<span class="as-back-l">' + (fromChat ? "Back to chat" : "Chats") + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
   "</header>" +
-  '<nav class="as-tabbar" aria-label="Show">' +
-  '<button type="button" data-act="brief" data-tab="brief"><span>Overview</span><span class="as-count" data-tabcount></span></button>' +
-  '<button type="button" data-act="thread" data-tab="thread"><span>Conversation</span></button></nav>' +
   '<div class="as-board" data-board role="region" aria-label="Overview"><div class="as-board-in">' +
   '<section class="as-brief" data-brief aria-label="Brief">' +
   '<div class="as-hero"><button type="button" class="as-av is-lg" data-av="hero" data-act="menu" aria-haspopup="dialog"></button>' +
@@ -86,64 +76,19 @@ mount.innerHTML = '<div class="as" data-mode="brief">' +
   '<nav class="as-stats" data-stats aria-label="At a glance"></nav>' +
   '<div class="as-panels" data-panels></div>' +
   "</div></div>" +
-  '<section class="as-talk" aria-label="Conversation">' +
-  '<header class="as-talk-head"><h2>Conversation</h2><button type="button" class="as-model" data-act="model" data-model aria-haspopup="dialog"></button></header>' +
-  '<div class="as-pull" data-pull aria-hidden="true"><span>' + ICONS.back + "<b>Pull for the overview</b></span></div>" +
-  '<div class="as-scroll" data-scroll><div class="as-col"><p class="as-talk-empty" data-talk-empty></p>' +
-  '<section class="as-thread" data-thread role="log" aria-label="Messages"></section></div></div>' +
-  "</section>" +
-  '<div class="as-dock"><div class="as-toast" data-toast role="status" aria-live="polite"></div><div class="as-col">' +
-  '<div class="as-sugg" data-sugg></div>' +
-  '<form class="as-comp" data-form data-reload-safe autocomplete="off">' +
-  '<label class="as-field"><span class="visually-hidden">Message</span><textarea data-input rows="1" enterkeyhint="send"></textarea></label>' +
-  '<button type="submit" class="as-go" data-go></button></form>' +
-  '<div class="as-status" data-status></div>' +
-  "</div></div>" +
+  '<div class="as-toast" data-toast role="status" aria-live="polite"></div>' +
   "</div>";
 
 const root = mount.firstElementChild;
 const $ = (sel) => root.querySelector(sel);
 const el = {
-  board: $("[data-board]"), scroll: $("[data-scroll]"), pull: $("[data-pull]"), name: $("[data-name]"), tags: $("[data-tags]"),
+  board: $("[data-board]"), name: $("[data-name]"), tags: $("[data-tags]"),
   greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
-  tabs: [...root.querySelectorAll("[data-tab]")], tabCount: $("[data-tabcount]"), thread: $("[data-thread]"), talkEmpty: $("[data-talk-empty]"), model: $("[data-model]"),
-  sugg: $("[data-sugg]"), form: $("[data-form]"), input: $("[data-input]"), go: $("[data-go]"),
-  heroAv: $('[data-av="hero"]'), topAv: $('[data-av="top"]'), field: $(".as-field"), status: $("[data-status]"),
+  heroAv: $('[data-av="hero"]'),
 };
 const toast = createToast($("[data-toast]"));
-const wide = matchMedia("(min-width: 960px)");
-
-const thread = createThread(el.thread, {
-  register: (key, value) => app.items.set(key, value),
-  chatTitle: (id) => {
-    const all = [...app.model.board.needs, ...app.model.board.moving];
-    const hit = id && all.find((i) => i.public_id === id);
-    return hit ? S.itemTitle(hit) : "";
-  },
-});
-
-const placeholder = () => {
-  const name = app.model.profile.name;
-  if (S.pendingQuestion(messages())) return "Reply to " + name + "\u2026";
-  return app.mode === "thread" ? "Message " + name : "Ask " + name + " anything\u2026";
-};
-
-const composer = createComposer({
-  form: el.form, input: el.input, go: el.go, sugg: el.sugg, config, toast, placeholder,
-  onSend: (text) => send(text),
-  onStop: () => stopReply(),
-  isRunning: () => running(),
-});
 
 // ---- derived --------------------------------------------------------------
-
-function modelName(id) {
-  for (const group of config.models || []) {
-    const hit = (group.models || []).find((m) => m.id === id);
-    if (hit) return hit.name;
-  }
-  return id;
-}
 
 function messages() {
   return (app.model.thread && app.model.thread.messages) || [];
@@ -177,7 +122,7 @@ function avatarState(needs, moving) {
 function briefMarkdown(needs, moving) {
   const b = app.brief;
   if (b.text) return b.text;
-  return S.briefFallback(needs.filter((i) => i.kind !== "question" && i.kind !== "proposal").concat(needs.filter((i) => i.kind === "question" || i.kind === "proposal")), moving);
+  return S.briefFallback(needs, moving);
 }
 
 function briefWaiting() {
@@ -255,17 +200,9 @@ function paintNow() {
   const { needs, moving } = lists();
   app.items = new Map();
   for (const i of [...needs, ...moving]) app.items.set(S.itemKey(i), { item: i });
-  root.dataset.mode = app.mode;
-  root.classList.toggle("is-running", running());
   el.name.textContent = app.model.profile.name;
   el.heroAv.setAttribute("aria-label", "Settings for " + app.model.profile.name);
   setHtml(el.tags, tagsHtml(needs, moving));
-  // Tail draws the same counts in a status bar under the prompt (its
-  // assistant-page.css); the other views hide it.
-  setHtml(el.status, '<span class="as-st-name">' + esc(app.model.profile.name) + "</span>" + tagsHtml(needs, moving));
-  setHtml(el.model, "<span>" + esc(turnModel ? modelName(turnModel) : "Pick a model") + "</span>" + ICONS.down);
-  el.model.setAttribute("aria-label", "Model: " + (turnModel ? modelName(turnModel) : "none chosen"));
-  el.talkEmpty.textContent = "Ask " + app.model.profile.name + " what happened, what needs you, or to start something in a chat.";
 
   el.greet.textContent = S.greeting(now);
   const b = app.brief;
@@ -284,14 +221,7 @@ function paintNow() {
   const panels = S.boardPanels(needs, moving);
   setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
   if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
-  for (const tab of el.tabs) tab.setAttribute("aria-pressed", String(tab.dataset.tab === app.mode));
-  el.tabCount.textContent = String(S.tagCounts(needs, moving).waiting || "");
-
   paintAvatars(avatarState(needs, moving));
-  thread.paint(app);
-  composer.chips(S.suggestions(needs, moving).filter((s) => !app.said.has(s)).slice(0, app.mode === "thread" || wide.matches ? 3 : 4));
-  composer.setPlaceholder();
-  composer.sync();
 }
 
 let frame = 0;
@@ -380,7 +310,7 @@ async function loadBrief() {
 let seenFor = null;
 function markSeen() {
   const fp = app.brief.fingerprint;
-  if (!fp || seenFor === fp || (app.mode !== "brief" && !wide.matches) || document.visibilityState !== "visible") return;
+  if (!fp || seenFor === fp || document.visibilityState !== "visible") return;
   seenFor = fp;
   setTimeout(() => api("/assistant/seen", { method: "POST", body: { fingerprint: fp } }).catch(() => {}), 1500);
 }
@@ -417,75 +347,17 @@ const stream = createStream({
   },
 });
 
-// ---- brief and thread -----------------------------------------------------
+// ---- answers ----------------------------------------------------------------
 
-// A phone folds the overview into the thread and back; a wide screen shows
-// both side by side, so nothing moves there.
-function fold(before, apply) {
-  if (wide.matches) {
-    apply();
-    return Promise.resolve();
-  }
-  return morph(root, before, apply);
-}
-
-const waitPanel = () => el.panels.querySelector('[data-panel="wait"] .as-pb');
-
-// Sending from the overview keeps the brief it answered as a bubble where
-// the talk picks up; a plain switch of tabs adds nothing.
-function enterThread({ mark = true } = {}) {
-  const { needs, moving } = lists();
-  const msgs = messages();
-  if (mark) app.briefMarks.push({ after: msgs.length ? msgs[msgs.length - 1].id : null, at: new Date(), html: renderMarkdown(briefMarkdown(needs, moving)) });
-  app.mode = "thread";
-  sessionStorage.setItem(VIEW, "thread");
-}
-
-function toThread() {
-  if (app.mode === "thread") return Promise.resolve();
-  return fold([[el.heroAv, "as-avatar"], [waitPanel(), "as-wait"]], () => {
-    enterThread({ mark: false });
-    paintNow();
-    el.scroll.scrollTop = el.scroll.scrollHeight;
-    return [[el.topAv, "as-avatar"], [el.tabs[0], "as-wait"]];
-  });
-}
-
-function toBrief() {
-  if (app.mode === "brief") return;
-  buzz(6);
-  fold([[el.topAv, "as-avatar"], [el.tabs[0], "as-wait"]], () => {
-    app.mode = "brief";
-    sessionStorage.setItem(VIEW, "brief");
-    paintNow();
-    el.board.scrollTop = 0;
-    return [[el.heroAv, "as-avatar"], [waitPanel(), "as-wait"]];
-  });
-  markSeen();
-}
-
-async function send(text) {
+// An option on the assistant's question card goes to its thread as the user's turn.
+function send(text) {
   if (!turnModel) {
     toast("Pick a model for " + app.model.profile.name + " in Settings");
     openSheet("model");
     return;
   }
-  app.said.add(text);
-  const entry = { cid: commandId(), text };
-  const folding = app.mode === "brief";
-  const before = folding ? [[el.heroAv, "as-avatar"], [el.btext, "as-brief"], [waitPanel(), "as-wait"], [el.field, "as-me"]] : [[el.field, "as-me"]];
   buzz(8);
-  await fold(before, () => {
-    if (folding) enterThread();
-    app.pending.push(entry);
-    composer.clear();
-    paintNow();
-    el.scroll.scrollTop = el.scroll.scrollHeight;
-    const after = [[thread.lastMe(), "as-me"]];
-    if (folding) after.push([el.topAv, "as-avatar"], [thread.lastBrief(), "as-brief"], [el.tabs[0], "as-wait"]);
-    return after;
-  });
-  deliver(entry);
+  deliver({ cid: commandId(), text });
 }
 
 async function deliver(entry) {
@@ -499,7 +371,7 @@ async function deliver(entry) {
     const res = running()
       ? await api("/chat/threads/" + id + "/steer", { method: "POST", body: { text: entry.text, command_id: entry.cid } })
       : await api("/chat/threads/" + id + "/turns", { method: "POST", body: { text: entry.text, expected_revision: t.revision, command_id: entry.cid, model: turnModel } });
-    app.pending = app.pending.filter((p) => p !== entry);
+    toast("Sent to " + app.model.profile.name);
     acceptThread(res.thread);
   } catch (error) {
     if (error.status === 409 && !entry.retried) {
@@ -507,19 +379,7 @@ async function deliver(entry) {
       await loadThread();
       return deliver(entry);
     }
-    entry.failed = error.status === 0 ? "Not sent: you are offline." : "Not sent: " + (error.message || "error");
-    paint();
-  }
-}
-
-async function stopReply() {
-  const run = app.model.thread && app.model.thread.run;
-  if (!run) return;
-  buzz(10);
-  try {
-    await api("/chat/runs/" + encodeURIComponent(run.id) + "/cancel?scope=self", { method: "POST" });
-  } catch (error) {
-    toast(error.message);
+    toast(error.status === 0 ? "Not sent: you are offline." : "Not sent: " + (error.message || "error"));
   }
 }
 
@@ -558,7 +418,6 @@ async function act(action, key, btn) {
     return;
   }
   if (action === "answer") return send(btn.dataset.say);
-  if (action === "reply") return composer.focus();
   if (action === "confirm" || action === "dismiss-proposal") {
     const p = entry && (entry.proposal || (entry.item && entry.item.proposal));
     if (p) return action === "confirm" ? confirmProposal(p) : settle(p.id, { state: "dismissed" });
@@ -612,21 +471,12 @@ root.addEventListener("click", (e) => {
   if (!t || t.hasAttribute("data-hold")) return;
   const a = t.dataset.act;
   if (a === "open") return;
-  if (a === "brief") return toBrief();
-  if (a === "thread") return toThread();
   if (a === "menu") return openSheet();
   if (a === "model") return openSheet("model");
   if (a === "jump") return jump(t.dataset.to);
   if (a === "expand") return t.setAttribute("aria-expanded", String(t.classList.toggle("is-open")));
-  if (a === "earlier") return thread.earlier(app);
-  if (a === "retry") {
-    const entry = app.pending.find((p) => p.cid === t.dataset.cid);
-    return entry && deliver(entry);
-  }
   act(a, t.dataset.key, t);
 });
-
-pullable(el.scroll, el.pull, { enabled: () => app.mode === "thread" && !wide.matches, onPull: toBrief });
 
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || document.querySelector("dialog[open]") || document.querySelector(".as-setup")) return;
@@ -641,13 +491,7 @@ document.addEventListener("keydown", (e) => {
     e.target.click();
     return;
   }
-  if (e.key === "/" && !typing) {
-    e.preventDefault();
-    composer.focus();
-  } else if (e.key === "Escape" && !el.input.value.trim()) {
-    if (app.mode === "thread" && !wide.matches) toBrief();
-    else if (back) location.assign(back);
-  }
+  if (e.key === "Escape" && !typing && back) location.assign(back);
 });
 
 // ---- settings and setup ---------------------------------------------------
@@ -691,7 +535,6 @@ window.addEventListener("pageswap", (e) => {
 
 fitViewport(root);
 paintNow();
-el.scroll.scrollTop = el.scroll.scrollHeight;
 loadThread();
 loadBrief();
 if (!app.model.profile.setup_done) runSetup();
@@ -702,4 +545,3 @@ document.addEventListener("visibilitychange", () => {
     markSeen();
   }
 });
-wide.addEventListener("change", paint);

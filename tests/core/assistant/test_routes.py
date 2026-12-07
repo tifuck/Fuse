@@ -64,4 +64,4 @@ def test_page_renders_with_its_config(web):
     page = web.get("/assistant")
     assert page.status_code == 200
     assert 'id="assistant-config"' in page.text
-    assert '"speech":' in page.text and '"models":' in page.text
+    assert '"models":' in page.text

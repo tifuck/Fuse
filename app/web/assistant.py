@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, speech
+from .. import assistant, assistant_actions, assistant_avatar, assistant_brain
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
 from .models import _models_page_families
@@ -29,8 +29,7 @@ async def assistant_page(request: Request):
     models = [{"type": group["type"], "title": group["title"],
                "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in group["models"]]}
               for group in available]
-    # speech: the chat page's rule (app/web/chat.py), so hold-to-talk shows only where it works.
-    config = {**data, "models": models, "csrf": ensure_csrf(request), "speech": speech.available()}
+    config = {**data, "models": models, "csrf": ensure_csrf(request)}
     return render(request, "assistant.html", user, assistant_config=config, assistant_label=assistant.ASSISTANT_LABEL)
 
 

@@ -8,9 +8,6 @@ const svg = (body, size = 20) => '<svg viewBox="0 0 24 24" width="' + size + '" 
 export const ICONS = {
   chats: svg('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6.5A1.5 1.5 0 0 1 5 5Z"/>', 18),
   settings: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>', 18),
-  down: svg('<path d="m7 10 5 5 5-5"/>', 16),
-  mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>', 22),
-  send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 22),
   stop: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
   open: svg('<path d="M7 17 17 7M9 7h8v8"/>', 18),
   later: svg('<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/>', 18),
@@ -19,7 +16,6 @@ export const ICONS = {
   back: svg('<path d="M15 5 8 12l7 7"/>', 22),
   next: svg('<path d="m9 5 7 7-7 7"/>', 18),
   dice: svg('<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r=".6" fill="currentColor"/><circle cx="15" cy="15" r=".6" fill="currentColor"/><circle cx="15" cy="9" r=".6" fill="currentColor"/><circle cx="9" cy="15" r=".6" fill="currentColor"/>', 20),
-  reply: svg('<path d="M10 8 5 12.5l5 4.5M5.5 12.5H14a5 5 0 0 1 5 5v1"/>', 18),
 };
 
 function source(item, now) {
@@ -57,12 +53,11 @@ function openLink(item, cls, inner) {
   return item.public_id ? '<a class="' + cls + '" href="' + esc(chatUrl(item.public_id)) + '" data-act="open" data-key="' + esc(itemKey(item)) + '">' + inner + "</a>" : "";
 }
 
-// The question card's buttons: one per option, then Reply.
+// The question card's buttons: one per option.
 function questionActs(q, key, { answered, choice } = {}) {
   if (answered) return '<p class="as-answer">' + ICONS.check + "<span>" + esc(choice ? "You said: " + clip(choice, 60) : "Answered") + "</span></p>";
   return '<div class="as-acts is-options">' + q.options.map((o, i) =>
-    '<button type="button" class="as-act' + (i === 0 ? " is-pri" : "") + '" data-act="answer" data-key="' + esc(key) + '" data-say="' + esc(o) + '"><span>' + esc(o) + "</span></button>").join("") +
-    '<button type="button" class="as-act is-ghost" data-act="reply" data-key="' + esc(key) + '">' + ICONS.reply + "<span>Reply</span></button></div>";
+    '<button type="button" class="as-act' + (i === 0 ? " is-pri" : "") + '" data-act="answer" data-key="' + esc(key) + '" data-say="' + esc(o) + '"><span>' + esc(o) + "</span></button>").join("") + "</div>";
 }
 
 function proposalActs(p, key, settled) {
@@ -104,18 +99,4 @@ export function workRow(item, now) {
   const stop = (item.actions || []).includes("stop")
     ? '<button type="button" class="as-mini is-hold" data-act="stop" data-key="' + esc(itemKey(item)) + '" data-hold aria-label="Hold to stop">' + ICONS.stop + "</button>" : '<span class="as-mini" aria-hidden="true"></span>';
   return '<div class="as-dr">' + (item.public_id ? '<a class="as-dr-l" href="' + esc(chatUrl(item.public_id)) + '">' + body + "</a>" : '<div class="as-dr-l">' + body + "</div>") + stop + "</div>";
-}
-
-// The question card inside the thread, where the call is.
-export function threadQuestion(q, { answered, choice, chatTitle } = {}) {
-  const key = "q:" + q.id;
-  return '<div class="as-qcard' + (answered ? " is-answered" : "") + '" data-key="' + esc(key) + '"><span class="as-qlabel">Question' +
-    (q.chat ? ' about <a class="as-link" href="' + esc(chatUrl(q.chat)) + '" data-chat="' + esc(q.chat) + '">' + esc(chatTitle || "a chat") + "</a>" : "") + "</span>" +
-    '<p class="as-qtext">' + esc(q.question) + "</p>" + questionActs(q, key, { answered, choice }) + "</div>";
-}
-
-export function threadProposal(p, settled) {
-  const key = "p:" + p.id;
-  return '<div class="as-qcard is-proposal" data-key="' + esc(key) + '"><span class="as-qlabel">Needs your confirmation</span>' +
-    '<p class="as-qtext">' + esc(p.summary) + "</p>" + proposalActs(p, key, settled) + "</div>";
 }
