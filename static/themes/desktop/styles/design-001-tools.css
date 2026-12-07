@@ -369,3 +369,16 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-step.is-think .c
   border: 0;
 }
 
+/* The agent's own question heads the card in the reading face (nextHtml);
+   an earlier reply's question stays as one quiet line. */
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next.is-question .chat-next-head {
+  padding: 0.65rem 0.85rem 0.55rem;
+  color: var(--mist);
+  font: 500 calc(0.875rem * var(--chat-text-scale, 1))/1.45 var(--sans);
+}
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked {
+  margin: 0.5rem 0 0.25rem;
+  color: var(--dk-mute, var(--mute));
+  font: 400 calc(0.8125rem * var(--chat-text-scale, 1))/1.45 var(--sans);
+}
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked-label { color: var(--brass); font-weight: 500; }

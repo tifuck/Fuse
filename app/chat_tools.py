@@ -435,6 +435,34 @@ def _with_file_source(schema: dict) -> dict:
 
 # The schemas a coding session sees (agent_catalog.schema): create and update
 # also take a host file.
+# Every main chat's closing question (app/chat_questions.py). The assistant's
+# own thread has its own ask_user (app/assistant_tools.py).
+ASK_USER_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "ask_user",
+        "description": (
+            "End your turn with a question for the user and 2 to 4 one-tap answers. Call it only as the very last "
+            "step of a turn you are ending anyway, alone in its step, and only when the user has a real decision "
+            "to make: a follow-up beyond what they asked (other bugs you found, a riskier fix, the next phase), a "
+            "choice between approaches, or something you cannot do without them. Do not call it when the work is "
+            "done and needs nothing more, to ask whether there is anything else, or for a routine step you should "
+            "just take. Write your answer or report first as normal text; then the question in one or two "
+            "sentences, each option a short reply in the user's voice (\"Fix those too\", \"Leave them\"), with "
+            "one option that declines any optional work. Do not repeat the question or the options in your text. "
+            "The turn ends when this returns."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "maxLength": 200},
+                "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string", "maxLength": 60}},
+            },
+            "required": ["question", "options"],
+        },
+    },
+}
+
 CODING_ARTIFACT_SCHEMAS = {
     name: _with_file_source(SCHEMAS[name]) if name in ("create_artifact", "update_artifact") else SCHEMAS[name]
     for name in ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
@@ -490,11 +518,14 @@ def openai_tools(
     artifacts: bool = True,
     memory: str = "off",
     assistant: list[dict] | None = None,
+    ask: bool = False,
 ) -> list[dict]:
     schemas = _openai_tools(names, coding=coding, extra=extra, allow_spawn=allow_spawn,
                             project_session=project_session, artifacts=artifacts)
     # The assistant thread's tools, already gated by its level (assistant_tools.schemas).
     schemas.extend(assistant or ())
+    if ask:
+        schemas.append(ASK_USER_SCHEMA)
     if memory != "off":
         from . import memory as memory_mod
 
@@ -1099,6 +1130,20 @@ async def execute_tool(
         from . import assistant_tools
 
         return await assistant_tools.run_tool(name, args, user_id=user_id, session=session)
+    if name == "ask_user" and (session or {}).get("ask_user"):
+        # The runtime offers it to main chats and says whether the call came alone (chat_runtime).
+        from . import chat_questions
+
+        if session["ask_user"] != "alone":
+            return chat_questions.ALONE_ERROR, {"name": name, "status": "error", "kind": "not_alone",
+                                                "error": chat_questions.ALONE_ERROR}
+        found = chat_questions.validate(args)
+        if isinstance(found, str):
+            msg = f"Tool error: {found}. The question was not shown."
+            return msg, {"name": name, "status": "error", "kind": "invalid_arguments", "error": msg}
+        question, options = found
+        return "Shown to the user with these answers. Your turn ends here.", {
+            "name": name, "status": "done", "preview": question, "question": question, "options": options}
     # Artifacts are core chat tools: they are advertised unconditionally and
     # are not part of the per-turn enabled_tools toggle (parse_tool_names only
     # admits search ids), so they must not be gated on it.

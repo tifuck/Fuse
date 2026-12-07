@@ -721,7 +721,8 @@ function visibleTraces(traces) {
     const list = Array.isArray(traces) ? traces : [];
     // A returned poll and a subsequent wait are separate invocations even
     // when they reference the same execution. Count and identify both.
-    return list.map((trace, index) => ({ trace, index }));
+    // A closing ask_user is drawn as the reply's question card (askedHtml, nextHtml), not as a row.
+    return list.map((trace, index) => ({ trace, index })).filter(({ trace }) => !(trace && trace.name === "ask_user" && trace.ends_turn));
   }
 
 function groupTraces(traces) {

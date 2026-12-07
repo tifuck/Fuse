@@ -899,6 +899,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             artifacts=artifacts_on,
             memory=memory_mode,
             assistant=assistant_ctx["schemas"] if assistant_ctx else None,
+            ask=not is_child and not assistant_ctx,
         )
         # Code-only: still loaded, so run_code's calls pass the loaded check, never offered as tools of their own.
         hidden = (*(code_mode.CODE_ONLY_HIDDEN if only else ()), *(() if CODE_MODE else ("run_code",)))
@@ -2070,6 +2071,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             jobs = None
             trace_next["round"] = max(trace_next["round"], completion_i + event_base + 1)
             preview = jobs_from_calls(run_calls, completion_i + event_base)
+            if not is_child and not assistant_ctx:
+                # ask_user ends the turn, so it only counts alone (app/chat_questions.py).
+                session["ask_user"] = "alone" if len(run_calls) == 1 and not truncated_calls else "shared"
             await persist_jobs(preview)
             async with contextlib.aclosing(_run_tools(
                 run_calls,
@@ -2242,6 +2246,16 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                             }
                         }
                     )
+                top = [job for job in jobs if not job.parent]
+                if (session.get("ask_user") == "alone" and len(top) == 1 and top[0].name == "ask_user"
+                        and top[0].trace.get("status") == "done"
+                        and (not run_id or await asyncio.to_thread(store.close_steer_window, str(run_id)))):
+                    # The question is the turn's last word: no further round, whatever the model
+                    # would write next. A message the user sent meanwhile gets its round instead.
+                    top[0].trace["ends_turn"] = True
+                    yield _sse({"fuse": {"event": "tool", "id": top[0].event_id, **top[0].trace}})
+                    await persist_jobs()
+                    break
                 await persist_jobs()
                 for job in jobs:
                     if job.parent:

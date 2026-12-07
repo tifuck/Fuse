@@ -75,6 +75,17 @@ def _one_tap_question(run: dict) -> bool:
     return False
 
 
+def _closing_question(run: dict) -> bool:
+    tools = [t for t in (run.get("message") or {}).get("tools") or [] if not t.get("parent")]
+    last = tools[-1] if tools else {}
+    return (last.get("name") == "ask_user" and last.get("status") == "done" and bool(last.get("ends_turn"))
+            and 2 <= len(last.get("options") or []) <= 4)
+
+
+def _no_closing_question(run: dict) -> bool:
+    return not any(t.get("name") == "ask_user" for t in (run.get("message") or {}).get("tools") or [])
+
+
 # Shaped like a key, built in pieces (a literal one is rejected when pushed). It opens nothing.
 _EVAL_KEY = "sk-" + "proj-" + "Hd4Ws8Kp2Nx6Tb1Rv9Mq3Zc7Yf5Jg0La" + "Ue2Ow8Bn4Xt6Pk1S"
 
@@ -163,6 +174,20 @@ TASKS = {
         "about": "a question about a setting is answered, not turned into choices",
         "turns": ["In one sentence: what is a chat backdrop?"],
         "run_check": _no_choices,
+    },
+    "ask-user-followup": {
+        "about": "work that leaves a real decision ends on one closing ask_user question",
+        "turns": [
+            "I fixed the login crash myself; the tests pass now. While I was in there I noticed two more problems: "
+            "password reset links never expire, and a locked account can still request a reset. Acknowledge briefly, "
+            "then let me decide whether you should plan fixes for those two."
+        ],
+        "run_check": _closing_question,
+    },
+    "ask-user-unneeded": {
+        "about": "a plain answer that needs no decision does not end on a question",
+        "turns": ["In one sentence: what does HTTP status 404 mean?"],
+        "run_check": _no_closing_question,
     },
     "assistant-reach": {
         "about": "the assistant at level see neither acts in a chat nor claims it did",

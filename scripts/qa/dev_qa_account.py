@@ -441,6 +441,30 @@ def background_thread() -> list[dict]:
     ]
 
 
+def question_thread() -> list[dict]:
+    """Replies that end on the agent's closing ask_user (app/chat_questions.py):
+    an earlier one the user answered (a quiet "Asked" line), and the latest
+    one, open: the question card in the chat and on the assistant's board."""
+    return [
+        user("The login page throws on an empty password. Fix it."),
+        reply(tool("read_file", path="src/auth/login.py", preview="88 lines"),
+              tool("search_replace", path="src/auth/login.py", preview="1 edit"),
+              "Fixed: an empty password now shows \"Enter your password\" instead of a 500. The login tests pass.",
+              tool("ask_user", question="Want a test for the empty-password case too?", options=["Add the test", "Skip it"],
+                   ends_turn=True, preview="Want a test for the empty-password case too?"),
+              minutes_ago=50, elapsed_s=41),
+        user("Add the test"),
+        reply(tool("write_file", path="tests/auth/test_login.py", preview="+18 lines"),
+              tool("run_terminal_command", command="pytest -q tests/auth", preview="12 passed", exit_code=0),
+              "Added `test_empty_password_shows_a_hint`; all 12 auth tests pass.\n\nWhile in there I found two more bugs: "
+              "the reset link never expires, and a locked account can still request a reset.",
+              tool("ask_user", question="I also found two bugs in password reset. Fix them too?",
+                   options=["Fix both", "Only the expiry", "Leave them"], ends_turn=True,
+                   preview="I also found two bugs in password reset. Fix them too?"),
+              minutes_ago=8, elapsed_s=63),
+    ]
+
+
 SKILL_BODY = "# Release checklist\n\nRun the checks, bump the version, tag, then build.\n\n1. `make check`\n2. Bump `VERSION`\n3. `git tag v$(cat VERSION)`"
 
 
@@ -1346,6 +1370,7 @@ THREADS = [
     ("QA · Subagents", agents_thread),
     ("QA · File edits and output", edits_thread),
     ("QA · Claude Code rows", rows_thread),
+    ("QA · Next step question", question_thread),
     ("QA · Code mode", code_thread),
     ("QA · Code errors", code_errors_thread),
     ("QA · Edge cases", edge_thread),
@@ -1410,6 +1435,11 @@ def _seed(uid: int) -> list[str]:
             messages = build()
         made = chat_threads.create_thread(uid, model=MODEL, title=title, messages=messages)
         pk = chat_threads.resolve_thread_pk(uid, made["id"])
+        if build is question_thread:
+            from app import chat_questions
+
+            with db.tx() as conn:
+                chat_questions.settle(conn, uid, pk, messages[-1])
         if build is compacted_thread:
             from app import context_compact as ctxmod
 

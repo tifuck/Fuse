@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .. import assistant, assistant_actions, assistant_avatar, assistant_brain
+from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, chat_questions
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
 from .models import _models_page_families
@@ -82,6 +82,17 @@ async def assistant_seen(request: Request):
         return err
     return JSONResponse({"ok": True, "last_seen": await asyncio.to_thread(assistant.mark_seen, user["id"])},
                         headers=_NO_STORE)
+
+
+@router.post("/assistant/questions/{public_id}/dismiss")
+async def assistant_question_dismiss(request: Request, public_id: str):
+    """Drop a chat's open question from the board without answering it."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not await asyncio.to_thread(chat_questions.dismiss, user["id"], public_id):
+        raise HTTPException(404, "No open question in that chat")
+    return JSONResponse({"ok": True}, headers=_NO_STORE)
 
 
 @router.post("/assistant/actions")

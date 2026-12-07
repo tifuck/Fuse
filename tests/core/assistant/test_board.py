@@ -3,7 +3,7 @@ failures, unread, the rest; newest first within each), the work in motion,
 and nothing that is over or belongs to the assistant's own thread."""
 from uuid import uuid4
 
-from app import assistant, chats, db, notices
+from app import assistant, chat_questions, chats, db, notices
 from tests.core.features._support import make_host, make_project
 from tests.core.helpers import quick_user
 
@@ -120,3 +120,38 @@ def test_moving_lists_runs_subagents_and_background_commands(adb):
         ("run", "busy", "Working, 2 subagents"), ("agents", "children", "1 subagent working"),
         ("command", "busy", "npm run dev")]
     assert moving[0]["ref"] == root and moving[2]["ref"] == "job1"
+
+
+def _asked(uid, tid, at="2999-01-01T00:00:00Z"):
+    message = {"id": "m1", "tools": [{"id": "t1", "name": "ask_user", "status": "done", "ends_turn": True,
+                                      "question": "Fix the other two bugs?", "options": ["Fix them", "Leave them"]}]}
+    with db.tx() as conn:
+        chat_questions.settle(conn, uid, tid, message)
+    db.execute("UPDATE chat_questions SET created_at=? WHERE thread_id=?", (at, tid))
+
+
+def test_a_chat_question_waits_on_the_user_instead_of_finished(adb):
+    uid = quick_user()
+    tid, public = _thread(uid, "bugs")
+    db.execute("UPDATE chat_threads SET unread=1 WHERE id=?", (tid,))
+    _asked(uid, tid)
+    stale, _ = _thread(uid, "old")
+    _asked(uid, stale, "2000-01-01T00:00:00Z")
+
+    needs = assistant.board(uid)["needs"]
+
+    assert [(i["kind"], i["title"]) for i in needs] == [("question", "bugs")]
+    assert needs[0]["detail"] == "Fix the other two bugs?" and needs[0]["options"] == ["Fix them", "Leave them"]
+    assert needs[0]["actions"] == ["dismiss", "open"]
+    assert chat_questions.dismiss(uid, public) is True
+    assert [i["kind"] for i in assistant.board(uid)["needs"]] == ["unread"]
+
+
+def test_only_a_turn_that_ended_on_ask_user_has_a_question():
+    ask = {"name": "ask_user", "status": "done", "ends_turn": True, "question": "Go on?", "options": ["Yes", "No"]}
+    assert chat_questions.question_of({"tools": [ask]}) == {"question": "Go on?", "options": ["Yes", "No"]}
+    assert chat_questions.question_of({"tools": [{**ask, "ends_turn": False}]}) is None
+    assert chat_questions.question_of({"tools": [ask, {"name": "read_file", "status": "done"}]}) is None
+    # A call run_code made under it does not count as the last step.
+    assert chat_questions.question_of({"tools": [ask, {"name": "read_file", "status": "done", "parent": "x"}]})
+    assert chat_questions.question_of({"tools": []}) is None

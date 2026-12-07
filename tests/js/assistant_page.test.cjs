@@ -196,3 +196,14 @@ test('setup flow: steps save only what changed, done sets setup_done', async () 
   const look = shuffleLook(catalog, profile.avatar, () => 0.1);
   assert.deepEqual(look, { v: 1, style: 'dot', animal: 'cat', palette: 'mint', accessory: 'cap', motion: 'lively' });
 });
+
+test('a chat question from the board fills its chat and dismisses on the server', async () => {
+  const { visibleNeeds, actionRequest, briefFallback } = await state();
+  const item = { kind: 'question', public_id: 'Chat1234', title: 'login bug', detail: 'Fix the reset bugs too?',
+    options: ['Fix both', 'Leave them'], actions: ['dismiss', 'open'], at: '2026-12-07T00:00:00Z', ref: null };
+  const [card] = visibleNeeds([item], {}, Date.now());
+  assert.equal(card.fromChat, true);
+  assert.deepEqual(card.question, { id: 'Chat1234', question: 'Fix the reset bugs too?', options: ['Fix both', 'Leave them'], chat: 'Chat1234' });
+  assert.deepEqual(actionRequest(card, 'dismiss'), { url: '/assistant/questions/Chat1234/dismiss', body: null });
+  assert.equal(briefFallback([card], []), '[login bug](fuse:chat/Chat1234) asks: Fix the reset bugs too?');
+});

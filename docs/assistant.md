@@ -179,7 +179,8 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   - needs: pending permission asks (`status='pending' AND expires_at>now`),
     failed or interrupted latest root runs of open chats, held queue items
     (one item per chat), failed enabled schedules, open notices,
-    finished-and-unread open chats.
+    open questions (a chat's closing ask_user, newer than 14 days; that chat
+    is not listed as unread too), finished-and-unread open chats.
   - moving: active root runs (with their live subagent count), live
     subagents whose root finished, background commands.
   - each item: `{kind, thread_id, public_id, project, title, detail, at, actions, ref}`.
@@ -193,6 +194,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | ask | ask id | allow, deny, open |
     | failed | run id | resume, open (interrupted); open (failed) |
     | schedule | schedule public id | open |
+    | question | null | dismiss, open; `options` holds its answers |
     | unread | null | open |
     | held | null | send, open |
     | notice | notice id | dismiss, open |
@@ -201,17 +203,18 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | command | job id | open |
 
     `open` is left out when the item has no chat.
-  Ordered: asks, failures (runs, schedules), questions (reserved for the
-  brain), unread, the rest; newest first within each. Each list capped (50).
+  Ordered: asks, failures (runs, schedules), questions (chats' closing
+  questions, see Questions), unread, the rest; newest first within each. Each list capped (50).
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
   401 when signed out, errors are `{"detail": "..."}` with 422, 404 or 400):
   - `GET /assistant` renders `assistant.html` with `assistant_config`
-    `{profile, board, thread, model, models, csrf, speech}` (as
-    `/assistant/state` plus the models the user can pick, the CSRF token and
-    whether speech to text is on, the chat page's rule). `models` is
+    `{profile, board, thread, model, models, csrf}` (as
+    `/assistant/state` plus the models the user can pick and the CSRF token). `models` is
     `[{type, title, models: [{id, name}]}]`, one group per provider, from the
     same source as `/chat`'s picker (`_models_page_families`).
     Page markup is wave 2's.
+  - `POST /assistant/questions/{public_id}/dismiss` drops that chat's open
+    question (404 when it has none) without a turn; the board updates.
   - `GET /start` (the web app manifest's `start_url`) redirects (303) a
     signed-in user to `/assistant`, or to `/chat` when `open_on` is `chat`;
     signed out, to `/login?next=/start`.
@@ -410,6 +413,36 @@ The assistant is a relay and a steward, not a second user.
 - The brief is cached per process by fingerprint (lost on restart; the next
   GET regenerates) and written by one call on the assistant's default model.
 - Unattended wakes of the assistant (proactive messages) are not built yet.
+
+## Questions
+
+A chat's next step, written by its agent (`app/chat_questions.py`).
+
+- **Tool.** Every main chat (not subagents, not the assistant's thread, which
+  has its own `ask_user`) is offered `ask_user` `{question (<=200),
+  options (2-4, each <=60)}`, search on or off; it is a direct tool, not a
+  `run_code` helper. Its description limits it to the last step of a turn
+  with a real decision for the user, with a declining option.
+- **It ends the turn.** Alone in its step and valid, it ends the run after
+  the tool round: no further model round, whatever the model would write
+  (`chat_runtime`; its trace gets `ends_turn`). A message the user sent
+  meanwhile wins: the round goes on and there is no question. Sharing its
+  step, it is refused (`not_alone`) and the turn goes on.
+- **One per chat.** `chat_questions` keeps the chat's one open question for
+  the board: `finish_run` of a completed root turn writes it (or clears it
+  when the turn did not end on one), starting any turn and editing the
+  transcript remove it, a dismiss deletes it, the thread's deletion cascades.
+  The board shows it for open chats, newer than 14 days.
+- **In the chat** (all three views): the latest reply's question is a card
+  (`nextHtml(items, question)`) whose answers fill the composer, the first
+  also its gray text (Tab); its tool row is not drawn. An earlier reply's
+  question stays as one "Asked" line (`askedHtml`).
+- **On the board**: a Waiting card with the chat and project, the question
+  and its answers. An answer saves the chat's draft (`PUT /chat/drafts`) and
+  opens the chat, where the user sends it; Open, Later and Dismiss as usual.
+- **Suggested replies** (`chat_recaps`, opt-in) are the fallback next step:
+  generated only for a turn that did not end on a question, shown only in
+  the chat, never on the board.
 
 ## Page (wave 2)
 

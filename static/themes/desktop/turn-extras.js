@@ -26,12 +26,19 @@ export function create(deps) {
     return `<p class="chat-recap" aria-label="Work recap" data-recap><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
   }
 
-  // Suggested replies: one card listing them in priority order; the first is
-  // also the composer's gray text (Tab). A row fills the composer.
-  function nextHtml(items) {
-    return `<div class="chat-next" role="group" aria-label="Suggested next steps" data-recap-next><p class="chat-next-head">Next step${items.length > 1 ? "s" : ""}</p>` +
+  // Suggested replies, or the agent's own question and its answers
+  // (app/chat_questions.py): one card listing them in priority order; the
+  // first is also the composer's gray text (Tab). A row fills the composer.
+  function nextHtml(items, question) {
+    const head = question ? esc(question.question) : `Next step${items.length > 1 ? "s" : ""}`;
+    return `<div class="chat-next${question ? " is-question" : ""}" role="group" aria-label="${question ? head : "Suggested next steps"}" data-recap-next><p class="chat-next-head">${head}</p>` +
       items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
       "</div>";
+  }
+
+  // An earlier reply's question, once the chat moved on.
+  function askedHtml(question) {
+    return `<p class="chat-asked" data-recap-next><span class="chat-asked-label">Asked</span> ${esc(question)}</p>`;
   }
 
   // A compaction checkpoint as its own turn.
@@ -70,5 +77,5 @@ export function create(deps) {
       "</span></span></span></li>";
   }
 
-  return { deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
+  return { askedHtml, deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
 }

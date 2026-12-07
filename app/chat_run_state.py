@@ -278,6 +278,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         row = chat_tx.lock_thread(conn, thread_id, user_id)
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
+        from . import chat_questions
+
+        # Any new turn answers or supersedes the chat's open question.
+        chat_questions.clear(conn, user_id, thread_id)
         chat_tx.check_revision(row["revision"], expected_revision)
         messages = chat_schema.stored_messages(row["messages"])
         if messages is None:
@@ -1308,6 +1312,11 @@ def finish_run(run_id, message, status):
                 "UPDATE chat_threads SET messages=?,loaded_tools=?,revision=revision+1,updated_at=?,unread=1 WHERE id=?",
                 (chat_tx.dumps(messages), chat_tx.dumps(merged_tools), db.now(), row["thread_id"]),
             )
+            if thread["kind"] != "assistant":
+                from . import chat_questions
+
+                # The chat's open question is now this turn's, or none (app/chat_questions.py).
+                chat_questions.settle(conn, row["user_id"], row["thread_id"], message if status == "completed" else None)
             from . import chat_history
             run = row
             if request.get("history_replay"):

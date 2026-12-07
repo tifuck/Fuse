@@ -326,3 +326,36 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step.is-think .chat-st
   border: 0;
 }
 
+/* The agent's closing question (turn-extras.js nextHtml): a raised box with
+   a tick mark, on the call text's edge, the question, then numbered answers that fill the
+   composer. An earlier reply's question stays as one quiet line. */
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next {
+  max-width: min(100% - var(--console-col) - 0.45rem, 40rem);
+  margin: 0.7rem 0 0.25rem calc(var(--console-col) + 0.45rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brass);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--mist) 3%, var(--ink));
+  font: 400 var(--console-type, calc(0.78rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.4) var(--mono);
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-head { margin: 0; padding: 0.45rem 0.75rem; color: var(--mist); font-weight: 500; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item {
+  display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: 2.25rem; margin: 0; padding: 0.3rem 0.75rem;
+  border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--mist); font: inherit; text-align: left; cursor: pointer;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item:is(:hover, :focus-visible) { background: var(--con-hover, var(--raise)); }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-n { flex: none; color: var(--mute); }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item.is-top .chat-next-n { color: var(--brass); }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-key { flex: none; padding: 0 0.3rem; border: 1px solid var(--line); border-radius: 4px; color: var(--mute); font: inherit; font-size: 0.85em; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked {
+  margin: 0.5rem 0 0.2rem calc(var(--console-col) + 0.45rem);
+  color: color-mix(in srgb, var(--mute) 85%, var(--ink));
+  font: 400 var(--console-type, calc(0.78rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.4) var(--mono);
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked-label { color: var(--brass); }
+@media (pointer: coarse) {
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item { min-height: 2.75rem; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-key { display: none; }
+}

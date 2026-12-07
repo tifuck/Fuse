@@ -8,7 +8,7 @@ import { render as avatarSvg } from "../avatar/render.js";
 import * as S from "./state.js";
 import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
-import { esc, renderMarkdown } from "./md.js";
+import { chatUrl, esc, renderMarkdown } from "./md.js";
 import { ICONS, waitingCard, workRow } from "./cards.js";
 import { buzz, createToast, fitViewport, holdable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
@@ -418,6 +418,7 @@ async function act(action, key, btn) {
     return;
   }
   if (action === "answer") return send(btn.dataset.say);
+  if (action === "fill" && entry && entry.item.public_id) return fill(entry.item, btn.dataset.say);
   if (action === "confirm" || action === "dismiss-proposal") {
     const p = entry && (entry.proposal || (entry.item && entry.item.proposal));
     if (p) return action === "confirm" ? confirmProposal(p) : settle(p.id, { state: "dismissed" });
@@ -440,6 +441,18 @@ async function act(action, key, btn) {
     toast(error.message);
   } finally {
     scope.classList.remove("is-busy");
+  }
+}
+
+// A chat question's answer goes into that chat's composer (a synced draft,
+// app/chat_drafts.py), never sent from here: the user reads it there and sends.
+async function fill(item, text) {
+  buzz(8);
+  try {
+    await api("/chat/drafts", { method: "PUT", body: { key: item.public_id, text, origin: "assistant" } });
+    location.assign(chatUrl(item.public_id));
+  } catch (error) {
+    toast(error.message);
   }
 }
 

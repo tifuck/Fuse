@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import chat_store, chats, db
+from . import chat_questions, chat_store, chats, db
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -300,7 +300,8 @@ def claim(job_id: int):
             return None
         # Lock only the thread first. Run reads here intentionally do not use
         # BEGIN IMMEDIATE's run-row locking (supervisor lock order is run->thread).
-        row = conn.execute("SELECT * FROM chat_threads WHERE id=? AND user_id=?", (job["thread_id"], job["user_id"])).fetchone()
+        row = conn.execute("SELECT recap_epoch,messages,model FROM chat_threads WHERE id=? AND user_id=?",
+                           (job["thread_id"], job["user_id"])).fetchone()
         if row is None or row["recap_epoch"] != job["epoch"]:
             conn.execute("UPDATE chat_recaps SET state='stale' WHERE id=?", (job_id,))
             return None
@@ -328,6 +329,9 @@ def claim(job_id: int):
         messages = chat_store.settle_spawn_traces(conn, job["user_id"], messages)
         messages = chat_store.settle_command_traces(conn, job["user_id"], job["thread_id"], messages)
         anchor, source = episode(messages, job["episode_id"])
+        # A turn that ended on the agent's own question already has its next step (app/chat_questions.py).
+        if wants_next and messages and messages[-1].get("role") == "assistant" and chat_questions.question_of(messages[-1]):
+            wants_next = False
         recap = wants_recap and (job["manual"] or substantial(messages, job["episode_id"]))
         if not anchor or not source or not row["model"] or not (recap or wants_next):
             conn.execute("UPDATE chat_recaps SET state='skipped' WHERE id=?", (job_id,))

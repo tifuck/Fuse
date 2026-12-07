@@ -1206,7 +1206,11 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         payload = json.dumps(msgs, ensure_ascii=False, separators=(",", ":"))
         from . import chat_recaps
         if dump_messages(msgs) != dump_messages(stored_msgs):
+            from . import chat_questions
+
             chat_recaps.activity(conn, row["user_id"], row["id"])
+            # An edited transcript no longer ends on the question it had.
+            chat_questions.clear(conn, row["user_id"], row["id"])
             edited = True
     else:
         payload = row["messages"]
@@ -1263,6 +1267,10 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
     )
     old_archived = int(row["archived"] or 0)
     if new_archived != old_archived:
+        from . import chat_tx
+
+        # The board lists open chats only (app/assistant.py board).
+        chat_tx._board_changed(row["user_id"])
         if new_archived:
             conn.execute("UPDATE chat_threads SET archived_at=?, archived_by_project=0 WHERE id=?", (now, row["id"]))
         else:

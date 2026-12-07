@@ -20,7 +20,9 @@ export const ICONS = {
 
 function source(item, now) {
   const k = KINDS[item.kind] || { label: item.kind, tone: "info" };
-  const where = item.kind === "question" || item.kind === "proposal" ? "" : item.project ? item.project.name : "";
+  // A chat's question names its chat; the assistant's own needs no place.
+  const where = item.fromChat ? [item.project && item.project.name, itemTitle(item)].filter(Boolean).join(" \u00b7 ")
+    : item.kind === "question" || item.kind === "proposal" ? "" : item.project ? item.project.name : "";
   const at = item.at ? relTime(item.at, now) : "";
   return '<div class="as-src"><i class="as-dot is-' + k.tone + '"></i><span>' + esc([where, k.label].filter(Boolean).join(" \u00b7 ")) + "</span>" +
     (at ? '<time datetime="' + esc(item.at) + '">' + esc(at) + "</time>" : "") + "</div>";
@@ -36,7 +38,7 @@ function headline(item) {
     case "unread": return '<p class="as-ct">' + t + " finished</p>";
     case "held": return '<p class="as-ct">' + t + '</p><p class="as-cd">' + d + "</p>";
     case "notice": return '<p class="as-ct">' + t + "</p>" + (d ? '<p class="as-cd is-clamp">' + d + "</p>" : "");
-    case "question":
+    case "question": return '<p class="as-ct is-big">' + (item.fromChat ? esc(item.question.question) : t) + "</p>";
     case "proposal": return '<p class="as-ct is-big">' + t + "</p>";
     default: return '<p class="as-ct">' + t + "</p>" + (d ? '<p class="as-cd">' + d + "</p>" : "");
   }
@@ -53,11 +55,12 @@ function openLink(item, cls, inner) {
   return item.public_id ? '<a class="' + cls + '" href="' + esc(chatUrl(item.public_id)) + '" data-act="open" data-key="' + esc(itemKey(item)) + '">' + inner + "</a>" : "";
 }
 
-// The question card's buttons: one per option.
-function questionActs(q, key, { answered, choice } = {}) {
+// The question card's buttons: one per option. A chat's answers fill that
+// chat's composer (act "fill"); the assistant's own go to its thread.
+function questionActs(q, key, { answered, choice, act = "answer" } = {}) {
   if (answered) return '<p class="as-answer">' + ICONS.check + "<span>" + esc(choice ? "You said: " + clip(choice, 60) : "Answered") + "</span></p>";
   return '<div class="as-acts is-options">' + q.options.map((o, i) =>
-    '<button type="button" class="as-act' + (i === 0 ? " is-pri" : "") + '" data-act="answer" data-key="' + esc(key) + '" data-say="' + esc(o) + '"><span>' + esc(o) + "</span></button>").join("") + "</div>";
+    '<button type="button" class="as-act' + (i === 0 ? " is-pri" : "") + '" data-act="' + act + '" data-key="' + esc(key) + '" data-say="' + esc(o) + '"><span>' + esc(o) + "</span></button>").join("") + "</div>";
 }
 
 function proposalActs(p, key, settled) {
@@ -75,7 +78,12 @@ function proposalActs(p, key, settled) {
 export function waitingCard(item, { now, settled } = {}) {
   const key = itemKey(item);
   let acts;
-  if (item.kind === "question") acts = questionActs(item.question, key);
+  if (item.kind === "question" && item.fromChat) {
+    acts = questionActs(item.question, key, { act: "fill" }) + '<div class="as-acts"><span class="as-acts-end">' +
+      openLink(item, "as-act is-ghost", ICONS.open + "<span>Open</span>") +
+      '<button type="button" class="as-act is-ghost" data-act="later" data-key="' + esc(key) + '">' + ICONS.later + "<span>Later</span></button>" +
+      '<button type="button" class="as-act is-ghost" data-act="dismiss" data-key="' + esc(key) + '">' + ICONS.x + "<span>Dismiss</span></button></span></div>";
+  } else if (item.kind === "question") acts = questionActs(item.question, key);
   else if (item.kind === "proposal") acts = proposalActs(item.proposal, key, settled && settled[item.proposal.id]);
   else {
     const list = cardActions(item);
