@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import (
-    accounts, artifacts, chat_images, chat_store, chats, db, endpoints, hosts, memory, notices, permissions, schedules,
+    accounts, artifacts, chat_images, chat_questions, chat_store, chats, db, endpoints, hosts, memory, notices, permissions, schedules,
     skill_proposals, skills, vault,
 )
 from app.config import settings
@@ -552,6 +552,8 @@ def test_the_shared_revoke_route_removes_a_personal_key_and_refuses_what_it_cann
 # it. A new route with an id fails test_every_route_with_an_id_is_covered
 # until it is tested and listed here.
 ISOLATED = {
+    # test_a_chat_question_is_dismissed_only_by_its_owner
+    ("POST", "/assistant/questions/{public_id}/dismiss"),
     # test_threads_and_runs_are_private_to_their_owner
     ("GET", "/chat/threads/{thread_id}"), ("PATCH", "/chat/threads/{thread_id}"), ("DELETE", "/chat/threads/{thread_id}"),
     ("POST", "/chat/threads/{thread_id}/turns"), ("POST", "/chat/threads/{thread_id}/queue"),
@@ -627,6 +629,24 @@ def test_every_route_with_an_id_is_covered():
     covered = ISOLATED | NOT_AN_OBJECT | {("POST", path) for path in _revoke_paths()}
     assert not with_ids - covered, sorted(with_ids - covered)
     assert not covered - with_ids, sorted(covered - with_ids)
+
+
+def test_a_chat_question_is_dismissed_only_by_its_owner(web, alice, bob):
+    thread = chats.create_thread(alice, model="offline")
+    pk = chats.resolve_thread_pk(alice, thread["id"])
+    asked = {"id": "m1", "tools": [{"id": "t1", "name": "ask_user", "status": "done", "ends_turn": True,
+                                    "question": "Fix the rest?", "options": ["Yes", "No"]}]}
+    with db.tx() as conn:
+        chat_questions.settle(conn, alice, pk, asked)
+    path = f"/assistant/questions/{thread['id']}/dismiss"
+
+    sign_in(web, bob)
+    assert web.post(path).status_code == 404
+    assert db.fetchone("SELECT 1 FROM chat_questions WHERE thread_id=?", (pk,))
+
+    sign_in(web, alice)
+    assert web.post(path).status_code == 200
+    assert not db.fetchone("SELECT 1 FROM chat_questions WHERE thread_id=?", (pk,))
 
 
 def test_alerts_memories_and_grants_belong_to_their_owner(web, alice, bob):
