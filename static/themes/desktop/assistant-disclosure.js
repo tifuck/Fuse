@@ -25,7 +25,7 @@ function renderAssistant(msg, live) {
     article._rebind = next => { msg = next; article._message = next; };
     article.setAttribute("aria-label", "Assistant response");
     article.innerHTML =
-      '<div class="chat-assistant">' +
+      '<div class="chat-assistant" data-recap-home>' +
       '<div class="chat-flow" data-flow></div>' +
       '<div class="chat-artifact-inline-list" data-artifact-inline-list hidden></div>' +
       '<div class="chat-artifact-cards" data-artifact-cards hidden></div>' +

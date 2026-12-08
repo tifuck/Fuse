@@ -22,15 +22,15 @@ export function create(deps) {
   }
 
   // Suggested replies show only as the composer's gray text in this view; the
-  // agent's own question (app/chat_questions.py) sits inline on Console's
-  // gutter grid as a borderless terminal prompt whose options fill the composer.
+  // agent's own question (app/chat_questions.py) is a hard-edged CLI dialog on
+  // the text column whose options fill the composer.
   function nextHtml(items, question) {
     if (!question) return "";
     return `<div class="chat-next is-question" role="group" aria-label="${esc(question.question)}" data-recap-next>` +
-      '<span class="chat-next-mark" aria-hidden="true">?</span>' +
-      `<div class="chat-next-body"><p class="chat-next-head">${esc(question.question)}</p><div class="chat-next-list">` +
-      items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-cur" aria-hidden="true">›</span><span class="chat-next-n" aria-hidden="true">${i + 1}.</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
-      "</div></div></div>";
+      '<p class="chat-next-bar" aria-hidden="true">question</p>' +
+      `<p class="chat-next-head">${esc(question.question)}</p><div class="chat-next-list">` +
+      items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-cur" aria-hidden="true">›</span><span class="chat-next-n" aria-hidden="true">${i + 1}.</span><span class="chat-next-text">${esc(text)}</span></button>`).join("") +
+      '</div><p class="chat-next-keys" aria-hidden="true"><kbd>Tab</kbd> fills the first · or type your own answer</p></div>';
   }
 
   // An earlier reply's question, once the chat moved on.

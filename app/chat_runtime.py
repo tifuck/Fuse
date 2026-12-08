@@ -220,6 +220,15 @@ async def generate_next(request: Request, user, model: str, text: str, recap: bo
     return await _generate_metadata(request, user, model, source, NEXT_SYSTEM, 6000, chats.parse_generated_next)
 
 
+def _supersede_ask(rows: list, call_id) -> bool:
+    """A user message overtook this ask_user before its card showed: tell the model so."""
+    for row in reversed(rows):
+        if row.get("role") == "tool" and row.get("tool_call_id") == call_id:
+            row["content"] = "The user sent a new message before this question was shown. Continue with their message."
+            return True
+    return False
+
+
 async def _generate_metadata(request, user, model, text, system, limit, parser):
     # `once` is resolved here, at call time, so
     # patch("app.chat_runtime._metadata_once") keeps binding.
@@ -1357,6 +1366,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # reply, rendered like a wake turn's result rows.
                     yield _sse({"fuse": {"event": "delivery", "text": inbox.display_text(box.results)}})
                 if box.steers:
+                    if pending_ask is not None and _supersede_ask(transcript, pending_ask.call_id):
+                        # Held for its reply round, the question is never shown now.
+                        measured_last.clear()
                     # User steers are real chat messages (already visible in
                     # the thread); they land here at the next tool boundary.
                     for item in box.steers:
@@ -2053,6 +2065,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 if run_id and not is_child and not await asyncio.to_thread(store.close_steer_window, str(run_id)):
                     # A queued instruction may arrive during a text-only reply.
                     # Give it a real next round rather than finishing silently.
+                    if pending_ask is not None and _supersede_ask(transcript, pending_ask.call_id):
+                        measured_last.clear()
                     pending_ask = None
                     if summary.get("content"):
                         transcript.append({"role": "assistant", "content": str(summary["content"]), **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
@@ -2286,11 +2300,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         yield _sse({"fuse": {"event": "tool", "id": top[0].event_id, **top[0].trace}})
                         await persist_jobs()
                         break
-                    for row in reversed(tool_msgs):
-                        if row.get("role") == "tool" and row.get("tool_call_id") == top[0].call_id:
-                            row["content"] = "The user sent a new message before this question was shown. Continue with their message."
-                            measured_last.clear()
-                            break
+                    if _supersede_ask(tool_msgs, top[0].call_id):
+                        measured_last.clear()
                 await persist_jobs()
                 for job in jobs:
                     if job.parent:

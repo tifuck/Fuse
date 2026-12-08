@@ -492,10 +492,11 @@ export function createPaint(ctx) {
     for (const article of target ? [target] : S.log.children) {
       const text = byAnchor.get(article.dataset.messageId);
       // A theme may give the recap a home in the reply ([data-recap-home], a
-      // grandchild); else the article's end.
+      // child or grandchild); else the article's end. Both go above the reply's footer
+      // ([data-foot]), which closes the turn.
       let home = article;
       for (const child of article.children) {
-        const found = childWith(child, "data-recap-home");
+        const found = child.hasAttribute("data-recap-home") ? child : childWith(child, "data-recap-home");
         if (found) { home = found; break; }
       }
       let node = childWith(home, "data-recap");
@@ -506,13 +507,13 @@ export function createPaint(ctx) {
       else if (card?.dataset.html !== cardHtml) {
         const fresh = fromHtml(cardHtml);
         fresh.dataset.html = cardHtml;
-        if (card) card.replaceWith(fresh); else home.appendChild(fresh);
+        if (card) card.replaceWith(fresh); else home.insertBefore(fresh, childWith(home, "data-foot"));
       }
       if (!text || deferred) { node?.remove(); continue; }
       if (node?.dataset.text !== text) {
         const fresh = fromHtml(ui.recapHtml(text));
         fresh.dataset.text = text;
-        if (node) node.replaceWith(fresh); else home.insertBefore(fresh, childWith(home, "data-recap-next"));
+        if (node) node.replaceWith(fresh); else home.insertBefore(fresh, childWith(home, "data-recap-next") || childWith(home, "data-foot"));
       }
     }
     if (!target) syncSuggestion();

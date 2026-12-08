@@ -1636,12 +1636,21 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
             "SELECT * FROM chat_recaps WHERE user_id=? AND thread_id=? AND state='ready'", (user_id, pk)
         ).fetchall():
             conn.execute(
-                """INSERT INTO chat_recaps (user_id, thread_id, epoch, episode_id, anchor_id, fingerprint, text, state,
-                   manual, attempts, lease_token, next_at, quiet_since, model, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO chat_recaps (user_id, thread_id, epoch, episode_id, anchor_id, fingerprint, text, suggestions,
+                   state, manual, attempts, lease_token, next_at, quiet_since, model, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (user_id, tid, recap["epoch"], rewrite(recap["episode_id"]), rewrite(recap["anchor_id"]), recap["fingerprint"],
-                 recap["text"], "ready", recap["manual"], recap["attempts"], "", "", "", recap["model"], ts),
+                 recap["text"], recap["suggestions"], "ready", recap["manual"], recap["attempts"], "", "", "", recap["model"], ts),
             )
+        # The fork ends on the same question, so the board lists it too (app/chat_questions.py).
+        for question in conn.execute(
+            "SELECT message_id, question, options, created_at FROM chat_questions WHERE user_id=? AND thread_id=?", (user_id, pk)
+        ).fetchall():
+            conn.execute(
+                "INSERT INTO chat_questions(thread_id,user_id,message_id,question,options,created_at) VALUES (?,?,?,?,?,?)",
+                (tid, user_id, rewrite(question["message_id"]), question["question"], question["options"], question["created_at"]),
+            )
+            chat_tx._board_changed(user_id)
         for grant in conn.execute(
             "SELECT host_id, kind, value FROM chat_permission_grants WHERE user_id=? AND thread_id=?", (user_id, pk)
         ).fetchall():

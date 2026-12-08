@@ -16,7 +16,9 @@ from datetime import datetime, timedelta, timezone
 from . import chat_tx, db
 
 QUESTION_MAX = 200
-OPTION_MAX = 60
+OPTION_MAX = 40
+# Options fill the composer's one line, so they stay a few words.
+OPTION_WORDS = 5
 OPTIONS_MIN = 2
 OPTIONS_MAX = 4
 # Older questions leave the board (and the header's count); the chat keeps them.
@@ -33,8 +35,10 @@ def validate(args: dict) -> tuple[str, list[str]] | str:
         return f"question must be 1 to {QUESTION_MAX} characters"
     options = args.get("options")
     if not isinstance(options, list) or not OPTIONS_MIN <= len(options) <= OPTIONS_MAX or not all(
-            isinstance(o, str) and o.strip() and len(" ".join(o.split())) <= OPTION_MAX for o in options):
-        return f"options must be {OPTIONS_MIN} to {OPTIONS_MAX} short answers, each at most {OPTION_MAX} characters"
+            isinstance(o, str) and o.strip() and len(" ".join(o.split())) <= OPTION_MAX and len(o.split()) <= OPTION_WORDS
+            for o in options):
+        return (f"options must be {OPTIONS_MIN} to {OPTIONS_MAX} short answers, each at most {OPTION_WORDS} words "
+                f"and {OPTION_MAX} characters")
     options = [" ".join(o.split()) for o in options]
     if len({o.lower() for o in options}) != len(options):
         return "options must differ from each other"

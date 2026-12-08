@@ -420,7 +420,7 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 
 - **Tool.** Every main chat (not subagents, not the assistant's thread, which
   has its own `ask_user`) is offered `ask_user` `{question (<=200),
-  options (2-4, each <=60)}`, search on or off; it is a direct tool, not a
+  options (2-4, each <=5 words and 40 characters)}`, search on or off; it is a direct tool, not a
   `run_code` helper. Its description limits it to the last step of a turn
   with a real decision for the user, with a declining option.
 - **It ends the turn.** Alone in its step and valid, it ends the run after
