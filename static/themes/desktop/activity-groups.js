@@ -634,7 +634,7 @@ const AGENT_TOOLS = new Set(["spawn_subagent", "get_subagent_output", "kill_suba
 // Calls the shell classes do not cover, counted on the summary line.
 const OTHER_KIND = {
     read_url: "fetch", monitor: "monitor", get_command_output: "wait", kill_command: "stop", load_skill: "skill",
-    propose_skill: "draft", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
+    propose_skill: "draft", propose_task: "draft", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
     read_artifact: "artifact-read", remember: "remember", recall: "recall", forget: "forget", scratch: "scratch",
     read_transcript: "transcript", search_models: "models", run_code: "script", copy_file: "copy",
   };

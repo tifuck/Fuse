@@ -492,7 +492,7 @@ function consoleResultLine(trace, presentation) {
       const range = deps.transcriptRange(trace);
       return /^\d+ messages$/.test(range) ? `all ${range.split(" ")[0]}` : range.replace(/^messages /, "");
     }
-    if (name === "propose_skill") return "for you to review";
+    if (name === "propose_skill" || name === "propose_task") return "for you to review";
     if (name === "search_models") {
       try { return `${JSON.parse(trace.output).models.length} found`; } catch (_) { return ""; }
     }

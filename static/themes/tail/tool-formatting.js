@@ -93,6 +93,7 @@ function toolSubject(trace) {
       return searchQueries(trace).length === 1 ? toolText(searchQueries(trace)[0], 100) : `${n} ${n === 1 ? "query" : "queries"}`;
     }
     if (["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(name)) return trace.title || "artifact";
+    if (name === "propose_task") return toolText(trace.preview || "task", 90);
     if (name === "load_skill" || name === "propose_skill") return [trace.preview || "skill", trace.path ? compactPath(trace.path, trace) : ""].filter(Boolean).join(" / ");
     if (name === "read_transcript") return transcriptRange(trace) || toolText(trace.preview || "", 90);
     if (["remember", "recall", "forget"].includes(name)) return toolText(trace.title || "memory", 90);
@@ -104,7 +105,7 @@ function toolAction(trace) {
     const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
       run_terminal_command: "Shell", get_command_output: "Output", kill_command: "Stop", monitor: "Watch", spawn_subagent: "Agent",
       get_subagent_output: "Result", kill_subagent: "Stop", list_subagents: "Agents", search_models: "Models", search_tools: "Tools", run_code: "Code",
-      load_skill: "Skill", propose_skill: "Draft", todo_write: "Todos", scratch: "Scratch", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", read_url: "Page", web_search: "Search", search: "Search",
+      load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", scratch: "Scratch", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", read_url: "Page", web_search: "Search", search: "Search",
       create_artifact: "Create", update_artifact: "Update", edit_artifact: "Edit", read_artifact: "Read", "fuse-steer": "Notice" };
     return labels[trace.name] || String(trace.name || "Tool").replaceAll("_", " ");
   }
@@ -528,6 +529,7 @@ const TOOL_ICON = {
     search_tools: "tools",
     load_skill: "skill",
     propose_skill: "skill",
+    propose_task: "watch",
     todo_write: "todo",
     scratch: "scratch",
     remember: "memory",

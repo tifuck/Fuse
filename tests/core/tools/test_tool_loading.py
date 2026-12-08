@@ -58,9 +58,25 @@ def test_loading_packs_is_capped_and_never_evicts(uid):
 
     before = list(loaded)
     loaded.extend(f"filler_{i}" for i in range(agent_catalog.MAX_EXTRA))
-    _, rec = run_tool("search_tools", {"names": ["propose_skill"]}, loaded=loaded, uid=uid)
+    _, rec = run_tool("search_tools", {"names": ["propose_skill"]}, loaded=loaded, session={"allow_skill_author": True},
+                      uid=uid)
     assert "propose_skill" not in loaded and rec["status"] == "error" and rec["kind"] == "refused"
     assert loaded[:len(before)] == before
+
+
+def test_an_interactive_turn_loads_the_tasks_pack_and_no_other_session_can(uid):
+    # What a default interactive coding turn starts with (chat_runtime): propose_task still fits under the cap.
+    loaded = agent_catalog.sanitize_loaded([*agent_catalog.WORKSPACE_NAMES, *agent_catalog.ARTIFACT_NAMES, "propose_skill"])
+    _, rec = run_tool("search_tools", {"query": "tasks"}, loaded=loaded, session={"allow_skill_author": True}, uid=uid)
+    assert rec["status"] == "done" and "propose_task" in loaded
+    assert len([n for n in loaded if n not in agent_catalog.ALWAYS_ON_CODING]) <= agent_catalog.MAX_EXTRA
+
+    loaded = list(agent_catalog.ALWAYS_ON_CODING)
+    _, rec = run_tool("search_tools", {"query": "tasks"}, loaded=loaded, session={"allow_skill_author": False}, uid=uid)
+    assert "propose_task" not in loaded and rec["status"] == "error" and rec["kind"] == "refused"
+    text, rec = run_tool("propose_task", {"name": "Standup", "prompt": "Summarize.", "trigger": {"kind": "daily", "at": "09:00"}},
+                         session={"allow_skill_author": False}, uid=uid)
+    assert rec["status"] == "error" and rec["kind"] == "refused" and "disabled" in text
 
 
 def test_read_only_subagents_cannot_load_or_call_mutating_tools(uid):

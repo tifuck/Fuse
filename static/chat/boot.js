@@ -115,6 +115,21 @@ export function createBoot(ctx) {
 
     const initialNavigation = S.navigation;
 
+    // The Tasks page's "Plan in chat" opens /chat?draft=TEXT: the text goes in the box once, and leaves the address.
+    const draft = new URLSearchParams(window.location.search).get("draft");
+    if (draft != null) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("draft");
+      history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    }
+    const fillDraft = () => {
+      if (!draft || !S.input) return;
+      S.input.value = draft;
+      S.input.dispatchEvent(new Event("input", { bubbles: true }));
+      S.input.focus();
+      S.input.setSelectionRange(draft.length, draft.length);
+    };
+
     let linked = null;
 
     const openLinked = () => linked || (linked = Promise.resolve().then(() => {
@@ -144,6 +159,7 @@ export function createBoot(ctx) {
       if (sidebar.threadById((new URLSearchParams(window.location.search).get("t") || "").trim())) openLinked().catch(() => {});
     })
     .then(openLinked)
+    .finally(fillDraft)
     .catch((error) => sync.showFailure("Could not load the chat history", error));
 
   return {

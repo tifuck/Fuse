@@ -696,7 +696,7 @@ def _value(name: str, text: str, trace: dict):
 _NOT_HERE = frozenset({
     "require", "module", "exports", "process", "Buffer", "__dirname", "__filename", "fs", "path", "os",
     "child_process", "fetch", "setTimeout", "setInterval", "monitor", "get_command_output", "kill_command",
-    "todo_write", "scratch", "load_skill", "search_tools", "propose_skill", "search_models", "list_subagents",
+    "todo_write", "scratch", "load_skill", "search_tools", "propose_skill", "propose_task", "search_models", "list_subagents",
     "kill_subagent", "create_artifact", "update_artifact", "read_artifact", "edit_artifact", "remember", "recall",
     "forget", "run_code",
 })

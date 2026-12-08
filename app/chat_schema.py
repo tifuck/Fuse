@@ -673,6 +673,10 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
         seen_ids.add(message_id)
         out.append(msg)
     return out
+# A task draft's card (task_proposals.create): its text fields and their caps, plus next_fires.
+TASK_CARD_TEXT = {"name": 80, "when": 200, "target": 120, "model": 200, "prompt": 400, "watch_host": 80,
+                  "watch_command": 400, "watch_rule": 200, "schedule_id": 40}
+TASK_CARD_FIELDS = frozenset({"id", "kind", "status", "error", "next_fires", *TASK_CARD_TEXT})
 def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions") -> list[dict]:
     if raw is None:
         return []
@@ -688,6 +692,7 @@ def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions")
         "tool", "host", "path", "cwd", "command", "secret", "requester",
         "reasons", "grant_scope", "grant_kind", "grant_value", "expires_at",
         "perm_kind", "group", "user_only",
+        *TASK_CARD_FIELDS,
     }
     for index, item in enumerate(raw[:TOOL_TRACE_MAX]):
         if not isinstance(item, dict):
@@ -701,7 +706,24 @@ def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions")
             if strict:
                 raise ChatValidationError(f"{field}[{index}] has an invalid id")
             continue
-        kind = item.get("kind") if item.get("kind") in ("skill_save", "tool_permission") else "skill_save"
+        kind = item.get("kind") if item.get("kind") in ("skill_save", "tool_permission", "task_save") else "skill_save"
+        if kind == "task_save":
+            if strict and set(item) - TASK_CARD_FIELDS:
+                raise ChatValidationError(f"{field}[{index}] contains unsupported fields")
+            fires = item.get("next_fires") if isinstance(item.get("next_fires"), list) else []
+            rec = {
+                "id": ident.strip()[:64],
+                "kind": kind,
+                "status": item.get("status") if item.get("status") in ("pending", "saved", "rejected", "expired", "error") else "pending",
+                **{key: _legacy_text(str(v) if type(v := item.get(key)) is int else v, limit)
+                   for key, limit in TASK_CARD_TEXT.items()},
+                "next_fires": [_legacy_text(t, 40) for t in fires if isinstance(t, str)][:5],
+            }
+            if item.get("error"):
+                rec["error"] = _legacy_text(item["error"], 400)
+            seen.add(ident)
+            out.append(rec)
+            continue
         if kind == "tool_permission":
             status = item.get("status") if item.get("status") in ("pending", "allowed", "denied", "timeout", "cancelled") else "denied"
             if status == "pending":
@@ -1071,6 +1093,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "list_subagents",
             "search_models",
             "propose_skill",
+            "propose_task",
             "read_transcript",
             "remember",
             "recall",
