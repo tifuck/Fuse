@@ -19,7 +19,8 @@ server validates each message strictly (app/chat_schema.py: parse_messages
 and _parse_tool_traces list the tool names and fields it accepts), so a wrong
 field stops the seeder instead of drawing wrongly. "QA · Artifacts" and the
 pending draft in "QA · Planning and memory" are real rows; the draft expires
-after 24 hours (reseed). Titles start with "QA · ".
+after 24 hours (reseed). The task drafts in "QA · Task drafts" are cards only
+(no task_proposals rows). Titles start with "QA · ".
 
 Refuses any database but fuse_dev. This file is tracked on dev (pushed to
 GitHub dev, which is public, and never released to main); the fixture text is
@@ -65,7 +66,7 @@ def numbered(start: int, lines: list[str]) -> str:
 
 
 def perm(**fields) -> dict:
-    """A permission card in a reply: tool_permission (an ask) or skill_save."""
+    """A permission card in a reply: tool_permission (an ask), skill_save or task_save."""
     return {"_perm": {"id": f"qa-perm-{next(_ids)}", **fields}}
 
 
@@ -511,6 +512,36 @@ def planning_thread(proposal: str) -> list[dict]:
               perm(kind="skill_save", status="error", slug="old-checklist", description="An older checklist.", overwrite=True,
                    error="a built-in skill already uses this name"),
               "Saved the release checklist. You turned down the hotfix draft.", minutes_ago=85, elapsed_s=9),
+    ]
+
+
+def tasks_thread() -> list[dict]:
+    """propose_task calls and their task_save cards: a clock task and a watch waiting, one saved."""
+    def fires(*hours: int) -> list[str]:
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        return [(now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ") for h in hours]
+
+    return [
+        user("Every weekday at 9, summarize the open issues of the demo project for me."),
+        reply(tool("search_tools", query="tasks", preview="propose_task", output=json.dumps({"loaded": ["propose_task"]})),
+              tool("propose_task", preview="Weekday issue summary"),
+              perm(kind="task_save", status="pending", name="Weekday issue summary", when="Weekdays at 09:00 (Europe/Berlin)",
+                   target="Its own chat", model=MODEL, prompt="Summarize the open issues of the demo project: new since "
+                   "yesterday first, then anything blocked. Keep it under ten lines.", next_fires=fires(14, 38, 62)),
+              "Drafted the task. Confirm the card to save it.", minutes_ago=40, elapsed_s=12),
+        user("And tell me when the demo app logs an ERROR, until the end of the month."),
+        reply(tool("propose_task", preview="Demo app errors"),
+              perm(kind="task_save", status="pending", name="Demo app errors", when="When the check matches, until Dec 31",
+                   target="Project demo on qa-box", model=MODEL, prompt="The demo app logged an error:\n{{event}}\n"
+                   "Find the cause in the logs and suggest a fix. Do not change anything.",
+                   watch_host="qa-box", watch_command="tail -n 200 /srv/demo/logs/app.log | grep -c ERROR",
+                   watch_rule="Output matches [1-9] · every 5 min · cooldown 30 min"),
+              "Drafted a watch on qa-box. Confirm the card to start it.", minutes_ago=35, elapsed_s=9),
+        user("Saved the first one. Did it work?"),
+        reply(perm(kind="task_save", status="saved", name="Weekday issue summary", when="Weekdays at 09:00 (Europe/Berlin)",
+                   target="Its own chat", model=MODEL, prompt="Summarize the open issues of the demo project.",
+                   next_fires=fires(14, 38), schedule_id="42"),
+              "Yes: the card says Saved, and it shows on the Tasks page.", minutes_ago=30, elapsed_s=2),
     ]
 
 
@@ -1366,6 +1397,7 @@ THREADS = [
     ("QA · Inline edge cases", inline_edges_thread),
     ("QA · Choices", choices_thread),
     ("QA · Planning and memory", planning_thread),
+    ("QA · Task drafts", tasks_thread),
     ("QA · Background work", background_thread),
     ("QA · Subagents", agents_thread),
     ("QA · File edits and output", edits_thread),

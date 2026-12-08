@@ -2,9 +2,34 @@
 export function create(deps) {
 // A draft's state in the card's own words: its button says Discard.
 const SKILL_STATUS = { pending: "Waiting for you", saved: "Saved", rejected: "Discarded", error: "Could not save" };
+// A task draft is read-only here: it is changed on /tasks after saving, or by asking the agent.
+const TASK_STATUS = { ...SKILL_STATUS, expired: "Expired" };
+function fireLabel(iso) {
+    const when = new Date(iso);
+    return Number.isNaN(when.getTime()) ? String(iso) : when.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+function taskCardHtml(perm, msg) {
+    const esc = deps.escapeHtml;
+    const status = perm.status || "pending";
+    const row = (label, value, mono) => value ? `<dt>${label}</dt><dd${mono ? ' class="mono"' : ""}>${esc(value)}</dd>` : "";
+    const check = perm.watch_command ? (perm.watch_host ? `${perm.watch_host}: ` : "") + perm.watch_command : "";
+    const rows = row("When", perm.when) + row("Check", check, true) + row("Fires on", perm.watch_rule)
+      + row("Runs in", perm.target) + row("Model", perm.model, true)
+      + row("Next", (perm.next_fires || []).map(fireLabel).join(", ")) + row("Prompt", perm.prompt);
+    const foot = status === "pending"
+      ? `<div class="chat-perm-actions"><button type="button" class="btn sm ghost" data-perm-reject>Discard</button><button type="button" class="btn sm" data-perm-save>Confirm</button></div>`
+      : status === "saved" ? `<p class="chat-skill-scope"><a href="/tasks">Open Tasks</a></p>`
+      : status === "error" && perm.error ? `<p class="usage-sub">${esc(perm.error)}</p>` : "";
+    return `<div class="chat-perm chat-skill-card chat-task-card is-${esc(status)}" data-perm-id="${esc(perm.id)}" data-perm-kind="task_save" data-msg="${esc(msg.id || "")}">
+      <div class="chat-perm-head"><span>Task draft</span><span class="chat-perm-status">${esc(TASK_STATUS[status] || status)}</span></div>
+      <p class="chat-perm-slug">${esc(perm.name || "")}</p>
+      <dl class="chat-task-sum">${rows}</dl>${foot}
+    </div>`;
+  }
 function permissionCardHtml(perm, msg) {
     if (!perm) return "";
     if (perm.kind === "tool_permission") return "";
+    if (perm.kind === "task_save") return taskCardHtml(perm, msg);
     const status = perm.status || "pending";
     const pending = status === "pending";
     const files = (perm.files || []).map((name) => deps.escapeHtml(name)).join(", ") || "SKILL.md";

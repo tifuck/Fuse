@@ -21,6 +21,15 @@
   color: var(--mute);
   font-size: 0.8rem;
 }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-task-sum {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+}
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-task-sum dt { color: var(--steel); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-task-sum dd { margin: 0; min-width: 0; color: var(--mist); overflow-wrap: anywhere; white-space: pre-wrap; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-skill-field {
   display: flex;
   flex-direction: column;

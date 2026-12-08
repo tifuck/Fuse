@@ -679,6 +679,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     search_tools: "Tools",
     load_skill: "Skill",
     propose_skill: "Skill draft",
+    propose_task: "Task draft",
     todo_write: "Todos",
     spawn_subagent: "Subagent",
     get_subagent_output: "Await task",
@@ -747,6 +748,15 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       const card = event.target.closest("[data-perm-id]");
       if (!card || (!save && !reject)) return;
       const id = card.getAttribute("data-perm-id");
+      if (card.getAttribute("data-perm-kind") === "task_save") {
+        try {
+          await net.api("/tasks/proposals/" + encodeURIComponent(id) + (reject ? "/reject" : "/confirm"), { method: "POST", body: "{}" });
+          await sync.reconcileThread();
+        } catch (error) {
+          sync.showFailure("Could not save the task", error);
+        }
+        return;
+      }
       try {
         if (reject) {
           await net.api("/skills/proposals/" + encodeURIComponent(id) + "/reject", { method: "POST", body: "{}" });

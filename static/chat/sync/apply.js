@@ -556,7 +556,22 @@ export function createApply(ctx) {
         if (rec.status !== "pending" && S.permsOpen && (rec.grant_scope === "allow_session" || rec.grant_scope === "allow_host")) perms.refreshPerms();
         return;
       }
-      const rec = {
+      const rec = event.kind === "task_save" ? {
+        id: ident.slice(0, 64),
+        kind: "task_save",
+        status: event.status || "pending",
+        name: String(event.name || "").slice(0, 80),
+        when: String(event.when || "").slice(0, 200),
+        target: String(event.target || "").slice(0, 120),
+        model: String(event.model || "").slice(0, 200),
+        prompt: String(event.prompt || "").slice(0, 400),
+        next_fires: Array.isArray(event.next_fires) ? event.next_fires.map((t) => String(t).slice(0, 40)).slice(0, 5) : [],
+        watch_host: String(event.watch_host || "").slice(0, 80),
+        watch_command: String(event.watch_command || "").slice(0, 400),
+        watch_rule: String(event.watch_rule || "").slice(0, 200),
+        schedule_id: String(event.schedule_id || "").slice(0, 40),
+        ...(event.error ? { error: String(event.error).slice(0, 400) } : {}),
+      } : {
         id: ident.slice(0, 64),
         kind: "skill_save",
         status: event.status || "pending",

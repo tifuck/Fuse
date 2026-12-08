@@ -26,6 +26,7 @@ function consoleVerb(name, trace) {
     if (name === "search_models") return "Models";
     if (name === "load_skill") return "Skill";
     if (name === "propose_skill") return "Draft";
+    if (name === "propose_task") return "Task";
     if (name === "grep") return "Grep";
     if (name === "glob") return "Glob";
     if (name === "todo_write") return "Todos";

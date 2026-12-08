@@ -726,7 +726,7 @@ function consoleResultLine(trace, presentation) {
       const range = deps.transcriptRange(trace);
       return range ? `Read ${range}` : (preview || "Read transcript");
     }
-    if (name === "propose_skill") return "Drafted for your review";
+    if (name === "propose_skill" || name === "propose_task") return "Drafted for your review";
     if (name === "search_tools") {
       if (String(trace.query || "") === "hosts") return "Listed connected hosts";
       if (String(trace.query || "") === "skills") return "Listed installed skills";
