@@ -635,29 +635,41 @@ def parse_usage(data: dict) -> dict:
     }
 
 
+async def _fetch_balance(client: httpx.AsyncClient, key: str) -> tuple[float | None, int]:
+    """`POST /check-balance`: the account's USD balance, and the HTTP status."""
+    try:
+        b = await client.post(_api() + "/check-balance", headers={"x-api-key": key})
+        body = b.json() if b.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None, 0
+    return (_as_float(body.get("usd_balance")) if isinstance(body, dict) else None), b.status_code
+
+
 async def fetch_usage(key: str) -> tuple[dict | None, str]:
-    """Quota and routing advice, plus the USD balance. Never a completion."""
-    balance = None
+    """Quota and routing advice, plus the USD balance. Never a completion.
+    The balance is read on its own: an account without a subscription still
+    has one, even when the usage endpoint has nothing to say about it."""
     client = http_pool.client(15.0)
-    try:
-        r = await client.get(_api() + "/subscription/v1/usage", headers=_headers(key))
-        if r.status_code == 200:
-            try:
-                b = await client.post(_api() + "/check-balance", headers={"x-api-key": key})
-                if b.status_code == 200 and isinstance(b.json(), dict):
-                    balance = _as_float(b.json().get("usd_balance"))
-            except (httpx.HTTPError, ValueError):
-                pass
-    except httpx.HTTPError:
-        return None, "fetch failed"
-    if r.status_code != 200:
-        return None, f"http {r.status_code}"
-    try:
-        data = r.json()
-    except ValueError:
-        return None, "invalid JSON"
-    if not isinstance(data, dict):
-        return None, "invalid JSON"
+
+    async def usage():
+        try:
+            r = await client.get(_api() + "/subscription/v1/usage", headers=_headers(key))
+        except httpx.HTTPError:
+            return None, "fetch failed"
+        if r.status_code != 200:
+            return None, f"http {r.status_code}"
+        try:
+            data = r.json()
+        except ValueError:
+            return None, "invalid JSON"
+        return (data, "") if isinstance(data, dict) else (None, "invalid JSON")
+
+    (data, err), (balance, balance_status) = await asyncio.gather(usage(), _fetch_balance(client, key))
+    if data is None:
+        if err in ("http 401", "http 403") or balance_status != 200 or balance is None:
+            return None, err
+        # A pay-as-you-go reading: no plan, only money.
+        data = {}
     parsed = parse_usage(data)
     if balance is not None and balance >= 0:
         parsed["prepaid_cents"] = int(round(balance * 100))

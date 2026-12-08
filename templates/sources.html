@@ -258,6 +258,8 @@
     Provider {{ plan.period|lower }} usage{% if plan.period_end %} · resets {{ plan.period_end }}{% endif %}
     {%- if plan.products %} · {% for p in plan.products %}{{ p.name }} {{ p.percent_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
     {%- if plan.money %} · {% for m in plan.money %}{{ m.label }} {{ m.text }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+  {%- elif plan and plan.money -%}
+    {% for m in plan.money %}{{ m.label }} {{ m.text }}{% if not loop.last %}, {% endif %}{% endfor %}
   {%- else -%}
     No current usage reading{% if plan and plan.period_end %} · window resets {{ plan.period_end }}{% endif %}
   {%- endif -%}
@@ -416,9 +418,10 @@
         <td class="source-usage" title="{{ source_usage_title(a) }}">
           {% set plan = a.billing %}
           {% set rows = plan.limits if plan and plan.limits else ([{'name': plan.period, 'percent_label': plan.percent_label, 'meter': plan.meter, 'resets': plan.period_end}] if plan and plan.available else []) %}
-          {% if rows %}
+          {% if rows or (plan and plan.money) %}
           <div class="limit-rows">
             {% for l in rows %}{{ limit_row(l) }}{% endfor %}
+            {% for m in plan.money %}<div class="limit-row"><span class="limit-name">{{ m.label }}</span><b class="limit-pct">{{ m.text }}</b></div>{% endfor %}
           </div>
           {% else %}
           <span class="dim">—</span>

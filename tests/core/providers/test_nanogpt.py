@@ -224,3 +224,20 @@ def test_the_probe_and_a_pasted_key_read_usage_never_a_completion(nano, upstream
     assert nanogpt.shareable(accounts.cred_extra(cred_row(cid)))
     assert not upstream.calls("/chat/completions")
     assert db.fetchone("SELECT COUNT(*) AS n FROM usage_events")["n"] == 0
+
+
+def test_balance_is_read_without_a_subscription_reading(fresh_db, upstream):
+    usage = [httpx.Response(200, json={"active": False, "state": "inactive", "dailyInputTokens": None, "weeklyInputTokens": None})]
+    upstream.on("POST", "/check-balance", httpx.Response(200, json={"usd_balance": "12.3456", "nano_balance": "0"}))
+    upstream.on("GET", "/subscription/v1/usage", lambda request: usage[0])
+    parsed, err = asyncio.run(nanogpt.fetch_usage("sk-nano-aaaaaaaaaaaa"))
+    assert (err, parsed["active"], parsed["plan_type"], parsed["prepaid_cents"]) == ("", False, "pay as you go", 1235)
+
+    # The usage endpoint failing for a pay-as-you-go account still leaves its balance.
+    usage[0] = httpx.Response(500, json={"error": "Unable to read usage"})
+    parsed, err = asyncio.run(nanogpt.fetch_usage("sk-nano-aaaaaaaaaaaa"))
+    assert (err, parsed["plan_type"], parsed["prepaid_cents"]) == ("", "pay as you go", 1235)
+
+    # A rejected key stays an auth failure.
+    usage[0] = httpx.Response(401, json={})
+    assert asyncio.run(nanogpt.fetch_usage("sk-nano-aaaaaaaaaaaa")) == (None, "http 401")
