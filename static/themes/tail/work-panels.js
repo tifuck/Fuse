@@ -93,7 +93,13 @@ function compactionMarkHtml(text, summary) {
     const title = /^(Context pruned|Pruned\b)/.test(body) ? "Context pruned" : "Context compacted";
     const handoff = String(summary || "").trim();
     if (title === "Context compacted" && handoff) {
-      return `<div class="chat-compact-handoff chat-md" data-compaction>${deps.renderMarkdown(handoff, false, [])}</div>`;
+      // The note to the model that heads the handoff folds away behind its first line.
+      const lead = /^\[(Compacted conversation)\]\s*\n([^]*?)(?:\n\s*\n|$)/.exec(handoff);
+      const note = lead && lead[2].trim()
+        ? `<details class="tail-handoff-note"><summary>${deps.escapeHtml(lead[1].toLowerCase())}</summary>${deps.renderMarkdown(lead[2].trim(), false, [])}</details>`
+        : "";
+      const rest = note ? handoff.slice(lead[0].length).trim() : handoff;
+      return `<div class="chat-compact-handoff chat-md" data-compaction>${note}${rest ? deps.renderMarkdown(rest, false, []) : ""}</div>`;
     }
     const detail = body.startsWith(title) ? body.slice(title.length).replace(/^[.\s]+/, "") : body;
     return `<p class="chat-compact-mark" data-compaction><strong>${deps.escapeHtml(title)}</strong>${detail ? `<span>${deps.escapeHtml(detail)}</span>` : ""}</p>`;

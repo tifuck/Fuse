@@ -43,7 +43,7 @@ function renderAssistant(msg, live) {
       if (activityEl.classList.contains("is-waiting") || activityEl.classList.contains("is-bare")) return;
       const open = !activityEl.classList.contains("is-open");
       deps.disclosureFollow(activityEl, open);
-      activityEl.classList.toggle("is-open", open);
+      deps.foldInPlace(activityEl, activityEl.querySelector(":scope > .chat-activity-panel"), open, () => activityEl.classList.toggle("is-open", open));
       summaryBtn.setAttribute("aria-expanded", String(open));
       (msg.stepOpen ||= {})[activityEl.dataset.burst] = open;
       deps.saveDisclosures(msg);
@@ -97,9 +97,7 @@ function renderAssistant(msg, live) {
       if (thinkingSize) {
         const li = thinkingSize.closest("[data-step]");
         msg.stepOpen ||= {};
-        if ((li.dataset.thinkMode === "expanded")) msg.stepOpen[li.dataset.step] = false;
-        else if (li.dataset.thinkMode === "expanded") delete msg.stepOpen[li.dataset.step];
-        else msg.stepOpen[li.dataset.step] = true;
+        msg.stepOpen[li.dataset.step] = li.dataset.thinkMode !== "expanded";
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         peek._thinking.follow = true;
@@ -176,16 +174,19 @@ function renderAssistant(msg, live) {
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
             : !reveal.classList.contains("is-open");
+      const liveThink = isThink && li.classList.contains("is-live-think");
       // A call's output opens in the pane, not in the transcript.
-      if (!isThink && !isConsoleCall) deps.disclosureFollow(li, open);
+      if (isThink ? !liveThink : !isConsoleCall) deps.disclosureFollow(li, open);
       if (isConsoleCall && hang) {
         hang.classList.toggle("is-expanded", open);
         li.classList.toggle("is-console-expanded", open);
       } else if (isConsoleGroup) {
-        li.classList.toggle("is-console-expanded", open);
+        deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > .chat-console-bundle"), open,
+          () => li.classList.toggle("is-console-expanded", open));
       } else if (reveal) {
-        // Tail snaps every fold open and shut, run_code's own calls too.
-        reveal.classList.toggle("is-open", open);
+        // run_code's own calls open in place, inside the pane's output.
+        deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
+          () => { if (!open) reveal.classList.remove("is-open"); });
       }
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
       if (!msg.stepOpen) msg.stepOpen = {};
@@ -197,8 +198,7 @@ function renderAssistant(msg, live) {
       }
       if (isThink) {
         // A live thought opens in place so a pinned transcript stays on its last line.
-        const liveThink = li.classList.contains("is-live-think");
-        deps.syncThinkingMode(li, msg, !liveThink);
+        deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         if (open && liveThink) {
           deps.snapThread();

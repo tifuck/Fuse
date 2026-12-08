@@ -326,7 +326,7 @@ function loadHljs() {
     _hljsLoad.src = src;
     _hljsLoad.onerror = () => { _hljsLoad = "failed"; };
     _hljsLoad.onload = () => document.querySelectorAll("[data-hljs-wait]").forEach((el) => {
-      el.outerHTML = highlightCode(el.dataset.hljsWait, el.textContent);
+      el.outerHTML = highlightCode(el.dataset.hljsWait, el.textContent, true);
     });
     document.head.appendChild(_hljsLoad);
     return true;
