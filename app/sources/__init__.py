@@ -7,6 +7,7 @@ import logging
 import time
 from typing import Callable
 
+from ..providers.spec import CATALOG_TTL
 from .. import db
 from ..config import settings
 from ..providers import registry
@@ -149,7 +150,7 @@ def _build(row, creds) -> Source | None:
 
 
 _cache: dict[int, tuple[float, list[str]]] = {}
-_MODEL_TTL = 300.0
+_MODEL_TTL = CATALOG_TTL
 _model_cache: dict[tuple[int, int | None], tuple[float, list[str]]] = {}
 _unavailable_types: set[str] = set()
 _refreshing: dict[tuple[int, int | None], asyncio.Task] = {}

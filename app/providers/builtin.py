@@ -69,9 +69,6 @@ OLLAMA_KEY = KeyedPreset(
 
 def _pool(id: str, label: str, type_label: str, builder: str, **kw) -> ProviderSpec:
     kw.setdefault("group", "subscription")
-    # Unchanged from before the scheduler: one request on one pooled account,
-    # and the list follows that account's plan, so it is read every 5 minutes.
-    kw.setdefault("catalog_ttl", 300.0)
     kw.setdefault("catalog_state", True)
     return ProviderSpec(
         id=id, label=label, type_label=type_label, builder=builder, pool=True,
@@ -99,13 +96,12 @@ BUILTIN: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="llama", label="llama.cpp", type_label="Local llama.cpp", builder="llama:LlamaSource",
         error_label="llama.cpp", site=True,
-        # A local server swapped to another model must show it soon; no key needed.
-        catalog_ttl=300.0, catalog_keyless=True, catalog_state=True,
+        catalog_keyless=True, catalog_state=True,
         title="Local inference", context_window=8_192, aliases=("llama", "llama.cpp"),
     ),
     ProviderSpec(
         id="openai", label="OpenAI-compatible", type_label="OpenAI-compatible",
-        builder="openai_compat:OpenAICompatSource", builtin=False, site=True, catalog_ttl=300.0,
+        builder="openai_compat:OpenAICompatSource", builtin=False, site=True,
         admin_anchor="/admin/sources#compat",
         context_window=128_000,
     ),
@@ -122,8 +118,9 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         id="ollama", label="Ollama Cloud", type_label="Ollama Cloud", builder="ollama:OllamaSource",
         error_label="Ollama Cloud", efforts=_model_efforts("ollama"), personal=True,
         key=OLLAMA_KEY, user_catalog=_fn("ollama", "user_catalog"), group="api_key", site=True,
-        # /tags plus one /show per model: hourly, not on every page.
-        catalog_ttl=3600.0, catalog_state=True,
+        # Ollama Cloud sells plans with usage limits, not per-token billing.
+        billing="subscription",
+        catalog_state=True,
         title="Ollama Cloud", context_window=128_000, aliases=("ollama",),
     ),
     _pool(
@@ -242,7 +239,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         efforts=_model_efforts("nanogpt"), listable=_fn("nanogpt", "listable_models"),
         # Its catalog lists every id; resolve() applies the user's own list.
         claim="hard", claims=_fn("nanogpt", "is_nanogpt_model"), resolve=_fn("nanogpt", "resolve"), scan=False,
-        public_id=_fn("nanogpt", "public_id"), catalog_ttl=1800.0,
+        public_id=_fn("nanogpt", "public_id"),
         model_groups=(("subscription", "Subscription models", True), ("paid", "Paid models", False)),
         model_group=lambda model: "subscription" if (_m("nanogpt").catalog_record(model) or {}).get("subscription") else "paid",
         connect_copy="Connect a NanoGPT account to use NanoGPT models", guard=True, usage_walk=True, group="aggregator",
@@ -284,7 +281,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         # One shared catalog; listable keeps it to users with a key, and only
         # the per-account resolve() admits a model.
         listable=_fn("openrouter", "listable_models"), scan=False, personal=True, usage_walk=True,
-        panel=True, group="aggregator", catalog_ttl=600.0, public_id=_fn("openrouter", "public_id"),
+        panel=True, group="aggregator", public_id=_fn("openrouter", "public_id"),
         model_groups=(("free", "Free models", True), ("paid", "Paid models", True)),
         model_group=lambda model: "free" if _m("openrouter").model_is_free(model, _m("openrouter").cached_catalog()) else "paid",
         title="OpenRouter", context_window=128_000, guess=_starts("openrouter/"), aliases=("openrouter",), probe="_probe_openrouter",

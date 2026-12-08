@@ -115,6 +115,7 @@ async def usage_json(request: Request):
         all_users=all_users,
         subject_id=subject_id,
         include_accounts=bool(user["is_admin"]),
+        include_paid=request.query_params.get("billing") != "sub",
     )
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 

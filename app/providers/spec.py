@@ -9,6 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Literal
 
+# Seconds between reads of one provider's model list (and the prices it
+# carries): four times a day.
+CATALOG_TTL = 21600.0
+
 
 @dataclass(frozen=True)
 class ProviderSpec:
@@ -73,7 +77,8 @@ class ProviderSpec:
     site: bool = False  # an admin adds keys (or a server) that serve users
     # Shared catalog refresh (app.sources.refresh_due_catalogs): seconds
     # between background fetches, and whether a fetch needs no credential.
-    catalog_ttl: float = 21600.0
+    # Every model list is read at most a few times a day (CATALOG_TTL).
+    catalog_ttl: float = CATALOG_TTL
     catalog_keyless: bool = False
     # models() also learns per-model facts kept only in memory (context
     # windows, vision, local aliases, catalog metadata): a saved list alone
@@ -87,3 +92,5 @@ class ProviderSpec:
     model_group: Callable[[str], str] | None = None
     public_id: Callable[[str], str] | None = None
     admin_anchor: str = ""  # its settings on the admin pages; default /admin/sources#<id>
+    # How its usage is paid for (registry.billing); "" derives it from group.
+    billing: str = ""

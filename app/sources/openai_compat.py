@@ -6,6 +6,7 @@ import time
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from .. import accounts, db
 from ..proxy import UsageStream, openai_chat
 from . import http_pool
@@ -19,7 +20,7 @@ from .pool_session import bind, lookup
 _cursors: dict[int, int] = {}
 _cursor_lock = threading.Lock()
 _models_cache: dict[int, tuple[float, list[str]]] = {}
-_MODELS_TTL = 300.0
+_MODELS_TTL = CATALOG_TTL
 
 ROTATION_MODES = ("none", "every_request", "round_robin", "sticky")
 

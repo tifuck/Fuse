@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
@@ -20,7 +21,6 @@ from .pool_pick import auth_failure_confirmed, forget_error
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://openrouter.ai/api/v1"
-CATALOG_TTL = 600
 KEY_TTL = 300
 ROLE_GLOBAL = "global"
 ROLE_USER = "user"
@@ -246,7 +246,12 @@ def cached_catalog() -> dict | None:
     return _catalog[1] if _catalog else None
 
 
-CATALOG_REFRESH_MIN = 1800.0
+def cached_at() -> float:
+    """When the in-memory catalog was fetched (Unix seconds), 0 if never."""
+    return _catalog[0] if _catalog else 0.0
+
+
+CATALOG_REFRESH_MIN = CATALOG_TTL
 
 
 async def refresh_due() -> None:

@@ -5,6 +5,7 @@ import time
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from .. import accounts
 from ..proxy import openai_chat
 from . import http_pool
@@ -14,7 +15,7 @@ from .openai_compat import OpenAICompatSource, _v1
 
 _model_aliases: dict[int, dict[str, str]] = {}
 _models_cache: dict[int, tuple[float, list[str]]] = {}
-_MODELS_TTL = 300.0
+_MODELS_TTL = CATALOG_TTL
 
 _VENDOR_PREFIX = re.compile(
     r"^(?:huihui|bartowski|mradermacher|lmstudio|thebloke|unsloth)[-_.]+", re.IGNORECASE

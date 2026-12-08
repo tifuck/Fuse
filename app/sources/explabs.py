@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from .. import accounts, db
 from ..crypto import encrypt
 from ..proxy import openai_chat
@@ -18,7 +19,6 @@ from .pool_pick import auth_failure_confirmed, forget_error
 BASE_URL = "https://api.experientiallabs.ai/v1"
 CATALOG_URL = "https://api.experientiallabs.ai/api/models"
 PUBLIC_PREFIX = "explabs/"
-CATALOG_TTL = 300
 PROVIDERS_TTL = 600.0
 MAX_PINNED_MODELS = 200
 MAX_PINS = 50

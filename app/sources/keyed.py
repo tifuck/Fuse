@@ -16,6 +16,7 @@ import time
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL  # per-key catalogs (presets with per_key)
 from .. import accounts, db
 from ..crypto import encrypt
 from ..providers import creds, model_prefs, registry
@@ -28,7 +29,6 @@ from .pool_pick import AUTH_RECHECK_SECONDS, note_failure
 logger = logging.getLogger(__name__)
 
 SITE_ACCESS = ("none", "admins", "everyone")
-CATALOG_TTL = 21600.0  # per-key catalogs (presets with per_key)
 FAILED_TTL = 60.0
 BALANCE_TTL = 300.0
 # Message fields every OpenAI-compatible API takes; Fuse's own replay fields

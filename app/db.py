@@ -387,24 +387,13 @@ def record_usage(
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
-        # OpenRouter is per-account only: every call is billed 1:1 on the
-        # caller's own key (direct openrouter/... ids and pool-model fallback
-        # alike), so tokens are counted but cost is not. Cost views must only
-        # reflect what the shared pool/site accounts actually burn.
-        track_cost = provider != "openrouter"
         # Shared lock: a price save/delete for this model reprices only the
         # events its snapshot can see, so one priced at the old rate must not
         # commit after it starts. Each side now waits for the other.
-        price = (
-            conn.execute(
-                "SELECT * FROM model_prices WHERE provider=? AND model=?" + for_share(conn),
-                (provider, model),
-            ).fetchone()
-            if track_cost
-            else None
-        )
-        if reported_cost is not None and not track_cost:
-            reported_cost = None
+        price = conn.execute(
+            "SELECT * FROM model_prices WHERE provider=? AND model=?" + for_share(conn),
+            (provider, model),
+        ).fetchone()
         estimated_cost = _estimated_cost(price, pt, output, visible, rt, cached, cache_write) if price else 0
         effective_cost = reported_cost if reported_cost is not None else estimated_cost
         conn.execute(
@@ -642,8 +631,7 @@ def save_model_price(
     # One recorded at the new price meanwhile reprices to itself (no delta).
     with _price_lock(provider, model):
         with tx() as write_conn:
-            if provider != "openrouter":
-                _mark_reprice(write_conn, provider, model)
+            _mark_reprice(write_conn, provider, model)
             write_conn.execute(
                 f"""INSERT INTO model_prices
                    (provider, model, input_micros_per_million, cached_input_micros_per_million,
@@ -688,11 +676,6 @@ def save_model_price(
                 (provider, model),
             ).fetchone()
         if persisted_price is None:
-            return
-        if provider == "openrouter":
-            # The price row is kept for reference, but OpenRouter events are
-            # personal (per-account, user pays 1:1): repricing history must
-            # never attach estimated cost to them.
             return
         _reprice_history(provider, model, persisted_price)
 
@@ -760,6 +743,16 @@ def _mark_reprice(conn, provider: str, model: str) -> None:
         "INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (_reprice_marker(provider, model), json.dumps([provider, model])),
     )
+
+
+def reprice_model(provider: str, model: str) -> None:
+    """Walk one model's history at its current price, as a price save does
+    (a backfill of history recorded while it went uncosted)."""
+    with _price_lock(provider, model):
+        with tx() as conn:
+            _mark_reprice(conn, provider, model)
+        price = fetchone("SELECT * FROM model_prices WHERE provider=? AND model=?", (provider, model))
+        _reprice_history(provider, model, price)
 
 
 def resume_reprices() -> None:

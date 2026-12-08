@@ -6,6 +6,7 @@ import time
 import uuid
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from .. import accounts, context_meter, db, model_caps
 from ..config import ROOT
 from ..proxy import UpstreamProtocolError, UsageStream, usage_from_obj
@@ -37,7 +38,7 @@ _access_tasks: dict[int, asyncio.Task] = {}
 # Absent: unknown, so every level is offered.
 _think_values: dict[str, list] = {}
 EFFORTS = ("none", "low", "medium", "high", "max")
-_TAGS_TTL = 300.0
+_TAGS_TTL = CATALOG_TTL
 DEFAULT_BASE = "https://ollama.com/api"
 
 
