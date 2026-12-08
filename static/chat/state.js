@@ -218,7 +218,7 @@ function initState() {
   S.compacting = false;
   S.compactingRequest = false;
   // This chat's own auto-compact choice ({auto, at}; null: the settings').
-  S.threadAuto = null;
+  S.threadAutoCompact = null;
   S.titleRegenRequest = false;
   S.contextWarned = false;
   S.contextAlertHidden = false;
@@ -377,7 +377,8 @@ function initState() {
   S.projectAgentsOk = false;
   S.cacheProbe = null;
   S.cacheNoticed = new Set();
-  S.ignoreScroll = false;
+  // Counted holds (transcript/follow.js muteScroll); nonzero ignores scroll events.
+  S.ignoreScroll = 0;
   S.artifactOpen = false;
   S.artifactMode = "preview";
   S.currentArtifact = null;
@@ -416,7 +417,7 @@ function initState() {
   let agentFollowing = true;
   Object.defineProperty(S, "agentStick", { configurable: true, enumerable: true, get: () => agentFollowing,
     set: (value) => { agentFollowing = Boolean(value); S.agentLogEl?.classList.toggle("is-reading", !agentFollowing); } });
-  S.agentIgnoreScroll = false;
+  S.agentIgnoreScroll = 0;
   S.agentFollowFrame = 0;
   S.agentTailInitialized = false;
   S.agentLastScrollTop = 0;

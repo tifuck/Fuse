@@ -1,6 +1,7 @@
 // Agent detail view: show, poll, meter, scroll pinning.
 import { S } from '../state.js';
 import { fromHtml } from '../core.js';
+import { muteScroll } from '../transcript/follow.js';
 
 let _agentViewQueued = false;
 
@@ -85,8 +86,8 @@ export function createView(ctx) {
     if (!wasAtBottom) {
       if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);
       S.agentFollowFrame = 0;
+      muteScroll("agentIgnoreScroll");
       S.agentLogEl.scrollTop = savedTop;
-      requestAnimationFrame(() => { S.agentIgnoreScroll = false; });
       return;
     }
     S.agentStick = true;
@@ -98,11 +99,10 @@ export function createView(ctx) {
     // A subagent's transcript follows its end the way the main one does: the
   // view moves with the content in the same frame, never a few frames behind.
   function pinAgentLog() {
-    if (!S.agentStick || !S.agentLogEl || !S.agentsOpen) { S.agentIgnoreScroll = false; return; }
-    S.agentIgnoreScroll = true;
+    if (!S.agentStick || !S.agentLogEl || !S.agentsOpen) return;
+    muteScroll("agentIgnoreScroll");
     S.agentLogEl.scrollTop = Math.max(0, S.agentLogEl.scrollHeight - S.agentLogEl.clientHeight);
     S.agentTailInitialized = true;
-    requestAnimationFrame(() => { S.agentIgnoreScroll = false; });
   }
 
     function renderAgentView() {
@@ -123,7 +123,7 @@ export function createView(ctx) {
     );
     // Arm before mutating: clearing the log clamps scrollTop and fires a
     // scroll event that must not flip agentStick back on.
-    S.agentIgnoreScroll = true;
+    muteScroll("agentIgnoreScroll");
     const raw = S.agentRun.message || {};
     const id = S.agentRun.message_id;
     S.agentMsgState = S.agentMsgState && S.agentMsgState.id === id ? S.agentMsgState : { id, role: "assistant", noActions: true };

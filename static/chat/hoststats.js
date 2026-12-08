@@ -344,10 +344,19 @@ export function createHostStats() {
     if (card.scrollWidth > space) card.classList.add("is-squeezed");
   }
 
+  // The row also resizes without the window: the sidebar or the inspector
+  // opening beside it. Watched wherever place() puts the card.
+  const rowObserver = card && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => { if (!card.hidden) fit(); }) : null;
+  function watchRow() {
+    rowObserver?.disconnect();
+    if (card.parentElement) rowObserver?.observe(card.parentElement);
+  }
+
   function place() {
     setPop(false);
     if (narrowQuery.matches) narrow.append(card);
     else home[0].insertBefore(card, home[1]);
+    watchRow();
     fitKey = "";
     if (!card.hidden) fit();
   }
@@ -371,6 +380,7 @@ export function createHostStats() {
     narrowQuery.addEventListener("change", place);
   }
   if (card) {
+    if (!narrowQuery) watchRow();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) close();
       else {

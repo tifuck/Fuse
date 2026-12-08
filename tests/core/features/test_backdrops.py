@@ -72,7 +72,7 @@ def test_only_the_owner_reads_or_deletes_and_the_document_is_sandboxed(store):
         assert doc.headers["content-security-policy"] == (
             "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
             "img-src data: blob:; font-src data:; media-src data: blob:; worker-src 'none'; connect-src 'none'; "
-            "frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; webrtc 'block'")
+            "frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
         assert doc.headers["connection-allowlist"] == "()"
         assert doc.headers["x-content-type-options"] == "nosniff"
         assert doc.headers["cache-control"] == "private, max-age=300"

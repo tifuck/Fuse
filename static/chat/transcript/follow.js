@@ -15,6 +15,14 @@ let held = null;
 // Within this many pixels of its end, a transcript is at its end.
 const AT_END = 8;
 
+// Scroll events until the next frame are the runtime's own (key: "ignoreScroll"
+// or "agentIgnoreScroll"). Counted, so overlapping holds never end one
+// another early.
+export function muteScroll(key) {
+  S[key] += 1;
+  requestAnimationFrame(() => { S[key] = Math.max(0, S[key] - 1); });
+}
+
 // A transcript's reader input. Only the reader moving the view up stops
 // following: the wheel, a finger, the keys, the scrollbar, or the page moving
 // it for them (find, focus, a jump to a row). Content shrinking under a view
@@ -31,10 +39,13 @@ export function bindFollow(box, ctl) {
   const down = (px) => { if (!ctl.following() && gap() - px <= AT_END) ctl.resume(); };
   let grabbed = false;
   let touchY = null;
+  let touchMoved = false;
   // A scroll before this is the reader's: a wheel's or a key's eased scroll,
   // a flick's momentum after the finger lifts.
   let readerUntil = 0;
   const reading = (ms) => { readerUntil = Math.max(readerUntil, performance.now() + ms); };
+  // A row opened in place (disclosureFollow): what scrolls next is not the reader's.
+  box._followCalm = () => { readerUntil = 0; };
   box.addEventListener("wheel", (event) => {
     // Pinch/ctrl-zoom and sideways swipes are not a request to stop following.
     if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || ctl.inner(event.target, event.deltaY)) return;
@@ -48,17 +59,19 @@ export function bindFollow(box, ctl) {
     grabbed = event.button === 1 || (event.target === box && event.offsetX >= box.clientWidth);
   }, { passive: true });
   ["pointerup", "pointercancel"].forEach((type) => box.ownerDocument.addEventListener(type, () => { grabbed = false; }, { passive: true }));
-  box.addEventListener("touchstart", (event) => { touchY = event.touches[0]?.clientY ?? null; reading(1500); }, { passive: true });
-  box.addEventListener("touchend", () => reading(1500), { passive: true });
+  // A tap is not reading; a drag is, and so is the momentum after it lifts.
+  box.addEventListener("touchstart", (event) => { touchY = event.touches[0]?.clientY ?? null; touchMoved = false; }, { passive: true });
+  box.addEventListener("touchend", () => { if (touchMoved) reading(1500); }, { passive: true });
   box.addEventListener("touchmove", (event) => {
     const y = event.touches[0]?.clientY;
     if (y == null || touchY == null) { touchY = y ?? null; return; }
     if (ctl.inner(event.target, touchY - y)) { touchY = y; return; }
-    reading(1500);
-    if (y > touchY + 1) up();
-    else if (y < touchY - 1) down(0);
     // Measured from the last decision: a slow drag reports sub-pixel steps.
-    else return;
+    if (Math.abs(y - touchY) <= 1) return;
+    touchMoved = true;
+    reading(1500);
+    if (y > touchY) up();
+    else down(0);
     touchY = y;
   }, { passive: true });
   box.addEventListener("keydown", (event) => {
@@ -91,7 +104,7 @@ export function createFollow(ctx) {
   const { agents, ui } = ctx;
     function restoreThreadScroll(wasAtBottom, savedTop) {
     if (!S.thread) return;
-    S.ignoreScroll = true;
+    S.ignoreScroll += 1;
     if (wasAtBottom) {
       S.stickToBottom = true;
       snapThread();
@@ -101,7 +114,7 @@ export function createFollow(ctx) {
     syncLatest();
     window.requestAnimationFrame(() => {
       if (S.stickToBottom) snapThread();
-      S.ignoreScroll = false;
+      S.ignoreScroll = Math.max(0, S.ignoreScroll - 1);
       syncLatest();
     });
   }
@@ -203,7 +216,6 @@ export function createFollow(ctx) {
 
     function pauseThreadFollow() {
     S.stickToBottom = false;
-    S.ignoreScroll = false;
     if (held?.which === "main") held = null;
     if (threadFollowFrame) cancelAnimationFrame(threadFollowFrame);
     if (S.liveDockFollowFrame) cancelAnimationFrame(S.liveDockFollowFrame);
@@ -221,7 +233,6 @@ export function createFollow(ctx) {
 
     function pauseAgentFollow() {
     S.agentStick = false;
-    S.agentIgnoreScroll = false;
     if (held?.which === "agent") held = null;
     if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);
     S.agentFollowFrame = 0;
@@ -238,6 +249,7 @@ export function createFollow(ctx) {
       if (!following) return;
       if (which === "agent") pauseAgentFollow();
       else pauseThreadFollow();
+      (which === "agent" ? S.agentLogEl : S.thread)?._followCalm?.();
       held = { which, view };
     } else if (held?.which === which) {
       const same = held.view === view;
@@ -246,6 +258,16 @@ export function createFollow(ctx) {
       if (which === "agent") agents.restoreAgentScroll(true, 0);
       else resumeThreadFollow();
     }
+  }
+
+    // A theme placing a transcript itself (a fold's motion): not the reader's
+    // scroll, so following neither pauses nor resumes.
+    function pinScrollTop(box, top) {
+    if (!box) return;
+    muteScroll(box === S.agentLogEl ? "agentIgnoreScroll" : "ignoreScroll");
+    box.scrollTop = top;
+    if (box === S.thread) S.lastThreadScrollTop = box.scrollTop;
+    else if (box === S.agentLogEl) S.agentLastScrollTop = box.scrollTop;
   }
 
     // Following the bottom is pinning, not scrolling: the content grows and the
@@ -300,6 +322,7 @@ export function createFollow(ctx) {
     nearBottom,
     pauseAgentFollow,
     pauseThreadFollow,
+    pinScrollTop,
     restoreThreadScroll,
     restoreThreadViewport,
     resumeThreadFollow,

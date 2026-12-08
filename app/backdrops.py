@@ -29,7 +29,7 @@ _ALPHABET = string.ascii_lowercase + string.digits
 CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data: blob:; font-src data:; media-src data: blob:; worker-src 'none'; connect-src 'none'; "
-    "frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; webrtc 'block'"
+    "frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 )
 HEADERS = {
     "Content-Security-Policy": CSP,
