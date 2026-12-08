@@ -53,58 +53,79 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-box:has(.chat-su
   html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-suggest-accept { padding: 0.3rem 0.6rem; }
 }
 
-/* Suggested replies: one card under the reply, in priority order. A row fills
-   the composer; the first is also its gray text. */
+/* Suggested replies & agent questions: calm rounded panel with soft interactive
+   rows (no table gridlines). A row fills the composer; the first is Tab. */
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next {
   max-width: 34rem;
   margin: 0.75rem 0 0.25rem;
-  overflow: hidden;
-  border: 1px solid var(--line);
+  padding: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   border-radius: 12px;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
 }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-head {
   margin: 0;
-  padding: 0.5rem 0.85rem 0.35rem;
+  padding: 0.15rem 0.45rem 0.45rem;
   color: var(--dk-mute, var(--mute));
   font: 500 calc(0.75rem * var(--chat-text-scale, 1))/1.4 var(--sans);
+}
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item {
   display: flex;
   align-items: center;
   gap: 0.65rem;
   width: 100%;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   margin: 0;
-  padding: 0.45rem 0.85rem;
-  border: 0;
-  border-top: 1px solid var(--line);
+  padding: 0.45rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
   background: none;
   color: var(--mist);
   font: 400 calc(0.875rem * var(--chat-text-scale, 1))/1.45 var(--sans);
   text-align: left;
   cursor: pointer;
 }
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item:is(:hover, :focus-visible) { background: var(--raise); }
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item.is-top {
+  background: color-mix(in srgb, var(--raise) 65%, transparent);
+}
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item:is(:hover, :focus-visible) {
+  background: var(--raise);
+}
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item.is-picked {
+  border-color: color-mix(in srgb, var(--brass) 35%, transparent);
+  background: color-mix(in srgb, var(--brass) 10%, var(--raise));
+}
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-n {
   flex: none;
   width: 1.25rem;
   height: 1.25rem;
   border-radius: 5px;
-  background: var(--raise);
+  background: color-mix(in srgb, var(--raise) 90%, transparent);
   color: var(--mute);
   font: 500 0.7rem/1.25rem var(--mono);
   text-align: center;
 }
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item.is-top .chat-next-n { background: color-mix(in srgb, var(--brass) 14%, transparent); color: var(--brass); }
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item:is(.is-top, .is-picked) .chat-next-n {
+  background: color-mix(in srgb, var(--brass) 14%, transparent);
+  color: var(--brass);
+}
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-key {
   flex: none;
   padding: 0 0.35rem;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   border-radius: 4px;
   color: var(--mute);
   font: 500 0.68rem/1.4 var(--mono);
+}
+@media (pointer: coarse) {
+  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-item { min-height: 2.75rem; }
+  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-key { display: none; }
 }
 
 html[data-chat-font] .chat-console-out:not(.is-web, .is-structured), html[data-chat-font] .chat-console-out:not(.is-web, .is-structured) *,
@@ -372,7 +393,7 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-step.is-think .c
 /* The agent's own question heads the card in the reading face (nextHtml);
    an earlier reply's question stays as one quiet line. */
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next.is-question .chat-next-head {
-  padding: 0.65rem 0.85rem 0.55rem;
+  padding: 0.25rem 0.5rem 0.55rem;
   color: var(--mist);
   font: 500 calc(0.875rem * var(--chat-text-scale, 1))/1.45 var(--sans);
 }
@@ -381,4 +402,4 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked {
   color: var(--dk-mute, var(--mute));
   font: 400 calc(0.8125rem * var(--chat-text-scale, 1))/1.45 var(--sans);
 }
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked-label { color: var(--brass); font-weight: 500; }
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked-label { color: var(--dk-mute, var(--mute)); font-weight: 500; }

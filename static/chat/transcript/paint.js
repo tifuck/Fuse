@@ -448,6 +448,14 @@ export function createPaint(ctx) {
     }
     const accept = S.form?.querySelector("[data-suggest-accept]");
     if (accept) accept.hidden = !S.suggestion || Boolean(S.input.value) || S.pendingAttachments.length > 0;
+    const items = currentSuggestions();
+    const staged = S.input.value.trim();
+    S.log.querySelectorAll("[data-suggest-fill]").forEach((btn) => {
+      const idx = Number(btn.dataset.suggestFill);
+      const picked = Boolean(staged && items[idx] && staged === items[idx]);
+      btn.classList.toggle("is-picked", picked);
+      btn.setAttribute("aria-pressed", picked ? "true" : "false");
+    });
   }
 
     function acceptSuggestion(text = S.suggestion) {
