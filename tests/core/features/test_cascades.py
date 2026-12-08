@@ -27,13 +27,17 @@ def table(name):
     ("artifact_threads", "thread_id", "chat_threads", "CASCADE"),
     ("chat_schedules", "thread_id", "chat_threads", "SET NULL"),
     ("skill_proposals", "thread_id", "chat_threads", "CASCADE"),
+    ("task_proposals", "thread_id", "chat_threads", "CASCADE"),
+    # A watch goes with its task; a deleted machine leaves the task paused.
+    ("task_watches", "schedule_id", "chat_schedules", "CASCADE"),
+    ("task_watches", "host_id", "user_hosts", "SET NULL"),
     # An artifact or schedule delete takes its versions or fires.
     ("artifact_versions", "artifact_id", "artifacts", "CASCADE"),
     ("schedule_fires", "schedule_id", "chat_schedules", "CASCADE"),
     # An account delete takes everything it owns here.
     *[(t, "user_id", "users", "CASCADE") for t in (
         "memories", "user_hosts", "user_projects", "project_logos", "chat_schedules", "schedule_fires",
-        "artifacts", "push_subscriptions", "user_skills", "skill_proposals")],
+        "artifacts", "push_subscriptions", "user_skills", "skill_proposals", "task_watches", "task_proposals")],
 ])
 def test_owned_rows_follow_their_parent(name, column, parent, rule):
     assert f"FOREIGN KEY (`{column}`) REFERENCES `{parent}` (`id`) ON DELETE {rule}" in table(name)

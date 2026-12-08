@@ -134,6 +134,8 @@ app/chat_themes.py               auth
 
 # schedules, memory, skills, artifacts, push, hosts
 app/schedules.py                 features
+app/task_watches.py              features
+app/task_proposals.py            features
 app/cron.py                      features
 app/memory.py                    features
 app/skills.py                    features

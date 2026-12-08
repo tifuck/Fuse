@@ -610,6 +610,12 @@ def delete_host(user_id: int, host_id: int, *, reopen_pairing: str | None = None
             (host_id, user_id, user_id, host_id, host_id, user_id),
         )
         _pause_schedules(conn, user_id, "SELECT id FROM user_projects WHERE host_id=? AND user_id=?", (host_id, user_id))
+        # Watch tasks checking on this machine lose it (host_id goes NULL).
+        conn.execute(
+            "UPDATE chat_schedules SET paused=1, updated_at=? WHERE user_id=? AND id IN (SELECT schedule_id FROM task_watches WHERE host_id=?)",
+            (db.now(), user_id, host_id),
+        )
+        conn.execute("UPDATE task_watches SET host_id=NULL WHERE user_id=? AND host_id=?", (user_id, host_id))
         conn.execute("DELETE FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
         if reopen_pairing is not None:
             conn.execute(

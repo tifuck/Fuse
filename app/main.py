@@ -390,6 +390,10 @@ async def lifespan(app: FastAPI):
         schedules_mod.reconcile()
         sched_task = asyncio.create_task(schedules_mod.loop(app), name="fuse-schedules")
         app.state.schedules_task = sched_task
+        from . import task_watches
+
+        task_watches.recover()
+        app.state.watches_task = asyncio.create_task(task_watches.loop(app), name="fuse-watches")
         app.state.refresh_healthy = True
         app.state.refresh_errors = []
         app.state.refresh_last_cycle = None
@@ -472,6 +476,15 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("Failed while closing upstream HTTP clients")
         try:
+            watches_task = getattr(app.state, "watches_task", None)
+            if watches_task is not None:
+                watches_task.cancel()
+                try:
+                    await watches_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    logger.exception("Failed while awaiting watch loop shutdown")
             sched_task = getattr(app.state, "schedules_task", None)
             if sched_task is not None:
                 sched_task.cancel()
