@@ -700,7 +700,10 @@ async def run_tools(
                 "files": list(tool_trace.get("files") or [])[:50],
                 "origin_existing": str(tool_trace.get("origin_existing") or "")[:40],
             }
-        for key in ("proposal_id", "overwrite", "enable", "files", "origin_existing", "slug"):
+        if job.name == "propose_task" and tool_trace.get("status") == "done" and isinstance(tool_trace.get("card"), dict):
+            extra_perm = {**tool_trace["card"], "event": "permission", "kind": "task_save", "status": "pending",
+                          "id": str(tool_trace.get("proposal_id") or "")[:64]}
+        for key in ("proposal_id", "overwrite", "enable", "files", "origin_existing", "slug", "card"):
             tool_trace.pop(key, None)
         emit({"event": "tool", "id": job.event_id, **tool_trace})
         if extra_perm:
@@ -814,8 +817,8 @@ async def run_tools(
             return "fetch"
         if name in ARTIFACT_TOOL_IDS:
             return "artifact"
-        if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "search_models", "read_transcript",
-                    "remember", "recall", "forget", *ASSISTANT_TOOL_IDS):
+        if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "propose_task", "search_models",
+                    "read_transcript", "remember", "recall", "forget", *ASSISTANT_TOOL_IDS):
             return "meta"
         if name == "spawn_subagent":
             return "spawn"

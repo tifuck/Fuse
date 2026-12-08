@@ -1,49 +1,47 @@
 {% extends "base.html" %}
 {% block title %}Tasks · Fuse{% endblock %}
 {% block page_title %}Tasks{% endblock %}
-{% block page_lead %}<p>Prompts that run on a schedule, in a chat or a project.</p>{% endblock %}
+{% block page_lead %}<p>Prompts that run on a clock, or when a check on one of your machines fires, in a chat or a project.</p>{% endblock %}
 {% block page_actions %}
+<a class="btn sm ghost" href="/chat?draft=Help%20me%20set%20up%20a%20task%3A%20">Plan in chat</a>
 <button type="button" class="btn sm" data-sched-new>New task</button>
 {% endblock %}
 {% block body %}
-<div class="stack-y hosts-page sched-page" data-sched>
+<div class="sched-page" data-sched>
   <p class="callout fault" data-page-error role="alert" hidden></p>
-  <section class="panel sched-table-wrap">
-    <div class="sched-table-scroll">
-      <table class="sched-table" data-sched-table>
-        <thead>
-          <tr>
-            <th>Task</th>
-            <th>Runs in</th>
-            <th>When</th>
-            <th>Last run</th>
-            <th>Next run</th>
-          </tr>
-        </thead>
-        <tbody data-sched-body></tbody>
-      </table>
+  <dl class="sched-summary" data-sched-summary aria-label="Summary">
+    <div><dt>Active</dt><dd data-count="active">0</dd></div>
+    <div><dt>Watching</dt><dd data-count="watching">0</dd></div>
+    <div data-count-wrap="failing"><dt>Failing</dt><dd data-count="failing">0</dd></div>
+  </dl>
+  <div class="sched-layout">
+    <div class="sched-col">
+      <section class="sched-box" aria-labelledby="sched-list-title">
+        <header class="sched-box-head">
+          <h2 id="sched-list-title">Your tasks</h2>
+        </header>
+        <div class="sched-list" data-sched-list></div>
+        <p class="sched-empty" data-sched-empty hidden>No tasks yet. <b>New task</b> sets a prompt and when it runs: once, on a repeat, or when a check on a machine fires. <b>Plan in chat</b> drafts one with the model.</p>
+      </section>
+      <section class="sched-box sched-detail" data-sched-detail hidden aria-labelledby="sched-detail-title">
+        <header class="sched-box-head">
+          <h2 id="sched-detail-title" data-detail-title>Task</h2>
+          <div class="sched-detail-tools">
+            <button type="button" class="btn sm ghost" data-detail-edit>Edit</button>
+            <button type="button" class="btn sm ghost" data-detail-close>Close</button>
+          </div>
+        </header>
+        <div class="sched-detail-body" data-detail-body></div>
+      </section>
     </div>
-    <p class="sched-empty" data-sched-empty hidden>No tasks yet. <b>New task</b> sets a prompt, a clock, and the chat or project it runs in.</p>
-  </section>
-  <section class="panel" data-sched-detail hidden>
-    <div class="section-heading">
-      <h2 data-detail-title>History</h2>
-    </div>
-    <p class="usage-sub" data-detail-when></p>
-    <div class="sched-table-scroll">
-      <table class="sched-table">
-        <thead>
-          <tr>
-            <th>Fired</th>
-            <th>Status</th>
-            <th>Chat</th>
-          </tr>
-        </thead>
-        <tbody data-detail-fires></tbody>
-      </table>
-    </div>
-  </section>
-  <dialog class="modal" data-sched-modal aria-labelledby="sched-title">
+    <aside class="sched-box sched-upcoming" aria-labelledby="sched-upcoming-title">
+      <header class="sched-box-head">
+        <h2 id="sched-upcoming-title">Next 7 days</h2>
+      </header>
+      <div class="sched-days" data-sched-upcoming></div>
+    </aside>
+  </div>
+  <dialog class="modal sched-modal" data-sched-modal aria-labelledby="sched-title">
     <div class="modal-shell">
       <header class="modal-head">
         <div>
@@ -75,66 +73,153 @@
             <select name="project_id" data-f-project></select>
           </label>
         </div>
+
+        <fieldset class="sched-fieldset">
+          <legend>Starts</legend>
+          <div class="interval sched-seg" role="radiogroup" aria-label="Starts" data-f-trigger>
+            <button type="button" role="radio" value="once" aria-checked="false">Once</button>
+            <button type="button" role="radio" value="repeat" aria-checked="true" class="on">Repeat</button>
+            <button type="button" role="radio" value="watch" aria-checked="false">Watch</button>
+          </div>
+
+          <div class="hosts-grid" data-f-once-box hidden>
+            <label class="hosts-field">
+              <span>At</span>
+              <input name="once_at" type="datetime-local" data-f-once>
+            </label>
+          </div>
+
+          <div class="hosts-grid" data-f-repeat-box>
+            <label class="hosts-field">
+              <span>Repeats</span>
+              <select name="builder" data-f-builder>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="every">Every…</option>
+                <option value="cron">Cron</option>
+              </select>
+            </label>
+            <label class="hosts-field" data-f-time-wrap>
+              <span>Time</span>
+              <input name="at_local" type="time" value="09:00" data-f-time>
+            </label>
+            <div class="hosts-field" data-f-every-wrap hidden>
+              <span id="sched-every-label">Every</span>
+              <span class="sched-amount">
+                <input name="every_n" type="number" min="1" step="1" value="1" inputmode="numeric" aria-labelledby="sched-every-label" data-f-every-n>
+                <select name="every_unit" aria-label="Unit" data-f-every-unit>
+                  <option value="60">minutes</option>
+                  <option value="3600" selected>hours</option>
+                  <option value="86400">days</option>
+                </select>
+              </span>
+            </div>
+            <label class="hosts-field" data-f-cron-wrap hidden>
+              <span>Cron</span>
+              <input name="cron_expr" class="mono" data-f-cron placeholder="0 9 * * 1-5" autocomplete="off">
+            </label>
+            <div class="sched-dows hosts-field-wide" data-f-dows hidden>
+              <span class="sched-dows-label">Days</span>
+              <label><input type="checkbox" value="0" checked> Mon</label>
+              <label><input type="checkbox" value="1" checked> Tue</label>
+              <label><input type="checkbox" value="2" checked> Wed</label>
+              <label><input type="checkbox" value="3" checked> Thu</label>
+              <label><input type="checkbox" value="4" checked> Fri</label>
+              <label><input type="checkbox" value="5"> Sat</label>
+              <label><input type="checkbox" value="6"> Sun</label>
+            </div>
+          </div>
+
+          <div class="stack-y sched-watch-box" data-f-watch-box hidden>
+            <p class="sched-note" data-f-no-hosts hidden>No connected machines. A watch runs its check on a machine with the Fuse connector: <a href="/hosts">connect one under Machines</a>.</p>
+            <div class="hosts-grid">
+              <label class="hosts-field" data-f-host-wrap>
+                <span>Machine</span>
+                <select name="watch_host" data-f-host></select>
+              </label>
+              <label class="hosts-field">
+                <span>Folder</span>
+                <input name="watch_cwd" class="mono" maxlength="400" value="~" placeholder="~" autocomplete="off" data-f-cwd>
+              </label>
+              <label class="hosts-field hosts-field-wide">
+                <span>Check command</span>
+                <textarea name="watch_command" class="mono sched-cmd" rows="3" maxlength="2000" placeholder="curl -s https://example.com/status" spellcheck="false" autocomplete="off" data-f-command></textarea>
+              </label>
+              <div class="hosts-field">
+                <span id="sched-check-label">Check every</span>
+                <span class="sched-amount">
+                  <input name="check_n" type="number" min="1" step="1" value="5" inputmode="numeric" aria-labelledby="sched-check-label" data-f-check-n>
+                  <select name="check_unit" aria-label="Unit" data-f-check-unit>
+                    <option value="60" selected>minutes</option>
+                    <option value="3600">hours</option>
+                  </select>
+                </span>
+              </div>
+              <label class="hosts-field">
+                <span>Run the prompt when</span>
+                <select name="watch_condition" data-f-condition>
+                  <option value="match">output matches</option>
+                  <option value="no_match">output does not match</option>
+                  <option value="changed">output changes</option>
+                  <option value="exit_zero">command succeeds</option>
+                  <option value="exit_nonzero">command fails</option>
+                </select>
+              </label>
+              <label class="hosts-field" data-f-pattern-wrap>
+                <span>Pattern (regex)</span>
+                <input name="watch_pattern" class="mono" maxlength="400" placeholder="ERROR|down" autocomplete="off" spellcheck="false" data-f-pattern>
+              </label>
+              <div class="hosts-field">
+                <span id="sched-cool-label">Then wait at least</span>
+                <span class="sched-amount">
+                  <input name="cool_n" type="number" min="1" step="1" value="15" inputmode="numeric" aria-labelledby="sched-cool-label" data-f-cool-n>
+                  <select name="cool_unit" aria-label="Unit" data-f-cool-unit>
+                    <option value="60" selected>minutes</option>
+                    <option value="3600">hours</option>
+                  </select>
+                </span>
+              </div>
+            </div>
+            <p class="sched-note">The command runs unattended on that machine every interval, without asking. Use a read-only check (status, curl, grep, a log tail); saving approves it. Minimum check interval 1 minute; minimum wait between runs 5 minutes, 15 with coding tools.</p>
+          </div>
+        </fieldset>
+
+        <fieldset class="sched-fieldset" data-f-end-box>
+          <legend>Ends</legend>
+          <div class="interval sched-seg" role="radiogroup" aria-label="Ends" data-f-end>
+            <button type="button" role="radio" value="never" aria-checked="true" class="on">Never</button>
+            <button type="button" role="radio" value="date" aria-checked="false">On date</button>
+            <button type="button" role="radio" value="count" aria-checked="false">After runs</button>
+          </div>
+          <div class="hosts-grid">
+            <label class="hosts-field" data-f-ends-wrap hidden>
+              <span>Last run by</span>
+              <input name="ends_at" type="datetime-local" data-f-ends>
+            </label>
+            <label class="hosts-field" data-f-max-wrap hidden>
+              <span>Number of runs</span>
+              <input name="max_fires" type="number" min="1" max="10000" step="1" value="10" inputmode="numeric" data-f-max>
+            </label>
+          </div>
+        </fieldset>
+
         <label class="hosts-field">
           <span>Prompt</span>
           <textarea name="prompt" rows="6" maxlength="8000" required placeholder="Summarize overnight changes in this repo." data-f-prompt></textarea>
         </label>
-        <p class="usage-sub">Variables: <span class="mono">{{ '{{date}}' }}</span> <span class="mono">{{ '{{time}}' }}</span> <span class="mono">{{ '{{project_name}}' }}</span> <span class="mono">{{ '{{host_alias}}' }}</span></p>
+        <p class="usage-sub">Variables: <span class="mono">{{ '{{date}}' }}</span> <span class="mono">{{ '{{time}}' }}</span> <span class="mono">{{ '{{project_name}}' }}</span> <span class="mono">{{ '{{host_alias}}' }}</span><span data-f-event-vars hidden> <span class="mono">{{ '{{event}}' }}</span> (the check's output) <span class="mono">{{ '{{event_host}}' }}</span></span></p>
         <div class="hosts-grid">
           <label class="hosts-field">
-            <span>Repeat</span>
-            <select name="builder" data-f-builder>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="every">Every…</option>
-              <option value="once">Once</option>
-              <option value="cron">Cron</option>
-            </select>
-          </label>
-          <label class="hosts-field">
             <span>Timezone</span>
-            <input name="timezone" maxlength="80" value="UTC" data-f-tz>
+            <input name="timezone" maxlength="80" value="UTC" autocomplete="off" data-f-tz>
           </label>
-          <label class="hosts-field" data-f-time-wrap>
-            <span>Time</span>
-            <input name="at_local" type="time" value="09:00" data-f-time>
-          </label>
-          <label class="hosts-field" data-f-every-wrap hidden>
-            <span>Every</span>
-            <select name="every_seconds" data-f-every>
-              <option value="300">5 minutes</option>
-              <option value="900">15 minutes</option>
-              <option value="1800">30 minutes</option>
-              <option value="3600">1 hour</option>
-              <option value="21600">6 hours</option>
-              <option value="86400">1 day</option>
-            </select>
-          </label>
-          <label class="hosts-field" data-f-once-wrap hidden>
-            <span>At</span>
-            <input name="once_at" type="datetime-local" data-f-once>
-          </label>
-          <label class="hosts-field" data-f-cron-wrap hidden>
-            <span>Cron</span>
-            <input name="cron_expr" class="mono" data-f-cron placeholder="0 9 * * 1-5">
-          </label>
-        </div>
-        <div class="sched-dows" data-f-dows hidden>
-          <span class="hosts-field"><span>Days</span></span>
-          <label><input type="checkbox" value="0" checked> Mon</label>
-          <label><input type="checkbox" value="1" checked> Tue</label>
-          <label><input type="checkbox" value="2" checked> Wed</label>
-          <label><input type="checkbox" value="3" checked> Thu</label>
-          <label><input type="checkbox" value="4" checked> Fri</label>
-          <label><input type="checkbox" value="5"> Sat</label>
-          <label><input type="checkbox" value="6"> Sun</label>
         </div>
         <label class="hosts-field" data-f-coding-wrap>
           <span><input type="checkbox" data-f-coding> Allow coding tools (15 min minimum)</span>
         </label>
         <p class="usage-sub" data-f-coding-note hidden>Scheduled runs cannot ask for permission: actions outside the allowed locations are denied until you accept them in that chat (or turn on Bypass there). First runs may report denied steps.</p>
         <label class="hosts-field">
-          <span><input type="checkbox" data-f-fresh> New chat every fire</span>
+          <span><input type="checkbox" data-f-fresh> New chat every run</span>
         </label>
         <p class="usage-sub" data-f-preview></p>
         <div class="modal-actions">

@@ -528,6 +528,47 @@ def _destructive_command(command: str) -> bool:
     return bool(_DESTRUCTIVE_SHELL.search(text))
 
 
+def check_probe_command(command: str, *, windows: bool = False) -> str | None:
+    """Why a watch task's check command may not run unattended, else None.
+    One approval lets it run on its own every interval, so anything that
+    changes the machine, sends data, prints credentials, runs fetched or
+    inline code, or writes files is refused outright instead of asked."""
+    from . import workspace
+
+    text = str(command or "")
+    if not text.strip():
+        return "command is required"
+    why = workspace.denied(text, windows=windows) or workspace.names_denied(text, windows=windows)
+    if why:
+        return why
+    texts = _variants(text, windows)
+
+    def hit(pattern) -> bool:
+        return any(pattern.search(t) for t in texts)
+
+    for pattern, reason in (
+        (_DESTRUCTIVE_SHELL, "it matches a destructive command pattern"),
+        (_DESTROY_SHELL, "it can destroy data or history"),
+        (_SYSTEM_CHANGE_SHELL, _SYSTEM_REASON),
+        (_FETCH_EXEC_SHELL, "it pipes a download into a shell"),
+        (_CREDENTIAL_SHELL, "it can print credentials"),
+        (_RUNS_LATER_SHELL, _RUNS_LATER),
+        (_INTERPRETER_SHELL, "it hands inline code to a shell or interpreter"),
+    ):
+        if hit(pattern):
+            return reason
+    if any(_downloads_then_runs(t) for t in texts):
+        return "it downloads a file and then runs it"
+    if any(_sends_data(t) for t in texts):
+        return "it sends data from this machine over the network"
+    if re.search(r">", re.sub(r"\d*>>?\s*/dev/null(?=\s|$)|\d*>&\d", " ", text)):
+        return "it writes files (a check must only read)"
+    for path, _is_dir in extract_shell_paths(text, "~", windows) or []:
+        if is_secret_path(path) or is_secret_dir(path):
+            return "it reads a secret-named file or credential directory"
+    return None
+
+
 def _ntfs_name(part: str) -> str:
     """The file NTFS opens for a name: trailing dots and spaces are dropped
     (`id_rsa.`) and `name:stream` reads a stream of name (`.env::$DATA`)."""

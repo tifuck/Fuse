@@ -38,6 +38,7 @@ const TOOL_FAMILIES = {
   search_tools: "catalog",
   load_skill: "skills",
   propose_skill: "skills",
+  propose_task: "tasks",
   todo_write: "todos",
   read_transcript: "transcript",
   read_result: "run code",

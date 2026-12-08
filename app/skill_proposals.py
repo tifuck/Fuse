@@ -277,7 +277,7 @@ def _patch_permission(user_id: int, thread_id: int, proposal_id: str, status: st
                 if perm.get("id") == proposal_id:
                     perm["status"] = status
                     if extra:
-                        perm.update({k: extra[k] for k in extra if k in perm or k in ("error", "slug", "description", "overwrite", "enable", "files", "origin_existing")})
+                        perm.update({k: extra[k] for k in extra if k in perm or k in ("error", "slug", "description", "overwrite", "enable", "files", "origin_existing", "schedule_id")})
                     changed = True
         if not changed:
             return

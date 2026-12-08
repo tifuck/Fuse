@@ -681,6 +681,9 @@ _SYNONYMS = {
     "save_skill": "propose_skill",
     "create_skill": "propose_skill",
     "write_skill": "propose_skill",
+    "schedule_task": "propose_task",
+    "create_task": "propose_task",
+    "create_schedule": "propose_task",
     "subagent": "spawn_subagent",
     "spawn_agent": "spawn_subagent",
     "run_subagent": "spawn_subagent",
@@ -722,6 +725,7 @@ def _tool_universe(coding: bool) -> list[str]:
         *agent_catalog.ARTIFACT_NAMES,
         *agent_catalog.SPAWN_NAMES,
         "propose_skill",
+        "propose_task",
         "read_result",
         "web_search",
         "read_url",
@@ -861,6 +865,8 @@ def _pack_hint(name: str) -> str:
         return "artifact"
     if name in agent_catalog.PACKS.get("workspace", ()):
         return "workspace"
+    if name in agent_catalog.PACKS.get("tasks", ()):
+        return "tasks"
     return "index"
 
 
@@ -1154,7 +1160,8 @@ async def execute_tool(
     # Artifacts are core chat tools: they are advertised unconditionally and
     # are not part of the per-turn enabled_tools toggle (parse_tool_names only
     # admits search ids), so they must not be gated on it.
-    if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "search_models", "read_transcript"):
+    if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "propose_task", "search_models",
+                "read_transcript"):
         if not coding:
             return unknown_tool_reply(name, arguments, coding=False)
         from . import agent_catalog, code_mode
@@ -1205,6 +1212,15 @@ async def execute_tool(
                     else:
                         dropped.append(item_name)
                 found = kept
+            # Drafting for the user to confirm needs a turn the user can see: hidden from every other session.
+            author = {n for pack in agent_catalog.AUTHOR_PACKS for n in agent_catalog.PACKS[pack]}
+            held: list[str] = []
+            if not (session or {}).get("allow_skill_author"):
+                held = [item["function"]["name"] for item in found if item["function"]["name"] in author]
+                found = [item for item in found if item["function"]["name"] not in author]
+                # Said only when asked for by name or pack; a keyword match drops them silently.
+                if not (q in agent_catalog.AUTHOR_PACKS or any(n in author for n in (names_arg or []))):
+                    held = []
             # A code-only agent makes these calls inside run_code: they are not tools it can load or call.
             inside = [item["function"]["name"] for item in found
                       if (session or {}).get("code_only") and item["function"]["name"] in code_mode.CODE_ONLY_HIDDEN]
@@ -1222,15 +1238,22 @@ async def execute_tool(
                     "with run_terminal_command (heredocs, sed -i, redirection); report the proposed "
                     "change to the parent, or ask it to assign the edits to a general-purpose subagent."
                 )
+            if held:
+                dropped += held
+                restriction_note = " ".join(part for part in (restriction_note, (
+                    f"{', '.join(held)}: drafting for the user to confirm needs an interactive top-level turn "
+                    "(not a subagent, scheduled run, or automated wake). Put the draft in your report instead."
+                )) if part)
             if not found and not dropped and not inside:
-                packed = agent_catalog.pack_search_result([], added=[], index_only=True)
+                packed = agent_catalog.pack_search_result([], added=[], index_only=True,
+                                                          author=bool((session or {}).get("allow_skill_author")))
                 return packed, {"name": "search_tools", "status": "done", "preview": "index"}
             if not found and not dropped:
                 packed = json.dumps({"note": inside_note, "loaded": []}, ensure_ascii=False)
                 return packed, {"name": "search_tools", "status": "done", "preview": inside_note[:800]}
             if not found:
                 packed = json.dumps(
-                    {"note": restriction_note, "loaded": [], "usage": "This agent type cannot load the requested tools."},
+                    {"note": restriction_note, "loaded": [], "usage": "This session cannot load the requested tools."},
                     ensure_ascii=False,
                 )
                 return packed, {
@@ -1416,6 +1439,56 @@ async def execute_tool(
                 "slug": slug[:64],
             }
             return text, rec
+        if name == "propose_task":
+            if not (session or {}).get("allow_skill_author"):
+                msg = (
+                    "Task drafting is disabled in this turn (subagent, scheduled run, or automated wake). "
+                    "Put any draft in the final report; an interactive parent turn may propose_task "
+                    "after the user can review it."
+                )
+                return msg, {
+                    "name": "propose_task",
+                    "status": "error",
+                    "kind": "refused",
+                    "error": msg,
+                }
+            from . import schedules, task_proposals
+            from .async_work import durable_call
+
+            try:
+                card = await durable_call(
+                    task_proposals.create,
+                    user_id,
+                    thread_id=int(thread_id or 0),
+                    run_id=str((session or {}).get("run_id") or ""),
+                    message_id="",
+                    spec=args,
+                )
+            except schedules.ScheduleError as exc:
+                return str(exc.detail), {
+                    "name": "propose_task",
+                    "status": "error",
+                    "kind": "invalid",
+                    "error": str(exc.detail)[:400],
+                }
+            task_name = str(card.get("name") or "")
+            lines = [f"Proposed task `{task_name}` (not saved).", f"When: {card.get('when') or ''}"]
+            if card.get("next_fires"):
+                lines.append(f"Next runs: {', '.join(str(t) for t in card['next_fires'])}")
+            if card.get("watch_command"):
+                lines.append(f"Watch: on {card.get('watch_host') or '?'} run `{card['watch_command']}`; "
+                             f"{card.get('watch_rule') or ''}".rstrip("; "))
+            if card.get("target"):
+                lines.append(f"Runs in: {card['target']}")
+            lines.append("Nothing is saved yet: the user must confirm the card in this chat. Do not claim the task "
+                         "is saved or scheduled until its status is saved.")
+            return "\n".join(lines), {
+                "name": "propose_task",
+                "status": "done",
+                "preview": task_name[:80],
+                "proposal_id": card.get("id") or "",
+                "card": card,
+            }
         if name == "scratch":
             from .async_work import durable_call
             from .chat_store import ScratchError, scratch_apply, scratch_list, scratch_read

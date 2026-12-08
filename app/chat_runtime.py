@@ -714,7 +714,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         from .agent_catalog import WORKSPACE_NAMES
 
         loaded_tools = sanitize_loaded([*WORKSPACE_NAMES, *(ARTIFACT_NAMES if artifacts_on else ()), *loaded_tools,
-                                        *(["propose_skill"] if not is_child and not agent.get("auto") and not agent.get("scheduled") else [])])
+                                        *(["propose_skill", "propose_task"] if not is_child and not agent.get("auto") and not agent.get("scheduled") else [])])
     if not artifacts_on:
         loaded_tools[:] = [n for n in loaded_tools if n not in ARTIFACT_NAMES]
     if kind == "explore":

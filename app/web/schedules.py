@@ -5,7 +5,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .. import hosts, schedules
+from .. import hosts, schedules, task_proposals, task_watches
 from ..cron import CronError
 from ..security import limiter
 from .deps import _chat_auth, _json_object, render, require_user, vault_locked_json
@@ -42,9 +42,15 @@ async def _tasks_page(request: Request):
                 "host_alias": host.get("alias") or "",
                 "auth_type": host.get("auth_type") or "",
             })
+    machines = [
+        {"id": h.get("id"), "alias": h.get("alias") or "", "online": bool(h.get("online"))}
+        for h in bundle.get("hosts") or []
+        if h.get("auth_type") == "agent" and not h.get("disabled")
+    ]
     schedule_bundle = {
         "schedules": items,
         "projects": projects,
+        "hosts": machines,
         "models": models,
         "failures": failures,
         "vault": bundle.get("vault"),
@@ -190,3 +196,45 @@ async def schedules_preview(request: Request):
 def _preview(user_id: int, raw: dict):
     item = schedules._normalize(user_id, raw)
     return item, schedules.preview_fires(item)
+
+
+@router.post("/schedules/{token}/check")
+async def schedules_check(request: Request, token: str):
+    """Run a watch task's check once: no LLM run, whatever it finds."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not limiter.allow(f"schedules:{user['id']}", 30, 60):
+        return _fail(schedules.ScheduleError("too many requests", 429))
+    item = await asyncio.to_thread(schedules.get_schedule, user["id"], token)
+    if item is None or not item.get("watch"):
+        return _fail(schedules.ScheduleError("watch task not found", 404))
+    result = await task_watches.check(item, fire=False)
+    fresh = await asyncio.to_thread(schedules.get_schedule, user["id"], item["public_id"]) or item
+    data = schedules.public(fresh)
+    return JSONResponse({"watch": data["watch"], "hit": result["hit"], "error": result["error"]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.post("/tasks/proposals/{proposal_id}/confirm")
+async def task_proposal_confirm(request: Request, proposal_id: str):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    try:
+        card = await asyncio.to_thread(task_proposals.confirm, user["id"], proposal_id)
+    except schedules.ScheduleError as exc:
+        return _fail(exc)
+    return JSONResponse(card, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/tasks/proposals/{proposal_id}/reject")
+async def task_proposal_reject(request: Request, proposal_id: str):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    try:
+        card = await asyncio.to_thread(task_proposals.reject, user["id"], proposal_id)
+    except schedules.ScheduleError as exc:
+        return _fail(exc)
+    return JSONResponse(card, headers={"Cache-Control": "no-store"})
