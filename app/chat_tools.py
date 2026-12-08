@@ -442,15 +442,15 @@ ASK_USER_SCHEMA = {
     "function": {
         "name": "ask_user",
         "description": (
-            "End your turn with a question for the user and 2 to 4 one-tap answers. Call it only as the very last "
-            "step of a turn you are ending anyway, alone in its step, and only when the user has a real decision "
-            "to make: a follow-up beyond what they asked (other bugs you found, a riskier fix, the next phase), a "
-            "choice between approaches, or something you cannot do without them. Do not call it when the work is "
-            "done and needs nothing more, to ask whether there is anything else, or for a routine step you should "
-            "just take. Write your answer or report first as normal text; then the question in one or two "
-            "sentences, each option a short reply in the user's voice (\"Fix those too\", \"Leave them\"), with "
-            "one option that declines any optional work. Do not repeat the question or the options in your text. "
-            "The turn ends when this returns."
+            "End your turn with a question and 2 to 4 one-tap answers. Always write your full response as normal text "
+            "in the same message before calling ask_user — never end on a question without answering the user first. "
+            "Call it alone as the very last step of a turn you are ending anyway, and only when the user has a real "
+            "decision to make: a follow-up beyond what they asked (other bugs you found, a riskier fix, the next "
+            "phase), a choice between approaches, or something you cannot do without them. Do not call it when the "
+            "work is done and needs nothing more, to ask whether there is anything else, or for a routine step you "
+            "should just take. Write the question in one or two sentences, each option a short reply in the user's "
+            "voice (\"Fix those too\", \"Leave them\"), with one option that declines any optional work. Do not repeat "
+            "the question or options in your text. The turn ends when this returns."
         ),
         "parameters": {
             "type": "object",
@@ -1134,7 +1134,8 @@ async def execute_tool(
         # The runtime offers it to main chats and says whether the call came alone (chat_runtime).
         from . import chat_questions
 
-        if session["ask_user"] != "alone":
+        mode = session["ask_user"]
+        if mode not in ("alone", "need_reply"):
             return chat_questions.ALONE_ERROR, {"name": name, "status": "error", "kind": "not_alone",
                                                 "error": chat_questions.ALONE_ERROR}
         found = chat_questions.validate(args)
@@ -1142,7 +1143,13 @@ async def execute_tool(
             msg = f"Tool error: {found}. The question was not shown."
             return msg, {"name": name, "status": "error", "kind": "invalid_arguments", "error": msg}
         question, options = found
-        return "Shown to the user with these answers. Your turn ends here.", {
+        reply = (
+            "Question saved, but you have not replied to the user yet. Write your normal response to the user now "
+            "(do not repeat the question or options); the question card will appear under your reply."
+            if mode == "need_reply"
+            else "Shown to the user with these answers. Your turn ends here."
+        )
+        return reply, {
             "name": name, "status": "done", "preview": question, "question": question, "options": options}
     # Artifacts are core chat tools: they are advertised unconditionally and
     # are not part of the per-turn enabled_tools toggle (parse_tool_names only

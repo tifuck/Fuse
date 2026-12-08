@@ -55,3 +55,77 @@ def test_ask_user_sharing_its_step_is_refused_and_the_turn_goes_on(fresh_db):
     reply = chats.get_thread(uid, thread_id)["messages"][-1]
     assert all(t["status"] == "error" and t["kind"] == "not_alone" for t in reply["tools"])
     assert _questions(uid) == []
+
+
+def test_ask_user_without_text_takes_a_text_only_wrap_round(fresh_db):
+    uid = quick_user()
+    call_only = tool_call_frames([("c1", "ask_user", ASK)])
+    with fake_provider(call_only, text_frames("Fixed the login bug; tests pass.")) as provider:
+        thread_id, run = run_async(run_turn(uid, "fix the login bug"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 2
+    assert provider.bodies[1].get("tool_choice") == "none"
+    tool_msg = next(m for m in provider.bodies[1]["messages"] if m.get("role") == "tool")
+    assert "not replied" in tool_msg["content"]
+    reply = chats.get_thread(uid, thread_id)["messages"][-1]
+    assert reply["content"] == "Fixed the login bug; tests pass."
+    trace = reply["tools"][-1]
+    assert (trace["name"], trace["status"], trace["ends_turn"]) == ("ask_user", "done", True)
+    [row] = _questions(uid)
+    assert row["question"] == ASK["question"]
+
+
+def test_ask_user_after_earlier_tool_with_no_final_text_still_requires_reply(fresh_db):
+    uid = quick_user()
+    first = split_frames({"content": "Checking."}, {"tool_calls": [
+        {"index": 0, "id": "c0", "type": "function", "function": {"name": "ask_user", "arguments": json.dumps({"question": "", "options": ["A", "B"]})}}
+    ]}, finish="tool_calls")
+    second = tool_call_frames([("c1", "ask_user", ASK)])
+    with fake_provider(first, second, text_frames("Yes, they can be removed.")) as provider:
+        thread_id, run = run_async(run_turn(uid, "can they be removed?"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 3
+    assert provider.bodies[2].get("tool_choice") == "none"
+    reply = chats.get_thread(uid, thread_id)["messages"][-1]
+    assert "Yes, they can be removed." in reply["content"]
+    trace = reply["tools"][-1]
+    assert (trace["name"], trace["status"], trace["ends_turn"]) == ("ask_user", "done", True)
+
+
+def test_ask_user_superseded_by_steer_does_not_end_turn(fresh_db, monkeypatch):
+    uid = quick_user()
+    calls = {"n": 0}
+    real_close = chat_store.close_steer_window
+
+    def close_once(run_id):
+        calls["n"] += 1
+        return False if calls["n"] == 1 else real_close(run_id)
+
+    monkeypatch.setattr(chat_store, "close_steer_window", close_once)
+    ask_with_text = split_frames({"content": "Fixed it."}, {"tool_calls": [_call("c1", ASK)]}, finish="tool_calls")
+    with fake_provider(ask_with_text, text_frames("Continuing with your new note.")) as provider:
+        thread_id, run = run_async(run_turn(uid, "fix it"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 2
+    tool_msg = next(m for m in provider.bodies[1]["messages"] if m.get("role") == "tool")
+    assert "new message" in tool_msg["content"]
+    reply = chats.get_thread(uid, thread_id)["messages"][-1]
+    assert not reply["tools"][-1].get("ends_turn")
+    assert _questions(uid) == []
+
+
+def test_ask_user_trace_recovery_and_handoff_keep_question_and_options(fresh_db):
+    from app import chat_history, context_compact
+
+    msg = {
+        "id": "m1",
+        "role": "assistant",
+        "content": "Done.",
+        "tools": [{"name": "ask_user", "status": "done", "ends_turn": True, "preview": ASK["question"],
+                   "question": ASK["question"], "options": ASK["options"]}],
+    }
+    rows = chat_history._trace_rows(msg)
+    args = json.loads(rows[0]["tool_calls"][0]["function"]["arguments"])["recorded_details"]
+    assert args["question"] == ASK["question"] and args["options"] == ASK["options"]
+    handoff = context_compact.handoff_message_text(msg)
+    assert ASK["question"] in handoff and "Fix them too" in handoff and "Leave them" in handoff

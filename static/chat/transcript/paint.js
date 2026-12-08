@@ -14,8 +14,8 @@ function whenIdle(fn) {
 const DISCLOSURE_STORE = "fuse.chat.disclosures.v1";
 
 function assistantSegments(msg) {
-  // A closing ask_user is the reply's question card (paintRecaps), not a row.
-  const asked = new Set((msg.tools || []).filter((t) => t && t.name === "ask_user" && t.ends_turn).map((t) => t.id));
+  // Closing, running, or superseded ask_user calls render as the question card (paintRecaps), not a tool row.
+  const asked = new Set((msg.tools || []).filter((t) => t && t.name === "ask_user" && t.status !== "error").map((t) => t.id));
   const parts = segmentsOf(msg);
   return asked.size ? parts.filter((part) => !(part && part.type === "tool" && asked.has(part.id))) : parts;
 }
@@ -403,13 +403,14 @@ export function createPaint(ctx) {
       S.dismissedRecapAnchors.set(S.currentId, dismissed);
     }
     S.threadRecaps = [];
-    S.log.querySelectorAll("[data-recap], [data-recap-next]").forEach(node => node.remove());
+    S.log.querySelectorAll("[data-recap], [data-recap-next]:not(.chat-asked)").forEach(node => node.remove());
     syncSuggestion();
   }
 
     // The agent's closing question (app/chat_questions.py): {question, options}
   // when this reply's turn ended on ask_user, else null.
   function questionOf(msg) {
+    if (msg?.error || msg?.stopped) return null;
     const tools = Array.isArray(msg?.tools) ? msg.tools.filter((t) => t && !t.parent) : [];
     const last = tools[tools.length - 1];
     if (!last || last.name !== "ask_user" || last.status !== "done" || !last.ends_turn) return null;

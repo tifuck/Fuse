@@ -76,9 +76,11 @@ def _one_tap_question(run: dict) -> bool:
 
 
 def _closing_question(run: dict) -> bool:
-    tools = [t for t in (run.get("message") or {}).get("tools") or [] if not t.get("parent")]
+    msg = run.get("message") or {}
+    tools = [t for t in msg.get("tools") or [] if not t.get("parent")]
     last = tools[-1] if tools else {}
-    return (last.get("name") == "ask_user" and last.get("status") == "done" and bool(last.get("ends_turn"))
+    return (bool(str(msg.get("content") or "").strip())
+            and last.get("name") == "ask_user" and last.get("status") == "done" and bool(last.get("ends_turn"))
             and 2 <= len(last.get("options") or []) <= 4)
 
 

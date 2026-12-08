@@ -16,7 +16,7 @@ function ccTurnLineHtml(msg, latest) {
     let plus = 0, minus = 0, failed = 0, calls = 0;
     const files = new Set();
     (msg.tools || []).forEach((trace) => {
-      if (!trace || deps.ccToolClass(trace)?.kind === "silent") return;
+      if (!trace || deps.ccToolClass(trace)?.kind === "silent" || (trace.name === "ask_user" && trace.status !== "error")) return;
       const p = deps.toolPresentation(trace, false);
       // A run_code's own calls are inside its call: only their edits count.
       // A call the step gate held back did not run, so it did not fail.

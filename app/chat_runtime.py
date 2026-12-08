@@ -1326,12 +1326,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         same_calls = 0
         last_call_sig: tuple | None = None
         extra_wrap = False
+        pending_ask = None
         last_compact_used = None
         while True:
             from . import chat_store as store
             current_messages = transcript
 
-            if not (is_child or completion_i < completion_limit or extra_wrap):
+            if not (is_child or completion_i < completion_limit or extra_wrap or pending_ask is not None):
                 if run_id and not await asyncio.to_thread(store.close_steer_window, str(run_id)):
                     extra_wrap = True
                 else:
@@ -1365,6 +1366,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # the exhausted turn's text-only wrap-up round.
                     completion_limit = max(completion_limit, completion_i + MAX_COMPLETIONS)
                     extra_wrap = False
+                    pending_ask = None
                     stall_fails = same_calls = length_salvages = empty_retries = 0
                     last_call_sig = None
                     budgets.update(search_queries=0, fetches=0, fetch_attempts=0)
@@ -1441,7 +1443,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 send = dict(current)
                 send["messages"] = current_messages
                 send["model"] = model.strip()
-                if force:
+                if force or pending_ask is not None:
                     if send.get("tools") and src_type != "ollama" and not retried_none:
                         send["tool_choice"] = "none"
                     else:
@@ -1582,7 +1584,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     retried_parallel = True
                     continue
                 if (
-                    force
+                    (force or pending_ask is not None)
                     and not dropped_tools
                     and not retried_none
                     and "tool_choice" in send
@@ -1970,6 +1972,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 (incomplete_calls or length_cut)
                 and length_salvages < MAX_LENGTH_SALVAGES
                 and not extra_wrap
+                and pending_ask is None
                 and not await request.is_disconnected()
             ):
                 length_salvages += 1
@@ -1998,7 +2001,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 completion_i += 1
                 extra_wrap = False
                 continue
-            if incomplete_calls and not extra_wrap and not dropped_tools:
+            if incomplete_calls and not extra_wrap and not dropped_tools and pending_ask is None:
                 # Salvages are spent and nothing runnable came back. Re-sending
                 # the unchanged transcript would repeat the same cut-off call
                 # forever (coding turns have no round cap), burning quota.
@@ -2013,19 +2016,27 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 _snap = await asyncio.to_thread(_live_meter); yield _sse(context_meter.context_event(_snap, phase="end")); await _final_meter(_snap)
                 yield b"data: [DONE]\n\n"
                 return
-            if force and calls and not is_child and not coding:
+            if force and calls and not is_child and not coding and pending_ask is None:
                 # Last search round still produced tools (often XML). Run them,
                 # then take one extra text-only wrap-up round.
                 extra_wrap = True
-            elif not (is_child and calls) and (force or (finish != "tool_calls" and not calls)):
+            elif not (is_child and calls) and (force or pending_ask is not None or (finish != "tool_calls" and not calls)):
                 joined = tools_ran
-                empty = not (summary.get("content") or summary.get("reasoning") or summary.get("error"))
+                if pending_ask is not None:
+                    empty = not str(summary.get("content") or "").strip() and not summary.get("error")
+                else:
+                    empty = not (summary.get("content") or summary.get("reasoning") or summary.get("error"))
                 can_retry_empty = empty and joined and empty_retries < MAX_EMPTY_RETRIES and (
-                    is_child or coding or extra_wrap or completion_i < completion_limit - 1
+                    is_child or coding or extra_wrap or pending_ask is not None or completion_i < completion_limit - 1
                 )
                 if can_retry_empty:
                     empty_retries += 1
-                    if is_child:
+                    if pending_ask is not None:
+                        note = (
+                            "Write your normal response to the user now (do not repeat the question or options); "
+                            "the question card will appear under your reply."
+                        )
+                    elif is_child:
                         note = _CHILD_CONTINUE
                     elif coding:
                         note = _CODING_CONTINUE
@@ -2042,12 +2053,21 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 if run_id and not is_child and not await asyncio.to_thread(store.close_steer_window, str(run_id)):
                     # A queued instruction may arrive during a text-only reply.
                     # Give it a real next round rather than finishing silently.
+                    pending_ask = None
                     if summary.get("content"):
                         transcript.append({"role": "assistant", "content": str(summary["content"]), **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
                     await persist_jobs()
                     completion_i += 1
                     extra_wrap = True
                     continue
+                if pending_ask is not None:
+                    if str(summary.get("content") or "").strip() and not summary.get("error"):
+                        pending_ask.trace["ends_turn"] = True
+                        yield _sse({"fuse": {"event": "tool", "id": pending_ask.event_id, **pending_ask.trace}})
+                        if summary.get("calls"):
+                            # Ignored tool_choice: none; calls never ran, so keep final_text in transcript.
+                            summary["calls"] = []
+                    pending_ask = None
                 extra_wrap = False
                 break
             if not schemas or dropped_tools:
@@ -2073,7 +2093,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             preview = jobs_from_calls(run_calls, completion_i + event_base)
             if not is_child and not assistant_ctx:
                 # ask_user ends the turn, so it only counts alone (app/chat_questions.py).
-                session["ask_user"] = "alone" if len(run_calls) == 1 and not truncated_calls else "shared"
+                if len(run_calls) == 1 and not truncated_calls:
+                    session["ask_user"] = "alone" if str(summary.get("content") or "").strip() else "need_reply"
+                else:
+                    session["ask_user"] = "shared"
             await persist_jobs(preview)
             async with contextlib.aclosing(_run_tools(
                 run_calls,
@@ -2247,15 +2270,27 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         }
                     )
                 top = [job for job in jobs if not job.parent]
-                if (session.get("ask_user") == "alone" and len(top) == 1 and top[0].name == "ask_user"
-                        and top[0].trace.get("status") == "done"
-                        and (not run_id or await asyncio.to_thread(store.close_steer_window, str(run_id)))):
-                    # The question is the turn's last word: no further round, whatever the model
-                    # would write next. A message the user sent meanwhile gets its round instead.
-                    top[0].trace["ends_turn"] = True
-                    yield _sse({"fuse": {"event": "tool", "id": top[0].event_id, **top[0].trace}})
-                    await persist_jobs()
-                    break
+                if (session.get("ask_user") in ("alone", "need_reply") and len(top) == 1 and top[0].name == "ask_user"
+                        and top[0].trace.get("status") == "done"):
+                    if session["ask_user"] == "need_reply":
+                        # Called without reply text in this round: hold the question and take one
+                        # text-only round so the user always sees a response before the question card.
+                        pending_ask = top[0]
+                        await persist_jobs()
+                        completion_i += 1
+                        continue
+                    if not run_id or await asyncio.to_thread(store.close_steer_window, str(run_id)):
+                        # The question is the turn's last word: no further round, whatever the model
+                        # would write next. A message the user sent meanwhile gets its round instead.
+                        top[0].trace["ends_turn"] = True
+                        yield _sse({"fuse": {"event": "tool", "id": top[0].event_id, **top[0].trace}})
+                        await persist_jobs()
+                        break
+                    for row in reversed(tool_msgs):
+                        if row.get("role") == "tool" and row.get("tool_call_id") == top[0].call_id:
+                            row["content"] = "The user sent a new message before this question was shown. Continue with their message."
+                            measured_last.clear()
+                            break
                 await persist_jobs()
                 for job in jobs:
                     if job.parent:
