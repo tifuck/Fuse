@@ -139,9 +139,10 @@ function syncWorkClocks() {
 // A line's own rows, opened: a tree like run_code's. A thought prints its
 // text under it; a call is its one line and opens to its output (drawn as it
 // opens, tool-rows.js fillLazyBody).
-function ccThoughtRowHtml(item) {
-    return `<li class="chat-console-codecall is-thought" data-thought="${item.segmentIndex}"><div class="chat-step-main"><div class="chat-step-head">` +
-      `<div class="chat-step-toggle"><span class="chat-console-branch is-auto" aria-hidden="true"></span><span class="chat-console-dim">Thought for ${deps.escapeHtml(ccThinkClock(item.ms, 0))}</span></div></div>` +
+// alone: the line holds only thoughts, so its own label already says "Thought for".
+function ccThoughtRowHtml(item, alone = false) {
+    return `<li class="chat-console-codecall is-thought" data-thought="${item.segmentIndex}"><div class="chat-step-main">` + (alone ? "" : `<div class="chat-step-head">` +
+      `<div class="chat-step-toggle"><span class="chat-console-branch is-auto" aria-hidden="true"></span><span class="chat-console-dim">Thought for ${deps.escapeHtml(ccThinkClock(item.ms, 0))}</span></div></div>`) +
       `<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner"><div class="chat-console-thought chat-think-markdown">${deps.renderMarkdown(item.text, false)}</div></div></div></div></li>`;
   }
 
@@ -464,8 +465,9 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       const current = row === lastRow && !row.endedByThought;
       // Console keeps calls off a live line, so only a thought makes it live.
       const active = Boolean(blockLive && current && ((row.liveThought !== undefined)));
+      const alone = row.items.every((item) => item.type === "think");
       const items = row.items.map((item) => item.type === "think"
-        ? { key: `thought-${item.segmentIndex}`, sig: `${item.ms}:${item.text}`, html: () => ccThoughtRowHtml(item) }
+        ? { key: `thought-${item.segmentIndex}`, sig: `${item.ms}:${item.text}:${alone}`, html: () => ccThoughtRowHtml(item, alone) }
         : callRow(item, true));
       // A live line also reads the run's phase (ccHeadline); its clocks tick on their own.
       const shellSig = `${active}|${active ? deps.runPhase(msg) : ""}|${Boolean(current && thinking)}|${row.liveThought}|${items.map((item) => item.sig).join(",")}`;
