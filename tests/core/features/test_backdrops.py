@@ -6,21 +6,14 @@ import pytest
 
 from app import artifacts, backdrops, db
 from app.backdrops import BackdropError
-from scripts import init_db
 from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import quick_user
 
 PAGE = "<!doctype html><html><body style='margin:0;background:#000'></body></html>"
-MIGRATION = init_db.SCHEMA_SQL.parent / "2026-11-20-user-backdrops.sql"
 
 
 @pytest.fixture
 def store(fresh_db_fk, monkeypatch):
-    # shortcut: the fixture schema is cloned from fuse_dev, which gets the
-    # table when the migration is applied there; until then add it here.
-    with db.tx() as conn:
-        for statement in init_db.statements(MIGRATION.read_text(encoding="utf-8")):
-            conn.native(statement)
     monkeypatch.setattr(backdrops, "WRITES_PER_MIN", 1000)
     return fresh_db_fk
 

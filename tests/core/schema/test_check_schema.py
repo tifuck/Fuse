@@ -97,6 +97,12 @@ def test_apply_refuses_a_column_only_a_migration_may_create(tmp_path, monkeypatc
     # made the code write provider_base while readers kept the stale column.
     spec = tmp_path / "schema.sql"
     spec.write_text(";\n".join(FULL[t]["create"] for t in ("users", "chat_runs")) + ";\n")
+    (tmp_path / "2026-10-20-provider-tail.sql").write_text(
+        "ALTER TABLE chat_runs ADD COLUMN provider_base LONGTEXT, ADD COLUMN provider_tail LONGTEXT, "
+        "ADD COLUMN provider_messages LONGTEXT;\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(check_schema, "MIGRATIONS", tmp_path)
     with scratch_schema(FULL["users"]["create"], before_provider_tail(FULL["chat_runs"]["create"])) as (url, _name):
         monkeypatch.setattr(settings, "database_url", url)
         assert check_schema.main(["--apply", str(spec)]) == 1
