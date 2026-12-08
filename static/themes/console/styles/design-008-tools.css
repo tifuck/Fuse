@@ -287,10 +287,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 /* Folded Verb(arg) rows truncate inside the parentheses so the closing ")"
    stays visible at every width. */
+/* Whole characters wide, so the cut text ends at the "…" with no blank
+   before the ")". */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label > .chat-console-call:has(> .chat-console-val) {
   display: inline-flex;
   align-items: baseline;
   max-width: 100%;
+  max-width: round(down, 100%, 1ch);
   min-width: 0;
   overflow: hidden;
   vertical-align: bottom;

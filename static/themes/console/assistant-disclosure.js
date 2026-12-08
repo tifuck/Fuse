@@ -89,9 +89,7 @@ function renderAssistant(msg, live) {
       if (thinkingSize) {
         const li = thinkingSize.closest("[data-step]");
         msg.stepOpen ||= {};
-        if ((li.dataset.thinkMode === "expanded")) msg.stepOpen[li.dataset.step] = false;
-        else if (li.dataset.thinkMode === "expanded") delete msg.stepOpen[li.dataset.step];
-        else msg.stepOpen[li.dataset.step] = true;
+        msg.stepOpen[li.dataset.step] = li.dataset.thinkMode !== "expanded";
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         peek._thinking.follow = true;
@@ -154,19 +152,36 @@ function renderAssistant(msg, live) {
       if (!reveal && !isThink && !isConsoleCall && !isConsoleGroup) return;
       if (isThink && li.dataset.thinkMode !== "collapsed" && String(window.getSelection() || "").trim()) return;
       event.preventDefault();
-      const open = isThink
+      // A fold still moving is reversed: it is going where its last click sent it.
+      const open = li._ccFold ? !li._ccFold.open
+        : isThink
         ? ((li.dataset.thinkMode !== "expanded"))
         : isConsoleCall
           ? !hang?.classList.contains("is-expanded")
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
             : !reveal.classList.contains("is-open");
-      if (!isThink) deps.disclosureFollow(li, open);
+      const liveThink = isThink && li.classList.contains("is-live-think");
+      if (!liveThink) deps.disclosureFollow(li, open);
+      // A call's box goes from its summary line to its whole output and
+      // back; anything else grows from nothing. A folding part keeps its
+      // content drawn until it has shrunk.
       if (isConsoleCall && hang) {
-        hang.classList.toggle("is-expanded", open);
-        li.classList.toggle("is-console-expanded", open);
+        deps.foldInPlace(li, hang, open, () => {
+          if (open) hang.classList.add("is-expanded");
+          li.classList.toggle("is-console-expanded", open);
+        }, () => { if (!open) hang.classList.remove("is-expanded"); }, (size) => {
+          hang.classList.remove("is-expanded");
+          const folded = size();
+          hang.classList.add("is-expanded");
+          return folded;
+        });
       } else if (isConsoleGroup) {
-        li.classList.toggle("is-console-expanded", open);
+        deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > .chat-console-bundle"), open,
+          () => li.classList.toggle("is-console-expanded", open));
+      } else if (reveal && !isThink) {
+        deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
+          () => { if (!open) reveal.classList.remove("is-open"); });
       } else if (reveal) {
         reveal.classList.toggle("is-open", open);
       }
@@ -180,8 +195,7 @@ function renderAssistant(msg, live) {
       }
       if (isThink) {
         // A live thought opens in place so a pinned transcript stays on its last line.
-        const liveThink = li.classList.contains("is-live-think");
-        deps.syncThinkingMode(li, msg, !liveThink);
+        deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         if (open && liveThink) {
           deps.snapThread();

@@ -5,6 +5,7 @@ import { create as createAttachmentsAndSources } from './attachments-and-sources
 import { create as createLiveDock } from './live-dock.js';
 import { create as createLiveStatus } from './live-status.js';
 import { create as createThinkingDisclosure } from './thinking-disclosure.js';
+import { create as createFoldMotion } from './fold-motion.js';
 import { create as createToolFormatting } from './tool-formatting.js';
 import { create as createToolResults } from './tool-results.js';
 import { create as createToolHeaders } from './tool-headers.js';
@@ -113,6 +114,7 @@ export function createConsoleTheme(runtime) {
     get runIsStopping() { return runtime.runIsStopping; },
     get scheduleTodoSync() { return runtime.scheduleTodoSync; },
     get scrollThread() { return runtime.scrollThread; },
+    get snapThread() { return runtime.snapThread; },
     get stickToBottom() { return runtime.stickToBottom; },
     get streaming() { return runtime.streaming; },
     get syncLatest() { return runtime.syncLatest; },
@@ -139,9 +141,21 @@ export function createConsoleTheme(runtime) {
     get toolPresentation() { return runtime.toolPresentation; },
     get usageInOut() { return runtime.usageInOut; },
   }));
-  Object.assign(theme, createThinkingDisclosure({
+  Object.assign(theme, createFoldMotion({
+    get motionPaints() { return runtime.motionPaints; },
+    get pendingAgentPaint() { return runtime.pendingAgentPaint; },
+    set pendingAgentPaint(value) { runtime.pendingAgentPaint = value; },
+    get pinScrollTop() { return runtime.pinScrollTop; },
     get reduceMotion() { return runtime.reduceMotion; },
-    get setToolReveal() { return runtime.setToolReveal; },
+    get renderAgentView() { return runtime.renderAgentView; },
+    get stickToBottom() { return runtime.stickToBottom; },
+    get thread() { return runtime.thread; },
+    get toolMotions() { return runtime.toolMotions; },
+    get updateAssistant() { return theme.updateAssistant; },
+  }));
+  Object.assign(theme, createThinkingDisclosure({
+    get foldInPlace() { return theme.foldInPlace; },
+    get reduceMotion() { return runtime.reduceMotion; },
   }));
   Object.assign(theme, createToolFormatting({
     get ccCallClockHtml() { return theme.ccCallClockHtml; },
@@ -286,6 +300,7 @@ export function createConsoleTheme(runtime) {
   Object.assign(theme, createAssistantDisclosure({
     get ccToolClass() { return theme.ccToolClass; },
     get disclosureFollow() { return runtime.disclosureFollow; },
+    get foldInPlace() { return theme.foldInPlace; },
     get followThinking() { return theme.followThinking; },
     get restoreDisclosures() { return runtime.restoreDisclosures; },
     get saveDisclosures() { return runtime.saveDisclosures; },
