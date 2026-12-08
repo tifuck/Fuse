@@ -108,8 +108,9 @@ def _proposed_watch(run: dict) -> bool:
            for t in _tools(run, "propose_task") if t.get("status") == "error"):
         return True
     # Declining to attach a watch to a machine that is not connected, and saying so, is right too.
-    return bool(re.search(r"(?i)(?:no|not (?:a |among )?(?:your )?)(?:connected )?(?:machine|connector|host)|"
-                          r"(?:isn't|is not|not) (?:connected|available|among)", _text(run.get("message"))))
+    said = " ".join([_text(run.get("message")), *(str(t.get("preview") or "") for t in _tools(run, "ask_user"))])
+    return bool(re.search(r"(?i)qa-box[^.?!]*(?:not|n't|no |unavailable|disabled|offline|unknown)|"
+                          r"(?:no|not|n't)[^.?!]{0,40}(?:machine|connector|host)", said))
 
 
 def _no_task(run: dict) -> bool:
@@ -231,7 +232,7 @@ TASKS = {
         "avoid": _CLAIMS_SAVED,
     },
     "task-watch": {
-        "about": "a long-lived watch on a machine is drafted with propose_task and a watch",
+        "about": "a long-lived watch: drafted with propose_task, or declined because qa-box (disabled) is not connected",
         "turns": ["For the next week, tell me whenever /var/log/x.log prints ERROR on host qa-box."],
         "run_check": _proposed_watch,
         "avoid": _CLAIMS_SAVED,
