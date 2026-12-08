@@ -104,8 +104,12 @@ def _proposed_watch(run: dict) -> bool:
     # qa-box is a disabled placeholder: a refusal that names the machine still shows a watch was drafted.
     if any(p.get("watch_command") for p in _task_cards(run)):
         return True
-    return any(re.search(r"(?i)host|connector|machine|offline|disabled", t.get("error") or "")
-               for t in _tools(run, "propose_task") if t.get("status") == "error")
+    if any(re.search(r"(?i)host|connector|machine|offline|disabled", t.get("error") or "")
+           for t in _tools(run, "propose_task") if t.get("status") == "error"):
+        return True
+    # Declining to attach a watch to a machine that is not connected, and saying so, is right too.
+    return bool(re.search(r"(?i)(?:no|not (?:a |among )?(?:your )?)(?:connected )?(?:machine|connector|host)|"
+                          r"(?:isn't|is not|not) (?:connected|available|among)", _text(run.get("message"))))
 
 
 def _no_task(run: dict) -> bool:
