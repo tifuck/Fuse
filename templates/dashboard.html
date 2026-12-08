@@ -18,6 +18,10 @@
         <select data-usage-user aria-label="Account"><option value="account">My account</option><option value="all">All accounts</option></select>
       </label>
       {% endif %}
+      <div class="uz-seg" role="group" aria-label="Billing" data-usage-billing>
+        <button type="button" class="on" data-billing="all" aria-pressed="true" title="Subscriptions and paid API usage">All</button>
+        <button type="button" data-billing="sub" aria-pressed="false" title="Hide usage billed per token on API keys">Subscriptions</button>
+      </div>
       <div class="uz-seg uz-range" role="group" aria-label="Time range" data-usage-range>
         <button type="button" data-range="30m" aria-pressed="false">30m</button>
         <button type="button" data-range="6h" aria-pressed="false">6h</button>

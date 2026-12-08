@@ -31,6 +31,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from ..providers import creds, routing
 from .. import accounts, db, file_images
 from ..config import settings
@@ -45,7 +46,6 @@ from .pool_session import bind, drop_cache_routing_fields
 PUBLIC_PREFIX = "nanogpt/"
 SCOPE = "api.use models.read"
 USAGE_TTL = 300
-CATALOG_TTL = 1800.0
 PROVIDERS_TTL = 3600.0
 MAX_PAID_MODELS = 500
 MAX_PINNED_MODELS = 200

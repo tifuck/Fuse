@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone, tzinfo
 
 from . import accounts, db
+from .providers import registry
 from .sources import PROVIDER_LABELS
 from .sources import chatgpt as chatgpt_mod
 from .sources import grok as grok_mod
@@ -365,24 +366,24 @@ _EVENT_SUMS = f"""COALESCE(SUM({_TOKENS_SQL}), 0) AS tokens,
                    COALESCE(SUM(e.estimated_cost_micros), 0) AS estimated_cost,
                    COALESCE(SUM(CASE WHEN e.count_request=1 AND {_PRICED_SQL} THEN 1 ELSE 0 END), 0) AS priced,
                    COALESCE(SUM(CASE WHEN {_PRICED_SQL} THEN {_TOKENS_SQL} ELSE 0 END), 0) AS priced_tokens,
-                   COALESCE(SUM(CASE WHEN e.count_request=1 AND {_PROVIDER_SQL}='openrouter'
-                                     THEN 1 ELSE 0 END), 0) AS untracked,
                    COALESCE(SUM(CASE WHEN ({_TOKENS_SQL}>0 OR {_NO_USAGE_SQL}) AND NOT {_PRICED_SQL}
                                      THEN 1 ELSE 0 END), 0) AS unpriced_events"""
 _SUMMARY_KEYS = ("tokens", "requests", "prompt", "completion", "output", "reasoning", "cached", "cache_write",
-                 "ok_requests", "failed", "cancelled", "cost", "estimated_cost", "priced", "priced_tokens",
-                 "untracked")
+                 "ok_requests", "failed", "cancelled", "cost", "estimated_cost", "priced", "priced_tokens")
 _METRICS = _SUMMARY_KEYS + ("unpriced_events",)
 
 
 def _event_summary(
     user_id: int, start: str, end: str, provider: str, all_users: bool, *, subject_id: int | None = None,
-    model_tokens: dict | None = None,
+    model_tokens: dict | None = None, keep=None,
 ) -> dict:
     """Window totals. With model_tokens, the same scan also fills it with
-    tokens per provider and model (one pass instead of two)."""
+    tokens per provider and model (one pass instead of two). keep(row) drops
+    the rows it says no to."""
     totals = dict.fromkeys(_SUMMARY_KEYS, 0)
     for row in _window_rows(user_id, start, end, provider, all_users, subject_id=subject_id):
+        if keep and not keep(row):
+            continue
         for key in _SUMMARY_KEYS:
             totals[key] += int(row[key] or 0)
         if model_tokens is not None:
@@ -448,7 +449,6 @@ def _window_rows(
         f"""SELECT CAST(strftime('%s', e.hour) AS INTEGER) AS bucket, e.user_id,
                    NULLIF(e.api_key_id, 0) AS api_key_id, e.source_type AS provider, e.model,
                    {", ".join(f"e.{col} AS {col}" for col in db.ROLLUP_SUMS)},
-                   CASE WHEN e.source_type='openrouter' THEN e.requests ELSE 0 END AS untracked,
                    e.first_at, e.last_at
             FROM usage_rollup_hourly e
             WHERE {where}""",
@@ -518,7 +518,7 @@ def _cache_savings(models: list[dict]) -> tuple[int, bool]:
     Only models with a known cached-input rate count; tiered and long-context
     prices are ignored, so this is an estimate, labelled as such in the UI.
     """
-    keys = [(m["provider"], m["name"]) for m in models if m["cached"] and m["provider"] != "openrouter"]
+    keys = [(m["provider"], m["name"]) for m in models if m["cached"]]
     if not keys:
         return 0, False
     rows = db.fetchall(
@@ -569,6 +569,7 @@ _RECENT = 25
 
 def _recent_events(
     user_id: int, start: str, end_dt: datetime, provider: str, all_users: bool, subject_id: int | None,
+    hide: tuple = (),
 ) -> list:
     """The window's latest events. ORDER BY created_at sorts every matching row
     (no index orders a LONGTEXT), so the last hour, day and week are tried
@@ -579,6 +580,9 @@ def _recent_events(
         if tail is not None and start and tail_start <= start:
             continue
         where, args = _window_filters(user_id, tail_start, end, provider, all_users, subject_id=subject_id)
+        if hide:
+            where += f" AND {_PROVIDER_SQL} NOT IN ({','.join('?' * len(hide))})"
+            args = [*args, *hide]
         rows = db.fetchall(
             f"""SELECT e.created_at, e.model, e.api_key_id,
                        {_PROVIDER_SQL} AS provider,
@@ -602,6 +606,22 @@ def _recent_events(
 _SCANS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="usage-scan")
 
 
+def billing_filter(include_paid: bool):
+    """keep(row) for usage rows: None keeps everything; otherwise it drops
+    usage billed per token (registry.billing), so subscriptions remain."""
+    if include_paid:
+        return None
+    kinds: dict[tuple[str, str], str] = {}
+
+    def keep(row) -> bool:
+        key = (row["provider"], row["model"])
+        if key not in kinds:
+            kinds[key] = registry.billing(*key)
+        return kinds[key] != "paid"
+
+    return keep
+
+
 def usage_analytics(
     user_id: int,
     *,
@@ -610,8 +630,10 @@ def usage_analytics(
     all_users: bool = False,
     subject_id: int | None = None,
     include_accounts: bool = False,
+    include_paid: bool = True,
 ) -> dict:
     range_id = range_id if range_id in _RANGES else "24h"
+    keep = billing_filter(include_paid)
     duration, bucket_seconds, bucket_label = _RANGES[range_id]
     lifetime = duration is None
     # Stored timestamps have second precision; include events written in the current second.
@@ -643,17 +665,23 @@ def usage_analytics(
         )
     previous_job = None if lifetime else _SCANS.submit(
         _event_summary, user_id, _iso(end_dt - 2 * duration), start, provider, all_users,
-        subject_id=subject_id, model_tokens=prev_model_tokens,
+        subject_id=subject_id, model_tokens=prev_model_tokens, keep=keep,
     )
     heat_job = None
     if short:
         heat_job = _SCANS.submit(
             _window_rows, user_id, _iso(end_dt - _HEATMAP_MIN), end, provider, all_users, subject_id=subject_id,
         )
-    recent_job = _SCANS.submit(_recent_events, user_id, start, end_dt, provider, all_users, subject_id)
+    # Providers whose every request is paid stay out of the query, so hiding
+    # them still leaves a full log; a mixed one is filtered per model below.
+    hide = () if include_paid else tuple(
+        s.id for s in registry.specs()
+        if registry.billing(s.id) == "paid" and not any(group == "subscription" for group, *_ in s.model_groups)
+    )
+    recent_job = _SCANS.submit(_recent_events, user_id, start, end_dt, provider, all_users, subject_id, hide)
     wait([job for job in (rows_job, previous_job, heat_job, recent_job) if job is not None])
     rows = [{**{key: row[key] for key in row.keys()}, **{key: int(row[key] or 0) for key in _METRICS}}
-            for row in rows_job.result()]
+            for row in rows_job.result() if not keep or keep(row)]
     previous = previous_job.result() if previous_job else dict.fromkeys(_SUMMARY_KEYS, 0)
 
     first_at = min((row["first_at"] for row in rows if row["first_at"]), default="")
@@ -674,9 +702,15 @@ def usage_analytics(
     key_totals: dict = {}
     by_bucket: dict[int, list] = {}
     by_hour: dict[int, list[int]] = {}
+    billed = {"subscription": 0, "paid": 0, "free": 0}
+    kinds: dict[tuple[str, str], str] = {}
     for item in rows:
         for key in _SUMMARY_KEYS:
             summary[key] += item[key]
+        kind = kinds.get((item["provider"], item["model"]))
+        if kind is None:
+            kind = kinds[(item["provider"], item["model"])] = registry.billing(item["provider"], item["model"])
+        billed[kind] += item["cost"]
         granule_at = int(item["bucket"])
         by_bucket.setdefault(_bucket_of(granule_at, bucket_seconds, utc_offset), []).append(item)
         if not short:
@@ -776,7 +810,6 @@ def usage_analytics(
         prev_provider_tokens[pid] = prev_provider_tokens.get(pid, 0) + tokens
     for model in ranked_models:
         model["cost_known"] = _cost_known(model)
-        model["cost_tracked"] = model["provider"] != "openrouter"
         prev_tokens = prev_model_tokens.get(model["id"], 0)
         model["token_change"] = _change(model["tokens"], prev_tokens)
         model["is_new"] = bool(not lifetime and model["tokens"] and not prev_tokens)
@@ -795,7 +828,6 @@ def usage_analytics(
         row["cache_hit"] = _hit_rate(row["cached"], row["prompt"])
         row["error_rate"] = _rate(row["failed"], row["requests"])
         row["cost_known"] = _cost_known(row)
-        row["cost_tracked"] = row["id"] != "openrouter"
 
     emails = (
         {int(row["id"]): row["email"] for row in db.fetchall("SELECT id, email FROM users ORDER BY email")}
@@ -853,10 +885,13 @@ def usage_analytics(
             "status": row["request_status"] or "success",
         }
         for row in recent_job.result()
+        if not keep or keep(row)
     ]
     if heat_job:
         by_hour = {}
         for row in heat_job.result():
+            if keep and not keep(row):
+                continue
             hour = by_hour.setdefault(int(row["bucket"]), [0, 0])
             hour[0] += int(row["tokens"] or 0)
             hour[1] += int(row["requests"] or 0)
@@ -875,7 +910,6 @@ def usage_analytics(
     # requests (llama, Ollama, OpenRouter on the user's own key) understates them.
     blended = _blended(summary["cost"], summary["priced_tokens"])
     prev_blended = _blended(previous["cost"], previous["priced_tokens"])
-    trackable = summary["requests"] - summary["untracked"]
     success = _rate(summary["ok_requests"], summary["requests"])
     prev_success = _rate(previous["ok_requests"], previous["requests"])
     per_request = summary["tokens"] / summary["requests"] if summary["requests"] else None
@@ -888,6 +922,7 @@ def usage_analytics(
         "scope": "all" if all_users else "account",
         "subject_id": subject_id,
         "provider": provider,
+        "include_paid": include_paid,
         "provider_options": [
             {"id": row["provider"], "name": PROVIDER_LABELS.get(row["provider"], row["provider"])}
             for row in available
@@ -896,9 +931,9 @@ def usage_analytics(
             **summary,
             "cost_label": format_usd_micros(summary["cost"]),
             "estimated_cost_label": format_usd_micros(summary["estimated_cost"]),
-            # OpenRouter is billed on the caller's own key and deliberately not
-            # costed, so it is neither priced nor missing a rate.
-            "pricing_coverage": round((summary["priced"] * 100) / trackable) if trackable > 0 else 0,
+            "pricing_coverage": round((summary["priced"] * 100) / summary["requests"]) if summary["requests"] > 0 else 0,
+            "subscription_cost": billed["subscription"],
+            "paid_cost": billed["paid"],
             "token_change": _change(summary["tokens"], previous["tokens"]),
             "request_change": _change(summary["requests"], previous["requests"]),
             "cost_change": _change(summary["cost"], previous["cost"]),

@@ -33,6 +33,22 @@ def claim_order() -> tuple[ProviderSpec, ...]:
     return tuple(s for s in BUILTIN if s.claim == "hard") + tuple(s for s in BUILTIN if s.claim == "soft")
 
 
+def billing(type_id: str, model: str = "") -> str:
+    """How one provider's usage is paid for: "subscription" (a plan; its cost
+    is the API-equivalent value), "paid" (billed per token) or "free" (local
+    servers). A provider with a subscription model group splits by model."""
+    spec = _BY_ID.get(type_id)
+    if spec is None:
+        return "free"
+    if spec.billing:
+        return spec.billing
+    if spec.model_group and any(group == "subscription" for group, *_ in spec.model_groups):
+        return "subscription" if spec.model_group(model) == "subscription" else "paid"
+    if spec.group == "subscription":
+        return "subscription"
+    return "free" if spec.group == "local" else "paid"
+
+
 @cache
 def builder(type_id: str):
     mod, _, attr = _BY_ID[type_id].builder.partition(":")

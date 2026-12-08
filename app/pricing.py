@@ -25,6 +25,7 @@ CLAUDE_PROVIDER = "claude"
 CURSOR_PROVIDER = "cursor"
 NANOGPT_PROVIDER = "nanogpt"
 REFUSELESS_PROVIDER = "refuseless"
+OPENROUTER_PROVIDER = "openrouter"
 
 # OpenAI list prices (USD per million tokens) for the ChatGPT pool models:
 # model -> (input, cached_input, cache_write, output). GPT-5.6 charges cache
@@ -305,7 +306,9 @@ def _long_context_tiers(pricing: dict) -> list[dict]:
     return tiers
 
 
-async def sync_openrouter_prices() -> dict:
+async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
+    """Import OpenRouter's rates. With catalog (openrouter.cached_catalog()),
+    read them from it instead of fetching each author's list."""
     imported: set[str] = set()
     from .sources import chatgpt, chatgpt_catalog, zai
 
@@ -319,6 +322,11 @@ async def sync_openrouter_prices() -> dict:
         ("z-ai", "zai", listed(zai.ZAI_MODELS, zai._models_cache)),
     )
     catalogs = []
+    if catalog is not None:
+        records = list((catalog.get("by_id") or {}).values())
+        for author, provider, allow in author_providers:
+            catalogs.append((author, provider, allow, [r for r in records if str(r.get("id") or "").startswith(author + "/")]))
+        author_providers = ()
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         for author, provider, allow in author_providers:
             response = await client.get(OPENROUTER_MODELS_URL, params={"model_authors": author})
@@ -416,8 +424,9 @@ async def sync_openrouter_prices() -> dict:
 
 AUTO_ORIGIN = "auto"
 AUTO_PRICE_INTERVAL = 1800.0
-# Every pool prices its listed models automatically.
-_AUTO_PROVIDERS = registry.pool_kinds()
+# Every provider that bills (a pool, an API key, OpenRouter) prices its models
+# automatically: pools their listed models, the others what they served.
+_AUTO_PROVIDERS = tuple(s.id for s in registry.specs() if s.pool or s.group != "local" or s.billing)
 # Effort, speed and region tails appended to one priced model id. They are a
 # service tier on ChatGPT/Devin/Cursor ids only (gpt-5.6-sol-fast, gpt-5-6-sol-low,
 # claude-opus-5-thinking-high);
@@ -435,6 +444,8 @@ _PRICE_COLUMNS = (
     "tiers_json",
 )
 _auto_last_run = 0.0
+# When the OpenRouter catalog whose rates were last imported was fetched.
+_synced_catalog_at = 0.0
 
 
 def price_key(model: str) -> str:
@@ -597,7 +608,31 @@ def _refuseless_values(model: str) -> dict | None:
     }
 
 
-def _pick_reference(index: dict, provider: str, model: str) -> dict | None:
+def _openrouter_values(catalog: dict | None, model: str) -> dict | None:
+    """OpenRouter's own rate for one of its ids; a free id costs $0."""
+    rec = ((catalog or {}).get("by_id") or {}).get(model)
+    if not isinstance(rec, dict):
+        return None
+    pricing = rec.get("pricing") if isinstance(rec.get("pricing"), dict) else {}
+    input_rate, output_rate = _token_rate(pricing.get("prompt")), _token_rate(pricing.get("completion"))
+    if input_rate is None or output_rate is None:
+        return None
+    return {
+        "input_rate": input_rate,
+        "cached_rate": _token_rate(pricing.get("input_cache_read")),
+        "output_rate": output_rate,
+        "reasoning_rate": _token_rate(pricing.get("internal_reasoning")),
+        "cache_write_rate": _token_rate(pricing.get("input_cache_write")),
+        "tiers": _long_context_tiers(pricing),
+        "openrouter_id": model,
+    }
+
+
+def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None = None) -> dict | None:
+    if provider == OPENROUTER_PROVIDER:
+        # OpenRouter bills each id at its own catalog rate, never another
+        # spelling's.
+        return _openrouter_values(catalog, model)
     if provider == NANOGPT_PROVIDER:
         # Its catalog prices every id it serves; a same-named pool price is
         # not NanoGPT's.
@@ -697,7 +732,7 @@ def auto_price(catalog: dict | None = None, *, since_days: int = 30) -> list[str
         row = existing.get((provider, model))
         if row is not None and row["origin"] != AUTO_ORIGIN:
             continue
-        values = _pick_reference(index, provider, model)
+        values = _pick_reference(index, provider, model, catalog)
         if values is None or (row is not None and _same_price(row, values)):
             continue
         db.save_model_price(provider, model, origin=AUTO_ORIGIN, **values)
@@ -708,8 +743,10 @@ def auto_price(catalog: dict | None = None, *, since_days: int = 30) -> list[str
 
 
 async def auto_price_due() -> None:
-    """Background job, throttled to AUTO_PRICE_INTERVAL."""
-    global _auto_last_run
+    """Background job, throttled to AUTO_PRICE_INTERVAL. Live rates come from
+    the OpenRouter catalog the refresh loop already reads a few times a day:
+    each new copy is imported once, without another request."""
+    global _auto_last_run, _synced_catalog_at
     if time.time() - _auto_last_run < AUTO_PRICE_INTERVAL:
         return
     from .sources import openrouter as openrouter_mod
@@ -717,5 +754,9 @@ async def auto_price_due() -> None:
     catalog = openrouter_mod.cached_catalog()
     if catalog is None:
         catalog = await openrouter_mod.fetch_catalog()
+    fetched_at = openrouter_mod.cached_at()
+    if catalog and catalog.get("by_id") and fetched_at > _synced_catalog_at:
+        await sync_openrouter_prices(catalog)
+        _synced_catalog_at = fetched_at
     await asyncio.to_thread(auto_price, catalog)
     _auto_last_run = time.time()

@@ -20,11 +20,12 @@
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const ROWS_PREVIEW = 8;
 
-  const state = { range: "24h", provider: "", scope: "account", mode: "tokens", group: "provider", tab: "providers", sort: "tokens", dir: -1, all: false };
+  const state = { range: "24h", provider: "", billing: "all", scope: "account", mode: "tokens", group: "provider", tab: "providers", sort: "tokens", dir: -1, all: false };
   const open = new Set();
   const params = new URLSearchParams(location.search);
   if (RANGES.includes(params.get("range"))) state.range = params.get("range");
   if (params.get("provider")) state.provider = params.get("provider").slice(0, 32);
+  if (params.get("billing") === "sub") state.billing = "sub";
   if (root.dataset.admin === "1") {
     const scope = params.get("scope") || "";
     if (scope === "all" || /^user:\d+$/.test(scope)) state.scope = scope;
@@ -131,6 +132,7 @@
   }
   function syncControls() {
     syncPressed($("[data-usage-range]"), "data-range", state.range);
+    syncPressed($("[data-usage-billing]"), "data-billing", state.billing);
     syncPressed($("[data-chart-mode]"), "data-mode", state.mode);
     syncPressed($("[data-chart-group]"), "data-group", state.group);
     const userSel = $("[data-usage-user]");
@@ -140,6 +142,7 @@
     const q = new URLSearchParams(location.search);
     state.range === "24h" ? q.delete("range") : q.set("range", state.range);
     state.provider ? q.set("provider", state.provider) : q.delete("provider");
+    state.billing === "sub" ? q.set("billing", "sub") : q.delete("billing");
     state.scope === "account" ? q.delete("scope") : q.set("scope", state.scope);
     history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
   }
@@ -148,6 +151,12 @@
     const b = e.target.closest("[data-range]");
     if (!b || b.dataset.range === state.range) return;
     state.range = b.dataset.range;
+    load();
+  });
+  $("[data-usage-billing]")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-billing]");
+    if (!b || b.dataset.billing === state.billing) return;
+    state.billing = b.dataset.billing;
     load();
   });
   $("[data-usage-user]")?.addEventListener("change", (e) => {
@@ -220,7 +229,8 @@
     const tail = lifetime()
       ? data.range.first_at ? `since ${esc(sinceText())}` : "no usage recorded yet"
       : `compared with the previous ${esc((RANGE_TEXT[data.range.id] || "").replace("Last ", ""))}`;
-    el.innerHTML = `<b>${esc(RANGE_TEXT[data.range.id] || "")}</b> · ${esc(who)}${provider ? " · " + esc(provider) : ""} · ${tail}`;
+    const billing = data.include_paid === false ? " · subscriptions only" : "";
+    el.innerHTML = `<b>${esc(RANGE_TEXT[data.range.id] || "")}</b> · ${esc(who)}${provider ? " · " + esc(provider) : ""}${billing} · ${tail}`;
   }
   function renderProviderOptions() {
     const sel = $("[data-usage-provider]");
@@ -280,11 +290,15 @@
     const noRates = !s.pricing_coverage && !s.cost;
     let costSub = "";
     if (s.empty) costSub = "No traffic in this range";
-    else if (noRates) costSub = s.untracked >= s.requests ? "Billed to your OpenRouter key" : "No rates for these models";
+    else if (noRates) costSub = "No rates for these models";
+    else if (s.paid_cost && s.subscription_cost) costSub = `${money(s.subscription_cost)} subscriptions · ${money(s.paid_cost)} paid API`;
     else if (lifetime()) costSub = `${money(s.cost / days)} a day`;
     else if (s.pricing_coverage < 100) costSub = `${s.pricing_coverage}% of requests priced`;
     else if (s.blended !== null) costSub = `${money(s.blended * 1e6)} per 1M tokens`;
-    setStat("cost", noRates ? "—" : esc(s.cost_label), costSub, noRates ? none : vs(s.cost_change));
+    const costTitle = s.paid_cost || s.subscription_cost
+      ? `Paid API: ${money(s.paid_cost)} billed per token\nSubscriptions: ${money(s.subscription_cost)} at API list rates (what the plans saved)`
+      : "";
+    setStat("cost", noRates ? "—" : esc(s.cost_label), costSub, noRates ? none : vs(s.cost_change), costTitle);
     const saved = s.cache_saved_known && s.cache_saved;
     const cacheSub = s.cache_hit === null ? "No input tokens" : saved ? `${money(s.cache_saved)} saved` : `${compact(s.cached)} cached tokens`;
     setStat(
@@ -507,7 +521,6 @@
 
   /* —— Breakdown tabs —— */
   function costCell(r) {
-    if (r.cost_tracked === false) return '<span class="uz-quiet" title="Billed to your own OpenRouter key; Fuse does not cost it">own key</span>';
     if (r.cost_known || r.cost) return money(r.cost);
     if (r.cost_known === false) return '<span class="uz-quiet" title="No price configured for these models">no rate</span>';
     return '<span class="uz-quiet">—</span>';
@@ -805,6 +818,7 @@
     const own = (controller = new AbortController());
     const q = new URLSearchParams({ range: state.range });
     if (state.provider) q.set("provider", state.provider);
+    if (state.billing === "sub") q.set("billing", "sub");
     if (state.scope !== "account") q.set("scope", state.scope);
     const plotEl = $("[data-plot]");
     const key = q.toString();

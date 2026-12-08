@@ -51,10 +51,16 @@ complete and pins routing with a golden table.
   `<prefix>/<model>` (a soft claim: without access the id routes as before).
 - Catalogs (`app/providers/catalogs.py`): one shared list per source, saved in
   `provider_catalogs` and refreshed by the refresh loop only when due
-  (`spec.catalog_ttl`, two fetches at a time, backoff on failure, ETag for
+  (`spec.catalog_ttl`, at most four times a day for every provider
+  (`spec.CATALOG_TTL`), two fetches at a time, backoff on failure, ETag for
   API-key providers). `spec.catalog_state` sources (llama, Ollama, pools)
   learn per-model facts while listing and are fetched at every boot;
   `spec.user_catalog` lists per user (per-key presets, Ollama personal keys).
+- Usage cost (`app/pricing.py`): every billing provider is priced, OpenRouter
+  included (its reported cost wins). `registry.billing` says whether a
+  provider's usage is a subscription (API-equivalent value), paid per token or
+  free; /usage can hide the paid part. The price job imports each new copy of
+  the OpenRouter catalog once and auto-prices models that served unpriced usage.
 - Model on/off (`app/providers/model_prefs.py`): per user and provider,
   group defaults (`spec.model_groups`) plus per-model overrides in
   `user_model_prefs`; every listing and `pick` apply them.

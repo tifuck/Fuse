@@ -199,23 +199,53 @@ def test_all_users_split_accounts_by_provider_and_keep_rows_of_deleted_users(fre
     assert {"admin@core.test", "other@core.test"} <= {row["email"] for row in theirs["account_options"]}
 
 
-def test_rates_describe_priced_traffic_and_openrouter_is_neither_priced_nor_missing(fresh_db):
+def test_rates_describe_priced_traffic_only(fresh_db):
     uid = user()
     db.save_model_price("zai", "glm-5.3", 2_000_000, None, 0, None)
     _event(uid, _ago(hours=1), prompt=1000, cached=0, output=0)
     _event(uid, _ago(hours=1), model="qwen3", provider="llama", prompt=9000, cached=0, output=0)
-    _event(uid, _ago(hours=1), model="openrouter/x/y", provider="openrouter", prompt=5000, cached=0, output=0)
+    _event(uid, _ago(hours=1), model="x/y", provider="openrouter", prompt=5000, cached=0, output=0, cost_micros=700)
 
     data = stats.usage_analytics(uid, range_id="24h")
 
     s = data["summary"]
-    # 2000 micros over the 1000 priced tokens, not all 15,000.
-    assert (s["blended"], s["cost_per_request"]) == (2.0, 2000)
-    # OpenRouter bills the user's own key: 1 of the 2 costable requests is priced.
-    assert s["pricing_coverage"] == 50
+    # 2700 micros over the 6000 priced tokens, not all 15,000.
+    assert (s["blended"], s["cost_per_request"]) == (0.45, 1350)
+    assert s["pricing_coverage"] == 67
     models = {m["provider"]: m for m in data["models"]}
-    assert (models["openrouter"]["cost_tracked"], models["zai"]["cost_tracked"]) == (False, True)
-    assert (models["llama"]["cost_known"], models["zai"]["cost_known"]) == (False, True)
+    assert (models["llama"]["cost_known"], models["zai"]["cost_known"], models["openrouter"]["cost_known"]) == (
+        False, True, True)
+
+
+def test_subscription_only_hides_usage_billed_per_token_and_splits_the_cost(fresh_db):
+    uid = user()
+    db.save_model_price("zai", "glm-5.3", 2_000_000, None, 0, None)
+    _event(uid, _ago(hours=1), prompt=1000, cached=0, output=0)
+    _event(uid, _ago(hours=1), model="qwen3", provider="llama", prompt=9000, cached=0, output=0)
+    _event(uid, _ago(hours=1), model="x/y", provider="openrouter", prompt=5000, cached=0, output=0, cost_micros=700)
+    _event(uid, _ago(hours=1), model="deepseek-chat", provider="deepseek", prompt=100, cached=0, output=0,
+           cost_micros=300)
+
+    both = stats.usage_analytics(uid, range_id="24h")
+    subs = stats.usage_analytics(uid, range_id="24h", include_paid=False)
+
+    assert (both["summary"]["subscription_cost"], both["summary"]["paid_cost"], both["summary"]["cost"]) == (
+        2000, 1000, 3000)
+    assert (subs["summary"]["paid_cost"], subs["summary"]["cost"], subs["summary"]["requests"]) == (0, 2000, 2)
+    assert {p["id"] for p in subs["providers"]} == {"zai", "llama"}
+    assert {r["provider"] for r in subs["recent"]} == {"zai", "llama"}
+    assert subs["include_paid"] is False
+
+
+def test_billing_kind_follows_the_provider_and_nanogpt_splits_by_model(monkeypatch):
+    from app.providers import registry
+    from app.sources import nanogpt
+
+    assert [registry.billing(p) for p in ("zai", "opencode_go", "ollama")] == ["subscription"] * 3
+    assert [registry.billing(p) for p in ("openrouter", "deepseek", "refuseless", "explabs")] == ["paid"] * 4
+    assert [registry.billing(p) for p in ("llama", "endpoint", "nope")] == ["free"] * 3
+    monkeypatch.setattr(nanogpt, "catalog_record", lambda model: {"subscription": model == "in-plan"})
+    assert (registry.billing("nanogpt", "in-plan"), registry.billing("nanogpt", "extra")) == ("subscription", "paid")
 
 
 def test_an_unpriced_uncounted_attempt_makes_the_model_cost_incomplete(fresh_db):

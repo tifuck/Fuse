@@ -20,6 +20,7 @@ import time
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from ..providers import creds
 from .. import accounts, db
 from ..crypto import DecryptionError, encrypt
@@ -31,7 +32,6 @@ from .pool_session import bind, drop_cache_routing_fields
 
 BASE_URL = "https://api.refuseless.com/v1"
 PUBLIC_PREFIX = "refuseless/"
-CATALOG_TTL = 300.0
 USAGE_TTL = 300
 # Upstream spells "reasoning off" as off; Fuse's picker calls it none.
 _EFFORT_IN = {"off": "none"}

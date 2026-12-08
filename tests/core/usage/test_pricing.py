@@ -174,6 +174,63 @@ def test_auto_price_falls_back_to_the_openrouter_catalog_but_not_its_free_record
     assert _price("zai", "glm-gift") is None
 
 
+def test_auto_price_rates_api_key_and_openrouter_usage_but_not_local_servers(fresh_db, no_listed_models):
+    uid = user()
+    db.save_model_price("claude", "claude-sonnet-9", 3_000_000, None, 15_000_000, None)
+    _use(uid, "anthropic", "claude-sonnet-9", prompt_tokens=1000)
+    _use(uid, "openrouter", "x-ai/grok-9", prompt_tokens=1000, completion_tokens=1000)
+    _use(uid, "openrouter", "x-ai/grok-9:free", prompt_tokens=1000)
+    _use(uid, "llama", "claude-sonnet-9", prompt_tokens=1000)
+    catalog = {"by_id": {
+        "x-ai/grok-9": {"id": "x-ai/grok-9", "pricing": {"prompt": "0.000002", "completion": "0.000006"}},
+        "x-ai/grok-9:free": {"id": "x-ai/grok-9:free", "free": True, "pricing": {"prompt": "0", "completion": "0"}},
+    }}
+
+    assert sorted(pricing.auto_price(catalog)) == [
+        "anthropic/claude-sonnet-9", "openrouter/x-ai/grok-9", "openrouter/x-ai/grok-9:free"]
+
+    # The vendor's own list price; OpenRouter's rate for each exact id, $0 when free.
+    assert _cost("anthropic", "claude-sonnet-9") == (3000, 1)
+    assert _cost("openrouter", "x-ai/grok-9") == (2000 + 6000, 1)
+    assert _cost("openrouter", "x-ai/grok-9:free") == (0, 1)
+    assert _price("llama", "claude-sonnet-9") is None
+    assert rollup_drift() == {}
+
+
+def test_openrouter_sync_reads_a_given_catalog_without_fetching(fresh_db, monkeypatch):
+    async def refuse(*args, **kwargs):
+        raise AssertionError("fetched")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", refuse)
+    catalog = {"by_id": {"x-ai/grok-9": {"id": "x-ai/grok-9", "pricing": {"prompt": "0.000002", "completion": "0.000006"}}}}
+
+    assert asyncio.run(pricing.sync_openrouter_prices(catalog))["models"] == ["x-ai/grok-9"]
+    assert (_price("grok", "grok-9")["origin"], _price("openrouter", "x-ai/grok-9")["input_micros_per_million"]) == (
+        "openrouter", 2_000_000)
+
+
+def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch):
+    from app.sources import openrouter
+
+    fetched = [100.0]
+    synced = []
+
+    async def sync(catalog):
+        synced.append(catalog)
+
+    monkeypatch.setattr(openrouter, "cached_catalog", lambda: {"by_id": {"x/y": {}}})
+    monkeypatch.setattr(openrouter, "cached_at", lambda: fetched[0])
+    monkeypatch.setattr(pricing, "sync_openrouter_prices", sync)
+    monkeypatch.setattr(pricing, "auto_price", lambda catalog: [])
+    monkeypatch.setattr(pricing, "_synced_catalog_at", 0.0)
+    for at in (100.0, 100.0, 200.0):
+        fetched[0] = at
+        monkeypatch.setattr(pricing, "_auto_last_run", 0.0)
+        asyncio.run(pricing.auto_price_due())
+
+    assert len(synced) == 2
+
+
 def test_openrouter_sync_imports_rates_reprices_and_skips_manual_rows(fresh_db, monkeypatch):
     uid = user()
     _use(uid, "grok", "grok-9", prompt_tokens=1000, cached_tokens=400)

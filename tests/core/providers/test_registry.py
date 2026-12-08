@@ -27,7 +27,8 @@ def test_every_derived_list_follows_the_specs():
     pools = registry.pool_kinds()
     assert set(sources._BUILDERS) == set(sources.TYPES) == ids and set(sources.PROVIDER_LABELS) == ids | {"unknown"}
     assert sources.POOL_TYPES == frozenset(pools) and pool_policy.POOL_KINDS == pools == POOLS
-    assert set(pricing._AUTO_PROVIDERS) == set(pools) and set(sources._POOL_CONNECT) >= set(pools)
+    assert set(pricing._AUTO_PROVIDERS) == {s.id for s in registry.specs() if registry.billing(s.id) != "free"} >= set(pools)
+    assert set(sources._POOL_CONNECT) >= set(pools)
     assert set(pool_policy.POOL_LABELS) == set(pools) and set(pool_policy.GUARD_KINDS) <= set(pools)
     assert set(pool_policy.DEFAULT_SHARE.values()) <= set(pool_policy.SHARE_LEVELS)
     assert set(sources._SEEDED_MODELS) == {s.id for s in registry.specs() if s.seeds}

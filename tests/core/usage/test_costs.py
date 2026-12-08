@@ -218,21 +218,21 @@ def test_a_request_without_usage_is_unpriced_unless_it_failed(fresh_db):
         assert rollup_drift() == {}
 
 
-def test_openrouter_usage_counts_tokens_but_never_cost(fresh_db):
+def test_openrouter_usage_keeps_its_billed_cost_and_unbilled_history_reprices(fresh_db):
     uid = user()
     source_id, cred = _pool_credential(uid, kind="openrouter")
-    model = "openrouter/x-ai/grok-9"
+    model = "x-ai/grok-9"
+    billed = _record(uid, source_id, cred, model, provider="openrouter",
+                     prompt_tokens=1000, completion_tokens=400, cost_micros=999)
+    _record(uid, source_id, cred, model, provider="openrouter", prompt_tokens=1000, completion_tokens=400)
     db.save_model_price("openrouter", model, INPUT, None, OUTPUT, None)
-    row = _record(uid, source_id, cred, model, provider="openrouter",
-                  prompt_tokens=1000, completion_tokens=400, cost_micros=999)
-    db.save_model_price("openrouter", model, INPUT * 2, None, OUTPUT * 2, None)
 
-    # Billed 1:1 on the user's own key: tokens count, cost views stay at zero.
-    assert (row["reported_cost_micros"], row["estimated_cost_micros"], row["pricing_known"]) == (None, 0, 0)
-    assert db.fetchone("SELECT estimated_cost_micros FROM usage_events")["estimated_cost_micros"] == 0
-    assert set(cost_sums().values()) == {0}
+    # What OpenRouter billed wins; the event it did not bill is priced at its rate.
+    assert billed["reported_cost_micros"] == 999
+    assert _totals() == (2 * 1800, 999 + 1800, 999 + 1800)
     provider = db.fetchone("SELECT * FROM provider_usage WHERE provider='openrouter'")
-    assert (provider["total_tokens"], provider["requests"]) == (1400, 1)
+    assert (provider["total_tokens"], provider["requests"], provider["cost_micros"]) == (2800, 2, 999 + 1800)
+    assert rollup_drift() == {}
 
 
 def test_token_counts_are_clamped_and_totals_never_undercount(fresh_db):

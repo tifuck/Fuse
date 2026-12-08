@@ -23,6 +23,7 @@ import time
 
 import httpx
 
+from ..providers.spec import CATALOG_TTL
 from .. import accounts
 from ..proxy import UsageStream, openai_chat
 from ..security import limiter
@@ -34,7 +35,7 @@ from .pool_policy import strip_borrowed
 
 TYPE = "endpoint"
 PREFIX = "ep/"
-MODELS_TTL = 300.0
+MODELS_TTL = CATALOG_TTL
 FAILED_TTL = 60.0
 MAX_MODELS = 200
 CONCURRENCY = 8  # requests in flight per endpoint
