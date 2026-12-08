@@ -347,84 +347,74 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-step.is-think .c
   border: 0;
 }
 
-/* The agent's closing question (turn-extras.js nextHtml): a borderless
-   terminal prompt aligned on Console's gutter grid (? in the dot column,
-   selector rows beneath). Earlier questions stay as one quiet line. */
+/* The agent's closing question (turn-extras.js nextHtml): a hard-edged CLI
+   dialog on the text column, a label bar over the question, selector rows and
+   one key hint. Earlier questions stay as one quiet line. */
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next {
-  display: grid;
-  grid-template-columns: var(--console-col) minmax(0, 1fr);
-  column-gap: 0.45rem;
-  align-items: baseline;
-  margin: 0.8rem 0 0.25rem;
+  max-width: 72ch;
+  margin: 0.8rem 0 0.35rem calc(var(--console-col) + 0.45rem);
+  border: 1px solid color-mix(in srgb, var(--mist) 22%, var(--line));
+  border-radius: 0;
   font: 400 var(--console-type, calc(0.78rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.4) var(--mono);
 }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-mark {
-  grid-column: 1;
-  justify-self: center;
-  color: var(--mute);
-  font-weight: 600;
-}
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-body {
-  grid-column: 2;
-  min-width: 0;
-  max-width: 72ch;
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-bar {
+  margin: 0;
+  padding: 0.3rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--brass);
 }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-head {
-  margin: 0 0 0.35rem;
+  margin: 0;
+  padding: 0.55rem 0.75rem 0.4rem;
   color: var(--mist);
   font-weight: 500;
 }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.1rem;
-}
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-list { display: flex; flex-direction: column; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item {
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
-  gap: 0.5rem;
-  max-width: 100%;
-  min-height: 1.95rem;
-  margin: 0 0 0 -0.45rem;
-  padding: 0.22rem 0.6rem 0.22rem 0.45rem;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 1.75rem;
+  margin: 0;
+  padding: 0.2rem 0.75rem;
   border: 0;
-  border-radius: 4px;
+  border-radius: 0;
   background: none;
-  color: color-mix(in srgb, var(--mist) 88%, var(--mute));
+  color: var(--mute);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item:is(:hover, :focus-visible) {
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item:is(.is-top, :hover, :focus-visible, .is-picked) {
   background: var(--con-hover, var(--raise));
+  box-shadow: inset 2px 0 0 var(--brass);
   color: var(--mist);
 }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item.is-picked {
-  background: color-mix(in srgb, var(--brass) 12%, transparent);
-  color: var(--mist);
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-list:is(:hover, :focus-within, :has(.is-picked)) .chat-next-item.is-top:not(:hover, :focus-visible, .is-picked) {
+  background: none;
+  box-shadow: none;
+  color: var(--mute);
 }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-cur {
-  flex: none;
-  width: 1ch;
-  color: var(--brass);
-  opacity: 0;
-}
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item.is-picked { background: color-mix(in srgb, var(--brass) 12%, transparent); }
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item:focus-visible { outline: none; }
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-cur { flex: none; width: 1ch; color: var(--brass); opacity: 0; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item:is(.is-top, .is-picked, :hover, :focus-visible) .chat-next-cur { opacity: 1; }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-list:is(:hover, :focus-within, :has(.is-picked)) .chat-next-item.is-top:not(:hover, :focus-visible, .is-picked) .chat-next-cur { opacity: 0.25; }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-n { flex: none; color: var(--mute); font-variant-numeric: tabular-nums; }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item.is-top .chat-next-text { color: var(--mist); }
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-list:is(:hover, :focus-within, :has(.is-picked)) .chat-next-item.is-top:not(:hover, :focus-visible, .is-picked) .chat-next-cur { opacity: 0; }
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-n { flex: none; font-variant-numeric: tabular-nums; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-text { min-width: 0; overflow-wrap: anywhere; }
-html[data-chat-console="true"] .chat[data-view="console"] .chat-next-key {
-  flex: none;
-  margin-left: 0.35rem;
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-keys {
+  margin: 0;
+  padding: 0.35rem 0.75rem 0.45rem;
+  color: var(--mute);
+  font-size: 0.9em;
+}
+html[data-chat-console="true"] .chat[data-view="console"] .chat-next-keys kbd {
   padding: 0 0.3rem;
   border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  border-radius: 3px;
+  border-radius: 0;
   color: var(--mute);
   font: inherit;
-  font-size: 0.82em;
-  line-height: 1.35;
 }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-asked {
   display: grid;
@@ -439,7 +429,6 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-asked-mark { gri
 html[data-chat-console="true"] .chat[data-view="console"] .chat-asked-body { grid-column: 2; min-width: 0; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-asked-label { color: var(--mute); font-weight: 500; }
 @media (pointer: coarse) {
-  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-list { align-items: stretch; }
-  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item { display: flex; min-height: 2.75rem; align-items: center; }
-  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-key { display: none; }
+  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item { min-height: 2.75rem; align-items: center; }
+  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-keys { display: none; }
 }
