@@ -20,12 +20,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box {
   --composer-row: 1.75rem;
   --composer-line: 1.25rem;
+  /* The text row; two-row layouts make it shorter than the tools row. */
+  --composer-input-row: var(--composer-row);
   display: grid;
   grid-template-columns: var(--composer-row) auto minmax(10rem, 1fr) minmax(0, max-content) auto repeat(7, auto);
   align-items: start;
   gap: 0;
   margin: 0;
-  padding: 0.3rem 0.15rem;
+  padding: 0.2rem 0.15rem;
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--mist) 22%, var(--ink));
   border-radius: 0;
@@ -53,7 +55,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box
   grid-area: 2 / 2;
   margin: 0 0.5rem 0 0.15rem;
   color: color-mix(in srgb, var(--mist) 55%, var(--ink));
-  font: 500 0.9rem/var(--composer-row) var(--mono);
+  font: 500 0.9rem/var(--composer-input-row) var(--mono);
   text-shadow: none;
   transition: color var(--dur-hover) ease;
 }
@@ -91,7 +93,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-sta
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { align-self: end; }
 
-html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-box { grid-template-columns: auto auto minmax(0, 1fr) minmax(0, max-content) auto repeat(7, auto); }
+html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-box { --composer-input-row: calc(var(--composer-row) - 0.4rem); padding-bottom: 0.3rem; grid-template-columns: auto auto minmax(0, 1fr) minmax(0, max-content) auto repeat(7, auto); }
 html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-compose { grid-column: 3 / -1; }
 html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
 html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) {
@@ -108,7 +110,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-doc
 @container composer (max-width: 40rem) {
   /* + left; the model, by its short name, then the meter against its rule and
      the tools at the right, as in one row. (A phone centres the model instead.) */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box { grid-template-columns: auto auto auto minmax(0, 1fr) auto repeat(7, auto); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box { --composer-input-row: calc(var(--composer-row) - 0.4rem); padding-bottom: 0.3rem; grid-template-columns: auto auto auto minmax(0, 1fr) auto repeat(7, auto); }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { justify-self: end; min-width: 0; max-width: 100%; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short] { font-size: 0; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short]::before { content: attr(data-short); content: attr(data-short) / ""; font-size: 0.75rem; }
@@ -160,7 +162,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-pic
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box textarea {
   font: calc(0.8125rem * var(--chat-text-scale, 1))/var(--composer-line) var(--mono);
-  padding-block: calc((var(--composer-row) - var(--composer-line)) / 2);
+  padding-block: calc((var(--composer-input-row) - var(--composer-line)) / 2);
   max-height: min(24rem, 45dvh);
 }
 
@@ -271,6 +273,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box {
     --composer-row: 1.875rem;
     --composer-line: 1.4rem;
+    --composer-input-row: calc(var(--composer-row) - 0.4rem);
+    padding-bottom: 0.3rem;
     grid-template-columns: auto auto auto minmax(0, 1fr) auto repeat(7, auto);
   }
 
