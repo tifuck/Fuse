@@ -132,19 +132,22 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-todo-dismiss:hover { color: var(--mist); background: var(--tl-soft); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-todo-dismiss:focus-visible { outline: 2px solid var(--tl-ring); outline-offset: -2px; }
-/* The page: full width, it opens up out of the composer. The transcript
-   makes room for it in the same frame, so the page does not slide (a sliding
-   page fought the transcript's jump); its rows fade up into place instead.
-   Closed, it is zero tall. */
+/* The page: full width, it opens up out of the composer in a short beat
+   (its rows fade up into place as it grows). Closed, it is zero tall. */
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-todo-drawer {
   display: grid;
   grid-template-rows: 0fr;
   visibility: hidden;
+  transition: grid-template-rows var(--dur-2) var(--ease-snap), visibility 0s var(--dur-2);
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat :is(.chat-live-todos, .chat-agent-live-todos).is-open .chat-todo-drawer {
   grid-template-rows: 1fr;
   visibility: visible;
   box-shadow: 0 -12px 24px -14px rgb(0 0 0 / 50%);
+  transition: grid-template-rows var(--dur-2) var(--ease-snap);
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-todo-drawer { transition: none; }
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-todo-clip { min-height: 0; overflow: hidden; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-todo-page {

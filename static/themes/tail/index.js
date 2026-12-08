@@ -26,10 +26,23 @@ import { create as createProviderError } from './provider-error.js';
 import { create as createWallpaperPicker } from './wallpaper-picker.js';
 import { create as createPane } from './pane.js';
 import { create as createTerminalDock } from './terminal.js';
+import { create as createFoldMotion } from './fold-motion.js';
 
 // Each renderer sees only its declared callbacks/state; nothing is published globally.
 export function createTailTheme(runtime) {
   const theme = {};
+  Object.assign(theme, createFoldMotion({
+    get motionPaints() { return runtime.motionPaints; },
+    get pendingAgentPaint() { return runtime.pendingAgentPaint; },
+    set pendingAgentPaint(value) { runtime.pendingAgentPaint = value; },
+    get pinScrollTop() { return runtime.pinScrollTop; },
+    get reduceMotion() { return runtime.reduceMotion; },
+    get renderAgentView() { return runtime.renderAgentView; },
+    get stickToBottom() { return runtime.stickToBottom; },
+    get thread() { return runtime.thread; },
+    get toolMotions() { return runtime.toolMotions; },
+    get updateAssistant() { return theme.updateAssistant; },
+  }));
   Object.assign(theme, createProviderError({
     get escapeHtml() { return runtime.escapeHtml; },
   }));
@@ -114,6 +127,7 @@ export function createTailTheme(runtime) {
     get runIsStopping() { return runtime.runIsStopping; },
     get scheduleTodoSync() { return runtime.scheduleTodoSync; },
     get scrollThread() { return runtime.scrollThread; },
+    get snapThread() { return runtime.snapThread; },
     get stickToBottom() { return runtime.stickToBottom; },
     get streaming() { return runtime.streaming; },
     get syncLatest() { return runtime.syncLatest; },
@@ -141,8 +155,8 @@ export function createTailTheme(runtime) {
     get usageInOut() { return runtime.usageInOut; },
   }));
   Object.assign(theme, createThinkingDisclosure({
+    get foldInPlace() { return theme.foldInPlace; },
     get reduceMotion() { return runtime.reduceMotion; },
-    get setToolReveal() { return runtime.setToolReveal; },
   }));
   Object.assign(theme, createToolFormatting({
     get ccCallClockHtml() { return theme.ccCallClockHtml; },
@@ -281,6 +295,7 @@ export function createTailTheme(runtime) {
   Object.assign(theme, createAssistantDisclosure({
     get ccToolClass() { return theme.ccToolClass; },
     get disclosureFollow() { return runtime.disclosureFollow; },
+    get foldInPlace() { return theme.foldInPlace; },
     get followThinking() { return theme.followThinking; },
     get restoreDisclosures() { return runtime.restoreDisclosures; },
     get saveDisclosures() { return runtime.saveDisclosures; },
@@ -502,6 +517,8 @@ export function createTailTheme(runtime) {
     get sessionProject() { return runtime.sessionProject; },
     get escapeHtml() { return runtime.escapeHtml; },
     get messages() { return runtime.messages; },
+    get pauseThreadFollow() { return runtime.pauseThreadFollow; },
+    get pinScrollTop() { return runtime.pinScrollTop; },
     get saveDisclosures() { return runtime.saveDisclosures; },
     get toolKey() { return runtime.toolKey; },
     get toolPresentation() { return runtime.toolPresentation; },

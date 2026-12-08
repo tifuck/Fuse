@@ -69,7 +69,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-history-item { min-height: var(--tl-row) !important; margin: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; contain-intrinsic-block-size: auto var(--tl-row); }
   & .chat-history-item::before, & .chat-history-item::after { content: none !important; }
   & .chat-history-item:hover, & .chat-history-item:focus-within { background: var(--tl-soft) !important; }
-  & .chat-history-item.is-on { background: var(--tl-soft) !important; box-shadow: inset 2px 0 0 var(--tl-ac) !important; }
+  & .chat-history-item.is-on { --tl-edge: var(--tl-ac); background: linear-gradient(var(--tl-edge), var(--tl-edge)) 0 4px / 2px calc(100% - 8px) no-repeat, var(--tl-soft) !important; }
   & .chat-history-item .open { min-height: var(--tl-row) !important; padding: 0 0.25rem 0 0.6rem !important; border-radius: var(--tl-r) !important; background: none !important; font-size: var(--tl-fs) !important; }
   & .chat-history-item .open:focus-visible { outline: 2px solid var(--tl-ac) !important; outline-offset: -2px; }
   & .chat-history-item .chat-history-age { color: var(--tl-dim); font-size: var(--tl-fs-xs) !important; font-variant-numeric: tabular-nums; }
@@ -520,7 +520,7 @@ html[data-chat-view="tail"] body.is-chat {
     & .fuse-toast-x { width: 2.25rem !important; height: 2.25rem !important; }
   }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
-    & .chat-bar :is(.chat-history-toggle, .chat-bar-btn) { width: 2.25rem !important; height: 2.25rem !important; }
+    & .chat-bar :is(.chat-history-toggle, .chat-bar-btn) { width: 2.75rem !important; height: 2.75rem !important; }
     & .chat-history :is(.chat-history-collapse, .chat-new, .chat-history-iconbtn) { width: 2.25rem !important; height: 2.25rem !important; }
     & .chat-history-tab { height: 2rem !important; }
     & .chat-history-search { height: 2.25rem !important; }
@@ -538,11 +538,15 @@ html[data-chat-view="tail"] body.is-chat {
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="tail"] body.is-chat :is(.chat-bar-btn, .chat-history-item, .chat-library-tile, .fuse-toast) { transition: none !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-bar-actions::before { animation: none !important; }
 }
 @media (max-width: 800px) {
-  html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .chat-bar-actions::before { content: "" !important; margin: 0 !important; }
+  /* The words give way to a dot: accent while working, amber when it needs you. */
+  html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .chat-bar-actions::before {
+    content: "" !important; flex: none; width: 8px; height: 8px; margin: 0 0.4rem !important; border-radius: 50%; background: var(--tl-ac); animation: tail-pulse 1.1s ease-in-out infinite;
+  }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-queue]:not([hidden])) .chat-bar-actions::before {
-    content: "" !important; flex: none; width: 8px; height: 8px; margin: 0 0.4rem !important; border-radius: 50%; background: var(--status-live);
+    content: "" !important; flex: none; width: 8px; height: 8px; margin: 0 0.4rem !important; border-radius: 50%; background: var(--status-live); animation: none;
   }
 }
 
