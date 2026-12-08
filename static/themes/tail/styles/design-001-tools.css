@@ -326,36 +326,99 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .chat-step.is-think .chat-st
   border: 0;
 }
 
-/* The agent's closing question (turn-extras.js nextHtml): a raised box with
-   a tick mark, on the call text's edge, the question, then numbered answers that fill the
-   composer. An earlier reply's question stays as one quiet line. */
+/* The agent's closing question (turn-extras.js nextHtml): aligned on Tail's
+   --tl-g gutter (? matching ✓ and >), with borderless soft-hover option rows.
+   An earlier reply's question stays as one quiet line on the same grid. */
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next {
-  max-width: min(100% - var(--console-col) - 0.45rem, 40rem);
-  margin: 0.7rem 0 0.25rem calc(var(--console-col) + 0.45rem);
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--brass);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--mist) 3%, var(--ink));
-  font: 400 var(--console-type, calc(0.78rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.4) var(--mono);
+  display: grid;
+  grid-template-columns: var(--tl-g, 1.5rem) minmax(0, 1fr);
+  align-items: baseline;
+  margin: 0.75rem 0 0.25rem;
+  font: 400 var(--console-type, calc(0.8125rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.6) var(--mono);
 }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-head { margin: 0; padding: 0.45rem 0.75rem; color: var(--mist); font-weight: 500; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-mark {
+  grid-column: 1;
+  justify-self: center;
+  color: color-mix(in srgb, var(--tl-ac, var(--brass)) 75%, var(--mute));
+  font-weight: 700;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-body {
+  grid-column: 2;
+  min-width: 0;
+  max-width: 72ch;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-head {
+  margin: 0 0 0.35rem;
+  color: var(--mist);
+  font-weight: 500;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item {
-  display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: 2.25rem; margin: 0; padding: 0.3rem 0.75rem;
-  border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--mist); font: inherit; text-align: left; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: 100%;
+  min-height: 2rem;
+  margin: 0 0 0 -0.55rem;
+  padding: 0.2rem 0.65rem 0.2rem 0.55rem;
+  border: 0;
+  border-radius: var(--tl-r, 6px);
+  background: none;
+  color: color-mix(in srgb, var(--mist) 88%, var(--mute));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item:is(:hover, :focus-visible) { background: var(--con-hover, var(--raise)); }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-n { flex: none; color: var(--mute); }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item.is-top .chat-next-n { color: var(--brass); }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item.is-top {
+  color: var(--mist);
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item:is(:hover, :focus-visible) {
+  background: var(--raise);
+  color: var(--mist);
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item.is-picked {
+  background: color-mix(in srgb, var(--tl-ac, var(--brass)) 14%, var(--raise));
+  color: var(--mist);
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-n {
+  flex: none;
+  min-width: 1.1ch;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item:is(.is-top, .is-picked) .chat-next-n {
+  color: var(--tl-ac, var(--brass));
+}
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-key { flex: none; padding: 0 0.3rem; border: 1px solid var(--line); border-radius: 4px; color: var(--mute); font: inherit; font-size: 0.85em; }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked {
-  margin: 0.5rem 0 0.2rem calc(var(--console-col) + 0.45rem);
-  color: color-mix(in srgb, var(--mute) 85%, var(--ink));
-  font: 400 var(--console-type, calc(0.78rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.4) var(--mono);
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-key {
+  flex: none;
+  margin-left: 0.35rem;
+  padding: 0 0.32rem;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 4px;
+  color: var(--mute);
+  font: inherit;
+  font-size: 0.8em;
+  line-height: 1.4;
 }
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked-label { color: var(--brass); }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked {
+  display: grid;
+  grid-template-columns: var(--tl-g, 1.5rem) minmax(0, 1fr);
+  align-items: baseline;
+  margin: 0.45rem 0 0.2rem;
+  color: color-mix(in srgb, var(--mute) 85%, var(--ink));
+  font: 400 var(--console-type, calc(0.8125rem * var(--chat-text-scale, 1)))/var(--console-leading, 1.6) var(--mono);
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked-mark { grid-column: 1; justify-self: center; color: var(--mute); opacity: 0.6; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked-body { grid-column: 2; min-width: 0; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked-label { color: var(--mute); font-weight: 500; }
 @media (pointer: coarse) {
-  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item { min-height: 2.75rem; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-list { align-items: stretch; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item { display: flex; min-height: 2.75rem; }
   html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-key { display: none; }
 }

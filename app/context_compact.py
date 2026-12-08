@@ -830,6 +830,11 @@ def _tool_trace_text(trace: dict) -> str:
         val = trace.get(key)
         if isinstance(val, str) and val.strip():
             parts.append(val.strip())
+    options = trace.get("options")
+    if isinstance(options, list):
+        opts = [str(o).strip() for o in options if isinstance(o, str) and o.strip()]
+        if opts:
+            parts.append("options: " + ", ".join(opts))
     results = trace.get("results")
     if isinstance(results, list):
         for row in results[:4]:

@@ -22,18 +22,20 @@ export function create(deps) {
   }
 
   // Suggested replies show only as the composer's gray text in this view; the
-  // agent's own question (app/chat_questions.py) is a card whose answers fill
-  // the composer, the first also its gray text (Tab).
+  // agent's own question (app/chat_questions.py) sits inline on Console's
+  // gutter grid as a borderless terminal prompt whose options fill the composer.
   function nextHtml(items, question) {
     if (!question) return "";
-    return `<div class="chat-next is-question" role="group" aria-label="${esc(question.question)}" data-recap-next><p class="chat-next-head">${esc(question.question)}</p>` +
-      items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
-      "</div>";
+    return `<div class="chat-next is-question" role="group" aria-label="${esc(question.question)}" data-recap-next>` +
+      '<span class="chat-next-mark" aria-hidden="true">?</span>' +
+      `<div class="chat-next-body"><p class="chat-next-head">${esc(question.question)}</p><div class="chat-next-list">` +
+      items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-cur" aria-hidden="true">›</span><span class="chat-next-n" aria-hidden="true">${i + 1}.</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
+      "</div></div></div>";
   }
 
   // An earlier reply's question, once the chat moved on.
   function askedHtml(question) {
-    return `<p class="chat-asked" data-recap-next><span class="chat-asked-label">Asked</span> ${esc(question)}</p>`;
+    return `<p class="chat-asked" data-recap-next><span class="chat-asked-mark" aria-hidden="true">?</span><span class="chat-asked-body"><span class="chat-asked-label">Asked</span> ${esc(question)}</span></p>`;
   }
 
   // A compaction checkpoint as its own turn.

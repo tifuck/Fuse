@@ -27,13 +27,13 @@ export function create(deps) {
   }
 
   // Suggested replies, or the agent's own question and its answers
-  // (app/chat_questions.py): one card listing them in priority order; the
-  // first is also the composer's gray text (Tab). A row fills the composer.
+  // (app/chat_questions.py): soft padded card with rounded rows; a row fills
+  // the composer, the first is also its gray text (Tab).
   function nextHtml(items, question) {
     const head = question ? esc(question.question) : `Next step${items.length > 1 ? "s" : ""}`;
-    return `<div class="chat-next${question ? " is-question" : ""}" role="group" aria-label="${question ? head : "Suggested next steps"}" data-recap-next><p class="chat-next-head">${head}</p>` +
+    return `<div class="chat-next${question ? " is-question" : ""}" role="group" aria-label="${question ? head : "Suggested next steps"}" data-recap-next><p class="chat-next-head">${head}</p><div class="chat-next-list">` +
       items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
-      "</div>";
+      "</div></div>";
   }
 
   // An earlier reply's question, once the chat moved on.

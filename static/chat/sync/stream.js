@@ -384,6 +384,7 @@ export function createStream(ctx) {
         if (applied) {
           S.viewCursor = event.id;
           S.threadWatermark = event.id;
+          if (isTracked) transcript.paintRecaps();
         }
         status.syncStatus();
         context.syncContextMeter();
