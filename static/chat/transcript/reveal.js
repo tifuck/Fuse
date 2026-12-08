@@ -67,8 +67,17 @@ export function createReveal(ctx) {
     if (!reveal) return;
     const owner = reveal.closest(".chat-turn");
     const start = fromHeight ?? reveal.getBoundingClientRect().height;
-    reveal._disclosureAnimation?.cancel();
-    reveal.classList.toggle("is-open", open);
+    if (reveal._disclosureAnimation) {
+      // Its finish event comes later and must not undo this call.
+      reveal._disclosureAnimation.cancel();
+      reveal._disclosureAnimation = null;
+      reveal.style.display = ""; reveal.style.overflow = "";
+    }
+    // A closing row stays .is-open (shown) until it has shrunk: hidden on the
+    // first frame, it would leave an empty box shrinking. .is-closing says so.
+    const closing = !open && !S.reduceMotion.matches;
+    reveal.classList.toggle("is-closing", closing);
+    if (!closing) reveal.classList.toggle("is-open", open);
     if (S.reduceMotion.matches) return;
     reveal.style.display = "block";
     reveal.style.overflow = "hidden";
@@ -81,6 +90,7 @@ export function createReveal(ctx) {
       if (reveal._disclosureAnimation === animation) {
         reveal.style.display = ""; reveal.style.overflow = "";
         reveal._disclosureAnimation = null;
+        if (closing) reveal.classList.remove("is-open", "is-closing");
       }
       if (owner) {
         const n = (S.toolMotions.get(owner) || 1) - 1;

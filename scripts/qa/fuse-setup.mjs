@@ -342,9 +342,11 @@ const FIXES = {
     if (fake.has('secrets')) data.running = true;
     if (fake.has('error') && last) last.error = 'Upstream returned 502 Bad Gateway after 3 retries (provider: qa/fixture-model)';
     // The badge app/sources/pool_badge.py would send for a shared Claude account.
+    // model: null, as for a badge of any model: the page drops one whose model
+    // is not the picker's (poolbadge.js acceptPool), and data.model need not be.
     if (fake.has('pool') || fake.has('pool-next')) {
       const now = Math.round(startedAt / 1000);
-      data.compaction = { ...(data.compaction || {}), pool: { model: data.model, provider: 'claude', pool: 'Claude', plan: 'Max 20x',
+      data.compaction = { ...(data.compaction || {}), pool: { model: null, provider: 'claude', pool: 'Claude', plan: 'Max 20x',
         id: 902, name: 'Claude plan 2', own: false,
         windows: [{ label: '5-hour', short: '5h', percent: 42, reset_at: now + 7800 }, { label: 'Weekly', short: '7d', percent: 18, reset_at: now + 302400 }],
         limits: [{ label: 'Fable weekly', short: '7d', percent: 61, reset_at: now + 302400 }],
@@ -366,7 +368,7 @@ const FIXES = {
     }
     // The badge pool_badge.py sends for a key outside a pool that reports only money left.
     if (fake.has('balance')) {
-      data.compaction = { ...(data.compaction || {}), pool: { model: data.model, provider: 'openrouter', pool: 'OpenRouter', plan: '',
+      data.compaction = { ...(data.compaction || {}), pool: { model: null, provider: 'openrouter', pool: 'OpenRouter', plan: '',
         id: 906, name: 'QA key', own: true, windows: [], limits: [], balance: { amount: 14.2, currency: 'USD' },
         accounts: [], ready: 0, size: 0, prefs: null, hop: null } };
     }

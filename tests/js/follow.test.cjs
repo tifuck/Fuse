@@ -100,10 +100,20 @@ test('the runtime placing a read view at the end (a row folding open upward) doe
   el.scrollTo(1500);
   assert.equal(ctl.on, false);
   el.fire('touchstart', { touches: [{ clientY: 300 }] });
+  el.fire('touchmove', { touches: [{ clientY: 340 }] });
   el.fire('touchend');
   el.scrollTo(1300);
   el.scrollTo(1500);
   assert.equal(ctl.on, true, 'a flick carried into the end');
+});
+
+test('a tap is not reading: the runtime placing the view at the end after it does not follow', () => {
+  const el = box({ top: 1200 });
+  const ctl = follow(el, false);
+  el.fire('touchstart', { touches: [{ clientY: 300 }] });
+  el.fire('touchend');
+  el.scrollTo(1500);
+  assert.equal(ctl.on, false);
 });
 
 test('a finger dragging the content down stops following; Space on a button does nothing', () => {
@@ -162,6 +172,19 @@ test('a row folded after the reader moved the held view, or in another chat, doe
   S.currentId = 'u';
   f.disclosureFollow(row, false);
   assert.equal(S.stickToBottom, false, 'another chat is open');
+});
+
+test('a row opened just after a wheel is held: the runtime placing the view at the end does not follow', () => {
+  const el = mainThread();
+  const f = createFollow({ ui: {}, agents: {} });
+  const ctl = { following: () => S.stickToBottom, pause: f.pauseThreadFollow, resume: f.resumeThreadFollow,
+    ignore: () => false, inner: () => false, scrolled: () => {}, last: el.scrollTop };
+  bindFollow(el, ctl);
+  el.fire('wheel', { deltaY: 40, deltaX: 0 });
+  f.disclosureFollow({ closest: () => null }, true);
+  el.scrollHeight = 2300;
+  el.scrollTo(1800);
+  assert.equal(S.stickToBottom, false);
 });
 
 test('a row in a subagent transcript holds that transcript, not the main one', () => {
