@@ -365,7 +365,7 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-next-bar {
 }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-head {
   margin: 0;
-  padding: 0.55rem 0.75rem 0.4rem;
+  padding: 0.45rem 0.75rem 0.3rem;
   color: var(--mist);
   font-weight: 500;
 }
@@ -375,9 +375,8 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item {
   align-items: baseline;
   gap: 0.6rem;
   width: 100%;
-  min-height: 1.75rem;
   margin: 0;
-  padding: 0.2rem 0.75rem;
+  padding: 0.05rem 0.75rem;
   border: 0;
   border-radius: 0;
   background: none;
@@ -405,7 +404,7 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-next-n { flex: n
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-text { min-width: 0; overflow-wrap: anywhere; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-next-keys {
   margin: 0;
-  padding: 0.35rem 0.75rem 0.45rem;
+  padding: 0.3rem 0.75rem 0.35rem;
   color: var(--mute);
   font-size: 0.9em;
 }
@@ -429,6 +428,6 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-asked-mark { gri
 html[data-chat-console="true"] .chat[data-view="console"] .chat-asked-body { grid-column: 2; min-width: 0; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-asked-label { color: var(--mute); font-weight: 500; }
 @media (pointer: coarse) {
-  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item { min-height: 2.75rem; align-items: center; }
+  html[data-chat-console="true"] .chat[data-view="console"] .chat-next-item { min-height: 2.25rem; align-items: center; }
   html[data-chat-console="true"] .chat[data-view="console"] .chat-next-keys { display: none; }
 }
