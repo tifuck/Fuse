@@ -37,7 +37,7 @@ function permQueueCardHtml(rec) {
     // Every ask has the same three rows: what and where, the payload, why.
     const sub = rec.requester && rec.requester !== "Main agent" ? rec.requester : "";
     const who = sub ? `<span class="chat-ask-who">${esc(sub)}</span>` : "";
-    const title = `${who}<b>${esc(copy.action)}</b>${copy.host ? ` on ${esc(copy.host)}` : ""}`;
+    const title = `${who}<b>${esc(copy.action)}</b>${copy.host ? ` on <span class="chat-ask-host">${esc(copy.host)}</span>` : ""}`;
     const shell = Boolean(copy.command);
     const outside = copy.why === "Outside allowed folders";
     const value = shell ? copy.command : (copy.path || "this location");

@@ -66,8 +66,15 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-suggest-accept {
 html[data-chat-console="true"] .chat[data-view="console"] .chat-suggest-accept[hidden] { display: none; }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-suggest-accept:is(:hover, :focus-visible) { color: var(--mist); border-color: var(--mute); }
 html[data-chat-console="true"] .chat[data-view="console"] .chat-compose:has(.chat-suggest-accept:not([hidden])) [data-chat-input] { padding-right: 3rem !important; }
+/* Touch keyboards have no Tab: the button says what it does, at a finger's
+   height, and the suggestion fades out before it instead of being cut. */
 @media (pointer: coarse) {
-  html[data-chat-console="true"] .chat[data-view="console"] .chat-suggest-accept { padding: 0.3rem 0.6rem; }
+  html[data-chat-console="true"] .chat[data-view="console"] .chat-suggest-accept { min-height: 2.25rem; padding: 0 0.7rem; font-size: 0; }
+  html[data-chat-console="true"] .chat[data-view="console"] .chat-suggest-accept::before { content: "Use \21B5"; font-size: 0.78rem; }
+  html[data-chat-console="true"] .chat[data-view="console"] .chat-compose:has(.chat-suggest-accept:not([hidden])) [data-chat-input] {
+    padding-right: 5.25rem !important;
+    mask-image: linear-gradient(to left, transparent 4.75rem, #000 6.5rem);
+  }
 }
 
 

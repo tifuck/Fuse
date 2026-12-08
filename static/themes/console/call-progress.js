@@ -193,7 +193,13 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const note = deps.ccTimeoutNote(trace);
       const rows = [...(hint ? hint.split("\n") : []), ...tail].slice(-1);
       if (!rows.length) return { status: "", preview: "", full: "" };
-      const html = rows.map((line, i) => `<div class="chat-console-dim chat-console-progress-line"><span class="chat-console-progress-text">${deps.escapeHtml(line)}</span>${i === rows.length - 1 && note ? ` <span class="chat-console-timeout">${deps.escapeHtml(note)}</span>` : ""}</div>`).join("");
+      // A line ending in its progress ("[ 80%]", "42%", "3/10") keeps that end
+      // when it is cut: the words before it give way instead.
+      const progressHtml = (line) => {
+        const [, text, tail] = line.match(/^(.*?)(\s*(?:\[\s*\d{1,3}(?:\.\d+)?%\s*\]|\(?\d{1,3}(?:\.\d+)?%\)?|\d+\/\d+))$/) || [, line, ""];
+        return `<span class="chat-console-progress-text">${deps.escapeHtml(text)}</span>${tail ? `<span class="chat-console-progress-tail">${deps.escapeHtml(tail.trim())}</span>` : ""}`;
+      };
+      const html = rows.map((line, i) => `<div class="chat-console-dim chat-console-progress-line">${progressHtml(line)}${i === rows.length - 1 && note ? ` <span class="chat-console-timeout">${deps.escapeHtml(note)}</span>` : ""}</div>`).join("");
       return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, full: "" };
     }
     if (name === "spawn_subagent") {

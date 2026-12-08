@@ -139,11 +139,12 @@
   :where(html.is-chat-root[data-chat-view="console"]) .chat.is-live-dock:is(.is-docking, .is-entering) .chat-live-dock { animation-duration: var(--dur-2); }
 }
 /* A turn that arrives while the chat is open (new reply, pending send)
-   settles in instead of appearing. Full repaints and thread switches don't. */
+   fades in instead of appearing. Full repaints and thread switches don't.
+   No rise: a moving turn changed the transcript's height under the follow. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-turn.is-arriving,
 :where(html.is-chat-root[data-chat-view="console"]) .chat-pending-send > .chat-turn { animation: chat-turn-arrive var(--dur-2) var(--ease-snap) backwards; }
 @keyframes chat-turn-arrive {
-  from { opacity: 0; translate: 0 0.375rem; }
+  from { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   :where(html.is-chat-root[data-chat-view="console"]) .chat.is-docking .chat-dock,
