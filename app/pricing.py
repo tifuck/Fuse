@@ -308,7 +308,8 @@ def _long_context_tiers(pricing: dict) -> list[dict]:
 
 async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
     """Import OpenRouter's rates. With catalog (openrouter.cached_catalog()),
-    read them from it instead of fetching each author's list."""
+    read them from it instead of fetching each author's list, and update only
+    the rows that price OpenRouter's own usage."""
     imported: set[str] = set()
     from .sources import chatgpt, chatgpt_catalog, zai
 
@@ -365,7 +366,10 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
                 "origin": "openrouter",
                 "openrouter_id": model_id,
             }
-            if not model.endswith(":free"):
+            # The scheduled import (catalog given) keeps OpenRouter's own rows
+            # live only: OpenRouter's price for a model can sit far below the
+            # vendor's list price a pool row stands for.
+            if not model.endswith(":free") and catalog is None:
                 staged[(provider, pool_model)] = values
             staged[("openrouter", model_id)] = values
             imported.add(model_id)

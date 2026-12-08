@@ -204,9 +204,13 @@ def test_openrouter_sync_reads_a_given_catalog_without_fetching(fresh_db, monkey
     monkeypatch.setattr(httpx.AsyncClient, "get", refuse)
     catalog = {"by_id": {"x-ai/grok-9": {"id": "x-ai/grok-9", "pricing": {"prompt": "0.000002", "completion": "0.000006"}}}}
 
+    db.save_model_price("grok", "grok-9", 5_000_000, None, 5_000_000, None, origin="default")
+
     assert asyncio.run(pricing.sync_openrouter_prices(catalog))["models"] == ["x-ai/grok-9"]
-    assert (_price("grok", "grok-9")["origin"], _price("openrouter", "x-ai/grok-9")["input_micros_per_million"]) == (
-        "openrouter", 2_000_000)
+    # OpenRouter's own row follows the catalog; the pool keeps the vendor's list price.
+    assert _price("openrouter", "x-ai/grok-9")["input_micros_per_million"] == 2_000_000
+    assert (_price("grok", "grok-9")["origin"], _price("grok", "grok-9")["input_micros_per_million"]) == (
+        "default", 5_000_000)
 
 
 def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch):
