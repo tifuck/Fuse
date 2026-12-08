@@ -88,17 +88,19 @@ function syncThinkingMode(li, msg, animate = false) {
     const windowEl = li.querySelector(".chat-think-window");
     // Console hides the whole bundle when collapsed, so that is what moves.
     const revealEl = (li.querySelector(".chat-console-bundle") || windowEl);
-    const height = animate ? revealEl.getBoundingClientRect().height : 0;
     const previousMode = li.dataset.thinkMode;
     const key = li.dataset.step;
     const choice = msg.stepOpen?.[key];
     const mode = choice === true ? "expanded" : "collapsed";
-    li.dataset.thinkMode = mode;
-    li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach(button => button.setAttribute("aria-expanded", String(mode !== "collapsed")));
-    const peek = li.querySelector("[data-reason-preview]");
-    peek.tabIndex = mode === "collapsed" ? -1 : 0;
-    windowEl.inert = mode === "collapsed";
-    if (animate && previousMode !== mode) deps.setToolReveal(revealEl, mode !== "collapsed", height);
+    const apply = () => {
+      li.dataset.thinkMode = mode;
+      li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach(button => button.setAttribute("aria-expanded", String(mode !== "collapsed")));
+      const peek = li.querySelector("[data-reason-preview]");
+      peek.tabIndex = mode === "collapsed" ? -1 : 0;
+      windowEl.inert = mode === "collapsed";
+    };
+    if (animate && previousMode !== mode) deps.foldInPlace(li, revealEl, mode !== "collapsed", apply);
+    else apply();
     return mode;
   }
 

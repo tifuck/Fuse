@@ -914,6 +914,8 @@ export function create(deps) {
     const running = counts.agentsLive + counts.jobsLive;
     const label = running ? `${running} running` : counts.plan ? `Todos ${counts.plan.done}/${counts.plan.total}` : "";
     setText(q("[data-theme-live-label]"), label);
+    // A phone's bar shows the count alone ("3", "2/4"), so the title keeps its room.
+    setAttr(q("[data-theme-live-label]"), "data-short", running ? String(running) : counts.plan ? `${counts.plan.done}/${counts.plan.total}` : "");
     setText(q("[data-theme-live-count]"), running ? `${running} running` : "");
     const toggle = q("[data-theme-inspector]");
     toggle?.classList.toggle("is-live", running > 0);

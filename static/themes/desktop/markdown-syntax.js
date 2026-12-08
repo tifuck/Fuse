@@ -325,8 +325,11 @@ function loadHljs() {
     _hljsLoad = document.createElement("script");
     _hljsLoad.src = src;
     _hljsLoad.onerror = () => { _hljsLoad = "failed"; };
+    // Long blocks go to the worker or the idle queue: highlighting every
+    // waiting block here at once stalled the page as the library landed.
     _hljsLoad.onload = () => document.querySelectorAll("[data-hljs-wait]").forEach((el) => {
-      el.outerHTML = highlightCode(el.dataset.hljsWait, el.textContent);
+      const html = highlightCode(el.dataset.hljsWait, el.textContent, true);
+      if (!html.startsWith("<span data-hljs-wait=")) el.outerHTML = html;
     });
     document.head.appendChild(_hljsLoad);
     return true;

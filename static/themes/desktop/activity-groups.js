@@ -12,8 +12,8 @@ function ccTurnLineHtml(msg, latest, usage = "") {
     // A stopped or failed turn never finished: its outcome leads
     // ("stopped 26s"), the one tinted word.
     const outcome = msg.stopped ? "interrupted" : msg.error ? "failed" : "";
-    const model = msg.model ? ` · <span class="dk-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "";
-    if (msg.elapsedMs == null) return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${ago}${usage ? `<span class="dk-took">${lead}${usage}</span>` : ""}${model}</span>`;
+    const model = msg.model ? `<span class="dk-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "";
+    if (msg.elapsedMs == null) return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${[`${ago}${usage ? `<span class="dk-took">${lead}${usage}</span>` : ""}`, model].filter(Boolean).join(" · ")}</span>`;
     const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
     const took = deps.escapeHtml(deps.ccDuration(Math.max(0, Number(msg.elapsedMs) || 0)));
     const doing = pendingAgents ? `waiting for ${pendingAgents} background ${pendingAgents === 1 ? "agent" : "agents"}` : outcome ? `<em class="dk-outcome is-${outcome}">${outcome === "interrupted" ? "stopped" : outcome}</em> <b>${took}</b>` : `<b>${took}</b>`;
@@ -21,7 +21,7 @@ function ccTurnLineHtml(msg, latest, usage = "") {
     const leadHtml = `<span class="dk-lead">${doing}</span>`;
     // What still holds the turn, or how it ended, leads; a plain work time follows the age.
     const line = pendingAgents || outcome ? `${leadHtml}${lead}${ago}` : `${ago}${lead}${leadHtml}`;
-    return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${line}${model}${still ? ` · ${deps.escapeHtml(still)} still running` : ""}</span>`;
+    return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${[line, model, still ? `${deps.escapeHtml(still)} still running` : ""].filter(Boolean).join(" · ")}</span>`;
   }
 
 // A finished reply's actions: copy, fork, pin, read aloud. Desktop's
@@ -519,7 +519,9 @@ function scriptRowHtml(item, live, openMap) {
       }
       why = deps.ccClip(why, 48);
     }
-    const end = presentation.failed ? `failed: ${why}` : presentation.interrupted ? "stopped" : "";
+    // A script that ended well can still hold calls that failed: its row says so, as the summary line does.
+    const failedSteps = presentation.failed || presentation.interrupted ? 0 : calls.filter((c) => failedCall(c.trace, deps.toolPresentation(c.trace, live))).length;
+    const end = presentation.failed ? `failed: ${why}` : presentation.interrupted ? "stopped" : failedSteps ? `${failedSteps} failed` : "";
     const result = `${presentation.failed && !total ? "" : `<span>${deps.escapeHtml(steps)}</span>`}${end ? `<span class="dk-script-end">${deps.escapeHtml(end)}</span>` : ""}`;
     // No description: the code's first line says what it is, as in Console.
     const name = trace.description || parts.code.split("\n").map((l) => l.trim()).find(Boolean) || "Script";
@@ -551,7 +553,7 @@ function scriptRowHtml(item, live, openMap) {
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described">${said ? `<span class="chat-tool-action">${deps.escapeHtml(said.lead)}</span>` : ""}<span class="chat-console-val">${deps.escapeHtml(said ? said.rest : name)}</span></span>` +
       `<span class="chat-console-result-text">${result}</span>`;
     return (
-      `<li class="chat-step is-console-call is-dk-script is-${presentation.state}${open ? " is-console-expanded" : ""}" data-tool="run_code" data-state="${presentation.state}" data-step="${deps.escapeHtml(key)}">` +
+      `<li class="chat-step is-console-call is-dk-script is-${presentation.state}${failedSteps ? " has-failed-step" : ""}${open ? " is-console-expanded" : ""}" data-tool="run_code" data-state="${presentation.state}" data-step="${deps.escapeHtml(key)}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
       `<div class="chat-step-main">${deps.toolHeadHtml({ ...presentation, line: line + deps.ROW_CHEV, title: trace.description || "", expandable: true, open })}` +
       `<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner"><div class="chat-console-hang is-body-only${open ? " is-expanded" : ""}">` +

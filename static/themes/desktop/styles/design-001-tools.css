@@ -50,7 +50,12 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-compose:has(.cha
 /* The empty composer's Send does nothing and sits where the Tab button goes. */
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-box:has(.chat-suggest-accept:not([hidden])) .chat-send { visibility: hidden; }
 @media (pointer: coarse) {
-  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-suggest-accept { padding: 0.3rem 0.6rem; }
+  /* No Tab key on a touch screen: the button says what it does, and the
+     suggestion stops short of it. */
+  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-suggest-accept { min-height: 32px; padding: 0 0.7rem; font-size: 0; font-family: var(--sans); }
+  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-suggest-accept::before { content: "Use"; font-size: 0.8125rem; }
+  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-suggest-accept::after { content: ""; position: absolute; inset: -6px; }
+  html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-compose:has(.chat-suggest-accept:not([hidden])) [data-chat-input] { padding-right: 4.75rem !important; -webkit-mask-image: linear-gradient(to left, transparent 4.75rem, #000 6.25rem); mask-image: linear-gradient(to left, transparent 4.75rem, #000 6.25rem); }
 }
 
 /* Suggested replies & agent questions: calm rounded panel with soft interactive

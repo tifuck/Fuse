@@ -54,7 +54,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 12px;
     margin: 0 5px 0 -3px;
     color: var(--dk-faint);
-    transition: transform var(--dur-hover, 120ms) ease;
+    transition: transform var(--dur-2) var(--ease-snap);
   }
   & .chat-step.is-console-group > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-chev svg { width: 12px; height: 12px; }
   & .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-step-head .dk-row-chev { transform: rotate(90deg); }
@@ -117,6 +117,13 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-step.is-dk-finish .dk-finish-side { margin-left: 2px; color: var(--dk-mute, var(--mute)); font-size: inherit; }
   & .chat-compact-mark { border-color: var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); }
   & .chat-compact-mark :is(b, strong) { color: var(--dk-soft); font-weight: 400; letter-spacing: 0; text-transform: none; }
+  & .chat-compact-handoff > summary { margin: 0; list-style: none; cursor: pointer; }
+  & .chat-compact-handoff > summary::-webkit-details-marker { display: none; }
+  & .chat-compact-handoff > summary:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 2px; }
+  & .chat-compact-handoff .dk-compact-view { margin-left: auto; color: var(--dk-faint, var(--dk-mute)); }
+  @media (hover: hover) { & .chat-compact-handoff > summary:hover .dk-compact-view { color: var(--dk-text); } }
+  & .chat-compact-handoff[open] .dk-compact-view { visibility: hidden; }
+  & .chat-compact-handoff > .chat-md { padding: 4px 0 0 12px; border-left: 1px solid var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); font-size: 0.875em; }
 
   /* ---- What sits on the composer: one tray. The slash menu, a permission
      ask, dictation, the wallpaper picker and the queue are the composer's
@@ -224,16 +231,22 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-sync:not(.is-fault), & .chat-sync:not(.is-fault) [data-sync-label] { color: var(--dk-mute, var(--mute)); }
   & .chat-sync button { color: var(--dk-text); }
 
-  /* Output read back from its end: the lines fade out under the call's head
-     instead of being cut through. */
+  /* Output that scrolls fades out at whichever edge has more to read,
+     instead of cutting a line through. */
   @supports (animation-timeline: scroll()) {
-    & .dk-call-box > :is(.chat-console-out, .chat-console-lines, pre) { animation: dk-top-fade linear both; animation-timeline: scroll(self); animation-range: 0 16px; }
+    & .dk-call-box > :is(.chat-console-out, .chat-console-lines, pre) {
+      -webkit-mask-image: linear-gradient(transparent, #000 var(--dk-fade-t), #000 calc(100% - var(--dk-fade-b)), transparent);
+      mask-image: linear-gradient(transparent, #000 var(--dk-fade-t), #000 calc(100% - var(--dk-fade-b)), transparent);
+      animation: dk-top-fade linear both, dk-end-fade linear both;
+      animation-timeline: scroll(self), scroll(self);
+      animation-range: 0 16px, calc(100% - 16px) 100%;
+    }
   }
 }
-@keyframes dk-top-fade {
-  from { -webkit-mask-image: linear-gradient(#000, #000); mask-image: linear-gradient(#000, #000); }
-  to { -webkit-mask-image: linear-gradient(transparent, #000 14px); mask-image: linear-gradient(transparent, #000 14px); }
-}
+@property --dk-fade-t { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --dk-fade-b { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes dk-top-fade { from { --dk-fade-t: 0px; } to { --dk-fade-t: 14px; } }
+@keyframes dk-end-fade { from { --dk-fade-b: 14px; } to { --dk-fade-b: 0px; } }
 html[data-chat-view="desktop"] body.is-chat > .chat-pop :is(button, a):active { background: var(--dk-press); }
 
 /* ---- Over a wallpaper: one glass. Menus and sheets take the cards' blur,

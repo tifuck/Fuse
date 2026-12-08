@@ -24,7 +24,10 @@ function renderAutoSteps(msg) {
           if (open) hang.classList.add("is-expanded");
           li.classList.toggle("is-console-expanded", open);
         }, () => { if (!open) hang.classList.remove("is-expanded"); });
-      } else deps.setToolReveal(reveal, open);
+      } else {
+        deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
+          () => { if (!open) reveal.classList.remove("is-open"); });
+      }
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
       if (!msg.stepOpen) msg.stepOpen = {};
       msg.stepOpen[li.dataset.step] = open;

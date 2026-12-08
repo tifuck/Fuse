@@ -252,7 +252,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-step-label > :is(.dk-row-ico, .dk-row-chev) { display: none; }
   & .chat-console-bundle .chat-step-label > .dk-row-ico { display: inline-flex; flex: none; align-self: center; width: 15px; height: 15px; margin-right: 10px; color: var(--dk-call-quiet); }
   & .chat-console-bundle .chat-step-label > .dk-row-ico svg { width: 15px; height: 15px; }
-  & .chat-console-bundle .chat-step.is-console-call.is-error > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-ico { color: var(--call-fail); }
+  & .chat-console-bundle .chat-step.is-console-call:is(.is-error, .has-failed-step) > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-ico { color: var(--call-fail); }
   & .chat-console-bundle .chat-step.is-console-call.is-interrupted > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-ico { color: var(--dk-warn); }
   & .chat-console-bundle .chat-step.is-console-call.is-interrupted > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--dk-warn); }
   /* A script that failed or stopped keeps its step count quiet; only how it ended takes the colour. */
@@ -274,7 +274,21 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-pr { flex: none; margin-right: -10px; white-space: pre; }
   /* A cut input fades at its edge instead of ending flush against Copy; its
      end padding keeps the last characters clear of the fade once scrolled. */
-  & .dk-call-in { padding-right: 16px; white-space: pre; overflow-wrap: normal; overflow-x: auto; mask-image: linear-gradient(to left, transparent, #000 16px); }
+  & .dk-call-in { flex: 1 1 0%; padding-right: 16px; white-space: pre; overflow-wrap: normal; overflow-x: auto; mask-image: linear-gradient(to left, transparent, #000 16px); }
+  /* A command of several lines, or any input on a phone: where it ran and
+     Copy take their own line above it, so every line of the input has the
+     card's whole width. */
+  & .dk-call-head.is-multi { flex-wrap: wrap; row-gap: 0; }
+  & .dk-call-head.is-multi::after { content: ""; flex-basis: 100%; height: 0; }
+  & .dk-call-head.is-multi > :is(.dk-call-pr, .dk-call-in) { order: 1; }
+  & .dk-call-head.is-multi > .dk-call-where { flex: 1 1 auto; max-width: none; }
+  & .dk-call-head.is-multi > .dk-call-copy { margin-left: auto; }
+  @media (max-width: 480px) {
+    & .dk-call-head:has(> .dk-call-where) { flex-wrap: wrap; row-gap: 0; }
+    & .dk-call-head:has(> .dk-call-where)::after { content: ""; flex-basis: 100%; height: 0; }
+    & .dk-call-head:has(> .dk-call-where) > :is(.dk-call-pr, .dk-call-in) { order: 1; }
+    & .dk-call-head:has(> .dk-call-where) > .dk-call-where { flex: 1 1 auto; max-width: none; }
+  }
   /* Copy is taller on touch: it overlaps the head's padding, so the head
      grows only a little to hold it. */
   @media (max-width: 480px), (pointer: coarse) {
@@ -306,6 +320,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-box .chat-console-lines.is-errsrc .chat-console-nline.is-errnote.is-quiet .chat-console-nbody { color: var(--dk-mute, var(--mute)); }
   /* An error is prose, not output: it wraps in its box instead of scrolling sideways. */
   & .dk-call-box > .chat-console-lines.is-error { display: block; }
+  /* A copy's report is prose too, failed or not. */
+  & .chat-step[data-tool="copy_file"] .dk-call-box > :is(.chat-console-lines, .chat-console-out) { display: block; }
+  & .chat-step[data-tool="copy_file"] .dk-call-box > :is(.chat-console-lines, .chat-console-out) > .chat-console-stdout { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
   & .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout { width: auto; min-width: 0; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
   & .dk-call-note { padding: 1px 12px; border-top: 1px solid var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); font: calc(0.72rem * var(--chat-text-scale, 1))/1.125rem var(--sans); white-space: pre; overflow-x: auto; scrollbar-width: none; }
   & .dk-call-note::-webkit-scrollbar { display: none; }
@@ -316,8 +333,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-end { display: inline-flex; flex: none; align-items: baseline; }
   & .dk-call-state::first-letter { text-transform: uppercase; }
   & .dk-call-sep { margin: 0 5px; opacity: 0.6; }
-  & .dk-call-where { display: flex; flex: 1 1 auto; justify-content: flex-end; gap: 6px; min-width: 0; margin-left: auto; overflow: hidden; }
-  & .dk-call-host { flex: 0 0 auto; max-width: 60%; overflow: hidden; color: var(--dk-mute, var(--mute)); text-overflow: ellipsis; }
+  & .dk-call-where { display: flex; flex: 0 1 auto; justify-content: flex-end; gap: 6px; min-width: 4ch; max-width: 45%; margin-left: auto; overflow: hidden; }
+  & .dk-call-host { flex: 0 1 auto; min-width: 4ch; overflow: hidden; white-space: nowrap; color: var(--dk-mute, var(--mute)); text-overflow: ellipsis; }
   & .dk-call-host:only-child { max-width: none; }
   & .dk-call-where:has(> .dk-call-host:only-child) { flex: none; }
   & .dk-call-cwd { flex: 0 1 auto; min-width: 0; overflow: hidden; direction: rtl; text-align: left; text-overflow: ellipsis; }

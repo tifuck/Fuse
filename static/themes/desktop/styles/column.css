@@ -216,7 +216,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] :is(.chat
   padding-left: 0.9rem;
   border-left: 0;
 }
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose) { background: none; padding-block: 0; }
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose, .dk-script-calls > .chat-step) { background: none; padding-block: 0; }
 
 /* Reasoning: a quiet italic line between steps. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-console-thought > .chat-step-main > .chat-step-head { display: none; }
