@@ -136,6 +136,11 @@ def test_suggestions_parse_in_priority_order_and_an_empty_list_is_an_answer():
     assert chats.parse_generated_next("no json here") == {}
 
 
+def test_a_suggestion_over_five_words_is_dropped():
+    raw = '{"recap": "", "next": ["Fix test_retry_limit, rerun the tests, then tag", "Tag the release"]}'
+    assert chats.parse_generated_next(raw)["next"] == ["Tag the release"]
+
+
 def test_a_suggestion_never_names_an_irreversible_step_the_request_did_not():
     items = ["Fix the failing test", "Push the fix to main", "Tag the release"]
     assert chat_recaps.safe_next(items, "Fix the tests") == ["Fix the failing test"]

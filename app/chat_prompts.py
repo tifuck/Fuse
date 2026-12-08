@@ -80,7 +80,7 @@ TITLE_SYSTEM = (
 )
 TITLE_REGEN_SYSTEM = TITLE_SYSTEM
 _RECAP_RULES = (
-    "At most two short sentences, under 30 words total. Lead with the result, then the open blocker if one remains. "
+    "At most two short sentences, under 20 words total. Lead with the result, then the open blocker if one remains. "
     "Terse: no filler, hedges, or restating the request; drop articles only where the sentence still reads in one pass. "
     "Keep file names, test names, numbers and errors exact. Never drop not, no, or never. "
     "Write in impersonal past tense about the work itself: never use I, we, you, the user, or the assistant. "
@@ -104,8 +104,8 @@ NEXT_SYSTEM = (
     "a failed check to fix, a blocker to clear, or the answer to a question the work asked. "
     "Add a second or third only when each is a real alternative. "
     "If the work is finished and nothing is pending, or no step is clear, return an empty list. "
-    "Write each as the user would type it to the assistant: imperative, specific, under 15 words, "
-    "naming the file, test or error it concerns. No thanks, praise, or bare continue, unless the work stopped midway. "
+    "Write each as the user would type it to the assistant: an imperative of at most 5 words that still names "
+    "the file, test or error it concerns (\"Fix test_retry_limit\"). No thanks, praise, or bare continue, unless the work stopped midway. "
     "Never suggest pushing, deploying, releasing, deleting, or touching production unless the latest request asked for it.\n"
     '"recap": "" unless the line before the episode says Recap: yes. Then a status recap for a reader returning to the chat. '
     + _RECAP_RULES +

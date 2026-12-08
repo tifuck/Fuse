@@ -448,15 +448,15 @@ ASK_USER_SCHEMA = {
             "decision to make: a follow-up beyond what they asked (other bugs you found, a riskier fix, the next "
             "phase), a choice between approaches, or something you cannot do without them. Do not call it when the "
             "work is done and needs nothing more, to ask whether there is anything else, or for a routine step you "
-            "should just take. Write the question in one or two sentences, each option a short reply in the user's "
-            "voice (\"Fix those too\", \"Leave them\"), with one option that declines any optional work. Do not repeat "
+            "should just take. Write the question in one or two sentences, each option a reply of at most 5 words in "
+            "the user's voice (\"Fix those too\", \"Leave them\"), with one option that declines any optional work. Do not repeat "
             "the question or options in your text. The turn ends when this returns."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "question": {"type": "string", "maxLength": 200},
-                "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string", "maxLength": 60}},
+                "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string", "maxLength": 40}},
             },
             "required": ["question", "options"],
         },

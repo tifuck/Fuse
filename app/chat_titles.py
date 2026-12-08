@@ -451,7 +451,8 @@ def parse_generated_recap(raw: str) -> str:
         return ""
     return text
 NEXT_MAX = 3
-NEXT_CHARS = 160
+NEXT_CHARS = 48
+NEXT_WORDS = 5
 def parse_generated_next(raw: str) -> dict:
     """The recap-and-suggestions JSON ({"recap", "next"}), or {} when the reply
     is not one. An empty "next" is a valid answer: no clear next step."""
@@ -471,7 +472,7 @@ def parse_generated_next(raw: str) -> dict:
         if not isinstance(item, str):
             continue
         item = re.sub(r"^\s*(?:[-•>]+|\d+\.)\s*", "", re.sub(r"\s+", " ", _HTML_TAG.sub(" ", item)).strip()).strip("\"'")
-        if item and len(item) <= NEXT_CHARS and item.lower() not in seen:
+        if item and len(item) <= NEXT_CHARS and len(item.split()) <= NEXT_WORDS and item.lower() not in seen:
             seen.add(item.lower())
             items.append(item)
     return {"recap": parse_generated_recap(recap) if isinstance(recap, str) else "", "next": items[:NEXT_MAX]}

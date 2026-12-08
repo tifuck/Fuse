@@ -11,6 +11,13 @@ from ._support import split_frames
 ASK = {"question": "I also found two flaky tests. Fix them too?", "options": ["Fix them too", "Leave them"]}
 
 
+def test_ask_user_refuses_an_option_over_five_words():
+    from app import chat_questions
+
+    assert "5 words" in chat_questions.validate({"question": "Fix them?", "options": ["Yes, fix both of them now", "No"]})
+    assert chat_questions.validate(ASK) == (ASK["question"], ASK["options"])
+
+
 def _call(cid, args):
     return {"index": 0, "id": cid, "type": "function", "function": {"name": "ask_user", "arguments": json.dumps(args)}}
 
