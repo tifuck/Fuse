@@ -20,6 +20,7 @@ from ..sources import antigravity_catalog as antigravity_catalog_mod
 from ..sources import claude as claude_mod
 from ..sources import claude_catalog as claude_catalog_mod
 from ..sources import cursor as cursor_mod
+from ..sources import custom_endpoint as endpoint_mod
 from ..sources import nanogpt as nanogpt_mod
 from ..sources import refuseless as refuseless_mod
 from ..sources import zai as zai_mod
@@ -291,6 +292,9 @@ def _model_display_name(model: str, type_id: str, openrouter_catalog: dict | Non
         # The group header names the provider: humanize the upstream id
         # without its "deepseek/" prefix (or an "org/" path), not twice.
         upstream = spec.keyed.upstream(model).split("/")[-1]
+        return _named_model(upstream) or _humanize_model_id(upstream)
+    if type_id == endpoint_mod.TYPE:
+        upstream = endpoint_mod.split(model)[1].split("/")[-1] or model
         return _named_model(upstream) or _humanize_model_id(upstream)
     if type_id == "cursor":
         upstream = cursor_mod.upstream_id(model)
