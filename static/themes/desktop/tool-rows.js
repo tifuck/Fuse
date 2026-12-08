@@ -223,7 +223,7 @@ function callBoxHtml({ input = "", prompt = false, label = "input", body = "", n
     // place inside the right-to-left box that cuts it from the start.
     const where = host || cwd ? `<span class="dk-call-where">${host ? `<span class="dk-call-host" title="${deps.escapeHtml(host)}">${deps.escapeHtml(host)}</span>` : ""}` +
       `${cwd ? `<span class="dk-call-cwd" title="${deps.escapeHtml(cwd)}">&lrm;${deps.escapeHtml(cwd)}&lrm;</span>` : ""}</span>` : "";
-    const head = input ? `<div class="dk-call-head">${prompt ? '<span class="dk-call-pr" aria-hidden="true">$ </span>' : ""}<span class="dk-call-in">${deps.escapeHtml(input)}</span>${where}` +
+    const head = input ? `<div class="dk-call-head${input.includes("\n") ? " is-multi" : ""}">${prompt ? '<span class="dk-call-pr" aria-hidden="true">$ </span>' : ""}<span class="dk-call-in">${deps.escapeHtml(input)}</span>${where}` +
       `<button type="button" class="dk-call-copy" data-copy-tool data-copy-value="${deps.escapeHtml(input)}" aria-label="Copy ${label}">Copy</button></div>` : "";
     const noteHtml = note ? `<div class="dk-call-note${bad ? " is-bad" : stop ? " is-stop" : ""}">${deps.escapeHtml(note)}</div>` : "";
     return `<div class="dk-call-box">${head}${body}${noteHtml}</div>`;
@@ -275,9 +275,10 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const described = deps.shellDescription(trace, presentation, verbose);
       if (described && !opts.oneLine) inner = `<div class="dk-row-cmd">$ ${deps.escapeHtml(deps.displayCommand(trace))}</div>${inner}`;
       // An opened one-line row is one box (callBoxHtml); a call with an input
-      // (a command, a path, a pattern) opens even with no output, to its input.
+      // (a command, a path, a pattern) opens even with no output, to its input;
+      // a file written with nothing kept to show has only its line.
       const input = opts.oneLine ? callInput(trace) : {};
-      const boxed = Boolean(opts.oneLine && (inner || described || input.input || stopText));
+      const boxed = Boolean(opts.oneLine && (inner || described || (input.input && (trace.name !== "write_file" || failed)) || stopText));
       const expandable = !verbose && openKind !== "agent" && (Boolean(inner) || boxed);
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
       // A running one-line row already says what it is doing; its result

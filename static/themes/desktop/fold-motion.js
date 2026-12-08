@@ -46,14 +46,21 @@ function foldInPlace(li, part, open, apply, settle) {
     const run = { anchor, y: prev?.anchor === anchor && anchor ? prev.y : anchor?.getBoundingClientRect().top,
       gap: prev && !anchor ? prev.gap : box ? box.scrollHeight - box.scrollTop : 0, sizes: null, held: true };
     li._dkFold = run;
+    const head = li.querySelector(":scope > .chat-step-main > .chat-step-head") || li;
     // Following the bottom already keeps the end where it is; pinning too
     // would fight the follow as new output arrives.
     // A turn gone from the page (another chat opened mid-fold) holds no place.
     const pin = () => {
       if (!box || !run.held || (owner && !owner.isConnected) || (box === deps.thread && deps.stickToBottom)) return;
-      if (run.anchor) {
-        if (run.anchor.isConnected) box.scrollTop += run.anchor.getBoundingClientRect().top - run.y;
-      } else box.scrollTop = box.scrollHeight - run.gap;
+      if (run.anchor && !run.anchor.isConnected) return;
+      let target = run.anchor ? box.scrollTop + run.anchor.getBoundingClientRect().top - run.y : box.scrollHeight - run.gap;
+      // The line itself never leaves the top of the view: on a short screen a
+      // tall part grows downward once its line reaches the edge.
+      if (target > box.scrollTop) {
+        const lift = head.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+        target = Math.max(box.scrollTop, Math.min(target, box.scrollTop + lift));
+      }
+      if (deps.pinScrollTop) deps.pinScrollTop(box, target); else box.scrollTop = target;
     };
     // The reader scrolling mid-motion wins.
     const release = () => { run.held = false; };
@@ -79,7 +86,7 @@ function foldInPlace(li, part, open, apply, settle) {
       motion = part.animate([
         { height: `${from.height}px`, marginTop: from.top, marginBottom: from.bottom, opacity: from.opacity },
         { height: `${to.height}px`, marginTop: to.top, marginBottom: to.bottom, opacity: to.opacity },
-      ], { duration: DURATION, easing: EASING });
+      ], { duration: prev ? Math.max(80, DURATION * Math.abs(to.height - from.height) / (Math.max(to.height, from.height) || 1)) : DURATION, easing: EASING });
     }
     const done = (finished) => {
       run.sizes?.disconnect();

@@ -53,6 +53,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-runbtn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
   & .dk-runbtn:not(.is-live) .dk-ldot, & .dk-runbtn-label:empty { display: none; }
   & .dk-runbtn.has-label { padding: 0 6px 0 10px; border-color: var(--dk-card-line); background: var(--dk-card); color: var(--dk-text); }
+  @media (max-width: 480px) {
+    & .dk-head .dk-runbtn.has-label { gap: 4px; padding-left: 8px; }
+    & .dk-head .dk-runbtn-label[data-short]:not([data-short=""]) { font-size: 0 !important; }
+    & .dk-head .dk-runbtn-label[data-short]:not([data-short=""])::before { content: attr(data-short); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+  }
   & .dk-runbtn svg { flex: none; }
   & .dk-runbtn[aria-pressed="true"] { background: var(--dk-sel); color: var(--dk-text); }
   & .dk-runbtn.has-notes:not([aria-pressed="true"])::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--dk-link); }
@@ -295,7 +300,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-fold svg { color: var(--dk-mute); transition: transform 0.22s var(--dk-ease); }
   & .dk-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
   & .dk-grp-sub { flex: 1; min-width: 0; overflow: hidden; color: var(--dk-mute); font: 0.78125rem var(--sans); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-  & .dk-grp-body { display: grid; grid-template-rows: 1fr; }
+  & .dk-grp-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 220ms var(--dk-ease); }
   & .dk-grp.is-folded .dk-grp-body { grid-template-rows: 0fr; }
   & .dk-grp-in { min-height: 0; overflow: hidden; transition: opacity 200ms ease; }
   & .dk-grp.is-folded .dk-grp-in { opacity: 0; }
@@ -775,7 +780,7 @@ html[data-chat-view="desktop"][data-chat-backdrop]:not([data-chat-backdrop="none
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & :is(.dk-ldot, .chat-agents-dot)::after { animation: none; }
-    & :is(.dk-insp, .dk-scrim, .dk-grp-in, .dk-fold svg, .dk-ptab-ink, .dk-ar, .dk-jr, .chat-artifact, .dk-pbar i, .dk-meter > i),
+    & :is(.dk-insp, .dk-scrim, .dk-grp-body, .dk-grp-in, .dk-fold svg, .dk-ptab-ink, .dk-ar, .dk-jr, .chat-artifact, .dk-pbar i, .dk-meter > i),
     & > .chat-stage { transition: none !important; }
   }
 }
@@ -788,7 +793,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-console-call .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .dk-script-calls) { margin-left: 0; }
   & .chat-console-bundle .dk-script-calls { margin: 0 !important; padding: 0; }
   & .chat-console-bundle .dk-script-calls > .chat-step.is-console-call { position: relative; padding-left: 25px; }
-  & .dk-script-calls > .chat-step:not(:last-child) { background: linear-gradient(var(--dk-wire), var(--dk-wire)) 7px 0 / 1px 100% no-repeat; }
+  & .chat-console-bundle .dk-script-calls > .chat-step:not(:last-child) { background: linear-gradient(var(--dk-wire), var(--dk-wire)) 7px 0 / 1px 100% no-repeat; }
   & .dk-script-calls > .chat-step::after { content: ""; position: absolute; top: 0; left: 7px; width: 13px; height: calc(var(--dk-call-row) / 2); border-bottom: 1px solid var(--dk-wire); border-left: 1px solid var(--dk-wire); border-bottom-left-radius: 7px; pointer-events: none; }
   & .dk-script-calls > .chat-step:not(:last-child)::after { border-left-color: transparent; }
   & .dk-script-calls > .chat-step.is-error::after { border-bottom-color: color-mix(in srgb, var(--call-fail) 55%, transparent); }

@@ -651,6 +651,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & :is(.dk-tb.is-icon, .dk-ring) { width: 36px; height: 36px; }
     & :is(.dk-tb[data-perm-chip], .dk-tb[data-tool-code], .dk-model .chat-picker-btn) { height: 36px; }
     & .dk-send { width: 32px; height: 32px; }
+    /* Hit areas reach about 44px past the drawn controls. */
+    & .dk-send::after { content: ""; position: absolute; inset: -6px; }
+    & .dk-head .dk-ib:not(.chat-history-toggle)::before { content: ""; position: absolute; inset: -4px; }
     & .chat-perm-act { min-height: 36px; }
     & .chat-context-alert button { min-height: 36px; }
   }
@@ -688,7 +691,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Fork sits only under the latest reply; it leaves the old one with the send. */
   &:has(> :where(.chat-stage) > :where(.chat-thread) > .chat-pending-send) [data-theme-turn-act="fork"] { display: none; }
   &:has(> :where(.chat-stage) > :where(.chat-thread) > .chat-pending-send) .dk-compose :is(textarea, .chat-compose-mirror) { max-height: 36px; overflow: hidden; color: transparent; caret-color: transparent; }
-  @media (max-width: 800px), (pointer: coarse) { &:has(> :where(.chat-stage) > :where(.chat-thread) > .chat-pending-send) .dk-compose :is(textarea, .chat-compose-mirror) { max-height: 44px; } }
+  &:has(> :where(.chat-stage) > :where(.chat-thread) > .chat-pending-send) .dk-compose .chat-blocks { max-height: 36px; overflow: hidden; visibility: hidden; }
+  @media (max-width: 800px), (pointer: coarse) { &:has(> :where(.chat-stage) > :where(.chat-thread) > .chat-pending-send) .dk-compose :is(textarea, .chat-compose-mirror, .chat-blocks) { max-height: 44px; } }
   & .chat-thread > .chat-pending-send { margin-top: 0.45rem; padding-top: 0; padding-bottom: 0; }
   & .chat-pending-send .dk-pending-status {
     display: flex;
@@ -754,7 +758,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-live-dock [data-dock-status]:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 4px; }
   & .chat-live-dock .dk-live-card { position: relative; flex: 1 1 100%; min-width: 0; }
   & .chat-live-dock .dk-live-card > * { position: relative; }
-  & .chat-live-dock .dk-pane { display: grid; grid-template-rows: 0fr; opacity: 0; transition: opacity var(--dur-2) ease; }
+  & .chat-live-dock .dk-pane { display: grid; grid-template-rows: 0fr; opacity: 0; transition: opacity var(--dur-2) ease, grid-template-rows var(--dur-2) var(--ease-snap); }
+  @media (prefers-reduced-motion: reduce) { & .chat-live-dock .dk-pane { transition: none; } }
   & .chat-live-dock.is-pane-open .dk-pane { grid-template-rows: 1fr; opacity: 1; }
   & .chat-live-dock .dk-pane-in { min-height: 0; overflow: hidden; }
   /* One height for every item, so the dock holds still as the line moves on:

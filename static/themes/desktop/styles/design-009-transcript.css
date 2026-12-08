@@ -360,8 +360,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-err
 }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-notice-line {
   display: grid;
-  grid-template-columns: var(--console-col) minmax(0, 1fr);
-  column-gap: 0.45rem;
+  /* The dot sits in a call row's icon column, the text on its sentence's edge. */
+  grid-template-columns: 15px minmax(0, 1fr);
+  column-gap: 10px;
   min-height: var(--console-row);
   margin: 0 0 0.12rem;
   overflow-wrap: anywhere;
