@@ -35,22 +35,6 @@ LARGE = {"chat_runs": 2345, "chat_events": 754, "chat_threads": 746, "chat_image
          "usage_events": 148}
 
 
-@pytest.fixture(autouse=True)
-def _one_heavy_test_at_a_time(request):
-    """Whole-schema loads on several workers at once starve the other schema
-    tests of disk: the slow ones here run one at a time (the wait is setup,
-    which the timeout does not count)."""
-    if not request.node.get_closest_marker("timeout"):
-        yield
-        return
-    with admin() as conn, conn.cursor() as cur:
-        cur.execute("SELECT GET_LOCK('fuse_test_upgrade_db', 3600)")
-        try:
-            yield
-        finally:
-            cur.execute("SELECT RELEASE_LOCK('fuse_test_upgrade_db')")
-
-
 @pytest.fixture
 def production_sizes(monkeypatch):
     monkeypatch.setattr(upgrade_db.Database, "table_mb", lambda self, table: float(LARGE.get(table, 0)))
@@ -60,8 +44,6 @@ LEFTOVER_TABLES = {"bug_reports", "usage_hourly",
                    # Kept on purpose (2026-11-22-secret-protect): the only map from
                    # stand-ins back to values in chats the removed secret swap touched.
                    "secret_thread_uses", "secret_tokens"}
-# Loading a whole old schema and upgrading it takes 20-60 s on this host's disks.
-slow = pytest.mark.timeout(600)
 
 
 def _query(url, sql, args=None):
@@ -171,7 +153,6 @@ def _steps(url):
             _query(url, "SELECT `key`, value FROM schema_meta WHERE `key` LIKE 'upgrade:step:%%'")}
 
 
-@slow
 @pytest.mark.parametrize("snapshot", sorted(p.stem for p in SNAPSHOTS.glob("*.sql")))
 def test_every_released_schema_upgrades_to_schema_sql_and_a_second_start_changes_nothing(snapshot, capsys):
     with old_database(snapshot) as (url, schema):
@@ -186,7 +167,6 @@ def test_every_released_schema_upgrades_to_schema_sql_and_a_second_start_changes
         assert "database up to date (0 statement(s) run)" in capsys.readouterr().out
 
 
-@slow
 def test_the_oldest_release_keeps_and_fixes_its_rows():
     with old_database("2026-10-14") as (url, schema):
         _seed_old_rows(url)
@@ -209,7 +189,8 @@ def _fingerprint(url):
     return shape, keys, sums
 
 
-@slow
+# Hundreds of starts, each planning the whole schema again: ~20 s.
+@pytest.mark.timeout(120)
 def test_a_start_killed_after_any_statement_ends_the_same_when_started_again(monkeypatch):
     real = upgrade_db.Database.execute
     budget = {"left": 1}
@@ -249,7 +230,6 @@ def test_a_start_killed_after_any_statement_ends_the_same_when_started_again(mon
         assert starts > 50
 
 
-@slow
 def test_productions_shape_needs_only_additive_changes_and_none_blocks_a_large_table(production_sizes, capsys):
     with old_database(PRODUCTION) as (url, schema):
         executed, blocking = [], []
@@ -265,7 +245,6 @@ def test_productions_shape_needs_only_additive_changes_and_none_blocks_a_large_t
         assert_matches_schema_sql(schema)
 
 
-@slow
 def test_plan_changes_nothing(capsys):
     with old_database(PRODUCTION) as (url, schema):
         before = structure(schema)
@@ -276,7 +255,6 @@ def test_plan_changes_nothing(capsys):
         assert _steps(url) == {}
 
 
-@slow
 def test_the_pre_phase_only_adds_and_still_lets_boot_fill_what_it_added():
     with old_database("2026-11-14") as (url, schema):
         seed(url, "artifacts", public_id="pub1", user_id=1, visibility="public")
@@ -289,7 +267,6 @@ def test_the_pre_phase_only_adds_and_still_lets_boot_fill_what_it_added():
         assert_matches_schema_sql(schema)
 
 
-@slow
 def test_the_previous_release_still_runs_on_the_upgraded_schema():
     old_text = (SNAPSHOTS / f"{PRODUCTION}.sql").read_text(encoding="utf-8")
     old = check_schema.expected_schema(old_text)
@@ -303,7 +280,6 @@ def test_the_previous_release_still_runs_on_the_upgraded_schema():
             seed(url, table, **({"key": "rollback-probe"} if table == "schema_meta" else {}))
 
 
-@slow
 def test_cleanups_wait_for_a_healthy_release_that_no_longer_uses_them():
     with old_database("2026-10-14") as (url, _schema):
         assert upgrade(url, release="b" * 40) == 0
@@ -336,7 +312,6 @@ def test_rollback_target_and_health_records():
     assert upgrade_db.eligible_cleanups([late], h, "c", {"x"}) == []
 
 
-@slow
 def test_an_empty_database_gets_schema_sql_and_every_step_counts_as_in_place():
     with scratch_schema() as (url, schema):
         assert upgrade(url) == 0
@@ -345,7 +320,6 @@ def test_an_empty_database_gets_schema_sql_and_every_step_counts_as_in_place():
         assert set(_steps(url).values()) == {"found"} and len(_steps(url)) == len(upgrades.STEPS)
 
 
-@slow
 def test_a_first_install_that_stopped_midway_is_finished():
     meta = EXPECTED["schema_meta"]["create"]
     with scratch_schema(meta, EXPECTED["users"]["create"]) as (url, schema):
@@ -362,7 +336,6 @@ def test_a_foreign_database_is_refused():
             upgrade(url)
 
 
-@slow
 def test_another_upgrade_holding_the_lock_makes_it_busy(monkeypatch):
     with old_database(PRODUCTION) as (url, schema):
         holder = _raw_connect(urlsplit(url))
@@ -390,7 +363,6 @@ def test_a_mariadb_older_than_10_5_is_refused(monkeypatch):
             upgrade(url)
 
 
-@slow
 def test_a_change_that_would_block_a_large_table_is_refused_unless_allowed(production_sizes):
     # Before 2026-11-20 chat_runs had no stored digests: adding them rebuilds the table.
     with old_database("2026-11-14") as (url, schema):
@@ -400,7 +372,6 @@ def test_a_change_that_would_block_a_large_table_is_refused_unless_allowed(produ
         assert_matches_schema_sql(schema)
 
 
-@slow
 def test_a_dropped_not_null_column_gets_a_default_so_inserts_keep_working():
     with old_database(PRODUCTION) as (url, _schema):
         run(url, "ALTER TABLE users ADD COLUMN retired_flag BIGINT NOT NULL")

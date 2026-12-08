@@ -97,6 +97,9 @@ def install_guard():
         _refuse(kwargs.get("database") or kwargs.get("db"))
         # Refuse before the socket opens when an option file names the schema.
         _refuse(_option_file_database(kwargs))
+        # The test server has no TLS: without this every connection loads the
+        # system CA bundle first (~15 ms) to try it.
+        kwargs.setdefault("ssl_disabled", True)
         original_init(self, *args, **kwargs)
         try:
             _refuse(self.db)
@@ -397,8 +400,8 @@ def persistent_schema(slot="main", foreign_keys=False):
     """Yield (database_url, schema): a schema reused across test runs,
     fuse_fixture_core_<structure>_<slot>, not attached to the app.
 
-    Built once per source-schema structure (CREATE TABLE ... LIKE costs ~10 s
-    on this host), then only emptied (reset_tables, a few ms). With
+    Built once per source-schema structure (whole seconds on a disk-backed
+    server; scripts/test_db.sh keeps the test server in RAM), then only emptied (reset_tables, a few ms). With
     foreign_keys it also carries every foreign key of the source (cascade
     tests; most tests insert rows without their parents). A named lock keeps
     two concurrent runs off one schema; the loser gets a throwaway schema.

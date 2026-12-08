@@ -19,6 +19,8 @@
 #     no capability or system call to reboot, mount, load modules, use raw
 #     I/O or trace; D-Bus, the systemd manager socket, SSH configuration and
 #     the MariaDB maintenance credentials are inaccessible.
+#   - the database is the test server of scripts/test_db.sh (data in RAM), not
+#     the dev instance's MariaDB.
 set -euo pipefail
 tree=$(cd "$(dirname "$0")/.." && pwd -P)
 self="scripts/$(basename "$0")"
@@ -32,6 +34,9 @@ if [ "${1:-}" = --inside ]; then
       DATABASE_URL|FUSE_FIXTURE_DB_USER|FUSE_FIXTURE_DB_PASSWORD|APP_SECRET) export "$name=$value" ;;
     esac
   done < "$CREDENTIALS_DIRECTORY/fuse-test.env"
+  # The test server (scripts/test_db.sh), whatever host the file names.
+  DATABASE_URL=$(sed -E 's#@[^@/]*/#@127.0.0.1:3307/#' <<< "$DATABASE_URL")
+  export FUSE_FIXTURE_DB_SOCKET=/run/fuse-test-db/mysqld.sock
   script=$1; shift
   exec /bin/bash "$script" "$@"
 fi
@@ -113,6 +118,7 @@ props=(
 # git ... merge), so the tree never changes under a running test.
 exec 9>/run/lock/fuse-test.lock
 flock -n 9 || { echo "test sandbox: waiting for another test run (or a merge) to finish" >&2; flock 9; }
+"$tree/scripts/test_db.sh" "$credentials"
 
 status=0
 systemd-run --wait --pipe --collect --quiet --service-type=exec --unit="$unit" "${props[@]}" "${env_args[@]}" \

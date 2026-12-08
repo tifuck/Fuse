@@ -574,7 +574,8 @@ Install the test tooling: `pip install pytest pytest-xdist pytest-timeout`.
   touches. What gets a test and how to write one: `tests/README.md`.
 - Core tests run on MariaDB only: a persistent `fuse_fixture_core_*` schema
   with the source schema's structure, emptied before each test
-  (`tests/mariadb_fixture.py`), using a dedicated MariaDB account
+  (`tests/mariadb_fixture.py`), on a test-only MariaDB in RAM
+  (`scripts/test_db.sh`), using a dedicated MariaDB account
   (`FUSE_FIXTURE_DB_USER`, default `fuse_fixture`; `FUSE_FIXTURE_DB_PASSWORD`;
   `FUSE_FIXTURE_DB_SOCKET`). The fixture prints the provisioning SQL when the
   account is missing. `tests/conftest.py` refuses connections to real schemas.

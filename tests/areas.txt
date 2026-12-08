@@ -4,6 +4,7 @@
 tests/mariadb_fixture.py         infra
 tests/conftest.py                infra
 tests/core/conftest.py           infra
+scripts/test_db.sh               infra
 tests/core/helpers.py            runs
 tests/core/*/*                   @dir
 

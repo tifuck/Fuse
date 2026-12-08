@@ -117,7 +117,13 @@ def test_a_decrypted_extra_that_is_not_an_object_is_a_data_error(fresh_db, plain
         accounts.cred_extra(db.fetchone("SELECT * FROM credentials WHERE id=?", (cred,)))
 
 
-def test_password_hashes_verify_only_the_right_password():
+@pytest.fixture
+def real_params(monkeypatch):
+    """The production cost (tests/core/conftest.py hashes cheaply)."""
+    monkeypatch.setattr(crypto, "PASSWORD_SCRYPT", (2**17, 8, 1))
+
+
+def test_password_hashes_verify_only_the_right_password(real_params):
     stored = hash_password("password12")
     assert stored != hash_password("password12")  # salted
     assert verify_password("password12", stored)
@@ -131,7 +137,7 @@ def test_password_hashes_verify_only_the_right_password():
         hash_password("x" * 257)
 
 
-def test_an_old_hash_still_signs_in_and_is_rehashed_with_the_current_params(fresh_db):
+def test_an_old_hash_still_signs_in_and_is_rehashed_with_the_current_params(fresh_db, real_params):
     from tests.core.helpers import quick_user
 
     uid = quick_user("ada@core.test")

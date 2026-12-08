@@ -35,6 +35,14 @@ Since then:
   `/root/.config/fuse-test/test.env` (provisioning: `tests/mariadb_fixture.py`).
   `.env` and `config.env` are unreadable in the sandbox. The fixture refuses
   any statement naming `fuse_dev`/`fuse_live` that is not a plain read.
+- **Own database server, in RAM.** Tests never reach the dev instance's
+  MariaDB: `scripts/test_db.sh` (run by the sandbox before every run) keeps a
+  second MariaDB, the transient unit `fuse-test-db` (port 3307, socket
+  `/run/fuse-test-db/mysqld.sock`, data in `/dev/shm`), sets the test account
+  there and refreshes its `fuse_dev`: the real one's structure and migration
+  markers, no rows. On this host's disks every CREATE TABLE costs a fsync;
+  in RAM a whole schema loads in milliseconds. A reboot empties it; the next
+  run rebuilds it.
 - **No processes.** `tests/safety.py` makes every way to start a process
   (os, posix, subprocess, pty, asyncio) raise in test processes, and every
   signal to a process the test did not start. The only exceptions are the
@@ -98,8 +106,9 @@ Since then:
   waits for it; `run_async(coro)` runs an async body and drains the run
   supervisor afterwards.
 - `wait_until` / `wait_until_async`: wait on a condition, never a sleep.
-- `quick_user()`: a bare users row, no scrypt (~80 ms saved); `make_user()` only
-  when the test signs in or needs the vault.
+- `quick_user()`: a bare users row, no password hash; `make_user()` only
+  when the test signs in or needs the vault. Password hashes use cheap scrypt
+  params in tests (`tests/core/conftest.py`).
 - App SQL goes through a SQLite-to-MariaDB translator; raw MariaDB SQL in a
   test (`information_schema`, `DATABASE()`) must use `conn.native(sql, params)`
   inside `db.tx()`, with `%s` placeholders.

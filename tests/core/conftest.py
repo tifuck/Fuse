@@ -3,7 +3,7 @@
 Ask for ``fresh_db`` in any test that touches the database, or ``fresh_db_fk``
 for one that needs the real foreign keys (cascades, ON DELETE rules). The schema is a
 persistent fuse_fixture_core_* (tests/mariadb_fixture.persistent_database), so
-a run pays ~10 s only after the dev schema changes; between tests every table
+it is rebuilt only after the dev schema changes; between tests every table
 is emptied in a few milliseconds. Core tests never use SQLite.
 """
 import asyncio
@@ -32,6 +32,18 @@ def _no_sqlite():
     sqlite3.connect = refuse
     yield
     sqlite3.connect = real
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _cheap_password_hashes():
+    """A real password hash costs ~300 ms of CPU, paid at every sign-up and
+    sign-in: tests hash with cheap params. tests/core/auth/test_crypto.py
+    checks the real ones."""
+    from app import crypto
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(crypto, "PASSWORD_SCRYPT", (2**10, 8, 1))
+        yield
 
 
 @pytest.fixture(autouse=True)
