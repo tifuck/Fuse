@@ -419,6 +419,7 @@ def test_schedules_are_private_to_their_owner(web, bob):
             ("GET", f"/schedules/{token}/fires", None),
             ("PATCH", f"/schedules/{token}", {"name": "pwned"}),
             ("POST", f"/schedules/{token}/run", None),
+            ("POST", f"/schedules/{token}/check", None),
             ("DELETE", f"/schedules/{token}", None),
         ]:
             res = web.request(method, path, json=body)
@@ -434,6 +435,22 @@ def test_schedules_are_private_to_their_owner(web, bob):
     sign_in(web, alice)
     assert web.get(f"/schedules/{item['public_id']}").status_code == 200
     assert web.patch(f"/schedules/{item['public_id']}", json={"name": "renamed"}).status_code == 200
+
+
+def test_task_drafts_are_resolved_only_by_their_owner(web, bob):
+    from app import task_proposals
+
+    alice = make_user("alice@core.test")
+    pk = chats.resolve_thread_pk(alice, chats.create_thread(alice, model="offline", tools=[])["id"])
+    draft = task_proposals.create(alice, thread_id=pk, spec={
+        "name": "nightly", "prompt": "check", "trigger": {"kind": "daily", "at": "09:00"}})["id"]
+    sign_in(web, bob)
+    for verb in ("confirm", "reject"):
+        res = web.post(f"/tasks/proposals/{draft}/{verb}", json={})
+        assert res.status_code == 404 and "nightly" not in res.text
+    assert schedules.list_schedules(alice) == [] and task_proposals.get(alice, draft)["status"] == "pending"
+    sign_in(web, alice)
+    assert web.post(f"/tasks/proposals/{draft}/confirm", json={}).json()["status"] == "saved"
 
 
 def test_api_keys_cannot_be_revoked_or_seen_by_another_account(web, alice, bob):
@@ -591,7 +608,9 @@ ISOLATED = {
     ("POST", "/a/{public_id}/delete"),
     # test_schedules_are_private_to_their_owner
     ("GET", "/schedules/{token}"), ("PATCH", "/schedules/{token}"), ("DELETE", "/schedules/{token}"),
-    ("POST", "/schedules/{token}/run"), ("GET", "/schedules/{token}/fires"),
+    ("POST", "/schedules/{token}/run"), ("GET", "/schedules/{token}/fires"), ("POST", "/schedules/{token}/check"),
+    # test_task_drafts_are_resolved_only_by_their_owner
+    ("POST", "/tasks/proposals/{proposal_id}/confirm"), ("POST", "/tasks/proposals/{proposal_id}/reject"),
     # test_api_keys_cannot_be_revoked_or_seen_by_another_account
     ("POST", "/keys/{key_id}/delete"),
     # test_user_endpoints_belong_to_their_owner

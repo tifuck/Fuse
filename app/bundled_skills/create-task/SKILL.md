@@ -15,7 +15,7 @@ A task is an unattended run that starts later: once at a time, on a repeating sc
 Ask only what the request leaves open, in one short round:
 
 1. **What each run does.** The run does not see this chat, so its prompt must stand alone.
-2. **When.** Once at a date and time, repeats (daily, weekly on chosen days, every N minutes, cron), or on an event.
+2. **When.** Once at a date and time, repeats (daily, weekly on chosen days, every N minutes, cron), or on an event. Times are in the user's time zone: ask for it if this chat does not show it, and pass it as `trigger.timezone`.
 3. **For an event:** which connector can see it, and the cheapest read-only check command that prints something decisive (`grep -c ERROR /var/log/app.log`, `systemctl is-active app`). No side effects.
    - Condition: `match` or `no_match` (a regex on the output), `changed` (output differs from the last check), `exit_zero` or `exit_nonzero`.
    - How often to check, and a cooldown between runs it starts.
