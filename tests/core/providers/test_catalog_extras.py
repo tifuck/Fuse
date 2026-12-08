@@ -123,6 +123,8 @@ def test_the_probe_of_a_compatible_server_checks_reach_models_and_one_tiny_chat(
     ("gemini/gemini-2.5-pro", "gemini", "Gemini 2.5 Pro"),
     ("together/meta-llama/Llama-3.3-70B", "together", "Llama 3.3 70B"),
     ("opencode-zen/glm-5.3", "opencode_zen", "GLM 5.3"),
+    ("ep/arctic-llama-cpp/qwen4-35b-mac-cluster", "endpoint", "Qwen4 35B Mac Cluster"),
+    ("ep/arctic-llama-cpp/Ornith/ornith-1.5-35b-b450-3gpu", "endpoint", "Ornith 1.5 35B B450 3gpu"),
     # Unchanged for providers that predate them.
     ("gpt-5.5", "chatgpt", "GPT 5.5"),
     ("glm-5.3", "zai", "GLM 5.3"),
