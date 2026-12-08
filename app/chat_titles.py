@@ -443,7 +443,7 @@ def parse_generated_recap(raw: str) -> str:
     # costs a retry 30s later).
     text = " ".join(re.split(r"(?<=[.!?])\s+(?=\S)", text)[:2])
     lowered = text.lower()
-    # Models asked for "under 30 words" often land a little over; 300
+    # Models asked for "under 20 words" often land a little over; 300
     # characters is the display bound.
     if not text or len(text) > 300 or len(text.split()) > 50 or lowered.startswith((
         "i cannot", "i can't", "i am unable", "i'm unable", "sorry", "as an ai",

@@ -114,6 +114,8 @@ NEXT_SYSTEM = (
 # Reasoning models spend part of this budget before writing the title;
 # a cap this low used to leave nothing but reasoning tokens (empty content).
 TITLE_MAX_TOKENS = 256
+# The recap-and-suggestions JSON carries a recap and up to three replies.
+NEXT_MAX_TOKENS = 512
 
 def _clip(value, limit: int) -> str:
     if not isinstance(value, str):

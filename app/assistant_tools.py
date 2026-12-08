@@ -12,7 +12,7 @@ import asyncio
 import json
 import re
 
-from . import assistant, assistant_actions, assistant_brain, assistant_memory, chat_threads, chat_tx, db
+from . import assistant, assistant_actions, assistant_brain, assistant_memory, chat_questions, chat_threads, chat_tx, db
 from .chat_tools import ASSISTANT_TOOL_IDS as TOOL_NAMES
 
 # The level each tool needs (assistant_brain.top_level decides what is offered).
@@ -243,14 +243,11 @@ def _persist_taint(run_id) -> None:
 
 
 def _ask_user(user_id: int, settings: dict, args: dict) -> tuple[str, dict]:
-    question = " ".join(str(args.get("question") or "").split())
-    options = args.get("options")
-    if not question or len(question) > QUESTION_MAX:
-        return _error("ask_user", f"question must be 1 to {QUESTION_MAX} characters")
-    if not isinstance(options, list) or not 2 <= len(options) <= 4 or not all(
-            isinstance(o, str) and o.strip() and len(o.strip()) <= OPTION_MAX and len(o.split()) <= 5 for o in options):
-        return _error("ask_user", f"options must be 2 to 4 short answers, each at most 5 words and {OPTION_MAX} characters")
-    options = [" ".join(o.split()) for o in options]
+    # The same rules as a chat's closing question (app/chat_questions.py).
+    found = chat_questions.validate(args)
+    if isinstance(found, str):
+        return _error("ask_user", found)
+    question, options = found
     card = {"question": question, "options": options, "chat": None}
     if args.get("chat"):
         try:

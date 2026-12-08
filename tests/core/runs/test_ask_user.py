@@ -136,3 +136,24 @@ def test_ask_user_trace_recovery_and_handoff_keep_question_and_options(fresh_db)
     assert args["question"] == ASK["question"] and args["options"] == ASK["options"]
     handoff = context_compact.handoff_message_text(msg)
     assert ASK["question"] in handoff and "Fix them too" in handoff and "Leave them" in handoff
+
+
+def test_ask_user_held_for_its_reply_and_overtaken_by_a_message_tells_the_model(fresh_db, monkeypatch):
+    uid = quick_user()
+    calls = {"n": 0}
+    real_close = chat_store.close_steer_window
+
+    def close_once(run_id):
+        calls["n"] += 1
+        return False if calls["n"] == 1 else real_close(run_id)
+
+    monkeypatch.setattr(chat_store, "close_steer_window", close_once)
+    call_only = tool_call_frames([("c1", "ask_user", ASK)])
+    with fake_provider(call_only, text_frames("Fixed it."), text_frames("Continuing with your note.")) as provider:
+        thread_id, run = run_async(run_turn(uid, "fix it"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 3
+    tool_msg = next(m for m in provider.bodies[2]["messages"] if m.get("role") == "tool")
+    assert "new message" in tool_msg["content"]
+    assert not chats.get_thread(uid, thread_id)["messages"][-1]["tools"][-1].get("ends_turn")
+    assert _questions(uid) == []

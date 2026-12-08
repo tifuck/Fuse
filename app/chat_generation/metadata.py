@@ -18,7 +18,7 @@ from fastapi import HTTPException, Request
 
 from .. import chats
 from .. import context_compact as ctxmod
-from ..chat_prompts import TITLE_MAX_TOKENS
+from ..chat_prompts import NEXT_MAX_TOKENS, TITLE_MAX_TOKENS
 from ..config import settings
 from ..proxy import scrub_secrets
 
@@ -159,7 +159,7 @@ async def metadata_once(request, user, model, text, system, limit, parser, *, co
             {"role": "user", "content": prompt},
         ],
         "stream": False,
-        "max_tokens": TITLE_MAX_TOKENS,
+        "max_tokens": NEXT_MAX_TOKENS if parser is chats.parse_generated_next else TITLE_MAX_TOKENS,
     }
     try:
         _user, src, upstream, requested, result = await api.invoke_chat(request, user, body, cheap_reasoning=True)

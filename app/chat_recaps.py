@@ -33,7 +33,9 @@ IDLE_SECONDS = 30
 MIN_CONTEXT_CHARS = 4000
 MIN_WORK_SECONDS = 60
 # Recap source budget: the whole chat is summarized, weighted to the latest episode.
-SOURCE_CHARS = 5970
+# With its <episode> tags and generate_next's "Recap:" line it stays within the
+# 6,000-character metadata prompt, which would otherwise cut its middle.
+SOURCE_CHARS = 5950
 EARLIER_CHARS = 2000
 MIN_EARLIER_CHARS = 900
 EARLIER_MAX_MESSAGES = 12
@@ -92,7 +94,7 @@ def _ids(conn, where: str, args) -> list[int]:
     return sorted(row["id"] for row in conn.execute(f"SELECT id FROM chat_recaps WHERE {where}", args).fetchall())
 
 
-def activity(conn, user_id: int, thread_id: int):
+def activity(conn, user_id: int, thread_id: int, manual: bool = False):
     """Called in the same transaction as start/resume/edit, before publication."""
     conn.execute("UPDATE chat_threads SET recap_epoch=recap_epoch+1 WHERE id=? AND user_id=?", (thread_id, user_id))
     row = conn.execute("SELECT recap_epoch,recap_start_id,kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
@@ -106,10 +108,11 @@ def activity(conn, user_id: int, thread_id: int):
     if row["kind"] == "assistant":
         return  # The assistant's own thread: the brief covers it, no recap call per episode.
     owner = conn.execute("SELECT chat_recaps,chat_suggestions FROM users WHERE id=?", (user_id,)).fetchone()
+    if not manual and not (owner and (owner["chat_recaps"] or owner["chat_suggestions"])):
+        return  # Nothing wants this episode: no row per turn for an account with both off.
     conn.execute("""INSERT INTO chat_recaps(user_id,thread_id,epoch,episode_id,state,next_at,updated_at)
                     VALUES(?,?,?,?,?,?,?)""",
-                 (user_id, thread_id, row["recap_epoch"], row["recap_start_id"],
-                  "pending" if owner and (owner["chat_recaps"] or owner["chat_suggestions"]) else "disabled", db.now(), db.now()))
+                 (user_id, thread_id, row["recap_epoch"], row["recap_start_id"], "pending", db.now(), db.now()))
 
 
 def disable(conn, user_id: int):
@@ -185,6 +188,9 @@ def _earlier(messages: list[dict], budget: int) -> list[str]:
     return lines
 
 
+_EPISODE_CLOSE = re.compile(r"</(?=\s*episode\b)", re.IGNORECASE)
+
+
 def _clip_tail_lines(text: str, limit: int) -> str:
     """Keep whole trailing lines within limit so a trim never starts mid-line."""
     if len(text) <= limit:
@@ -244,6 +250,8 @@ def episode(messages: list[dict], start_id: str = "") -> tuple[str, str]:
         body = "Earlier in the chat (background; condensed):\n" + earlier + "\n\nLatest work (the focus of the recap):\n" + latest
     else:
         body = latest
+    # Chat text is untrusted: it cannot close the <episode> block.
+    body = _EPISODE_CLOSE.sub(r"<\\/", body)
     return str(window[-1].get("id") or ""), "<episode>\n" + body[-SOURCE_CHARS:] + "\n</episode>"
 
 
@@ -271,18 +279,20 @@ def attach(conn, user_id: int, thread_id: int, view: dict) -> dict:
 
 def request_manual(user_id: int, thread_id: int):
     with chat_store.transaction() as conn:
-        row = conn.execute("SELECT messages FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
+        row = conn.execute("SELECT messages,kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
         if row is None:
             raise chats.ChatValidationError("Chat not found", 404)
+        if row["kind"] == "assistant":
+            raise chats.ChatValidationError("The assistant's thread has no recaps; its brief covers it", 400)
         if not _settled(conn, user_id, thread_id):
             raise chats.ChatValidationError("Wait for background work and its results to finish before requesting a recap", 409)
         messages = chats.parse_messages(row["messages"])
         anchor, source = episode(messages)
         if not anchor or not source:
             raise chats.ChatValidationError("Nothing to recap yet", 400)
-        start = next(m["id"] for m in reversed(messages) if m.get("role") == "user" and not m.get("auto"))
+        start = next(m.get("id") or "" for m in reversed(messages) if m.get("role") == "user" and not m.get("auto"))
         conn.execute("UPDATE chat_threads SET recap_start_id=? WHERE id=?", (start, thread_id))
-        activity(conn, user_id, thread_id)
+        activity(conn, user_id, thread_id, manual=True)
         conn.execute("UPDATE chat_recaps SET state='pending',manual=1 WHERE thread_id=? AND epoch=(SELECT recap_epoch FROM chat_threads WHERE id=?)",
                      (thread_id, thread_id))
     kick()
@@ -314,6 +324,13 @@ def claim(job_id: int):
         if not _settled(conn, job["user_id"], job["thread_id"]):
             conn.execute("UPDATE chat_recaps SET quiet_since='',next_at=? WHERE id=?", (later(SETTLE_RECHECK_SECONDS), job_id))
             return None
+        messages = chats.parse_messages(row["messages"])
+        last = messages[-1] if messages and messages[-1].get("role") == "assistant" else None
+        # A turn that ended on the agent's own question already has its next step
+        # (app/chat_questions.py); one that failed with no reply has none to guess.
+        if wants_next and last is not None and (chat_questions.question_of(last) or (
+                last.get("error") and not str(last.get("content") or "").strip())):
+            wants_next = False
         # An explicit /recap is already refused while busy, and a suggestion
         # that lands after the user starts typing is useless: neither waits.
         if not job["manual"] and not wants_next:
@@ -324,14 +341,10 @@ def claim(job_id: int):
             if quiet < IDLE_SECONDS:
                 conn.execute("UPDATE chat_recaps SET next_at=? WHERE id=?", (later(max(1, int(IDLE_SECONDS - quiet))), job_id))
                 return None
-        messages = chats.parse_messages(row["messages"])
         fingerprint = hashlib.sha256(chats.dump_messages(messages).encode()).hexdigest()
         messages = chat_store.settle_spawn_traces(conn, job["user_id"], messages)
         messages = chat_store.settle_command_traces(conn, job["user_id"], job["thread_id"], messages)
         anchor, source = episode(messages, job["episode_id"])
-        # A turn that ended on the agent's own question already has its next step (app/chat_questions.py).
-        if wants_next and messages and messages[-1].get("role") == "assistant" and chat_questions.question_of(messages[-1]):
-            wants_next = False
         recap = wants_recap and (job["manual"] or substantial(messages, job["episode_id"]))
         if not anchor or not source or not row["model"] or not (recap or wants_next):
             conn.execute("UPDATE chat_recaps SET state='skipped' WHERE id=?", (job_id,))
@@ -348,10 +361,11 @@ def claim(job_id: int):
                 "owner": dict(owner), "recap": recap, "next": wants_next, "request": request}
 
 
-# Suggestions the user sends with one key never name an irreversible step the
-# latest request did not ask for, whatever the summarized (untrusted) chat says.
-_RISKY = re.compile(r"\b(?:push\w*|deploy\w*|release\w*|publish\w*|delet\w*|drop\w*|wipe\w*|force\w*|reset\w*|"
-                    r"rollback|roll back|prod|production|migrat\w*|rm)\b", re.I)
+# Suggestions the user takes with one key (Tab, a tap) never name an irreversible
+# step the latest request did not ask for, whatever the summarized (untrusted) chat says.
+_RISKY = re.compile(r"\b(?:push\w*|deploy\w*|release\w*|publish\w*|delet\w*|drop(?:s|ped|ping)?|wipe\w*|force\w*|"
+                    r"reset\w*|rollback|roll back|prod|production|migrat\w*|rm|kill\w*|restart\w*|reboot\w*|"
+                    r"destroy\w*|truncat\w*|purge\w*)\b", re.I)
 
 
 def safe_next(items: list[str], request: str) -> list[str]:
@@ -385,7 +399,8 @@ def finish(job: dict, result):
             # An empty list is an answer (no clear next step), not a failure.
             text = result.get("recap", "") if job.get("recap") else ""
             suggestions = safe_next(result.get("next") or [], job.get("request", ""))
-            done = True
+            # A /recap the user asked for is the job's point: no recap text is a failure, suggestions or not.
+            done = bool(text) or not (current["manual"] and job.get("recap"))
         else:
             text = chats.parse_generated_recap(result if isinstance(result, str) else "")
             suggestions = []
