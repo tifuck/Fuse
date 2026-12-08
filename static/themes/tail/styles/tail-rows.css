@@ -469,7 +469,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-auto-reveal-inner > pre { margin: 0 !important; padding: 0.15rem 0.5rem 0.4rem var(--tl-g) !important; border: 0 !important; background: none !important; color: var(--mute) !important; font: var(--tl-fs)/1.6 var(--mono) !important; white-space: pre-wrap; overflow-wrap: anywhere; }
   & .chat-agent-note { display: block !important; margin: 0 !important; padding: 0 0.5rem 0 var(--tl-g) !important; color: var(--mute) !important; font: var(--tl-fs)/1.6 var(--mono) !important; font-weight: 400 !important; }
   & .chat-agent-note::before { content: none !important; }
-  & .chat-recap { display: block !important; max-width: 92ch; margin: 0.3rem 0 !important; padding: 0 0.5rem 0 var(--tl-g) !important; border: 0 !important; background: none !important; color: var(--mute) !important; font: var(--tl-fs)/1.6 var(--mono) !important; }
+  & .chat-recap { display: grid !important; grid-template-columns: var(--tl-g) minmax(0, 1fr); column-gap: 0; max-width: calc(92ch + var(--tl-g)); margin: 0.1rem 0 0.3rem !important; padding: 0 0.5rem 0 0 !important; border: 0 !important; background: none !important; color: var(--mute) !important; font: italic 500 var(--tl-fs)/1.6 var(--mono) !important; }
   & .chat-recap::before { content: none !important; }
   & .chat-turn.chat-deferred-message { display: block !important; min-height: 0 !important; margin: 0.4rem 0 !important; padding: 0 0 0 var(--tl-g) !important; text-align: left !important; }
 }

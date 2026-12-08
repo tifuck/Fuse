@@ -21,11 +21,14 @@
 /* The recap sits under the reply's line ("Done in 37s · 9m ago"), at the
    prose's edge and in the line's quieter colour: its body under its heading. */
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-recap {
-  display: block;
-  margin: 0.6rem 0 0.2rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.45rem;
+  margin: 0.1rem 0 0.3rem;
   color: var(--dk-mute, var(--mute));
-  font: 400 calc(0.8625rem * var(--chat-text-scale, 1))/1.6 var(--sans);
+  font: italic 500 calc(0.8625rem * var(--chat-text-scale, 1))/1.6 var(--sans);
 }
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-recap-icon { width: 0.75rem; height: 1lh; opacity: 0.8; }
 
 /* Suggested reply: the composer's placeholder is the suggestion; this Tab
    button takes it (the key for touch, a hint elsewhere). */

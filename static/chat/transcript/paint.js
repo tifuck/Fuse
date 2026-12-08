@@ -492,8 +492,8 @@ export function createPaint(ctx) {
     for (const article of target ? [target] : S.log.children) {
       const text = byAnchor.get(article.dataset.messageId);
       // A theme may give the recap a home in the reply ([data-recap-home], a
-      // child or grandchild); else the article's end. Both go above the reply's footer
-      // ([data-foot]), which closes the turn.
+      // child or grandchild); else the article's end. The card goes above the
+      // reply's footer ([data-foot]), the recap right under it.
       let home = article;
       for (const child of article.children) {
         const found = child.hasAttribute("data-recap-home") ? child : childWith(child, "data-recap-home");
@@ -513,7 +513,8 @@ export function createPaint(ctx) {
       if (node?.dataset.text !== text) {
         const fresh = fromHtml(ui.recapHtml(text));
         fresh.dataset.text = text;
-        if (node) node.replaceWith(fresh); else home.insertBefore(fresh, childWith(home, "data-recap-next") || childWith(home, "data-foot"));
+        const foot = childWith(home, "data-foot");
+        if (node) node.replaceWith(fresh); else if (foot) foot.after(fresh); else home.append(fresh);
       }
     }
     if (!target) syncSuggestion();

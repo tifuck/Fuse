@@ -23,7 +23,7 @@ export function create(deps) {
   }
 
   function recapHtml(text) {
-    return `<p class="chat-recap" aria-label="Work recap" data-recap><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
+    return `<p class="chat-recap" aria-label="Work recap" data-recap><svg class="chat-recap-icon" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2 7.5c0-2.5 1-4 2.8-4.5M2 7.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0M6.6 7.5c0-2.5 1-4 2.8-4.5M6.6 7.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
   }
 
   // Suggested replies, or the agent's own question and its answers
