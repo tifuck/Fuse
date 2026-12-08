@@ -605,19 +605,23 @@ class Output:
                             else:
                                 perms.append(clean[0])
                         return
-                    rec = {
-                        "id": ident,
-                        "kind": "skill_save",
-                        "status": event.get("status") if event.get("status") in ("pending", "saved", "rejected", "expired", "error") else "pending",
-                        "slug": str(event.get("slug") or "")[:64],
-                        "description": str(event.get("description") or "")[:1024],
-                        "overwrite": bool(event.get("overwrite")),
-                        "enable": bool(event.get("enable", True)),
-                        "files": [str(n)[:200] for n in (event.get("files") or []) if isinstance(n, str)][:50],
-                        "origin_existing": str(event.get("origin_existing") or "")[:40],
-                    }
-                    if event.get("error"):
-                        rec["error"] = str(event.get("error"))[:400]
+                    if str(event.get("kind") or "") == "task_save":
+                        # The card's flat fields; _parse_permissions keeps those it knows, capped.
+                        rec = {**{k: v for k, v in event.items() if k != "event"}, "id": ident}
+                    else:
+                        rec = {
+                            "id": ident,
+                            "kind": "skill_save",
+                            "status": event.get("status") if event.get("status") in ("pending", "saved", "rejected", "expired", "error") else "pending",
+                            "slug": str(event.get("slug") or "")[:64],
+                            "description": str(event.get("description") or "")[:1024],
+                            "overwrite": bool(event.get("overwrite")),
+                            "enable": bool(event.get("enable", True)),
+                            "files": [str(n)[:200] for n in (event.get("files") or []) if isinstance(n, str)][:50],
+                            "origin_existing": str(event.get("origin_existing") or "")[:40],
+                        }
+                        if event.get("error"):
+                            rec["error"] = str(event.get("error"))[:400]
                     perms = msg.setdefault("permissions", [])
                     old = next((p for p in perms if p.get("id") == ident), None)
                     clean = chats._parse_permissions([rec])
