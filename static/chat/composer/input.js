@@ -50,9 +50,10 @@ export function createInput(ctx) {
     const top = Math.min(box ? box.getBoundingClientRect().top : b.top, ...lids.map((el) => el.getBoundingClientRect().top)) - 6;
     menu.style.maxHeight = Math.max(200, Math.min(maxHeight, Math.round(top - 48))) + "px";
     // Room is the transcript's column, not the window: a side pane (an
-    // artifact, the inspector) is not room.
+    // artifact, the inspector) is not room. A subagent's view hides the
+    // main transcript (zero width), so the composer's own box is the column.
     const vw = document.documentElement.clientWidth;
-    const col = S.thread?.getBoundingClientRect();
+    const col = (S.thread?.offsetWidth ? S.thread : box)?.getBoundingClientRect();
     const lo = Math.max(gutter, col ? col.left + gutter : 0);
     const hi = Math.min(vw - gutter, col ? col.right - gutter : vw);
     menu.style.maxWidth = "";

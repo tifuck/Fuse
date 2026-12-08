@@ -179,7 +179,8 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   - needs: pending permission asks (`status='pending' AND expires_at>now`),
     failed or interrupted latest root runs of open chats, held queue items
     (one item per chat), failed enabled schedules, open notices,
-    finished-and-unread open chats.
+    open questions (a chat's closing ask_user, newer than 14 days; that chat
+    is not listed as unread too), finished-and-unread open chats.
   - moving: active root runs (with their live subagent count), live
     subagents whose root finished, background commands.
   - each item: `{kind, thread_id, public_id, project, title, detail, at, actions, ref}`.
@@ -193,6 +194,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | ask | ask id | allow, deny, open |
     | failed | run id | resume, open (interrupted); open (failed) |
     | schedule | schedule public id | open |
+    | question | null | dismiss, open; `options` holds its answers |
     | unread | null | open |
     | held | null | send, open |
     | notice | notice id | dismiss, open |
@@ -201,17 +203,18 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | command | job id | open |
 
     `open` is left out when the item has no chat.
-  Ordered: asks, failures (runs, schedules), questions (reserved for the
-  brain), unread, the rest; newest first within each. Each list capped (50).
+  Ordered: asks, failures (runs, schedules), questions (chats' closing
+  questions, see Questions), unread, the rest; newest first within each. Each list capped (50).
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
   401 when signed out, errors are `{"detail": "..."}` with 422, 404 or 400):
   - `GET /assistant` renders `assistant.html` with `assistant_config`
-    `{profile, board, thread, model, models, csrf, speech}` (as
-    `/assistant/state` plus the models the user can pick, the CSRF token and
-    whether speech to text is on, the chat page's rule). `models` is
+    `{profile, board, thread, model, models, csrf}` (as
+    `/assistant/state` plus the models the user can pick and the CSRF token). `models` is
     `[{type, title, models: [{id, name}]}]`, one group per provider, from the
     same source as `/chat`'s picker (`_models_page_families`).
     Page markup is wave 2's.
+  - `POST /assistant/questions/{public_id}/dismiss` drops that chat's open
+    question (404 when it has none) without a turn; the board updates.
   - `GET /start` (the web app manifest's `start_url`) redirects (303) a
     signed-in user to `/assistant`, or to `/chat` when `open_on` is `chat`;
     signed out, to `/login?next=/start`.
@@ -242,9 +245,11 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   clear`), linking to `/assistant`. "Need you" counts the board's needs but
   unread chats and notices, as the page's tags do.
 - **Header toggle.** At the end of the header (`[data-chat-bar]`) in every
-  view: the avatar, the name and one count (`entryView`'s `badge`: what
-  waits in amber, else what runs), edged amber while something needs the
-  user; a phone (640 px and under) keeps the avatar and the count. The
+  view: the avatar and the name, with one count in a small bubble on the
+  avatar's corner (`entryView`'s `badge`: what waits in amber, else what
+  runs in the accent; the full status is the toggle's label), edged amber
+  while something needs the user; a phone (640 px and under) keeps the
+  avatar and its bubble. The
   assistant page puts its way back ("Back to chat", "Chats" when the tab
   came from no chat) in the same spot with the same height and shape, so
   one place flips between the two pages.
@@ -257,7 +262,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   working while chats run, sleeping in quiet hours, else idle.
 - **Keys.** Ctrl/Cmd+J opens `/assistant` from a chat. The chat page keeps
   where it was in sessionStorage (`fuse.assistant.from`); on `/assistant`,
-  Ctrl/Cmd+J, Esc on the brief (with an empty composer) and the top bar's
+  Ctrl/Cmd+J, Esc and the top bar's
   way back go there (else `/chat`).
 - **Hidden thread.** The `/chat` sidebar drops `thread.updated` events of
   `kind: "assistant"` (the server keeps sending them: `/assistant` follows
@@ -409,11 +414,41 @@ The assistant is a relay and a steward, not a second user.
   GET regenerates) and written by one call on the assistant's default model.
 - Unattended wakes of the assistant (proactive messages) are not built yet.
 
+## Questions
+
+A chat's next step, written by its agent (`app/chat_questions.py`).
+
+- **Tool.** Every main chat (not subagents, not the assistant's thread, which
+  has its own `ask_user`) is offered `ask_user` `{question (<=200),
+  options (2-4, each <=60)}`, search on or off; it is a direct tool, not a
+  `run_code` helper. Its description limits it to the last step of a turn
+  with a real decision for the user, with a declining option.
+- **It ends the turn.** Alone in its step and valid, it ends the run after
+  the tool round: no further model round, whatever the model would write
+  (`chat_runtime`; its trace gets `ends_turn`). A message the user sent
+  meanwhile wins: the round goes on and there is no question. Sharing its
+  step, it is refused (`not_alone`) and the turn goes on.
+- **One per chat.** `chat_questions` keeps the chat's one open question for
+  the board: `finish_run` of a completed root turn writes it (or clears it
+  when the turn did not end on one), starting any turn and editing the
+  transcript remove it, a dismiss deletes it, the thread's deletion cascades.
+  The board shows it for open chats, newer than 14 days.
+- **In the chat** (all three views): the latest reply's question is a card
+  (`nextHtml(items, question)`) whose answers fill the composer, the first
+  also its gray text (Tab); its tool row is not drawn. An earlier reply's
+  question stays as one "Asked" line (`askedHtml`).
+- **On the board**: a Waiting card with the chat and project, the question
+  and its answers. An answer saves the chat's draft (`PUT /chat/drafts`) and
+  opens the chat, where the user sends it; Open, Later and Dismiss as usual.
+- **Suggested replies** (`chat_recaps`, opt-in) are the fallback next step:
+  generated only for a turn that did not end on a question, shown only in
+  the chat, never on the board.
+
 ## Page (wave 2)
 
-- `/assistant`, mobile first, also desktop. One layout in every view: a
-  top bar (Chats, the name and status tags, Settings on the right), the
-  overview, and the conversation with the composer under it.
+- `/assistant`, mobile first, also desktop: a dashboard with no
+  conversation. One layout in every view: a top bar (Chats, the name, a
+  connection problem if any, Settings on the right) over the overview.
   - **Overview:** the brief (avatar, greeting, a short written summary since
     the last visit), an at-a-glance strip with one count per panel (Waiting,
     Failed, Running, Finished; a tap brings the panel into view), then the
@@ -422,18 +457,12 @@ The assistant is a relay and a steward, not a second user.
     subagents, background commands; hold to stop), Finished, Notices.
     Waiting on you and Running always show, with an empty line; the others
     only when they hold something.
-  - **Wide (960 px and up):** the overview on the left (panels in a grid,
-    Waiting on you across the top), the conversation as a column on the
-    right with its own header (the model, a tap opens the Model page) and the
-    composer, both always in view; sending does not fold anything.
-  - **Phone (under 960 px):** an Overview / Conversation tab bar under the
-    top bar (Overview carries the waiting count) picks what fills the space
-    between the bar and the composer; pulling down in the conversation goes
-    back too. Sending from the overview folds it into the thread (view
-    transition: avatar to header, brief to a bubble where the talk picks up,
-    Waiting on you to the Overview tab); a plain tab switch adds no bubble.
-    The overview, the tab bar and the composer share one edge
-    (`--a-gut`), in line with the name in the top bar.
+  - **Wide (960 px and up):** the panels in a grid, Waiting on you across
+    the top.
+  - The assistant's thread stays behind the page: its open question and
+    proposals show as waiting cards, and a question's option is sent to the
+    thread as the user's turn (with the assistant's model; none set opens
+    Settings on its Model page).
 - First open runs setup (skippable, under a minute, one screen each):
   1. Meet: the random avatar and name; rename, shuffle, or keep.
   2. Look: style, animal, colours, accessory (big grid, live preview).
@@ -442,25 +471,16 @@ The assistant is a relay and a steward, not a second user.
   5. Features: brief, notifications, answer permission asks (off), memory.
   6. Done: lands on the brief.
   All of it stays editable from the page's settings sheet.
-- **Model.** Every turn the page starts sends `model` (the config's or
-  state's `model`; a steer does not, it joins the running turn). With no
-  model at all the page sends nothing: it says "Pick a model for <name> in
-  Settings" and opens the settings sheet on its Model page. That page lists
-  `models` by provider as radio choices (with a filter above more than 12)
-  and saves a pick at once with `PATCH /assistant/profile {model}`.
 - Thumb-first: 44 px targets on touch, every card's actions as visible
   buttons (its own on the left; Open and Later on the right), hold to
-  confirm anything destructive, hold the mic to talk.
+  confirm anything destructive.
 - Drawn in the user's chat view. `assistant.css` holds the layout and reads
   the view's font and palette; its size and shape tokens (`--a-r-*`,
-  `--a-fs`, `--a-ctl`, `--a-bar-h`, `--a-talk-w`, `--a-talk-bg`,
-  `--a-panel-bg`, …) default to Desktop's, and each view's
+  `--a-fs`, `--a-ctl`, `--a-bar-h`, `--a-panel-bg`, …) default to Desktop's, and each view's
   `static/themes/<id>/styles/assistant-page.css` retunes them and adds its
   own touches, never moving a control: Console square, flat hairline boxes
-  with bracketed counts, prompt bands and bulleted replies; Tail raised
-  boxes with tick marks, prompt bars and a status bar under the prompt;
-  Desktop rounded panels, the "Chats / name" breadcrumb and the
-  conversation tinted like the chat's inspector. The top bar is the chat's
+  with bracketed counts; Tail raised boxes with tick marks; Desktop rounded
+  panels and the "Chats / name" breadcrumb. The top bar is the chat's
   height, so the two line up.
 - From a chat and back: a cross-document view transition
   (`static/assistant/page-transition.css`, opted into by both pages and

@@ -15,7 +15,7 @@
 {#- The module graph in one round trip, and no first frame before main.js has
     drawn the page: it arrives whole (and the view transition from a chat
     captures it drawn). -#}
-{%- for mod in ['assistant/avatar/render.js', 'assistant/avatar/models.js', 'assistant/app/state.js', 'assistant/app/net.js', 'assistant/app/stream.js', 'assistant/app/md.js', 'assistant/app/cards.js', 'assistant/app/thread.js', 'assistant/app/composer.js', 'assistant/app/controls.js', 'assistant/app/live.js', 'assistant/label.js', 'chat/assistant-core.js', 'chat/markdown.js'] %}
+{%- for mod in ['assistant/avatar/render.js', 'assistant/avatar/models.js', 'assistant/app/state.js', 'assistant/app/net.js', 'assistant/app/stream.js', 'assistant/app/md.js', 'assistant/app/cards.js', 'assistant/app/controls.js', 'assistant/app/live.js', 'assistant/label.js', 'chat/assistant-core.js', 'chat/markdown.js'] %}
 <link rel="modulepreload" href="{{ asset(mod) }}">
 {%- endfor %}
 <script type="module" src="{{ asset('assistant/app/main.js') }}" blocking="render"></script>

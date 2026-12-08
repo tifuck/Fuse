@@ -1,6 +1,5 @@
-// Touch and pointer controls for the assistant page: hold to confirm, pull
-// down for the brief, haptics, the toast, the keyboard-aware viewport and the
-// brief/thread view transition.
+// Touch and pointer controls for the assistant page: hold to confirm,
+// haptics, the toast and the keyboard-aware viewport.
 
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -67,51 +66,6 @@ export function holdable(btn, { ms = 900, onDone, onTap }) {
   });
 }
 
-// Pull down at the top of the scroller (touch), or keep scrolling up past
-// it (wheel), to call onPull.
-export function pullable(scroller, hint, { enabled, onPull }) {
-  let y0 = null, dy = 0, wheel = 0, wheelTimer = 0;
-  const show = (p) => {
-    hint.style.setProperty("--pull", String(Math.min(1, p)));
-    hint.classList.toggle("is-on", p > 0.05);
-    hint.classList.toggle("is-ready", p >= 1);
-  };
-  scroller.addEventListener("touchstart", (e) => {
-    if (enabled() && scroller.scrollTop <= 0) {
-      y0 = e.touches[0].clientY;
-      dy = 0;
-    }
-  }, { passive: true });
-  scroller.addEventListener("touchmove", (e) => {
-    if (y0 === null) return;
-    dy = e.touches[0].clientY - y0;
-    if (dy < 0 || scroller.scrollTop > 0) {
-      show(0);
-      return;
-    }
-    const was = dy >= 80;
-    show(dy / 80);
-    if (!was && dy >= 80) buzz(6);
-  }, { passive: true });
-  scroller.addEventListener("touchend", () => {
-    if (y0 !== null && dy >= 80 && scroller.scrollTop <= 0) onPull();
-    y0 = null;
-    dy = 0;
-    show(0);
-  });
-  scroller.addEventListener("wheel", (e) => {
-    if (!enabled() || scroller.scrollTop > 0 || e.deltaY >= 0) return;
-    wheel += -e.deltaY;
-    show(wheel / 420);
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => {
-      if (wheel >= 420) onPull();
-      wheel = 0;
-      show(0);
-    }, 220);
-  }, { passive: true });
-}
-
 // The toast: one line, an optional action, gone after a moment.
 export function createToast(el) {
   let timer = 0;
@@ -137,8 +91,8 @@ export function createToast(el) {
   };
 }
 
-// The page fills the visual viewport, so the composer rides above an
-// on-screen keyboard (iOS keeps the layout viewport and scrolls it).
+// The page fills the visual viewport (iOS keeps the layout viewport and
+// scrolls it under an on-screen keyboard).
 export function fitViewport(root) {
   const vv = window.visualViewport;
   if (!vv) return;
@@ -150,48 +104,4 @@ export function fitViewport(root) {
   vv.addEventListener("resize", fit);
   vv.addEventListener("scroll", fit);
   fit();
-}
-
-// The brief/thread morph: elements named before change into those named
-// after (apply returns their pairs). A crossfade without the API, nothing
-// with reduced motion.
-const named = new Set();
-function name(pairs) {
-  for (const [el, n] of pairs) {
-    if (!el) continue;
-    el.style.viewTransitionName = n;
-    named.add(el);
-  }
-}
-function unname() {
-  for (const el of named) el.style.viewTransitionName = "";
-  named.clear();
-}
-
-export function morph(root, before, apply) {
-  if (reducedMotion()) {
-    apply();
-    return Promise.resolve();
-  }
-  if (!document.startViewTransition) {
-    root.classList.remove("is-fading");
-    void root.offsetWidth;
-    root.classList.add("is-fading");
-    return new Promise((resolve) => setTimeout(() => {
-      apply();
-      setTimeout(() => root.classList.remove("is-fading"), 260);
-      resolve();
-    }, 150));
-  }
-  unname();
-  name(before);
-  root.classList.add("is-morphing");
-  const vt = document.startViewTransition(() => {
-    unname();
-    name(apply() || []);
-  });
-  return vt.finished.catch(() => {}).finally(() => {
-    unname();
-    root.classList.remove("is-morphing");
-  });
 }

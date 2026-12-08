@@ -99,6 +99,8 @@ EnvironmentFile=$FUSE_HOME/.env
 ExecStart=$FUSE_HOME/start.sh
 Restart=on-failure
 RestartSec=3
+# 78: scripts/upgrade_db.py refused a change a restart cannot fix.
+RestartPreventExitStatus=78
 TimeoutStopSec=20
 StandardOutput=journal
 StandardError=journal
@@ -423,7 +425,7 @@ if [ -n "$DB_URL_ARG" ]; then
 elif [ -z "$(env_db_url)" ]; then
   provision_local_mariadb
 fi
-venv/bin/python -m scripts.init_db
+venv/bin/python -m scripts.upgrade_db
 
 say "Step 5/8: TLS certificate"
 if [ -f certs/server.crt ] && [ -f certs/server.key ]; then

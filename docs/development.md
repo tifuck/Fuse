@@ -20,7 +20,7 @@ build: Jinja templates and plain JS/CSS are served as-is.
 | `templates/`, `static/` | Pages and assets. Chat UI: runtime in `static/chat.js` + `static/chat/`; each theme (`console`, `tail`, `desktop`) owns all /chat markup and styles in `static/themes/<t>/` + `templates/themes/<t>/`. Vendored code: `static/vendor/`, `static/dict/`. Wallpaper scenes: `static/backdrops/` (`docs/wallpapers.md`). |
 | `scripts/` | Operational scripts (database backup, schema dump/init, tool-failure review, usage rollup rebuild) and the test runners (`test.sh`, `test_sandbox.sh`). |
 | `scripts/qa/` | Dev-only QA harness, never released: the QA browser (`shot.mjs`), harness evals (`evals.py`, `tool_choice.py`), run_code usage counts (`run_code_usage.py`) and the QA login's seeded chats (`dev_qa_account.py`). |
-| `scripts/sql/` | `schema.sql` (the empty schema fresh installs load) and dated migrations not yet applied everywhere. |
+| `scripts/sql/` | `schema.sql` (the schema every start brings the database to, `scripts/upgrade_db.py`), `upgrades.py` (the changes adding cannot make: steps and cleanups) and dated migrations production's updater still applies. |
 | `tests/` | `tests/core` (pytest, one folder per area), `tests/js` (Node unit suites, `*.test.cjs`); see `tests/README.md`. The UI has no automated tests: it is checked with screenshots. |
 | `docs/` | This guide, `wallpapers.md` (custom backdrops), `themes/` (Tail and Desktop view specs) and `screenshots/` (README images). |
 | `fuse-desktop/` | Electron wrapper around the site (no app logic). One build for every server: it asks for the server on first launch (Change server on the sign-in page) and updates from GitHub Releases. A new `package.json` version on `main` makes `.github/workflows/desktop.yml` build and publish release `vX.Y.Z`. `npm run dist` builds locally; `FUSE_URL` (or `site.json` `url`) opens a server first, `FUSE_APP_ID` (repository variable in CI) must stay the released app id. It renders on the GPU on every platform; Use hardware acceleration (Appearance, or right-click an empty spot; restart) turns that off in `<userData>/rendering.json`, as do repeated GPU process crashes, and `FUSE_DISABLE_GPU=1` or `--disable-gpu` for one launch. |
@@ -577,16 +577,32 @@ Install the test tooling: `pip install pytest pytest-xdist pytest-timeout`.
 
 ## Schema changes
 
-Write a dated, idempotent migration in `scripts/sql/`, apply it to each
-database (`mariadb <database> < scripts/sql/<file>.sql`), then regenerate `scripts/sql/schema.sql` with
-`scripts/dump_schema.sh` (`tests/core/schema/test_fresh_install.py` fails while
-it is stale). Delete the dated file once every deployment has it.
+The database follows the code on its own: `start.sh` runs
+`scripts/upgrade_db.py` before every start (its docstring has the phases and
+the safety rules; `--plan` prints what a start would do and changes nothing).
+An empty database gets `schema.sql`; an existing one gets what it lacks.
 
-Within one file, additive statements (`CREATE`, `ADD COLUMN`) come before
-destructive ones (`DROP`, `RENAME`, `TRUNCATE`, `ALTER … DROP|CHANGE|MODIFY`).
-An updater holds the destructive ones back until the new code is healthy, so
-it refuses a file that adds after it drops. Drop only what no chat or user
-still needs.
+1. Apply the change to `fuse_dev` and regenerate `scripts/sql/schema.sql` with
+   `scripts/dump_schema.sh` (`tests/core/schema/test_fresh_install.py` fails
+   while it is stale). A new column has a default or allows NULL: the previous
+   release keeps running on the new schema during an update and after a
+   rollback.
+2. Additions (tables, columns, indexes, unique keys, foreign keys) need nothing
+   more: a start adds what `schema.sql` names and the database lacks, online.
+3. Anything else is a step appended to `STEPS` in `scripts/sql/upgrades.py`:
+   filling a new column from old rows, a generated or invisible column, a type
+   change, rows to delete before a unique key or foreign key. `needed()` tests
+   the schema as it was before the change (never data); `run()` is
+   rerunnable and never drops, renames or narrows what the previous release
+   uses. Cover it in `tests/core/schema/test_upgrade_db.py`.
+4. When the code stops using a table, column or index, bump `GENERATION` and
+   add a `Cleanup` with that generation as `since`: a start drops it once
+   the release a rollback would restart is recorded healthy without it.
+
+A change MariaDB cannot make online on a table over 64 MB stops the start
+(exit 78) unless `FUSE_ALLOW_BLOCKING_DDL=1`; on the big tables (`chat_*`,
+`command_jobs`, `usage_events`) do it in code instead. Supported: MariaDB 10.5
+and newer.
 
 ## Connector releases
 

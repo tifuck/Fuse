@@ -1,8 +1,7 @@
 #!/bin/sh
-# Container start: create Fuse's tables on first boot, make a self-signed
-# certificate if none is mounted, then run the server.
+# Container start: make a self-signed certificate if none is mounted, then run
+# the server (start.sh creates or upgrades the database first).
 set -e
-python -m scripts.init_db
 if [ ! -f certs/server.crt ] || [ ! -f certs/server.key ]; then
   mkdir -p certs
   openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \

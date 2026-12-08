@@ -14,6 +14,13 @@ function whenIdle(fn) {
 const DISCLOSURE_STORE = "fuse.chat.disclosures.v1";
 
 function assistantSegments(msg) {
+  // A closing ask_user is the reply's question card (paintRecaps), not a row.
+  const asked = new Set((msg.tools || []).filter((t) => t && t.name === "ask_user" && t.ends_turn).map((t) => t.id));
+  const parts = segmentsOf(msg);
+  return asked.size ? parts.filter((part) => !(part && part.type === "tool" && asked.has(part.id))) : parts;
+}
+
+function segmentsOf(msg) {
   if (Array.isArray(msg.segments)) return msg.segments;
   const legacy = [];
   if (msg.reasoning) legacy.push({ type: "reasoning", text: msg.reasoning });
@@ -400,10 +407,27 @@ export function createPaint(ctx) {
     syncSuggestion();
   }
 
-    // Suggested replies (app/chat_recaps.py): the latest reply's only, and
-  // only while the account wants them.
+    // The agent's closing question (app/chat_questions.py): {question, options}
+  // when this reply's turn ended on ask_user, else null.
+  function questionOf(msg) {
+    const tools = Array.isArray(msg?.tools) ? msg.tools.filter((t) => t && !t.parent) : [];
+    const last = tools[tools.length - 1];
+    if (!last || last.name !== "ask_user" || last.status !== "done" || !last.ends_turn) return null;
+    const options = Array.isArray(last.options) ? last.options.map(String).filter(Boolean) : [];
+    return last.question && options.length ? { question: String(last.question), options } : null;
+  }
+
+    function currentQuestion() {
+    const last = S.messages[S.messages.length - 1];
+    return last?.role === "assistant" ? questionOf(last) : null;
+  }
+
+    // The latest reply's next steps: the agent's own answers when it asked,
+  // else the suggested replies (app/chat_recaps.py) while the account wants them.
   function currentSuggestions() {
     const last = S.messages[S.messages.length - 1];
+    const question = currentQuestion();
+    if (question) return question.options;
     if (!S.suggestionsEnabled || last?.role !== "assistant") return [];
     const row = S.threadRecaps.find(item => String(item.anchor_id) === String(last.id));
     return Array.isArray(row?.next) ? row.next : [];
@@ -449,7 +473,13 @@ export function createPaint(ctx) {
     const byAnchor = new Map(S.threadRecaps.map(row => [String(row.anchor_id), String(row.text || "")]));
     const next = currentSuggestions();
     const nextAnchor = next.length ? String(S.messages[S.messages.length - 1].id) : "";
-    const nextHtml = next.length && ui.nextHtml ? ui.nextHtml(next) : "";
+    const nextHtml = next.length && ui.nextHtml ? ui.nextHtml(next, currentQuestion()) : "";
+    // An earlier reply that ended on a question keeps it as one quiet line.
+    const asked = new Map();
+    if (ui.askedHtml) for (const msg of S.messages) {
+      const found = msg.role === "assistant" && String(msg.id) !== nextAnchor && questionOf(msg);
+      if (found) asked.set(String(msg.id), ui.askedHtml(found.question));
+    }
     for (const article of target ? [target] : S.log.children) {
       const text = byAnchor.get(article.dataset.messageId);
       // A theme may give the recap a home in the reply ([data-recap-home], a
@@ -462,7 +492,7 @@ export function createPaint(ctx) {
       let node = childWith(home, "data-recap");
       const card = childWith(home, "data-recap-next");
       const deferred = article.hasAttribute("data-deferred-message");
-      const cardHtml = !deferred && article.dataset.messageId === nextAnchor ? nextHtml : "";
+      const cardHtml = deferred ? "" : article.dataset.messageId === nextAnchor ? nextHtml : asked.get(article.dataset.messageId) || "";
       if (!cardHtml) card?.remove();
       else if (card?.dataset.html !== cardHtml) {
         const fresh = fromHtml(cardHtml);

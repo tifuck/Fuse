@@ -10,8 +10,8 @@ export const FROM_KEY = "fuse.assistant.from";
 
 // {name, status, state, needs, badge}: "2 need you, 3 running", else what is
 // ready, else "All clear"; the avatar's state as the page draws it; badge is
-// the header toggle's one count ({n, tone, word}: what waits, else what
-// runs), or null.
+// the count on the header toggle's avatar ({n, tone, word}: what waits, else
+// what runs), or null.
 export function entryView(profile, board, now = new Date()) {
   const c = tagCounts(board?.needs || [], board?.moving || []);
   const parts = [];

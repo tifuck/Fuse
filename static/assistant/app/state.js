@@ -94,6 +94,7 @@ export function actionRequest(item, action) {
   }
   if (action === "resume" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/resume", body: null };
   if (action === "stop" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/cancel", body: null };
+  if (action === "dismiss" && item.fromChat && item.public_id) return { url: "/assistant/questions/" + enc(item.public_id) + "/dismiss", body: null };
   if (action === "dismiss" && item.ref != null) return { url: "/chat/notices/" + enc(item.ref) + "/dismiss", body: null };
   return null;
 }
@@ -101,8 +102,15 @@ export function actionRequest(item, action) {
 // What a done action says, in the toast.
 export const ACTION_DONE = { allow: "Allowed", deny: "Denied", resume: "Resuming", stop: "Stopping", dismiss: "Dismissed" };
 
+// A chat's open question from the board (app/chat_questions.py) takes the
+// same card as the assistant's own; its answers fill that chat's composer.
+export function chatQuestion(item) {
+  if (item.kind !== "question" || item.question) return item;
+  return { ...item, fromChat: true, question: { id: item.public_id, question: item.detail, options: item.options || [], chat: item.public_id } };
+}
+
 export function visibleNeeds(needs, snoozed, now) {
-  return (needs || []).filter((item) => !(snoozed[itemKey(item)] > now));
+  return (needs || []).filter((item) => !(snoozed[itemKey(item)] > now)).map(chatQuestion);
 }
 
 export function inQuiet(quiet, date) {
@@ -194,7 +202,10 @@ export function briefFallback(needs, moving) {
   const asks = of(needs, "ask");
   if (asks.length) out.push(asks.length === 1 ? chatLink(asks[0]) + " is waiting for your OK." : plural(asks.length, "chat is", "chats are") + " waiting for your OK.");
   const qs = of(needs, "question");
-  if (qs.length) out.push("I have a question for you.");
+  const asked = qs.filter((i) => i.fromChat);
+  if (asked.length === 1) out.push(chatLink(asked[0]) + " asks: " + mdText(asked[0].question.question));
+  else if (asked.length) out.push(names(asked) + " have questions for you.");
+  if (qs.length > asked.length) out.push("I have a question for you.");
   const ps = of(needs, "proposal");
   if (ps.length) out.push(ps.length === 1 ? "One thing of mine waits for your confirmation." : ps.length + " things of mine wait for your confirmation.");
   const failed = of(needs, "failed", "schedule");
@@ -209,19 +220,6 @@ export function briefFallback(needs, moving) {
   if (notes.length && out.length < 4) out.push(notes.length === 1 ? mdText(itemTitle(notes[0])) + "." : plural(notes.length, "notice", "notices") + " for you.");
   if (!out.length) return "All quiet. Nothing needs you right now.";
   return out.join(" ");
-}
-
-// Suggestion chips. A chip ending in an ellipsis fills the composer instead
-// of sending.
-export function suggestions(needs, moving) {
-  const out = [];
-  if (needs.length) out.push(needs.length > 1 ? "What should I do first?" : "Tell me more about this");
-  const failed = needs.find((i) => i.kind === "failed" || i.kind === "schedule");
-  if (failed) out.push("Why did " + clip(itemTitle(failed), 22) + " fail?");
-  if (moving.length) out.push("How is the work going?");
-  out.push(needs.length || moving.length ? "Catch me up" : "What happened today?");
-  out.push("Start a chat to…");
-  return [...new Set(out)].slice(0, 4);
 }
 
 export function clip(text, n) {

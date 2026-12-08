@@ -16,6 +16,7 @@ Without git history all of this does nothing.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -56,6 +57,22 @@ def record_deploy() -> str:
     _head = sha
     _announced.clear()
     return sha
+
+
+def record_healthy() -> None:
+    """After a while up: remember HEAD ran healthy. scripts/upgrade_db reads it
+    to know which release a rollback would restart (its cleanups wait for it)."""
+    from scripts import upgrade_db
+    from scripts.sql import upgrades
+
+    if not _head:
+        return
+    row = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (upgrade_db.HEALTH_KEY,))
+    health = upgrade_db.mark_healthy(json.loads(row["value"]) if row else {}, _head, upgrades.GENERATION, db.now())
+    if row:
+        db.execute("UPDATE schema_meta SET value=? WHERE key=?", (json.dumps(health), upgrade_db.HEALTH_KEY))
+    else:
+        db.execute("INSERT INTO schema_meta(key,value) VALUES(?,?)", (upgrade_db.HEALTH_KEY, json.dumps(health)))
 
 
 def changes(base: str, head: str) -> list[str]:

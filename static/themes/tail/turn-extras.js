@@ -21,9 +21,19 @@ export function create(deps) {
     return `<p class="chat-recap" aria-label="Work recap" data-recap><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
   }
 
-  // Suggested replies show only as the composer's gray text in this view.
-  function nextHtml() {
-    return "";
+  // Suggested replies show only as the composer's gray text in this view; the
+  // agent's own question (app/chat_questions.py) is a card whose answers fill
+  // the composer, the first also its gray text (Tab).
+  function nextHtml(items, question) {
+    if (!question) return "";
+    return `<div class="chat-next is-question" role="group" aria-label="${esc(question.question)}" data-recap-next><p class="chat-next-head">${esc(question.question)}</p>` +
+      items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
+      "</div>";
+  }
+
+  // An earlier reply's question, once the chat moved on.
+  function askedHtml(question) {
+    return `<p class="chat-asked" data-recap-next><span class="chat-asked-label">Asked</span> ${esc(question)}</p>`;
   }
 
   // A compaction checkpoint as its own turn.
@@ -62,5 +72,5 @@ export function create(deps) {
       "</span></span></span></li>";
   }
 
-  return { deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
+  return { askedHtml, deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
 }

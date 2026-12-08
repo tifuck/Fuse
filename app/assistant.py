@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import assistant_avatar, chat_threads, chat_tx, db
+from . import assistant_avatar, chat_questions, chat_threads, chat_tx, db
 
 ASSISTANT_LABEL = "Assistant"
 NAME_MAX = 40
@@ -303,7 +303,11 @@ def board(user_id) -> dict:
         jobs = conn.execute(
             """SELECT id, thread_id, description, SUBSTRING(command, 1, 400) AS command, created_at FROM command_jobs
                WHERE user_id=? AND background=1 AND status IN ('running','cancelling')""", (uid,)).fetchall()
-        ids = sorted({int(r["thread_id"]) for rows in (asks, failed, held, schedules, notes, runs, jobs) for r in rows
+        questions = chat_questions.open_rows(conn, uid)
+        # A chat that ends on a question waits on the user; it is not just finished.
+        asked = {int(r["thread_id"]) for r in questions}
+        unread = [r for r in unread if int(r["id"]) not in asked]
+        ids = sorted({int(r["thread_id"]) for rows in (asks, failed, held, schedules, notes, runs, jobs, questions) for r in rows
                       if r["thread_id"] is not None} | {int(r["id"]) for r in unread})
         threads = {int(r["id"]): r for r in conn.execute(
             f"""SELECT t.id, t.public_id, t.title, t.project_id, p.name AS project_name FROM chat_threads t
@@ -337,6 +341,8 @@ def board(user_id) -> dict:
         *(item("schedule", r["thread_id"], r["name"],
                "Unlock your machines to run it" if r["last_status"] == "vault_locked" else r["last_error"] or "Last run failed",
                r["last_fire_at"] or r["updated_at"], ["open"], r["public_id"], needs_thread=False) for r in schedules),
+        *(_question(item("question", r["thread_id"], "", r["question"], r["created_at"], ["dismiss", "open"]), r)
+          for r in questions),
         *(item("unread", r["id"], "", "Finished", r["updated_at"], ["open"]) for r in unread),
         *(item("held", r["thread_id"], "", f"{r['n']} queued message{'s' if r['n'] != 1 else ''} on hold", r["at"],
                ["send", "open"]) for r in held),
@@ -366,6 +372,11 @@ def board(user_id) -> dict:
     moving = [i for i in moving if i is not None]
     moving.sort(key=lambda i: i["at"], reverse=True)
     return {"needs": needs[:BOARD_MAX], "moving": moving[:BOARD_MAX]}
+
+
+def _question(item, row):
+    """A chat's open question: its answers ride along for one-tap replies."""
+    return item and {**item, "options": chat_questions.options_of(row)}
 
 
 def state(user_id) -> dict:

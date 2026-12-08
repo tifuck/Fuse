@@ -1038,6 +1038,8 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             # Bash edit tracking (retired): still accepted so saved threads
             # load, but nothing writes or renders them any more.
             "edited_files", "edit_diff", "lines_added", "lines_removed", "image",
+            # A closing ask_user (app/chat_questions.py).
+            "question", "options", "ends_turn",
         }:
             raise ChatValidationError(f"{field}[{index}] contains unsupported fields")
         name = item.get("name")
@@ -1148,6 +1150,13 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
                     rec[key] = _legacy_text(item[key], limit)
         if "background" in item:
             rec["background"] = bool(item["background"])
+        if name == "ask_user":
+            if isinstance(item.get("question"), str):
+                rec["question"] = item["question"][:400]
+            if isinstance(item.get("options"), list):
+                rec["options"] = [o[:80] for o in item["options"][:4] if isinstance(o, str)]
+            if isinstance(item.get("ends_turn"), bool):
+                rec["ends_turn"] = item["ends_turn"]
         for key in ("output_chars_exact", "termination_confirmed"):
             if key in item and isinstance(item[key], bool):
                 rec[key] = item[key]

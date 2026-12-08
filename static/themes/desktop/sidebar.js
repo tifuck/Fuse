@@ -117,7 +117,7 @@ export function create(deps) {
 
   // The assistant's entry points (static/chat/assistant.js places them and
   // keeps data-assistant-entry): a row above New chat and a toggle at the
-  // end of the top bar (avatar, name, what waits or runs). view: {name, status, state, needs, href, avatar},
+  // end of the top bar (avatar with a count on it, name). view: {name, status, state, needs, href, avatar},
   // avatar being the avatar's SVG.
   function assistantRowHtml(view) {
     const name = esc(view.name);
@@ -129,8 +129,8 @@ export function create(deps) {
   function assistantHeadHtml(view) {
     const label = esc(`${view.name}: ${view.status}`);
     return `<a class="dk-assistant-head${view.needs ? " is-needs" : ""}" href="${esc(view.href)}" data-assistant-entry="head" data-state="${esc(view.state)}" aria-label="${label}" title="${label} (Ctrl+J)">` +
-      `<span class="dk-assistant-av" aria-hidden="true">${view.avatar}</span><span class="dk-assistant-hname" aria-hidden="true">${esc(view.name)}</span>` +
-      `${view.badge ? `<span class="dk-assistant-badge" aria-hidden="true" data-tone="${esc(view.badge.tone)}">${view.badge.n}<span class="dk-assistant-bword"> ${esc(view.badge.word)}</span></span>` : ""}</a>`;
+      `<span class="dk-assistant-av" aria-hidden="true">${view.avatar}${view.badge ? `<b class="dk-assistant-badge" data-tone="${esc(view.badge.tone)}">${view.badge.n > 99 ? "99+" : view.badge.n}</b>` : ""}</span>` +
+      `<span class="dk-assistant-hname" aria-hidden="true">${esc(view.name)}</span></a>`;
   }
 
   return { assistantHeadHtml, assistantRowHtml, historyListHtml, runSpinHtml };
