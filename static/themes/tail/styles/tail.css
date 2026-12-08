@@ -87,7 +87,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & li.chat-step.is-console-call > .chat-step-main:has(> .chat-step-head > [data-step-toggle]):hover { background: var(--tl-soft); }
   & li.chat-step.is-console-call > .chat-step-main > .chat-step-head:has(:focus-visible), & li.chat-step.is-console-call > .chat-step-main > .chat-step-head > :focus-visible { outline: none; }
   & li.chat-step.is-console-call > .chat-step-main:has(> .chat-step-head > :focus-visible) { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
-  & li.chat-step.is-console-call.is-console-expanded > .chat-step-main { background: var(--tl-soft); box-shadow: inset 2px 0 0 var(--tl-ac); }
+  /* A left accent is a straight bar inset from the corners, never a curve that bends round them. */
+  & li.chat-step.is-console-call.is-console-expanded > .chat-step-main { --tl-edge: var(--tl-ac); background: linear-gradient(var(--tl-edge), var(--tl-edge)) 0 4px / 2px calc(100% - 8px) no-repeat, var(--tl-soft); }
   & li.chat-step.is-console-call > .chat-step-main > .chat-step-head { flex: 1 1 0 !important; min-width: calc(min(100%, 24ch) + var(--tl-verb) + 1ch) !important; max-width: calc(100% + var(--tl-verb) + 1ch) !important; display: flex !important; align-items: center; min-height: 0 !important; margin: 0 0 0 calc(-1 * (var(--tl-verb) + 1ch)) !important; padding: 0 !important; }
   & li.chat-step.is-console-call > .chat-step-main > .chat-step-head::after { content: ""; flex: 1 1 1rem; min-width: 0.75rem; margin: 0 0.75rem; border-bottom: 1px dotted var(--tl-leader); transform: translateY(0.25em); }
   & li.chat-step.is-console-call > .chat-step-main:not(:has(> .chat-step-reveal .chat-console-result-text)) > .chat-step-head::after { visibility: hidden; }
@@ -102,7 +103,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & li.chat-step.is-console-call .chat-console-paren { display: none; }
   & li.chat-step.is-console-call .chat-tool-action { flex: none; min-width: var(--tl-verb); margin-right: 1ch; color: var(--tl-dim); font-weight: 400; text-transform: lowercase; }
   & li.chat-step.is-console-call .chat-console-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--mist); font-weight: 400; }
-  & li.chat-step.is-console-call .chat-tool-host { display: none; }
+  & li.chat-step.is-console-call > .chat-step-main > .chat-step-head .chat-tool-host { display: none; }
   & li.chat-step.is-console-call:is(.is-edit, .is-write) .chat-tool-action { color: var(--tl-ac); }
   & li.chat-step.is-console-call.is-error .chat-tool-action { color: var(--fault); }
   & li.chat-step.is-console-call.is-running .chat-tool-action,
@@ -127,11 +128,17 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
 
   /* ---- the pane: a call's output, changed files, agents ---- */
   --tl-tabs: 2.25rem;
-  & .tail-pane, & .tail-pane-scrim { display: none; }
-  &[data-tail-pane] .tail-pane {
+  /* Closed, the pane waits off its edge; it slides in from the right (a phone: rises from the bottom). */
+  --tl-pane-ms: 220ms;
+  --tl-pane-from: translateX(100%);
+  & .tail-pane-scrim { display: none; }
+  & .tail-pane {
     position: fixed; z-index: 30; top: var(--chat-bar-h, 2.25rem); right: 0; bottom: 0; width: var(--tl-pane);
     display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); color: var(--mist); font: var(--tl-fs)/1.6 var(--mono);
+    transform: var(--tl-pane-from); visibility: hidden;
+    transition: transform var(--tl-pane-ms) var(--ease-glide), visibility 0s var(--tl-pane-ms);
   }
+  &[data-tail-pane] .tail-pane { transform: none; visibility: visible; transition: transform var(--tl-pane-ms) var(--ease-glide); }
   & .tail-pane-tabs { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; height: var(--tl-tabs); padding: 0 0.3rem; border-bottom: 1px solid var(--line); }
   /* A narrow pane cuts the tab names, never the close button. */
   & .tail-pane-tabs > [data-tail-tab] {
@@ -144,6 +151,12 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-pane-tabs > [data-tail-tab] b:empty { display: none; }
   & .tail-pane-close { flex: none; width: 1.75rem; height: 1.75rem; margin-left: auto; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--tl-r); background: none; color: var(--mute); cursor: pointer; }
   & .tail-pane-close:hover { background: var(--tl-soft); color: var(--mist); }
+  /* ↔ widens the pane for a wide diff, as it does for the terminal. */
+  & .tail-pane-wide { display: none; flex: none; width: 1.75rem; height: 1.75rem; margin-left: auto; place-items: center; padding: 0; border: 0; border-radius: var(--tl-r); background: none; color: var(--mute); cursor: pointer; }
+  &[data-tail-pane="output"] .tail-pane-wide { display: grid; }
+  &[data-tail-pane="output"] .tail-pane-wide + .tail-pane-close { margin-left: 0; }
+  & .tail-pane-wide:hover { background: var(--tl-soft); color: var(--mist); }
+  & .tail-pane-wide[aria-pressed="true"] { color: var(--tl-ac); }
   & :is(.tail-pane-tabs > [data-tail-tab], .tail-pane-close, .tail-change):focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
   & .tail-pane-view { display: none; flex: 1; min-height: 0; overflow: auto; padding: 0.5rem; scrollbar-width: thin; }
   &[data-tail-pane="output"] .tail-pane-view[data-tail-view="output"],
@@ -156,15 +169,20 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-turn:has(.chat-console-hang.is-expanded),
   & li.chat-step:has(.chat-console-hang.is-expanded) { content-visibility: visible; contain: none; }
   & li.chat-step.is-console-call > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner > .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full { display: none; }
-  &[data-tail-pane="output"] li.chat-step.is-console-call > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner > .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full {
+  &:is([data-tail-pane="output"], [data-tail-closing="output"]) li.chat-step.is-console-call > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner > .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full {
+    --tl-pane-from: translateX(calc(100% + 1px));
     position: fixed; z-index: 31; top: calc(var(--chat-bar-h, 2.25rem) + var(--tl-tabs)); right: 0; bottom: 0; width: calc(var(--tl-pane) - 1px);
     display: flex; flex-direction: column; margin: 0; padding: 0; overflow: hidden;
     background: var(--panel); color: var(--mist); cursor: auto; font-size: var(--tl-fs);
   }
+  /* The call's body rides with the pane as it opens and closes (pane.js marks both). */
+  &[data-tail-opening] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full { animation: tail-pane-in var(--tl-pane-ms) var(--ease-glide); }
+  &[data-tail-closing="output"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full { animation: tail-pane-out var(--tl-pane-ms) var(--ease-glide) forwards; }
   & .tail-pane-head { flex: none; display: flex; align-items: center; min-height: 2rem; padding: 0 0.9rem; border-bottom: 1px solid var(--line); }
   & .tail-pane-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 0.75rem; overflow: hidden; white-space: nowrap; }
   & .tail-pane-title .chat-console-call { display: flex; min-width: 0; overflow: hidden; }
-  & .tail-pane-title .chat-console-val { overflow: hidden; text-overflow: ellipsis; color: var(--mist); }
+  & .tail-pane-title .chat-console-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mist); }
+  & .tail-pane-title .chat-console-val wbr { display: none; }
   & .tail-pane-title .chat-tool-host { display: inline; flex: none; margin-left: auto; color: var(--mute); }
   & .tail-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 0.6rem 0.9rem 1rem; scrollbar-width: thin; }
   /* A call inside another call's output opens where it is. */
@@ -201,7 +219,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-pane .chat-agents-row.is-completed :is(.chat-agents-state, .chat-agents-dot) { color: var(--ok); }
   & .tail-pane :is(.chat-agents-row:is(.is-failed, .is-stalled), .chat-jobs-row:is(.is-failed, .is-error, .is-timed_out, .is-lost)) :is(.chat-agents-state, .chat-agents-dot) { color: var(--fault); }
   & .tail-pane :is(.chat-agents-row, .chat-jobs-row):is(.is-interrupted, .is-cancelled, .is-stopping) :is(.chat-agents-state, .chat-agents-dot) { color: var(--status-live); }
-  & .tail-pane .chat-agents-row[aria-current="true"] { background: var(--tl-soft) !important; box-shadow: inset 2px 0 0 var(--tl-ac); }
+  & .tail-pane .chat-agents-row[aria-current="true"] { --tl-edge: var(--tl-ac); background: linear-gradient(var(--tl-edge), var(--tl-edge)) 0 4px / 2px calc(100% - 8px) no-repeat, var(--tl-soft) !important; }
   & .tail-pane :is(.chat-agents-pick, .chat-jobs-output-link) {
     grid-column: 1 !important; grid-row: 1 !important; display: flex !important; flex-direction: column; align-items: stretch; gap: 0; min-width: 0; width: 100%; height: auto !important;
     margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; color: var(--mist); font: inherit !important; text-align: left; cursor: pointer;
@@ -216,9 +234,13 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-pane :is(.chat-agents-meta, .chat-agents-model) { flex: none !important; display: flex !important; gap: 0.75rem; min-width: 0; height: auto !important; margin: 0 !important; padding: 0 0 0 calc(6px + 0.5rem) !important; overflow: hidden; white-space: nowrap; color: var(--mute); font-size: var(--tl-fs-sm); line-height: 1.5 !important; }
   & .tail-pane .chat-agents-meta > * { height: auto !important; line-height: inherit !important; }
   & .tail-pane .chat-agents-row:not(.is-main) :is(.chat-agents-meta, .chat-agents-model) { padding-left: calc(6px + 1.1rem) !important; }
-  & .tail-pane .chat-jobs-meta { flex: 1 1 100%; padding-left: calc(6px + 0.5rem); color: var(--mute); font-size: var(--tl-fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The pane has room the phone work strip does not: state, what it does, the provider and the whole model stay. */
+  & .tail-pane :is(.chat-agents-noun, .chat-agents-provider) { display: inline; }
+  & .tail-pane .chat-agents-row.is-main .chat-agents-state { display: block; }
+  & .tail-pane .chat-agents-row:not(.is-main) :is(.chat-agents-doing, .chat-agents-sum) { display: block; }
+  & .tail-pane .chat-jobs-meta { display: block; flex: 1 1 100%; padding-left: calc(6px + 0.5rem); color: var(--mute); font-size: var(--tl-fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   & .tail-pane :is(.chat-agents-doing, .chat-agents-sum) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  & .tail-pane .chat-agents-model { color: var(--tl-dim); }
+  & .tail-pane .chat-agents-model { max-width: none; color: var(--tl-dim); }
   & .tail-pane .chat-agents-time { grid-column: 2 !important; grid-row: 1 !important; padding-top: 0.1rem; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
   & .tail-pane :is(.chat-agents-act, .chat-jobs-kill, .chat-agents-fold) {
     grid-column: 3 !important; grid-row: 1 !important; min-width: 1.5rem; height: 1.5rem; display: inline-flex !important; align-items: center; justify-content: center; gap: 0.3rem; margin: 0 !important; padding: 0 0.3rem !important; border: 0 !important; border-radius: var(--tl-r);
@@ -291,7 +313,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-box-bar .chat-model .chat-picker-menu { left: 0 !important; right: auto !important; width: min(24rem, calc(100vw - 1rem)) !important; }
 
   /* The ask sits on the prompt line, inside the column's gutters. */
-  & .chat-perm-queue { margin: 0 0.75rem 0.6rem !important; }
+  & .chat-perm-queue { margin: 0 1rem 0.6rem !important; }
   & .chat-perm-card { border-radius: var(--tl-r) !important; }
   & .chat-live-dock { padding-inline: 1rem !important; gap: 0 !important; }
   & .chat-live-dock > .chat-activity-spin { flex: 0 0 var(--tl-g) !important; width: var(--tl-g) !important; margin: 0 !important; justify-content: center; }
@@ -305,7 +327,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* ---- the sidebar: chats under their machine ---- */
   & .chat-history-item { border-radius: var(--tl-r); }
   & .tail-machine { display: flex; align-items: center; gap: 0.5rem; margin: 0.6rem 0 0.15rem; padding: 0 0.6rem; color: var(--mute); font: 0.75rem/1.75rem var(--mono); text-transform: none; letter-spacing: 0; }
-  & .tail-machine-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  & .tail-machine-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
   & .chat-history-list:has(> .tail-machine) .chat-history-item .chat-history-host-label { display: none; }
   & .chat-bar-actions::before { content: ""; align-self: center; margin-right: 0.6rem; color: var(--mute); font-size: var(--tl-fs-sm); white-space: nowrap; }
 }
@@ -317,13 +339,19 @@ html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .c
 }
 @keyframes tail-sweep { from { transform: translateX(-100%); } to { transform: translateX(265%); } }
 @keyframes tail-pulse { 50% { opacity: 0.35; } }
+@keyframes tail-pane-in { from { transform: var(--tl-pane-from); } }
+@keyframes tail-pane-out { to { transform: var(--tl-pane-from); } }
 @media (min-width: 801px) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-stage, .chat-latest) { transition: padding-right var(--tl-pane-ms) var(--ease-glide), left var(--tl-pane-ms) var(--ease-glide); }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane] .chat-stage { padding-right: var(--tl-pane); }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane] .chat-latest { left: calc((100% - var(--tl-pane)) / 2); }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane="output"][data-tail-wide] { --tl-pane: min(60rem, 55vw); }
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .tail-ticks i.is-live { animation: none; }
   html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .chat-bar::after { animation: none; width: 100%; opacity: 0.6; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.tail-pane, .tail-pane-scrim, .chat-stage, .chat-latest) { transition: none !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-full { animation: none !important; }
 }
 
 /* ---- phones: one bar row, the pane a sheet ---- */
@@ -331,24 +359,38 @@ html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .c
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & [data-chat-log] { padding: 0.6rem 0.5rem 1rem; }
     /* A result too long for the row takes its own line, under the subject. */
-    & li.chat-step.is-console-call .chat-console-hang-body > .chat-console-result-text { max-width: 100%; }
+    & li.chat-step.is-console-call .chat-console-hang-body > .chat-console-result-text { max-width: 100%; text-align: left; }
+    /* No room for a leader: a stub of dots would hang where the result wrapped away. */
+    & li.chat-step.is-console-call > .chat-step-main > .chat-step-head::after { display: none; }
+    & .chat-box-bar > .tail-where [data-tail-path] { display: none; }
+    & .chat-perm-queue { margin: 0 0.5rem 0.5rem !important; }
     & .chat-bar { flex-wrap: nowrap !important; align-items: center !important; }
     & .chat-bar .chat-bar-title { order: 0 !important; flex: 1 1 0 !important; min-width: 0; }
     & .chat-bar .chat-bar-actions { flex: 0 0 auto !important; }
     /* The pane is a sheet over a backdrop; a tap on the backdrop closes it. */
     --tl-sheet: min(74dvh, 40rem);
-    &[data-tail-pane] .tail-pane-scrim { display: block; position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
-    &[data-tail-pane] .tail-pane {
+    --tl-pane-ms: 280ms;
+    --tl-pane-from: translateY(100%);
+    & .tail-pane-scrim {
+      display: block; position: fixed; inset: 0; z-index: 29; background: var(--scrim); opacity: 0; visibility: hidden; pointer-events: none;
+      transition: opacity var(--tl-pane-ms) var(--ease-glide), visibility 0s var(--tl-pane-ms);
+    }
+    &[data-tail-pane] .tail-pane-scrim { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity var(--tl-pane-ms) var(--ease-glide); }
+    & .tail-pane-wide { display: none !important; }
+    & .tail-pane {
       top: auto; left: 0; width: auto; height: var(--tl-sheet); padding-bottom: var(--safe-bottom);
       border-left: 0; border-top: 1px solid var(--tl-line2); border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -24px 60px rgba(0, 0, 0, 0.5); overflow: hidden;
     }
-    &[data-tail-pane="output"] li.chat-step.is-console-call > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner > .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full {
+    &:is([data-tail-pane="output"], [data-tail-closing="output"]) li.chat-step.is-console-call > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner > .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-full {
+      --tl-pane-from: translateY(calc(100% + var(--tl-tabs) + 1px));
       top: auto; left: 0; width: auto; height: calc(var(--tl-sheet) - var(--tl-tabs) - 1px); padding-bottom: var(--safe-bottom);
     }
     & .chat-box [data-chat-input] { font-size: 16px !important; }
   }
   /* The keyboard covers the home indicator. */
-  html[data-chat-view="tail"] body.is-chat.is-keyboard .chat[data-view="tail"] .chat-box > .chat-box-bar { min-height: 2.25rem; padding-bottom: 0 !important; }
+  html[data-chat-view="tail"] body.is-chat.is-keyboard .chat[data-view="tail"] .chat-box > .chat-box-bar { min-height: 2.75rem; padding-bottom: 0 !important; }
+  /* The sweep under the bar reads at phone size, and still when it cannot move. */
+  html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .chat-bar::after { height: 2px; }
 }
 /* ---- touch (phones and tablets): taller rows, bar, tabs and status bar ---- */
 @media (max-width: 800px), (pointer: coarse) {
@@ -356,13 +398,13 @@ html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .c
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     --tl-row: 2.25rem;
     --tl-tabs: 2.75rem;
-    & .tail-pane-tabs > [data-tail-tab] { height: 2.25rem; }
-    & .tail-pane-close { width: 2.25rem; height: 2.25rem; }
-    & .chat-box > .chat-box-bar { min-height: calc(2.25rem + var(--safe-bottom)); }
-    & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2.5rem !important; }
-    & .chat-box > .chat-compose { min-height: 2.75rem; padding-block: 0.6rem !important; }
+    & .tail-pane-tabs > [data-tail-tab] { height: 2.75rem; }
+    & :is(.tail-pane-close, .tail-pane-wide) { width: 2.75rem; height: 2.75rem; }
+    & .chat-box > .chat-box-bar { min-height: calc(2.75rem + var(--safe-bottom)); }
+    & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2.75rem !important; }
+    & .chat-box > .chat-compose { min-height: 2.75rem; padding-block: 0.6rem !important; padding-right: 3rem !important; }
     & .chat-box::before { height: 2.75rem; }
-    & .chat-box > .chat-box-bar .chat-send { width: 2.25rem !important; height: 2.25rem !important; bottom: calc(100% + 0.25rem); right: 0.25rem; }
+    & .chat-box > .chat-box-bar .chat-send { width: 2.75rem !important; height: 2.75rem !important; bottom: 100%; right: 0.125rem; }
   }
 }
 @media (pointer: coarse) {

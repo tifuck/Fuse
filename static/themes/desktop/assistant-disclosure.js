@@ -88,9 +88,7 @@ function renderAssistant(msg, live) {
       if (thinkingSize) {
         const li = thinkingSize.closest("[data-step]");
         msg.stepOpen ||= {};
-        if ((li.dataset.thinkMode === "expanded")) msg.stepOpen[li.dataset.step] = false;
-        else if (li.dataset.thinkMode === "expanded") delete msg.stepOpen[li.dataset.step];
-        else msg.stepOpen[li.dataset.step] = true;
+        msg.stepOpen[li.dataset.step] = li.dataset.thinkMode !== "expanded";
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         peek._thinking.follow = true;
@@ -160,7 +158,8 @@ function renderAssistant(msg, live) {
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
             : !reveal.classList.contains("is-open");
-      if (!isThink) deps.disclosureFollow(li, open);
+      const liveThink = isThink && li.classList.contains("is-live-think");
+      if (!liveThink) deps.disclosureFollow(li, open);
       // A call or a summary line opens and folds upward: what is under it
       // stays put. A folding call keeps its box drawn until it has shrunk.
       if (isConsoleCall && hang) {
@@ -169,7 +168,7 @@ function renderAssistant(msg, live) {
           li.classList.toggle("is-console-expanded", open);
         }, () => { if (!open) hang.classList.remove("is-expanded"); });
       } else if (isConsoleGroup) {
-        deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > .chat-console-bundle"), open,
+        deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > :is(.chat-console-bundle, .chat-console-agent-tree)"), open,
           () => li.classList.toggle("is-console-expanded", open));
       } else if (reveal) {
         reveal.classList.toggle("is-revealing", open);
@@ -183,7 +182,6 @@ function renderAssistant(msg, live) {
       }
       if (isThink) {
         // A live thought opens in place so a pinned transcript stays on its last line.
-        const liveThink = li.classList.contains("is-live-think");
         deps.syncThinkingMode(li, msg, !liveThink);
         const peek = li.querySelector("[data-reason-preview]");
         if (open && liveThink) {

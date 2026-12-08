@@ -227,6 +227,9 @@ function hideLiveDock() {
       deps.liveDockSpin.replaceChildren();
       delete deps.liveDockSpin.dataset.spinSet;
     }
+    // The dock leaving shrinks the transcript's room: a followed transcript
+    // keeps its end instead of having its scrollTop clamped.
+    if (deps.stickToBottom) deps.snapThread?.();
     deps.syncLatest();
   }
 

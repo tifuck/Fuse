@@ -38,6 +38,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-assistant-av { width: 24px; height: 24px; }
     & .dk-assistant-status { font-size: 0.8125rem; }
     & .dk-assistant-head { height: 36px; }
+    & .dk-assistant-badge { top: -2px; right: -5px; }
     & .dk-assistant-head .dk-assistant-av { width: 24px; height: 24px; }
   }
   @media (max-width: 640px) {

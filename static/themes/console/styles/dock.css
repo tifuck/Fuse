@@ -168,6 +168,7 @@ html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-doc
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-head { align-items: flex-start; }
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-dot { margin-top: 6px; }
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-title { white-space: normal; overflow: visible; }
+  html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-host { white-space: nowrap; }
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-pay { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 8px; }
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-value { max-height: 12em; word-break: normal; overflow-wrap: anywhere; }
   html[data-chat-view="console"] body.is-chat .chat[data-view="console"] .chat-dock .chat-ask-note { grid-column: 2; max-width: none; white-space: normal; }

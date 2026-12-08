@@ -173,6 +173,15 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 10ch; }
   /* Main's dot carries idle/working, like a subagent's here; the count keeps the room. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-main .chat-agents-state { display: none; }
+  /* A row that went wrong says so (and why) where its model would be. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-meta { display: contents; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-sum { display: block; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-model { display: none; }
+}
+/* Touch: rows and their stop buttons a finger's size. */
+@media (pointer: coarse) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work { --work-row: max(var(--console-row), 2.25rem); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) { --work-act: 2.5rem; }
 }
 /* An opened background command: its output under its row (never inside the
    one-line row), the strip growing to hold it and the output scrolling on
@@ -257,6 +266,16 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend > .chat-console-dim {
   white-space: pre;
 }
+/* Phones: a script's error takes the line under its calls (and under its
+   source's "N lines of JavaScript"), so it is read, not cut to a word. */
+@media (max-width: 520px) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) { flex-wrap: wrap; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend { flex: 1 0 100%; max-width: 100%; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend > .chat-console-dim,
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-codemeta.chat-console-codeerr > .chat-console-dim { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline:has(> .chat-console-codemeta.chat-console-codeerr) { flex-wrap: wrap; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta.chat-console-codeerr { flex: 1 0 100%; max-width: 100%; }
+}
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error .chat-console-codetree :is(.chat-console-out:not(.is-error), .chat-console-nbody) { color: var(--mist); }
 /* A shell row is one line while folded: its description, or its command cut
    short; opened, the header wraps inline with its clock and the whole command
@@ -307,7 +326,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > * { flex: 0 0 auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val),
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) { display: inline-flex; align-items: baseline; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) { display: inline-flex; align-items: baseline; max-width: round(down, 100%, 1ch); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val) > :not(.chat-console-val),
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) > :not(.chat-console-val) { flex: 0 0 auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val) > .chat-console-val,

@@ -6,7 +6,7 @@ import { deltaParts, messageRunLive, splitThink, untimed } from '../core.js';
 
 // Stored messages leave these out when empty (app/chat_schema.py
 // parse_messages). A merge into the prior object would keep the old value.
-const SERVER_OPTIONAL = ["notice", "elapsedMs", "endedAt", "stopped", "auto", "usage", "model", "tools", "permissions", "segments", "attachments"];
+export const SERVER_OPTIONAL = ["notice", "elapsedMs", "endedAt", "stopped", "auto", "usage", "model", "tools", "permissions", "segments", "attachments"];
 
 // Parsed JSON values: equal when every nested value is.
 function sameJson(a, b) {

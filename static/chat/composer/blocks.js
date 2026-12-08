@@ -46,6 +46,7 @@ export function createBlocks(ctx) {
     el.setAttribute("autocapitalize", "off");
     el.setAttribute("autocorrect", "off");
     el.disabled = S.input.disabled;
+    el.readOnly = S.input.readOnly;
     if (kind === "text") {
       el.className = "chat-blocks-text";
       el.setAttribute("aria-label", "Message");
@@ -106,7 +107,7 @@ export function createBlocks(ctx) {
     if (!on) return;
     // As in resizeInput: a transcript kept at the bottom stays there while the composer grows.
     const thread = S.thread;
-    const follow = thread && (S.stickToBottom || thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 1);
+    const follow = thread && S.stickToBottom;
     const threadTop = thread ? thread.scrollTop : 0;
     const hostTop = host.scrollTop;
     const bar = host.scrollHeight > host.clientHeight;
@@ -115,6 +116,8 @@ export function createBlocks(ctx) {
     // fields instead of one each. While they are collapsed the box keeps its
     // scrollbar, so prose wraps at the width it will have.
     const grow = [];
+    // The collapsed measure is not a dock resize (chat.js dockResizeObserver).
+    input.dockSpaceLocked = true;
     segs.forEach((seg, i) => {
       const el = seg.el;
       if (seg.kind === "text") {
@@ -138,6 +141,7 @@ export function createBlocks(ctx) {
     if (bar) host.style.overflowY = "scroll";
     const heights = grow.map((el) => el.scrollHeight + (el.offsetHeight - el.clientHeight));
     grow.forEach((el, i) => { el.style.height = heights[i] + "px"; });
+    input.dockSpaceLocked = false;
     host.style.overflowY = "";
     // Collapsed for the measure, the box and the transcript may have been
     // scrolled back; put them where they were.
@@ -145,6 +149,7 @@ export function createBlocks(ctx) {
     if (thread && !follow && thread.scrollTop !== threadTop) thread.scrollTop = threadTop;
     input.syncDockSpace();
     if (follow) thread.scrollTop = Math.max(0, thread.scrollHeight - thread.clientHeight);
+    if (thread) S.lastThreadScrollTop = thread.scrollTop;
   }
 
   function paintLine(seg) {
@@ -455,8 +460,11 @@ export function createBlocks(ctx) {
       else proto.focus.call(field, opts);
     };
     field.addEventListener("input", onPlainInput);
-    new MutationObserver(() => segs.forEach((seg) => { seg.el.disabled = field.disabled; }))
-      .observe(field, { attributes: true, attributeFilter: ["disabled"] });
+    new MutationObserver(() => segs.forEach((seg) => {
+      seg.el.disabled = field.disabled;
+      seg.el.readOnly = field.readOnly;
+      if (seg.lang) seg.lang.readOnly = field.readOnly;
+    })).observe(field, { attributes: true, attributeFilter: ["disabled", "readonly"] });
 
     host.addEventListener("input", onSegInput);
     host.addEventListener("compositionstart", (event) => {

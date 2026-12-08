@@ -120,14 +120,16 @@ export function createInput(ctx) {
     dockSpaceLocked = false;
     S.input.placeholder = wanted;
     if (clamped) S.thread.scrollTop = threadTop;
+    // A keystroke that kept the height kept the dock's: no third layout to
+    // measure it. Anything else (a chat opened, a draft restored) measures.
+    // Before the re-pin below, which reads the room the dock leaves.
+    if (!typed || flipped || previousHeight !== nextHeight) syncDockSpace();
     // Keep the transcript glued while the row grows or shrinks: the eased
     // follow lags the layout change, so without this re-pin the log bounces
     // up and down on every new wrapped line. Skip the snap when height is
     // unchanged — overlay/focus remeasures used to bounce a settled log.
     if (S.thread && (S.stickToBottom || followGap <= 1) && previousHeight !== nextHeight) S.thread.scrollTop = Math.max(0, S.thread.scrollHeight - S.thread.clientHeight);
-    // A keystroke that kept the height kept the dock's: no third layout to
-    // measure it. Anything else (a chat opened, a draft restored) measures.
-    if (!typed || flipped || previousHeight !== nextHeight) syncDockSpace();
+    if (S.thread) S.lastThreadScrollTop = S.thread.scrollTop;
   }
 
     function syncScrollGutter() {
@@ -200,8 +202,10 @@ export function createInput(ctx) {
       const composerFocus = S.form.contains(document.activeElement) &&
         document.activeElement.matches("textarea, input, [contenteditable='true']");
       // A touch tablet is wider than a phone but its keyboard covers the app the
-      // same way (iOS ignores interactive-widget=resizes-content).
-      const mobile = window.matchMedia("(max-width: 800px), (pointer: coarse)").matches;
+      // same way (iOS ignores interactive-widget=resizes-content). Without touch
+      // there is no on-screen keyboard: a narrow desktop window made shorter is
+      // just a smaller window.
+      const mobile = navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches;
       // A terminal sizes itself to what the keyboard leaves, like a sheet.
       const terminalFocus = document.activeElement instanceof Element &&
         Boolean(document.activeElement.closest("[data-terminal]"));
@@ -350,6 +354,7 @@ export function createInput(ctx) {
     syncDockSpace,
     syncEmptyComposer,
     get dockSpaceLocked() { return dockSpaceLocked; },
+    set dockSpaceLocked(value) { dockSpaceLocked = value; },
   };
 }
 

@@ -69,7 +69,6 @@ CONTENT_CSP = (
     "base-uri 'none'; "
     "form-action 'none'; "
     "frame-ancestors 'self'; "
-    "webrtc 'block'; "
     f"sandbox {SANDBOX}"
 )
 # CSP does not cover WebRTC or a page navigating itself to another Fuse page;

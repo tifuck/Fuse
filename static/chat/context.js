@@ -290,7 +290,7 @@ export function createContext(ctx) {
     const windowSize = fromLive && S.liveMeter.limit ? Number(S.liveMeter.limit) || limit : limit;
     const ratio = windowSize ? used / windowSize : 0;
     // The chat's own auto-compact choice outranks the server's settings.
-    const own = S.threadAuto || {};
+    const own = S.threadAutoCompact || {};
     const autoRatio = Number(own.at) || Number(S.liveMeter && S.liveMeter.auto_ratio) || Number(S.compactCfg.auto_ratio) || 0.9;
     const warnRatio = Math.min(autoRatio, Number(S.liveMeter && S.liveMeter.warn_ratio) || Number(S.compactCfg.warn_ratio) || 0.8);
     const warn = ratio >= warnRatio;
@@ -642,18 +642,18 @@ export function createContext(ctx) {
   async function saveAutoCompact(auto, pct) {
     const id = S.currentId;
     if (!id || !net.requireLive()) return;
-    const before = S.threadAuto;
+    const before = S.threadAutoCompact;
     const at = Math.round(Number(pct)) / 100;
-    S.threadAuto = { auto: Boolean(auto), at };
+    S.threadAutoCompact = { auto: Boolean(auto), at };
     syncContextMeter();
     try {
       const data = await net.api("/chat/threads/" + id + "/compaction", {
         method: "POST",
         body: JSON.stringify({ auto: Boolean(auto), at }),
       });
-      if (id === S.currentId) S.threadAuto = { auto: data.auto_compact, at: data.auto_compact_at };
+      if (id === S.currentId) S.threadAutoCompact = { auto: data.auto_compact, at: data.auto_compact_at };
     } catch (error) {
-      if (id === S.currentId) S.threadAuto = before;
+      if (id === S.currentId) S.threadAutoCompact = before;
       sync.showFailure("Could not save the auto-compact setting", error);
     }
     syncContextMeter();
@@ -662,7 +662,7 @@ export function createContext(ctx) {
     // A thread snapshot's compaction block carries the chat's own choice.
   function acceptAutoCompact(compaction) {
     if (!compaction || typeof compaction !== "object") return;
-    S.threadAuto = { auto: compaction.auto_compact ?? null, at: compaction.auto_compact_at ?? null };
+    S.threadAutoCompact = { auto: compaction.auto_compact ?? null, at: compaction.auto_compact_at ?? null };
   }
 
     function queueContextMeter() {

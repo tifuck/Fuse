@@ -57,6 +57,7 @@ export function createDesktopTheme(runtime) {
     get motionPaints() { return runtime.motionPaints; },
     get pendingAgentPaint() { return runtime.pendingAgentPaint; },
     set pendingAgentPaint(value) { runtime.pendingAgentPaint = value; },
+    get pinScrollTop() { return runtime.pinScrollTop; },
     get reduceMotion() { return runtime.reduceMotion; },
     get renderAgentView() { return runtime.renderAgentView; },
     get stickToBottom() { return runtime.stickToBottom; },
@@ -81,7 +82,6 @@ export function createDesktopTheme(runtime) {
     get renderMarkdown() { return theme.renderMarkdown; },
     get restoreDisclosures() { return runtime.restoreDisclosures; },
     get saveDisclosures() { return runtime.saveDisclosures; },
-    get setToolReveal() { return runtime.setToolReveal; },
     get shellExitCode() { return runtime.shellExitCode; },
     get tailConsoleOutput() { return theme.tailConsoleOutput; },
   }));
@@ -171,8 +171,8 @@ export function createDesktopTheme(runtime) {
     get toolBackground() { return runtime.toolBackground; },
   }));
   Object.assign(theme, createThinkingDisclosure({
+    get foldInPlace() { return theme.foldInPlace; },
     get reduceMotion() { return runtime.reduceMotion; },
-    get setToolReveal() { return runtime.setToolReveal; },
   }));
   Object.assign(theme, createToolFormatting({
     get ccNotRun() { return theme.ccNotRun; },

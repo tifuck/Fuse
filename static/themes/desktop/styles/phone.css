@@ -9,6 +9,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* What sits on the card (slash menu, asks, queue) takes its corners. */
   & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-queue),
   & .chat-dock > .chat-perm-queue .chat-ask { border-top-left-radius: var(--dk-comp-r); border-top-right-radius: var(--dk-comp-r); }
+  & .chat-dock > .chat-perm-queue .chat-ask-track { left: var(--dk-comp-r); right: var(--dk-comp-r); }
   & .chat-turn.is-user:not(.is-auto-steps),
   & .chat-turn.is-user:has(> .chat-user-files) > .chat-bubble { border-radius: 18px; }
   & .chat-turn.is-user:not(.is-auto-steps):has(> .chat-user-files) { border-radius: 0; }

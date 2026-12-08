@@ -392,7 +392,8 @@ function nameHtml(name) {
 
 // pct null with cash: the account reports money left, not a share used.
 function line(name, pct, meta, attrs = "", cash = "") {
-  const bar = pct == null ? '<span class="chat-pool-bar is-empty"></span>' : `<span class="chat-pool-bar"><i style="width:${pct}%"></i></span>`;
+  // No share to show (a balance): an empty grid cell, not a track that reads as 0%.
+  const bar = pct == null ? "<span></span>" : `<span class="chat-pool-bar"><i style="width:${pct}%"></i></span>`;
   return `<li class="chat-perms-row chat-pool-line"${pct == null ? "" : ` data-level="${level(pct)}"`}${attrs}>` +
     `<span class="chat-perms-path chat-pool-name">${name}</span>${bar}` +
     `<span class="chat-pool-pct">${pct == null ? escapeHtml(cash) || "–" : pct + "%"}</span>` +

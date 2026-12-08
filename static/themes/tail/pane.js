@@ -17,7 +17,17 @@ export function create(deps) {
   const changesEl = pane.querySelector("[data-tail-changes]");
   const countEl = (name) => pane.querySelector(`[data-tail-count="${name}"]`);
   const shown = () => root.dataset.tailPane || "";
+  const phone = window.matchMedia("(max-width: 800px)");
+  // ↔ beside the close button widens the pane for a wide diff (the terminal has its own).
+  pane.querySelector("[data-tail-pane-close]")?.insertAdjacentHTML("beforebegin",
+    '<button type="button" class="tail-pane-wide" data-tail-wide aria-pressed="false" aria-label="Wider" title="Wider">' +
+    '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 8h12M5 5L2 8l3 3M11 5l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>');
   let last = "changes";
+  // The pane slides; the open call's body, fixed over it, rides along (styles/tail.css).
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const paneMs = () => still.matches ? 0 : phone.matches ? 280 : 220;
+  let opening = 0;
+  let closing = 0;
   // Opened by a call: the pane closes when that call does.
   let byCall = false;
 
@@ -137,6 +147,12 @@ export function create(deps) {
 
   function show(view, fromCall = false) {
     if (view === "terminal" && !terminalOpen()) { setTerminal(true); return; }
+    if (closing) { clearTimeout(closing); closing = 0; delete root.dataset.tailClosing; }
+    if (!shown() && paneMs()) {
+      root.dataset.tailOpening = "";
+      clearTimeout(opening);
+      opening = setTimeout(() => { opening = 0; delete root.dataset.tailOpening; }, paneMs());
+    }
     byCall = shown() ? byCall && fromCall : fromCall;
     root.dataset.tailPane = last = view;
     pane.querySelectorAll("[data-tail-tab]").forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.tailTab === view)));
@@ -147,12 +163,19 @@ export function create(deps) {
   }
 
   function hide() {
-    if (!shown()) return;
+    const view = shown();
+    if (!view) return;
     delete root.dataset.tailPane;
     byCall = false;
     toggle?.setAttribute("aria-expanded", "false");
-    paneCalls().forEach(closeCall);
     if (terminalOpen()) setTerminal(false);
+    // An open call's body stays over the pane until it has slid away.
+    const calls = paneCalls();
+    const ms = view === "output" && calls.length ? paneMs() : 0;
+    if (!ms) { calls.forEach(closeCall); return; }
+    root.dataset.tailClosing = view;
+    clearTimeout(closing);
+    closing = setTimeout(() => { closing = 0; delete root.dataset.tailClosing; calls.forEach(closeCall); }, ms);
   }
 
   document.addEventListener("fuse-terminal", (event) => {
@@ -163,11 +186,10 @@ export function create(deps) {
   // Wide and full: the terminal wants columns the side pane does not have.
   // A phone has no wide: the terminal is a panel under the prompt, or full.
   const WIDE = "fuse.tail.terminalWide";
-  const phone = window.matchMedia("(max-width: 800px)");
   const setWide = (size) => {
     if (size) root.dataset.tailWide = size;
     else delete root.dataset.tailWide;
-    pane.querySelector("[data-tail-wide]")?.setAttribute("aria-pressed", String(Boolean(size)));
+    pane.querySelectorAll("[data-tail-wide]").forEach((el) => el.setAttribute("aria-pressed", String(Boolean(size))));
     try { localStorage.setItem(WIDE, size); } catch (_) {}
   };
   try { const saved = localStorage.getItem(WIDE); setWide(saved === "wide" || saved === "full" ? saved : ""); } catch (_) {}
@@ -190,6 +212,7 @@ export function create(deps) {
     if (burst && !burst.classList.contains("is-open")) burst.querySelector("button[data-activity-summary]")?.click();
     if (!li.classList.contains("is-console-expanded")) toggle(li)?.click();
     if (row !== li && toggle(row)?.getAttribute("aria-expanded") === "false") toggle(row).click();
+    deps.pauseThreadFollow?.();
     row.scrollIntoView({ block: "center" });
     holdRow(row);
   }
@@ -205,7 +228,9 @@ export function create(deps) {
     const top = row.getBoundingClientRect().top;
     const hold = new ResizeObserver(() => {
       const moved = row.isConnected ? row.getBoundingClientRect().top - top : 0;
-      if (Math.abs(moved) >= 1) thread.scrollTop += moved;
+      if (Math.abs(moved) < 1) return;
+      if (deps.pinScrollTop) deps.pinScrollTop(thread, thread.scrollTop + moved);
+      else thread.scrollTop += moved;
     });
     const release = () => {
       hold.disconnect();
@@ -230,6 +255,7 @@ export function create(deps) {
     setMore(Boolean(target.closest("[data-tail-more]")) && more.getAttribute("aria-expanded") !== "true");
     if (target.closest("[data-tail-pane-toggle]")) { if (shown()) hide(); else show(last); return; }
     if (target.closest("[data-tail-pane-close]")) { hide(); return; }
+    if (target.closest("[data-tail-wide]") && shown() === "output") { setWide(root.dataset.tailWide ? "" : "wide"); return; }
     if (target.closest("[data-tail-wide]")) { setWide((phone.matches ? { "": "full", wide: "full" } : { "": "wide", wide: "full" })[root.dataset.tailWide || ""] || ""); return; }
     const tab = target.closest("[data-tail-tab]");
     if (tab) { show(tab.dataset.tailTab); return; }
@@ -261,7 +287,7 @@ export function create(deps) {
   function sync() {
     queued = false;
     const open = Boolean(keepOne());
-    if (!shown() && open) show("output", true);
+    if (!shown() && open && !closing) show("output", true);
     else if (shown() === "output" && byCall && !open) hide();
     // The tabs, the Changes count with them, show only with the pane; opening it draws them (show).
     if (shown()) renderChanges();

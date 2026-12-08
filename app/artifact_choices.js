@@ -310,6 +310,9 @@
     section.appendChild(head("Backdrop", "Drawn behind the chat in this layout, on this device."));
     var W = Math.max(screen.availWidth || 1440, 320);
     var H = Math.max(screen.availHeight || 900, 320);
+    // A portrait phone's shape would leave a sliver of a preview: at least
+    // 3:4, the page drawn that much wider.
+    W = Math.max(W, Math.round(H * 0.75));
     var wrap = el("div", "cx-bd");
     var screenBox = el("div", "cx-screen");
     screenBox.dataset.index = String(preview);

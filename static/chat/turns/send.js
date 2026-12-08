@@ -232,9 +232,13 @@ export function createSend(ctx) {
     if (opts?.progress) picker.holdHint("turn", opts.progress);
     // Only composer sends own the composer. Edits and retries carry their own
     // text and must not overwrite an unrelated draft.
-    if (!opts?.queueId && usedPending && !opts?.undoSnap) {
+    const ownsComposer = !opts?.queueId && usedPending && !opts?.undoSnap;
+    if (ownsComposer) {
       S.input.value = text;
       S.drafts.set(originDraft, text);
+      // Keys typed meanwhile would join the sent text and keep it in the box
+      // after the send lands; read-only keeps the focus and the caret.
+      S.input.readOnly = true;
     }
     // Show local feedback before copying history or waiting for HTTP. This is
     // deliberately outside the durable transcript: retries keep their command
@@ -242,6 +246,8 @@ export function createSend(ctx) {
     const pending = fromHtml(ui.pendingSendHtml(text || `${attachments.length} attachment(s)`, attachments));
     S.log.after(pending);
     transcript.setActive(true);
+    // The dock's height with the sent text gone, before the scroll measures it.
+    composer.syncDockSpace();
     // Send now from the queue keeps a paused reader's position: the interrupt
     // transition must not yank the viewport to the bottom.
     if (!opts || opts.follow !== false) {
@@ -324,7 +330,7 @@ export function createSend(ctx) {
         S.pendingAttachments = S.pendingAttachments.filter((att) => !sent.has(att));
         composer.renderAttachList();
       }
-      if (!opts?.queueId && usedPending && !opts?.undoSnap && S.input.value === text) {
+      if (ownsComposer && S.input.value === text) {
         if (window.FuseComposerSpell) FuseComposerSpell.learnFromSent(text);
         S.input.value = "";
         S.drafts.delete(originDraft);
@@ -338,10 +344,12 @@ export function createSend(ctx) {
         composer.restoreEnterKeyHint();
         composer.resizeInput();
       }
-      pending.remove();
       const thread = data.thread && withTranscript(net.unpackThread(data.thread));
-      if (thread) sync.acceptThread(thread);
-      else await sync.reconcileThread().catch(() => {});
+      // Kept through a full read, so the transcript does not shrink under it.
+      if (thread) {
+        pending.remove();
+        sync.acceptThread(thread);
+      } else await sync.reconcileThread().catch(() => {});
       // Run events that came before this reply come again from its cursor.
       if (S.sendRaced) { S.sendRaced = false; sync.replayGap(); }
       sidebar.rememberUndo(request.undoSnap || undoSnap);
@@ -376,6 +384,7 @@ export function createSend(ctx) {
       return false;
     } finally {
       pending.remove();
+      if (ownsComposer) S.input.readOnly = false;
       if (opts?.progress) picker.releaseHint("turn");
       // `sending` is global, not per thread: a navigation away mid-send must
       // still release it or every send/open/new-chat control stays locked.

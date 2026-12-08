@@ -53,8 +53,17 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept:is(:hov
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-compose:has(.chat-suggest-accept:not([hidden])) [data-chat-input] { padding-right: 3rem !important; }
 /* The empty composer's Send does nothing and sits where the Tab button goes. */
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-box:has(.chat-suggest-accept:not([hidden])) .chat-send { visibility: hidden; }
+/* Touch has no Tab key: the button reads Use, at a finger's size, and the
+   suggestion fades out before it instead of cutting mid-glyph. */
 @media (pointer: coarse) {
-  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept { padding: 0.3rem 0.6rem; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept { right: 0.25rem; min-width: 3.25rem; height: 2.25rem; padding: 0 0.6rem; font-size: 0; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept::after { content: "Use ↵"; font-size: 0.75rem; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-suggest-accept::before { content: ""; position: absolute; inset: -0.25rem; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .chat-compose:has(.chat-suggest-accept:not([hidden])) [data-chat-input] {
+    padding-right: 1rem !important;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent);
+  }
 }
 
 

@@ -172,6 +172,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     get permCardCopy() { return perms.permCardCopy; },
     get permCardSignature() { return perms.permCardSignature; },
     get permLeftS() { return perms.permLeftS; },
+    get pauseThreadFollow() { return transcript.pauseThreadFollow; },
+    get pinScrollTop() { return transcript.pinScrollTop; },
     get reduceMotion() { return S.reduceMotion; },
     get restoreDisclosures() { return transcript.restoreDisclosures; },
     get continueAssistant() { return turns.continueAssistant; },
@@ -509,10 +511,24 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     event.stopPropagation();
   }, true);
 
+    const CLOSE_BUTTONS = ".chat-menu-close, [data-picker-close], [data-memory-close], [data-skills-close], [data-artifact-close], [data-view-close], [data-account-close], [data-rewind-close]";
+
+    let closeTouch = null;
+
+    document.addEventListener("touchstart", (event) => {
+    const t = event.touches[0];
+    closeTouch = t && event.target.closest?.(CLOSE_BUTTONS) ? { x: t.clientX, y: t.clientY } : null;
+  }, { capture: true, passive: true });
+
     document.addEventListener("touchend", (event) => {
-    const close = event.target.closest?.(".chat-menu-close, [data-picker-close], [data-memory-close], [data-skills-close], [data-artifact-close], [data-view-close], [data-account-close], [data-rewind-close]");
+    const close = event.target.closest?.(CLOSE_BUTTONS);
     if (!close) return;
     event.preventDefault();
+    // A finger dragged off the button, or away by more than a tap, cancels.
+    const t = event.changedTouches[0];
+    const r = close.getBoundingClientRect();
+    if (!t || !closeTouch || Math.hypot(t.clientX - closeTouch.x, t.clientY - closeTouch.y) > 10 ||
+      t.clientX < r.left || t.clientX > r.right || t.clientY < r.top || t.clientY > r.bottom) return;
     close.click();
   }, { capture: true, passive: false });
 
@@ -992,7 +1008,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     following: () => S.stickToBottom,
     pause: transcript.pauseThreadFollow,
     resume: transcript.resumeThreadFollow,
-    ignore: () => S.ignoreScroll,
+    ignore: () => S.ignoreScroll > 0,
     inner: (target, dy) => picker.innerScrolls(target, dy),
     scrolled: transcript.syncLatest,
     get last() { return S.lastThreadScrollTop; },
@@ -1111,7 +1127,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.viewCursor = 0;
     S.threadWatermark = 0;
     S.contextCut = null;
-    S.threadAuto = null;
+    S.threadAutoCompact = null;
     // The queue belongs to the thread it was typed in (persisted under that
     // thread's key); never let it drain into the next chat.
     S.acceptedQueueCommands = new Set();
@@ -1360,15 +1376,6 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       }
     }
 
-    if (S.streaming && event.key === "Enter" && !event.shiftKey) {
-      // Enter never stops a running turn: it queues the message. Send now on
-      // a queued row stops the running reply and sends it as a new turn instead.
-      event.preventDefault();
-      showMainForSend();
-      turns.queueIncomingTurn();
-      return;
-    }
-
     if (event.key === "Enter" && event.shiftKey) {
       if (spellOpen) FuseComposerSpell.close();
       else if (extraOpen) composer.closeSlash();
@@ -1415,6 +1422,21 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (slashOpen && event.key === "Enter") {
       event.preventDefault();
       composer.acceptCurrentPalette();
+      return;
+    }
+
+    if (S.streaming && event.key === "Enter" && !event.shiftKey) {
+      // Enter never stops a running turn: it queues the message. Send now on
+      // a queued row stops the running reply and sends it as a new turn instead.
+      event.preventDefault();
+      // The open subagent takes it, as sendFromComposer does.
+      const text = S.input.value.trim();
+      if (S.agentsOpen && S.agentViewId && text && !text.startsWith("/")) {
+        sendToAgent(text);
+        return;
+      }
+      showMainForSend();
+      turns.queueIncomingTurn();
       return;
     }
 
@@ -1593,7 +1615,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     following: () => S.agentStick,
     pause: transcript.pauseAgentFollow,
     resume: () => agents.restoreAgentScroll(true, 0),
-    ignore: () => S.agentIgnoreScroll,
+    ignore: () => S.agentIgnoreScroll > 0,
     inner: (target, dy) => picker.innerScrolls(target, dy, S.agentLogEl),
     scrolled: () => {},
     get last() { return S.agentLastScrollTop; },
@@ -1685,15 +1707,6 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       if (row) agents.showAgent(row.getAttribute("data-agent-id"));
     });
 
-    // Escape leaves a subagent's transcript when nothing else claims it.
-    document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !S.agentsOpen) return;
-      if (S.pickerOpen || S.permsOpen || S.memoryOpen || S.skillsOpen || S.artifactOpen) return;
-      if (document.querySelector("[data-chat-slash]:not([hidden]), [data-chat-rewind]:not([hidden]), .chat-lightbox:not([hidden]), dialog[open]")) return;
-      if (event.target.closest?.("[data-chat-compose]") && S.input.value) return;
-      agents.closeAgentView();
-    });
-
     // Esc stops the running reply, but asks first: the first Esc arms Stop,
     // a second within ESC_STOP_MS stops. Only while Stop shows and nothing else
     // claims Esc; the capture pass reads that before other handlers close things.
@@ -1703,7 +1716,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     const escClaimed = (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target && !target.closest("[data-chat-compose]") && target.closest("input, textarea, select, [contenteditable='true'], dialog")) return true;
-      if (S.pickerOpen || S.permsOpen || S.memoryOpen || S.skillsOpen || S.artifactOpen || S.searchOpen || S.agentsOpen || S.queueMenuId || S.pop) return true;
+      if (S.pickerOpen || S.permsOpen || S.memoryOpen || S.skillsOpen || S.artifactOpen || S.searchOpen || S.agentsOpen || S.queueMenuId || S.pop || S.codeOpen) return true;
       if (S.root.classList.contains("is-history") || S.root.classList.contains("history-peek")) return true;
       if ((S.viewMenu && !S.viewMenu.hidden) || (S.contextPop && !S.contextPop.hidden)) return true;
       if (window.FuseComposerSpell && FuseComposerSpell.isOpen()) return true;
@@ -1779,27 +1792,6 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (S.skillsBackdrop) {
     S.skillsBackdrop.addEventListener("click", () => panels.setSkillsOpen(false));
   }
-
-    document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    if (S.pickerOpen) {
-      event.preventDefault();
-      picker.closePicker();
-    } else if (S.skillsOpen) {
-      event.preventDefault();
-      panels.setSkillsOpen(false);
-    } else if (S.memoryOpen) {
-      event.preventDefault();
-      panels.setMemoryOpen(false);
-    } else if (S.permsOpen) {
-      event.preventDefault();
-      perms.setPermsOpen(false);
-    } else if (S.viewMenu && !S.viewMenu.hidden) {
-      event.preventDefault();
-      panels.setViewMenuOpen(false);
-      S.viewToggle?.focus();
-    }
-  });
 
     if (S.viewToggle && S.viewMenu) {
     const viewSheetClose = S.viewMenu.querySelector("[data-view-close]");
@@ -2294,34 +2286,38 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (event.key === "Escape" && !event.defaultPrevented) {
       const confirmOpen = document.querySelector("dialog.modal[data-confirm][open], dialog.fp-dialog[open]");
       if (confirmOpen) return;
-      const popOpen = Boolean(S.pop);
-      overlays.closePop();
+      // One Escape closes one layer, the top-most first; leaving a
+      // subagent's transcript comes last.
+      let closed = true;
       if (window.FuseComposerSpell && FuseComposerSpell.isOpen()) {
         FuseComposerSpell.close();
         composer.restoreEnterKeyHint();
         composer.syncComposerAria();
-        event.preventDefault();
-        return;
-      }
-      if (S.slashMenu && !S.slashMenu.hidden) {
-        composer.closeSlash();
-        return;
-      }
-      if (S.rewindPanel && !S.rewindPanel.hidden) {
-        turns.closeRewind();
-        return;
-      }
-      if (S.searchOpen) {
-        sidebar.setSearchOpen(false);
-        return;
-      }
-      sidebar.setHistoryOpen(false);
-      if (!popOpen) sidebar.setHistoryPeek(false);
-      if (S.artifactOpen) {
-        artifacts.setArtifactOpen(false);
-        return;
-      }
-      if (S.memoryOpen) panels.setMemoryOpen(false);
+      } else if (S.pop) overlays.closePop();
+      else if (S.contextPop && !S.contextPop.hidden) {
+        context.closeContextPop();
+        S.contextBtn?.focus();
+      } else if (S.codeOpen) {
+        panels.setCodeOpen(false);
+        S.codeChip?.focus();
+      } else if (S.viewMenu && !S.viewMenu.hidden) {
+        panels.setViewMenuOpen(false);
+        S.viewToggle?.focus();
+      } else if (S.pickerOpen) picker.closePicker();
+      else if (S.skillsOpen) panels.setSkillsOpen(false);
+      else if (S.permsOpen) perms.setPermsOpen(false);
+      else if (S.slashMenu && !S.slashMenu.hidden) composer.closeSlash();
+      else if (S.rewindPanel && !S.rewindPanel.hidden) turns.closeRewind();
+      else if (S.searchOpen) sidebar.setSearchOpen(false);
+      else if (S.root.classList.contains("is-history") || S.root.classList.contains("history-peek")) {
+        sidebar.setHistoryOpen(false);
+        sidebar.setHistoryPeek(false);
+      } else if (S.artifactOpen) artifacts.setArtifactOpen(false);
+      else if (S.memoryOpen) panels.setMemoryOpen(false);
+      else if (S.agentsOpen && !document.querySelector(".chat-lightbox:not([hidden]), dialog[open]") &&
+        !(event.target.closest?.("[data-chat-compose]") && S.input.value)) agents.closeAgentView();
+      else closed = false;
+      if (closed) event.preventDefault();
     }
   });
 

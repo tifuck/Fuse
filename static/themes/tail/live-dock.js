@@ -228,6 +228,7 @@ function hideLiveDock() {
       delete deps.liveDockSpin.dataset.spinSet;
     }
     deps.syncLatest();
+    if (deps.stickToBottom) deps.snapThread?.();
   }
 
 // Sidebar marks sit beside the "+" new-chat button, so they skip the

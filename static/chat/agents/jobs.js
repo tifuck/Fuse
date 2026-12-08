@@ -1,5 +1,6 @@
 // Background jobs list and refresh.
 import { S } from '../state.js';
+import { patchHtml } from '../composer/marks.js';
 
 let jobsRendered = "";
 
@@ -54,6 +55,7 @@ export function createJobs(ctx) {
         if (msg && transcript.revealMessage(msg.id)) row = find();
       }
       if (row && inAgent) {
+        transcript.pauseAgentFollow();
         transcript.revealToolRow(row);
         setTimeout(() => { if (row.isConnected) { row.scrollIntoView({ block: "center", behavior: S.reduceMotion.matches ? "auto" : "smooth" }); row.classList.add("is-work-highlight"); setTimeout(() => row.classList.remove("is-work-highlight"), 1800); } }, S.reduceMotion.matches ? 0 : 230);
       } else if (row) {
@@ -66,7 +68,7 @@ export function createJobs(ctx) {
         if (job && row) {
           let details = jobDetailEl(id);
           if (!details) row.after(details = jobDetail(job, false));
-          transcript.setToolReveal(details, !details.classList.contains("is-open"));
+          transcript.setToolReveal(details, !details.classList.contains("is-open") || details.classList.contains("is-closing"));
         }
       }
       return;
@@ -96,7 +98,7 @@ export function createJobs(ctx) {
     const rows = jobsFor(owner);
     // A row change (a monitor's event count) must not close an open detail;
     // it reopens built from the current job, so its output counts too.
-    const open = new Set([...S.jobsListEl.querySelectorAll("[data-job-detail].is-open")].map((el) => el.dataset.jobDetail));
+    const open = new Set([...S.jobsListEl.querySelectorAll("[data-job-detail].is-open:not(.is-closing)")].map((el) => el.dataset.jobDetail));
     const sig = owner + "\u001e" + JSON.stringify(rows.map((job) => [job.id, job.command, job.description, job.host, job.state, job.event_count, job.kind]));
     if (sig !== jobsRendered) {
       jobsRendered = sig;
@@ -113,7 +115,11 @@ export function createJobs(ctx) {
         if (!open.has(id)) return;
         const cur = jobDetailEl(id);
         const chars = String(job.output_chars ?? "");
-        if (cur && cur.dataset.outputChars !== chars) cur.replaceWith(jobDetail(job, true));
+        if (cur && cur.dataset.outputChars !== chars) {
+          // In place: an open detail keeps its motion and its output's scroll.
+          patchHtml(cur, jobDetail(job, true).innerHTML);
+          cur.dataset.outputChars = chars;
+        }
       });
     }
     tickJobTimes();

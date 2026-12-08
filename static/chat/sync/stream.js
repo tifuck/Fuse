@@ -1,6 +1,7 @@
 // Event stream: receiveEvent and the websocket connect loop.
 import { S } from '../state.js';
 import { pageActive } from '../core.js';
+import { SERVER_OPTIONAL } from './apply.js';
 
 // Terminal run/agent events and their sounds. Cancelled is silent: the Stop
 // that caused it already played one. So is a soft stop, a completed turn that
@@ -352,7 +353,14 @@ export function createStream(ctx) {
         S.threadWatermark = event.id;
       } else if (["run.completed", "run.cancelled", "run.failed", "run.interrupted"].includes(event.type)) {
         const msg = S.messages.find((item) => item.id === payload.message_id);
-        if (msg && payload.message) Object.assign(msg, payload.message);
+        if (msg && payload.message) {
+          // The stored reply, as a snapshot applies it (apply.js acceptThread):
+          // what it omits is gone, and the local stream state with it.
+          for (const key of SERVER_OPTIONAL) if (!(key in payload.message)) delete msg[key];
+          Object.assign(msg, payload.message);
+          delete msg._raw;
+          delete msg._reason;
+        }
         // Applied, this view is current at the event and the reconcile below
         // is answered unchanged (a steered run's end keeps the thread's
         // watermark ahead, so that one reads the thread); a reply this view

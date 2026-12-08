@@ -401,6 +401,9 @@
   touch-action: manipulation;
   transition: opacity var(--dur-1) ease, transform var(--dur-1) ease, background var(--dur-hover) ease;
 }
+@media (pointer: coarse) {
+  :where(html.is-chat-root[data-chat-view="console"]) .chat-user-file-x::after { content: ""; position: absolute; inset: -0.5rem; }
+}
 :where(html.is-chat-root[data-chat-view="console"]) .chat-user-file.is-file .chat-user-file-x {
   top: 50%;
   right: 0.4rem;
