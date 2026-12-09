@@ -18,7 +18,7 @@ import uuid
 import httpx
 
 from ..providers.spec import CATALOG_TTL  # per-key catalogs (presets with per_key)
-from .. import accounts, db
+from .. import accounts, context_meter as ctxmod, db
 from ..crypto import encrypt
 from ..providers import creds, model_prefs, registry
 from ..proxy import UsageStream
@@ -148,7 +148,14 @@ def parse_catalog(p, data) -> list[str]:
             mid = mid[len(p.id_strip):]
         if p.hide and re.search(p.hide, mid, re.I):
             continue
+        if p.types and item.get("type") not in p.types:
+            continue
         name = p.public_prefix + mid
+        # OpenCode's catalogs give each model's window as limit.context.
+        limit = item.get("limit") if isinstance(item.get("limit"), dict) else {}
+        if limit.get("context"):
+            ctxmod.remember_window(p.id, name, limit["context"])
+            ctxmod.remember_window(p.id, mid, limit["context"])
         if name not in names:
             names.append(name)
     return names
