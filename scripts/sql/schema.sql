@@ -1151,7 +1151,8 @@ CREATE TABLE `usage_events` (
   KEY `usage_events_provider_created` (`source_type`(191),`created_at`(191)),
   KEY `usage_events_created` (`created_at`(191)),
   KEY `usage_events_user_created` (`user_id`,`created_at`(191)),
-  KEY `usage_events_credential` (`credential_id`,`pricing_known`,`total_tokens`,`estimated_cost_micros`)
+  KEY `usage_events_credential` (`credential_id`,`pricing_known`,`total_tokens`,`estimated_cost_micros`),
+  KEY `usage_events_provider_model` (`source_type`(191),`model`(191),`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

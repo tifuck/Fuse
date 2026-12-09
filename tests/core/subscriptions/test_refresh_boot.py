@@ -1,8 +1,11 @@
 """Boot order: the app's lifespan claims refresh ownership before the refresh
 loop first runs, so a database that does not own the pooled tokens (a clone,
-dev) never spends a single-use refresh token, not even in its first cycle.
+dev) never spends a single-use refresh token, not even in its first cycle,
+and resumes a reprice walk a restart cut short only once it serves.
 Everything else the lifespan starts is stubbed; the real lifespan and the real
 refresh loop run."""
+import threading
+
 from app import (
     accounts, agent_hub, changelog, chat_events, chat_recaps, chat_runs, chat_store, chat_titles, command_jobs, db,
     host_events, main, schedules, skill_install, ssh_pool, vault,
@@ -69,3 +72,23 @@ def test_boot_turns_refresh_off_before_the_first_refresh_cycle(fresh_db, monkeyp
 
     run(boot())
     assert seen and not any(seen)
+
+
+def test_boot_serves_before_an_interrupted_reprice_walk_resumes(fresh_db, monkeypatch, tmp_path):
+    _stub_startup(monkeypatch, tmp_path)
+    release, resumed = threading.Event(), []
+
+    def slow_resume():
+        release.wait(5)
+        resumed.append(True)
+
+    monkeypatch.setattr(db, "resume_reprices", slow_resume)
+
+    async def boot():
+        async with main.lifespan(main.app):
+            serving_first = not resumed
+            release.set()
+            await wait_until_async(lambda: resumed)
+        return serving_first
+
+    assert run(boot()) is True

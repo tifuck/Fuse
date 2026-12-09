@@ -713,9 +713,10 @@ def _price_lock(provider: str, model: str):
 
 
 # Events repriced per id window, one transaction each: a popular model's whole
-# history never sits in memory, or under row locks, at once. Windows on the
-# primary key keep each query a bounded range scan; ORDER BY id LIMIT re-sorts
-# the model's remaining rows on every page.
+# history never sits in memory, or under row locks, at once. Windows on id in
+# usage_events_provider_model keep each query a bounded range scan of this
+# model's events, so its locks never block other models' inserts; ORDER BY id
+# LIMIT re-sorts the model's remaining rows on every page.
 REPRICE_WINDOW = 5000
 # Events per estimate UPDATE. Fixed size (the last chunk repeats its final
 # row), so the statement text is the same every time and is translated once.
@@ -772,7 +773,13 @@ def resume_reprices() -> None:
 
 
 def _reprice_history(provider: str, model: str, price) -> None:
-    span = fetchone("SELECT MIN(id) AS lo, MAX(id) AS hi FROM usage_events WHERE model=?", (model,))
+    # One usage_events_provider_model entry per end: MIN()/MAX() cannot stop
+    # early on its prefix columns and scans the whole table instead.
+    span = fetchone(
+        """SELECT (SELECT id FROM usage_events WHERE source_type=? AND model=? ORDER BY id LIMIT 1) AS lo,
+                  (SELECT id FROM usage_events WHERE source_type=? AND model=? ORDER BY id DESC LIMIT 1) AS hi""",
+        (provider, model, provider, model),
+    )
     lo, hi = (int(span["lo"]) - 1, int(span["hi"])) if span and span["lo"] is not None else (0, 0)
     while lo < hi:
         for attempt in range(REPRICE_ATTEMPTS):

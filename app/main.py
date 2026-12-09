@@ -192,6 +192,15 @@ async def _healthy_marker():
         logger.exception("Could not record this release as healthy")
 
 
+async def _resume_reprices():
+    """After boot, not before: an interrupted walk can outlast the 120 s the
+    updater gives a start to answer."""
+    try:
+        await asyncio.to_thread(db.resume_reprices)
+    except Exception:
+        logger.exception("Could not resume interrupted reprice walks")
+
+
 async def _update_check_loop():
     while True:
         try:
@@ -342,7 +351,6 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Dashboard runs require one Fuse worker per database.")
         app.state.worker_lock = worker_lock
         db.connect()
-        db.resume_reprices()
         changelog.record_deploy()
         accounts.validate_credential_encryption()
         setup_token = accounts.ensure_setup_token()
@@ -411,6 +419,7 @@ async def lifespan(app: FastAPI):
         title_task = asyncio.create_task(chat_titles.loop(), name="fuse-titles")
         update_task = asyncio.create_task(_update_check_loop(), name="fuse-update-check")
         healthy_task = asyncio.create_task(_healthy_marker(), name="fuse-healthy-marker")
+        reprice_task = asyncio.create_task(_resume_reprices(), name="fuse-reprice-resume")
         from . import zai_start
 
         zai_task = asyncio.create_task(zai_start.loop(), name="fuse-zai-start")
@@ -437,6 +446,9 @@ async def lifespan(app: FastAPI):
         if "healthy_task" in locals():
             healthy_task.cancel()
             await asyncio.gather(healthy_task, return_exceptions=True)
+        if "reprice_task" in locals():
+            reprice_task.cancel()
+            await asyncio.gather(reprice_task, return_exceptions=True)
         if "zai_task" in locals():
             zai_task.cancel()
             await asyncio.gather(zai_task, return_exceptions=True)
