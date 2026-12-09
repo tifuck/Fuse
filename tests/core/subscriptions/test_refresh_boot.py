@@ -40,8 +40,8 @@ def _stub_startup(monkeypatch, tmp_path):
         monkeypatch.setattr(mod, name, nothing)
     monkeypatch.setattr(skill_install, "sweep_partial_swaps", lambda **kwargs: [])
     for mod, name in ((main, "bootstrap"), (chat_runs, "resume_queued"), (schedules, "loop"),
-                      (main, "_usage_walk_loop"), (main, "_maintenance_loop"), (chat_recaps, "loop"),
-                      (chat_titles, "loop"), (main, "_update_check_loop"), (chat_events, "stop"),
+                      (main, "_usage_walk_loop"), (main, "_maintenance_loop"), (main, "_retention_loop"),
+                      (chat_recaps, "loop"), (chat_titles, "loop"), (main, "_update_check_loop"), (chat_events, "stop"),
                       (host_events, "stop"), (chat_titles, "drain"), (chat_recaps, "drain"), (chat_runs, "stop"),
                       (chat_store, "stop_publisher"), (agent_hub, "drain"), (ssh_pool, "drain"),
                       (http_pool, "aclose_all"), (sources_module, "stop_pools")):

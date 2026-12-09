@@ -42,6 +42,10 @@ MAX_DELETE_DAYS = 3650
 # Operational history nothing else deletes: fire rows cascade only with their
 # schedule and command_jobs rows outlive their threads.
 HISTORY_DAYS = 30
+# Chats, or projects, each pass archives or deletes per sweep, across all
+# users: a backlog (CHAT_MAX_IDLE_DAYS first set, or after downtime) drains
+# over several sweeps instead of one that runs for minutes.
+_SWEEP_MAX = 100
 _last_sweep = 0.0
 
 
@@ -197,8 +201,11 @@ def _project_unchanged(conn, user_id: int, project: dict, sessions: list[dict]) 
     return current == {int(t["id"]): int(t["revision"]) for t in sessions}
 
 
-def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None = None) -> dict:
-    """Apply one user's policy once. Returns counts of what changed."""
+def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None = None,
+               budget: dict | None = None) -> dict:
+    """Apply one user's policy once. Returns counts of what changed; each pass
+    stops at its count in budget (default _SWEEP_MAX), the rest waits for the
+    next sweep."""
     from . import chat_store as store, chats, hosts
 
     prefs = prefs or get_settings(user_id)
@@ -209,6 +216,7 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
     archive_projects = prefs.get("archive_projects", True) or forced_archive
     now = now or datetime.now(timezone.utc)
     stats = {"archived_chats": 0, "archived_projects": 0, "deleted_chats": 0, "deleted_projects": 0}
+    budget = budget or dict.fromkeys(stats, _SWEEP_MAX)
     idle_days = int(limits.get("idle_days") or 0)
     if not hours and not days and not idle_days:
         return stats
@@ -231,6 +239,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
                 if t["kind"] == "project" and t["project_id"] is not None:
                     by_project.setdefault(int(t["project_id"]), []).append(t)
             for p in projects:
+                if stats["archived_projects"] >= budget["archived_projects"]:
+                    break
                 if p["archived"]:
                     continue
                 sessions = by_project.get(int(p["id"]), [])
@@ -255,6 +265,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
                                 t["archived_at"] = archived_now
         if archive_chats:
             for t in threads:
+                if stats["archived_chats"] >= budget["archived_chats"]:
+                    break
                 if t["archived"] or t["pinned"] or t["schedule_id"] is not None or t["id"] in busy:
                     continue
                 if not t["last_active"] or t["last_active"] >= cutoff:
@@ -274,6 +286,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
 
     if delete_cutoff:
         for p in projects:
+            if stats["deleted_projects"] >= budget["deleted_projects"]:
+                break
             if not p["archived"]:
                 continue
             since = p["archived_at"] or p["updated_at"] or p["created_at"]
@@ -310,6 +324,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
                 logger.info("Retention kept project %s for user %s: %s", p["id"], user_id, exc.detail)
                 continue
         for t in threads:
+            if stats["deleted_chats"] >= budget["deleted_chats"]:
+                break
             if not t["archived"] or t["pinned"] or t["schedule_id"] is not None or t["id"] in busy:
                 continue
             since = t["archived_at"] or t["updated_at"]
@@ -336,6 +352,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
         # Mandatory: no user setting or pin keeps a chat this idle. A schedule's
         # thread belongs to the schedule; a busy one is in use.
         for t in threads:
+            if stats["deleted_chats"] >= budget["deleted_chats"]:
+                break
             if t["schedule_id"] is not None or t["id"] in busy:
                 continue
             if not t["last_active"] or t["last_active"] >= idle_cutoff:
@@ -438,8 +456,8 @@ _TERMINAL = "('completed','cancelled','failed','interrupted')"
 # Rows per transcript UPDATE: each holds megabytes, and one statement over
 # thousands of them would build an undo log as large.
 _CLEAR_BATCH = 50
-# Work per sweep: the maintenance loop waits for it (run reaper, wakes), so a
-# backlog (the first sweep on a large instance) drains over several sweeps.
+# Work per sweep: a backlog (the first sweep on a large instance) drains over
+# several sweeps instead of one that runs for minutes.
 _CLEAR_MAX = 1000
 _PURGE_MAX = 50
 
@@ -559,6 +577,20 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
         stripped = chat_images.strip_media(messages)
         history = _strip_history(row["retained_history"], messages, stripped)
         shas = [r["sha"] for r in conn.execute("SELECT sha FROM chat_images WHERE thread_id=?", (tid,)).fetchall()]
+        # Its runs are read only when the thread had media: stored images,
+        # or media in its transcript or retained history. A purge cut off
+        # before its runs were stripped left purged_at '' (still due) and
+        # strips them again. shortcut: an image under chat_images.MIN_CHARS
+        # that only a run's transcript holds stays; read every run if that matters.
+        marker = conn.execute("SELECT purged_at FROM chat_media_purges WHERE thread_id=?", (tid,)).fetchone()
+        pending = marker is not None and not marker["purged_at"]
+        media = bool(shas) or stripped is not messages or history is not None or pending
+        if media:
+            conn.execute(
+                "INSERT INTO chat_media_purges(thread_id, purged_at) VALUES(?,'')"
+                " ON CONFLICT(thread_id) DO UPDATE SET purged_at=excluded.purged_at",
+                (tid,),
+            )
         conn.execute("DELETE FROM chat_images WHERE thread_id=?", (tid,))
         purged_at = db.now()
         sets, args = [], []
@@ -574,7 +606,8 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
         if stripped is not messages:
             chat_tx.thread_event(conn, user_id, tid, transcript_changed=True)
     chat_images.forget(user_id, shas)
-    _strip_runs(user_id, tid)
+    if media:
+        _strip_runs(user_id, tid)
     # Marked purged only once its runs are stripped too: a purge cut off
     # before that runs again on the next sweep instead of leaving runs that
     # point at deleted images.
@@ -700,8 +733,11 @@ def sweep(*, now: datetime | None = None) -> dict:
         rows = db.fetchall("SELECT id FROM users WHERE retention_archive_hours>0 OR retention_delete_days>0")
     total = {"archived_chats": 0, "archived_projects": 0, "deleted_chats": 0, "deleted_projects": 0}
     for row in rows:
+        budget = {key: _SWEEP_MAX - value for key, value in total.items()}
+        if all(left <= 0 for left in budget.values()):
+            break
         try:
-            stats = sweep_user(int(row["id"]), now=now)
+            stats = sweep_user(int(row["id"]), now=now, budget=budget)
         except Exception:
             logger.exception("retention sweep failed for user %s", row["id"])
             continue
@@ -711,7 +747,7 @@ def sweep(*, now: datetime | None = None) -> dict:
 
 
 async def tick() -> None:
-    """Called from the maintenance loop every minute; sweeps every 10."""
+    """Called from its own loop (app/main.py) every minute; sweeps every 10."""
     global _last_sweep
     if time.monotonic() - _last_sweep < SWEEP_SECONDS:
         return

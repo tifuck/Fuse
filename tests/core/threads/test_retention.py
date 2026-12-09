@@ -1,12 +1,14 @@
 """Cleanup sweep: idle chats archive after the window, archived ones delete
 after theirs, and pinned, scheduled or busy chats are never touched. Time is
 the sweep's explicit ``now``; thread ages are set as stored timestamps."""
+import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from app import chat_store, chats, db, hosts, retention
+from app import chat_runs, chat_store, chats, command_jobs, db, hosts, main, retention, ssh_pool
 from tests.core.features._support import make_host, make_project
-from tests.core.helpers import make_user, quick_user
+from tests.core.helpers import make_user, quick_user, run_async, wait_until_async
 
 from ._support import events, pk
 
@@ -241,3 +243,47 @@ def test_two_saves_of_different_cleanup_settings_keep_both(fresh_db):
         retention.set_settings(uid, {"archive_hours": 5})
     prefs = real_get(uid)
     assert (prefs["archive_hours"], prefs["delete_days"]) == (5, 9)
+
+
+def test_each_pass_stops_at_the_sweep_cap_across_users_and_the_rest_waits(fresh_db, monkeypatch):
+    first, second = quick_user("ada@core.test"), quick_user("bob@core.test")
+    for uid in (first, second):
+        retention.set_settings(uid, {"archive_hours": 24})
+        for n in range(2):
+            _chat(uid, f"idle {n}", idle_days=3)
+    monkeypatch.setattr(retention, "_SWEEP_MAX", 3)
+
+    assert retention.sweep(now=NOW)["archived_chats"] == 3
+    assert retention.sweep(now=NOW)["archived_chats"] == 1
+    assert set(_state(first).values()) == set(_state(second).values()) == {"archived"}
+
+
+def test_a_long_sweep_does_not_hold_up_the_maintenance_loop(monkeypatch):
+    reaps = []
+
+    async def stuck():
+        await asyncio.sleep(3600)
+
+    async def nothing():
+        return None
+
+    monkeypatch.setattr(main, "_REFRESH_INTERVAL", 0.001)
+    monkeypatch.setattr(retention, "tick", stuck)
+    monkeypatch.setattr(chat_store, "prune_events", lambda: None)
+    monkeypatch.setattr(chat_runs, "reap_orphans", lambda: reaps.append(1))
+    monkeypatch.setattr(chat_runs, "resume_queued", nothing)
+    monkeypatch.setattr(chat_runs, "sweep_wakes", lambda: None)
+    monkeypatch.setattr(command_jobs, "cancel_orphans", lambda: None)
+    monkeypatch.setattr(ssh_pool, "reap_idle", nothing)
+    app = SimpleNamespace(state=SimpleNamespace(worker_lock=SimpleNamespace(held=lambda: True)))
+
+    async def body():
+        loops = [asyncio.create_task(main._maintenance_loop(app)), asyncio.create_task(main._retention_loop())]
+        try:
+            await wait_until_async(lambda: len(reaps) >= 3)
+        finally:
+            for task in loops:
+                task.cancel()
+            await asyncio.gather(*loops, return_exceptions=True)
+
+    run_async(body())
