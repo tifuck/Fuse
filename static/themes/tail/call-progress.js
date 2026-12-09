@@ -38,7 +38,7 @@ function ccCallSummary(item) {
       case "run_terminal_command": return clip(item.description || item.command);
       case "read_file": case "write_file": case "search_replace": case "list_dir": case "copy_file": return item.path ? deps.compactPath(item.path, item, 50) : "";
       case "grep": case "glob": return clip(item.pattern);
-      case "read_url": return clip(item.url);
+      case "fetch_url": return clip(item.url);
       case "web_search": return clip(item.query);
       case "spawn_subagent": case "monitor": return clip(item.description);
       default: return clip(item.description || item.command || item.path || item.pattern || item.url || item.query || "");
@@ -513,7 +513,7 @@ function ccStillRunningCount() {
 
 const CC_CALL_NAMES = {
     read_file: "Read", grep: "Search", glob: "Search", list_dir: "List", run_terminal_command: "Bash",
-    search_replace: "Update", write_file: "Write", copy_file: "Copy", read_url: "Fetch", web_search: "Web Search",
+    search_replace: "Update", write_file: "Write", copy_file: "Copy", fetch_url: "Fetch", web_search: "Web Search",
     spawn_subagent: "Agent", monitor: "Monitor", get_command_output: "Wait", kill_command: "Stop Task",
     read_transcript: "Transcript",
   };

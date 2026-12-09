@@ -7,7 +7,7 @@ const KINDS = { explore: "Explore", plan: "Plan", "general-purpose": "General" }
 // What a subagent has done, in words: "6 files, 3 searches, 1 edit".
 const NOUNS = {
   read_file: "file", list_dir: "folder", grep: "search", glob: "search", search_replace: "edit", write_file: "edit", copy_file: "transfer",
-  run_terminal_command: "command", monitor: "watch", web_search: "web search", read_url: "page", spawn_subagent: "subagent",
+  run_terminal_command: "command", monitor: "watch", web_search: "web search", fetch_url: "page", spawn_subagent: "subagent",
   load_skill: "skill", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
 };
 const plural = (n, word) => (n === 1 ? word : /(ch|sh)$/.test(word) ? `${word}es` : `${word}s`);

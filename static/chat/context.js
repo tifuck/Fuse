@@ -14,7 +14,7 @@ const EFFORT_RESETS_ID = /anthropic|claude|opus|sonnet|haiku|openai|gpt|codex|ki
 
 const TOOL_FAMILIES = {
   web_search: "web search",
-  read_url: "web search",
+  fetch_url: "web search",
   run_terminal_command: "shell",
   get_command_output: "shell",
   kill_command: "shell",

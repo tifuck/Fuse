@@ -282,7 +282,7 @@ const CODE_CALL_WORDS = {
     glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
     list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
     run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
-    web_search: ["ran", "web search", "web searches"], read_url: ["read", "web page", "web pages"],
+    web_search: ["ran", "web search", "web searches"], fetch_url: ["read", "web page", "web pages"],
     spawn_subagent: ["started", "subagent", "subagents"], get_subagent_output: ["waited for", "subagent", "subagents"],
   };
 // An opened shell row's first lines: the command, "$ " before its first
@@ -532,7 +532,7 @@ function consoleDetailHtml(trace, failed, running) {
     if (trace && deps.isSearchTool(trace.name) && !failed && trace.results?.length) {
       return `<div class="chat-console-out is-web">${deps.webResultsHtml(trace.results)}</div>`;
     }
-    if (trace && trace.name === "read_url" && !failed && trace.results?.length) {
+    if (trace && trace.name === "fetch_url" && !failed && trace.results?.length) {
       const row = trace.results[0];
       const text = String(row.snippet || "").trim();
       return `<div class="chat-console-out is-web">${deps.webResultsHtml([row], 1)}${text ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(deps.toolText(text, 1200))}</pre>` : ""}</div>`;
@@ -620,7 +620,7 @@ function consoleResultLine(trace, presentation) {
       if (deps.executionState(trace) === "completed") return events ? `Watch ended, ${events}` : "Watch ended";
       return events ? `Watching, ${events} so far` : "Watching…";
     }
-    if ((running) && name === "read_url") return "Fetching…";
+    if ((running) && name === "fetch_url") return "Fetching…";
     if (running && deps.isSearchTool(name)) return "Searching…";
     if (running && name === "get_subagent_output") return "Waiting for the agent…";
     // copy_file's progress arrives as its output: "Copying 120.0 MB of 800.0 MB".
@@ -630,13 +630,13 @@ function consoleResultLine(trace, presentation) {
     if (interrupted) return "Stopped";
     if (trace.wake_state === "dropped") return "Report not delivered";
     const preview = String(trace.preview || trace.summary || "").replace(/\s+/g, " ").trim();
-    if ((name === "read_url") && Number(trace.bytes) > 0) {
+    if ((name === "fetch_url") && Number(trace.bytes) > 0) {
       // The parenthetical is the HTTP status line: "OK" only where the
       // status actually says so.
       const code = Number(trace.http_status) || 200;
       return `Received ${deps.ccBytes(trace.bytes)} (${code}${code >= 200 && code < 300 ? " OK" : ""})`;
     }
-    if (name === "read_url") {
+    if (name === "fetch_url") {
       const host = deps.pageHost(trace.url);
       if (preview && preview !== "still running" && preview.length < 72) return preview;
       return host || "Done";

@@ -45,7 +45,7 @@ const AGENT_ACTIVITY_LABELS = {
   monitor: "watch",
   kill_subagent: "kill",
   web_search: "search",
-  read_url: "fetch",
+  fetch_url: "fetch",
   read_file: "file",
   list_dir: "dir",
   write_file: "write",

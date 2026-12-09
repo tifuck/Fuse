@@ -56,7 +56,7 @@ _DURATION_SUFFIX_TOOLS = frozenset(
         "search_replace",
         "copy_file",
         "web_search",
-        "read_url",
+        "fetch_url",
         "load_skill",
         "search_tools",
         "search_models",
@@ -813,7 +813,7 @@ async def run_tools(
     def _job_phase(name: str) -> str:
         if name == "web_search":
             return "search"
-        if name == "read_url":
+        if name == "fetch_url":
             return "fetch"
         if name in ARTIFACT_TOOL_IDS:
             return "artifact"
@@ -871,7 +871,7 @@ async def run_tools(
             sem = asyncio.Semaphore(FETCH_CONCURRENCY)
 
             async def run_one(j):
-                if j.name == "read_url":
+                if j.name == "fetch_url":
                     async with sem:
                         await run_job(j, "fetch")
                 else:
@@ -920,7 +920,7 @@ async def run_tools(
             search_tasks: list[asyncio.Task] = []
             host_seen: list[tuple[asyncio.Task, bool, str]] = []
             artifact_seen: list[asyncio.Task] = []
-            ordered = [j for j in runnable if j.name != "read_url"] + [j for j in runnable if j.name == "read_url"]
+            ordered = [j for j in runnable if j.name != "fetch_url"] + [j for j in runnable if j.name == "fetch_url"]
             # The gate compares real hosts: an omitted host is the bound one, so a
             # failure on another named host stops nothing here. run_code names
             # no host and may change any, so it gates against every host.
@@ -931,7 +931,7 @@ async def run_tools(
                 for j in ordered:
                     host = (_host_key(j.arguments) if j.name in (_HOST_MUTATING_TOOLS | _HOST_READ_TOOLS) - _ALL_HOSTS
                             else "")
-                    if j.name == "read_url":
+                    if j.name == "fetch_url":
                         deps = list(search_tasks)
                     elif j.name in _HOST_MUTATING_TOOLS:
                         deps = [t for t, _, h in host_seen if _same_host(h, host)]

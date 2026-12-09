@@ -128,7 +128,7 @@ def _new_client(*, cookies, max_bytes: int = TRANSPORT_BODY_MAX, reuse: bool = T
 def _new_fetch_client(inner=None) -> httpx.AsyncClient:
     from .extract import PDF_MAX_BYTES
 
-    # read_url streams and caps each document itself (HTML/text and PDF
+    # fetch_url streams and caps each document itself (HTML/text and PDF
     # limits differ); this is the outer bound. Requests go to a pinned IP, so
     # the pool would key connections by IP and hand a TLS session opened for
     # one site to another site behind the same CDN address (HTTP 421

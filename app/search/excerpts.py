@@ -3,10 +3,10 @@
 A snippet is a couple of lines the engine chose; the answer is usually a
 paragraph further down the page. Reading the top few result pages while the
 search call is still open hands the model that paragraph in the same round,
-instead of a search -> read_url -> read_url chain of model round-trips.
+instead of a search -> fetch_url -> fetch_url chain of model round-trips.
 
 Reads run in parallel under a short deadline. Pages that miss it keep loading
-in the background into the page cache, so a follow-up read_url is instant.
+in the background into the page cache, so a follow-up fetch_url is instant.
 They use their own rate-limit bucket ("prefetch") and never touch the
 per-turn read budgets. Hosts that recently answered with a bot wall, PDFs and
 other binaries are skipped.

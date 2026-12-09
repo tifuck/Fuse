@@ -104,7 +104,7 @@ complete and pins routing with a golden table.
   gets every reason in `action.reasons`. Inside a run_code (`Gate.scope`, the
   chat's persistent REPL via `code_mode.taint_scope`, or the job for a one-shot
   run), an allowed secret read taints that REPL until its kernel restarts: its
-  later network commands, `read_url` and `web_search` ask (`review_egress`). Both memories
+  later network commands, `fetch_url` and `web_search` ask (`review_egress`). Both memories
   are in-process and bounded; a restart forgets them.
 - User endpoints (`app/endpoints.py`, `app/sources/custom_endpoint.py`): one
   `sources` row of type `endpoint` per server a user adds, ids
@@ -248,7 +248,7 @@ parent's text reaches the model (`tool_jobs._call_result`); child traces carry
 a run's reads past the first 40 draw no row, and the failure log records the
 calls a snippet made with phase `code`. The deadline stops while a permission
 prompt waits. The helpers are the file and shell tools, `web_search`,
-`read_url` (the value then opens with an untrusted-web line),
+`fetch_url` (the value then opens with an untrusted-web line),
 `spawn_subagent` and `get_subagent_output`, each taking its argument object or
 a string (the path, pattern, command, query, url, prompt or id) and an
 optional options object, merged as `sh` merges them; and on top of them `$`

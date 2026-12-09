@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 # everything after its inline bundles.
 FETCH_MAX_BYTES = 6_000_000
 PDF_MAX_BYTES = 16_000_000
-# One window of extracted text per read_url call; pass offset to continue.
+# One window of extracted text per fetch_url call; pass offset to continue.
 FETCH_CHARS = 24_000
 FIND_MAX_CHARS = 80
 FIND_MAX_MATCHES = 8

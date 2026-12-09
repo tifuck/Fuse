@@ -16,7 +16,7 @@ RESULT_CHARS = 24_000
 SNIPPET_CHARS = 300
 MAX_HITS_PER_QUERY = 8
 MAX_URLS_PER_BULK = 24
-# Model-visible read_url result: one extract window plus header, outline,
+# Model-visible fetch_url result: one extract window plus header, outline,
 # window links and footer; stays under tool_jobs.WEB_PAGE_RESULT_CHARS.
 PAGE_BUDGET = 28_000
 OUTLINE_CHARS = 2_000
@@ -75,7 +75,7 @@ def pack_search(results: list[QueryResult]) -> str:
     lines.append(f"Searched {n} quer{'y' if n == 1 else 'ies'} in parallel; {len(urls)} distinct URLs.{src}")
     if excerpts:
         lines.append(
-            f"{excerpts} top result page(s) were read and carry a page excerpt; read_url on them is "
+            f"{excerpts} top result page(s) were read and carry a page excerpt; fetch_url on them is "
             "instant (cached) for the full text or another section (query=...)."
         )
     empty: list[str] = []
@@ -217,7 +217,7 @@ def pack_page(url: str, extract: PageExtract) -> str:
     if extract.paged and extract.next_offset is not None:
         footer.append(
             f"(Showing characters {extract.offset}-{extract.next_offset} of {extract.total_chars}. "
-            f"Call read_url again with offset={extract.next_offset} to continue, or pass query/find "
+            f"Call fetch_url again with offset={extract.next_offset} to continue, or pass query/find "
             "to jump to the relevant section.)"
         )
     footer.extend(_outline_lines(extract))

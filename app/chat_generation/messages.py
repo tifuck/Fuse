@@ -194,7 +194,7 @@ async def _retrieval_first(request: Request, user_id: int, messages: list[dict],
                 logger.exception("Retrieval-first search failed")
                 queue.put_nowait(("done", None))
                 return
-            # This model cannot call read_url, so the page excerpts are the
+            # This model cannot call fetch_url, so the page excerpts are the
             # only page text it will see: read one more page than tool runs.
             pages = int(settings.web_search_excerpt_pages or 0)
             if pages:
