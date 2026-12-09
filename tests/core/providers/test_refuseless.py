@@ -62,6 +62,18 @@ def test_the_catalog_is_read_without_a_key_and_a_blocked_first_read_lists_the_do
     assert all("authorization" not in h for h in upstream.headers("/models", "GET"))
 
 
+def test_a_blocked_keyless_read_retries_with_a_linked_key(fresh_db, upstream):
+    sid = refuseless.ensure_refuseless_source()
+    _link(sid, quick_user("rk@core.test"), "rl-key-aaaaaaaa")
+    upstream.on("GET", "api.refuseless.com/v1/models", httpx.Response(403, text="cf blocked"),
+                httpx.Response(200, json=CATALOG))
+
+    live = asyncio.run(refuseless.fetch_catalog(force=True))
+    assert list(live["by_id"]) == [MODEL] and refuseless.catalog_available()
+    keyless, keyed = upstream.headers("/models", "GET")
+    assert "authorization" not in keyless and keyed["authorization"] == "Bearer rl-key-aaaaaaaa"
+
+
 def test_the_payload_maps_effort_clamps_output_and_keeps_tools(pool, upstream):
     src, sid, (a, _b, _c) = pool
     _link(sid, a, "rl-key-aaaaaaaa")
