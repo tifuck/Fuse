@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,9 @@ var processInst = fmt.Sprintf("%016x", rand.Uint64())
 
 // Overridable so tests can trust httptest's certificate. Production keeps
 // the default verification. The session cache lives as long as the process,
-// so a reconnect resumes TLS instead of a full handshake.
-var tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, ClientSessionCache: tls.NewLRUClientSessionCache(1)}
+// so a reconnect resumes TLS instead of a full handshake; every account's
+// session shares it, so it holds one ticket per server (default size, 64).
+var tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, ClientSessionCache: tls.NewLRUClientSessionCache(0)}
 
 type session struct {
 	cfg           *agentConfig
@@ -52,13 +54,15 @@ type session struct {
 	nextUpdate    time.Time
 	ptys          *ptyHub
 	unread        func() int // frames the pump has not read yet, while it runs
+	connAt        time.Time  // when conn's dial started
+	wakeAt        time.Time  // the latest resume or network notification
+	wakeReason    int        // its reason, until fireWake takes it
+	wakeTimer     *time.Timer
+	saved         chan struct{} // closed once the latest token save is done
 }
 
 // Chunks leave this many result slots free for terminal results.
 const streamReserve = 16
-
-// refusalMax bounds refusals held for the next link while results is full.
-const refusalMax = 32
 
 // reserveUpdateAdmission pauses job intake and verifies nothing is in flight.
 // The hold must span swapAndRelaunch plus process exit: intake refusal makes
@@ -67,7 +71,7 @@ const refusalMax = 32
 func (s *session) reserveUpdateAdmission() (hold func(), ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.results) != 0 || len(s.refusals) != 0 {
+	if len(s.results) != 0 || len(s.refusals) != 0 || s.savingLocked() {
 		return nil, false
 	}
 	// Frames waiting unread would be dropped by the exit.
@@ -177,8 +181,20 @@ func writeTimeout(n int) time.Duration {
 	return min(ioTimeoutMS*time.Millisecond+time.Duration(n)*time.Second/writeMinRate, writeMaxMS*time.Millisecond)
 }
 
+// wireJSON is v's frame. Unlike json.Marshal it leaves < > & as they are:
+// output full of them would otherwise grow 6 bytes for each.
+func wireJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 func (s *session) write(conn *websocket.Conn, v any) error {
-	b, err := json.Marshal(v)
+	b, err := wireJSON(v)
 	if err != nil {
 		return err
 	}
@@ -276,6 +292,28 @@ func (s *session) markOutputLost(id string) {
 	s.droppedChunks[id] = true
 }
 
+// chunkMerge caps a queued chunk that later output of its stream is
+// appended to.
+const chunkMerge = 32 << 10
+
+// mergeChunkLocked appends data to id's last queued entry when that is a
+// chunk of the same stream with room, so a chatty pipe does not cost a frame
+// per read. Never results[0]: the writer may be sending it unlocked.
+func (s *session) mergeChunkLocked(id, stream, data string) bool {
+	for i := len(s.results) - 1; i > 0; i-- {
+		r := &s.results[i]
+		if r.ID != id {
+			continue
+		}
+		if r.T != "chunk" || r.Stream != stream || len(r.Data)+len(data) > chunkMerge {
+			return false
+		}
+		r.Data += data
+		return true
+	}
+	return false
+}
+
 // sendChunk waits for room like the C connector (the command blocks on its
 // pipe meanwhile), leaving streamReserve slots for terminal results. It
 // gives up - flagging the job's result truncated - once stop closes or
@@ -287,47 +325,59 @@ func (s *session) sendChunk(id, stream, data string, stop <-chan struct{}, until
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.condsLocked()
-	// ponytail: polls every 10 ms only while the queue is full (slow or lost
-	// link); a cond with a deadline would avoid it.
+	if s.mergeChunkLocked(id, stream, data) {
+		return
+	}
+	if len(s.results) >= maxJobs-streamReserve {
+		// Besides room (drainResults), stop and the deadline wake the wait.
+		wake := func() {
+			s.mu.Lock()
+			s.resultSpace.Broadcast()
+			s.mu.Unlock()
+		}
+		t := time.AfterFunc(time.Until(until), wake)
+		defer t.Stop()
+		if stop != nil {
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				select {
+				case <-stop:
+					wake()
+				case <-done:
+				}
+			}()
+		}
+	}
 	for len(s.results) >= maxJobs-streamReserve {
-		if isStopped(stop) || time.Now().After(until) {
+		if isStopped(stop) || !time.Now().Before(until) {
 			if s.droppedChunks == nil {
 				s.droppedChunks = make(map[string]bool)
 			}
 			s.droppedChunks[id] = true
 			return
 		}
-		s.mu.Unlock()
-		time.Sleep(10 * time.Millisecond)
-		s.mu.Lock()
+		s.resultSpace.Wait()
 	}
 	s.enqueueLocked(jobRes{V: 1, T: "chunk", ID: id, Stream: stream, Data: data})
 }
 
-// Refusals run on the reader goroutine, which must never wait for queue
-// space that only a reconnect on that same goroutine can make available.
+// Refusals run on the pump, which must never wait for queue space or a
+// write (the writer may hold writeMu for writeMaxMS): with results full one
+// is held for the writer, which queues it as soon as a send makes room.
+// Dropped, the server would wait out its own timeout on a job that never
+// ran.
 func (s *session) sendRefusal(id, reason string) {
 	res := jobRes{V: 1, T: "res", ID: id, Exit: 1, Error: reason, TerminationConfirmed: true}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.condsLocked()
 	if len(s.results) < maxJobs {
 		s.enqueueLocked(res)
-		s.mu.Unlock()
 		return
 	}
-	c := s.conn
-	ready := s.ready
-	s.mu.Unlock()
-	if ready && c != nil && s.write(c, res) == nil {
-		return
-	}
-	// Dropped, the server would wait out its own timeout on a job that never
-	// ran: hold it for the writer, which queues it once results has room.
-	s.mu.Lock()
-	if len(s.refusals) < refusalMax {
-		s.refusals = append(s.refusals, res)
-	}
-	s.mu.Unlock()
+	s.refusals = append(s.refusals, res)
+	s.resultReady.Signal()
 }
 
 // queueRefusalsLocked moves held refusals into results as room allows
@@ -340,23 +390,48 @@ func (s *session) queueRefusalsLocked() {
 	}
 }
 
-// drainResults sends queued results in order, popping each only after its
-// send succeeded. Called with s.mu held; send runs without it, so producers
-// and pings never wait on the network. A result popped meanwhile (the link
-// was replaced) is not popped twice.
+// ptyRoundAfter is how many result bytes the writer sends between terminal
+// rounds, so a streaming job never freezes a terminal.
+const ptyRoundAfter = 64 << 10
+
+// nextResultLocked picks the result to send: the first one that is not a
+// chunk and has none of its own job's chunks ahead of it, so a short result
+// never waits behind another job's stream; else the oldest. A chunk is only
+// ever sent from index 0.
+func (s *session) nextResultLocked() int {
+	var streaming map[string]bool
+	for i, r := range s.results {
+		if r.T == "chunk" {
+			if streaming == nil {
+				streaming = map[string]bool{}
+			}
+			streaming[r.ID] = true
+		} else if !streaming[r.ID] {
+			return i
+		}
+	}
+	return 0
+}
+
+// drainResults sends queued results (nextResultLocked's order), popping each
+// only after its send succeeded, and returns after ptyRoundAfter bytes.
+// Called with s.mu held; send runs without it, so producers and pings never
+// wait on the network. A result popped meanwhile (the link was replaced) is
+// not popped twice.
 func (s *session) drainResults(send func(jobRes) error) error {
-	for len(s.results) > 0 && len(s.ctrl) == 0 {
-		res := s.results[0]
+	for sent := 0; len(s.results) > 0 && len(s.ctrl) == 0 && sent < ptyRoundAfter; {
+		res := s.results[s.nextResultLocked()]
 		s.mu.Unlock()
 		err := send(res)
 		s.mu.Lock()
 		if err != nil {
 			return err
 		}
-		if len(s.results) > 0 && s.results[0].seq == res.seq {
-			s.results[0] = jobRes{}
-			s.results = s.results[1:]
+		if i := slices.IndexFunc(s.results, func(r jobRes) bool { return r.seq == res.seq }); i >= 0 {
+			s.results = slices.Delete(s.results, i, i+1)
+			s.queueRefusalsLocked()
 		}
+		sent += len(res.Data) + len(res.Out) + len(res.Err)
 		if s.resultSpace != nil {
 			s.resultSpace.Broadcast()
 		}
@@ -365,13 +440,25 @@ func (s *session) drainResults(send func(jobRes) error) error {
 }
 
 // writer delivers queued results on conn until it is replaced or closed,
-// then terminal output in bounded rounds, so a terminal flood never delays a
-// result. A failed write closes conn, so the reader errors and the session
-// reconnects at once instead of waiting for a ping timeout.
+// and terminal output in bounded rounds when they run out or after every
+// ptyRoundAfter bytes of them, so a terminal flood never delays a result and
+// a stream never freezes a terminal. A failed write closes conn, so the
+// reader errors and the session reconnects at once instead of waiting for a
+// ping timeout.
 func (s *session) writer(conn *websocket.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.condsLocked()
+	flushPtys := func() error {
+		s.mu.Unlock()
+		defer s.mu.Lock()
+		return s.ptys.flush(func(v any, bin []byte) error {
+			if bin != nil {
+				return s.writeBinary(conn, bin)
+			}
+			return s.write(conn, v)
+		})
+	}
 	for s.conn == conn {
 		var err error
 		s.queueRefusalsLocked()
@@ -384,15 +471,11 @@ func (s *session) writer(conn *websocket.Conn) {
 			s.mu.Lock()
 		} else if len(s.results) > 0 {
 			err = s.drainResults(func(res jobRes) error { return s.write(conn, res.wire()) })
+			if err == nil && len(s.ctrl) == 0 && s.ptys.pending() {
+				err = flushPtys()
+			}
 		} else if s.ptys.pending() {
-			s.mu.Unlock()
-			err = s.ptys.flush(func(v any, bin []byte) error {
-				if bin != nil {
-					return s.writeBinary(conn, bin)
-				}
-				return s.write(conn, v)
-			})
-			s.mu.Lock()
+			err = flushPtys()
 		} else {
 			s.resultReady.Wait()
 		}
@@ -405,10 +488,54 @@ func (s *session) writer(conn *websocket.Conn) {
 	}
 }
 
+// saveToken adds tok to the config at path (in place of old) as it is on
+// disk then, without holding up the session: pings go unanswered until the
+// pump runs, and the save waits for the config lock and an fsync. Saves run
+// one at a time in order, so an older token never lands after a newer one,
+// and an update waits for them (savingLocked).
+func (s *session) saveToken(path, url, old, tok string) {
+	s.mu.Lock()
+	prev := s.saved
+	done := make(chan struct{})
+	s.saved = done
+	s.mu.Unlock()
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		if err := updateConfig(path, func(c *agentConfig) { c.addToken(url, old, tok) }); err != nil {
+			log.Printf("fuse-agent: could not save the device token to %s: %v; this connector will need a new install code after it restarts", path, err)
+		}
+	}()
+}
+
+func (s *session) savingLocked() bool {
+	if s.saved == nil {
+		return false
+	}
+	select {
+	case <-s.saved:
+		return false
+	default:
+		return true
+	}
+}
+
+// waitSaves returns once every token save so far is on disk.
+func (s *session) waitSaves() {
+	s.mu.Lock()
+	done := s.saved
+	s.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
 func (s *session) idleForUpdate() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.results) != 0 || len(s.refusals) != 0 {
+	if len(s.results) != 0 || len(s.refusals) != 0 || s.savingLocked() {
 		return false
 	}
 	s.jobs.mu.Lock()
@@ -434,6 +561,16 @@ func (s *session) Status() string {
 
 func (s *session) closeConn() {
 	s.mu.Lock()
+	c := s.closeConnLocked()
+	s.mu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
+}
+
+// closeConnLocked detaches the connection and returns it for the caller to
+// close once s.mu is released.
+func (s *session) closeConnLocked() *websocket.Conn {
 	c := s.conn
 	s.conn = nil
 	s.ready = false
@@ -441,18 +578,56 @@ func (s *session) closeConn() {
 	if s.resultReady != nil {
 		s.resultReady.Broadcast() // the writer exits
 	}
+	return c
+}
+
+// wakeSettle collects a burst of resume and network notifications (an
+// adapter, a VPN or a Wi-Fi roam fires several, a resume two) into one
+// reconnect, made once the burst has been quiet this long.
+const wakeSettle = 500 * time.Millisecond
+
+func (s *session) requestWake(reason int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wakeAt = time.Now()
+	s.wakeReason = reason
+	if s.wakeTimer == nil {
+		s.wakeTimer = time.AfterFunc(wakeSettle, s.fireWake)
+	} else {
+		s.wakeTimer.Reset(wakeSettle)
+	}
+}
+
+// fireWake ends a settled burst: it drops a connection dialed before the
+// burst's last notification (never a newer one) and rings s.wake, which
+// holds one wake, so queued ones collapse.
+func (s *session) fireWake() {
+	s.mu.Lock()
+	reason := s.wakeReason
+	s.wakeReason = wakeNone
+	var c *websocket.Conn
+	if reason != wakeNone && s.conn != nil && s.connAt.Before(s.wakeAt) {
+		c = s.closeConnLocked()
+	}
 	s.mu.Unlock()
+	if reason == wakeNone {
+		return
+	}
+	select {
+	case s.wake <- reason:
+	default:
+	}
 	if c != nil {
 		_ = c.Close()
 	}
 }
 
-func (s *session) requestWake(reason int) {
-	select {
-	case s.wake <- reason:
-	default:
-	}
-	s.closeConn()
+// wokeSinceDial: a notification came after the current connection's dial
+// started, so the wake s.wake rang is not a stale one.
+func (s *session) wokeSinceDial() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wakeAt.After(s.connAt)
 }
 
 // pairOnce runs one hello. With a code, have names the tokens this config
@@ -525,7 +700,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 	s := &session{
 		cfg:  cfg,
 		stop: stop,
-		wake: make(chan int, 8),
+		wake: make(chan int, 1),
 		jobs: newJobHub(),
 	}
 	s.ptys = newPtyHub(s.kickWriter)
@@ -563,6 +738,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 			log.Printf("fuse-agent: reconnect attempt %d", attempts)
 		}
 		s.setStatus("reconnecting")
+		dialed := time.Now()
 		conn, err := dialAgent(cfg.URL)
 		if err != nil {
 			if failIndex < backoffMaxIndex {
@@ -591,6 +767,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 		}
 		s.mu.Lock()
 		s.conn = conn
+		s.connAt = dialed
 		s.ready = false
 		s.mu.Unlock()
 		if err := s.sendJSON(hello); err != nil {
@@ -626,6 +803,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 			log.Printf("fuse-agent: %s", errText)
 			s.closeConn()
 			if strikes = revokedStrikes(strikes, reply); strikes >= revokedDropAfter {
+				s.waitSaves()
 				s.dropRevoked()
 				xferAbortAll(s)
 				s.setStatus("offline")
@@ -666,10 +844,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 			old := cfg.Token
 			cfg.Token = tok
 			cfg.Code = ""
-			// Added to the file as it is now, beside the other profiles.
-			if err := updateConfig(cfg.Path, func(c *agentConfig) { c.addToken(cfg.URL, old, tok) }); err != nil {
-				log.Printf("fuse-agent: could not save the device token to %s: %v; this connector will need a new install code after it restarts", cfg.Path, err)
-			}
+			s.saveToken(cfg.Path, cfg.URL, old, tok)
 		}
 		alias, _ := reply["alias"].(string)
 		if alias == "" {
@@ -776,9 +951,10 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 		select {
 		case <-stop:
 			return false, "stop", gotFrame
-		case <-stats.c():
-			stats.tick(s.sendJSON)
 		case wake := <-s.wake:
+			if !s.wokeSinceDial() {
+				continue
+			}
 			d, _ := connWatchTick(&watch, nowMonoMS(), nowBootMS(), wake)
 			if d != "" {
 				return false, d, gotFrame
@@ -823,7 +999,9 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 				if !ok {
 					ms = 2000
 				}
-				stats.set(on, int(ms))
+				// Bound to conn: a frame sampled late never reaches the next
+				// connection ahead of its hello.
+				stats.set(on, int(ms), func(v any) error { return s.write(conn, v) })
 			}
 		case <-timer.C:
 			d, send := connWatchTick(&watch, nowMonoMS(), nowBootMS(), wakeNone)

@@ -41,9 +41,10 @@ func httpOpFrames(t *testing.T, s *session) (data []byte, chunks int, res jobRes
 func httpOpTestServer(t *testing.T, h http.HandlerFunc) (srv *httptest.Server, ip string, port int) {
 	t.Helper()
 	srv = httptest.NewTLSServer(h)
-	saved := httpOpRoots
+	saved, sessions := httpOpRoots, httpOpSessions
 	httpOpRoots = srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
-	t.Cleanup(func() { httpOpRoots = saved; srv.Close() })
+	httpOpSessions = tls.NewLRUClientSessionCache(0)
+	t.Cleanup(func() { httpOpRoots, httpOpSessions = saved, sessions; srv.Close() })
 	addr := srv.Listener.Addr().(*net.TCPAddr)
 	return srv, addr.IP.String(), addr.Port
 }
@@ -156,6 +157,65 @@ func TestHTTPOpOffersHTTP11ALPN(t *testing.T) {
 	}
 	if got, want := <-offered, []string{"http/1.1"}; !slices.Equal(got, want) {
 		t.Fatalf("offered %v, want %v", got, want)
+	}
+}
+
+// A second op to the same host resumes the first one's TLS session.
+func TestHTTPOpResumesTLS(t *testing.T) {
+	resumed := make(chan bool, 2)
+	_, ip, port := httpOpTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		resumed <- r.TLS.DidResume
+		w.Write([]byte("ok"))
+	})
+	for range 2 {
+		s := &session{}
+		s.httpOp("job", map[string]any{"host": "example.com", "ip": ip, "port": float64(port),
+			"req": base64.StdEncoding.EncodeToString([]byte(httpOpGet))}, nil)
+		if _, _, res := httpOpFrames(t, s); !res.OK {
+			t.Fatalf("want a response, got %+v", res)
+		}
+	}
+	if first, second := <-resumed, <-resumed; first || !second {
+		t.Fatalf("resumed: first %v, second %v", first, second)
+	}
+}
+
+// A read takes every TLS record already there (one Read returns one
+// record), up to the buffer, and returns what it has once no more comes,
+// even while the peer holds the connection open.
+func TestHTTPFillJoinsRecordsWithoutWaitingForMore(t *testing.T) {
+	body := bytes.Repeat([]byte("y"), httpChunk+7232)
+	written := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		c.Write(body) // many records: Go starts a connection with small ones
+		close(written)
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	conn, err := tls.Dial("tcp", srv.Listener.Addr().String(), &tls.Config{ServerName: "example.com",
+		RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte(httpOpGet)); err != nil {
+		t.Fatal(err)
+	}
+	<-written
+	buf := make([]byte, httpChunk)
+	if n, err := httpFill(conn, buf); n != httpChunk || err != nil {
+		t.Fatalf("first read: %d bytes, %v", n, err)
+	}
+	start := time.Now()
+	if n, err := httpFill(conn, buf); n != 7232 || err != nil || time.Since(start) > time.Second {
+		t.Fatalf("rest: %d bytes, %v after %v", n, err, time.Since(start))
 	}
 }
 
