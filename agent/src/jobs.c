@@ -160,13 +160,40 @@ void enqueue_job(struct tls *t, cJSON *owned) {
     pthread_mutex_unlock(&g_job_mu);
 }
 
+/* write and replace take the lock of their target file: edits to one file
+ * run one at a time (a replace must never compute from a stale read), edits
+ * to different files in parallel. The key is the file write_file_atomic acts
+ * on: its parent folder as the kernel resolves it, plus the name. A parent
+ * that does not exist yet (a write that creates it) keeps the path as given;
+ * two hard links to one file are two keys. 64 stripes keep memory fixed; two
+ * files sharing one only wait for each other. */
+pthread_mutex_t *mutation_lock(const char *path) {
+    static pthread_mutex_t stripes[64] = {[0 ... 63] = PTHREAD_MUTEX_INITIALIZER};
+    char expanded[PATH_MAX], dir[PATH_MAX], real[PATH_MAX], key[2 * PATH_MAX];
+    const char *k = path;
+    if (expand_home(path, expanded, sizeof(expanded)) == 0) {
+        k = expanded;
+        const char *slash = strrchr(expanded, '/');
+        if (!slash) strcpy(dir, ".");
+        else if (slash == expanded) strcpy(dir, "/");
+        else snprintf(dir, sizeof(dir), "%.*s", (int)(slash - expanded), expanded);
+        if (realpath(dir, real)) {
+            snprintf(key, sizeof(key), "%s/%s", real, slash ? slash + 1 : expanded);
+            k = key;
+        }
+    }
+    unsigned int h = 2166136261u; /* FNV-1a */
+    for (const unsigned char *p = (const unsigned char *)k; *p; p++) h = (h ^ *p) * 16777619u;
+    return &stripes[h % 64];
+}
+
 static void handle_job_impl(struct tls *t, cJSON *msg);
 
 void handle_job(struct tls *t, cJSON *msg) {
-    static pthread_mutex_t mutation_mu = PTHREAD_MUTEX_INITIALIZER;
     const char *op = json_cstr(msg, "op", "");
-    int mutation = strcmp(op, "write") == 0 || strcmp(op, "replace") == 0;
-    if (mutation) pthread_mutex_lock(&mutation_mu);
+    pthread_mutex_t *mutation = NULL;
+    if (strcmp(op, "write") == 0 || strcmp(op, "replace") == 0) mutation = mutation_lock(json_cstr(msg, "path", ""));
+    if (mutation) pthread_mutex_lock(mutation);
     const char *id = json_cstr(msg, "id", "");
     struct job *job = job_reserve(id);
     pthread_mutex_lock(&g_job_mu);
@@ -177,7 +204,7 @@ void handle_job(struct tls *t, cJSON *msg) {
     else handle_job_impl(t, msg);
     /* Every operation reserves a slot, not just exec. */
     job_clear(job);
-    if (mutation) pthread_mutex_unlock(&mutation_mu);
+    if (mutation) pthread_mutex_unlock(mutation);
 }
 
 static void handle_job_impl(struct tls *t, cJSON *msg) {
