@@ -82,12 +82,14 @@ def _series(rows) -> tuple[dict[str, list[Point]], dict[str, int]]:
 
 
 def _drifts(points: list[Point]) -> bool:
-    """A reset that moves before it is reached: a rolling window."""
-    return any(a.reset and b.reset and abs(b.reset - a.reset) > SAME_RESET and b.t < a.reset - 60
-               for a, b in zip(points, points[1:]))
+    """Resets that keep moving before they are reached: a rolling window.
+    One early reset (Google resets before the stated time) is not."""
+    pairs = [(a, b) for a, b in zip(points, points[1:]) if a.reset and b.reset]
+    moved = sum(1 for a, b in pairs if abs(b.reset - a.reset) > SAME_RESET and b.t < a.reset - 60)
+    return moved >= 3 and moved * 3 >= len(pairs)
 
 
-def _fixed(points: list[Point], span: int | None) -> list[dict]:
+def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[dict]:
     groups: list[list[Point]] = []
     for p in points:
         group = groups[-1] if groups else None
@@ -99,7 +101,10 @@ def _fixed(points: list[Point], span: int | None) -> list[dict]:
     out = []
     for group in groups:
         first, reset = group[0], group[0].reset
-        if reset and span and reset - span < first.t:
+        # A window is at 0% where it started (reset minus span), but that start
+        # counts only if Fuse was already reading the account then: before
+        # that, usage elsewhere may fill the gap unseen.
+        if reset and span and watched_since < reset - span < first.t:
             anchor = Point(reset - span, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan)
             group = [anchor, *group]
         out.append({"reset_at": int(reset or first.t), "points": group, "rolling": 0, "ends": reset})
@@ -213,6 +218,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
     if not rows:
         return 0
     provider = rows[-1]["provider"]
+    watched_since = ts(db.fetchone("SELECT MIN(taken_at) AS t FROM quota_readings WHERE credential_id=?", (cred_id,))["t"])
     series, spans_by_key = _series(rows)
     cycles = []
     for k, points in series.items():
@@ -220,7 +226,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
         rolling = (provider, k.rsplit(":", 1)[-1]) in ROLLING_HINT or _drifts(points)
         if rolling and not span:
             continue
-        for cycle in _rolling(points, span) if rolling else _fixed(points, span):
+        for cycle in _rolling(points, span) if rolling else _fixed(points, span, watched_since):
             if len(cycle["points"]) >= 2 and cycle["points"][0].t >= since:
                 cycles.append({**cycle, "k": k, "span": span})
     events, times = [], []

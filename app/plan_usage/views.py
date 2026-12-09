@@ -225,7 +225,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         cost = catalog.monthly_cost(None, plan)
         possible = _possible(caps, spans)
         tiers.append({
-            "plan_id": plan_id, "provider": plan["provider"], "tier": plan["tier"], "label": plan["label"],
+            "plan_id": plan_id, "provider": plan["provider"], "provider_label": PROVIDER_LABELS.get(plan["provider"], plan["provider"]),
+            "tier": plan["tier"], "label": plan["label"],
             "monthly_usd": _usd(cost), "confirmed": bool(plan["confirmed"]),
             "accounts": len({c["credential_id"] for c in tier_cycles if c["credential_id"] is not None}),
             "windows": {k: {**cap, "label": window_label(k)} for k, cap in caps.items()},
