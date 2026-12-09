@@ -9,6 +9,7 @@ cooldowns from depending on the wall clock. Model resolution
 (``app.sources.pick``) is the boundary faked here; a full fire runs a real
 durable turn against ``fake_provider``.
 """
+import json
 import threading
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -508,6 +509,24 @@ def test_a_continuity_schedule_reuses_its_thread_and_skips_while_it_is_busy(fres
         run_async(schedules.tick())
     third = fire_row(item["id"], "2030-03-04T09:00:00Z")
     assert third["status"] == "running" and third["thread_id"] == first["thread_id"]
+
+
+def test_a_continuity_thread_near_the_message_cap_hands_over_to_a_new_one(fresh_db):
+    uid = quick_user()
+    item = hourly(uid)
+    threads = []
+    for n, slot in enumerate(("07", "08", "09")):
+        with clock(f"2030-03-04T{slot}:00:05Z"), picked(), patch.object(chat_runs, "start", new=AsyncMock()):
+            run_async(schedules.tick())
+        fire = fire_row(item["id"], f"2030-03-04T{slot}:00:00Z")
+        threads.append(fire["thread_id"])
+        run = chat_store.get_run(uid, fire["run_id"])
+        chat_store.finish_run(run["id"], dict(run["message"]), "completed")
+        # Before the second fire its two rows still fit; before the third they do not.
+        rows = chats.MSG_MAX - 10 + n
+        db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps(
+            [{"id": f"m{i}", "role": ("user", "assistant")[i % 2], "content": "x"} for i in range(rows)]), fire["thread_id"]))
+    assert threads[0] == threads[1] != threads[2]
 
 
 def test_fresh_threads_are_trimmed_to_the_cap_without_touching_other_chats(fresh_db):
