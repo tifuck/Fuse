@@ -349,6 +349,7 @@ CREATE TABLE `chat_runs` (
   `provider_base_chars` bigint(20) GENERATED ALWAYS AS (char_length(`provider_base`)) STORED INVISIBLE,
   `provider_tail_digest` char(32) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (md5(`provider_tail`)) STORED INVISIBLE,
   `wake_pending` tinyint(4) GENERATED ALWAYS AS (case when `parent_run_id` is null or `status` not in ('completed','failed','cancelled','interrupted') or !coalesce(json_extract(`request`,'$.agent.background') = 1,0) or coalesce(json_extract(`request`,'$.agent.wake_sent') = 1,0) then 0 when coalesce(json_extract(`request`,'$.agent.wake_attempts'),0) < 2 and (`status` <> 'cancelled' or `cancel_requested` <> 2) then 1 else 2 end) STORED INVISIBLE,
+  `display_legs` longtext DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `chat_runs_active_parent` (`active_parent_thread`),
   KEY `chat_runs_user_message` (`user_id`,`message_id`(191)),

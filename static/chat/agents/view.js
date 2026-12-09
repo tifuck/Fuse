@@ -147,8 +147,10 @@ export function createView(ctx) {
     // A subagent's own background-command handoffs fold into step rows here
     // exactly as the thread's auto wake rows do, instead of a raw report blob.
     traces.foldAutoCommandResults(seed);
-    const compacted = seed.some((item) => item && (item.compaction || item.kind === "compaction"));
-    if (compacted) {
+    const lastCompaction = seed.findLastIndex((item) => item && (item.compaction || item.kind === "compaction"));
+    // A user row after the marker opens a later leg (a resume): its live
+    // bubble never held the tools from before that handoff.
+    if (lastCompaction >= 0 && !seed.slice(lastCompaction + 1).some((item) => item && item.role === "user")) {
       // The seed is the post-handoff provider transcript. A live bubble that
       // still lists tools from before that handoff is not part of the session.
       const kept = new Set();

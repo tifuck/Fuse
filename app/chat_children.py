@@ -371,6 +371,12 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
             finished_message = json.loads(row["message"] or "{}")
         except (json.JSONDecodeError, TypeError):
             finished_message = {}
+        # The continuation starts a fresh message and display seed: this
+        # leg's view is frozen first.
+        display_legs = chat_views.freeze_child_display({
+            "id": row["id"], "message_id": row["message_id"], "status": row["status"], "request": req,
+            "message": finished_message if isinstance(finished_message, dict) else {},
+            "provider_messages": row["provider_messages"], "display_legs": row["display_legs"]})
         # The report this leg just wrote was never delivered (the run is
         # continuing instead); carry it so the continuation's report leads
         # with it rather than silently replacing it.
@@ -386,7 +392,8 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
 
         sealed = [*sealed, inbox.followup_message(texts)]
         req["messages"] = sealed
-        req["display_seed"] = sealed
+        req["display_seed"] = sealed[-1:]
+        req["display_seed_users"] = _seed_users(sealed)
         agent["pending_followups"] = []
         agent["unconsumed_followups"] = []
         agent.pop("followup_marks", None)
@@ -416,8 +423,9 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         )[0]
         updated = conn.execute(
             f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, {db.set_provider_sql(conn)},
-               cancel_requested=0, updated_at=? WHERE id=? AND status=?""",
-            (chat_tx.dumps(req), chat_tx.dumps(assistant), chat_tx.dumps(sealed), db.now(), run_id, row["status"]),
+               display_legs=?, cancel_requested=0, updated_at=? WHERE id=? AND status=?""",
+            (chat_tx.dumps(req), chat_tx.dumps(assistant), chat_tx.dumps(sealed), chat_tx.dumps(display_legs),
+             db.now(), run_id, row["status"]),
         )
         if updated.rowcount == 0:
             return False
@@ -437,6 +445,13 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         )
         chat_tx.thread_event(conn, row["user_id"], row["thread_id"])
     return True
+
+
+def _seed_users(seed: list) -> int:
+    """User rows of a new leg's provider seed its display seed stands for:
+    those after the latest handoff, as the child's view counts them."""
+    cut = chat_views.handoff_display_cut(seed) or 0
+    return sum(1 for m in seed[cut:] if isinstance(m, dict) and m.get("role") == "user")
 
 
 def flag_unconsumed_followups(run_id: str, followups: list) -> None:
@@ -787,7 +802,8 @@ def followup_display_deliveries(run_id: str) -> list[str]:
     seed = req.get("display_seed") if isinstance(req.get("display_seed"), list) else []
     # User rows already covered by the seed belong to earlier legs, whose
     # marks were cleared on requeue; only current-leg envelopes recover.
-    skip_users = sum(1 for m in seed if isinstance(m, dict) and m.get("role") == "user")
+    skip_users = req["display_seed_users"] if isinstance(req.get("display_seed_users"), int) else sum(
+        1 for m in seed if isinstance(m, dict) and m.get("role") == "user")
     raw_pm = _provider_text(run_id)
     transcript = []
     if isinstance(raw_pm, str) and raw_pm.strip():
@@ -796,7 +812,7 @@ def followup_display_deliveries(run_id: str) -> list[str]:
         except (json.JSONDecodeError, TypeError):
             parsed = None
         if isinstance(parsed, list):
-            transcript = parsed
+            transcript = parsed[chat_views.handoff_display_cut(parsed) or 0:]
     ids: list[str] = []
     for item in transcript:
         if not isinstance(item, dict) or item.get("role") != "user":
@@ -1310,8 +1326,21 @@ def _start_child_run(
         if resume_from_id and resume_messages:
             # Same session id (OpenCode). Do not mint a new descendant row.
             child_id = str(resume_from_id)
-            source_row = conn.execute("SELECT id,message_id,request,message FROM chat_runs WHERE id=?", (child_id,)).fetchone()
+            source_row = conn.execute("SELECT id,message_id,request,message,display_legs FROM chat_runs WHERE id=?", (child_id,)).fetchone()
             message_id = source_row["message_id"] if source_row else str(uuid4())
+            try:
+                source_message = json.loads(source_row["message"] or "{}") if source_row else {}
+            except (json.JSONDecodeError, TypeError):
+                source_message = {}
+            # The new leg's view starts at its prompt; the old one is frozen.
+            display_legs = chat_views.freeze_child_display({
+                "id": child_id, "message_id": message_id, "status": source["status"], "request": src_req,
+                "message": source_message if isinstance(source_message, dict) else {},
+                "provider_messages": source["provider_messages"],
+                "display_legs": source_row["display_legs"] if source_row else None})
+            src_followups = src_agent.get("pending_followups") if isinstance(src_agent.get("pending_followups"), list) else []
+            undelivered = [item for item in src_followups if chat_views.followup_text(item)
+                           and not chat_views._followup_delivered(item, source["provider_messages"] or "")]
             assistant = chats.parse_messages(
                 [{"id": message_id, "role": "assistant", "content": "", "tools": [], "segments": [], "model": child_model}],
                 strict=True,
@@ -1321,7 +1350,8 @@ def _start_child_run(
                 **({"reasoning_effort": effort} if effort else {}),
                 "run_id": child_id,
                 "messages": seed,
-                "display_seed": seed,
+                "display_seed": seed[-1:],
+                "display_seed_users": _seed_users(seed),
                 "tools": list(req.get("tools") or []),
                 "thread_id": thread_id,
                 "thread_context": req.get("thread_context") or "",
@@ -1358,6 +1388,13 @@ def _start_child_run(
                     # active time carries over (idle time between them never).
                     "work_ms_before": chat_run_state.row_work_ms(source_row),
                     **({"scratch": resume_scratch} if resume_scratch else {}),
+                    **({"pending_child_results": src_agent["pending_child_results"]}
+                       if isinstance(src_agent.get("pending_child_results"), list) and src_agent["pending_child_results"] else {}),
+                    **({"pending_followups": undelivered} if undelivered else {}),
+                    # A completed leg's report was delivered (or the parent's
+                    # resume supersedes it); an unfinished leg's still leads.
+                    **({"carried_report": src_agent["carried_report"]}
+                       if source["status"] != "completed" and src_agent.get("carried_report") else {}),
                 },
             }
             # created_at is kept so the session keeps its identity and list
@@ -1367,13 +1404,14 @@ def _start_child_run(
             # auto-resume budget resets.
             conn.execute(
                 f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, cancel_requested=0,
-                   {db.set_provider_sql(conn)}, loaded_tools=?, parent_run_id=?, root_run_id=?, agent_depth=?,
+                   {db.set_provider_sql(conn)}, loaded_tools=?, display_legs=?, parent_run_id=?, root_run_id=?, agent_depth=?,
                    resume_count=0, updated_at=? WHERE id=? AND user_id=?""",
                 (
                     chat_tx.dumps(child_request),
                     chat_tx.dumps(assistant),
                     chat_tx.dumps(seed),
                     chat_tx.dumps(loaded),
+                    chat_tx.dumps(display_legs),
                     parent_run_id,
                     root,
                     depth,

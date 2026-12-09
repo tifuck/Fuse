@@ -406,7 +406,7 @@ async def interrupt_wait(user_id, run_id):
         await durable_call(chat_store.abort_active, run_id, "cancelled")
 
 
-async def _finish_durably(ident: str, stored: dict, status: str) -> bool:
+async def _finish_durably(ident: str, stored: dict, status: str, folded=None) -> bool:
     """Commit the terminal row, retrying transient failures.
 
     finish_run is a no-op once the row left ACTIVE, so replaying it after an
@@ -419,7 +419,7 @@ async def _finish_durably(ident: str, stored: dict, status: str) -> bool:
             if delay:
                 await asyncio.sleep(delay)
             try:
-                await durable_call(chat_store.finish_run, ident, stored, status)
+                await durable_call(chat_store.finish_run, ident, stored, status, *([folded] if folded else []))
                 finished = True
                 return True
             except asyncio.CancelledError:
@@ -919,18 +919,18 @@ async def _run(request, user, run):
     def disowned() -> bool:
         return getattr(task, "_fuse_disowned", False)
 
-    async def persist_checkpoint(stored, events, durable=True, state_only=False):
+    async def persist_checkpoint(stored, events, durable=True, state_only=False, folded=None):
         # Cancelling an asyncio waiter does not cancel a running thread. Drain
         # the actual write before releasing the run's persistence lock.
         loop = asyncio.get_running_loop()
         future = loop.create_future()
         if state_only:
             write = asyncio.create_task(
-                asyncio.to_thread(chat_store.flush_pending_state, ident, stored, future=future)
+                asyncio.to_thread(chat_store.flush_pending_state, ident, stored, future=future, folded=folded)
             )
         else:
             write = asyncio.create_task(
-                asyncio.to_thread(chat_store.checkpoint, ident, stored, events=events, durable=durable, future=future)
+                asyncio.to_thread(chat_store.checkpoint, ident, stored, events=events, durable=durable, future=future, folded=folded)
             )
         cancelled = False
         while not write.done():
@@ -959,10 +959,13 @@ async def _run(request, user, run):
         # Inspect already-completed futures too (a fast failing batch can
         # finish before the state writer returns).
         future.result()
-        if wrote:
+        if wrote and not state_only:
             # checkpoint() wrote the durable row and its event has committed:
             # refine the run's replay stamp so snapshots advance past it.
             chat_store.stamp_state_cursor(ident, user["id"])
+        if wrote and folded:
+            frozen = {fold["id"] for fold in folded}
+            output.folded = [fold for fold in output.folded if fold["id"] not in frozen]
         return cancelled
 
     async def flush(durable=True, state_only=False):
@@ -975,12 +978,13 @@ async def _run(request, user, run):
         # When the turn last did work; the final flush leaves it at the end
         # ("✻ Cooked for 2m 13s · done 3:42 PM" in Console).
         output.message["endedAt"] = db.now()
+        folded = list(output.folded)
         if not pending:
-            if not state_only:
+            if not state_only and not folded:
                 return
             # Trailing snapshot owed by a throttled flush: its events already
             # published, so persist the newest output without republishing.
-            cancelled = await persist_checkpoint(output.stored(light=True), [], state_only=True)
+            cancelled = await persist_checkpoint(output.stored(light=True), [], state_only=True, folded=folded)
             if cancelled:
                 raise asyncio.CancelledError
             return
@@ -1015,7 +1019,7 @@ async def _run(request, user, run):
             # no concurrent mutator exists, so no defensive copy is needed.
             events = [obj for obj in pending[:batch_count] if obj.get("fuse")]
             events.insert(0, {"fuse": patch})
-            cancelled = await persist_checkpoint(stored, events, durable=durable)
+            cancelled = await persist_checkpoint(stored, events, durable=durable or bool(folded), folded=folded)
             previous_text.update({field: stored.get(field, "") for field in previous_text})
             previous_segments = [dict(part) for part in (stored.get("segments") or [])]
             del pending[:batch_count]
@@ -1164,7 +1168,7 @@ async def _run(request, user, run):
                         # the throttled snapshot (hundreds per run would each
                         # rewrite the whole message).
                         await flush(durable=False)
-                    elif tool_status in ("running", "done", "error", "interrupted") or fuse_event in ("context", "activity", "permission") or got_usage:
+                    elif tool_status in ("running", "done", "error", "interrupted") or fuse_event in ("context", "activity", "permission") or got_usage or output.folded:
                         await flush()
                     elif fuse_event == "heartbeat":
                         # Publish now; the row write is throttled (liveness has
@@ -1359,7 +1363,7 @@ async def _run(request, user, run):
 
             await durable_call(permissions_mod.cancel_run_asks, ident)
             chat_store.end_leg(ident, leg)
-            if not disowned() and not await _finish_durably(ident, output.stored(), status):
+            if not disowned() and not await _finish_durably(ident, output.stored(), status, output.folded):
                 # The terminal row never committed. Leave it ACTIVE and parked
                 # in _unsettled: the reaper retries this finish rather than
                 # resuming a turn that already ended, and no push or wake

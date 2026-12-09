@@ -1183,7 +1183,7 @@ def _merge_thread_loaded(thread_row, run_row) -> list[str]:
     return sanitize_loaded(merged)
 
 
-def finish_run(run_id, message, status):
+def finish_run(run_id, message, status, folded=None):
     from . import chats
 
     if status not in chat_tx.TERMINAL:
@@ -1242,7 +1242,11 @@ def finish_run(run_id, message, status):
         if not isinstance(request.get("agent"), dict):
             request["agent"] = {}  # checkpoints keep activity in its own column
         request["agent"]["activity"] = {"phase": "idle", "status": status}
-        conn.execute("UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,updated_at=? WHERE id=?", (chat_tx.dumps(message), chat_tx.dumps(request), status, db.now(), run_id))
+        # Compaction folds no checkpoint froze before the run ended.
+        folds = chat_checkpoint._pending_folds(row, request, folded)
+        legs = chat_checkpoint._frozen_legs(conn, run_id, row["message_id"], json.loads(row["request"]), folds) if folds else None
+        conn.execute(f"UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,{'display_legs=?,' if folds else ''}updated_at=? WHERE id=?",
+                     (chat_tx.dumps(message), chat_tx.dumps(request), status, *((legs,) if folds else ()), db.now(), run_id))
         chat_checkpoint._state_write_at.pop(run_id, None)
         chat_checkpoint._forget_state_cursor(run_id)
         chat_checkpoint._state_dirty.discard(run_id)

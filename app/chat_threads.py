@@ -1586,7 +1586,7 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
             from . import hosts
 
             hosts.projects_changed(conn, user_id)
-        mapped = {"id", "thread_id", "parent_run_id", "root_run_id", "message_id", "request", "message", "provider_messages"}
+        mapped = {"id", "thread_id", "parent_run_id", "root_run_id", "message_id", "request", "message", "provider_messages", "display_legs"}
         run_columns = _copyable_columns(conn, "chat_runs", runs[0].keys()) if runs else []
         if runs and "provider_messages" in runs[0].keys() and "provider_messages" not in run_columns:
             # The transcript is virtual (provider_base + provider_tail): the
