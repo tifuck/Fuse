@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     api_rate_per_minute: int = 90
     # Concurrent /v1/chat/completions per user (open streams count until they end).
     api_max_in_flight: int = 16
+    # Live chat turns (root runs) on the server, and live runs subagents
+    # included (app/chat_children.py); past either a new one gets a 429.
+    chat_live_root_runs: int = 64
+    chat_live_runs: int = 256
     # User endpoints one account may add, and people one endpoint may be shared with.
     user_endpoints_max_per_user: int = 3
     user_endpoints_max_invites: int = 50

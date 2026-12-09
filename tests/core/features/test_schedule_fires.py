@@ -228,6 +228,24 @@ def test_a_capacity_skip_past_its_grace_is_given_up(fresh_db):
     assert schedules.fire_row_retryable(manual, item) is False
 
 
+def test_a_capacity_skip_given_up_alerts_its_owner_once(fresh_db):
+    uid = quick_user()
+    item = hourly(uid)
+    add_fire(item, SLOT, "skipped_capacity")
+    notify = AsyncMock()
+
+    async def body():
+        with clock("2030-03-04T08:00:01Z"):
+            await schedules.tick()
+        await wait_until_async(lambda: notify.await_count)  # the alert is a task of its own
+
+    with patch("app.push.notify_user", new=notify), picked(), patch.object(chat_runs, "start", new=AsyncMock()):
+        run_async(body())
+    assert stored(item["id"])["next_fire_at"] == "2030-03-04T08:00:00Z"
+    notify.assert_awaited_once()
+    assert "capacity" in notify.await_args.args[1]["body"]
+
+
 # -- the vault ---------------------------------------------------------------
 
 def test_a_vault_locked_one_shot_waits_for_the_vault_past_its_grace(fresh_db):
