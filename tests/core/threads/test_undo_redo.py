@@ -1,6 +1,7 @@
 """Undo and Redo replace the transcript with a snapshot the page holds. Rows
-an Undo removed lose their run (purge_orphan_subagents), so a Redo must land
-from what the page sends back: permission cards and automatic turns included."""
+an Undo removed lose their run once the next turn starts
+(purge_orphan_subagents), so a Redo must land from what the page sends back:
+permission cards and automatic turns included."""
 import pytest
 
 from app import chat_store, chats, db
@@ -33,7 +34,7 @@ def _undo_redo(uid, thread_id):
     return chats.update_thread(uid, thread_id, messages=rows, expected_revision=undone["revision"])
 
 
-def test_redo_brings_back_a_reply_whose_permission_record_went_with_its_run(fresh_db):
+def test_redo_brings_back_a_reply_with_its_permission_card(fresh_db):
     uid = quick_user()
     thread = chats.create_thread(uid, model="offline")
     perm = {"id": "ask-1", "kind": "tool_permission", "status": "allowed", "tool": "run_terminal_command", "host": "box", "command": "ls"}
@@ -43,7 +44,7 @@ def test_redo_brings_back_a_reply_whose_permission_record_went_with_its_run(fres
     redone = _undo_redo(uid, thread["id"])
 
     assert [m["content"] for m in redone["messages"]] == ["list it", "done"]
-    assert redone["messages"][1]["segments"] == [{"type": "content", "text": "done"}]
+    assert redone["messages"][1]["segments"] == [{"type": "permission", "id": "ask-1"}, {"type": "content", "text": "done"}]
 
 
 def test_redo_brings_back_a_long_automatic_turn_but_not_a_forged_one(fresh_db):

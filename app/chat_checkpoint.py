@@ -562,6 +562,18 @@ def _state_interval(run_id) -> float:
     return min(10.0, max(STATE_WRITE_SECONDS, _state_sizes.get(run_id, 0) / (64 * 1024)))
 
 
+def clear_run_state(run_id) -> None:
+    """Forget this process's per-run write state once the run is terminal."""
+    _state_write_at.pop(run_id, None)
+    _forget_state_cursor(run_id)
+    _state_dirty.discard(run_id)
+    _request_cache.pop(run_id, None)
+    _state_sizes.pop(run_id, None)
+    _display_previous.pop(run_id, None)
+    with _request_texts_lock:
+        _request_texts.pop(run_id, None)
+
+
 def _mutable_request(request):
     """Copy every level checkpoint() mutates: top-level keys, agent keys and
     steer display parts. Everything else stays shared with the cache."""

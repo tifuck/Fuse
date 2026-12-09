@@ -38,6 +38,30 @@ def test_the_sweep_wakes_a_finished_background_report_until_it_is_delivered(fres
     assert chat_store.wake_candidates(uid, pk) == []
 
 
+def test_the_wake_offers_task_id_only_for_a_child_with_a_saved_transcript(fresh_db):
+    from tests.core.helpers import run_async
+
+    uid = coding_user()
+    texts = []
+
+    def start_turn(user_id, thread_id, text, *args, **kwargs):
+        texts.append(text)
+        return {"run": None}
+
+    for saved in (False, True):
+        thread, parent = parent_and_thread(uid)
+        bg = child(uid, thread, parent, background=True)
+        if saved:
+            chat_store.save_turn_progress(bg["id"], [{"role": "user", "content": "inspect"}, {"role": "assistant", "content": "report"}])
+        chat_store.finish_run(bg["id"], {"content": "report"}, "completed")
+        chat_store.finish_run(parent["id"], {"content": "ok"}, "completed")
+        with patch.object(chat_store, "start_turn", side_effect=start_turn):
+            run_async(chat_runs._wake_parent(uid, parent["thread_id"]))
+
+    hint = "continue a child from its saved transcript"
+    assert [hint in text for text in texts] == [False, True]
+
+
 def test_a_fork_never_wakes_to_redeliver_a_report_its_source_owes(fresh_db):
     from app import chats
 

@@ -444,6 +444,21 @@ def test_a_forced_finish_whose_history_fails_leaves_the_transcript_and_still_end
     assert len(ended) == 1 and ended[0]["payload"]["revision"] is None
 
 
+def test_a_forced_terminal_keeps_the_stored_reply_and_forgets_the_runs_write_state(fresh_db):
+    uid = quick_user()
+    thread, run = _crashed_run(uid)
+    db.execute("UPDATE chat_runs SET message=? WHERE id=?", (json.dumps({"content": "half done"}), run["id"]))
+    chat_checkpoint._state_sizes[run["id"]] = 1
+
+    with patch.object(chat_recovery, "_finalize_abandoned", side_effect=RuntimeError("abandon failed")):
+        chat_store.abort_active(run["id"], "cancelled")
+
+    assert run_row(run["id"])["status"] == "cancelled"
+    assert json.loads(run_row(run["id"], "message")["message"])["content"] == "half done"
+    assert chats.get_thread(uid, thread["id"])["messages"][-1]["content"] == "half done"
+    assert run["id"] not in chat_checkpoint._state_sizes
+
+
 def test_an_abandon_that_requeues_a_pending_send_now_leaves_it_queued(fresh_db):
     from app import chat_children
 

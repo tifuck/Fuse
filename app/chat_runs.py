@@ -341,6 +341,25 @@ def cancel(run_id, jobs=True, stalled=False):
         _cancelled.discard(run_id)
 
 
+def _live_output_snapshot(run_id):
+    """(message, pending folds) of the run's owning worker, newer than its
+    last flush. Called on the event loop, where only the worker changes them."""
+    task = _tasks.get(run_id)
+    output = getattr(task, "_fuse_output", None) if _owns_run(task) else None
+    if output is None:
+        return None, []
+    try:
+        return copy.deepcopy(output.stored()), list(output.folded)
+    except Exception:
+        logger.exception("Failed to snapshot the live reply of %s", run_id)
+        return None, []
+
+
+async def _abort_with_live_output(ident):
+    message, folded = _live_output_snapshot(ident)
+    await durable_call(chat_store.abort_active, ident, "cancelled", message=message, folded=folded)
+
+
 async def _await_tasks(ids, timeout):
     tasks = [_tasks[ident] for ident in ids if ident in _tasks and not _tasks[ident].done()]
     if not tasks:
@@ -381,7 +400,7 @@ async def cancel_wait(user_id, run_id, *, tree=True, force=False, by_user=False,
     for ident in ids:
         row = await asyncio.to_thread(chat_store.get_run, user_id, ident, transcript=False)
         if row and row["status"] in chat_store.ACTIVE:
-            await durable_call(chat_store.abort_active, ident, "cancelled")
+            await _abort_with_live_output(ident)
 
 
 async def interrupt_wait(user_id, run_id):
@@ -403,7 +422,7 @@ async def interrupt_wait(user_id, run_id):
     await _await_tasks([run_id], CANCEL_GRACE_SECONDS)
     row = await asyncio.to_thread(chat_store.get_run, user_id, run_id, transcript=False)
     if row and row["status"] in chat_store.ACTIVE:
-        await durable_call(chat_store.abort_active, run_id, "cancelled")
+        await _abort_with_live_output(run_id)
 
 
 async def _finish_durably(ident: str, stored: dict, status: str, folded=None) -> bool:
@@ -758,7 +777,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
             "\nSummarize relevant findings without repeating full reports. Continue only work within the user's "
             "current scope; do not revive cancelled or superseded tasks."
         )
-        if included:
+        if any(item.get("has_transcript") for item in included):
             closing += " Use spawn_subagent with task_id=<id> to continue a child from its saved transcript."
         lines.append(closing)
         text = "\n".join(lines)
@@ -893,6 +912,7 @@ async def _run(request, user, run):
     ident = run["id"]
     _leg.set((ident, task))
     output = Output(run)
+    task._fuse_output = output
     pending = []
     pending_bytes = 0
     previous_text = {

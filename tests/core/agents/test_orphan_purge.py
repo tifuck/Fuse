@@ -1,7 +1,9 @@
-"""Saving a transcript deletes the subagent runs whose spawn was edited away,
-and only those: a kept spawn keeps its child and the child's own children, a
-report still owed to the thread is never deleted, and a spawn the message
-could not record (past the trace cap) is not taken for an orphan."""
+"""The next turn after a transcript save deletes the subagent runs whose spawn
+was edited away, and only those: a kept spawn keeps its child and the child's
+own children, a report still owed to the thread is never deleted, and a spawn
+the message could not record (past the trace cap, or before a compaction) is
+not taken for an orphan. The save alone deletes nothing, so Redo after Undo
+finds them."""
 from app import chat_store, chats, db
 from app.chat_schema import TOOL_TRACE_MAX
 
@@ -20,11 +22,15 @@ def _exists(run):
     return db.fetchone("SELECT 1 FROM chat_runs WHERE id=?", (run["id"],)) is not None
 
 
-def _save(uid, thread_id, edit):
+def _save(uid, thread_id, edit, root):
     view = chats.get_thread(uid, thread_id)
-    messages = [dict(m) for m in view["messages"]]
-    messages[-1] = edit(messages[-1])
+    messages = [edit(dict(m)) if m["id"] == root["message_id"] else dict(m) for m in view["messages"]]
     return chats.update_thread(uid, thread_id, messages=messages, expected_revision=view["revision"])
+
+
+def _next_turn(uid, thread_id):
+    run = chat_store.start_turn(uid, thread_id, "next", chats.get_thread(uid, thread_id)["revision"], None)["run"]
+    _finish(run)
 
 
 def _without_trace(run):
@@ -49,11 +55,13 @@ def test_an_edit_deletes_only_the_child_whose_spawn_it_removed(fresh_db):
         _finish(run)
     _finish(root, tools=[_trace(kept), _trace(orphan), _trace(owed)])
 
-    _save(uid, thread["id"], _without_trace(orphan))
+    _save(uid, thread["id"], _without_trace(orphan), root)
+    _next_turn(uid, thread["id"])
     assert (_exists(kept), _exists(grandchild), _exists(orphan)) == (True, True, False)
 
     # A background report not yet delivered survives losing its spawn trace.
-    _save(uid, thread["id"], _without_trace(owed))
+    _save(uid, thread["id"], _without_trace(owed), root)
+    _next_turn(uid, thread["id"])
     assert _exists(owed)
 
 
@@ -67,5 +75,36 @@ def test_a_spawn_past_the_trace_cap_is_not_an_orphan(fresh_db):
     _finish(root, tools=full)
     assert len(chats.get_thread(uid, thread["id"])["messages"][-1]["tools"]) == TOOL_TRACE_MAX
 
-    _save(uid, thread["id"], lambda message: {**message, "content": "report, revised"})
+    _save(uid, thread["id"], lambda message: {**message, "content": "report, revised"}, root)
+    _next_turn(uid, thread["id"])
     assert _exists(late)
+
+
+def test_a_spawn_before_a_compaction_is_not_an_orphan(fresh_db):
+    uid = coding_user()
+    thread, root = parent_and_thread(uid)
+    early = child(uid, thread, root, prompt="spawned before the compaction")
+    _finish(early)
+    # The compaction cleared the reply's traces; only its marker remains.
+    _finish(root, segments=[{"type": "marker", "kind": "compaction", "text": "Context compacted", "summary": "SUM"},
+                            {"type": "content", "text": "report"}])
+
+    _next_turn(uid, thread["id"])
+    assert _exists(early)
+
+
+def test_undo_then_redo_keeps_the_subagents_until_a_new_turn_drops_them(fresh_db):
+    uid = coding_user()
+    thread, root = parent_and_thread(uid)
+    worker = child(uid, thread, root, prompt="work")
+    _finish(worker)
+    _finish(root, tools=[_trace(worker)])
+    view = chats.get_thread(uid, thread["id"])
+
+    undone = chats.update_thread(uid, thread["id"], messages=[], expected_revision=view["revision"])
+    chats.update_thread(uid, thread["id"], messages=view["messages"], expected_revision=undone["revision"])
+    assert _exists(root) and _exists(worker)
+
+    undone = chats.update_thread(uid, thread["id"], messages=[], expected_revision=chats.get_thread(uid, thread["id"])["revision"])
+    _next_turn(uid, thread["id"])
+    assert not _exists(root) and not _exists(worker)

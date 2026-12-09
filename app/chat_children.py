@@ -940,7 +940,8 @@ def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages):
     evidence only when the message could have held it: a reply at the trace
     cap dropped the traces after it, so its children stay. Runs still active
     or owing the thread a report, and the parent chain above them, are never
-    deleted. Returns deleted ids.
+    deleted. A compacted reply dropped the traces before its compaction, so
+    its children stay too. Returns deleted ids.
     """
     kept_msg_ids = {
         str(m.get("id"))
@@ -957,7 +958,11 @@ def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages):
     capped_msg_ids = {
         str(m.get("id"))
         for m in (kept_messages or [])
-        if isinstance(m, dict) and m.get("id") and len(m.get("tools") or []) >= chat_schema.TOOL_TRACE_MAX
+        if isinstance(m, dict) and m.get("id") and (
+            len(m.get("tools") or []) >= chat_schema.TOOL_TRACE_MAX
+            or any(isinstance(p, dict) and p.get("type") == "marker" and p.get("kind") == "compaction"
+                   for p in m.get("segments") or [])
+        )
     }
     # wake_pending (generated): a finished background child whose report is
     # not delivered yet.

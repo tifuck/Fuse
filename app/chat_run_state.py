@@ -273,6 +273,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             "SELECT COUNT(*) FROM chat_runs WHERE active_parent_thread IS NOT NULL"
         ).fetchone()[0] >= 32:
             raise chats.ChatValidationError("chat generation capacity reached; try again shortly", 429)
+        # This thread's runs, then the thread row: the order every finalizer
+        # locks them in (run, thread, cursor). purge_orphan_subagents below
+        # reads (on MariaDB, locks) them all.
+        conn.execute("SELECT id FROM chat_runs WHERE thread_id=?", (thread_id,)).fetchall()
         # The read above may predate a run that finalized while this waited
         # on its lock; build the new transcript from the current row.
         row = chat_tx.lock_thread(conn, thread_id, user_id)
@@ -291,6 +295,12 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             if replace_from >= len(messages) or messages[replace_from].get("role") != "user":
                 raise chats.ChatValidationError("replace_from must target an existing user message")
             messages = messages[:replace_from]
+        if (row["kind"] if "kind" in row.keys() else "") != "assistant":
+            from . import chat_children
+
+            # Subagents whose spawn an Undo or edit removed: this turn commits
+            # to the branch. The assistant thread trims kept turns away.
+            chat_children.purge_orphan_subagents(conn, user_id, thread_id, messages)
         if len(messages) + 2 > chats.MSG_MAX:
             raise chats.ChatValidationError("chat message limit reached", 413)
         incoming = {"role": "user", "content": text}
@@ -565,10 +575,12 @@ def wake_candidates(user_id, thread_id):
     if not wanted:
         return []
     rows = {}
+    has = "provider_base IS NOT NULL OR provider_tail IS NOT NULL" if db.provider_split() else "provider_messages IS NOT NULL"
     for offset in range(0, len(wanted), 400):
         batch = wanted[offset:offset + 400]
         rows.update((r["id"], r) for r in db.fetchall(
-            f"SELECT id, status, request, message, cancel_requested FROM chat_runs WHERE id IN ({','.join('?' for _ in batch)})",
+            f"SELECT id, status, request, message, cancel_requested, ({has}) AS has_transcript FROM chat_runs "
+            f"WHERE id IN ({','.join('?' for _ in batch)})",
             batch,
         ))
     out = []
@@ -591,6 +603,7 @@ def wake_candidates(user_id, thread_id):
                 "id": row["id"],
                 "status": row["status"],
                 "user_stopped": user_stopped(row["status"], row["cancel_requested"]),
+                "has_transcript": bool(row["has_transcript"]),
                 "attempts": int(agent.get("wake_attempts") or 0),
                 "generation": str(agent.get("delivery_generation") or ""),
                 "user_resumed_at": str(agent.get("user_resumed_at") or ""),
@@ -1247,11 +1260,7 @@ def finish_run(run_id, message, status, folded=None):
         legs = chat_checkpoint._frozen_legs(conn, run_id, row["message_id"], json.loads(row["request"]), folds) if folds else None
         conn.execute(f"UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,{'display_legs=?,' if folds else ''}updated_at=? WHERE id=?",
                      (chat_tx.dumps(message), chat_tx.dumps(request), status, *((legs,) if folds else ()), db.now(), run_id))
-        chat_checkpoint._state_write_at.pop(run_id, None)
-        chat_checkpoint._forget_state_cursor(run_id)
-        chat_checkpoint._state_dirty.discard(run_id)
-        chat_checkpoint._request_cache.pop(run_id, None)
-        chat_checkpoint._state_sizes.pop(run_id, None)
+        chat_checkpoint.clear_run_state(run_id)
         try:
             from .schedules import sync_run_status
 

@@ -97,6 +97,41 @@ def test_stop_without_a_live_worker_settles_the_run_at_once(fresh_db):
     assert chat_store.start_turn(uid, thread["id"], "again", current["revision"], None)["run"]
 
 
+def test_force_stop_of_a_wedged_worker_keeps_its_unflushed_reply(fresh_db):
+    from app.chat_output import Output
+
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline", tools=[])
+    run = chat_store.start_turn(uid, thread["id"], "write", thread["revision"], None)["run"]
+    db.execute("UPDATE chat_runs SET status='running' WHERE id=?", (run["id"],))
+
+    async def body():
+        release = asyncio.Event()
+
+        async def wedged():
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    pass
+
+        task = asyncio.create_task(wedged())
+        task._fuse_output = Output({**run, "message": {"content": "streamed, never flushed"}})
+        chat_runs._tasks[run["id"]] = task
+        try:
+            await chat_runs.cancel_wait(uid, run["id"], force=True)
+        finally:
+            release.set()
+            await task
+            chat_runs._tasks.pop(run["id"], None)
+
+    run_async(body())
+
+    assert run_row(run["id"])["status"] == "cancelled"
+    reply = _reply(uid, thread["id"])
+    assert reply["content"] == "streamed, never flushed" and reply["stopped"] is True
+
+
 def test_stop_landing_during_the_final_commit_wins(fresh_db):
     uid = quick_user()
     real_finish = chat_store.finish_run

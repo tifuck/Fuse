@@ -349,7 +349,10 @@ def _spawned_tree(uid):
 def _save_reply_tools(uid, view, tools):
     messages = [dict(m) for m in view["messages"]]
     messages[-1] = {**messages[-1], "tools": tools}
-    chats.update_thread(uid, view["id"], messages=messages)
+    saved = chats.update_thread(uid, view["id"], messages=messages)
+    # The next turn commits to the edited transcript and drops what it lost.
+    run = chat_store.start_turn(uid, view["id"], "next", saved["revision"], None)["run"]
+    chat_store.finish_run(run["id"], {"content": "ok"}, "completed")
     return {r["id"] for r in runs_of(uid, view["id"]) if r["parent_run_id"]}
 
 

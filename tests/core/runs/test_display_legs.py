@@ -49,6 +49,14 @@ def test_a_checkpoint_freezes_a_fold_once_ahead_of_the_handoff(fresh_db):
     assert [(row["role"], row["content"]) for row in run["display_messages"]] == _legs(worker["id"])
 
 
+def test_a_stop_freezes_a_fold_the_worker_never_saved(fresh_db):
+    uid = coding_user()
+    worker = _running_worker(uid)
+
+    chat_store.abort_active(worker["id"], "cancelled", message=AFTER, folded=[FOLD])
+    assert _legs(worker["id"]) == [("user", "inspect the lexer"), ("assistant", "BEFORE")]
+
+
 def test_finish_run_freezes_a_fold_no_checkpoint_saved(fresh_db):
     uid = coding_user()
     worker = _running_worker(uid)

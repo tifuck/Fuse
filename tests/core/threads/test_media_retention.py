@@ -185,6 +185,8 @@ def test_finished_subagent_and_replaced_root_transcripts_are_dropped(fresh_db):
     uid = coding_user()
     thread, first = parent_and_thread(uid)
     old_child = child(uid, thread, first)
+    trace = {"id": "call-1", "name": "spawn_subagent", "status": "done", "child_id": old_child["id"]}
+    chat_store.finish_run(first["id"], {"content": "ok", "tools": [trace]}, "completed")
     _set(first["id"], created=3)
     _set(old_child["id"])
     second = chat_store.start_turn(uid, thread["id"], "again", chats.get_thread(uid, thread["id"])["revision"], None)["run"]
