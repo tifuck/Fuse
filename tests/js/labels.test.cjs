@@ -131,7 +131,13 @@ test('a subagent that reported stays running while its background commands run',
 test('agent activity counts are plural past one', () => {
   const { agentActivitySummary } = require('../../static/chat/agents/live.js');
   const row = { tool_counts: { read_file: 6, search_replace: 1, web_search: 2, recall: 3, search_tools: 1 } };
-  assert.equal(agentActivitySummary(row), '6 files, 1 edit, 2 searches, 3 memories, 1 tools');
+  assert.equal(agentActivitySummary(row), 'Ran 6 files, 1 edit, 2 searches, 3 memories, 1 tools');
+});
+
+test('agent activity counts calls inside run_code but not run_code itself', () => {
+  const { agentActivitySummary } = require('../../static/chat/agents/live.js');
+  assert.equal(agentActivitySummary({ tool_counts: { run_code: 2, run_terminal_command: 2, read_url: 1, remember: 1, recall: 1 } }), 'Ran 2 shells, 1 fetch, 2 memories');
+  assert.equal(agentActivitySummary({ tool_counts: { run_code: 1 } }), '');
 });
 
 test('agent rows say stopping only while the stopped agent is still live', () => {

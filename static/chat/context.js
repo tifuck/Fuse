@@ -97,6 +97,12 @@ const AUTO_STEPS = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95];
 // (card.compact) also sets auto-compact and starts or cancels a compaction.
 function fillContextCard(pop, card) {
   if (!pop) return;
+  // The main chat's card and a subagent's have different controls.
+  const mode = card.compact ? "main" : "agent";
+  if (pop.dataset.ctxMode !== mode) {
+    pop.innerHTML = "";
+    pop.dataset.ctxMode = mode;
+  }
   if (!pop.querySelector("[data-ctx-used]")) {
     pop.innerHTML =
       '<div class="chat-context-pop-head"><p class="chat-context-pop-kicker">Context</p>' +
@@ -533,6 +539,21 @@ export function createContext(ctx) {
     }
   }
 
+    // A subagent on screen: its own transcript's occupancy, not the main chat's.
+  function agentContextSnapshot() {
+    const row = S.agentsRows.find((item) => String(item.id) === S.agentViewId);
+    const meter = S.agentRun?.compaction?.meter || row?.context || {};
+    const limit = Number(meter.limit) || modelWindow();
+    const used = Math.max(0, Number(meter.used) || 0);
+    const ratio = limit ? used / limit : 0;
+    const autoRatio = Number(S.compactCfg.auto_ratio) || 0.9;
+    const warnRatio = Math.min(autoRatio, Number(S.compactCfg.warn_ratio) || 0.8);
+    return {
+      used, limit, ratio, warn: ratio >= warnRatio, auto: ratio >= autoRatio, auto_ratio: autoRatio,
+      auto_enabled: S.compactCfg.auto !== false, parts: meter.parts || null,
+    };
+  }
+
     function syncContextMeter() {
     const active = S.messages.length > 0;
     if (S.contextWrap) S.contextWrap.hidden = !active;
@@ -541,7 +562,8 @@ export function createContext(ctx) {
       hideContextAlert();
       return;
     }
-    const snap = contextSnapshot();
+    const agent = Boolean(S.agentsOpen && S.agentViewId);
+    const snap = agent ? agentContextSnapshot() : contextSnapshot();
     const ratio = Math.max(0, Math.min(1, snap.ratio || 0));
     const usedLabel = formatTokens(snap.used);
     const limitLabel = formatTokens(snap.limit);
@@ -555,9 +577,18 @@ export function createContext(ctx) {
     if (S.contextBtn) {
       S.contextBtn.classList.toggle("is-warn", Boolean(snap.warn) && !snap.auto);
       S.contextBtn.classList.toggle("is-auto", Boolean(snap.auto));
-      S.contextBtn.classList.toggle("is-busy", Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)));
+      S.contextBtn.classList.toggle("is-busy", !agent && Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)));
       S.contextBtn.setAttribute("aria-label", "Context usage " + title);
       S.contextBtn.title = title;
+    }
+    if (agent) {
+      if (S.contextPop && !S.contextPop.hidden) {
+        fillContextCard(S.contextPop, {
+          used: snap.used, limit: snap.limit, ratio, rows: partsRows(snap.parts), warn: snap.warn, auto: snap.auto,
+          autoEnabled: snap.auto_enabled, autoRatio: snap.auto_ratio, compact: false,
+        });
+      }
+      return;
     }
     if (S.contextPop && !S.contextPop.hidden) {
       fillContextCard(S.contextPop, {
