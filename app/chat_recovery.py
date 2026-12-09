@@ -17,6 +17,7 @@ from .chat_run_state import (
     USER_RESUME_NOTICE,
     USER_STOP_TOOL_NOTICE,
     _append_notice,
+    _provider_messages,
     _root_admission_lock,
     finish_run,
     seal_provider_messages,
@@ -29,8 +30,10 @@ def _interrupt_abandoned(row, notice=INTERRUPT_NOTICE):
     _finalize_abandoned(row, "interrupted", notice)
 
 
-def abort_active(run_id, status="cancelled", notice=None):
-    """Force an active run into a terminal status. Never raises to the caller."""
+def abort_active(run_id, status="cancelled", notice=None, message=None, folded=None):
+    """Force an active run into a terminal status. Never raises to the caller.
+    message and folded: the worker's in-memory reply and pending compaction
+    folds, newer than the row's last flush."""
     if status not in chat_tx.TERMINAL:
         status = "interrupted"
     from . import chat_runs
@@ -49,13 +52,13 @@ def abort_active(run_id, status="cancelled", notice=None):
         except Exception:
             logger.exception("Failed to cancel workspace jobs for %s", run_id)
         chat_checkpoint._request_cache.pop(run_id, None)
-        _finalize_abandoned(row, status, notice)
+        _finalize_abandoned(row, status, notice, message=message, folded=folded)
         return True
     except Exception:
         logger.exception("Failed to abort chat run %s", run_id)
         chat_runs.disown(run_id)
         try:
-            _force_terminal(run_id, status, None)
+            _force_terminal(run_id, status, message)
         except Exception:
             logger.exception("Failed to force-terminal chat run %s", run_id)
             # Still active: its worker's own finish is the only one left.
@@ -63,16 +66,17 @@ def abort_active(run_id, status="cancelled", notice=None):
         return False
 
 
-def _finalize_abandoned(row, status, notice=None):
+def _finalize_abandoned(row, status, notice=None, message=None, folded=None):
     from . import chat_children
     if notice is None:
         notice = STOP_NOTICE if status == "cancelled" else INTERRUPT_NOTICE
-    try:
-        message = json.loads(row["message"]) if row["message"] else {}
-        if not isinstance(message, dict):
+    if not isinstance(message, dict):
+        try:
+            message = json.loads(row["message"]) if row["message"] else {}
+            if not isinstance(message, dict):
+                message = {}
+        except (json.JSONDecodeError, TypeError, ValueError):
             message = {}
-    except (json.JSONDecodeError, TypeError, ValueError):
-        message = {}
     message["stopped"] = True
     _append_notice(message, notice)
     if status == "failed" and notice and not message.get("error"):
@@ -95,7 +99,7 @@ def _finalize_abandoned(row, status, notice=None):
         else:
             tool["status"] = "interrupted"
     try:
-        finish_run(row["id"], message, status)
+        finish_run(row["id"], message, status, folded)
         current = db.fetchone("SELECT status FROM chat_runs WHERE id=?", (row["id"],))
         if current is None or current["status"] not in chat_tx.ACTIVE:
             # Abandoned, not finalized: no worker will drain queued follow-ups.
@@ -120,6 +124,8 @@ def _force_terminal(run_id, status, message):
         row = conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE id=?", (run_id,)).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return
+        if not isinstance(message, dict):
+            message = _stored_message(row)
         payload = message if isinstance(message, dict) else {}
         try:
             stored = chat_views._message(payload, row["message_id"])
@@ -147,19 +153,24 @@ def _force_terminal(run_id, status, message):
         try:
             msg_raw = chat_tx.dumps(stored)
         except Exception:
-            stored = {
-                "id": row["message_id"],
-                "role": "assistant",
-                "content": "",
-                "reasoning": "",
-                "error": "",
-                "stopped": True,
-            }
-            msg_raw = chat_tx.dumps(stored)
+            try:
+                stored = {**chat_views._message(_stored_message(row), row["message_id"]), "stopped": True}
+                msg_raw = chat_tx.dumps(stored)
+            except Exception:
+                stored = {
+                    "id": row["message_id"],
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning": "",
+                    "error": "",
+                    "stopped": True,
+                }
+                msg_raw = chat_tx.dumps(stored)
         conn.execute(
             "UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,updated_at=? WHERE id=?",
             (msg_raw, req_raw, status, db.now(), run_id),
         )
+        chat_checkpoint.clear_run_state(run_id)
         try:
             from .schedules import sync_run_status
 
@@ -216,7 +227,10 @@ def _force_terminal(run_id, status, message):
                 # History first: if it fails, the transcript and revision stay
                 # as they were instead of landing without their history.
                 from . import chat_history
-                chat_history.finalize(conn, row, request, messages, stored)
+                run = row
+                if request.get("history_replay"):
+                    run = {**dict(row), "provider_messages": _provider_messages(conn, run_id)}
+                chat_history.finalize(conn, run, request, messages, stored)
                 conn.execute(
                     "UPDATE chat_threads SET messages=?,revision=revision+1,updated_at=? WHERE id=?",
                     (chat_tx.dumps(messages), db.now(), row["thread_id"]),
@@ -240,6 +254,13 @@ def _force_terminal(run_id, status, message):
         )
         if thread:
             chat_tx.thread_event(conn, row["user_id"], row["thread_id"])
+
+
+def _stored_message(row):
+    try:
+        return json.loads(row["message"]) if row["message"] else None
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
 
 
 def conn_child_status(user_id: int, child_id: str):

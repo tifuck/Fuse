@@ -89,7 +89,40 @@ def stamp_state_cursor(run_id, user_id) -> None:
         _state_cursors[str(run_id)] = stamped
 
 
-def checkpoint(run_id, message, events=None, durable=True, future=None):
+def _pending_folds(row, request, folded) -> list[dict]:
+    """A child's compaction folds not yet frozen. Marks them on request (a
+    mutable copy), whose display then starts after them: the seed, its user
+    count and the follow-up marks belong to the frozen leg."""
+    if not folded or not row["parent_run_id"]:
+        return []
+    agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
+    done = set(agent.get("folded_ids") or [])
+    folds = [fold for fold in folded if fold.get("id") not in done]
+    if folds:
+        agent["folded_ids"] = [*(agent.get("folded_ids") or []), *(fold["id"] for fold in folds)][-64:]
+        agent.pop("followup_marks", None)
+        request["agent"] = agent
+        request["display_seed"] = []
+        request["display_seed_users"] = 0
+    return folds
+
+
+def _frozen_legs(conn, run_id, message_id, stored_request, folds) -> str:
+    """display_legs with each fold's view frozen in, read in the caller's
+    write transaction."""
+    stored = conn.execute("SELECT display_legs,provider_messages FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+    run = {"id": run_id, "message_id": message_id, "status": "running", "request": stored_request,
+           "provider_messages": stored["provider_messages"] if stored else None,
+           "display_legs": stored["display_legs"] if stored else None}
+    for fold in folds:
+        run["message"] = fold["message"]
+        run["display_legs"] = chat_views.freeze_child_display(run)
+        # A later fold of the same batch starts where this one ended.
+        run.update(request={"display_seed": [], "display_seed_users": 0}, provider_messages=None)
+    return chat_tx.dumps(run["display_legs"])
+
+
+def checkpoint(run_id, message, events=None, durable=True, future=None, folded=None):
     # Plain read: no write transaction, no row locks. Heavy work (strict
     # re-parse, projection) never shares a transaction with publication, so
     # concurrent subagents cannot serialize on each other's payloads.
@@ -149,6 +182,9 @@ def checkpoint(run_id, message, events=None, durable=True, future=None):
             if request.get("display_seed") != []:
                 request["display_seed"] = []
                 request_changed = True
+    folds = _pending_folds(row, request, folded)
+    if folds:
+        request_changed = True
     if row["status"] == "queued" and isinstance(request.get("agent"), dict):
         if request["agent"].pop("steer_closed", None) is not None:
             request_changed = True
@@ -228,6 +264,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None):
         or row["status"] == "queued"
         or awaiting_steer
         or materialize_thread
+        or bool(folds)
     )
     if not force_state:
         last = _state_write_at.get(run_id)
@@ -268,6 +305,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None):
                         changes["request"] = chat_tx.dumps(request)
                     if activity_changed:
                         changes["activity"] = chat_tx.dumps(activity) if activity is not None else None
+                    if folds:
+                        changes["display_legs"] = _frozen_legs(conn, run_id, row["message_id"], stored_request, folds)
                     cur = conn.execute(
                         f"UPDATE chat_runs SET {''.join(f'{column}=?,' for column in changes)}status='running',updated_at=? "
                         "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard),
@@ -326,7 +365,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None):
     return None
 
 
-def flush_pending_state(run_id, message, future=None):
+def flush_pending_state(run_id, message, future=None, folded=None):
     """Trailing durable snapshot for a run whose last flush was throttled.
 
     The skipped checkpoint's events already committed through the group
@@ -344,27 +383,36 @@ def flush_pending_state(run_id, message, future=None):
         return
     message = chat_views._message(message, row["message_id"])
     stored_request, guard = _checkpoint_request(run_id, row)
+    request = _mutable_request(stored_request)
+    folds = _pending_folds(row, request, folded)
     message_json = chat_tx.dumps(message)
     changes = {"message": message_json} if _message_changed(row, message_json) else {}
+    if folds:
+        changes["request"] = chat_tx.dumps(request)
     with chat_tx.transaction() as conn:
+        if folds:
+            changes["display_legs"] = _frozen_legs(conn, run_id, row["message_id"], stored_request, folds)
         cur = conn.execute(
             f"UPDATE chat_runs SET {''.join(f'{column}=?,' for column in changes)}status='running',updated_at=? "
             "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard),
             (*changes.values(), db.now(), run_id, guard),
         )
-        _remember_request(conn, run_id, stored_request, cur, guard, False)
+        _remember_request(conn, run_id, request if folds else stored_request, cur, guard, bool(folds))
         wrote = bool(getattr(cur, "rowcount", 1))
     _state_write_at[run_id] = time.monotonic()
     _state_sizes[run_id] = len(message_json)
     if wrote:
         stamp_state_cursor(run_id, row["user_id"])
         _state_dirty.discard(run_id)
+        if folds:
+            _display_previous.pop(run_id, None)
         cached = _display_previous.get(run_id)
         if cached is not None:
             # Same output as the last publish: clients still hold its projection.
             _display_previous[run_id] = (cached[0], hashlib.md5(message_json.encode("ascii")).hexdigest(), cached[2])
     if future is not None:
         chat_pub._resolve_future(future, None)
+    return wrote
 
 
 # Checkpoints run several times a second per live run. Reading the request and
@@ -512,6 +560,18 @@ _state_sizes: dict[str, int] = {}
 
 def _state_interval(run_id) -> float:
     return min(10.0, max(STATE_WRITE_SECONDS, _state_sizes.get(run_id, 0) / (64 * 1024)))
+
+
+def clear_run_state(run_id) -> None:
+    """Forget this process's per-run write state once the run is terminal."""
+    _state_write_at.pop(run_id, None)
+    _forget_state_cursor(run_id)
+    _state_dirty.discard(run_id)
+    _request_cache.pop(run_id, None)
+    _state_sizes.pop(run_id, None)
+    _display_previous.pop(run_id, None)
+    with _request_texts_lock:
+        _request_texts.pop(run_id, None)
 
 
 def _mutable_request(request):

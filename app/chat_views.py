@@ -8,6 +8,7 @@ import json
 import re
 import threading
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from . import db, chat_tx
 from .chat_scratch import _stored_request
@@ -206,6 +207,46 @@ def compaction_cut(messages: list, state: dict) -> dict | None:
     return {"id": boundary, "include": include, "summary": handoff}
 
 
+DISPLAY_LEGS_MAX_BYTES = 4_000_000
+# Tool output kept per frozen trace once display_legs would pass its cap.
+FROZEN_OUTPUT_MAX = 2_000
+
+
+def _display_legs(run: dict) -> list[dict]:
+    raw = run.get("display_legs")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            raw = None
+    return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
+
+
+def freeze_child_display(run: dict, *, include_current: bool = True) -> list[dict]:
+    """The child's display_legs with its current view frozen in: what the next
+    leg's transcript can no longer rebuild (a compacted prompt and its work, an
+    earlier resume or continuation leg). Oldest rows go past
+    DISPLAY_LEGS_MAX_BYTES, after bulky tool output."""
+    frozen = _display_legs(run)
+    rows = copy.deepcopy(_child_display(run, include_current=include_current, include_pending=False)[0][len(frozen):])
+    leg = uuid4().hex[:8]
+    for index, row in enumerate(rows):
+        row.pop("current", None)
+        row["id"] = f"{run.get('id') or ''}:leg-{leg}-{index}"
+    frozen = [*frozen, *rows]
+    sizes = [len(chat_tx.dumps(row)) for row in frozen]
+    if sum(sizes) + len(sizes) + 1 > DISPLAY_LEGS_MAX_BYTES:
+        for index, row in enumerate(frozen):
+            for trace in row.get("tools") or []:
+                if isinstance(trace, dict) and isinstance(trace.get("output"), str) and len(trace["output"]) > FROZEN_OUTPUT_MAX:
+                    trace["output"] = trace["output"][:FROZEN_OUTPUT_MAX]
+            sizes[index] = len(chat_tx.dumps(row))
+        while frozen and sum(sizes) + len(sizes) + 1 > DISPLAY_LEGS_MAX_BYTES:
+            frozen.pop(0)
+            sizes.pop(0)
+    return frozen
+
+
 def child_display_messages(run: dict, *, include_current: bool = False) -> list[dict]:
     """UI history for a child run from provider_messages (user/assistant + tools).
 
@@ -215,9 +256,10 @@ def child_display_messages(run: dict, *, include_current: bool = False) -> list[
     return _child_display(run, include_current=include_current)[0]
 
 
-def _child_display(run: dict, *, include_current: bool = False) -> tuple[list[dict], dict]:
+def _child_display(run: dict, *, include_current: bool = False, include_pending: bool = True) -> tuple[list[dict], dict]:
     """History rows plus the live-leg mark the live bubble starts at: output
-    before a delivered parent follow-up is history shown above that follow-up."""
+    before a delivered parent follow-up is history shown above that follow-up.
+    Frozen display legs (earlier legs, pre-compaction work) lead."""
     from . import chats as chats_mod
 
     req = run.get("request") if isinstance(run.get("request"), dict) else {}
@@ -247,7 +289,8 @@ def _child_display(run: dict, *, include_current: bool = False) -> tuple[list[di
         from . import context_compact as ctxmod, context_meter
         # Keep parent follow-up envelopes visible, without copying the live
         # leg's assistant/tool output back into the historical projection.
-        skip_users = sum(m.get("role") == "user" for m in display_seed)
+        skip_users = req["display_seed_users"] if isinstance(req.get("display_seed_users"), int) else sum(
+            m.get("role") == "user" for m in display_seed)
         followups = []
         for item in transcript:
             if item.get("role") != "user":
@@ -462,12 +505,12 @@ def _child_display(run: dict, *, include_current: bool = False) -> tuple[list[di
         }
         if bubble["content"] or bubble["reasoning"] or bubble["error"] or bubble["tools"] or bubble["notice"] or live:
             out.append(bubble)
-    pending_rows = _pending_followup_rows(run)
-    out.extend(pending_rows)
+    if include_pending:
+        out.extend(_pending_followup_rows(run))
     for item in out:
         if run.get("id") and str(item.get("id", "")).startswith("agent-hist-"):
             item["id"] = str(run["id"]) + ":" + item["id"]
-    return out, live_start
+    return [*_display_legs(run), *out], live_start
 
 
 def child_context_meter(run: dict) -> dict | None:
@@ -1497,8 +1540,9 @@ def get_run_snapshot(user_id, run_id):
             return None
         if run["parent_run_id"]:
             # Only a subagent's panel projects its transcript.
-            stored = conn.execute("SELECT provider_messages FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+            stored = conn.execute("SELECT provider_messages,display_legs FROM chat_runs WHERE id=?", (run_id,)).fetchone()
             run["provider_messages"] = stored["provider_messages"] if stored else None
+            run["display_legs"] = stored["display_legs"] if stored else None
         high = conn.execute("SELECT cursor FROM chat_event_cursors WHERE user_id=?", (user_id,)).fetchone()
         run["event_cursor"] = int(high[0]) if high else 0
         if run["status"] in chat_tx.ACTIVE:

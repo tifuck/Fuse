@@ -883,9 +883,9 @@ def update_thread(
         if pk is None:
             return None
         # This thread's runs, then the thread row: the order every finalizer
-        # locks them in (run, thread, cursor). thread_view and
-        # purge_orphan_subagents below read (on MariaDB, lock) the runs, and
-        # waiting for a finishing run while holding the thread deadlocks.
+        # locks them in (run, thread, cursor). thread_view below reads (on
+        # MariaDB, locks) the runs, and waiting for a finishing run while
+        # holding the thread deadlocks.
         conn.execute("SELECT id FROM chat_runs WHERE thread_id=?", (pk,)).fetchall()
         # The current row under its lock, read after any finalizer we waited
         # for committed: a snapshot from before the wait would be stale.
@@ -894,12 +894,13 @@ def update_thread(
             return None
         store.check_revision(row["revision"], expected_revision)
         # Only a root run writes the transcript; a background subagent that
-        # outlived its turn is kept by purge_orphan_subagents below.
+        # outlived its turn may keep running. Runs whose rows this removes go
+        # when the next turn starts (Undo, then Redo, keeps them).
         if messages is not None and conn.execute("SELECT 1 FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL "
                                                  "AND status IN ('queued','running')", (pk,)).fetchone():
             raise ChatValidationError("cannot replace messages during an active run", 409)
-        saved = _update_thread(conn, row, title=title, model=model, archived=archived, pinned=pinned, messages=messages, context=context,
-                               tools=tools, reasoning_effort=reasoning_effort)
+        _update_thread(conn, row, title=title, model=model, archived=archived, pinned=pinned, messages=messages, context=context,
+                       tools=tools, reasoning_effort=reasoning_effort)
         if memory_off is not None:
             conn.execute("UPDATE chat_threads SET memory_off=? WHERE id=?", (1 if memory_off else 0, pk))
         if bypass_permissions is not None and bool(bypass_permissions) != bool(row["bypass_permissions"] if "bypass_permissions" in row.keys() else 0):
@@ -910,8 +911,6 @@ def update_thread(
             from . import permissions as permissions_mod
 
             permissions_mod.set_auto(user_id, pk, bool(auto_permissions), conn=conn)
-        # The rows as stored: a trace the page sent clipped keeps the server's child_id.
-        doomed = store.purge_orphan_subagents(conn, user_id, pk, saved) if messages is not None else []
         if messages is not None and not brief:
             result = store.publish_thread_view(conn, user_id, pk)
             store.remember(conn, user_id, command_id, fingerprint, result)
@@ -923,11 +922,6 @@ def update_thread(
             # The receipt remember() keeps for a full view, so a retry is
             # answered with the thread as it is now.
             store.remember(conn, user_id, command_id, fingerprint, {chat_tx._VIEW_RECEIPT: result["id"]})
-    if doomed:
-        from . import chat_runs
-
-        for run_id in doomed:
-            chat_runs.cancel(run_id)
     return result
 def _sidebar_view(conn, user_id: int, pk: int):
     row = conn.execute(
@@ -1586,7 +1580,7 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
             from . import hosts
 
             hosts.projects_changed(conn, user_id)
-        mapped = {"id", "thread_id", "parent_run_id", "root_run_id", "message_id", "request", "message", "provider_messages"}
+        mapped = {"id", "thread_id", "parent_run_id", "root_run_id", "message_id", "request", "message", "provider_messages", "display_legs"}
         run_columns = _copyable_columns(conn, "chat_runs", runs[0].keys()) if runs else []
         if runs and "provider_messages" in runs[0].keys() and "provider_messages" not in run_columns:
             # The transcript is virtual (provider_base + provider_tail): the

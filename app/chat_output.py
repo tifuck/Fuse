@@ -6,6 +6,7 @@ import copy
 import json
 import re
 import time
+from uuid import uuid4
 
 from . import chat_schema, chats
 from .chat_generation.parsing import HeldToolXml, MdCode, special_token_free
@@ -69,6 +70,11 @@ class Output:
         msg["status"] = "running"
         msg["stopped"] = False
         self.message = msg
+        agent = run.get("request", {}).get("agent") if isinstance(run.get("request"), dict) else None
+        self._is_child = bool(run.get("parent_run_id") or (agent.get("parent_run_id") if isinstance(agent, dict) else None))
+        # A child's pre-compaction bubbles, until a checkpoint freezes them
+        # into display_legs (chat_checkpoint).
+        self.folded: list[dict] = []
         self.error_kind = ""  # provider_errors' kind of the failure, when it has one
         self._think_inside = False
         self._think_pending = ""
@@ -324,7 +330,13 @@ class Output:
         self._agg_dirty = False
 
     def fold_handoff(self, summary: str, marker: str):
-        """Drop the pre-handoff bubble. The summary is the session from here."""
+        """Drop the pre-handoff bubble. The summary is the session from here.
+        A child keeps the dropped bubble in folded for its frozen display."""
+        if self._is_child:
+            self.settle_tool_xml()
+            snap = self.stored(light=False)
+            if any(snap.get(key) for key in ("content", "reasoning", "tools", "error")):
+                self.folded.append({"id": uuid4().hex[:12], "message": snap})
         msg = self.message
         msg["content"] = ""
         msg["reasoning"] = ""

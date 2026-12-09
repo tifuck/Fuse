@@ -7,7 +7,7 @@ import logging
 import re
 import time
 
-from . import chat_runs, chat_store, run_inbox
+from . import agent_catalog, chat_runs, chat_store, run_inbox
 from .async_work import durable_call
 from .providers import registry
 from .chat_store import SpawnCapError
@@ -16,6 +16,9 @@ from .workspace import RESERVED
 from .workspace_ops.common import join_wait_s
 
 logger = logging.getLogger(__name__)
+
+# resume_from: the legacy name of task_id, still accepted.
+_SPAWN_ARGS = frozenset(agent_catalog.SCHEMAS["spawn_subagent"]["function"]["parameters"]["properties"]) | {"resume_from"}
 
 
 BACKGROUND_STARTED = (
@@ -458,6 +461,10 @@ async def spawn(
             args = {}
     except json.JSONDecodeError:
         args = {}
+    extra = set(args) - _SPAWN_ARGS
+    if extra:
+        msg = f"unknown argument(s): {', '.join(sorted(extra))}; to resume an existing subagent, pass task_id"
+        return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "invalid_args"}
     prompt = str(args.get("prompt") or "").strip()
     scratch_name = str(args.get("scratch") or "").strip() if isinstance(args.get("scratch"), str) else ""
     description = str(args.get("description") or "").strip()[:200]
@@ -505,15 +512,29 @@ async def spawn(
             return "unknown host alias", {"name": "spawn_subagent", "status": "error", "error": "unknown host alias", "description": description}
         host_id = row["id"]
     explicit_cwd = str(args.get("cwd") or "").strip() if isinstance(args.get("cwd"), str) else ""
-    resume_from = args.get("task_id") if isinstance(args.get("task_id"), str) else None
-    if not resume_from and isinstance(args.get("resume_from"), str):
-        resume_from = args.get("resume_from")
-    if resume_from and not alias and not explicit_cwd:
+    raw_resume = next((args[key].strip() for key in ("task_id", "resume_from")
+                       if isinstance(args.get(key), str) and args[key].strip()), "")
+    resume_from = None
+    existing = None
+    if raw_resume:
+        existing = await asyncio.to_thread(chat_store.resolve_child_run, user["id"], raw_resume,
+                                           thread_id=thread_id or parent.get("thread_id"), parent_run_id=parent_run_id)
+        if existing is None:
+            msg = f"task_id {raw_resume!r} matches no subagent in this chat; call list_subagents for ids."
+            return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "not_found", "description": description}
+        if parent.get("parent_run_id") and not await asyncio.to_thread(_descends_from, user["id"], existing, parent_run_id):
+            return "task_id is not a child of this session.", {
+                "name": "spawn_subagent",
+                "status": "error",
+                "error": "task_id is not a child of this session.",
+                "description": description,
+            }
+        resume_from = existing["id"]
+    if existing and not alias and not explicit_cwd:
         # A finished child resumes on its own host and folder, not the
         # parent's, reviewed like an explicit cwd.
-        prior = await asyncio.to_thread(chat_store.get_run, user["id"], resume_from)
-        prior_agent = ((prior or {}).get("request") or {}).get("agent") or {}
-        if prior and prior.get("status") not in chat_store.ACTIVE and prior_agent.get("bound_host_id") is not None:
+        prior_agent = (existing.get("request") or {}).get("agent") or {}
+        if existing.get("status") not in chat_store.ACTIVE and prior_agent.get("bound_host_id") is not None:
             host_id = prior_agent["bound_host_id"]
             explicit_cwd = str(prior_agent.get("bound_cwd") or "")
     if explicit_cwd:
@@ -533,13 +554,11 @@ async def spawn(
         # The child uses that host's own default working directory.
         cwd = ""
     background = bool(args.get("background"))
-    if resume_from and not description:
-        existing_label = await asyncio.to_thread(chat_store.get_run, user["id"], resume_from)
-        existing_agent = ((existing_label.get("request") or {}).get("agent") or {}) if existing_label else {}
+    if existing and not description:
+        existing_agent = (existing.get("request") or {}).get("agent") or {}
         description = str(existing_agent.get("description") or "subagent").strip()[:200] or "subagent"
-    if resume_from:
-        existing = await asyncio.to_thread(chat_store.get_run, user["id"], resume_from)
-        if existing and existing.get("status") in chat_store.ACTIVE:
+    if existing:
+        if existing.get("status") in chat_store.ACTIVE:
             root = pagent.get("root_run_id") or parent_run_id
             # Follow-ups only make sense for a live child; pending_followups on
             # a root/parent run is never drained.
@@ -612,9 +631,8 @@ async def spawn(
                 rec["model"] = existing_model
             return text, rec
     parent_model = str((parent.get("request") or {}).get("model") or "")
-    existing_resume = await asyncio.to_thread(chat_store.get_run, user["id"], resume_from) if resume_from else None
-    if existing_resume and not requested_model:
-        parent_model = str((existing_resume.get("request") or {}).get("model") or "") or parent_model
+    if existing and not requested_model:
+        parent_model = str((existing.get("request") or {}).get("model") or "") or parent_model
     if parent_kind in ("explore", "plan"):
         spawn_kind = parent_kind
     else:
@@ -623,8 +641,8 @@ async def spawn(
             # Omitted on resume: keep the session's type (an explore auditor
             # stays read-only unless the parent explicitly promotes it).
             spawn_kind = "general-purpose"
-            if existing_resume:
-                resume_agent = (existing_resume.get("request") or {}).get("agent")
+            if existing:
+                resume_agent = (existing.get("request") or {}).get("agent")
                 spawn_kind = str((resume_agent or {}).get("subagent_type") or "") or spawn_kind
     model, model_error = await resolve_spawn_model(
         user_id=user["id"],
@@ -694,6 +712,12 @@ async def spawn(
             rec["model"] = model
         return rec
 
+    if existing:
+        lead = (f"Resumed subagent {child['id']} ({description}) from its saved transcript; "
+                f"previous leg ended {existing.get('status')}.\n")
+        tail = ""
+    else:
+        lead, tail = "", await asyncio.to_thread(_resumable_twin, user["id"], parent, parent_run_id, child["id"], description)
     if on_started:
         on_started(_spawn_rec(status="running", background=background))
     try:
@@ -711,7 +735,7 @@ async def spawn(
     if task is None and current is not None and current.get("status") not in chat_store.ACTIVE and not resume_from:
         await durable_call(chat_store.refund_spawn, parent_run_id)
     if background and current and current.get("status") in chat_store.ACTIVE:
-        text = _envelope(child, fallback_id=child["id"], description=description, running=True)
+        text = lead + _envelope(child, fallback_id=child["id"], description=description, running=True) + tail
         return text, _spawn_rec(
             status="running",
             summary="Background task started",
@@ -725,7 +749,7 @@ async def spawn(
             # Out of foreground budget, or other results arrived for the
             # parent: either way the child carries on and reports later.
             await _hand_off(user["id"], parent_run_id, child["id"], description)
-            text = _envelope(child, fallback_id=child["id"], description=description, running=True)
+            text = lead + _envelope(child, fallback_id=child["id"], description=description, running=True) + tail
             if arrival:
                 text = f"{run_inbox.EARLY_RETURN_NOTE}\n{text}"
             return text, _spawn_rec(
@@ -755,7 +779,7 @@ async def spawn(
             # pending until save_turn_progress saves this exact envelope.
             await durable_call(chat_store.mark_child_background, child["id"])
             await _queue_receipt(parent_run_id, _envelope(done, description=description), child["id"], notify=False)
-    text = _envelope(done, fallback_id=child["id"], description=description)
+    text = lead + _envelope(done, fallback_id=child["id"], description=description) + tail
     work = {"agent_work_ms": _work_ms(done)} if done and done.get("status") in chat_store.TERMINAL else {}
     return text, _spawn_rec(
         status=status,
@@ -771,6 +795,25 @@ def _work_ms(run: dict) -> int:
     """The child's cumulative active time (idle gaps between legs excluded)."""
     req = run.get("request") if isinstance(run.get("request"), dict) else {}
     return chat_store.run_work_ms(run["id"], req.get("agent"), run.get("message"))
+
+
+def _resumable_twin(user_id: int, parent: dict, parent_run_id: str, new_id: str, description: str) -> str:
+    """A note when a new spawn repeats the description of a finished child
+    that still has its transcript: the model likely meant to resume it."""
+    needle = description.strip().lower()
+    try:
+        for row in chat_store.list_thread_agents(user_id, parent["thread_id"]):
+            if (row["id"] == new_id or row["status"] in chat_store.ACTIVE or not row.get("has_transcript")
+                    or str(row.get("description") or "").strip().lower() != needle):
+                continue
+            if parent.get("parent_run_id") and not _descends_from(user_id, row, parent_run_id):
+                continue
+            return (f"\nNote: earlier subagent {row['id']} '{row['description']}' ({row['status']}) exists with a saved "
+                    "transcript. This call started a NEW subagent; to continue the old one, call spawn_subagent "
+                    f"with task_id={row['id']}.")
+    except Exception:
+        logger.warning("resumable twin lookup failed for parent %s", parent_run_id, exc_info=True)
+    return ""
 
 
 def _descends_from(user_id: int, row: dict | None, ancestor_id: str) -> bool:
@@ -929,6 +972,8 @@ async def list_agents(*, user_id: int, thread_id, scope_run_id: str | None = Non
         }
         if item.get("model"):
             out["model"] = item["model"]
+        if item["status"] not in chat_store.ACTIVE and not item.get("has_transcript"):
+            out["resumable"] = False
         if item.get("error"):
             out["error"] = item["error"][:200]
         summary = (item.get("summary") or "").strip()
@@ -987,4 +1032,6 @@ def _fit_list_json(payload: dict, limit: int = 6000) -> str:
         "finished": [item["id"] for item in payload.get("finished") or []],
         "note": "subagent list too large; use get_subagent_output with an id",
     }
+    if payload.get("failed_ids"):
+        bare["failed_ids"] = payload["failed_ids"]
     return json.dumps(bare, ensure_ascii=False)
