@@ -227,7 +227,8 @@ async def _run_refresh_job(name: str, job) -> str | None:
 
 
 async def _usage_walk_loop(app: FastAPI):
-    """One paid account at a time, oldest-checked first, with a pause between hops."""
+    """The stalest paid accounts first, more per hop in a bigger pool
+    (usage_walk._hop_size), with a pause between hops."""
     while True:
         try:
             await walk_next()
