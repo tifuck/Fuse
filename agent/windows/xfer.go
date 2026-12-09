@@ -28,8 +28,14 @@ const (
 	xferB64Max   = 699052    // base64 length of xferChunkMax
 )
 
+// A chunk up to this far ahead of what was written waits for the rest.
+const xferWindow = 4 * xferChunkMax
+
 // A transfer idle this long is aborted. Tests lower it.
 var xferIdle = 300 * time.Second
+
+// How long a chunk ahead waits before it fails as out of order. Tests lower it.
+var xferWait = 30 * time.Second
 
 // xferOpenHook, for tests only, runs in open just before the transfer is added.
 var xferOpenHook func()
@@ -45,7 +51,8 @@ type xfer struct {
 	size, written int64
 	sum           hash.Hash
 	last          time.Time
-	old           os.FileInfo // the file being replaced, or nil
+	old           os.FileInfo   // the file being replaced, or nil
+	moved         chan struct{} // closed when written advances or the transfer is dropped
 }
 
 var (
@@ -133,11 +140,18 @@ func (x *xfer) drop(remove bool) {
 	}
 	x.pin.release()
 	x.gone = true
+	x.wake()
 	xferMu.Lock()
 	if xfers[x.id] == x {
 		delete(xfers, x.id)
 	}
 	xferMu.Unlock()
+}
+
+// wake lets the chunks waiting on this transfer look again; the caller holds x.mu.
+func (x *xfer) wake() {
+	close(x.moved)
+	x.moved = make(chan struct{})
 }
 
 func xferOpen(owner *session, tid string, msg map[string]any) (map[string]any, error) {
@@ -196,7 +210,7 @@ func xferOpen(owner *session, tid string, msg map[string]any) (map[string]any, e
 		pin.release()
 		return nil, bareErr(err)
 	}
-	x := &xfer{id: tid, owner: owner, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old}
+	x := &xfer{id: tid, owner: owner, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old, moved: make(chan struct{})}
 	if old != nil {
 		// Before any content lands: the temp file starts with the folder's
 		// inherited ACL, not the original file's.
@@ -252,6 +266,25 @@ func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, 
 		return nil, errors.New("transfer not found")
 	}
 	defer x.mu.Unlock()
+	// Each chunk runs on its own goroutine and the server keeps several in
+	// flight: one a little ahead waits (mu released) for those before it.
+	if offset > x.written && offset-x.written < xferWindow {
+		timeout := time.NewTimer(xferWait)
+		defer timeout.Stop()
+		for waiting := true; waiting && offset > x.written; {
+			moved := x.moved
+			x.mu.Unlock()
+			select {
+			case <-moved:
+			case <-timeout.C:
+				waiting = false
+			}
+			x.mu.Lock()
+			if x.gone { // aborted, reaped or the session ended
+				return nil, errors.New("transfer not found")
+			}
+		}
+	}
 	if offset != x.written {
 		return nil, fmt.Errorf("out of order chunk: expected offset %d", x.written)
 	}
@@ -266,6 +299,7 @@ func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, 
 	x.sum.Write(buf)
 	x.written += int64(len(buf))
 	x.last = time.Now()
+	x.wake()
 	return map[string]any{"ok": true, "written": x.written}, nil
 }
 
@@ -353,13 +387,24 @@ func xferSweep(now time.Time, all bool, owner *session) {
 			continue // a chunk is being written: not idle
 		}
 		if !x.gone && (all || now.Sub(x.last) > xferIdle) {
+			if !all {
+				// The reaper runs on the session pump: closing and removing
+				// the part file (slow under a virus scan) happen off it, with
+				// x.mu still held so a chunk or commit then finds it gone.
+				go func() {
+					x.drop(true)
+					x.mu.Unlock()
+				}()
+				continue
+			}
 			x.drop(true)
 		}
 		x.mu.Unlock()
 	}
 }
 
-// xferReap aborts idle transfers; it never waits on a busy one.
+// xferReap aborts idle transfers; it never waits on a busy one, nor on
+// closing and removing part files.
 func xferReap(now time.Time) { xferSweep(now, false, nil) }
 
 // xferAbortAll aborts every transfer of owner: its server session ended.
