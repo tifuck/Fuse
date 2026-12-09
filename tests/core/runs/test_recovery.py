@@ -196,22 +196,40 @@ def test_a_send_now_pending_at_boot_keeps_the_runs_background_commands(fresh_db)
     assert {run_row(job["run_id"])["status"] for job in jobs.values()} == {"cancelled"}
 
 
-def test_boot_requeues_a_bounded_batch_and_the_reaper_drains_the_rest(fresh_db):
+def test_boot_requeues_a_bounded_batch_and_the_reaper_drains_the_rest_as_generation_has_room(fresh_db, monkeypatch):
+    from app import chat_children
+
     uid = quick_user()
     batch = chat_recovery.BOOT_RESUME_BATCH
     runs = [_crashed_run(uid, _transcript({"role": "assistant", "content": f"p{i}"}), text=f"t{i}")[1]
-            for i in range(batch + 2)]
+            for i in range(batch + 3)]
 
     chat_recovery.recover_runs()
     statuses = [run_row(r["id"])["status"] for r in runs]
-    assert statuses.count("queued") == batch and statuses.count("running") == 2
+    assert statuses.count("queued") == batch and statuses.count("running") == 3
 
-    # The reaper only requeues while fewer than a batch are waiting to start.
-    chat_runs.reap_orphans()
+    # Runs waiting to start count against the generation cap; the rows the
+    # restart left running do not, and are not even read without room.
+    monkeypatch.setattr(chat_children, "LIVE_PROCESS_RUNS", batch)
+    real_fetchone = db.fetchone
+    reads = []
+
+    def fetchone(sql, *args, **kwargs):
+        reads.append(sql)
+        return real_fetchone(sql, *args, **kwargs)
+
+    with patch.object(db, "fetchone", side_effect=fetchone):
+        chat_runs.reap_orphans()
     assert [run_row(r["id"])["status"] for r in runs].count("queued") == batch
+    assert not [sql for sql in reads if sql.startswith("SELECT * ")]
+
+    # Room for two: one pass requeues both, then the last once a run is done.
+    monkeypatch.setattr(chat_children, "LIVE_PROCESS_RUNS", batch + 2)
+    chat_runs.reap_orphans()
+    assert [run_row(r["id"])["status"] for r in runs].count("queued") == batch + 2
     db.execute("UPDATE chat_runs SET status='completed' WHERE id=?", (runs[0]["id"],))
     chat_runs.reap_orphans()
-    assert [run_row(r["id"])["status"] for r in runs[1:]].count("queued") == batch
+    assert [run_row(r["id"])["status"] for r in runs[1:]].count("queued") == batch + 2
 
 
 def test_reaper_leaves_a_requeued_run_for_its_worker(fresh_db):

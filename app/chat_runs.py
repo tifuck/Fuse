@@ -482,9 +482,11 @@ def reap_orphans(user_id=None):
     # Light columns only: this scan runs every 60 s over every active run and
     # would otherwise ship each run's request/message/provider blobs. Genuine
     # orphans (no live worker) re-fetch their full row before recovery.
-    sql = """SELECT id,user_id,thread_id,parent_run_id,status,cancel_requested,
-                    cancel_requested_at,created_at,updated_at
-             FROM chat_runs WHERE status IN ('queued','running')"""
+    transcript = "provider_base IS NOT NULL OR provider_tail IS NOT NULL" if db.provider_split() else "provider_messages IS NOT NULL"
+    sql = f"""SELECT id,user_id,thread_id,parent_run_id,status,cancel_requested,
+                     cancel_requested_at,created_at,updated_at,resume_count,
+                     ({transcript}) AS has_transcript
+              FROM chat_runs WHERE status IN ('queued','running')"""
     args: tuple = ()
     if user_id is not None:
         sql += " AND user_id=?"
@@ -546,10 +548,26 @@ def _reap_one(row):
         # resume note and a spent resume attempt.
         return
     # No local worker: recover from the durable row, which needs the heavy
-    # blobs the scan no longer ships.
+    # blobs the scan no longer ships. One that would resume (the boot
+    # overflow) is not even read until generation has room for it;
+    # recover_one checks the room again under its lock.
+    if row["has_transcript"] and int(row["resume_count"] or 0) < chat_store.MAX_RESUME_ATTEMPTS and resume_room() <= 0:
+        return
     full = db.fetchone("SELECT * FROM chat_runs WHERE id=?", (ident,))
     if full is not None:
         chat_store.recover_one(full, capped=True)
+
+
+def resume_room() -> int:
+    """How many more runs the reaper may resume now: the process's
+    generation cap less the runs queued to start and those a worker here
+    owns. Rows a restart left running have no worker and do not count.
+    Thread-safe."""
+    from . import chat_children
+
+    queued = int(db.fetchone("SELECT COUNT(*) AS n FROM chat_runs WHERE status='queued'")["n"])
+    owned = sum(1 for task in list(_tasks.values()) if _owns_run(task))
+    return chat_children.LIVE_PROCESS_RUNS - queued - owned
 
 
 def _still_stopping(ident) -> bool:
