@@ -104,12 +104,16 @@ def announce(user_id) -> None:
     _announced.add(uid)
     deploys = {row["key"][len(_PREFIX):]: row["value"]
                for row in db.fetchall("SELECT key, value FROM schema_meta WHERE key LIKE ?", (_PREFIX + "%",))}
-    row = db.fetchone(
-        """SELECT MAX(created_at) AS at FROM chat_runs
-           WHERE user_id=? AND parent_run_id IS NULL AND COALESCE(JSON_EXTRACT(request, '$.agent.auto') = 1, 0) = 0""",
-        (uid,),
-    )
-    last, since = (row["at"] if row else None), deploys.get(_head)
+    # Newest first: a run's request (often large) is read only until the
+    # user's own latest turn.
+    last = None
+    for run in db.fetchall("SELECT id, created_at FROM chat_runs WHERE user_id=? AND parent_run_id IS NULL"
+                           " ORDER BY created_at DESC", (uid,)):
+        if db.fetchone("SELECT 1 AS own FROM chat_runs WHERE id=? AND COALESCE(JSON_EXTRACT(request, '$.agent.auto') = 1, 0) = 0",
+                       (run["id"],)):
+            last = run["created_at"]
+            break
+    since = deploys.get(_head)
     if not last or not since or last >= since:
         return
     base = max(((at, sha) for sha, at in deploys.items() if at <= last), default=None)
