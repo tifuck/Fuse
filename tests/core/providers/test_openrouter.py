@@ -133,6 +133,9 @@ def test_a_call_bills_the_callers_own_key_with_the_translated_payload(setup, ups
     # The caller's own provider object wins; a free SKU is always capped at $0.
     assert free["provider"]["only"] == ["mine"] and free["provider"]["max_price"] == {"prompt": 0, "completion": 0}
     assert "cache_control" not in free
+    # A paid request without an output cap gets one, so OpenRouter's up-front
+    # cost estimate fits a small balance; a free one costs nothing to hold.
+    assert claude["max_tokens"] == openrouter.DEFAULT_MAX_TOKENS and "max_tokens" not in free
 
 
 def test_the_precision_floor_filters_quantizations_and_keeps_unpublished_ones_unless_skipped(setup, upstream):
