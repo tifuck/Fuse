@@ -408,6 +408,10 @@ PING_AFTER = 1.0
 LOOP_RESERVED = 2
 
 
+class PoolExhausted(TimeoutError):
+    """No connection came free within the checkout timeout: nothing ran."""
+
+
 class Pool:
     """One connection per concurrent transaction. Callers never share one."""
 
@@ -443,7 +447,7 @@ class Pool:
             else:
                 conn = self._idle.get(timeout=timeout)
         except Exception as exc:
-            raise TimeoutError("MariaDB connection pool exhausted") from exc
+            raise PoolExhausted("MariaDB connection pool exhausted") from exc
         released, conn.released_at = conn.released_at, None
         if released is None or time.monotonic() - released >= PING_AFTER or not conn._raw.open:
             try:

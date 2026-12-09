@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from . import accounts, chat_images, db, model_caps, opencode as opencode_mod, provider_errors
 from .config import settings
 from .database_errors import is_lock_conflict
+from .mysql_compat import PoolExhausted
 from .providers.access import Access
 from .proxy import STREAM_STALLED, UPSTREAM_STREAM_ERRORS, merge_usage, scrub_secrets, usage_from_obj
 from .security import client_ip, limiter
@@ -188,11 +189,13 @@ def _safe_record_usage(*args, **kwargs) -> bool:
             db.record_usage(*args, **kwargs)
         except Exception as exc:
             # A deadlock victim or lock wait timeout rolled the whole write
-            # back, so one more try keeps the usage. Anything else may have
-            # committed (a lost connection) and is never replayed.
-            if not is_lock_conflict(exc):
+            # back, and a write that got no connection never started, so one
+            # more try keeps the usage. Anything else may have committed (a
+            # lost connection) and is never replayed.
+            if not is_lock_conflict(exc) and not isinstance(exc, PoolExhausted):
                 raise
-            logger.warning("Usage write hit lock contention; retrying once")
+            logger.warning("Usage write hit %s; retrying once",
+                           "an exhausted connection pool" if isinstance(exc, PoolExhausted) else "lock contention")
             db.record_usage(*args, **kwargs)
         return True
     except Exception:
