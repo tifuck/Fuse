@@ -727,13 +727,16 @@ async def chat_thread_get(request: Request, thread_id: str):
         )
         if not thread:
             raise HTTPException(404, "Chat not found")
+        pk = chats.resolve_thread_pk(user["id"], thread_id)
+        # Not in the stored view: a summary this process is writing now.
+        compacting = chat_runtime.compacting(user["id"], pk)
         if thread.get("unchanged"):
-            return JSONResponse(thread, headers={"Cache-Control": "no-store"})
+            return JSONResponse({**thread, "compacting": compacting}, headers={"Cache-Control": "no-store"})
         # A turn that finished while the view was being built.
         if thread.get("unread"):
             chats.mark_thread_read(user["id"], thread_id)
             thread["unread"] = False
-        public = _chat_public_thread(thread, user, pack)
+        public = {**_chat_public_thread(thread, user, pack, pk=pk), "compacting": compacting}
         return public if stream else _json(public, headers={"Cache-Control": "no-store"})
 
     public = await asyncio.to_thread(_load)

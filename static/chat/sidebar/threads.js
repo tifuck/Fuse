@@ -408,7 +408,7 @@ export function createThreads(ctx) {
     secrets.acceptThread(data);
     // Never carry the previous thread's meter into this one.
     S.liveMeter = null;
-    S.compacting = false;
+    S.compacting = Boolean(data.compacting);
     S.contextWarned = false;
     S.contextAlertHidden = false;
     if (S.activeRun && S.stoppingRunId && S.activeRun.id === S.stoppingRunId) S.activeRun.cancel_requested = true;

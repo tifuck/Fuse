@@ -247,7 +247,7 @@ def test_a_thread_unchanged_at_the_cursor_a_page_kept_answers_unchanged(fresh_db
         moved = web.get(kept)
 
     assert same.headers["content-type"].startswith("application/json")
-    assert same.json() == {"unchanged": True, "event_cursor": head["thread_cursor"], "thread_cursor": head["thread_cursor"]}
+    assert same.json() == {"unchanged": True, "event_cursor": head["thread_cursor"], "thread_cursor": head["thread_cursor"], "compacting": False}
     assert "ndjson" in moved.headers["content-type"]
     assert json.loads(moved.text.splitlines()[0])["title"] == "Renamed"
 
