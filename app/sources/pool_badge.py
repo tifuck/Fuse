@@ -14,7 +14,7 @@ as on Sources.
 
 A model outside a pool gets the same view for the caller's own key when its
 provider reports what is left on it (OpenRouter, keyed presets with a
-balance route): one account, no sharing settings (prefs None).
+balance or plan usage route): one account, no sharing settings (prefs None).
 """
 
 from __future__ import annotations
@@ -413,7 +413,8 @@ async def preview(user_id: int, model: str, thread_id: str | None = None, *, ref
         return None
     if picked[0].type_id == "openrouter":
         return await _openrouter_view(picked[0], user_id, model)
-    if getattr(getattr(picked[0], "preset", None), "balance", ""):
+    preset = getattr(picked[0], "preset", None)
+    if getattr(preset, "balance", "") or getattr(preset, "usage", ""):
         return await _keyed_view(picked[0], user_id, model)
     if picked[0].type_id not in POOL_TYPES or not hasattr(picked[0], "_pick"):
         return None
@@ -531,8 +532,8 @@ async def _openrouter_view(src, user_id: int, model: str) -> dict | None:
 
 
 async def _keyed_view(src, user_id: int, model: str) -> dict | None:
-    """The key the caller's next request uses, for presets with a balance
-    route. A site key's balance is the admin's business."""
+    """The key the caller's next request uses, for presets with a balance or
+    plan usage route. A site key's numbers are the admin's business."""
     from . import keyed
 
     probe = copy.copy(src)
@@ -544,6 +545,7 @@ async def _keyed_view(src, user_id: int, model: str) -> dict | None:
         return None
     stored = await keyed.refresh_balance(src.preset, row) or {}
     balance = _money(stored.get("amount"), stored.get("currency") or "USD")
-    if balance is None:
+    windows = _windows(await keyed.refresh_usage(src.preset, row) or {})
+    if balance is None and not windows:
         return None
-    return _solo(src.type_id, src.preset.label, row, model, user_id, [], balance)
+    return _solo(src.type_id, src.preset.label, row, model, user_id, windows, balance)
