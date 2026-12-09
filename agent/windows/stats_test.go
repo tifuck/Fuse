@@ -45,19 +45,26 @@ func mustBuild(t *testing.T, a, b *statsSample) statsFrame {
 
 func TestStatsLoopOnOff(t *testing.T) {
 	var l statsLoop
-	if l.c() != nil {
-		t.Fatal("off loop has a timer")
+	send := func(any) error { return nil }
+	if l.quit != nil {
+		t.Fatal("off loop runs")
 	}
-	l.set(true, 50)
-	if l.c() == nil || l.every != time.Second {
-		t.Fatalf("on: interval %v", l.every)
+	l.set(true, 50, send)
+	if l.quit == nil || time.Duration(l.every.Load()) != time.Second {
+		t.Fatalf("on: interval %v", time.Duration(l.every.Load()))
 	}
-	l.set(true, 60000)
-	if l.every != 10*time.Second {
-		t.Fatalf("interval not capped: %v", l.every)
+	quit := l.quit
+	l.set(true, 60000, send)
+	if l.quit != quit || time.Duration(l.every.Load()) != 10*time.Second {
+		t.Fatalf("interval not capped, or a second sampler: %v", time.Duration(l.every.Load()))
 	}
-	l.set(false, 0)
-	if l.c() != nil || l.probe != nil {
-		t.Fatal("off left the timer or probe")
+	l.set(false, 0, nil)
+	if l.quit != nil {
+		t.Fatal("off left the sampler running")
+	}
+	select {
+	case <-quit:
+	default:
+		t.Fatal("sampler not told to stop")
 	}
 }

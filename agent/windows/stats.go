@@ -6,10 +6,11 @@ import (
 	"time"
 )
 
-// Live machine usage for the chat's stats card. Sampled on the pump only
-// while the server has asked ("stats" on): a handful of system calls a
-// tick, no goroutine and nothing at all while off. stats_windows.go reads
-// the counters; this file turns two samples into a frame.
+// Live machine usage for the chat's stats card. Sampled on a goroutine of
+// its own only while the server has asked ("stats" on), so the pump never
+// waits on the probe's system calls: a handful a tick, nothing at all while
+// off. stats_windows.go reads the counters; this file turns two samples
+// into a frame.
 
 type statsSample struct {
 	at                 time.Time
@@ -71,67 +72,58 @@ func statsBuild(a, b *statsSample) (statsFrame, bool) {
 	return f, true
 }
 
-// statsLoop belongs to one pump: set from its "stats" frames, ticked from
-// its select, stopped when it returns.
+// statsLoop belongs to one pump: set from its "stats" frames, stopped when
+// it returns. set and stop run on the pump; run samples and sends.
 type statsLoop struct {
-	probe   *statsProbe
-	prev    statsSample
-	every   time.Duration
-	timer   *time.Timer
-	sending atomic.Bool
+	every atomic.Int64 // the interval, in ns
+	quit  chan struct{}
 }
 
-func (l *statsLoop) c() <-chan time.Time {
-	if l.timer == nil {
-		return nil
-	}
-	return l.timer.C
-}
-
-func (l *statsLoop) set(on bool, ms int) {
+func (l *statsLoop) set(on bool, ms int, send func(any) error) {
 	if !on {
 		l.stop()
 		return
 	}
-	l.every = time.Duration(min(max(ms, 1000), 10000)) * time.Millisecond
-	if l.timer != nil {
+	l.every.Store(int64(time.Duration(min(max(ms, 1000), 10000)) * time.Millisecond))
+	if l.quit != nil {
 		return
 	}
-	l.probe = openStatsProbe()
-	l.prev = statsSample{}
-	l.probe.sample(&l.prev)
-	// The first frame comes a second after the baseline, not a whole interval.
-	l.timer = time.NewTimer(time.Second)
+	l.quit = make(chan struct{})
+	go l.run(l.quit, send)
 }
 
-func (l *statsLoop) tick(send func(any) error) {
-	if l.timer == nil {
-		return
-	}
-	l.timer.Reset(l.every)
-	var cur statsSample
-	if !l.probe.sample(&cur) {
-		return
-	}
-	f, ok := statsBuild(&l.prev, &cur)
-	l.prev = cur
-	// Lossy: a frame still waiting on the socket means this one is skipped,
-	// so a slow link never queues stats or holds up the pump.
-	if ok && l.sending.CompareAndSwap(false, true) {
-		go func() {
+func (l *statsLoop) run(quit chan struct{}, send func(any) error) {
+	probe := openStatsProbe()
+	defer probe.close()
+	var prev statsSample
+	probe.sample(&prev)
+	// The first frame comes a second after the baseline, not a whole interval.
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-quit:
+			return
+		case <-timer.C:
+		}
+		timer.Reset(time.Duration(l.every.Load()))
+		var cur statsSample
+		if !probe.sample(&cur) {
+			continue
+		}
+		f, ok := statsBuild(&prev, &cur)
+		prev = cur
+		// One frame at a time: a slow link delays the next sample instead of
+		// queueing stats.
+		if ok {
 			_ = send(f)
-			l.sending.Store(false)
-		}()
+		}
 	}
 }
 
 func (l *statsLoop) stop() {
-	if l.timer != nil {
-		l.timer.Stop()
-		l.timer = nil
-	}
-	if l.probe != nil {
-		l.probe.close()
-		l.probe = nil
+	if l.quit != nil {
+		close(l.quit)
+		l.quit = nil
 	}
 }

@@ -70,12 +70,14 @@ func TestResultsSurviveOfflineAndFailedFlush(t *testing.T) {
 }
 
 // Streamed output waits for room (as the C connector) instead of being
-// dropped, and leaves streamReserve slots so terminal results still fit.
+// dropped, and leaves streamReserve slots so terminal results still fit
+// (and go ahead of other jobs' chunks).
 func TestChunksWaitForSpaceAndLeaveRoomForResults(t *testing.T) {
 	s := &session{}
 	forever := time.Now().Add(time.Hour)
+	// One job each: one job's chunks would merge into one entry.
 	for i := 0; i < maxJobs-streamReserve; i++ {
-		s.sendChunk("job", "out", "x", nil, forever)
+		s.sendChunk(fmt.Sprint("fill", i), "out", "x", nil, forever)
 	}
 	chunked := make(chan struct{})
 	go func() { s.sendChunk("job", "out", "held", nil, forever); close(chunked) }()
@@ -99,7 +101,7 @@ func TestChunksWaitForSpaceAndLeaveRoomForResults(t *testing.T) {
 	_ = s.drainResults(collect)
 	s.mu.Unlock()
 	last := sent[len(sent)-1]
-	if len(sent) != maxJobs-streamReserve+2 || last.Data != "held" || sent[len(sent)-2].ID != "other" {
+	if len(sent) != maxJobs-streamReserve+2 || last.Data != "held" || sent[0].ID != "other" {
 		t.Fatalf("held chunk lost or reordered: %d sent, last %+v", len(sent), last)
 	}
 }
@@ -110,7 +112,7 @@ func TestHeldChunkGivesUpAndMarksResult(t *testing.T) {
 	s := &session{}
 	forever := time.Now().Add(time.Hour)
 	for i := 0; i < maxJobs-streamReserve; i++ {
-		s.sendChunk("other", "out", "x", nil, forever)
+		s.sendChunk(fmt.Sprint("other", i), "out", "x", nil, forever)
 	}
 	s.sendChunk("job", "out", "late", nil, time.Now().Add(20*time.Millisecond))
 	stop := make(chan struct{})
