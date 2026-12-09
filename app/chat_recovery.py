@@ -488,7 +488,7 @@ def _check_resume_admission(row, user_id, is_child):
         # active_parent_thread (generated) is set exactly on live root runs.
         if count("SELECT COUNT(*) AS n FROM chat_runs WHERE user_id=? AND active_parent_thread IS NOT NULL", (user_id,)) >= 20:
             raise chats.ChatValidationError("maximum of 20 active runs reached", 409)
-        if count("SELECT COUNT(*) AS n FROM chat_runs WHERE active_parent_thread IS NOT NULL") >= 32:
+        if count("SELECT COUNT(*) AS n FROM chat_runs WHERE active_parent_thread IS NOT NULL") >= chat_children.LIVE_ROOT_RUNS:
             raise chats.ChatValidationError("chat generation capacity reached; try again shortly", 429)
         return
     root = row["root_run_id"] or row["parent_run_id"]

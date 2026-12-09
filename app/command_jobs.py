@@ -28,7 +28,7 @@ from .async_work import durable_call
 logger = logging.getLogger(__name__)
 
 TERMINAL = ("completed", "timed_out", "cancelled", "interrupted", "lost")
-JOB_CAP = 64
+JOB_CAP = 512
 WS_MONITOR_CAP = 8
 # Per-user shares of the server-wide caps: one account cannot starve the rest.
 JOB_USER_CAP = 16
@@ -130,7 +130,7 @@ def recover() -> None:
         conn.execute(
             "UPDATE command_jobs SET status='interrupted', error='service restarted',"
             " termination_confirmed=0, output_incomplete=1, finished_at=?"
-            " WHERE status IN ('running','cancelling')",
+            " WHERE finished_at IS NULL AND status IN ('running','cancelling')",
             (db.now(),),
         )
 
