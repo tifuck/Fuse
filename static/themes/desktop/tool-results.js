@@ -289,7 +289,7 @@ function consoleDetailHtml(trace, failed, running) {
     if (trace && deps.isSearchTool(trace.name) && !failed && trace.results?.length) {
       return `<div class="chat-console-out is-web">${deps.webResultsHtml(trace.results)}</div>`;
     }
-    if (trace && trace.name === "read_url" && !failed && trace.results?.length) {
+    if (trace && trace.name === "fetch_url" && !failed && trace.results?.length) {
       const row = trace.results[0];
       const text = String(row.snippet || "").trim();
       return `<div class="chat-console-out is-web">${deps.webResultsHtml([row], 1)}${text ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(deps.toolText(text, 1200))}</pre>` : ""}</div>`;
@@ -397,7 +397,7 @@ function consoleResultLine(trace, presentation) {
       const id = trace.command_id || trace.job_id || deps.executionIdentity(trace) || "";
       return `Monitor started${id ? ` · task ${id}` : ""}`;
     }
-    if ((running) && name === "read_url") return "Fetching…";
+    if ((running) && name === "fetch_url") return "Fetching…";
     // copy_file's progress arrives as its output: "Copying 120.0 MB of 800.0 MB".
     if (running && name === "copy_file") return String(trace.output || "").trim().split("\n").pop() || "Copying…";
     if (running) return presentation.statusLabel === "Stopping" ? "Stopping…" : "Running…";
@@ -405,13 +405,13 @@ function consoleResultLine(trace, presentation) {
     if (interrupted) return "Stopped";
     if (trace.wake_state === "dropped") return "Report not delivered";
     const preview = String(trace.preview || trace.summary || "").replace(/\s+/g, " ").trim();
-    if ((name === "read_url") && Number(trace.bytes) > 0) {
+    if ((name === "fetch_url") && Number(trace.bytes) > 0) {
       // The parenthetical is the HTTP status line: "OK" only where the
       // status actually says so.
       const code = Number(trace.http_status) || 200;
       return `${deps.ccBytes(trace.bytes)}${code >= 200 && code < 300 ? "" : ` (${code})`}`;
     }
-    if (name === "read_url") {
+    if (name === "fetch_url") {
       const host = deps.pageHost(trace.url);
       if (preview && preview !== "still running" && preview.length < 72) return preview;
       return host || "done";

@@ -1,4 +1,4 @@
-"""Site adapters for read_url: a cleaner or reachable source for a page.
+"""Site adapters for fetch_url: a cleaner or reachable source for a page.
 
 Each adapter maps a URL the model asked for onto public APIs or raw files
 that carry the same content without the parts that break reading:

@@ -12,7 +12,7 @@ function stackKey(name) {
     const spec = stackSpec(name);
     if (spec) return "stack:" + spec.family;
     if (isSearchTool(name)) return "search";
-    if (name === "read_url") return "page";
+    if (name === "fetch_url") return "page";
     if (name === "run_terminal_command") return "shell";
     if (name === "monitor") return "monitor";
     if (name === "get_command_output") return "job";
@@ -87,7 +87,7 @@ function toolSubject(trace) {
       const label = toolText(agentDescriptionFor(trace) || "subagent", 120);
       return name === "spawn_subagent" && trace.model ? `${label} · ${toolText(trace.model, 40)}` : label;
     }
-    if (name === "read_url") { try { const u = new URL(trace.url); return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : compactPath(u.pathname, {}, 45)); } catch { return trace.url || "page"; } }
+    if (name === "fetch_url") { try { const u = new URL(trace.url); return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : compactPath(u.pathname, {}, 45)); } catch { return trace.url || "page"; } }
     if (isSearchTool(name)) {
       const n = searchCountFor(trace);
       return searchQueries(trace).length === 1 ? toolText(searchQueries(trace)[0], 100) : `${n} ${n === 1 ? "query" : "queries"}`;
@@ -105,7 +105,7 @@ function toolAction(trace) {
     const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
       run_terminal_command: "Shell", get_command_output: "Output", kill_command: "Stop", monitor: "Watch", spawn_subagent: "Agent",
       get_subagent_output: "Result", kill_subagent: "Stop", list_subagents: "Agents", search_models: "Models", search_tools: "Tools", run_code: "Code",
-      load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", scratch: "Scratch", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", read_url: "Page", web_search: "Search", search: "Search",
+      load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", scratch: "Scratch", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", fetch_url: "Page", web_search: "Search", search: "Search",
       create_artifact: "Create", update_artifact: "Update", edit_artifact: "Edit", read_artifact: "Read", "fuse-steer": "Notice" };
     return labels[trace.name] || String(trace.name || "Tool").replaceAll("_", " ");
   }
@@ -356,7 +356,7 @@ function consoleCallHtml(trace, presentation, full = false) {
       const where = compactPath(String(trace.path || "").trim(), trace, 60);
       inner = `"${pattern}"`;
       tail = where && where !== "." ? `in ${consoleArgText(where, 60)}` : "";
-    } else if (name === "read_url") {
+    } else if (name === "fetch_url") {
       // The page, not its address: no scheme, query or fragment. The row's
       // tooltip and its opened block keep the whole address.
       let page = String(trace.url || "page");
@@ -699,7 +699,7 @@ const TOOL_ICON = {
     kill_subagent: "stop",
     list_subagents: "agent",
     search_models: "model",
-    read_url: "link",
+    fetch_url: "link",
     web_search: "web",
     search: "web",
     create_artifact: "artifact",

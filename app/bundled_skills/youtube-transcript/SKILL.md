@@ -10,7 +10,7 @@ metadata:
 
 Fetch the caption track YouTube already publishes for a video or Short, with a short Python 3 script that uses only the standard library. Do not install anything.
 
-Do not read the YouTube URL or a third-party transcript site with `read_url`: they are JavaScript apps and return only the title. Go straight to the script.
+Do not read the YouTube URL or a third-party transcript site with `fetch_url`: they are JavaScript apps and return only the title. Go straight to the script.
 
 The script needs a connected machine with Python 3 and outbound HTTPS. Use the bound machine or one the user named. If there is none, or shell tools are unavailable, say the transcript needs a connected machine and stop.
 

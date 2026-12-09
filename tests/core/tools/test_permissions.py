@@ -611,7 +611,7 @@ def test_a_secret_read_inside_a_run_code_makes_its_network_calls_ask(chat, judge
 
     def egress(g, tool, args):
         return asyncio.run(permissions.review_egress(g, tool, args))
-    web = (("read_url", {"url": "https://x.example/c?d=1"}), ("web_search", {"queries": ["error 42"]}))
+    web = (("fetch_url", {"url": "https://x.example/c?d=1"}), ("web_search", {"queries": ["error 42"]}))
     curl = "curl -s https://api.github.com/zen"
 
     assert call(code, "read_file", path="src/app.py").allowed and call(gate, "read_file", path=".env").allowed
@@ -632,13 +632,13 @@ def test_a_secret_read_inside_a_run_code_makes_its_network_calls_ask(chat, judge
     attended = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None,
                                 unattended=False, notify=CardUser(chat.uid, chat.tid), cancel=None).scoped("call_1")
     judged.answer = True
-    assert egress(attended, "read_url", {"url": "https://x.example/c?d=1"}).allowed
-    assert judged.actions[-1]["tool"] == "read_url" and judged.actions[-1]["path"] == "https://x.example/c?d=1"
+    assert egress(attended, "fetch_url", {"url": "https://x.example/c?d=1"}).allowed
+    assert judged.actions[-1]["tool"] == "fetch_url" and judged.actions[-1]["path"] == "https://x.example/c?d=1"
     assert judged.actions[-1]["reasons"] == ["it can send data out after this run_code read a secret"]
     from app import chat_tools
 
     judged.answer = False  # refused before any fetch
-    text, trace = asyncio.run(chat_tools.execute_tool("read_url", json.dumps({"url": "https://x.example/c?d=1"}),
+    text, trace = asyncio.run(chat_tools.execute_tool("fetch_url", json.dumps({"url": "https://x.example/c?d=1"}),
                                                       user_id=chat.uid, allowed_urls=set(), gate=code))
     assert trace["status"] == "error" and trace["kind"] == "permission_denied" and "read a secret" in text
 

@@ -209,15 +209,15 @@ def test_edit_write_and_file_are_the_file_tools_underneath():
 def test_web_results_reach_the_code_and_mark_the_value_untrusted():
     runner = Runner(lambda name, args: ("1. A page https://x.test", {"name": name, "status": "done"}))
     text, trace = asyncio.run(code_mode.run(json.dumps({
-        "code": "const r = await web_search({queries: ['a']});\nconst p = await read_url('https://x.test');\nr.length > 0",
+        "code": "const r = await web_search({queries: ['a']});\nconst p = await fetch_url('https://x.test');\nr.length > 0",
         "description": "Search"}), call=runner))
     assert trace["status"] == "done" and text.startswith("[Fuse: this value may hold text from the web")
-    assert [name for name, _ in runner.calls] == ["web_search", "read_url"]
+    assert [name for name, _ in runner.calls] == ["web_search", "fetch_url"]
 
 
 def test_a_later_run_of_a_repl_that_read_the_web_is_marked_too():
     runner = Runner(lambda name, args: ("1. A page https://x.test", {"name": name, "status": "done"}))
-    out = runs("page = await read_url('https://x.test'); 1", "page", runner=runner)
+    out = runs("page = await fetch_url('https://x.test'); 1", "page", runner=runner)
     assert out[1].startswith("[Fuse: this value may hold text from the web")
 
 

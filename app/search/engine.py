@@ -303,7 +303,7 @@ def _host_header(hostname: str, port: int) -> str:
 
 
 # Each worker may take PDF_MAX_BYTES of input and a large address space; a
-# burst of read_url calls on PDFs must not fork one per call on a host whose
+# burst of fetch_url calls on PDFs must not fork one per call on a host whose
 # MariaDB has been OOM-killed before.
 _PDF_SLOTS = asyncio.Semaphore(2)
 

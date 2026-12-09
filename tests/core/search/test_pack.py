@@ -58,7 +58,7 @@ def test_page_pack_continuation_loses_no_text_when_metadata_crowds_the_window():
 
     packed = pack_page(url, page)
     assert len(packed) <= PAGE_BUDGET
-    end = int(re.search(r"Call read_url again with offset=(\d+)", packed).group(1))
+    end = int(re.search(r"Call fetch_url again with offset=(\d+)", packed).group(1))
     assert end <= FETCH_CHARS and "\n" + page.full_text[:end] + "\n(Showing characters" in packed
     later = extract_page(body, url=url, offset=end)
     assert page.full_text[:end] + later.text == page.full_text[:end + len(later.text)]

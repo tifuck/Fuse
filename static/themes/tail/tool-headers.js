@@ -15,7 +15,7 @@ function baseVerb(name, trace) {
       if (name === "run_terminal_command" && deps.ccSedEdit(deps.displayCommand(trace))) return "Update";
     }
     if (deps.isSearchTool(name)) return "Web Search";
-    if (name === "read_url") return "Fetch";
+    if (name === "fetch_url") return "Fetch";
     if (name === "read_file") return deps.ccImageRead(trace) ? "View" : "Read";
     if (name === "list_dir") return "List";
     if (name === "write_file") return "Write";

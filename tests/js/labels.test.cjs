@@ -136,7 +136,7 @@ test('agent activity counts are plural past one', () => {
 
 test('agent activity counts calls inside run_code but not run_code itself', () => {
   const { agentActivitySummary } = require('../../static/chat/agents/live.js');
-  assert.equal(agentActivitySummary({ tool_counts: { run_code: 2, run_terminal_command: 2, read_url: 1, remember: 1, recall: 1 } }), 'Ran 2 shells, 1 fetch, 2 memories');
+  assert.equal(agentActivitySummary({ tool_counts: { run_code: 2, run_terminal_command: 2, fetch_url: 1, remember: 1, recall: 1 } }), 'Ran 2 shells, 1 fetch, 2 memories');
   assert.equal(agentActivitySummary({ tool_counts: { run_code: 1 } }), '');
 });
 

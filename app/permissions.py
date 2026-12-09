@@ -2306,7 +2306,7 @@ async def _auto_verdict(gate: Gate, tool: str, action: dict, roots: list[str]) -
 
 
 async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResult:
-    """read_url and web_search inside a run_code that read a secret: the URL
+    """fetch_url and web_search inside a run_code that read a secret: the URL
     or the query can carry what was read, so the call is judged (Auto) or
     asked like any gated call, and never granted. Direct calls (no scope)
     and run_codes that read no secret are not reviewed."""

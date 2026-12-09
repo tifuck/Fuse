@@ -43,12 +43,12 @@ EXPLORE_TOOLS = (
     "grep",
     "glob",
     "web_search",
-    "read_url",
+    "fetch_url",
     "run_terminal_command",
     "get_command_output",
     "kill_command",
 )
-PLAN_TOOLS = ("read_file", "list_dir", "grep", "glob", "web_search", "read_url")
+PLAN_TOOLS = ("read_file", "list_dir", "grep", "glob", "web_search", "fetch_url")
 
 _HOST = {
     "type": "string",
@@ -1181,9 +1181,9 @@ def search(query: str = "", names: list[str] | None = None) -> list[dict]:
 def default_loaded_for_child(kind: str) -> list[str]:
     """Workspace schemas a child should have on its first completion (no search_tools tax)."""
     if kind == "explore":
-        names = [n for n in EXPLORE_TOOLS if n not in ("web_search", "read_url")]
+        names = [n for n in EXPLORE_TOOLS if n not in ("web_search", "fetch_url")]
     elif kind == "plan":
-        names = [n for n in PLAN_TOOLS if n not in ("web_search", "read_url")]
+        names = [n for n in PLAN_TOOLS if n not in ("web_search", "fetch_url")]
     else:
         names = list(WORKSPACE_NAMES)
     return sanitize_loaded(names)
