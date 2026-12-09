@@ -239,6 +239,23 @@ static pthread_mutex_t s_sess_mu = PTHREAD_MUTEX_INITIALIZER;
 static SSL_SESSION *s_sess;
 static char s_sess_key[sizeof(((struct tls *)0)->sess_key)];
 
+/* The http op's sessions, also under s_sess_mu: a search or page fetch to
+ * the same host, address and port resumes instead of repeating the full
+ * handshake. Only sessions the server offered: its hello offers no ticket,
+ * so a TLS 1.3 ticket or a TLS 1.2 session id. The oldest entry goes first. */
+#define HTTP_SESS_MAX 8
+static struct {
+    char key[sizeof(((struct tls *)0)->sess_key)];
+    SSL_SESSION *sess;
+} s_http_sess[HTTP_SESS_MAX];
+static int s_http_next;
+
+static int http_sess_find(const char *key) {
+    for (int i = 0; i < HTTP_SESS_MAX; i++)
+        if (s_http_sess[i].sess && strcmp(s_http_sess[i].key, key) == 0) return i;
+    return -1;
+}
+
 static int tls_open(struct tls *t, const struct url *u, int bg) {
     memset(t, 0, sizeof(*t));
     t->fd = -1;
@@ -329,6 +346,14 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
                    int64_t deadline, struct job *job) {
     memset(t, 0, sizeof(*t));
     t->fd = -1;
+    t->pinned = 1;
+    /* The verified name is part of the key: a session never skips the
+     * hostname check for another host at the same address. */
+    char ip[INET6_ADDRSTRLEN], port[8];
+    if (getnameinfo(sa, len, ip, sizeof(ip), port, sizeof(port), NI_NUMERICHOST | NI_NUMERICSERV) == 0) {
+        int kn = snprintf(t->sess_key, sizeof(t->sess_key), "%s %s %s", host, ip, port);
+        if (kn < 0 || (size_t)kn >= sizeof(t->sess_key)) t->sess_key[0] = 0;
+    }
     pthread_once(&s_ctx_once, ctx_init);
     if (!s_ctx) return TLS_HANDSHAKE;
     int fd = socket(sa->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -350,8 +375,7 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
     SSL *ssl = SSL_new(s_ctx);
     /* As tls_connect: an unchecked hostname is refused, never accepted.
      * The hello offers ALPN http/1.1 and no session ticket, as a browser's
-     * does: Yahoo search answers OpenSSL's default hello with HTTP 500. Each
-     * request has its own connection, so a ticket would never be used. */
+     * does: Yahoo search answers OpenSSL's default hello with HTTP 500. */
     static const unsigned char alpn[] = "\x08http/1.1";
     if (!ssl || SSL_set_fd(ssl, fd) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1 ||
         SSL_set1_host(ssl, host) != 1 || SSL_set_alpn_protos(ssl, alpn, sizeof(alpn) - 1) != 0)
@@ -362,6 +386,12 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
      * response length itself, so that is an end of stream, not an error. */
     if (ssl) SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
 #endif
+    if (rc == 0 && t->sess_key[0]) {
+        pthread_mutex_lock(&s_sess_mu);
+        int i = http_sess_find(t->sess_key);
+        if (i >= 0) SSL_set_session(ssl, s_http_sess[i].sess);
+        pthread_mutex_unlock(&s_sess_mu);
+    }
     while (rc == 0) {
         int k = SSL_connect(ssl);
         if (k == 1) break;
@@ -424,12 +454,22 @@ void tls_close(struct tls *t) {
     if (t->ssl) {
         /* TLS 1.3 tickets arrive after the handshake: take the session now. */
         SSL_SESSION *sess = SSL_get1_session(t->ssl);
-        /* No key: a pinned http op connection, which stays out of the cache. */
         if (sess && t->sess_key[0] && SSL_SESSION_is_resumable(sess)) {
             pthread_mutex_lock(&s_sess_mu);
-            if (s_sess) SSL_SESSION_free(s_sess);
-            s_sess = sess;
-            memcpy(s_sess_key, t->sess_key, sizeof(s_sess_key));
+            if (t->pinned) {
+                int i = http_sess_find(t->sess_key);
+                if (i < 0) {
+                    i = s_http_next;
+                    s_http_next = (s_http_next + 1) % HTTP_SESS_MAX;
+                }
+                if (s_http_sess[i].sess) SSL_SESSION_free(s_http_sess[i].sess);
+                s_http_sess[i].sess = sess;
+                memcpy(s_http_sess[i].key, t->sess_key, sizeof(s_http_sess[i].key));
+            } else {
+                if (s_sess) SSL_SESSION_free(s_sess);
+                s_sess = sess;
+                memcpy(s_sess_key, t->sess_key, sizeof(s_sess_key));
+            }
             pthread_mutex_unlock(&s_sess_mu);
         } else if (sess) {
             SSL_SESSION_free(sess);

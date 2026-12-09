@@ -2,7 +2,8 @@
  * any connection, the response arrives as ordered base64 chunks ahead of
  * the result, max_bytes and cancel end the read, a certificate for
  * another name is refused even though the address is pinned, and the hello
- * offers ALPN http/1.1 and no session ticket. */
+ * offers ALPN http/1.1 and no session ticket. The next op to the same
+ * host, address and port resumes the session the server offered. */
 #include "../src/agent.h"
 #include "../src/httpop.h"
 #include "../src/jobs.h"
@@ -24,17 +25,19 @@
 
 static SSL_CTX *g_sctx;
 static int g_listen, g_port, g_timeout_ms = 10000;
-static int g_ticket = -1;
+static int g_ticket = -1, g_psk = -1, g_reused = -1;
 static char g_alpn[32];
 
-/* What the last client hello offered: a session ticket, and its ALPN list
- * (one protocol: two bytes of list length, one of name length, the name). */
+/* What the last client hello offered: a session ticket, a session to resume,
+ * and its ALPN list (one protocol: two bytes of list length, one of name
+ * length, the name). */
 static int hello_cb(SSL *s, int *alert, void *arg) {
     const unsigned char *p;
     size_t n;
     (void)alert;
     (void)arg;
     g_ticket = SSL_client_hello_get0_ext(s, TLSEXT_TYPE_session_ticket, &p, &n);
+    g_psk = SSL_client_hello_get0_ext(s, TLSEXT_TYPE_psk, &p, &n);
     g_alpn[0] = 0;
     if (SSL_client_hello_get0_ext(s, TLSEXT_TYPE_application_layer_protocol_negotiation, &p, &n) && n > 3 &&
         n - 3 < sizeof(g_alpn)) {
@@ -58,6 +61,7 @@ static void *server(void *unused) {
         SSL *s = SSL_new(g_sctx);
         SSL_set_fd(s, fd);
         if (SSL_accept(s) == 1) {
+            g_reused = SSL_session_reused(s);
             char req[512];
             size_t got = 0;
             while (got < sizeof(req) - 1) {
@@ -234,16 +238,23 @@ int main(void) {
     g_out_head = (g_out_head + 1) % OUT_QMAX;
     g_out_n--;
 
-    /* The whole body, in order, across several chunks, then "eof". */
+    /* The whole body, in order, across several chunks, then "eof". The
+     * first hello offers ALPN http/1.1 and no session ticket, as a browser's
+     * does (Yahoo search answers OpenSSL's default hello with HTTP 500), and
+     * no session to resume. */
+    SSL_CTX_set_client_hello_cb(g_sctx, hello_cb, NULL);
     struct reply r = run("eof", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
     assert(r.ok && !strcmp(r.out, "eof") && !r.error[0]);
     assert(r.chunks > 1);
+    assert(g_ticket == 0 && !strcmp(g_alpn, "http/1.1") && g_psk == 0 && g_reused == 0);
     body_matches(&r, BODY);
     free(r.data);
 
-    /* max_bytes stops the read exactly there. */
+    /* max_bytes stops the read exactly there. The op resumes the session
+     * the server's ticket offered, with the same ALPN and still no ticket. */
     r = run("max", "127.0.0.1", "fuse.test", g_port, get, 50000, NULL);
     assert(r.ok && !strcmp(r.out, "max"));
+    assert(g_reused == 1 && g_psk == 1 && g_ticket == 0 && !strcmp(g_alpn, "http/1.1"));
     body_matches(&r, 50000);
     free(r.data);
 
@@ -274,9 +285,8 @@ int main(void) {
     free(r.data);
     g_timeout_ms = 10000;
 
-    /* The hello offers ALPN http/1.1 and no session ticket, as a browser's
-     * does (Yahoo search answers OpenSSL's default hello with HTTP 500). */
-    SSL_CTX_set_client_hello_cb(g_sctx, hello_cb, NULL);
+    /* Every hello, resumed ones too, offers ALPN http/1.1 and no session
+     * ticket. */
     r = run("hello", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
     assert(r.ok && !strcmp(r.out, "eof") && g_ticket == 0 && !strcmp(g_alpn, "http/1.1"));
     body_matches(&r, BODY);

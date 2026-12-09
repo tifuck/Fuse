@@ -15,13 +15,14 @@ struct url {
 struct tls {
     int fd;
     SSL *ssl;
-    char sess_key[272]; /* host:port, for TLS session resumption */
+    char sess_key[320]; /* host:port, or an http op's host, address and port: for TLS session resumption */
     /* Bytes read past the end of the HTTP handshake header, stashed so the
      * first WebSocket frame is not lost if the server pipelined them. */
     unsigned char pb[512];
     size_t pb_len;
     size_t pb_off;
-    int bg; /* opened by tls_connect_bg */
+    int bg;     /* opened by tls_connect_bg */
+    int pinned; /* opened by tls_connect_ip: its session goes to the http op cache */
 };
 
 /* Header and mask bytes before a client frame's payload, at most. */
@@ -41,8 +42,9 @@ void tls_close(struct tls *t);
 /* The http op's pinned one-shot connection, for worker threads: connect to
  * exactly sa (no DNS) while SNI and certificate verification use host. One
  * deadline (now_mono_ms based) spans connect, handshake, write and read; the
- * job's cancel flag is noticed within 250 ms. Never touches the TLS session
- * cache. Negative results: */
+ * job's cancel flag is noticed within 250 ms. Resumes a session the server
+ * offered on an earlier op to the same host, address and port, never the
+ * session loop's. Negative results: */
 enum { TLS_EOF = 0, TLS_FAIL = -1, TLS_TIMEOUT = -2, TLS_CANCELLED = -3, TLS_HANDSHAKE = -4 };
 struct job;
 int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, socklen_t len,
