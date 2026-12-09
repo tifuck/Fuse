@@ -362,3 +362,49 @@ def test_a_child_keeps_the_chats_code_mode(fresh_db):
     parent = chat_store.start_turn(uid, thread["id"], "Hello", thread["revision"], None)["run"]
     kid = child(uid, thread, parent)
     assert "code_none" in chat_store.get_run(uid, kid["id"])["request"]["tools"]
+
+
+# -- arguments, task_id and duplicate spawns -----------------------------------
+
+def _finished_with_transcript(uid, thread, parent, status="completed", **kw):
+    row = child(uid, thread, parent, **kw)
+    chat_store.save_turn_progress(row["id"], [{"role": "user", "content": "inspect"}, {"role": "assistant", "content": "a"}])
+    chat_store.finish_run(row["id"], {"content": "done"}, status)
+    return row
+
+
+def test_unknown_spawn_arguments_are_refused_but_legacy_resume_from_still_resumes(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    text, trace = _spawn(uid, thread, parent, name="Inspect", resume=True)
+    assert trace["kind"] == "invalid_args" and text.startswith("unknown argument(s): name, resume;")
+    assert _child_count(uid, parent["thread_id"]) == 0
+
+    worker = _finished_with_transcript(uid, thread, parent)
+    _, trace = _spawn(uid, thread, parent, resume_from=worker["id"], prompt="continue", background=True)
+    assert trace["child_id"] == worker["id"] and _child_count(uid, parent["thread_id"]) == 1
+
+
+def test_task_id_is_trimmed_and_resolved_and_an_unknown_one_is_named(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = _finished_with_transcript(uid, thread, parent)
+    text, trace = _spawn(uid, thread, parent, task_id="no-such-child", prompt="continue")
+    assert trace["kind"] == "not_found" and "'no-such-child' matches no subagent" in text
+
+    _, trace = _spawn(uid, thread, parent, task_id=f"  {worker['id'][:8]} ", prompt="continue", background=True)
+    assert trace["child_id"] == worker["id"] and _child_count(uid, parent["thread_id"]) == 1
+
+
+def test_a_new_spawn_repeating_a_resumable_childs_label_says_how_to_resume_it(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    old = _finished_with_transcript(uid, thread, parent, status="failed", description="Fix Login")
+    gone = _finished_with_transcript(uid, thread, parent, description="Audit")
+    db.execute(f"UPDATE chat_runs SET {db.set_provider_sql()} WHERE id=?", (None, gone["id"]))
+
+    text, trace = _spawn(uid, thread, parent, description="fix login", background=True)
+    assert trace["child_id"] != old["id"]
+    assert f"Note: earlier subagent {old['id']} 'Fix Login' (failed)" in text and f"task_id={old['id']}" in text
+    text, _ = _spawn(uid, thread, parent, description="Audit", background=True)
+    assert "Note:" not in text

@@ -184,20 +184,32 @@ def _kept(run_id) -> bool:
 def test_finished_subagent_and_replaced_root_transcripts_are_dropped(fresh_db):
     uid = coding_user()
     thread, first = parent_and_thread(uid)
-    old_child, new_child = child(uid, thread, first), child(uid, thread, first)
+    old_child = child(uid, thread, first)
     _set(first["id"], created=3)
     _set(old_child["id"])
-    _set(new_child["id"], days=0.2)
     second = chat_store.start_turn(uid, thread["id"], "again", chats.get_thread(uid, thread["id"])["revision"], None)["run"]
-    live_child = child(uid, thread, second)
-    _set(second["id"], status="running", created=2.5)
-    _set(live_child["id"])
+    _set(second["id"], created=2.5)
 
     assert retention.prune_transcripts() == {"agent_runs": 1, "replaced_runs": 1}
     assert not _kept(first["id"]) and not _kept(old_child["id"])
-    # The latest turn, a recent subagent and one its live root may continue stay.
-    assert _kept(second["id"]) and _kept(new_child["id"]) and _kept(live_child["id"])
+    assert _kept(second["id"])
     assert retention.prune_transcripts() == {"agent_runs": 0, "replaced_runs": 0}
+
+
+def test_subagent_transcripts_stay_while_anything_in_their_chat_is_live_or_recent(fresh_db):
+    uid = coding_user()
+    live_thread, live_root = parent_and_thread(uid)
+    under_live = child(uid, live_thread, live_root)
+    _set(live_root["id"], status="running")
+    _set(under_live["id"])
+    recent_thread, recent_root = parent_and_thread(uid, "other")
+    old, recent = child(uid, recent_thread, recent_root), child(uid, recent_thread, recent_root)
+    _set(recent_root["id"])
+    _set(old["id"])
+    _set(recent["id"], days=0.2)
+
+    assert retention.prune_transcripts()["agent_runs"] == 0
+    assert all(_kept(run["id"]) for run in (under_live, old, recent))
 
 
 def test_replaced_transcripts_clear_across_batches(fresh_db, monkeypatch):

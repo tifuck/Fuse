@@ -473,17 +473,22 @@ def prune_transcripts(*, now: datetime | None = None) -> dict:
     with the square of its length. A finished root run a newer turn replaced
     is covered by the thread's retained_history; a finished subagent keeps its
     final message (its report). Their transcripts only fed old-run views,
-    resuming (a subagent then restarts from its task) and the rare replay
-    that misses retained_history (it falls back to the chat's tool traces)."""
+    resuming (a subagent whose transcript is gone can no longer be resumed:
+    task_id fails) and the rare replay that misses retained_history (it falls
+    back to the chat's tool traces). A subagent keeps its transcript until its
+    whole chat has been idle past chat_agent_transcript_days."""
     now = now or datetime.now(timezone.utc)
     counts = {"agent_runs": 0, "replaced_runs": 0}
     agent_days, run_days = _days("chat_agent_transcript_days"), _days("chat_run_transcript_days")
     if agent_days:
-        # A live root may still steer or continue its subagents.
+        # While anything in the chat is live or recent, the main agent may
+        # still steer or continue its subagents.
+        cutoff = _iso(now - timedelta(days=agent_days))
         counts["agent_runs"] = _clear_transcripts(
             f"""r.parent_run_id IS NOT NULL AND r.updated_at < ?
-                AND NOT EXISTS (SELECT 1 FROM chat_runs p WHERE p.id=r.root_run_id AND p.status NOT IN {_TERMINAL})""",
-            (_iso(now - timedelta(days=agent_days)),),
+                AND NOT EXISTS (SELECT 1 FROM chat_runs t WHERE t.thread_id=r.thread_id
+                                AND (t.status NOT IN {_TERMINAL} OR t.updated_at >= ?))""",
+            (cutoff, cutoff),
         )
     if run_days:
         counts["replaced_runs"] = _clear_transcripts(

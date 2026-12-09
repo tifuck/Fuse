@@ -384,3 +384,51 @@ def test_a_follow_up_continuation_and_a_task_id_resume_racing_continue_the_child
     assert chat_store.get_run(uid, worker)["status"] == "queued"
     assert ("ALSO CHECK Y" in sent) is (first == "follow-up")
     assert ("SECOND TASK" in sent) is (first == "resume")
+
+
+def test_a_task_id_resume_says_so_on_every_return_path_and_keeps_the_receipt_text(fresh_db):
+    from unittest.mock import AsyncMock, patch
+
+    from app import chat_runs, run_inbox
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = _finished(uid, thread, parent, description="Worker")
+
+    def resume(started, finished=(True, ""), **args):
+        with patch.object(chat_runs, "start", new=AsyncMock(return_value=started)), \
+                patch.object(run_inbox, "wait_or_arrival", new=AsyncMock(return_value=finished)):
+            return run_async(agents.spawn(user={"id": uid}, request=None, parent_run_id=parent["id"], thread_id=thread["id"],
+                                          arguments=json.dumps({"prompt": "again", "task_id": worker["id"], **args})))
+
+    lead = f"Resumed subagent {worker['id']} (Worker) from its saved transcript; previous leg ended "
+    running = agents._envelope(None, fallback_id=worker["id"], description="Worker", running=True)
+    text, _ = resume(None, background=True)
+    assert text.startswith(lead + "completed.\n") and running in text
+    chat_store.finish_run(worker["id"], {"content": "x"}, "failed")
+    text, _ = resume(object(), finished=(False, ""))
+    assert text.startswith(lead + "failed.\n") and running in text
+    chat_store.finish_run(worker["id"], {"content": "y"}, "completed")
+    text, rec = resume(None)
+    done = chat_store.get_run(uid, worker["id"])
+    assert text.startswith(lead + "completed.\n") and agents._envelope(done, description="Worker") in text
+    assert rec["child_id"] == worker["id"]
+
+
+def test_list_subagents_marks_finished_children_without_a_transcript_unresumable(fresh_db):
+    from app import db
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    kept = _finished(uid, thread, parent, prompt="kept")
+    gone = _finished(uid, thread, parent, prompt="gone")
+    db.execute(f"UPDATE chat_runs SET {db.set_provider_sql()} WHERE id=?", (None, gone["id"]))
+    live = child(uid, thread, parent, prompt="live", background=True)
+
+    text, _ = run_async(agents.list_agents(user_id=uid, thread_id=parent["thread_id"]))
+    entries = {item["id"]: item for group in json.loads(text).values() if isinstance(group, list)
+               for item in group if isinstance(item, dict)}
+    assert entries[gone["id"]]["resumable"] is False
+    assert "resumable" not in entries[kept["id"]] and "resumable" not in entries[live["id"]]
+    bare = json.loads(agents._fit_list_json({"live": [{"id": "a" * 40}], "finished": [], "failed_ids": ["f1"]}, limit=10))
+    assert bare["failed_ids"] == ["f1"]
