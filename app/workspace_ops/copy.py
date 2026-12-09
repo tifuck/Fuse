@@ -1,17 +1,20 @@
 """copy_file: one file from a host to 1-8 hosts, streamed through Fuse's memory.
 
 Nothing touches Fuse's disk. The source is read in chunks (a connector's
-read_binary, or SFTP), each block goes to every destination before the next
-one is read (a connector's write_binary, or SFTP), and each destination writes
-a part file beside its target that is renamed into place only once its size
-(and on a connector its sha256) matches what was read. A failed, cancelled or
-timed-out copy removes its part files; connectors also drop ones left idle.
+read_binary, or SFTP), and each block goes to every destination (a connector's
+write_binary, or SFTP) before the next one is read: written, or on a connector
+from CONNECTOR_PIPELINE_VERSION sent with up to WRITE_AHEAD awaiting a reply.
+Each destination writes a part file beside its target that is renamed into
+place only once its size (and on a connector its sha256) matches what was
+read. A failed, cancelled or timed-out copy removes its part files; connectors
+also drop ones left idle.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 import binascii
+import collections
 import contextlib
 import hashlib
 import json
@@ -33,6 +36,9 @@ DEST_MAX = 8
 WRITE_CHUNK = 512 * 1024
 # read_binary calls a connector source has in flight.
 READ_AHEAD = 4
+# write_binary chunks a connector destination from CONNECTOR_PIPELINE_VERSION has in flight: it holds one that
+# arrives early until those before it land, up to 4 blocks ahead. Older ones take one at a time.
+WRITE_AHEAD = 4
 CALL_S = 60
 COMMIT_S = 300
 ABORT_S = 5
@@ -43,6 +49,7 @@ COPY_DEADLINE_S = 30 * 60
 COPY_CONCURRENCY = 3
 _copy_slots = asyncio.Semaphore(COPY_CONCURRENCY)
 CONNECTOR_COPY_VERSION = (1, 14, 0)
+CONNECTOR_PIPELINE_VERSION = (1, 16, 0)
 _PROGRESS_S = 0.5
 ARCHIVE_HINT = "archive it first (tar czf or zip) and copy the archive"
 SPLIT_HINT = ("archive it if it is not one already (tar czf or zip), split the archive into parts under 2 GB "
@@ -258,6 +265,8 @@ class _AgentDest:
         self.opened = False
         self.existed = False
         self.old_size = None
+        self.pipelined = leg.version >= CONNECTOR_PIPELINE_VERSION
+        self.writing: collections.deque[asyncio.Future] = collections.deque()
 
     async def open(self, size: int) -> None:
         from .. import workspace as ws
@@ -275,13 +284,24 @@ class _AgentDest:
         self.existed = bool(out.get("existed"))
         self.old_size = out.get("old_size") if type(out.get("old_size")) is int else None
 
-    async def write(self, offset: int, block: bytes) -> None:
+    async def _chunk(self, offset: int, block: bytes) -> None:
         await _agent_op(self.leg, self.user_id, "write_binary", {
             "action": "chunk", "transfer": self.transfer, "offset": offset,
             "data": base64.b64encode(block).decode("ascii"),
         }, CALL_S)
 
+    async def write(self, offset: int, block: bytes) -> None:
+        if not self.pipelined:
+            await self._chunk(offset, block)
+            return
+        # A failed chunk raises here once it is the oldest, or at commit.
+        while len(self.writing) >= WRITE_AHEAD:
+            await self.writing.popleft()
+        self.writing.append(asyncio.ensure_future(self._chunk(offset, block)))
+
     async def commit(self, size: int, digest: str) -> None:
+        while self.writing:
+            await self.writing.popleft()
         out = await _agent_op(self.leg, self.user_id, "write_binary",
                               {"action": "commit", "transfer": self.transfer, "sha256": digest}, COMMIT_S)
         self.opened = False
@@ -289,6 +309,10 @@ class _AgentDest:
             raise WorkspaceError("the written file does not match the source (size or sha256); it was not kept")
 
     async def abort(self) -> None:
+        writing, self.writing = self.writing, collections.deque()
+        for task in writing:
+            task.cancel()
+        await asyncio.gather(*writing, return_exceptions=True)
         if not self.opened:
             return
         self.opened = False
