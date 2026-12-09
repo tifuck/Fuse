@@ -619,6 +619,7 @@ export function createContext(ctx) {
     S.compactingRequest = id;
     // An open context card stays open: it now offers Cancel compaction.
     syncContextMeter();
+    ui.syncLiveDock();
     picker.holdHint("compact", "Compacting context · summarizing " + formatTokens(contextSnapshot().used) + " tokens, this can take a few minutes…");
     try {
       const data = await net.api("/chat/threads/" + id + "/compact", {
@@ -652,6 +653,7 @@ export function createContext(ctx) {
     } finally {
       if (S.compactingRequest === id) S.compactingRequest = false;
       syncContextMeter();
+      ui.syncLiveDock();
     }
   }
 

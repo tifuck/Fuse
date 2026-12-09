@@ -33,6 +33,7 @@ function ccSpinnerState(status) {
     let state = "";
     if (status.phase === "queued") state = "queued";
     else if (status.phase === "stopping") state = "stopping";
+    else if (status.phase === "compacting") state = "compacting";
     else if (status.current) state = deps.executionState(status.current) === "cancelling" ? "cancelling"
       : deps.isSearchTool(status.current.name) ? "searching the web" : actionText(status.current) || CC_SPINNER_STATES[status.current.name] || "running tool";
     else if (status.phase === "calling") state = !status.tool ? "calling tool"

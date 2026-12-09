@@ -102,6 +102,7 @@ export function createDesktopTheme(runtime) {
     get ccFlat() { return theme.ccFlat; },
     get ccSince() { return theme.ccSince; },
     get cleanToolOutput() { return theme.cleanToolOutput; },
+    get compacting() { return runtime.compacting; },
     get consoleDiffHtml() { return theme.consoleDiffHtml; },
     get consoleEditCounts() { return theme.consoleEditCounts; },
     get consoleEditDiff() { return theme.consoleEditDiff; },
