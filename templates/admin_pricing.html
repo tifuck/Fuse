@@ -58,6 +58,8 @@
     </header>
     <p class="uz-note">Reported as: the plan names providers report that map to this tier (comma-separated). Published limits: the tier's stated allowance per window, as window=number pairs in any one unit per provider (5h=12000, 7d=60000); Plans compares their ratios with the measured ones. Owners can override the price of their own accounts on Plans.</p>
     {% for p in sub_plans %}
+    <details class="uz-plan">
+    <summary><strong>{{ provider_types.get(p.provider, p.provider) }} · {{ p.label }}</strong> <span class="mono">{{ p.price }} {{ p.currency }}/mo</span>{% if p.aliases %} <span class="uz-sub">reported as {{ p.aliases }}</span>{% endif %} {% if p.confirmed %}<span class="badge">checked</span>{% else %}<span class="badge">unconfirmed</span>{% endif %}</summary>
     <form method="post" action="/admin/plans" class="uz-price-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="plan_id" value="{{ p.id }}">
@@ -73,7 +75,10 @@
       <button type="submit" class="btn sm">Save</button>
       <button type="submit" class="btn danger sm" formaction="/admin/plans/delete" data-confirm="Delete the {{ p.label }} plan?">Delete</button>
     </form>
+    </details>
     {% endfor %}
+    <details class="uz-plan">
+    <summary><strong>Add a plan</strong></summary>
     <form method="post" action="/admin/plans" class="uz-price-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select></label>
@@ -87,6 +92,7 @@
       <label class="check"><input type="checkbox" name="confirmed" value="1" checked> Price checked</label>
       <button type="submit" class="btn sm">Add plan</button>
     </form>
+    </details>
   </section>
 </div>
 {% endblock %}
