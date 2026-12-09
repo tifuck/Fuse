@@ -34,6 +34,9 @@ function agentRowHtml(row, opts = {}) {
     ].filter(Boolean).join(" · ");
     const id = deps.escapeHtml(row.id);
     const who = deps.escapeHtml(row.description || "subagent");
+    // Each number is keyed so the runtime can bump the ones that changed.
+    let nth = 0;
+    const countsHtml = deps.escapeHtml(doing).replace(/\d+/g, (n) => `<b class="chat-count" data-count-key="${id}:${nth++}">${n}</b>`);
     // One connector per level: a line on through an ancestor with later
     // siblings, blank after a last one, then this row's tee or elbow.
     const glyphs = opts.tree ? [...opts.tree.ancestors.map((last) => last ? "blank" : "pipe"), opts.tree.last ? "elbow" : "tee"] : [];
@@ -53,7 +56,7 @@ function agentRowHtml(row, opts = {}) {
       (glyphs.length ? `<span class="chat-agents-tree" aria-hidden="true">${glyphs.map((kind) => `<i class="is-${kind}">${TREE_GLYPHS[kind] || ""}</i>`).join("")}</span>` : "") +
       '<span class="chat-agents-dot" aria-hidden="true"></span>' +
       `<span class="chat-agents-name">${deps.escapeHtml(row.description || "Subagent")}</span></span>` +
-      `<span class="chat-agents-meta"><span class="chat-agents-state">${deps.escapeHtml(doing)}</span></span>` +
+      `<span class="chat-agents-meta"><span class="chat-agents-counts">${countsHtml}</span></span>` +
       (model ? `<span class="chat-agents-model">${model.provider ? `<span class="chat-agents-provider">${deps.escapeHtml(model.provider)}</span>` : ""}${deps.escapeHtml(model.name)}</span>` : "") +
       "</button>" +
       `<span class="chat-agents-time">${dur != null ? deps.formatActivityClock(dur) : ""}</span>` +

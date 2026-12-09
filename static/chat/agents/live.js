@@ -255,7 +255,17 @@ export function createLive(ctx) {
       const tree = expanded ? { ancestors: item.ancestors, last: item.last } : { ancestors: [], last: index === shown.length - 1 };
       html += ui.agentRowHtml(item.row, { tree, selected: String(item.row.id) === viewing });
     });
+    const shownRows = new Set([...S.agentsListEl.querySelectorAll("[data-agent-row]")].map((el) => el.dataset.agentRow));
+    const counts = new Map([...S.agentsListEl.querySelectorAll("[data-count-key]")].map((el) => [el.dataset.countKey, el.textContent]));
     FuseChatDOM.reconcile(S.agentsListEl, html);
+    // A tool count that went up (or a new kind of call) bumps into place.
+    S.agentsListEl.querySelectorAll("[data-count-key]").forEach((el) => {
+      const was = counts.get(el.dataset.countKey);
+      if (was === el.textContent || !shownRows.has(el.closest("[data-agent-row]")?.dataset.agentRow)) return;
+      el.classList.remove("is-bump");
+      void el.offsetWidth;
+      el.classList.add("is-bump");
+    });
     S.agentsListEl.hidden = false;
     S.agentsListEl.classList.toggle("is-folded", !expanded);
     syncWorkStrip();

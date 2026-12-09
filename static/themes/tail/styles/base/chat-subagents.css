@@ -131,6 +131,9 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-jobs-meta { flex: 0 1 auto; margin-left: auto; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-agents-state { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* Tool counts: one gray line like a folded group of calls, numbers a shade lighter. */
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-agents-counts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-agents-counts b { color: color-mix(in srgb, var(--mist) 80%, var(--ink)); font-weight: 700; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-agents-doing,
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-agents-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The model column: provider slug and model name, clipped so a long one
