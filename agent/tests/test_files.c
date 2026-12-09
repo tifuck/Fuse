@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "../src/config.h"
 
 /* Independent of the agent's own UTF-8 helpers: the check the server's
@@ -28,6 +29,11 @@ static int valid_utf8(const unsigned char *s, size_t n) {
     return 1;
 }
 
+static void *run_job(void *msg) {
+    handle_job(NULL, msg);
+    return NULL;
+}
+
 int main(void) {
     char dir[] = "/tmp/opencode/fuse-files-XXXXXX";
     assert(mkdtemp(dir));
@@ -35,6 +41,13 @@ int main(void) {
     snprintf(path, sizeof(path), "%s/file", dir);
     snprintf(link, sizeof(link), "%s/link", dir);
     assert(write_file_atomic(path, "alpha\r\nbeta\r\n") == 0);
+    {
+        /* A new file gets 0666 minus the umask, which is read once. */
+        mode_t um = umask(0);
+        umask(um);
+        struct stat nst;
+        assert(stat(path, &nst) == 0 && (nst.st_mode & 0777) == (0666 & ~um) && current_umask() == um);
+    }
     assert(chmod(path, 0751) == 0);
     assert(write_file_atomic(path, "changed\n") == 0);
     struct stat st;
@@ -378,6 +391,45 @@ int main(void) {
     }
     assert(unlink(link) == 0);
     assert(unlink(path) == 0);
+    /* write and replace serialize per file: every spelling of one file
+     * shares its lock, and a write held on one file does not stall another. */
+    {
+        char sub[PATH_MAX], via[PATH_MAX], held[PATH_MAX + 16], same[PATH_MAX + 16], other[PATH_MAX + 16];
+        snprintf(sub, sizeof(sub), "%s/locks", dir);
+        snprintf(via, sizeof(via), "%s/locks-via", dir);
+        assert(mkdir(sub, 0700) == 0 && symlink(sub, via) == 0);
+        snprintf(held, sizeof(held), "%s/held", sub);
+        snprintf(same, sizeof(same), "%s/./held", via);
+        assert(mutation_lock(same) == mutation_lock(held));
+        int i = 0;
+        do snprintf(other, sizeof(other), "%s/other%d", sub, i++);
+        while (mutation_lock(other) == mutation_lock(held));
+        cJSON *late = cJSON_CreateObject(), *free_write = cJSON_CreateObject();
+        cJSON_AddStringToObject(late, "id", "lockheld");
+        cJSON_AddStringToObject(late, "op", "write");
+        cJSON_AddStringToObject(late, "path", same);
+        cJSON_AddStringToObject(late, "content", "late");
+        cJSON_AddStringToObject(free_write, "id", "lockfree");
+        cJSON_AddStringToObject(free_write, "op", "write");
+        cJSON_AddStringToObject(free_write, "path", other);
+        cJSON_AddStringToObject(free_write, "content", "free");
+        pthread_mutex_lock(mutation_lock(held));
+        pthread_t held_th, free_th;
+        assert(pthread_create(&held_th, NULL, run_job, late) == 0);
+        assert(pthread_create(&free_th, NULL, run_job, free_write) == 0);
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += 5;
+        assert(pthread_timedjoin_np(free_th, NULL, &until) == 0);
+        assert(read_file_slice(other, 1, 10, out, sizeof(out)) == 0 && strcmp(out, "free") == 0);
+        assert(access(held, F_OK) != 0);
+        pthread_mutex_unlock(mutation_lock(held));
+        assert(pthread_join(held_th, NULL) == 0);
+        assert(read_file_slice(held, 1, 10, out, sizeof(out)) == 0 && strcmp(out, "late") == 0);
+        cJSON_Delete(late);
+        cJSON_Delete(free_write);
+        assert(unlink(held) == 0 && unlink(other) == 0 && unlink(via) == 0 && rmdir(sub) == 0);
+    }
     /* More than the old 400-entry readdir cap: the listing is the sorted
      * start of the directory, not an arbitrary subset. */
     {

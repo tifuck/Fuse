@@ -1,5 +1,6 @@
 /* Fuse connector: write-side filesystem ops (atomic writes, exact edits). */
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -8,9 +9,10 @@
 #include "edit.h"
 #include "files.h"
 
-/* The process umask without the umask(0)/umask(old) race (other threads may
- * be creating files): Linux reports it in /proc/self/status. */
-mode_t current_umask(void) {
+static mode_t g_umask;
+static pthread_once_t g_umask_once = PTHREAD_ONCE_INIT;
+
+static void read_umask(void) {
     unsigned int um = 022;
     FILE *f = fopen("/proc/self/status", "r");
     if (f) {
@@ -20,7 +22,15 @@ mode_t current_umask(void) {
         }
         fclose(f);
     }
-    return (mode_t)(um & 0777);
+    g_umask = (mode_t)(um & 0777);
+}
+
+/* The process umask without the umask(0)/umask(old) race (other threads may
+ * be creating files): Linux reports it in /proc/self/status. The connector
+ * never changes its umask, so it is read once. */
+mode_t current_umask(void) {
+    pthread_once(&g_umask_once, read_umask);
+    return g_umask;
 }
 
 static int write_all_fd(int fd, const char *content, size_t n) {
