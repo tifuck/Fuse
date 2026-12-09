@@ -18,25 +18,49 @@ static void abort_all_hook(void) {
     xfer_abort_all();
 }
 
+static cJSON *job_msg(const char *jid, const char *action, const char *tid, const char *fields) {
+    char *buf = malloc(strlen(fields) + 256);
+    sprintf(buf, "{\"id\":\"%s\",\"op\":\"write_binary\",\"action\":\"%s\",\"transfer\":\"%s\"%s%s}", jid, action,
+            tid, fields[0] ? "," : "", fields);
+    cJSON *msg = cJSON_Parse(buf);
+    free(buf);
+    assert(msg);
+    return msg;
+}
+
+/* Takes job jid's result frame out of the queue: jobs on other threads
+ * may have queued theirs meanwhile. */
+static cJSON *take(const char *jid) {
+    pthread_mutex_lock(&g_out_mu);
+    for (int k = 0; k < g_out_n; k++) {
+        int i = (g_out_head + k) % OUT_QMAX;
+        cJSON *r = cJSON_ParseWithLength((char *)g_outq[i].data, g_outq[i].n);
+        assert(r);
+        if (strcmp(json_cstr(r, "id", ""), jid) != 0) {
+            cJSON_Delete(r);
+            continue;
+        }
+        free(g_outq[i].data);
+        for (; k + 1 < g_out_n; k++)
+            g_outq[(g_out_head + k) % OUT_QMAX] = g_outq[(g_out_head + k + 1) % OUT_QMAX];
+        g_out_tail = (g_out_tail + OUT_QMAX - 1) % OUT_QMAX;
+        g_outq[g_out_tail].data = NULL;
+        g_out_n--;
+        pthread_mutex_unlock(&g_out_mu);
+        return r;
+    }
+    pthread_mutex_unlock(&g_out_mu);
+    fprintf(stderr, "no result for %s\n", jid);
+    assert(0);
+    return NULL;
+}
+
 /* The result frame of one write_binary job; its "out" parsed into *out. */
 static cJSON *call(const char *action, const char *tid, const char *fields, cJSON **out) {
-    char buf[1024 * 1024];
-    snprintf(buf, sizeof(buf), "{\"id\":\"x\",\"op\":\"write_binary\",\"action\":\"%s\",\"transfer\":\"%s\"%s%s}",
-             action, tid, fields[0] ? "," : "", fields);
-    cJSON *msg = cJSON_Parse(buf);
-    assert(msg);
+    cJSON *msg = job_msg("x", action, tid, fields);
     handle_job(NULL, msg);
     cJSON_Delete(msg);
-    pthread_mutex_lock(&g_out_mu);
-    assert(g_out_n > 0);
-    g_out_tail = (g_out_tail + OUT_QMAX - 1) % OUT_QMAX;
-    g_out_n--;
-    struct out_frame f = g_outq[g_out_tail];
-    g_outq[g_out_tail].data = NULL;
-    pthread_mutex_unlock(&g_out_mu);
-    cJSON *r = cJSON_ParseWithLength((char *)f.data, f.n);
-    free(f.data);
-    assert(r);
+    cJSON *r = take("x");
     if (out) *out = json_bool(r, "ok") ? cJSON_Parse(json_cstr(r, "out", "")) : NULL;
     return r;
 }
@@ -84,6 +108,34 @@ static long long chunk(const char *tid, long long offset, const unsigned char *d
     return written;
 }
 
+/* A chunk job on its own thread, as a session worker runs it. */
+struct worker {
+    pthread_t th;
+    const char *id;
+    cJSON *msg;
+};
+
+static void *work(void *p) {
+    handle_job(NULL, ((struct worker *)p)->msg);
+    return NULL;
+}
+
+static void start_chunk(struct worker *w, const char *jid, const char *tid, long long offset,
+                        const unsigned char *data, size_t n) {
+    char *f = chunk_fields(offset, data, n);
+    w->id = jid;
+    w->msg = job_msg(jid, "chunk", tid, f);
+    free(f);
+    assert(pthread_create(&w->th, NULL, work, w) == 0);
+}
+
+/* Waits for it to end: its result frame. */
+static cJSON *finish(struct worker *w) {
+    pthread_join(w->th, NULL);
+    cJSON_Delete(w->msg);
+    return take(w->id);
+}
+
 static int part_exists(const char *tid) {
     char p[PATH_MAX];
     snprintf(p, sizeof(p), "%s/.fuse-copy-%.16s.part", dir, tid);
@@ -108,6 +160,8 @@ static void sha_hex(const unsigned char *data, size_t n, char *hex) {
 int main(void) {
     assert(mkdtemp(dir));
     umask(022);
+    /* A chunk ahead of a gap that is never filled fails after this, not 30 s. */
+    g_xfer_wait_ms = 100;
     char p[PATH_MAX], f[PATH_MAX + 128];
     static unsigned char data[70000], back[70001];
     for (size_t i = 0; i < sizeof(data); i++) data[i] = (unsigned char)(i * 7);
@@ -164,11 +218,18 @@ int main(void) {
     read_whole("old", back, 5);
     assert(!memcmp(back, "hello", 5));
 
-    /* Out of order, oversized, size mismatch at commit (which drops it). */
+    /* Out of order (ahead of a gap never filled, behind, past the window),
+     * oversized, size mismatch at commit (which drops it). */
     open_file(t1, "short", 10);
     expect_error("chunk", t1, "\"offset\":5,\"data\":\"AA==\"", "out of order chunk: expected offset 0");
     assert(chunk(t1, 0, data, 4) == 4);
     expect_error("chunk", t1, "\"offset\":0,\"data\":\"AA==\"", "out of order chunk: expected offset 4");
+    g_xfer_wait_ms = 60000;
+    int64_t t0 = now_mono_ms();
+    snprintf(f, sizeof(f), "\"offset\":%d,\"data\":\"AA==\"", XFER_WINDOW + 4);
+    expect_error("chunk", t1, f, "out of order chunk: expected offset 4");
+    assert(now_mono_ms() - t0 < 10000);
+    g_xfer_wait_ms = 100;
     char *big = chunk_fields(4, data, 7);
     expect_error("chunk", t1, big, "chunk exceeds declared size");
     free(big);
@@ -282,6 +343,41 @@ int main(void) {
     read_whole("same", back, 3);
     assert(!memcmp(back, "one", 3) && !part_exists(t1) && !part_exists(t2));
 
+    /* Chunks a little ahead wait for the ones before them: sent last to
+     * first, each on its own worker, they land in order and the sha256 holds. */
+    struct worker w[4];
+    const char *wid[4] = {"w0", "w1", "w2", "w3"};
+    g_xfer_wait_ms = 60000;
+    open_file(t1, "ahead", sizeof(data));
+    for (int i = 3; i >= 1; i--) start_chunk(&w[i], wid[i], t1, i * 17500LL, data + i * 17500, 17500);
+    usleep(50000); /* time to reach the wait */
+    assert(chunk(t1, 0, data, 17500) == 17500);
+    for (int i = 1; i < 4; i++) {
+        cJSON *r = finish(&w[i]);
+        assert(json_bool(r, "ok"));
+        cJSON_Delete(r);
+    }
+    sha_hex(data, sizeof(data), hex);
+    snprintf(f, sizeof(f), "\"sha256\":\"%s\"", hex);
+    cJSON_Delete(expect_ok("commit", t1, f));
+    read_whole("ahead", back, sizeof(data));
+    assert(!memcmp(back, data, sizeof(data)));
+
+    /* An abort, or a session end, wakes a chunk waiting on a gap at once. */
+    for (int end = 0; end < 2; end++) {
+        open_file(t1, "wake", 10);
+        start_chunk(&w[0], wid[0], t1, 5, data, 1);
+        usleep(50000);
+        t0 = now_mono_ms();
+        if (end) xfer_abort_all();
+        else cJSON_Delete(expect_ok("abort", t1, ""));
+        cJSON *r = finish(&w[0]);
+        assert(!json_bool(r, "ok") && !strcmp(json_cstr(r, "error", ""), "transfer not found"));
+        assert(now_mono_ms() - t0 < 10000 && !part_exists(t1));
+        cJSON_Delete(r);
+    }
+    g_xfer_wait_ms = 100;
+
     /* A session end between open's start and its insert: refused, no temp. */
     g_xfer_open_hook = abort_all_hook;
     snprintf(f, sizeof(f), "\"path\":\"%s/late\",\"size\":1", dir);
@@ -292,8 +388,8 @@ int main(void) {
     cJSON_Delete(expect_ok("abort", t1, ""));
 
     unlink(p);
-    const char *names[] = {"new", "old", "link", "zero", "same"};
-    for (int i = 0; i < 5; i++) {
+    const char *names[] = {"new", "old", "link", "zero", "same", "ahead"};
+    for (int i = 0; i < 6; i++) {
         snprintf(p, sizeof(p), "%s/%s", dir, names[i]);
         unlink(p);
     }

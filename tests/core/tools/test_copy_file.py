@@ -1,6 +1,7 @@
 """copy_file: one file from a host to others, streamed through Fuse in chunks,
 over fake machines (an SSH host and connectors). Nothing reaches a real host."""
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -22,7 +23,8 @@ ROOT = "/srv/app"
 
 @pytest.fixture
 def lab(fresh_db, monkeypatch):
-    """One user with an SSH host 'box', connectors 'pc' and 'pc2' (1.14.0) and 'old' (1.13.0), each its own machine."""
+    """One user with an SSH host 'box', connectors 'pc' and 'pc2' (1.14.0), 'pc3' (1.16.0) and 'old' (1.13.0), each its
+    own machine."""
     from app import agent_hub, ssh_pool
 
     uid = quick_user()
@@ -40,6 +42,7 @@ def lab(fresh_db, monkeypatch):
     box = machine("box")
     pc = machine("pc", auth_type="agent", agent_os="linux", agent_version="1.14.0")
     pc2 = machine("pc2", auth_type="agent", agent_os="linux", agent_version="1.14.0")
+    pc3 = machine("pc3", auth_type="agent", agent_os="linux", agent_version="1.16.0")
     old = machine("old", auth_type="agent", agent_os="linux", agent_version="1.13.0")
 
     async def connection(user_id, hid):
@@ -50,7 +53,7 @@ def lab(fresh_db, monkeypatch):
 
     monkeypatch.setattr(ssh_pool, "connection", connection)
     monkeypatch.setattr(agent_hub, "call", call)
-    return SimpleNamespace(uid=uid, box=box, pc=pc, pc2=pc2, old=old)
+    return SimpleNamespace(uid=uid, box=box, pc=pc, pc2=pc2, pc3=pc3, old=old)
 
 
 def copy(lab, bound, gate=None, **args):
@@ -113,6 +116,63 @@ def test_one_failed_destination_is_cleaned_up_and_the_others_still_get_the_file(
     assert rec["status"] == "error" and rec["error"] == "copy failed on pc2"
     assert lab.pc.fs.exists(f"{ROOT}/a.bin") and not lab.pc2.fs.exists(f"{ROOT}/a.bin")
     assert not parts(lab.pc2.fs) and "pc2: failed: No space left on device" in text
+
+
+def hold_chunks(m, want, wait_s):
+    """Holds each chunk sent to m until `want` are in flight (or for wait_s), then lands them in offset order, as a
+    1.16.0 connector does. Returns a list that holds the most seen in flight at once."""
+    real = m.connector.op_write_binary
+    flight, peak, full = [], [0], asyncio.Event()
+
+    async def write_binary(args, on_chunk):
+        if args.get("action") == "chunk":
+            flight.append(args["offset"])
+            peak[0] = max(peak[0], len(flight))
+            if len(flight) >= want:
+                full.set()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(full.wait(), wait_s)
+            await wait_until_async(lambda: args["offset"] == min(flight))
+            flight.remove(args["offset"])
+        return await real(args, on_chunk)
+
+    m.connector.op_write_binary = write_binary
+    return peak
+
+
+def test_a_1_16_connector_takes_several_chunks_at_once_and_an_older_one_one(lab):
+    data = os.urandom(copy_ops.WRITE_CHUNK * 4 + 100)
+    lab.box.fs.write(f"{ROOT}/a.bin", data)
+
+    peak = hold_chunks(lab.pc3, copy_ops.WRITE_AHEAD, 5)
+    text, rec = copy(lab, lab.box, path="a.bin", to_host="pc3")
+    assert rec["status"] == "done", text
+    assert lab.pc3.fs.read(f"{ROOT}/a.bin") == data and peak == [copy_ops.WRITE_AHEAD]
+
+    peak = hold_chunks(lab.pc, copy_ops.WRITE_AHEAD, 0.05)  # time a second chunk would need to arrive
+    text, rec = copy(lab, lab.box, path="a.bin", to_host="pc")
+    assert rec["status"] == "done", text
+    assert lab.pc.fs.read(f"{ROOT}/a.bin") == data and peak == [1]
+
+
+def test_a_failed_chunk_on_a_1_16_connector_aborts_only_it(lab):
+    data = os.urandom(copy_ops.WRITE_CHUNK * 6)
+    lab.box.fs.write(f"{ROOT}/a.bin", data)
+    real = lab.pc3.connector.op_write_binary
+
+    async def flaky(args, on_chunk):
+        if args.get("action") == "chunk" and args["offset"] == copy_ops.WRITE_CHUNK * 2:
+            return {"ok": False, "exit": 1, "out": "", "err": "No space left on device", "error": "write_binary failed"}
+        return await real(args, on_chunk)
+
+    lab.pc3.connector.op_write_binary = flaky
+    text, rec = copy(lab, lab.box, path="a.bin", to_host=["pc3", "pc"])
+
+    actions = [a["action"] for op, a in lab.pc3.connector.calls if op == "write_binary"]
+    assert rec["status"] == "error" and rec["error"] == "copy failed on pc3"
+    assert "pc3: failed: No space left on device" in text and "pc: created /srv/app/a.bin" in text
+    assert actions[-1] == "abort" and "commit" not in actions and not parts(lab.pc3.fs)
+    assert lab.pc.fs.read(f"{ROOT}/a.bin") == data and not lab.pc3.fs.exists(f"{ROOT}/a.bin")
 
 
 def test_refusals_say_what_to_do_and_write_nothing(lab, monkeypatch):

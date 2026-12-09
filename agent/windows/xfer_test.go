@@ -59,6 +59,9 @@ func partExists(dir, tid string) bool {
 
 func TestWriteBinary(t *testing.T) {
 	defer xferAbortAll(nil)
+	// A chunk ahead of a gap that is never filled fails after this, not 30 s.
+	defer func(saved time.Duration) { xferWait = saved }(xferWait)
+	xferWait = 100 * time.Millisecond
 	dir := t.TempDir()
 	data := make([]byte, 70000)
 	for i := range data {
@@ -124,12 +127,20 @@ func TestWriteBinary(t *testing.T) {
 		t.Fatal("target changed or part file left", string(got))
 	}
 
-	// Out of order, oversized, size mismatch at commit (which drops it).
+	// Out of order (ahead of a gap never filled, behind, past the window),
+	// oversized, size mismatch at commit (which drops it).
 	short := filepath.Join(dir, "short")
 	xferOK(t, "open", xferID, map[string]any{"path": short, "size": 10})
 	xferFails(t, "chunk", xferID, xferChunkArgs(5, []byte{0}), "out of order chunk: expected offset 0")
 	xferOK(t, "chunk", xferID, xferChunkArgs(0, data[:4]))
 	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "out of order chunk: expected offset 4")
+	xferWait = time.Minute
+	start := time.Now()
+	xferFails(t, "chunk", xferID, xferChunkArgs(xferWindow+4, []byte{0}), "out of order chunk: expected offset 4")
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("a chunk past the window waited")
+	}
+	xferWait = 100 * time.Millisecond
 	xferFails(t, "chunk", xferID, xferChunkArgs(4, data[:7]), "chunk exceeds declared size")
 	xferFails(t, "chunk", xferID, map[string]any{"offset": 4, "data": "A=AA"}, "invalid chunk data")
 	xferFails(t, "chunk", xferID, map[string]any{"offset": 4, "data": "AA\n=="}, "invalid chunk data")
@@ -208,10 +219,81 @@ func TestWriteBinary(t *testing.T) {
 	xferIdle = 0
 	xferReap(time.Now().Add(time.Millisecond))
 	xferIdle = saved
+	// The drop runs off the reaper's goroutine; the chunk waits for it.
+	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "transfer not found")
 	if partExists(dir, xferID) {
 		t.Fatal("idle transfer not reaped")
 	}
-	xferFails(t, "chunk", xferID, xferChunkArgs(0, []byte{0}), "transfer not found")
+}
+
+func TestWriteBinaryChunksAhead(t *testing.T) {
+	defer xferAbortAll(nil)
+	defer func(saved time.Duration) { xferWait = saved }(xferWait)
+	xferWait = time.Minute
+	dir := t.TempDir()
+	data := make([]byte, 70000)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	const n = 17500
+	chunk := func(i int) error {
+		_, err := writeBinary(nil, map[string]any{"action": "chunk", "transfer": xferID, "offset": float64(i * n),
+			"data": base64.StdEncoding.EncodeToString(data[i*n : (i+1)*n])})
+		return err
+	}
+
+	// Chunks a little ahead wait for the ones before them: sent last to
+	// first, each on its own goroutine as the job hub runs them, they land in
+	// order and the sha256 holds.
+	target := filepath.Join(dir, "ahead")
+	xferOK(t, "open", xferID, map[string]any{"path": target, "size": len(data)})
+	errs := make(chan error, 3)
+	for i := 3; i >= 1; i-- {
+		go func() { errs <- chunk(i) }()
+	}
+	time.Sleep(50 * time.Millisecond) // time to reach the wait
+	if err := chunk(0); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	digest := sha256.Sum256(data)
+	xferOK(t, "commit", xferID, map[string]any{"sha256": hex.EncodeToString(digest[:])})
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("content", err)
+	}
+
+	// An abort, a session end or the reaper wakes a chunk waiting on a gap at once.
+	for _, end := range []func(){
+		func() { xferOK(t, "abort", xferID, nil) },
+		func() { xferAbortAll(nil) },
+		func() {
+			saved := xferIdle
+			xferIdle = 0
+			xferReap(time.Now().Add(time.Millisecond))
+			xferIdle = saved
+		},
+	} {
+		xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "wake"), "size": 10})
+		waiter := make(chan error, 1)
+		go func() {
+			_, err := writeBinary(nil, map[string]any{"action": "chunk", "transfer": xferID, "offset": float64(5), "data": "AA=="})
+			waiter <- err
+		}()
+		time.Sleep(50 * time.Millisecond)
+		end()
+		select {
+		case err := <-waiter:
+			if err == nil || err.Error() != "transfer not found" || partExists(dir, xferID) {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the waiting chunk was not woken")
+		}
+	}
 }
 
 func TestWriteBinaryEdges(t *testing.T) {
@@ -319,6 +401,8 @@ func TestWriteBinaryEdges(t *testing.T) {
 func TestWriteBinaryDispatch(t *testing.T) {
 	s := &session{}
 	defer xferAbortAll(s)
+	defer func(saved time.Duration) { xferWait = saved }(xferWait)
+	xferWait = 100 * time.Millisecond
 	dir := t.TempDir()
 	run := func(fields map[string]any) jobRes {
 		t.Helper()
