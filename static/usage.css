@@ -126,6 +126,8 @@ html[data-chat-theme="ivory"] .uz {
   margin: -0.35rem 0 0;
   padding: 0.35rem 0 0.6rem;
   background: var(--ink);
+  /* Sticks below the scroller's top padding (up to 2rem): cover that band too. */
+  box-shadow: 0 -2rem 0 var(--ink);
 }
 /* The caption's box never depends on its text (it arrives with the data):
    the bar wraps by this basis, and a line that does not fit is cut. */
