@@ -367,11 +367,13 @@ def prune_history(*, now: datetime | None = None) -> dict:
                                      jobs, (cutoff,))
         # command_jobs has no foreign keys (adding one copies the table): jobs
         # whose account or chat an older path deleted without them.
-        gone = """status NOT IN ('running','cancelling')
-                  AND (NOT EXISTS (SELECT 1 FROM users u WHERE u.id=command_jobs.user_id)
-                       OR (thread_id IS NOT NULL
-                           AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=command_jobs.thread_id)))"""
-        counts["orphan_jobs"] = _delete_ids("command_jobs", db.fetchall(f"SELECT id FROM command_jobs WHERE {gone}"),
+        orphan = """(NOT EXISTS (SELECT 1 FROM users u WHERE u.id=command_jobs.user_id)
+                     OR (thread_id IS NOT NULL
+                         AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=command_jobs.thread_id)))"""
+        gone = f"status NOT IN ('running','cancelling') AND {orphan}"
+        # status is not indexed: the read scans command_jobs_user_thread alone
+        # and the delete re-checks status (_delete_ids repeats gone).
+        counts["orphan_jobs"] = _delete_ids("command_jobs", db.fetchall(f"SELECT id FROM command_jobs WHERE {orphan}"),
                                             gone, ())
     with db.tx() as conn:
         if conn.native("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()"
