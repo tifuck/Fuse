@@ -8,8 +8,8 @@ key only after its owner turns Sharing on.
 One shared copy of the public catalog is read without a key (a key would add
 that account's private models and custom prices, which are not everyone's) and
 refreshed every CATALOG_TTL; new upstream models list on their own. Cloudflare
-blocks keyless reads of the API, so a blocked read retries with the first
-linked key. Probes and
+blocks keyless reads of the API, so the read uses an active linked key when
+there is one. Probes and
 the usage walk read the catalog and the free `GET /v1/credits`, never a
 completion.
 """
@@ -181,7 +181,7 @@ async def _fetch_catalog(key: str | None = None) -> tuple[dict | None, int]:
 
 
 async def fetch_catalog(*, force: bool = False) -> dict:
-    """The public lineup and list prices, read without a key when Cloudflare allows.
+    """The lineup and list prices, read with an active linked key, else without one.
     An empty live catalog is the catalog; a failed read keeps the last one,
     or the documented lineup before any read has succeeded."""
     global _catalog, _catalog_ok, _catalog_lock
@@ -192,11 +192,8 @@ async def fetch_catalog(*, force: bool = False) -> dict:
     async with _catalog_lock:
         if not force and _catalog and time.time() - _catalog[0] < CATALOG_TTL:
             return _catalog[1]
-        catalog, _status = await _fetch_catalog()
-        if catalog is None:
-            keys = _live_rows()[:1]
-            if keys:
-                catalog, _status = await _fetch_catalog(accounts.cred_secret(keys[0]))
+        keys = _live_rows()[:1]
+        catalog, _status = await _fetch_catalog(accounts.cred_secret(keys[0]) if keys else None)
         if catalog is not None:
             _catalog = (time.time(), catalog)
             _catalog_ok = True
