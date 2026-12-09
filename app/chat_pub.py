@@ -6,7 +6,6 @@ import asyncio
 import collections
 import random
 import threading
-import time
 
 from . import chat_tx
 from .database_errors import is_lock_conflict
@@ -17,14 +16,22 @@ logger = logging.getLogger(__name__)
 
 # --- Group-commit publication -------------------------------------------------
 # Live run/agent progress is published through one FIFO queue drained by a
-# single committer task. Each batch is a tiny transaction (cursor upsert,
-# inserts, cursor bump) that never carries run payloads, so the per-user
-# cursor row is only ever held for a few small statements regardless of how
-# many subagents stream concurrently. Durable-but-slow work (the chat_runs
-# message/request rewrite) happens in separate, per-run transactions.
+# single committer task. Each user's share of a batch is a tiny transaction of
+# its own (cursor upsert, inserts, cursor bump) that never carries run
+# payloads, so the per-user cursor row is only ever held for a few small
+# statements regardless of how many subagents stream concurrently, and a user
+# whose rows another transaction holds delays only their own events.
+# Durable-but-slow work (the chat_runs message/request rewrite) happens in
+# separate, per-run transactions.
 
 _PUB_BATCH = 128
 _PUB_MAX_DEPTH = 2048
+# Seconds a user's events wait for a row lock (their runs' rows, their event
+# cursor) before the committer requeues them and goes on with everyone else's
+# (MariaDB's own wait is 50 s), and rounds in a row they may be requeued
+# before they fail, about as long as one such wait.
+_PUB_LOCK_WAIT = 1
+_PUB_DEFER_MAX = 50
 _pub_queue: collections.deque = collections.deque()
 _pub_lock = threading.Lock()
 _pub_loop: asyncio.AbstractEventLoop | None = None
@@ -108,24 +115,49 @@ def _fail_stranded() -> None:
     _fail_futures(stranded)
 
 
-def _commit_publications(batch, attempts=3):
+def _commit_by_user(batch, last=frozenset()):
+    """Each user's items in their own transaction, FIFO within the user, the
+    users in ``last`` after everyone else."""
+    groups: dict = {}
+    for index, item in enumerate(batch):
+        groups.setdefault(item[0], []).append(index)
+    eids = [None] * len(batch)
+    for user_id in sorted(groups, key=lambda user_id: user_id in last):
+        indexes = groups[user_id]
+        try:
+            out = _commit_publications([batch[index] for index in indexes])
+        except Exception:
+            logger.exception("Event publication failed (%d items)", len(indexes))
+            out = [_FAILED] * len(indexes)
+        for index, eid in zip(indexes, out):
+            eids[index] = eid
+    return eids
+
+
+def _commit_publications(batch):
+    """One user's items in one transaction: their event ids (None for a
+    dropped guard), or _DEFERRED for each when a lock conflict rolled it back."""
     eids = []
     committing = False
     try:
         with chat_tx.transaction() as conn:
-            # Phase 1: every run guard BEFORE any cursor upsert. Holding run
+            # Phase 1: every run guard BEFORE any cursor lock. Holding run
             # locks across the batch is safe (they are released only at
             # commit); acquiring a run row while holding a cursor row would
             # invert finish_run's lock order and deadlock under load.
             guards = list(dict.fromkeys(item[4] for item in batch if item[4] is not None))
             status = {}
             if guards:
-                marks = ",".join("?" * len(guards))
-                rows = conn.execute(f"SELECT id, status FROM chat_runs WHERE id IN ({marks})", guards).fetchall()
+                marks = ",".join(["%s"] * len(guards))
+                rows = conn.native(f"SELECT id, status FROM chat_runs WHERE id IN ({marks}) FOR UPDATE WAIT {_PUB_LOCK_WAIT}",
+                                   guards).fetchall()
                 status = {row["id"]: row["status"] for row in rows}
             alive = [guard_run is None or status.get(guard_run) in chat_tx.ACTIVE
                      for _user_id, _type, _thread_id, _payload, guard_run, _future in batch]
-            # Phase 2: FIFO event allocation under the per-user cursor locks.
+            # Phase 2: FIFO event allocation under the per-user cursor locks,
+            # taken first with the same bounded wait.
+            for user_id in dict.fromkeys(item[0] for index, item in enumerate(batch) if alive[index]):
+                conn.native(f"SELECT 1 FROM chat_event_cursors WHERE user_id=%s FOR UPDATE WAIT {_PUB_LOCK_WAIT}", (user_id,))
             for index, (user_id, type, thread_id, payload, guard_run, _future) in enumerate(batch):
                 if not alive[index]:
                     eids.append(None)
@@ -139,20 +171,22 @@ def _commit_publications(batch, attempts=3):
             # new ids, which clients cannot tell from new events.
             raise
         # MariaDB may pick the batch as a deadlock victim (1213) or time out a
-        # lock wait (1205) even under a disciplined lock order; the whole
-        # transaction rolled back, so the batch can retry after a short,
-        # jittered pause (an immediate retry meets the same contention).
-        if is_lock_conflict(exc) and attempts > 1:
-            logger.warning("Event publication batch hit lock contention; retrying (%d items)", len(batch))
-            time.sleep(random.uniform(0.02, 0.1) * (4 - attempts))
-            return _commit_publications(batch, attempts - 1)
+        # lock wait (1205, after _PUB_LOCK_WAIT) even under a disciplined lock
+        # order; the whole transaction rolled back, so the committer requeues
+        # the items and retries them after the other users' events.
+        if is_lock_conflict(exc):
+            return [_DEFERRED] * len(batch)
         if len(batch) > 1:
             # One bad item (a payload that is not strict JSON, e.g. inf) must
-            # not fail every other user's events: the batch rolled back, so
-            # commit item by item, FIFO kept, failing only the bad ones.
+            # not fail the rest: the batch rolled back, so commit item by
+            # item, FIFO kept, failing only the bad ones (and holding back
+            # everything after a deferred one with it).
             logger.warning("Event publication batch failed; committing its %d items one by one", len(batch))
             out = []
             for item in batch:
+                if out and out[-1] is _DEFERRED:
+                    out.append(_DEFERRED)
+                    continue
                 try:
                     out.extend(_commit_publications([item]))
                 except Exception:
@@ -164,9 +198,45 @@ def _commit_publications(batch, attempts=3):
 
 
 _FAILED = object()
+_DEFERRED = object()
+
+
+def _hold_back(batch, eids, deferred) -> bool:
+    """Requeue the batch's _DEFERRED items behind every other user's, each
+    still ahead of its own user's later ones; fail a user's once they were
+    requeued _PUB_DEFER_MAX rounds in a row. True when nothing went through."""
+    stuck: dict = {}
+    for index, item in enumerate(batch):
+        if eids[index] is _DEFERRED:
+            stuck.setdefault(item[0], []).append(index)
+    for user_id in {item[0] for item in batch} - set(stuck):
+        deferred.pop(user_id, None)
+    held = []
+    for user_id, indexes in stuck.items():
+        deferred[user_id] = deferred.get(user_id, 0) + 1
+        if deferred[user_id] == 1:
+            logger.warning("Event publication for user %s waits on a row lock; requeueing %d items", user_id, len(indexes))
+        if deferred[user_id] > _PUB_DEFER_MAX:
+            logger.error("Event publication for user %s stayed locked out; failing %d items", user_id, len(indexes))
+            del deferred[user_id]
+            for index in indexes:
+                eids[index] = _FAILED
+        else:
+            held.extend(indexes)
+    if held:
+        items = [batch[index] for index in sorted(held)]
+        users = {item[0] for item in items}
+        with _pub_lock:
+            later = [item for item in _pub_queue if item[0] in users]
+            others = [item for item in _pub_queue if item[0] not in users]
+            _pub_queue.clear()
+            _pub_queue.extend(others + items + later)
+    return len(held) == len(batch)
 
 
 async def _pub_committer():
+    # Rounds in a row each user's oldest events were requeued.
+    deferred: dict = {}
     while True:
         await _pub_gate.wait()
         _pub_gate.clear()
@@ -179,7 +249,7 @@ async def _pub_committer():
             eids = None
             error = None
             try:
-                eids = await asyncio.to_thread(_commit_publications, batch)
+                eids = await asyncio.to_thread(_commit_by_user, batch, frozenset(deferred))
             except asyncio.CancelledError:
                 # Shutdown mid-batch: do not strand its waiters unobserved.
                 _fail_futures(batch)
@@ -187,8 +257,12 @@ async def _pub_committer():
             except Exception as exc:  # noqa: BLE001 - surfaced to every waiter
                 error = exc
                 logger.exception("Event publication batch failed (%d items)", len(batch))
+            if eids and _hold_back(batch, eids, deferred):
+                # Nothing went through: an immediate retry meets the same
+                # contention.
+                await asyncio.sleep(random.uniform(0.02, 0.1))
             for index, (_user_id, _type, _thread_id, _payload, _guard_run, future) in enumerate(batch):
-                if future is None or future.done():
+                if future is None or future.done() or (eids and eids[index] is _DEFERRED):
                     continue
                 try:
                     if error is not None or (eids and eids[index] is _FAILED):
