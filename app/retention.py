@@ -577,20 +577,6 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
         stripped = chat_images.strip_media(messages)
         history = _strip_history(row["retained_history"], messages, stripped)
         shas = [r["sha"] for r in conn.execute("SELECT sha FROM chat_images WHERE thread_id=?", (tid,)).fetchall()]
-        # Its runs are read only when the thread had media: stored images,
-        # or media in its transcript or retained history. A purge cut off
-        # before its runs were stripped left purged_at '' (still due) and
-        # strips them again. shortcut: an image under chat_images.MIN_CHARS
-        # that only a run's transcript holds stays; read every run if that matters.
-        marker = conn.execute("SELECT purged_at FROM chat_media_purges WHERE thread_id=?", (tid,)).fetchone()
-        pending = marker is not None and not marker["purged_at"]
-        media = bool(shas) or stripped is not messages or history is not None or pending
-        if media:
-            conn.execute(
-                "INSERT INTO chat_media_purges(thread_id, purged_at) VALUES(?,'')"
-                " ON CONFLICT(thread_id) DO UPDATE SET purged_at=excluded.purged_at",
-                (tid,),
-            )
         conn.execute("DELETE FROM chat_images WHERE thread_id=?", (tid,))
         purged_at = db.now()
         sets, args = [], []
@@ -606,8 +592,7 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
         if stripped is not messages:
             chat_tx.thread_event(conn, user_id, tid, transcript_changed=True)
     chat_images.forget(user_id, shas)
-    if media:
-        _strip_runs(user_id, tid)
+    _strip_runs(user_id, tid)
     # Marked purged only once its runs are stripped too: a purge cut off
     # before that runs again on the next sweep instead of leaving runs that
     # point at deleted images.

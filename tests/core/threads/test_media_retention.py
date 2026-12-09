@@ -118,21 +118,6 @@ def test_a_chat_used_after_its_purge_is_purged_again_once_idle(fresh_db):
     assert "data:image/" not in _stored(uid, thread)
 
 
-def test_a_chat_without_media_is_purged_without_reading_its_runs(fresh_db, monkeypatch):
-    uid = make_user()
-    thread = chats.create_thread(uid, model="offline")
-    run = chat_store.start_turn(uid, thread["id"], "plain words", thread["revision"], None)["run"]
-    chat_store.finish_run(run["id"], {"content": "noted"}, "completed")
-    _age(uid, thread, 4)
-
-    def unread(user_id, thread_id):
-        raise AssertionError("read the runs of a chat without media")
-
-    monkeypatch.setattr(retention, "_strip_runs", unread)
-    assert retention.purge_idle_media() == {"threads": 1, "images": 0}
-    assert retention.purge_idle_media() == {"threads": 0, "images": 0}
-
-
 def test_a_busy_chat_keeps_its_media(fresh_db):
     uid = make_user()
     thread = chats.create_thread(uid, model="offline")
