@@ -24,6 +24,9 @@ struct tls {
     int bg; /* opened by tls_connect_bg */
 };
 
+/* Header and mask bytes before a client frame's payload, at most. */
+#define WS_HDR_MAX 14
+
 int parse_url(const char *raw, struct url *u);
 void url_host_header(const struct url *u, char *out, size_t cap);
 int url_join_path(struct url *u, const char *suffix);
@@ -51,6 +54,9 @@ int tls_write_all(struct tls *t, const void *buf, size_t n);
 int tls_read_some(struct tls *t, void *buf, size_t n);
 int b64(const unsigned char *in, int inlen, char *out, int outcap);
 size_t ws_header(int opcode, const unsigned char *mask, size_t n, unsigned char *hdr);
+/* One masked frame, header and payload, into out (n + WS_HDR_MAX bytes of
+ * room). Returns its length, or 0 when no mask could be drawn. */
+size_t ws_frame(int opcode, const unsigned char *data, size_t n, unsigned char *out);
 int ws_handshake(struct tls *t, const struct url *u);
 int ws_send(struct tls *t, int opcode, const unsigned char *data, size_t n);
 int ws_send_text(struct tls *t, const char *s);

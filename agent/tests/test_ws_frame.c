@@ -29,6 +29,16 @@ int main(void) {
     assert(hlen == 14 && hdr[1] == (0x80 | 127));
     hlen = ws_header(2, mask, 5, hdr);
     assert(hlen == 6 && hdr[1] == (0x80 | 5) && hdr[2] == 0xaa);
+    /* ws_frame: that header, then the payload under its mask, at any length
+     * (the mask goes on eight bytes at a time, the tail byte by byte). */
+    static unsigned char data[70000], frame[70000 + WS_HDR_MAX];
+    for (size_t i = 0; i < sizeof(data); i++) data[i] = (unsigned char)(i * 31 + 7);
+    const size_t lens[] = {0, 1, 3, 7, 8, 9, 15, 17, 125, 126, 65535, 65536, 69999};
+    for (size_t k = 0; k < sizeof(lens) / sizeof(lens[0]); k++) {
+        size_t n = lens[k], hl = n < 126 ? 6 : n <= 0xffff ? 8 : 14;
+        assert(ws_frame(2, data, n, frame) == hl + n && frame[0] == 0x82 && (frame[1] & 0x80));
+        for (size_t i = 0; i < n; i++) assert((frame[hl + i] ^ frame[hl - 4 + (i & 3)]) == data[i]);
+    }
     /* IPv6 literal URLs: the first ':' inside brackets is not the port. */
     struct url u;
     assert(parse_url("https://[::1]:8088/base", &u) == 0);

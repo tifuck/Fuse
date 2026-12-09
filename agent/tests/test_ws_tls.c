@@ -1,6 +1,7 @@
 /* ws_send over real TLS: masked frames round-trip, and a frame is one
  * SSL_write (the fewest TLS records), not a header record plus a record per
- * 4 KB piece. ws_read_text reads a large server frame back.
+ * 4 KB piece. out_flush writes small queued frames as one record.
+ * ws_read_text reads a large server frame back.
  * tls_load_ca trusts only SSL_CERT_FILE or the listed bundles, and loads
  * nothing (so the client refuses TLS) when none of them yields a cert.
  * A frame larger than the socket buffers finishes on a slow but steady
@@ -11,6 +12,7 @@
 #include "../src/agent.h"
 #include "../src/lifecycle.h"
 #include "../src/net.h"
+#include "../src/outq.h"
 #include "../src/reconnect.h"
 #include <assert.h>
 #include <openssl/err.h>
@@ -65,6 +67,17 @@ static void *server(void *arg) {
         if (records > most) fprintf(stderr, "frame %zu: %d records, want <= %d\n", n, records, most);
         assert(records <= most);
     }
+    records = 0;
+    for (int f = 0; f < 3; f++) {
+        unsigned char h[6], p[16];
+        read_n(s, h, 6);
+        size_t n = h[1] & 0x7f;
+        assert(h[0] == 0x81 && (h[1] & 0x80) && n == 7);
+        read_n(s, p, n);
+        for (size_t i = 0; i < n; i++) p[i] ^= h[2 + (i & 3)];
+        assert(!memcmp(p, "{\"n\":", 5) && p[5] == '0' + f);
+    }
+    assert(records == 1);
     size_t n = 100000;
     unsigned char *out = malloc(n + 10);
     out[0] = 0x81, out[1] = 127;
@@ -248,6 +261,12 @@ int main(void) {
         assert(ws_send(&t, 1, p, sizes[f]) == 0);
         free(p);
     }
+    for (int i = 0; i < 3; i++) {
+        char f[8];
+        snprintf(f, sizeof(f), "{\"n\":%d}", i);
+        assert(out_enqueue(1, (const unsigned char *)f, 7) == 0);
+    }
+    assert(out_flush(&t) == 0 && g_out_n == 0);
     int op = 0;
     size_t n = 0;
     char *msg = ws_read_text(&t, &op, &n);

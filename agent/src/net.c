@@ -579,17 +579,31 @@ size_t ws_header(int opcode, const unsigned char *mask, size_t n, unsigned char 
     return hlen + 4;
 }
 
+size_t ws_frame(int opcode, const unsigned char *data, size_t n, unsigned char *out) {
+    unsigned char mask[8];
+    if (RAND_bytes(mask, 4) != 1) return 0;
+    memcpy(mask + 4, mask, 4);
+    size_t hlen = ws_header(opcode, mask, n, out), i = 0;
+    /* Eight bytes per step: the mask repeats every four. */
+    uint64_t m, v;
+    memcpy(&m, mask, 8);
+    for (; i + 8 <= n; i += 8) {
+        memcpy(&v, data + i, 8);
+        v ^= m;
+        memcpy(out + hlen + i, &v, 8);
+    }
+    for (; i < n; i++) out[hlen + i] = data[i] ^ mask[i & 3];
+    return hlen + n;
+}
+
 /* Header and masked payload in one buffer and one SSL_write: separate
  * writes made a TLS record (and, with TCP_NODELAY, a packet) per piece. */
 int ws_send(struct tls *t, int opcode, const unsigned char *data, size_t n) {
-    unsigned char mask[4];
-    if (RAND_bytes(mask, 4) != 1) return -1;
     unsigned char small[4096];
-    unsigned char *buf = n + 14 <= sizeof(small) ? small : malloc(n + 14);
+    unsigned char *buf = n + WS_HDR_MAX <= sizeof(small) ? small : malloc(n + WS_HDR_MAX);
     if (!buf) return -1;
-    size_t hlen = ws_header(opcode, mask, n, buf);
-    for (size_t i = 0; i < n; i++) buf[hlen + i] = data[i] ^ mask[i & 3];
-    int rc = tls_write_all(t, buf, hlen + n);
+    size_t len = ws_frame(opcode, data, n, buf);
+    int rc = len ? tls_write_all(t, buf, len) : -1;
     if (buf != small) free(buf);
     return rc;
 }
