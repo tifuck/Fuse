@@ -1539,7 +1539,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                                 "fuse": {
                                     "event": "notice",
                                     "message": (
-                                        f"Provider error ({exc.status_code}) — retrying this step in "
+                                        f"Provider error ({exc.status_code}). Retrying this step in "
                                         f"{int(delay)}s (attempt {attempt_no} of {MAX_RESUME_RETRIES})."
                                     ),
                                 }
@@ -1701,7 +1701,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                             "fuse": {
                                 "event": "notice",
                                 "message": (
-                                    f"{provider_errors.retry_reason(src.type_id, result.status, result.body)} — retrying this step in "
+                                    f"{provider_errors.retry_reason(src.type_id, result.status, result.body)} Retrying this step in "
                                     f"{int(delay)}s (attempt {attempt_no} of {MAX_RESUME_RETRIES})."
                                 ),
                             }
@@ -1780,13 +1780,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     attempt_no = MAX_RESUME_RETRIES - resumes_left
                     delay = _resume_delay(attempt_no)
                     reason = (provider_errors.retry_reason(src_name, 502, raw_err)
-                              if provider_errors.kind_of(raw_err) else "Provider stream interrupted")
+                              if provider_errors.kind_of(raw_err) else "Provider stream interrupted.")
                     yield _sse(
                         {
                             "fuse": {
                                 "event": "notice",
                                 "message": (
-                                    f"{reason} — resuming in "
+                                    f"{reason} Resuming in "
                                     f"{int(delay)}s (attempt {attempt_no} of {MAX_RESUME_RETRIES})."
                                 ),
                             }
@@ -1884,13 +1884,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         attempt_no, _header_retry_after(getattr(result, "response_headers", None))
                     )
                     reason = (provider_errors.retry_reason(src_type or src_type_guess or "", err_code, raw_err)
-                              if provider_errors.kind_of(raw_err) else "Provider stream interrupted")
+                              if provider_errors.kind_of(raw_err) else "Provider stream interrupted.")
                     yield _sse(
                         {
                             "fuse": {
                                 "event": "notice",
                                 "message": (
-                                    f"{reason} — resuming in "
+                                    f"{reason} Resuming in "
                                     f"{int(delay)}s (attempt {attempt_no} of {MAX_RESUME_RETRIES})."
                                 ),
                             }

@@ -125,6 +125,11 @@ def test_openrouter_errors_carry_the_upstream_providers_words_and_retry_notices_
     assert "[Chutes] deepseek-r1 is temporarily rate-limited upstream; code rate_limited" in info["message"]
     reason = provider_errors.retry_reason("openrouter", 429, body)
     assert reason.startswith("OpenRouter: rate limited. Provider returned error [Chutes] deepseek-r1")
+    assert reason.endswith(".")
+    # Fuse's own lower-case detail still reads as a sentence.
+    lost = provider_errors.annotate("openrouter", 502, {"error": {"message": "upstream stream ended before completion"}})[0]
+    assert provider_errors.retry_reason("openrouter", 502, lost) == (
+        "OpenRouter: connection lost. Upstream stream ended before completion.")
     # A moderation flag names its reasons, never the flagged prompt text.
     flagged = {"error": {"code": 403, "message": "Input flagged", "metadata": {
         "reasons": ["violence"], "flagged_input": "secret prompt", "provider_name": "OpenAI"}}}

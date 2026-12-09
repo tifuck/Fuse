@@ -722,11 +722,11 @@ def display_message(provider: str, status: int, message: str, kind: str = "") ->
 
 
 def retry_reason(provider: str, status: int, body) -> str:
-    """What a retry notice names: "Claude: overloaded. <provider's words>", or
-    the status alone."""
+    """What a retry notice names, as whole sentences: "Claude: overloaded.
+    <Provider's words.>", or the status alone."""
     kind = kind_of(body)
     if kind not in _SUMMARY:
-        return f"Provider error ({status})"
+        return f"Provider error ({status})."
     label = _LABELS.get(provider, "Provider")
     head = f"{label}: {_SUMMARY[kind]}"
     err = body.get("error") if isinstance(body, dict) else None
@@ -734,7 +734,11 @@ def retry_reason(provider: str, status: int, body) -> str:
     # classify() wrote "<label>: <summary>[; <when>]." first; the notice names
     # its own wait, so keep only what follows.
     detail = re.sub(rf"^{re.escape(label)}: [^.]*\.\s*", "", message) if message.startswith(f"{label}: ") else message
-    return f"{head}. {detail[:300]}" if detail else head
+    detail = detail[:300].strip()
+    if not detail:
+        return f"{head}."
+    detail = detail[0].upper() + detail[1:]
+    return f"{head}. {detail}" + ("" if detail.endswith((".", "!", "?")) else ".")
 
 
 def kind_of(body) -> str:

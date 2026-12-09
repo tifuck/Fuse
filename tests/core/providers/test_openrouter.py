@@ -371,3 +371,20 @@ def test_a_completed_stream_pins_its_provider_and_a_failed_one_does_not(setup, u
     asyncio.run(run("fx:failed"))
     assert openrouter.sticky_provider("fx:done") == "morph"
     assert openrouter.sticky_provider("fx:failed") is None
+
+
+def test_a_refused_credit_hold_is_resent_with_a_smaller_cap_down_to_the_floor(setup, upstream):
+    sid, (_k, alice, _b) = setup
+    _link(sid, alice, "sk-or-alice-key")
+    hold = httpx.Response(402, json={"error": {"code": 402, "message": "would exceed in-flight", "metadata": {
+        "reason": "in_flight_budget_exhausted", "limit_source": "openrouter_in_flight_budget"}}})
+    upstream.on("POST", "/chat/completions", hold, hold, httpx.Response(200, json=completion()))
+
+    assert _chat(sid, alice, {"model": CLAUDE}).status == 200
+    assert [b["max_tokens"] for b in upstream.sent("/chat/completions")] == [32768, 16384, 8192]
+    # The caller's own cap is theirs: a refusal is relayed, never resent smaller.
+    upstream.on("POST", "/chat/completions", hold)
+    upstream.routes.reverse()
+    assert _chat(sid, alice, {"model": CLAUDE, "max_tokens": 50000}).status == 402
+    assert upstream.sent("/chat/completions")[-1]["max_tokens"] == 50000
+    assert len(upstream.sent("/chat/completions")) == 4
