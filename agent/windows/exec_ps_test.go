@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -111,6 +113,120 @@ func TestPipeCopyWaitsForQueueButCutsHeldPipe(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("busy held pipe cut after %v", d)
 	}
+}
+
+// A background process holding both stdout and stderr open costs one grace,
+// not one per pipe.
+func TestExecOutputFinishCutsBothHeldPipesInOneGrace(t *testing.T) {
+	o := newExecOutput(nil, nil)
+	var copies []*pipeCopy
+	for _, sw := range []*streamWriter{o.out, o.err} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		copies = append(copies, startCopy(r, sw))
+	}
+	start := time.Now()
+	if !o.finish(copies[0], copies[1], time.Now().Add(time.Minute)) {
+		t.Fatal("held pipes not reported cut")
+	}
+	if d := time.Since(start); d >= 500*time.Millisecond {
+		t.Fatalf("cut after %v, want one 250 ms grace", d)
+	}
+	if !strings.Contains(o.stderr.String(), "kept the output open") {
+		t.Fatalf("cut not noted: %q", o.stderr.String())
+	}
+}
+
+type fakeShell struct {
+	dead      bool
+	discarded atomic.Bool
+}
+
+func (f *fakeShell) alive() bool { return !f.dead }
+func (f *fakeShell) discard()    { f.discarded.Store(true) }
+
+// A take while the refill is still starting waits for it instead of
+// spawning cold; cancel and timeout end that wait without losing the shell,
+// and a refill that failed or died leaves the caller to spawn its own.
+func TestWarmShellTakeWaitsForRefillInFlight(t *testing.T) {
+	spawns := make(chan chan *fakeShell, 4) // each spawn returns what is sent on its channel; nil fails
+	w := &warmShell[*fakeShell]{spawn: func() (*fakeShell, error) {
+		res := make(chan *fakeShell)
+		spawns <- res
+		if s := <-res; s != nil {
+			return s, nil
+		}
+		return nil, errors.New("spawn failed")
+	}}
+	nextSpawn := func() chan *fakeShell {
+		select {
+		case res := <-spawns:
+			return res
+		case <-time.After(5 * time.Second):
+			t.Fatal("no refill started")
+			return nil
+		}
+	}
+	type took struct {
+		p  *fakeShell
+		ok bool
+	}
+	takes := make(chan took, 1)
+	takeAsync := func() {
+		go func() {
+			p, ok := w.take(nil, time.Minute)
+			takes <- took{p, ok}
+		}()
+	}
+
+	if p, ok := w.take(nil, time.Minute); p != nil || !ok {
+		t.Fatalf("nothing warm or starting: got %v %v, want a cold spawn", p, ok)
+	}
+	refill := nextSpawn()
+	takeAsync()
+	select {
+	case got := <-takes:
+		t.Fatalf("take did not wait for the refill in flight: %v", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	s1 := &fakeShell{}
+	refill <- s1
+	if got := <-takes; got.p != s1 || !got.ok {
+		t.Fatalf("got %v, want the refill's shell", got)
+	}
+
+	refill = nextSpawn()
+	cancel := make(chan struct{})
+	close(cancel)
+	if p, ok := w.take(cancel, time.Minute); p != nil || ok {
+		t.Fatalf("cancelled wait: got %v %v", p, ok)
+	}
+	if p, ok := w.take(nil, 10*time.Millisecond); p != nil || ok {
+		t.Fatalf("timed out wait: got %v %v", p, ok)
+	}
+	s2 := &fakeShell{}
+	refill <- s2
+	if p, ok := w.take(nil, time.Minute); p != s2 || !ok {
+		t.Fatalf("shell of an abandoned wait lost: got %v %v", p, ok)
+	}
+
+	refill = nextSpawn()
+	takeAsync()
+	refill <- nil
+	if got := <-takes; got.p != nil || !got.ok {
+		t.Fatalf("failed refill: got %v, want a cold spawn", got)
+	}
+	refill = nextSpawn()
+	takeAsync()
+	dead := &fakeShell{dead: true}
+	refill <- dead
+	if got := <-takes; got.p != nil || !got.ok || !dead.discarded.Load() {
+		t.Fatalf("dead refill: got %v, discarded %v", got, dead.discarded.Load())
+	}
+	nextSpawn() <- nil
 }
 
 func TestPSBootstrapIsOneLineAndCarriesCwdAndScript(t *testing.T) {

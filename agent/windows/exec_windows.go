@@ -157,41 +157,8 @@ func (p *psProc) discard() {
 	}()
 }
 
-// One powershell is kept started: its cold start (loading .NET) dominated
-// every command's latency. Taking it starts the next in the background.
-var warm struct {
-	sync.Mutex
-	p       *psProc
-	filling bool
-}
-
-func takeWarmPS() *psProc {
-	warm.Lock()
-	p := warm.p
-	warm.p = nil
-	fill := !warm.filling
-	warm.filling = true
-	warm.Unlock()
-	if fill {
-		go func() {
-			q, err := spawnPS(userHome(), nil)
-			warm.Lock()
-			warm.filling = false
-			if err == nil && warm.p == nil {
-				warm.p, q = q, nil
-			}
-			warm.Unlock()
-			if q != nil {
-				q.discard()
-			}
-		}()
-	}
-	if p != nil && !p.alive() {
-		p.discard()
-		return nil
-	}
-	return p
-}
+// The powershell kept started for the next command.
+var warm = &warmShell[*psProc]{spawn: func() (*psProc, error) { return spawnPS(userHome(), nil) }}
 
 // The last result is true when output a background process kept open past
 // the shell's exit was abandoned, so the result may be missing some.
@@ -207,7 +174,11 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 	// carries its own gets a fresh one.
 	var p *psProc
 	if len(env) == 0 {
-		p = takeWarmPS()
+		var ok bool
+		// Cancelled or timed out while waiting for a shell: nothing ran.
+		if p, ok = warm.take(cancel, time.Duration(timeoutMS)*time.Millisecond); !ok {
+			return "", "", 1, nil, !isStopped(cancel), true, false
+		}
 	}
 	if p == nil {
 		var err error

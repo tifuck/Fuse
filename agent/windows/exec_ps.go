@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -69,9 +70,13 @@ func newExecOutput(onOut, onErr func([]byte)) *execOutput {
 
 // finish joins both copies once the shell has exited, then notes output a
 // background process held open or the cap cut. True when output was cut.
+// The copies are joined together: a background process holding both pipes
+// costs one grace, not two.
 func (o *execOutput) finish(outCopy, errCopy *pipeCopy, limit time.Time) bool {
+	errCut := make(chan bool, 1)
+	go func() { errCut <- errCopy.finish(250*time.Millisecond, limit) }()
 	cut := outCopy.finish(250*time.Millisecond, limit)
-	if errCopy.finish(250*time.Millisecond, limit) {
+	if <-errCut {
 		cut = true
 	}
 	o.out.flush()
@@ -170,6 +175,105 @@ func utf8Tail(b []byte) int {
 		}
 	}
 	return 0
+}
+
+// warmShell keeps one shell started ahead of the next command: a cold start
+// (PowerShell loading .NET) dominated every command's latency. Taking it
+// starts the next in the background with spawn.
+type warmShell[P interface {
+	comparable
+	alive() bool
+	discard()
+}] struct {
+	spawn   func() (P, error)
+	mu      sync.Mutex
+	p       P
+	filling bool
+	waiter  chan P // a take waiting for the refill in flight, which hands it its shell (zero if it failed)
+}
+
+// take returns the warm shell. With none ready but one already starting, it
+// waits for that one (always sooner than a new spawn) unless another take
+// already does, until cancel or timeout; false when those ended the wait. A
+// zero shell means the caller starts its own: none was ready or starting,
+// or it failed or died.
+func (w *warmShell[P]) take(cancel <-chan struct{}, timeout time.Duration) (P, bool) {
+	var zero P
+	w.mu.Lock()
+	p := w.p
+	w.p = zero
+	var wait chan P
+	if p == zero && w.filling && w.waiter == nil {
+		wait = make(chan P, 1)
+		w.waiter = wait
+	}
+	w.mu.Unlock()
+	if wait != nil {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		select {
+		case p = <-wait:
+		case <-cancel:
+			w.leave(wait)
+			return zero, false
+		case <-t.C:
+			w.leave(wait)
+			return zero, false
+		}
+	}
+	w.fill()
+	if p != zero && !p.alive() {
+		p.discard()
+		return zero, true
+	}
+	return p, true
+}
+
+// leave withdraws a wait that cancel or timeout ended. A shell the refill
+// handed over meanwhile is kept warm.
+func (w *warmShell[P]) leave(wait chan P) {
+	var zero P
+	q := zero
+	w.mu.Lock()
+	if w.waiter == wait {
+		w.waiter = nil
+	} else if q = <-wait; q != zero && w.p == zero {
+		w.p, q = q, zero
+	}
+	w.mu.Unlock()
+	if q != zero {
+		q.discard()
+	}
+}
+
+// fill starts the next warm shell unless one is already starting.
+func (w *warmShell[P]) fill() {
+	w.mu.Lock()
+	start := !w.filling
+	w.filling = true
+	w.mu.Unlock()
+	if !start {
+		return
+	}
+	go func() {
+		var zero P
+		q, err := w.spawn()
+		if err != nil {
+			q = zero
+		}
+		w.mu.Lock()
+		w.filling = false
+		if w.waiter != nil {
+			w.waiter <- q
+			w.waiter, q = nil, zero
+		} else if q != zero && w.p == zero {
+			w.p, q = q, zero
+		}
+		w.mu.Unlock()
+		if q != zero {
+			q.discard()
+		}
+	}()
 }
 
 // psGuard ends every script: powershell -Command exits 0 or 1 by the last
