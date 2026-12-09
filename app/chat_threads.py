@@ -52,8 +52,9 @@ _THREAD_RUNNING_SQL = (
     "OR EXISTS (SELECT 1 FROM command_jobs j "
     "WHERE j.thread_id=t.id AND j.background=1 AND j.status IN ('running','cancelling')))"
 )
-# Without "running": list_threads fills it from _THREAD_RUNNING_IDS_SQL, one
-# query per list instead of two dependent subqueries per row.
+# Without "running": list_threads and /chat/sync fill it from
+# running_thread_ids, one query per list instead of two dependent subqueries
+# per row.
 # The thread's own list columns; chat_tx.thread_event reads them under the row
 # lock without the joins below, so it never locks a project, host or schedule.
 _THREAD_ROW_COLS = (
@@ -452,6 +453,14 @@ def waiting_thread_ids(user_id: int, conn=None) -> set[int]:
     return {int(r["thread_id"]) for r in rows}
 
 
+def running_thread_ids(user_id: int, conn=None) -> set[int]:
+    """Threads with an active run, subagents included, or a live background
+    command: the sidebar's spinner (_THREAD_RUNNING_SQL per row)."""
+    args = (user_id, user_id)
+    rows = conn.execute(_THREAD_RUNNING_IDS_SQL, args).fetchall() if conn is not None else db.fetchall(_THREAD_RUNNING_IDS_SQL, args)
+    return {int(r["thread_id"]) for r in rows if r["thread_id"] is not None}
+
+
 def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
     if archived is None:
         rows = db.fetchall(
@@ -473,8 +482,7 @@ def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
                WHERE t.user_id=? AND t.archived=? AND {LISTED_SQL} ORDER BY t.updated_at DESC, t.id DESC""",
             (user_id, 1 if archived else 0),
         )
-    running = {int(r["thread_id"]) for r in db.fetchall(_THREAD_RUNNING_IDS_SQL, (user_id, user_id))
-               if r["thread_id"] is not None} if rows else set()
+    running = running_thread_ids(user_id) if rows else set()
     waiting = waiting_thread_ids(user_id) if rows else set()
     views = []
     for r in rows:

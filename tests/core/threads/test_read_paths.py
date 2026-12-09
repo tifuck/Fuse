@@ -86,6 +86,30 @@ def test_the_list_marks_a_chat_with_a_live_background_job_running(fresh_db):
     assert {t["title"]: t["running"] for t in chats.list_threads(uid, archived=None)} == {"Job": True, "Idle": False}
 
 
+def test_the_sync_marks_a_chat_with_a_live_run_or_background_job_running(fresh_db):
+    from unittest.mock import AsyncMock
+
+    from tests.core.auth._support import sign_in, web_client
+
+    uid = quick_user()
+    running = chats.create_thread(uid, model="offline", title="Run")
+    busy = chats.create_thread(uid, model="offline", title="Job")
+    chats.create_thread(uid, model="offline", title="Idle")
+    db.execute("INSERT INTO chat_runs(id,thread_id,user_id,status,request,message_id,message,created_at,updated_at)"
+               " VALUES(?,?,?,'running','{}','m','{}',?,?)", (uuid4().hex, pk(uid, running["id"]), uid, db.now(), db.now()))
+    db.execute(
+        "INSERT INTO command_jobs(id,user_id,host_id,thread_id,command,background,timeout_ms,status,created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (uuid4().hex[:12], uid, 0, pk(uid, busy["id"]), "make", 1, 1000, "running", db.now()),
+    )
+
+    # The reap after the reply would take the run for an orphan.
+    with web_client() as web, patch.object(chat_web, "_reap_and_resume", AsyncMock()):
+        sign_in(web, uid)
+        synced = web.get("/chat/sync").json()["threads"]
+    assert {t["title"]: t["running"] for t in synced} == {"Run": True, "Job": True, "Idle": False}
+
+
 def test_the_list_and_its_event_mark_a_chat_with_a_permission_card_waiting(fresh_db):
     from app import permissions
     from tests.core.auth._support import sign_in, web_client
