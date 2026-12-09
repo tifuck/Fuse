@@ -429,6 +429,8 @@ def set_paid_model(user_id: int, upstream: str, on: bool) -> bool:
 # still moves between the allowed providers.
 
 ENDPOINTS_TTL = 3600.0
+# Output cap sent when the caller names none (see _chat_payload).
+DEFAULT_MAX_TOKENS = 32768
 PROVIDERS_TTL = 86400.0
 _ENDPOINTS_MAX = 512
 MAX_PREF_MODELS = 200
@@ -1062,6 +1064,12 @@ def _chat_payload(
     if sticky and "order" not in (caller_provider or {}) and sticky in (provider.get("only") or [sticky]):
         rest = [t for t in provider.get("order") or [] if t.split("/", 1)[0] != sticky]
         provider["order"] = [sticky, *rest][: routing.ORDER_MAX]
+    if not free and payload.get("max_tokens") is None and payload.get("max_completion_tokens") is None:
+        # OpenRouter holds a paid request's worst-case cost (input plus
+        # max_tokens, or a large fixed cap when unset) against a fraction of
+        # the balance before it runs. Unset, Kimi K3.1 Pro's estimate passed
+        # $5 and a $5 balance got 402 weight_exceeds_budget.
+        payload["max_tokens"] = DEFAULT_MAX_TOKENS
     if free:
         max_price = dict(provider.get("max_price")) if isinstance(provider.get("max_price"), dict) else {}
         max_price["prompt"] = 0
