@@ -145,11 +145,12 @@ def test_a_spent_window_holds_the_key_until_the_reset_zai_names(pool):
     upstream.return_value = reply(429, spent)
     holds = []
     real = zai.note_failure
-    with patch.object(zai, "refresh_quota", new_callable=AsyncMock), \
+    with patch.object(zai, "refresh_quota", new_callable=AsyncMock) as refresh, \
             patch.object(zai, "note_failure", side_effect=lambda cid, **kw: (holds.append((cid, kw)), real(cid, **kw))):
         result = run(source.chat({"model": "glm-5.3", "messages": [{"role": "user", "content": "hi"}]}, user_id=owner))
 
     assert result.status == 429
+    refresh.assert_not_awaited()  # the usage refresher keeps quota fresh, not each 429
     assert [(cid, kw["limit"]) for cid, kw in holds] == [(cred, True)]
     # Capped at 6 hours, far past the 60 s a bare 429 would get.
     assert holds[0][1]["cooldown_seconds"] == 6 * 3600

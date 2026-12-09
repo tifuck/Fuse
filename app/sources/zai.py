@@ -761,10 +761,6 @@ class ZaiSource:
                     last.attempts = attempts
                     continue
                 if status == 429:
-                    try:
-                        await refresh_quota(cred, force=True)
-                    except Exception:
-                        pass
                     # 1308/1310/1316-1321 name a 5-hour/weekly reset: hold the
                     # spent key out until then, not 60s.
                     info = provider_errors.classify("zai", status, obj, response_headers)
