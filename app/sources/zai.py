@@ -186,7 +186,11 @@ def parse_quota_payload(data: dict) -> dict:
         if not row or row.get("percent") is None:
             return
         reset_at = _unix_iso(row.get("reset_ms"))
-        windows.append({"name": name, "percent": row["percent"], "seconds": seconds, "reset_at": reset_at})
+        win = {"name": name, "percent": row["percent"], "seconds": seconds, "reset_at": reset_at}
+        if row.get("current") is not None and row.get("total"):
+            # Units used and the limit (credits on current plans), kept for plan_usage.
+            win.update(used=row["current"], cap=row["total"])
+        windows.append(win)
         products.append({"product": name, "usage_percent": row["percent"]})
 
     _add("5-hour", 5 * 3600, five)

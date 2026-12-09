@@ -17,6 +17,7 @@ from . import dashboard
 from . import hosts as hosts_routes
 from . import models as models_routes
 from . import notifications as notifications_routes
+from . import plans as plans_routes
 from . import skills as skills_routes
 from . import sources as sources_routes
 from . import schedules as schedules_routes
@@ -31,6 +32,7 @@ router.include_router(hosts_routes.router)
 router.include_router(skills_routes.router)
 router.include_router(schedules_routes.router)
 router.include_router(dashboard.router)
+router.include_router(plans_routes.router)
 router.include_router(models_routes.router)
 router.include_router(chat_routes.router)
 router.include_router(notifications_routes.router)

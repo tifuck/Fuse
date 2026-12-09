@@ -953,6 +953,9 @@ async def bootstrap() -> None:
 
     clear_global_key()
     ensure_default_prices()
+    from ..plan_usage.catalog import ensure_seed
+
+    ensure_seed()
     llama_id = ensure_llama_source()
     if settings.llama_api_key:
         existing = db.fetchone("SELECT id FROM credentials WHERE source_id=?", (llama_id,))

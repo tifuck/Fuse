@@ -122,6 +122,10 @@ static/assistant/*               assistant
 app/terminal.py                  terminal
 app/web/terminal.py              terminal
 
+# subscription plan usage (before the app/web/* catch-all)
+app/plan_usage/*                 plans
+app/web/plans.py                 plans
+
 # auth, security, accounts
 app/accounts.py                  auth
 app/security.py                  auth

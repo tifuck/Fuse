@@ -622,6 +622,9 @@ ISOLATED = {
     # test_alerts_memories_and_grants_belong_to_their_owner
     ("PUT", "/settings/memories/{memory_id}"), ("DELETE", "/settings/memories/{memory_id}"),
     ("DELETE", "/chat/permissions/grants/{grant_id}"),
+    # test_plan_accounts_and_reports_belong_to_their_owner
+    ("GET", "/plans/account/{cred_id}"), ("POST", "/plans/account/{cred_id}"),
+    ("POST", "/plans/account/{cred_id}/reports"), ("POST", "/plans/account/{cred_id}/reports/{report_id}/delete"),
     # test_skills_and_skill_drafts_belong_to_their_owner
     ("GET", "/skills/{slug}/review"), ("POST", "/skills/{slug}/approve"), ("PATCH", "/skills/{slug}"),
     ("DELETE", "/skills/{slug}"), ("GET", "/skills/proposals/{proposal_id}"),
@@ -697,6 +700,30 @@ def test_alerts_memories_and_grants_belong_to_their_owner(web, alice, bob):
     sign_in(web, alice)
     assert web.delete(f"/chat/permissions/grants/{grant_id}").status_code == 200
     assert web.delete(f"/settings/memories/{memory_id}").status_code == 200
+
+
+def test_plan_accounts_and_reports_belong_to_their_owner(web, alice, bob):
+    from app.plan_usage import reports
+    from tests.core.usage._support import source
+
+    cred = accounts.add_credential(source("claude"), "pool", "secret", donated_by=alice)
+    report = reports.save(cred, alice, "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", {"requests": 5}, [])
+    base = f"/plans/account/{cred}"
+
+    sign_in(web, bob)
+    assert web.get(base).status_code == 404
+    assert web.post(base, json={"price_usd": "1", "period_months": 1}).status_code == 404
+    assert web.post(f"{base}/reports", json={"start": "2026-12-01", "end": "2026-12-01"}).status_code == 404
+    assert web.post(f"{base}/reports/{report}/delete").status_code == 404
+    assert all(a["id"] != cred for a in web.get("/plans.json").json()["accounts"])
+    assert db.fetchone("SELECT COUNT(*) AS n FROM credential_plans WHERE credential_id=?", (cred,))["n"] == 0
+    assert db.fetchone("SELECT COUNT(*) AS n FROM provider_reports WHERE credential_id=?", (cred,))["n"] == 1
+
+    sign_in(web, alice)
+    assert web.get(base).status_code == 200
+    assert web.post(base, json={"price_usd": "100", "period_months": 1}).status_code == 200
+    assert db.fetchone("SELECT price_micros FROM credential_plans WHERE credential_id=?", (cred,))["price_micros"] == 100_000_000
+    assert web.post(f"{base}/reports/{report}/delete").status_code == 200
 
 
 def test_usage_of_other_accounts_is_for_admins_only(web, alice, bob):

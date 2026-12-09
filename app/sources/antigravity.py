@@ -892,6 +892,8 @@ def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "
         "tier_id": tier_id,
         "project_id": project_id,
         "windows": effective_windows,
+        # A read that returned no buckets repeats the last ones: not a new reading (plan_usage).
+        "windows_stale": not windows,
         "credit_usage_percent": peak,
         "resets_at": next((w["resets_at"] for w in effective_windows if isinstance(w, dict) and w.get("resets_at")), ""),
         "checked_at": now_iso,

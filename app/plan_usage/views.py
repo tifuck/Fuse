@@ -1,0 +1,318 @@
+"""What the Plans page reads (/plans.json, /plans/account/<id>.json).
+
+Capacity is what 100% of a window is worth at the measured rate: the clean
+cycles' API-equivalent cost (and tokens) over the percent they moved, summed
+before dividing so small cycles weigh little. A plan's monthly value is its
+long windows' capacity times how often they reset in a month (the tightest
+one, summed over separately metered groups). Everyone sees tier figures, a
+property of the plan; accounts, what they used and what they cost, only
+their owner and admins.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+
+from .. import accounts, db
+from . import catalog, reports
+from .cycles import iso, ts
+
+MIN_CLEAN_PCT = 5.0
+MONTH = 30.44 * 86400
+_BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
+_LADDER_KEYS = ("7d", "5h", "30d", "plan")
+
+
+def window_label(k: str) -> str:
+    if k.startswith("m:"):
+        return k[2:].replace("_", " ").capitalize()
+    head, _, tail = k.rpartition(":")
+    if head:
+        return f"{head.replace('_', ' ').title()} · {_BASE_LABELS.get(tail, tail)}"
+    return _BASE_LABELS.get(k, k.replace("_", " ").capitalize())
+
+
+def _usd(micros) -> float | None:
+    return None if micros is None else round(micros / 1e6, 4)
+
+
+def _ratio(a, b) -> float | None:
+    return round(a / b, 3) if a is not None and b else None
+
+
+def capacity(cycles: list) -> dict | None:
+    """100% of a window, from clean cycles that moved it at least MIN_CLEAN_PCT."""
+    good = [c for c in cycles if c["pct_clean"] >= MIN_CLEAN_PCT]
+    pct = sum(c["pct_clean"] for c in good)
+    if pct <= 0:
+        return None
+
+    def per100(field: str) -> int:
+        return round(sum(int(c[field] or 0) for c in good) * 100 / pct)
+
+    each = sorted(c["cost_clean"] * 100 / c["pct_clean"] for c in good)
+    metered = [c for c in good if c["used_clean"] is not None]
+    metered_pct = sum(c["pct_clean"] for c in metered)
+    mix: dict[str, int] = {}
+    for c in good:
+        for model, micros in json.loads(c["model_mix"] or "{}").items():
+            mix[model] = mix.get(model, 0) + int(micros)
+    return {
+        "usd": _usd(per100("cost_clean")),
+        "tokens": {"input": per100("tok_in"), "cache_read": per100("tok_cache_read"),
+                   "cache_write": per100("tok_cache_write"), "output": per100("tok_out")},
+        "units": round(sum(c["used_clean"] for c in metered) * 100 / metered_pct, 1) if metered_pct else None,
+        "pct_measured": round(pct, 1),
+        "cycles": len(good),
+        "confidence": "high" if pct >= 150 else "medium" if pct >= 20 else "low",
+        "spread": [_usd(each[len(each) // 4]), _usd(each[(3 * len(each)) // 4])] if len(each) >= 4 else None,
+        "mix": mix,
+    }
+
+
+def _possible(windows: dict[str, dict], spans: dict[str, int]) -> int | None:
+    """Monthly API-equivalent value at full use: per metered group, the
+    tightest long window (a week or more), summed over groups."""
+    groups: dict[str, int] = {}
+    for k, cap in windows.items():
+        span = spans.get(k) or 0
+        if cap is None or k.startswith("m:") or span < 7 * 86400 or cap.get("rolling"):
+            continue
+        group = k.rpartition(":")[0]
+        value = round(cap["usd"] * 1e6 * MONTH / span)
+        groups[group] = min(value, groups.get(group, value))
+    return sum(groups.values()) if groups else None
+
+
+def _cosine(a: dict, b: dict) -> float | None:
+    dot = sum(v * b.get(k, 0) for k, v in a.items())
+    na, nb = math.sqrt(sum(v * v for v in a.values())), math.sqrt(sum(v * v for v in b.values()))
+    return round(dot / (na * nb), 3) if na and nb else None
+
+
+def _account_name(row, extra: dict) -> str:
+    email = str(extra.get("email") or (extra.get("billing") or {}).get("email") or "").strip()
+    return (email or str(row["label"] or "") or f"Account {row['id']}")[:120]
+
+
+_CYCLE_COLUMNS = ("credential_id, provider, plan_id, k, reset_at, span, start_at, end_at, closed, rolling, clean, "
+                  "pct_total, pct_clean, used_clean, cost_total, cost_clean, tok_in, tok_cache_read, tok_cache_write, "
+                  "tok_out, events, unmetered, offsite_pct, peak_share, model_mix")
+
+
+def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
+    from ..sources import PROVIDER_LABELS
+
+    since = iso(time.time() - days * 86400)
+    cycles = db.fetchall(f"SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE end_at>=?", (since,))
+    plans = {int(p["id"]): p for p in catalog.plans()}
+    rows = db.fetchall(
+        """SELECT c.id, c.label, c.disabled, c.donated_by, c.extra, s.type FROM credentials c JOIN sources s ON s.id=c.source_id
+           WHERE c.id IN (SELECT credential_id FROM credential_plans)
+              OR c.id IN (SELECT DISTINCT credential_id FROM quota_readings)
+              OR c.id IN (SELECT credential_id FROM quota_cycles WHERE credential_id IS NOT NULL)
+           ORDER BY s.type, c.id"""
+    )
+    if not is_admin:
+        rows = [r for r in rows if int(r["donated_by"] or 0) == int(user_id)]
+    ids = [int(r["id"]) for r in rows]
+    marks = ",".join("?" * len(ids)) or "NULL"
+    account_plans = {int(r["credential_id"]): r for r in db.fetchall(
+        f"SELECT * FROM credential_plans WHERE ended_at IS NULL AND credential_id IN ({marks})", tuple(ids))}
+    month_ago = iso(time.time() - MONTH)
+    realized = {int(r["credential_id"]): int(r["cost"] or 0) for r in db.fetchall(
+        f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost FROM usage_events
+            WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, month_ago))}
+    owners = {}
+    if is_admin:
+        donors = sorted({int(r["donated_by"]) for r in rows if r["donated_by"]})
+        if donors:
+            owners = {int(u["id"]): u["email"] for u in db.fetchall(
+                f"SELECT id, email FROM users WHERE id IN ({','.join('?' * len(donors))})", tuple(donors))}
+
+    by_account: dict[int, list] = {}
+    by_tier: dict[int, list] = {}
+    spans: dict[str, int] = {}
+    for c in cycles:
+        if c["span"]:
+            spans[c["k"]] = int(c["span"])
+        if c["credential_id"] is not None:
+            by_account.setdefault(int(c["credential_id"]), []).append(c)
+        if c["plan_id"] is not None:
+            by_tier.setdefault(int(c["plan_id"]), []).append(c)
+
+    out_accounts = []
+    for row in rows:
+        cid = int(row["id"])
+        try:
+            extra = accounts.cred_extra(row)
+        except Exception:
+            extra = {}
+        latest = db.fetchone("SELECT taken_at, windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
+                             (cid,))
+        current = {w["k"]: w for w in json.loads(latest["windows"] if latest else "[]")}
+        own_cycles = by_account.get(cid, [])
+        keys = list(dict.fromkeys([*current, *(c["k"] for c in own_cycles)]))
+        caps = {}
+        windows = []
+        for k in keys:
+            mine = [c for c in own_cycles if c["k"] == k]
+            cap = capacity(mine)
+            rolling = any(c["rolling"] for c in mine)
+            if cap is not None:
+                caps[k] = {**cap, "rolling": rolling}
+            now_w = current.get(k, {})
+            if now_w.get("span"):
+                spans.setdefault(k, int(now_w["span"]))
+            windows.append({"k": k, "label": window_label(k), "span": now_w.get("span") or spans.get(k),
+                            "pct": now_w.get("pct"), "reset_at": now_w.get("reset"), "rolling": rolling,
+                            "capacity": cap})
+        account_plan = account_plans.get(cid)
+        plan = plans.get(int(account_plan["plan_id"])) if account_plan is not None and account_plan["plan_id"] else None
+        cost = catalog.monthly_cost(account_plan, plan)
+        possible = _possible(caps, spans)
+        used = realized.get(cid, 0)
+        moved = sum(c["pct_total"] for c in own_cycles)
+        history_key = next((k for k in _LADDER_KEYS if k in caps), next(iter(caps), None))
+        out_accounts.append({
+            "id": cid,
+            "name": _account_name(row, extra),
+            "own": int(row["donated_by"] or 0) == int(user_id),
+            "owner": owners.get(int(row["donated_by"] or 0)) if is_admin else None,
+            "provider": row["type"],
+            "provider_label": PROVIDER_LABELS.get(row["type"], row["type"]),
+            "disabled": bool(row["disabled"]),
+            "read_at": latest["taken_at"] if latest else None,
+            "plan": {
+                "plan_id": int(plan["id"]) if plan else None,
+                "label": plan["label"] if plan else None,
+                "detected": account_plan["detected"] if account_plan is not None else "",
+                "confirmed": bool(account_plan["confirmed"]) if account_plan is not None else False,
+                "price_source": "own" if account_plan is not None and account_plan["price_micros"] is not None
+                else ("list" if cost is not None else None),
+                "list_confirmed": bool(plan["confirmed"]) if plan else False,
+                "price_usd": _usd(account_plan["price_micros"]) if account_plan is not None else None,
+                "period_months": int(account_plan["period_months"] or 1) if account_plan is not None else 1,
+                "monthly_usd": _usd(cost),
+            },
+            "fuse_only": bool(account_plan["fuse_only"]) if account_plan is not None else False,
+            "windows": windows,
+            "month": {
+                "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
+                "value_per_dollar": _ratio(possible, cost), "realized_per_dollar": _ratio(used, cost),
+                "utilization": _ratio(used, possible),
+            },
+            "offsite_share": _ratio(sum(c["offsite_pct"] for c in own_cycles), moved),
+            "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
+            "history": [{"end": c["end_at"], "usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"]))}
+                        for c in sorted(own_cycles, key=lambda c: c["end_at"])
+                        if c["k"] == history_key and c["pct_clean"] >= MIN_CLEAN_PCT],
+        })
+
+    tiers = []
+    for plan_id, tier_cycles in by_tier.items():
+        plan = plans.get(plan_id)
+        if plan is None:
+            continue
+        caps = {}
+        for k in dict.fromkeys(c["k"] for c in tier_cycles):
+            mine = [c for c in tier_cycles if c["k"] == k]
+            cap = capacity(mine)
+            if cap is not None:
+                caps[k] = {**cap, "rolling": any(c["rolling"] for c in mine)}
+        cost = catalog.monthly_cost(None, plan)
+        possible = _possible(caps, spans)
+        tiers.append({
+            "plan_id": plan_id, "provider": plan["provider"], "tier": plan["tier"], "label": plan["label"],
+            "monthly_usd": _usd(cost), "confirmed": bool(plan["confirmed"]),
+            "accounts": len({c["credential_id"] for c in tier_cycles if c["credential_id"] is not None}),
+            "windows": {k: {**cap, "label": window_label(k)} for k, cap in caps.items()},
+            "possible_usd": _usd(possible), "value_per_dollar": _ratio(possible, cost),
+            "published": catalog.published(plan),
+        })
+
+    ladders = []
+    for provider in sorted({t["provider"] for t in tiers}):
+        mine = [t for t in tiers if t["provider"] == provider]
+        key = next((k for k in _LADDER_KEYS if sum(1 for t in mine if k in t["windows"]) >= 2), None)
+        rungs = sorted((t for t in mine if key in t["windows"] and t["monthly_usd"]), key=lambda t: t["monthly_usd"])
+        if key is None or len(rungs) < 2:
+            continue
+        base = rungs[0]
+        ladders.append({"provider": provider, "k": key, "label": window_label(key), "steps": [{
+            "plan_id": t["plan_id"], "label": t["label"], "monthly_usd": t["monthly_usd"],
+            "capacity_usd": t["windows"][key]["usd"], "confidence": t["windows"][key]["confidence"],
+            "price_x": _ratio(t["monthly_usd"], base["monthly_usd"]),
+            "capacity_x": _ratio(t["windows"][key]["usd"], base["windows"][key]["usd"]),
+            "published_x": _ratio(t["published"].get(key), base["published"].get(key)),
+            "mix_similarity": _cosine(t["windows"][key]["mix"], base["windows"][key]["mix"]),
+        } for t in rungs]})
+
+    priced = [a for a in out_accounts if a["month"]["cost_usd"]]
+    both = [a for a in priced if a["month"]["possible_usd"] is not None]
+    cost_all = sum(a["month"]["cost_usd"] for a in priced)
+    return {
+        "days": days,
+        "admin": is_admin,
+        "accounts": out_accounts,
+        "tiers": sorted(tiers, key=lambda t: (t["provider"], t["monthly_usd"] or 0)),
+        "ladders": ladders,
+        "totals": {
+            "cost_usd": round(cost_all, 2),
+            "realized_usd": round(sum(a["month"]["realized_usd"] or 0 for a in out_accounts), 2),
+            "possible_usd": round(sum(a["month"]["possible_usd"] for a in both), 2),
+            "value_per_dollar": _ratio(sum(a["month"]["possible_usd"] for a in both),
+                                       sum(a["month"]["cost_usd"] for a in both)),
+            "realized_per_dollar": _ratio(sum(a["month"]["realized_usd"] or 0 for a in priced), cost_all),
+        },
+        "catalog": [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
+                     "monthly_usd": _usd(catalog.monthly_cost(None, p)), "confirmed": bool(p["confirmed"])}
+                    for p in plans.values()],
+    }
+
+
+def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) -> dict | None:
+    """One account over [start, end): readings per window, Fuse cost per
+    hour, cycles, Fuse's usage breakdown and the provider reports beside it."""
+    row = db.fetchone("SELECT c.id, c.donated_by, s.type FROM credentials c JOIN sources s ON s.id=c.source_id WHERE c.id=?",
+                      (cred_id,))
+    if row is None or not (is_admin or int(row["donated_by"] or 0) == int(user_id)):
+        return None
+    series: dict[str, list] = {}
+    for reading in db.fetchall(
+            "SELECT taken_at, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? AND taken_at<? ORDER BY taken_at, id",
+            (cred_id, start, end)):
+        t = int(ts(reading["taken_at"]))
+        for win in json.loads(reading["windows"] or "[]"):
+            series.setdefault(win["k"], []).append([t, win["pct"]])
+    hourly = [[int(ts(r["hour"] + ":00:00Z")), _usd(int(r["cost"] or 0)), int(r["tokens"] or 0)] for r in db.fetchall(
+        """SELECT SUBSTR(created_at, 1, 13) AS hour, SUM(estimated_cost_micros) AS cost, SUM(total_tokens) AS tokens
+           FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<?
+           GROUP BY SUBSTR(created_at, 1, 13) ORDER BY hour""",
+        (cred_id, start, end))]
+    cycles = db.fetchall(
+        f"SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE credential_id=? AND end_at>=? AND start_at<? ORDER BY end_at DESC",
+        (cred_id, start, end))
+    return {
+        "id": cred_id,
+        "provider": row["type"],
+        "start": start,
+        "end": end,
+        "windows": [{"k": k, "label": window_label(k), "points": pts} for k, pts in series.items()],
+        "hourly": hourly,
+        "cycles": [{
+            "k": c["k"], "label": window_label(c["k"]), "start": c["start_at"], "end": c["end_at"],
+            "closed": bool(c["closed"]), "rolling": bool(c["rolling"]), "clean": bool(c["clean"]),
+            "pct": c["pct_total"], "cost_usd": _usd(c["cost_total"]),
+            "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] else None,
+            "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
+            "peak_share": c["peak_share"],
+        } for c in cycles],
+        "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
+                    for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],
+        "usage": reports.breakdown(cred_id, start, end),
+        "reports": [reports.compare(r, reports.breakdown(cred_id, r["period_start"], r["period_end"]))
+                    for r in reports.reports(cred_id)],
+    }

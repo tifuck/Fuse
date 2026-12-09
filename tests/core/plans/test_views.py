@@ -1,0 +1,47 @@
+"""Who sees which accounts, and provider reports lined up with Fuse's figures."""
+
+import json
+
+from app import db
+from app.plan_usage import catalog, cycles, reports, views
+from tests.core.plans._support import account, at, epoch, event, reading
+from tests.core.usage._support import user
+
+
+def _measured(uid, cred, cost):
+    week = lambda pct: [{"k": "7d", "span": 7 * 86400, "pct": pct, "reset": epoch(7 * 24 * 60)}]
+    event(uid, cred, 30, cost)
+    reading(cred, 60, week(5.0), invokes=1)
+    event(uid, cred, 90, cost)
+    reading(cred, 120, week(25.0), invokes=2)
+    cycles.build(cred)
+
+
+def test_users_see_their_own_accounts_and_every_tier(fresh_db):
+    catalog.ensure_seed()
+    me = user("me@core.test")
+    _, mine = account(uid=me)
+    other, theirs = account(uid=user("other@core.test"))
+    _measured(me, mine, 1_000_000)
+    _measured(other, theirs, 3_000_000)
+    pro = db.fetchone("SELECT id FROM sub_plans WHERE provider='claude' AND tier='pro'")["id"]
+    db.execute("UPDATE quota_cycles SET plan_id=?", (pro,))
+    page = views.page(me, False, 30)
+    assert [a["id"] for a in page["accounts"]] == [mine]
+    (tier,) = page["tiers"]
+    assert tier["accounts"] == 2 and tier["windows"]["7d"]["usd"] == 16.0
+    assert {a["id"] for a in views.page(me, True, 30)["accounts"]} == {mine, theirs}
+    assert views.account(me, False, theirs, at(0), at(10_000)) is None
+
+
+def test_a_provider_report_meets_fuse_figures_by_model(fresh_db):
+    uid, cred = account("opencode_go")
+    event(uid, cred, 10, 1_280_000, model="opencode_go/kimi-k3.1-pro", prompt=3_700_000, cached=3_500_000, output=15_500)
+    rid = reports.save(cred, uid, at(0), at(60), {"requests": 1, "cost_usd": "1.20"},
+                       [{"model": "kimi-k3.1-pro", "input": 203_400, "cache_read": 3_500_000, "output": 15_500, "cost_usd": 1.2}])
+    report = db.fetchone("SELECT * FROM provider_reports WHERE id=?", (rid,))
+    got = reports.compare(report, reports.breakdown(cred, at(0), at(60)))
+    (row,) = got["models"]
+    assert row["matched"] and row["input"]["fuse"] == 200_000 and row["input"]["pct"] == -1.7
+    assert row["cache_read"]["diff"] == 0 and got["totals"]["cost_usd"]["diff"] == 0.08
+    assert json.loads(report["totals"])["cache_read"] is None

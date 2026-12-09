@@ -1,0 +1,287 @@
+"""Measured plan capacity: quota readings joined with the Fuse usage that
+moved them, one `quota_cycles` row per window cycle of an account.
+
+A fixed window (Claude's weekly, ChatGPT's 5-hour) is 0% at its start, which
+is its reset minus its span, so a cycle runs from there to its last reading.
+A rolling window (Z.AI's and Kimi's 5-hour: each unit comes back a span
+after it was used) is measured only from a reading at about 0%, for one span:
+nothing used inside that stretch can have expired yet.
+
+A cycle is clean, and counts toward capacity, when every rise in it had Fuse
+traffic behind it (else the account was used elsewhere), its percent never
+fell without a reset, its plan did not change, at most MAX_UNMETERED of its
+requests lack token counts (failed or cancelled requests still spend quota)
+and at least MIN_PRICED of its tokens have a price. Usage after a window hits
+100% is left out: it is blocked or billed as overage.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from bisect import bisect_right
+from datetime import datetime, timezone
+from typing import NamedTuple
+
+from .. import db
+
+logger = logging.getLogger(__name__)
+
+OFFSITE_PCT = 2.0
+CAPPED = 99.5
+MAX_UNMETERED = 0.05
+MIN_PRICED = 0.98
+SAME_RESET = 120
+ROLLING_HINT = {("zai", "5h"), ("kimi", "5h"), ("opencode_go", "5h")}
+# Z.AI charges half the credits outside weekday 14:00-18:00 UTC+8.
+PEAK_HOURS = {"zai": range(6, 10)}
+KEEP_DAYS = 180
+PRICES_KEY = "plan_usage_prices_at"
+_FMT = "%Y-%m-%dT%H:%M:%SZ"
+_last_id = 0
+
+
+class Point(NamedTuple):
+    t: float
+    pct: float
+    reset: int | None
+    used: float | None
+    invokes: int | None
+    busy: int
+    plan: str
+
+
+def iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime(_FMT)
+
+
+def ts(value: str) -> float:
+    return datetime.strptime(str(value)[:20], _FMT).replace(tzinfo=timezone.utc).timestamp()
+
+
+def _series(rows) -> tuple[dict[str, list[Point]], dict[str, int]]:
+    series: dict[str, list[Point]] = {}
+    spans: dict[str, int] = {}
+    for row in rows:
+        try:
+            windows = json.loads(row["windows"] or "[]")
+        except ValueError:
+            continue
+        t = ts(row["taken_at"])
+        for win in windows:
+            k = win.get("k") if isinstance(win, dict) else None
+            if not k or win.get("pct") is None:
+                continue
+            if win.get("span"):
+                spans[k] = int(win["span"])
+            series.setdefault(k, []).append(Point(t, float(win["pct"]), win.get("reset"), win.get("used"),
+                                                  int(row["invokes"] or 0), int(row["busy"] or 0), row["plan"] or ""))
+    return series, spans
+
+
+def _drifts(points: list[Point]) -> bool:
+    """A reset that moves before it is reached: a rolling window."""
+    return any(a.reset and b.reset and abs(b.reset - a.reset) > SAME_RESET and b.t < a.reset - 60
+               for a, b in zip(points, points[1:]))
+
+
+def _fixed(points: list[Point], span: int | None) -> list[dict]:
+    groups: list[list[Point]] = []
+    for p in points:
+        group = groups[-1] if groups else None
+        if group and (group[-1].reset is None) == (p.reset is None) and (
+                abs(p.reset - group[0].reset) <= SAME_RESET if p.reset is not None else p.pct >= group[-1].pct - 0.5):
+            group.append(p)
+        else:
+            groups.append([p])
+    out = []
+    for group in groups:
+        first, reset = group[0], group[0].reset
+        if reset and span and reset - span < first.t:
+            anchor = Point(reset - span, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan)
+            group = [anchor, *group]
+        out.append({"reset_at": int(reset or first.t), "points": group, "rolling": 0, "ends": reset})
+    return out
+
+
+def _rolling(points: list[Point], span: int) -> list[dict]:
+    out: list[list[Point]] = []
+    current: list[Point] | None = None
+    limit = 0.0
+    for p in points:
+        if current is not None and p.pct <= 1.0 and all(q.pct <= 1.0 for q in current):
+            current, limit = [p], p.t + span
+            continue
+        if current is not None and p.t <= limit:
+            current.append(p)
+            continue
+        if current is not None:
+            out.append(current)
+            current = None
+        if p.pct <= 1.0:
+            current, limit = [p], p.t + span
+    if current is not None:
+        out.append(current)
+    return [{"reset_at": int(c[0].t + span), "points": c, "rolling": 1, "ends": int(c[0].t + span)} for c in out]
+
+
+def _measure(cycle: dict, events: list, times: list[float], provider: str) -> dict:
+    points = cycle["points"]
+    peak_hours = PEAK_HOURS.get(provider)
+    cost = tok_in = cache_read = cache_write = out = reasoning = count = unmetered = tokens = priced = peak = 0
+    mix: dict[str, int] = {}
+    offsite, anomaly, last = 0.0, False, points[0]
+    for a, b in zip(points, points[1:]):
+        if a.pct >= CAPPED:
+            break
+        lo, hi = bisect_right(times, a.t), bisect_right(times, b.t)
+        for i in range(lo, hi):
+            ev = events[i]
+            micros, total = int(ev["estimated_cost_micros"] or 0), int(ev["total_tokens"] or 0)
+            prompt, cached, written = int(ev["prompt_tokens"] or 0), int(ev["cached_tokens"] or 0), int(ev["cache_write_tokens"] or 0)
+            count += 1
+            unmetered += 0 if total else 1
+            tokens += total
+            priced += total if ev["pricing_known"] else 0
+            cost += micros
+            tok_in += max(prompt - cached - written, 0)
+            cache_read += cached
+            cache_write += written
+            out += int(ev["output_tokens"] or 0)
+            reasoning += int(ev["reasoning_tokens"] or 0)
+            mix[str(ev["model"] or "")] = mix.get(str(ev["model"] or ""), 0) + micros
+            if peak_hours is not None:
+                when = datetime.fromtimestamp(times[i], timezone.utc)
+                peak += micros if when.weekday() < 5 and when.hour in peak_hours else 0
+        rise = b.pct - a.pct
+        anomaly = anomaly or (rise < -0.5 and not cycle["rolling"])
+        traffic = hi > lo or a.busy or b.busy or (a.invokes is not None and b.invokes > a.invokes)
+        if rise >= OFFSITE_PCT and not traffic:
+            offsite += rise
+        last = b
+    pct_total = max(0.0, last.pct - points[0].pct)
+    used_total = last.used - points[0].used if last.used is not None and points[0].used is not None else None
+    clean = (offsite == 0 and not anomaly and count > 0 and len({p.plan for p in points}) == 1
+             and unmetered <= MAX_UNMETERED * count and priced >= MIN_PRICED * tokens)
+    return {
+        "start_at": iso(points[0].t), "end_at": iso(last.t), "readings": len(points),
+        "plan": last.plan, "pct_total": round(pct_total, 3), "pct_clean": round(pct_total, 3) if clean else 0.0,
+        "used_total": used_total, "used_clean": used_total if clean else None,
+        "cost_total": cost, "cost_clean": cost if clean else 0,
+        "tok_in": tok_in if clean else 0, "tok_cache_read": cache_read if clean else 0,
+        "tok_cache_write": cache_write if clean else 0, "tok_out": out if clean else 0,
+        "tok_reasoning": reasoning if clean else 0, "events": count, "unmetered": unmetered,
+        "offsite_pct": round(offsite, 3), "clean": 1 if clean else 0,
+        "peak_share": round(peak / cost, 4) if peak_hours is not None and cost else None,
+        "model_mix": json.dumps({m: c for m, c in mix.items() if c} if clean else {}, separators=(",", ":")),
+    }
+
+
+_COLUMNS = ("credential_id", "provider", "plan_id", "plan", "k", "reset_at", "span", "start_at", "end_at",
+            "readings", "closed", "rolling", "clean", "pct_total", "pct_clean", "used_total", "used_clean",
+            "cost_total", "cost_clean", "tok_in", "tok_cache_read", "tok_cache_write", "tok_out", "tok_reasoning",
+            "events", "unmetered", "offsite_pct", "peak_share", "model_mix", "computed_at")
+
+
+def _plan_at(periods, when: str) -> int | None:
+    for period in reversed(periods):
+        if period["started_at"] <= when and (period["ended_at"] is None or when < period["ended_at"]):
+            return period["plan_id"]
+    return periods[-1]["plan_id"] if periods else None
+
+
+def build(cred_id: int, *, full: bool = False) -> int:
+    """Recompute the account's cycles that its kept readings cover: the
+    current ones (a span back plus a day), or every one when full."""
+    now = time.time()
+    if full:
+        since = now - KEEP_DAYS * 86400
+    else:
+        last = db.fetchone("SELECT windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
+                           (cred_id,))
+        try:
+            spans = [int(w.get("span") or 0) for w in json.loads(last["windows"] if last else "[]")]
+        except (ValueError, TypeError, AttributeError):
+            spans = []
+        since = now - max([7 * 86400, *spans]) - 86400
+    rows = db.fetchall(
+        "SELECT taken_at, provider, plan, invokes, busy, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? ORDER BY taken_at, id",
+        (cred_id, iso(since)),
+    )
+    if not rows:
+        return 0
+    provider = rows[-1]["provider"]
+    series, spans_by_key = _series(rows)
+    cycles = []
+    for k, points in series.items():
+        span = spans_by_key.get(k)
+        rolling = (provider, k.rsplit(":", 1)[-1]) in ROLLING_HINT or _drifts(points)
+        if rolling and not span:
+            continue
+        for cycle in _rolling(points, span) if rolling else _fixed(points, span):
+            if len(cycle["points"]) >= 2 and cycle["points"][0].t >= since:
+                cycles.append({**cycle, "k": k, "span": span})
+    events, times = [], []
+    if cycles:
+        lo = min(c["points"][0].t for c in cycles)
+        hi = max(c["points"][-1].t for c in cycles)
+        events = db.fetchall(
+            """SELECT created_at, model, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
+                      total_tokens, estimated_cost_micros, pricing_known
+               FROM usage_events WHERE credential_id=? AND created_at>? AND created_at<=? ORDER BY created_at""",
+            (cred_id, iso(lo), iso(hi)),
+        )
+        times = [ts(ev["created_at"]) for ev in events]
+    periods = db.fetchall("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id",
+                          (cred_id,))
+    stamp = iso(now)
+    values = []
+    # A reset seen again after another (a provider's early reset) keys the same cycle: the longer one stays.
+    cycles.sort(key=lambda c: len(c["points"]))
+    cycles = list({(c["k"], c["reset_at"]): c for c in cycles}.values())
+    for cycle in cycles:
+        measured = _measure(cycle, events, times, provider)
+        values.append({**measured, "credential_id": cred_id, "provider": provider, "k": cycle["k"][:64],
+                       "reset_at": cycle["reset_at"], "span": cycle["span"], "rolling": cycle["rolling"],
+                       "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0,
+                       "plan_id": _plan_at(periods, measured["end_at"]), "computed_at": stamp})
+    with db.tx() as conn:
+        conn.execute("DELETE FROM quota_cycles WHERE credential_id=? AND start_at>=?", (cred_id, iso(since)))
+        if values:
+            conn.executemany(
+                f"INSERT INTO quota_cycles ({', '.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})",
+                [tuple(v[c] for c in _COLUMNS) for v in values],
+            )
+    return len(values)
+
+
+def build_due() -> int:
+    """Rebuild the accounts with readings new since the last pass (all of
+    them, over every kept reading, once model prices changed), and drop
+    readings past KEEP_DAYS. Cycles are kept for good."""
+    global _last_id
+    prices = db.fetchone("SELECT MAX(updated_at) AS at FROM model_prices")
+    prices_at = str((prices["at"] if prices else "") or "")
+    seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
+    full = bool(prices_at) and (seen is None or seen["value"] != prices_at)
+    db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))
+    rows = db.fetchall("SELECT credential_id, MAX(id) AS top FROM quota_readings WHERE id>? GROUP BY credential_id",
+                       (0 if full else _last_id,))
+    top = _last_id
+    for row in rows:
+        try:
+            build(int(row["credential_id"]), full=full)
+        except Exception:
+            logger.warning("Plan cycles for credential %s not rebuilt", row["credential_id"], exc_info=True)
+        top = max(top, int(row["top"]))
+    _last_id = top
+    if full:
+        db.execute("INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (PRICES_KEY, prices_at))
+    return len(rows)
+
+
+async def build_due_job() -> None:
+    await asyncio.to_thread(build_due)
