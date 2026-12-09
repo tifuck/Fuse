@@ -69,6 +69,19 @@ def test_unknown_usage_scores_as_zero_not_as_week_tokens(ids):
     assert _pick("grok", [rows[known], rows[unread]]) == unread
 
 
+def test_accounts_in_one_usage_band_take_turns_by_week_tokens(ids):
+    busier = pool_account("grok", ids["donor"], grok_extra(41))
+    quieter = pool_account("grok", ids["donor"], grok_extra(45))
+    lower = pool_account("grok", ids["donor"], grok_extra(25))
+    for cid, tokens in ((busier, 5000), (quieter, 100), (lower, 9_000_000)):
+        db.execute("UPDATE credentials SET week_tokens=?, week_start=? WHERE id=?", (tokens, db.iso_week_start(), cid))
+    rows = _rows("grok")
+
+    assert _pick("grok", [rows[busier], rows[quieter]]) == quieter
+    # A lower band still goes first, whatever its week_tokens.
+    assert _pick("grok", [rows[busier], rows[quieter], rows[lower]]) == lower
+
+
 def test_a_warm_session_pin_beats_usage_ownership_and_the_first_choice(ids):
     mine = pool_account("grok", ids["alice"], grok_extra(40))
     other_mine = pool_account("grok", ids["alice"], grok_extra(5))

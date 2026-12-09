@@ -21,6 +21,11 @@ _unreadable_logged: set[int] = set()
 # or above this still serves; otherwise the only 98% Z.AI key 503s.
 USAGE_BUSY = 98.0
 
+# Usage reads lag by minutes, so ranking on the exact percent sent every new
+# session to the same account until the next read. Accounts within one band
+# rank by week_tokens instead, which every request updates.
+USAGE_BAND = 10.0
+
 # Per-account concurrent request ceiling. Concurrent first turns otherwise all
 # pick the same lowest-usage account before any usage lands, spiking one plan.
 MAX_IN_FLIGHT = 8
@@ -483,7 +488,8 @@ def pick_account(
 
     Missing usage percent scores as 0, not week_tokens. Mixing those units
     buried a live SuperGrok plan with no x.ai % behind accounts at 69%.
-    week_tokens is only the tiebreaker among equal scores.
+    Usage compares in USAGE_BAND-point bands; within a band fewer week_tokens
+    goes first.
     """
     exclude = exclude or set()
     week = db.iso_week_start()
@@ -587,7 +593,7 @@ def pick_account(
     top = min(row[0] for row in ready)
     primary = [row for row in ready if row[0] == top]
     available = [row for row in primary if in_flight(row[5]) < MAX_IN_FLIGHT] or primary
-    available.sort(key=lambda row: (row[1], row[2], row[3], row[4], row[5]))
+    available.sort(key=lambda row: (row[1], row[2], row[3] // USAGE_BAND, row[4], row[3], row[5]))
     best = available[0]
     return best[6], best[7]
 
