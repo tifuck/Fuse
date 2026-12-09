@@ -36,14 +36,17 @@ var ptySupported = sync.OnceValue(func() bool {
 })
 
 // pwshPath is PowerShell 7 from PATH, or "". LookPath never returns a
-// current-directory match, and the service's PATH is the machine's.
-func pwshPath() string {
+// current-directory match, and the service's PATH is the machine's. Every
+// hello and terminal open asks, and an offline drive on PATH can make the
+// lookup take seconds, so it runs once.
+// shortcut: a pwsh installed later shows after the agent restarts; refresh on a TTL if that matters.
+var pwshPath = sync.OnceValue(func() string {
 	p, err := exec.LookPath("pwsh.exe")
 	if err != nil || !filepath.IsAbs(p) {
 		return ""
 	}
 	return p
-}
+})
 
 func ptyHello(hello map[string]any) {
 	if !ptySupported() {
