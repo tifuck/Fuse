@@ -31,9 +31,10 @@ _failure_lock = threading.Lock()
 # pinned conversation on the account that holds its warm cache; a hard one
 # (auth, quota, 429) must never be bypassed by affinity. A limit cooldown
 # (spent plan, credits, 429) only steers picks elsewhere: when nothing else
-# can serve, pick_account still hands the account back, so a limit is always
-# the provider's live answer and never one Fuse kept. A live hard cooldown
-# outranks a limit, and a limit outranks an affinity_safe blip.
+# can serve, pick_account still hands one such account back per request, so
+# a limit is always the provider's live answer and never one Fuse kept. A
+# live hard cooldown outranks a limit, and a limit outranks an affinity_safe
+# blip.
 _COOLDOWN_KINDS = ("hard", "safe", "limit")
 _cooldown_until: dict[int, dict[str, float]] = {}
 _in_flight: dict[int, int] = {}
@@ -464,11 +465,13 @@ def pick_account(
     saturated, so load spreads instead of dog-piling the freshest account.
 
     An account benched by a limit (note_failure(limit=True)) is skipped
-    while anything else can serve. When nothing can, the benched accounts
-    not yet tried (exclude) are returned anyway, healthiest usage read and
-    own accounts first, so each is asked once per request: the caller sees
-    the provider's live answer, never a limit Fuse remembered, and an
-    account whose plan was reset is used even before its cooldown ends.
+    while anything else can serve. When nothing can, one benched account is
+    returned anyway, healthiest usage read and own accounts first: the caller
+    sees the provider's live answer, never a limit Fuse remembered, and an
+    account whose plan was reset is used even before its cooldown ends. Only
+    one per request: once an account this request tried (exclude) is under a
+    limit, None, so the caller reports that answer instead of asking every
+    spent plan of the pool in turn.
 
     why, when given, collects (cred, reason) for every account skipped as
     cooling, held, unauthed, plan or unreadable: explain_empty turns it into
@@ -574,10 +577,10 @@ def pick_account(
             if row[5] == int(hint_id) and in_flight(row[5]) < MAX_IN_FLIGHT:
                 return row[6], row[7]
     if not ready:
-        if spent:
-            # Every benched account is asked once per request: a plan reset
-            # early (on the provider's side) is only seen by asking. Fresh
-            # usage reads (tier) and the caller's own accounts go first.
+        if spent and not any(_limit_cooldown(int(cid)) for cid in exclude):
+            # One benched account is asked per request: a plan reset early
+            # (on the provider's side) is only seen by asking. Fresh usage
+            # reads (tier) and the caller's own accounts go first.
             row = min(spent, key=lambda row: (row[0], row[1], _cooldown_end(row[5])))
             return row[6], row[7]
         return None

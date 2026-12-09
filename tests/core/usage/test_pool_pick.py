@@ -136,6 +136,23 @@ def test_a_limited_account_is_skipped_but_asked_again_when_nothing_else_serves(i
         assert _pick("zai", [rows[spent]], exclude={spent}) is None
 
 
+def test_a_request_asks_one_limited_account_not_every_one(ids):
+    a = pool_account("zai", ids["donor"], {"api_key": "a"})
+    b = pool_account("zai", ids["donor"], {"api_key": "b"})
+    other = pool_account("zai", ids["donor"], {"api_key": "c"})
+    rows = _rows("zai")
+    note_failure(a, cooldown_seconds=3600, limit=True)
+    note_failure(b, cooldown_seconds=3600, limit=True)
+    pool = [rows[a], rows[b]]
+
+    first = _pick("zai", pool)
+    assert first in (a, b)
+    # Its limit answers the request: the other spent plan is not asked too.
+    assert _pick("zai", pool, exclude={first}) is None
+    # An account this request tried that failed another way does not count.
+    assert _pick("zai", pool + [rows[other]], exclude={other}) in (a, b)
+
+
 def test_a_hard_cooldown_alone_explains_itself_with_its_reset(ids):
     cred = pool_account("zai", ids["donor"], {"api_key": "a"})
     rows = _rows("zai")
