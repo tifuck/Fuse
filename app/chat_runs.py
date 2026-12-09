@@ -957,7 +957,7 @@ async def _run(request, user, run):
     def disowned() -> bool:
         return getattr(task, "_fuse_disowned", False)
 
-    async def persist_checkpoint(stored, events, durable=True, state_only=False, folded=None):
+    async def persist_checkpoint(stored, events, durable=True, state_only=False, folded=None, defer=False):
         # Cancelling an asyncio waiter does not cancel a running thread. Drain
         # the actual write before releasing the run's persistence lock.
         loop = asyncio.get_running_loop()
@@ -968,7 +968,7 @@ async def _run(request, user, run):
             )
         else:
             write = asyncio.create_task(
-                asyncio.to_thread(chat_store.checkpoint, ident, stored, events=events, durable=durable, future=future, folded=folded)
+                asyncio.to_thread(chat_store.checkpoint, ident, stored, events=events, durable=durable, future=future, folded=folded, defer=defer)
             )
         cancelled = False
         while not write.done():
@@ -1006,11 +1006,11 @@ async def _run(request, user, run):
             output.folded = [fold for fold in output.folded if fold["id"] not in frozen]
         return cancelled
 
-    async def flush(durable=True, state_only=False):
+    async def flush(durable=True, state_only=False, defer=False):
         async with flush_lock:
-            await flush_batch(durable=durable, state_only=state_only)
+            await flush_batch(durable=durable, state_only=state_only, defer=defer)
 
-    async def flush_batch(durable=True, state_only=False):
+    async def flush_batch(durable=True, state_only=False, defer=False):
         nonlocal pending_bytes, previous_segments
         output.message["elapsedMs"] = min(86_400_000, elapsed_before + int((time.monotonic() - started) * 1000))
         # When the turn last did work; the final flush leaves it at the end
@@ -1057,7 +1057,7 @@ async def _run(request, user, run):
             # no concurrent mutator exists, so no defensive copy is needed.
             events = [obj for obj in pending[:batch_count] if obj.get("fuse")]
             events.insert(0, {"fuse": patch})
-            cancelled = await persist_checkpoint(stored, events, durable=durable or bool(folded), folded=folded)
+            cancelled = await persist_checkpoint(stored, events, durable=durable or bool(folded), folded=folded, defer=defer)
             previous_text.update({field: stored.get(field, "") for field in previous_text})
             previous_segments = [dict(part) for part in (stored.get("segments") or [])]
             del pending[:batch_count]
@@ -1101,10 +1101,11 @@ async def _run(request, user, run):
             if not pending or flush_lock.locked():
                 # Nothing new, or an inline (tool/permission) flush is already
                 # persisting under the lock; the next tick re-checks.
-                if not pending and not flush_lock.locked() and chat_store.state_write_pending(ident):
+                if not pending and not flush_lock.locked() and chat_store.state_write_pending(ident, due=True):
                     # A throttled flush left the durable row behind the
-                    # journal; catch it up so restart recovery never misses
-                    # the tail of a burst that has gone quiet.
+                    # journal; catch it up (once its interval is due) so
+                    # restart recovery never misses the tail of a burst that
+                    # has gone quiet.
                     try:
                         await flush(state_only=True)
                         flush_failures = 0
@@ -1206,15 +1207,22 @@ async def _run(request, user, run):
                         # the throttled snapshot (hundreds per run would each
                         # rewrite the whole message).
                         await flush(durable=False)
-                    elif tool_status in ("running", "done", "error", "interrupted") or fuse_event in ("context", "activity", "permission") or got_usage or output.folded:
+                    elif (fuse_event == "permission" or (fuse_event == "context" and fuse.get("phase") == "compacted")
+                          or got_usage or output.folded):
+                        # Written at once: a compaction's output floor goes
+                        # into the request from this flush's events alone.
                         await flush()
+                    elif tool_status in ("running", "done", "error", "interrupted") or fuse_event in ("context", "activity"):
+                        # Publish now; the row write waits for its size-based
+                        # interval like a token flush's.
+                        await flush(defer=True)
                     elif fuse_event == "heartbeat":
                         # Publish now; the row write is throttled (liveness has
                         # updated_at touches, and a quiet heartbeat changes
                         # nothing else a snapshot needs at once).
                         await flush(durable=False)
                     elif len(pending) >= 128 or pending_bytes >= 64_000:
-                        await flush()
+                        await flush(defer=True)
                     await asyncio.sleep(0)
                 if done:
                     break
@@ -1286,6 +1294,13 @@ async def _run(request, user, run):
                     # The resume note is idempotent, so back-to-back restarts
                     # cannot stack "continue" prompts.
                     logger.info("Leaving run %s active for restart resume", ident)
+                    if chat_store.state_write_pending(ident):
+                        # Deferred tool events: the resume starts from the
+                        # row's reply, which must show them.
+                        try:
+                            await persist_checkpoint(output.stored(light=True), [], state_only=True, folded=list(output.folded))
+                        except Exception:
+                            logger.exception("Chat shutdown flush failed for %s", ident)
                     return
             if disowned():
                 current = await asyncio.to_thread(chat_store.get_run, user["id"], ident, transcript=False)

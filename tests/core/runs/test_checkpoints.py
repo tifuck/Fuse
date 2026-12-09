@@ -199,6 +199,35 @@ def test_token_flushes_after_a_delivered_steer_are_throttled_and_patch_from_the_
     assert patch_event["content"] == {"from": 0, "text": ". Done"}
 
 
+def test_tool_events_within_the_write_interval_publish_at_once_and_share_one_row_write(fresh_db):
+    uid = quick_user()
+    run = _turn(uid)
+    chat_checkpoint.checkpoint(run["id"], {"content": "a"}, [])  # the leg's first write
+    cursor = chat_store.cursor(uid)
+    tools = []
+
+    with Statements() as burst:
+        for n in range(3):
+            tools.append({"id": f"t{n}", "name": "web_search", "status": "running", "output": ""})
+            chat_checkpoint.checkpoint(run["id"], {"content": "a", "tools": [dict(tool) for tool in tools]},
+                                       [{"fuse": {"event": "tool", **tools[-1]}}], defer=True)
+
+    assert burst.run_columns() == [], "no row rewrite within the interval"
+    assert len([e for e in events(uid, cursor) if e["type"] == "run.progress"]) == 3, "each event published at once"
+    assert chat_checkpoint.state_write_pending(run["id"])
+    assert not chat_checkpoint.state_write_pending(run["id"], due=True)
+
+    chat_checkpoint._state_write_at[run["id"]] -= 60  # the interval passes
+    assert chat_checkpoint.state_write_pending(run["id"], due=True)
+    with Statements() as caught_up:
+        chat_checkpoint.flush_pending_state(run["id"], {"content": "a", "tools": tools})
+
+    assert caught_up.run_columns() == [{"message", "activity", "status", "updated_at"}]
+    assert [tool["id"] for tool in chat_store.get_run(uid, run["id"])["message"]["tools"]] == ["t0", "t1", "t2"]
+    assert json.loads(run_row(run["id"], "activity")["activity"]) == {"phase": "tools", "tool_id": "t2"}
+    assert not chat_checkpoint.state_write_pending(run["id"])
+
+
 def test_checkpoints_write_only_changed_columns_and_keep_activity_apart(fresh_db):
     uid = quick_user()
     run = _turn(uid)

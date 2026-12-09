@@ -68,6 +68,7 @@ def test_shutdown_mid_tool_resumes_after_restart_without_rerunning_the_tool(fres
     reply = chats.get_thread(uid, thread["id"])["messages"][-1]
     assert reply["content"] == "finished after restart"
     assert not reply.get("error")
+    assert [(tool["name"], tool["status"]) for tool in reply["tools"]] == [("web_search", "interrupted")]
 
 
 def test_a_crash_before_any_saved_progress_is_finalized_interrupted(fresh_db):
