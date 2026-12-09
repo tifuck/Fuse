@@ -23,6 +23,7 @@ from app.search.engine import search_bulk
 from app.search.pack import MODEL_SEARCH_FAILED, pack_search
 from app.search.providers.base import ProviderResponse
 
+from ..helpers import wait_until_async
 from ._support import EMPTY, Engines, Hang, hit, run
 
 
@@ -220,6 +221,31 @@ def test_a_slow_query_does_not_hold_back_its_siblings_result(monkeypatch):
     out = run(search_bulk(["fast query", "slow query"], user_id=1, on_query_done=done.append))
     assert [r.kind for r in out] == ["ok", "provider_error"]
     assert [r.query for r in done] == ["fast query", "slow query"], "each query reports when it finishes"
+
+
+def test_a_query_waits_for_a_search_slot_only_until_its_deadline_or_a_cancel(monkeypatch):
+    engines = Engines(monkeypatch, ddg=[hit("https://a.example/widgets")])
+    monkeypatch.setattr(engine, "_search_sem", asyncio.Semaphore(1))
+    cancel = asyncio.Event()
+
+    async def body():
+        await engine._search_sem.acquire()  # every slot is taken
+        monkeypatch.setattr(engine, "QUERY_DEADLINE", 0.05)
+        [late] = await asyncio.wait_for(search_bulk(["widgets"], user_id=1), 10)
+        monkeypatch.setattr(engine, "QUERY_DEADLINE", 600.0)
+        waiting = asyncio.create_task(search_bulk(["gadgets"], user_id=1, cancel=cancel))
+        await wait_until_async(lambda: engine._connector_sems)
+        cancel.set()
+        [stopped] = await asyncio.wait_for(waiting, 10)
+        assert not engines.asked() and not engine._connector_sems
+        engine._search_sem.release()
+        [after] = await asyncio.wait_for(search_bulk(["widgets"], user_id=1), 10)
+        return late, stopped, after
+
+    late, stopped, after = run(body())
+    assert late.kind == "provider_error" and late.error == MODEL_SEARCH_FAILED
+    assert not stopped.hits
+    assert after.kind == "ok", "a query that gave up waiting holds no slot"
 
 
 def test_an_interrupted_call_runs_no_provider(monkeypatch):

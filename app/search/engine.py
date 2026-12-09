@@ -68,7 +68,7 @@ FETCH_PER_MIN = 30  # per user, shared by a run and all of its subagents
 # Search-time page reads (excerpts for the top results) have their own
 # budget so they never use up the reads the model asks for itself.
 PREFETCH_PER_MIN = 60
-SEARCH_CONCURRENCY = 8
+SEARCH_CONCURRENCY = 32
 MAX_QUERIES_PER_BULK = 8
 QUERY_DEADLINE = 6.0
 QUERY_SOFT_DEADLINE = 1.5
@@ -163,6 +163,9 @@ _page_cache = TtlLru(
     else sys.getsizeof(cached[1].full_text) + sys.getsizeof(cached[1].text),
 )
 _blocked_hosts = TtlLru(512)
+# Queries in flight on this server. Each leaves through its user's own
+# connector, so this guards no shared upstream; a query that gets no slot
+# within QUERY_DEADLINE fails as one whose engines all ran out of time.
 _search_sem = asyncio.Semaphore(SEARCH_CONCURRENCY)
 # A query through a user's own connector can stall until QUERY_DEADLINE (the
 # user controls that machine); each user gets only a few of the global slots
@@ -206,21 +209,56 @@ async def _parse_off_loop(*args) -> PageExtract:
         raise PageTooComplex(f"The page is too complex to read (extraction took over {int(PARSE_DEADLINE)}s).") from None
 
 
-@contextlib.asynccontextmanager
-async def _search_slot(user_id: int):
-    if egress.current() is None:
-        async with _search_sem:
-            yield
-        return
-    sem, users = _connector_sems.setdefault(user_id, (asyncio.Semaphore(CONNECTOR_SEARCH_CONCURRENCY), [0]))
-    users[0] += 1
+async def _take(sem: asyncio.Semaphore, deadline: float, cancel: asyncio.Event | None) -> bool:
+    """A slot of sem by the monotonic deadline; False when the deadline
+    passed or cancel was set first."""
+    if not sem.locked():
+        return await sem.acquire()
+    acquire = asyncio.ensure_future(sem.acquire())
+    waits = {acquire}
+    if cancel is not None:
+        waits.add(asyncio.ensure_future(cancel.wait()))
     try:
-        async with sem, _search_sem:
-            yield
+        await asyncio.wait(waits, timeout=max(0.0, deadline - time.monotonic()), return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        if acquire.done() and not acquire.cancelled():
+            sem.release()
+        acquire.cancel()
+        raise
     finally:
-        users[0] -= 1
-        if not users[0]:
-            _connector_sems.pop(user_id, None)
+        for task in waits - {acquire}:
+            task.cancel()
+    if acquire.done():
+        return True
+    acquire.cancel()
+    return False
+
+
+@contextlib.asynccontextmanager
+async def _search_slot(user_id: int, cancel: asyncio.Event | None = None):
+    """Yields whether the query got its slots within QUERY_DEADLINE; a set
+    cancel stops the wait."""
+    deadline = time.monotonic() + QUERY_DEADLINE
+    sems = [_search_sem]
+    users = None
+    if egress.current() is not None:
+        sem, users = _connector_sems.setdefault(user_id, (asyncio.Semaphore(CONNECTOR_SEARCH_CONCURRENCY), [0]))
+        users[0] += 1
+        sems.insert(0, sem)
+    held = []
+    try:
+        for sem in sems:
+            if not await _take(sem, deadline, cancel):
+                break
+            held.append(sem)
+        yield len(held) == len(sems)
+    finally:
+        for sem in reversed(held):
+            sem.release()
+        if users is not None:
+            users[0] -= 1
+            if not users[0]:
+                _connector_sems.pop(user_id, None)
 
 
 def _parse_page(
@@ -709,9 +747,17 @@ async def _query(
     last_timeout: httpx.Timeout | None = None
     failures: list[str] = []
     try:
-        async with _search_slot(user_id):
+        async with _search_slot(user_id, cancel) as slot:
             if cancel and cancel.is_set():
                 raise asyncio.CancelledError
+            if not slot:
+                ms = int((time.monotonic() - started) * 1000)
+                _log(logging.ERROR, user_id=user_id, provider="keyless", status=0, latency_ms=ms, cached=0,
+                     qlen=len(original), hits=0, error="exhausted", detail="slot:0:hard_deadline")
+                return QueryResult(
+                    query=original, hits=[], error=MODEL_SEARCH_FAILED, kind="provider_error", provider="",
+                    latency_ms=ms, cached=False, status=0,
+                )
 
             async def finish(hits: list[SearchHit], provider: str, status: int, timeout) -> QueryResult:
                 kind = "ok" if hits else "empty"
