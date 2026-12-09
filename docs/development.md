@@ -447,8 +447,13 @@ calls and `command_failed` runs.
 memory and never written to its disk: the source is read in chunks
 (a connector's `read_binary`, 180 KiB per call with `READ_AHEAD` in flight, or
 SFTP), and each 512 KiB block goes to every destination before the next one is
-read (a connector's `write_binary` op, or SFTP). Each destination writes a
-`.fuse-copy-<id>.part` file beside its target and renames it into place only
+read (a connector's `write_binary` op, or SFTP). SFTP and older connectors
+answer each block before the next is sent; a connector from 1.16.0
+(`CONNECTOR_PIPELINE_VERSION`) has up to `WRITE_AHEAD` (4) unanswered, so a
+copy is not held to one block per round trip. That connector runs each chunk on
+its own worker and holds one that arrives up to 4 blocks early until those
+before it land (30 s at most, then `out of order chunk`). Each destination
+writes a `.fuse-copy-<id>.part` file beside its target and renames it into place only
 when the size, and on a connector the sha256, matches what was read. A failed,
 cancelled or timed-out copy removes its part files; connectors also drop
 transfers idle for 300 s or left open when their session ends. One failed

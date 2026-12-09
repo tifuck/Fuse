@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -223,14 +226,39 @@ func (s *session) sendResFull(id string, ok bool, exit int, out, err, errorText 
 	s.sendResult(res)
 }
 
-var mutationMu sync.Mutex
+// mutationMu holds write and replace per target file: edits to one file run
+// one at a time (a replace must never compute from a stale read), edits to
+// different files in parallel. Stripes keep memory fixed; two files sharing
+// one only wait for each other.
+var mutationMu [64]sync.Mutex
+
+// mutationLock is the stripe of path's target as writeFileAtomicLimit sees
+// it: its parent folder with links resolved, plus the name, case-folded
+// where the filesystem usually ignores case. A parent that does not exist
+// yet (a write that creates it) stays as spelled.
+func mutationLock(path string) *sync.Mutex {
+	key := expandHome(path)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(key)); err == nil {
+		key = filepath.Join(dir, filepath.Base(key))
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		key = strings.ToLower(key)
+	}
+	h := fnv.New32a()
+	h.Write([]byte(key))
+	return &mutationMu[h.Sum32()%uint32(len(mutationMu))]
+}
 
 func (h *jobHub) run(s *session, msg map[string]any) {
 	id := jsonStr(msg, "id", "")
 	op := jsonStr(msg, "op", "")
 	if op == "write" || op == "replace" {
-		mutationMu.Lock()
-		defer mutationMu.Unlock()
+		mu := mutationLock(jsonStr(msg, "path", ""))
+		mu.Lock()
+		defer mu.Unlock()
 	}
 	job := h.liveOf(id)
 	defer h.clear(id)

@@ -11,9 +11,13 @@
 #define XFER_MAX 16                 /* open transfers per connector */
 #define XFER_CHUNK_MAX (512 * 1024) /* decoded bytes per chunk */
 #define XFER_B64_MAX 699052         /* base64 length of XFER_CHUNK_MAX */
+/* A chunk up to this far ahead of what was written waits for the rest. */
+#define XFER_WINDOW (4 * XFER_CHUNK_MAX)
 
 /* A transfer idle this long is aborted. Tests lower it. */
 extern int64_t g_xfer_idle_ms;
+/* How long a chunk ahead waits before it fails as out of order. Tests lower it. */
+extern int64_t g_xfer_wait_ms;
 /* Tests only: runs in open just before the transfer is added. */
 extern void (*g_xfer_open_hook)(void);
 

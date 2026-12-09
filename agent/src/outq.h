@@ -3,12 +3,17 @@
 
 /* Outbound frame queue: worker threads enqueue, the session loop drains.
  * Reliable producers (terminal results) block for space; chunks drop, so
- * streaming exec checks out_has_room() and stops reading until it is true. */
+ * streaming exec checks out_has_room() and stops reading until it is true.
+ * Results and other frames go out ahead of queued chunks, except behind
+ * chunks of their own job. */
 
 /* Slots streamed output leaves free for results and other jobs' frames. */
 #define OUT_STREAM_RESERVE 16
-/* Frames out_flush sends before the session checks the socket again. */
-#define OUT_FLUSH_BATCH 16
+/* Bytes out_flush sends (at least one frame) before the session flushes
+ * terminals and reads the socket again. */
+#define OUT_FLUSH_BUDGET (64 * 1024)
+/* Consecutive frames written together: one TLS record at most. */
+#define OUT_COALESCE 16384
 
 #include <pthread.h>
 
@@ -20,6 +25,8 @@ struct out_frame {
     int opcode;
     unsigned char *data;
     size_t n;
+    int chunk;   /* job output, sent after other frames */
+    char id[16]; /* job id of a chunk or result, else empty */
 };
 
 extern struct out_frame g_outq[OUT_QMAX];
@@ -33,6 +40,10 @@ int out_enqueue(int opcode, const unsigned char *data, size_t n);
 int out_push_text(char *s);
 /* Wakes the session loop to flush. */
 void out_wake(void);
+/* One bounded pass: up to OUT_FLUSH_BUDGET bytes of WebSocket frames, given
+ * to send one buffer at a time. A frame leaves the queue only once the
+ * send that holds it succeeded. */
+int out_flush_with(int (*send)(void *ctx, const unsigned char *buf, size_t n), void *ctx);
 int out_flush(struct tls *t);
 int out_has_room(void);
 /* Wait up to ms for stream room (out_has_room) to open. */
