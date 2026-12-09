@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -176,8 +177,10 @@ func TestJobsRunConcurrentlyBeyondOldPool(t *testing.T) {
 	if err := os.WriteFile(p, []byte("hi\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Hold 20 jobs in mutationMu (writes serialize on it) while a read runs.
-	mutationMu.Lock()
+	// Hold 20 writes in the file's lock (writes to one file serialize on it)
+	// while a read runs.
+	mu := mutationLock(p)
+	mu.Lock()
 	for i := 0; i < 20; i++ {
 		h.handle(s, map[string]any{"id": fmt.Sprint("w", i), "op": "write", "path": p, "content": "x"})
 	}
@@ -191,12 +194,18 @@ func TestJobsRunConcurrentlyBeyondOldPool(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			mutationMu.Unlock()
+			mu.Unlock()
 			t.Fatal("read waited behind blocked jobs")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	mutationMu.Unlock()
+	s.mu.Lock()
+	wrote := len(s.results) > 1
+	s.mu.Unlock()
+	mu.Unlock()
+	if wrote {
+		t.Fatal("a write ran while its file's lock was held")
+	}
 	for { // the writes finish before TempDir cleanup
 		h.mu.Lock()
 		n := len(h.live)
@@ -205,6 +214,69 @@ func TestJobsRunConcurrentlyBeyondOldPool(t *testing.T) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Writes serialize per file, not per connector: every spelling of one file
+// shares its lock, and a write held on one file does not stall another's.
+func TestWritesToDifferentFilesOverlap(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	held := filepath.Join(sub, "held")
+	same := []string{dir + "/sub/./held", dir + "/sub/../sub/held"}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		same = append(same, filepath.Join(sub, "HELD"))
+	}
+	if err := os.Symlink(sub, filepath.Join(dir, "via")); err == nil {
+		same = append(same, filepath.Join(dir, "via", "held"))
+	}
+	for _, p := range same {
+		if mutationLock(p) != mutationLock(held) {
+			t.Fatalf("%s does not share the lock of %s", p, held)
+		}
+	}
+	other := ""
+	for i := 0; other == ""; i++ {
+		if p := filepath.Join(sub, fmt.Sprint("other", i)); mutationLock(p) != mutationLock(held) {
+			other = p
+		}
+	}
+	h := newJobHub()
+	s := &session{}
+	mu := mutationLock(held)
+	mu.Lock()
+	h.handle(s, map[string]any{"id": "held", "op": "write", "path": same[len(same)-1], "content": "late"})
+	h.handle(s, map[string]any{"id": "other", "op": "write", "path": other, "content": "free"})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		got := len(s.results) > 0 && s.results[0].ID == "other" && s.results[0].OK
+		n := len(s.results)
+		s.mu.Unlock()
+		if got && n == 1 {
+			break
+		}
+		if n > 0 || time.Now().After(deadline) {
+			mu.Unlock()
+			t.Fatalf("write to another file waited, or the held file's write ran: %+v", s.results)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Unlock()
+	for { // the held write finishes once its lock is free
+		h.mu.Lock()
+		n := len(h.live)
+		h.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if data, err := os.ReadFile(held); err != nil || string(data) != "late" {
+		t.Fatalf("held write lost: %q %v", data, err)
 	}
 }
 
