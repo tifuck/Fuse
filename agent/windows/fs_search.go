@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -10,8 +11,11 @@ import (
 	slashpath "path"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -173,12 +177,25 @@ func includeOK(s string) bool {
 
 // matchAny matches rel against every brace alternative of pattern.
 func matchAny(pattern, rel string) (bool, error) {
+	alts, err := braceAlternatives(pattern)
+	if err != nil {
+		return false, err
+	}
+	return matchAlternatives(alts, rel)
+}
+
+// braceAlternatives expands pattern once for a walk that matches many paths.
+func braceAlternatives(pattern string) ([]string, error) {
 	alts := expandBraces(pattern)
 	if len(alts) == 1 && alts[0] == pattern && strings.ContainsAny(pattern, "{}") {
 		// Nothing expanded (an unmatched brace): pathMatch would hand the
 		// same pattern straight back here and recurse until the stack dies.
-		return false, fmt.Errorf("unmatched brace in pattern %q", pattern)
+		return nil, fmt.Errorf("unmatched brace in pattern %q", pattern)
 	}
+	return alts, nil
+}
+
+func matchAlternatives(alts []string, rel string) (bool, error) {
 	for _, alt := range alts {
 		ok, err := pathMatch(alt, rel)
 		if err != nil || ok {
@@ -223,8 +240,11 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 		mod  int64
 	}
 	var matches []hit
-	pat := filepath.ToSlash(pattern)
-	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+	alts, err := braceAlternatives(filepath.ToSlash(pattern))
+	if err != nil {
+		return "", false, err
+	}
+	walk := func(p string, d os.DirEntry, err error) error {
 		if limit.reached() {
 			return errSearchStopped
 		}
@@ -245,7 +265,7 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 		if d.IsDir() {
 			return nil
 		}
-		ok, matchErr := matchAny(pat, relSlash)
+		ok, matchErr := matchAlternatives(alts, relSlash)
 		if matchErr != nil {
 			return matchErr
 		}
@@ -262,7 +282,12 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 			}
 		}
 		return nil
-	})
+	}
+	for _, start := range globStarts(root, alts) {
+		if err = filepath.WalkDir(start, walk); err != nil {
+			break
+		}
+	}
 	partial = err == errSearchStopped
 	if err != nil && err != io.EOF && !partial {
 		return "", false, err
@@ -283,6 +308,71 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 	return strings.Join(names, "\n") + newlineIf(len(names) > 0), partial, nil
 }
 
+// globStarts returns where a glob walk starts: for each alternative, the
+// deepest directory its literal leading segments name, so src/** walks src
+// alone. Every step must be one the walk from root takes under exactly that
+// name (see walkEnters); starts inside another start are dropped and the rest
+// keep the walk's order, so the globScanMax cut keeps the same matches.
+func globStarts(root string, alts []string) []string {
+	// A link as root is not followed by the walk, so nothing below it is.
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		return []string{root}
+	}
+	var starts []string
+	for _, alt := range alts {
+		if strings.ContainsAny(alt, "{}") {
+			// An unmatched brace fails at the first file of the whole walk.
+			return []string{root}
+		}
+		parts := strings.Split(strings.ReplaceAll(alt, `\`, "/"), "/")
+		start := root
+		for _, name := range parts[:len(parts)-1] {
+			if !walkEnters(start, name) {
+				break
+			}
+			start = filepath.Join(start, name)
+		}
+		if start == root {
+			return []string{root}
+		}
+		starts = append(starts, start)
+	}
+	walkOrder := func(p string) string { return strings.ReplaceAll(p, string(filepath.Separator), "\x00") }
+	sort.Slice(starts, func(i, j int) bool { return walkOrder(starts[i]) < walkOrder(starts[j]) })
+	kept := starts[:1]
+	for _, s := range starts[1:] {
+		if last := kept[len(kept)-1]; s != last && !strings.HasPrefix(s, last+string(filepath.Separator)) {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
+
+// walkEnters reports whether a walk of dir descends into the literal pattern
+// segment name: dir lists a real directory (not a link) spelled exactly name,
+// so a case-insensitive or short-name lookup never stands in for the
+// case-sensitive match, and skipSearchDir does not skip it.
+func walkEnters(dir, name string) bool {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "*?[]") {
+		return false
+	}
+	if _, skip := searchSkipDirs[name]; skip {
+		return false
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	entries, _ := f.ReadDir(-1)
+	for _, e := range entries {
+		if e.Name() == name {
+			return e.IsDir()
+		}
+	}
+	return false
+}
+
 func pathMatch(pattern, rel string) (bool, error) {
 	pattern = strings.ReplaceAll(pattern, `\`, "/")
 	rel = strings.ReplaceAll(rel, `\`, "/")
@@ -294,18 +384,23 @@ func pathMatch(pattern, rel string) (bool, error) {
 	}
 	parts, names := strings.Split(pattern, "/"), strings.Split(rel, "/")
 	type state struct{ i, j int }
-	seen := map[state]bool{}
+	var seen map[state]bool
 	var match func(int, int) (bool, error)
 	match = func(i, j int) (bool, error) {
-		key := state{i, j}
-		if seen[key] {
-			return false, nil
-		}
-		seen[key] = true
 		if i == len(parts) {
 			return j == len(names), nil
 		}
 		if parts[i] == "**" {
+			// Only ** branches; remembering where they failed keeps the
+			// match polynomial, and a pattern without ** allocates nothing.
+			key := state{i, j}
+			if seen[key] {
+				return false, nil
+			}
+			if seen == nil {
+				seen = map[state]bool{}
+			}
+			seen[key] = true
 			if ok, err := match(i+1, j); ok || err != nil {
 				return ok, err
 			}
@@ -407,141 +502,294 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 			root, include = candidate, ""
 		}
 	}
+	var includeAlts []string
 	if include != "" {
 		if _, err := pathMatch(include, ""); err != nil {
 			return "", err
 		}
+		if includeAlts, err = braceAlternatives(include); err != nil {
+			return "", err
+		}
 	}
-	rootClean := filepath.Clean(root)
-	var b strings.Builder
-	n := 0
-	walkErr := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if opt.limit.reached() {
-			return errSearchStopped
-		}
-		if err != nil {
-			return walkError(root, p, err)
-		}
-		if d.IsDir() {
-			if skipSearchDir(root, p, d) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		// Links are not followed during a walk (rg does the same), but a
-		// symlink named as the search root itself is searched.
-		isRoot := filepath.Clean(p) == rootClean
-		if d.Type()&os.ModeSymlink != 0 && !isRoot {
-			return nil
-		}
-		if include != "" {
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
-				return err
-			}
-			if rel == "." {
-				rel = d.Name()
-			}
-			ok, err := matchAny(include, filepath.ToSlash(rel))
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil
-			}
-		}
-		info, err := d.Info()
-		if isRoot {
-			info, err = os.Stat(p)
-		}
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		// Only an unfiltered directory walk skips large files. A file named
-		// as root or selected by include is searched up to the edit ceiling
-		// (a RAM guard), matching the Linux rg path.
-		limit := int64(1 << 20)
-		if include != "" || isRoot {
-			limit = editFileMax
-		}
-		if info.Size() > limit {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil
-		}
-		if data = decodeUTF16(data); !utf8.Valid(data) {
-			return nil
-		}
-		lines := strings.Split(string(data), "\n")
-		switch opt.mode {
-		case "files", "count":
-			c := 0
-			for _, line := range lines {
-				if re.MatchString(strings.TrimSuffix(line, "\r")) {
-					c++
-					if opt.mode == "files" {
-						break
+	scan := grepScan{re: re, literal: []byte(requiredLiteral(pattern)), opt: opt, maxMatches: maxMatches,
+		big: make(chan struct{}, 1), stop: make(chan struct{})}
+	queue := make(chan *grepFile, 64)
+	files := make(chan *grepFile)
+	var workers sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), 8) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for f := range files {
+				select {
+				case <-scan.stop:
+				default:
+					if opt.limit.reached() {
+						f.err = errSearchStopped
+					} else {
+						f.hits = scan.hits(f.path, f.max)
 					}
 				}
+				close(f.done)
 			}
-			if c > 0 {
-				if opt.mode == "files" {
-					fmt.Fprintf(&b, "%s\n", p)
-				} else {
-					fmt.Fprintf(&b, "%s:%d\n", p, c)
+		}()
+	}
+	rootClean := filepath.Clean(root)
+	go func() {
+		defer close(queue)
+		defer close(files)
+		walkErr := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if opt.limit.reached() {
+				return errSearchStopped
+			}
+			if err != nil {
+				return walkError(root, p, err)
+			}
+			if d.IsDir() {
+				if skipSearchDir(root, p, d) {
+					return filepath.SkipDir
 				}
-				n++
+				return nil
 			}
-			if n >= maxMatches || b.Len() >= 65536 {
+			// Links are not followed during a walk (rg does the same), but a
+			// symlink named as the search root itself is searched.
+			isRoot := filepath.Clean(p) == rootClean
+			if d.Type()&os.ModeSymlink != 0 && !isRoot {
+				return nil
+			}
+			if include != "" {
+				rel, err := filepath.Rel(root, p)
+				if err != nil {
+					return err
+				}
+				if rel == "." {
+					rel = d.Name()
+				}
+				ok, err := matchAlternatives(includeAlts, filepath.ToSlash(rel))
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return nil
+				}
+			}
+			if isRoot {
+				if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+					return nil
+				}
+			} else if !d.Type().IsRegular() {
+				return nil
+			}
+			// Only an unfiltered directory walk skips large files. A file named
+			// as root or selected by include is searched up to the edit ceiling
+			// (a RAM guard), matching the Linux rg path.
+			limit := int64(grepWalkFileMax)
+			if include != "" || isRoot {
+				limit = editFileMax
+			}
+			f := &grepFile{path: p, max: limit, done: make(chan struct{})}
+			select {
+			case queue <- f:
+			case <-scan.stop:
+				return io.EOF
+			}
+			select {
+			case files <- f:
+			case <-scan.stop:
 				return io.EOF
 			}
 			return nil
+		})
+		if walkErr != nil && walkErr != io.EOF {
+			f := &grepFile{err: walkErr, done: make(chan struct{})}
+			close(f.done)
+			select {
+			case queue <- f:
+			case <-scan.stop:
+			}
 		}
-		lastPrinted := -1
-		for i, line := range lines {
-			if !re.MatchString(strings.TrimSuffix(line, "\r")) {
-				continue
-			}
-			lo, hi := i-opt.context, i+opt.context
-			if lo < 0 {
-				lo = 0
-			}
-			if hi >= len(lines) {
-				hi = len(lines) - 1
-			}
-			if lastPrinted >= 0 && lo > lastPrinted+1 && opt.context > 0 {
-				b.WriteString("--\n")
-			}
-			if lo <= lastPrinted {
-				lo = lastPrinted + 1
-			}
-			for k := lo; k <= hi; k++ {
-				sep := "-"
-				if k == i || (k > i && re.MatchString(strings.TrimSuffix(lines[k], "\r"))) {
-					sep = ":"
-				}
-				if k > i && sep == ":" {
-					// a later match inside this window is printed by its own turn
-					hi = k - 1
-					break
-				}
-				fmt.Fprintf(&b, "%s%s%d%s%s\n", p, sep, k+1, sep, clipSearchLine(strings.TrimSuffix(lines[k], "\r")))
-				lastPrinted = k
-			}
+	}()
+	defer func() {
+		close(scan.stop)
+		for range queue {
+		}
+		workers.Wait()
+	}()
+	var b strings.Builder
+	n := 0
+	for f := range queue {
+		<-f.done
+		if f.err == errSearchStopped {
+			return b.String(), errSearchStopped
+		}
+		if f.err != nil {
+			return "", f.err
+		}
+		for _, hit := range f.hits {
+			b.WriteString(hit)
 			n++
 			if n >= maxMatches || b.Len() >= 65536 {
-				return io.EOF
+				return b.String(), nil
 			}
 		}
-		return nil
-	})
-	if walkErr == errSearchStopped {
-		return b.String(), errSearchStopped
-	}
-	if walkErr != nil && walkErr != io.EOF {
-		return "", walkErr
 	}
 	return b.String(), nil
+}
+
+// grepWalkFileMax: an unfiltered directory walk skips larger files.
+const grepWalkFileMax = 1 << 20
+
+// grepFile is one file of a grep walk. Workers search files in parallel; the
+// walk prints their hits in walk order, so the output and its caps stay those
+// of a serial walk.
+type grepFile struct {
+	path string
+	max  int64 // size ceiling
+	hits []string
+	err  error // the walk ends here: errSearchStopped or a walk error
+	done chan struct{}
+}
+
+// grepScan is what every file of one grep walk is searched with.
+type grepScan struct {
+	re         *regexp.Regexp
+	literal    []byte // a file without it has no matching line
+	opt        grepOpts
+	maxMatches int
+	big        chan struct{} // one file over grepWalkFileMax in memory at a time
+	stop       chan struct{}
+}
+
+// hits searches one file and returns what the walk prints for it: one entry
+// per match, or one for the file in files and count modes. It stops at
+// maxMatches entries or 64 KiB, past which the walk prints nothing more.
+func (s *grepScan) hits(p string, max int64) []string {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > max {
+		f.Close()
+		return nil
+	}
+	if info.Size() > grepWalkFileMax {
+		select {
+		case s.big <- struct{}{}:
+			defer func() { <-s.big }()
+		case <-s.stop:
+			f.Close()
+			return nil
+		}
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, info.Size()+bytes.MinRead))
+	_, err = buf.ReadFrom(f)
+	f.Close()
+	if err != nil {
+		return nil
+	}
+	data := decodeUTF16(buf.Bytes())
+	if !utf8.Valid(data) || !bytes.Contains(data, s.literal) {
+		return nil
+	}
+	lines := strings.Split(string(data), "\n")
+	var b strings.Builder
+	var hits []string
+	switch s.opt.mode {
+	case "files", "count":
+		c := 0
+		for _, line := range lines {
+			if s.re.MatchString(strings.TrimSuffix(line, "\r")) {
+				c++
+				if s.opt.mode == "files" {
+					break
+				}
+			}
+		}
+		if c > 0 {
+			if s.opt.mode == "files" {
+				fmt.Fprintf(&b, "%s\n", p)
+			} else {
+				fmt.Fprintf(&b, "%s:%d\n", p, c)
+			}
+			hits = append(hits, b.String())
+		}
+		return hits
+	}
+	size := 0
+	lastPrinted := -1
+	for i, line := range lines {
+		if !s.re.MatchString(strings.TrimSuffix(line, "\r")) {
+			continue
+		}
+		lo, hi := i-s.opt.context, i+s.opt.context
+		if lo < 0 {
+			lo = 0
+		}
+		if hi >= len(lines) {
+			hi = len(lines) - 1
+		}
+		if lastPrinted >= 0 && lo > lastPrinted+1 && s.opt.context > 0 {
+			b.WriteString("--\n")
+		}
+		if lo <= lastPrinted {
+			lo = lastPrinted + 1
+		}
+		for k := lo; k <= hi; k++ {
+			sep := "-"
+			if k == i || (k > i && s.re.MatchString(strings.TrimSuffix(lines[k], "\r"))) {
+				sep = ":"
+			}
+			if k > i && sep == ":" {
+				// a later match inside this window is printed by its own turn
+				hi = k - 1
+				break
+			}
+			fmt.Fprintf(&b, "%s%s%d%s%s\n", p, sep, k+1, sep, clipSearchLine(strings.TrimSuffix(lines[k], "\r")))
+			lastPrinted = k
+		}
+		hits = append(hits, b.String())
+		size += b.Len()
+		b.Reset()
+		if len(hits) >= s.maxMatches || size >= 65536 {
+			break
+		}
+	}
+	return hits
+}
+
+// requiredLiteral returns text that every match of pattern contains (the
+// longest case-sensitive literal its top-level sequence demands), or "". A
+// match lies inside one line, so a file without that text has no matching
+// line whatever the anchors, line endings or flags, and is skipped unsplit.
+func requiredLiteral(pattern string) string {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return ""
+	}
+	return literalIn(re)
+}
+
+func literalIn(re *syntax.Regexp) string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		if re.Flags&syntax.FoldCase == 0 {
+			return string(re.Rune)
+		}
+	case syntax.OpCapture, syntax.OpPlus:
+		return literalIn(re.Sub[0])
+	case syntax.OpRepeat:
+		if re.Min > 0 {
+			return literalIn(re.Sub[0])
+		}
+	case syntax.OpConcat:
+		best := ""
+		for _, sub := range re.Sub {
+			if s := literalIn(sub); len(s) > len(best) {
+				best = s
+			}
+		}
+		return best
+	}
+	return ""
 }
