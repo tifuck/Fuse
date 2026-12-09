@@ -55,14 +55,14 @@ function toolDetailHtml(trace, failed, running) {
     }).join("\n\n");
     if (error && deps.normErr(output) === deps.normErr(error)) output = "";
     const outputLabel = { read_file: "Contents", list_dir: "Entries", grep: "Matches", glob: "Matches", search_replace: "Change result", write_file: "Write result", copy_file: "Copy result", spawn_subagent: "Report", get_subagent_output: "Report", monitor: "Events" }[trace.name] || "Output";
-    const hasResults = Boolean(trace.results?.length) && (deps.isSearchTool(trace.name) || trace.name === "read_url");
+    const hasResults = Boolean(trace.results?.length) && (deps.isSearchTool(trace.name) || trace.name === "fetch_url");
     const diff = ["search_replace", "write_file"].includes(trace.name) && !failed
       ? [trace.preview, trace.output].find((value) => deps.looksLikeDiff(value)) : "";
     const fileBody = trace.name === "write_file" && !failed && !diff
       ? (deps.looksLikeDiff(trace.preview) ? "" : String(trace.preview || "").trim()) : "";
     let shownOutput = !hasResults;
     if (hasResults) {
-      const snippet = trace.name === "read_url" ? String(trace.results[0].snippet || "").trim() : "";
+      const snippet = trace.name === "fetch_url" ? String(trace.results[0].snippet || "").trim() : "";
       sections.push(`<section class="chat-tool-section is-sources" data-tool-section="Sources"><span class="chat-tool-section-label visually-hidden">Sources</span>${deps.webResultsHtml(trace.results)}` +
         (snippet ? `<pre class="chat-tool-out">${deps.escapeHtml(deps.toolText(snippet, 1600))}</pre>` : "") + "</section>");
     } else if (diff) {
@@ -151,7 +151,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
     const presentation = deps.toolPresentation(trace, live);
     const { running, interrupted, failed } = presentation;
     const artifact = ["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(trace.name);
-    const read = trace.name === "read_url";
+    const read = trace.name === "fetch_url";
     const search = deps.isSearchTool(trace.name);
     const artifactVerb = { create_artifact: "Create artifact", update_artifact: "Update artifact", edit_artifact: "Edit artifact", read_artifact: "Read artifact" }[trace.name];
     const label = artifact ? `${artifactVerb}: ${trace.title || "artifact"}`

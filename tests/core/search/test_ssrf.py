@@ -1,7 +1,7 @@
 """SSRF guard (app.search.ssrf) as pure functions: host blocking, URL
 cleaning, domain-list parsing and matching, DNS vetting and pinning.
 
-Every outward fetch (read_url, search results, skill downloads, monitors,
+Every outward fetch (fetch_url, search results, skill downloads, monitors,
 SSH hosts) trusts these answers, so the cases aim at inputs that dress a
 private address up as a public one. Contract: an unsafe or malformed input
 is refused ('' / [] / True for "blocked"), never raised.

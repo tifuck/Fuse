@@ -55,14 +55,14 @@ function toolDetailHtml(trace, failed, running) {
     }).join("\n\n");
     if (error && deps.normErr(output) === deps.normErr(error)) output = "";
     const outputLabel = { read_file: "Contents", list_dir: "Entries", grep: "Matches", glob: "Matches", search_replace: "Change result", write_file: "Write result", copy_file: "Copy result", spawn_subagent: "Report", get_subagent_output: "Report", monitor: "Events" }[trace.name] || "Output";
-    const hasResults = Boolean(trace.results?.length) && (deps.isSearchTool(trace.name) || trace.name === "read_url");
+    const hasResults = Boolean(trace.results?.length) && (deps.isSearchTool(trace.name) || trace.name === "fetch_url");
     const diff = ["search_replace", "write_file"].includes(trace.name) && !failed
       ? [trace.preview, trace.output].find((value) => deps.looksLikeDiff(value)) : "";
     const fileBody = trace.name === "write_file" && !failed && !diff
       ? (deps.looksLikeDiff(trace.preview) ? "" : String(trace.preview || "").trim()) : "";
     let shownOutput = !hasResults;
     if (hasResults) {
-      const snippet = trace.name === "read_url" ? String(trace.results[0].snippet || "").trim() : "";
+      const snippet = trace.name === "fetch_url" ? String(trace.results[0].snippet || "").trim() : "";
       sections.push(`<section class="chat-tool-section is-sources" data-tool-section="Sources"><span class="chat-tool-section-label visually-hidden">Sources</span>${deps.webResultsHtml(trace.results)}` +
         (snippet ? `<pre class="chat-tool-out">${deps.escapeHtml(deps.toolText(snippet, 1600))}</pre>` : "") + "</section>");
     } else if (diff) {
@@ -177,7 +177,7 @@ const ROW_ICON_PATHS = {
 const ROW_ICON_KIND = {
     read_file: "read", read_transcript: "read", read_artifact: "read", search_replace: "edit", edit_artifact: "edit",
     write_file: "write", copy_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", list_dir: "list",
-    run_terminal_command: "shell", kill_command: "shell", get_command_output: "wait", monitor: "wait", read_url: "fetch", run_code: "code",
+    run_terminal_command: "shell", kill_command: "shell", get_command_output: "wait", monitor: "wait", fetch_url: "fetch", run_code: "code",
   };
 // Kinds the row draws with the step glyphs the theme already has.
 const ROW_STEP_ICON = {
@@ -234,7 +234,7 @@ function callInput(trace) {
     if (name === "run_terminal_command") return { input: deps.displayCommand(trace), prompt: true, label: "command" };
     if (name === "grep" || name === "glob") return { input: trace.pattern ? `"${trace.pattern}"${trace.path ? ` in ${trace.path}` : ""}` : "", label: "pattern" };
     if (["read_file", "write_file", "search_replace", "list_dir", "copy_file"].includes(name)) return { input: String(trace.path || ""), label: "path" };
-    if (name === "read_url") return { input: String(trace.url || ""), label: "address" };
+    if (name === "fetch_url") return { input: String(trace.url || ""), label: "address" };
     if (deps.isSearchTool(name)) return { input: deps.searchQueries(trace).join("\n"), label: "search" };
     return {};
   }
@@ -248,7 +248,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
     const presentation = deps.toolPresentation(trace, live);
     const { running, interrupted, failed } = presentation;
     const artifact = ["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(trace.name);
-    const read = trace.name === "read_url";
+    const read = trace.name === "fetch_url";
     const search = deps.isSearchTool(trace.name);
     const artifactVerb = { create_artifact: "Create artifact", update_artifact: "Update artifact", edit_artifact: "Edit artifact", read_artifact: "Read artifact" }[trace.name];
     const label = artifact ? `${artifactVerb} · ${trace.title || "artifact"}`
@@ -309,7 +309,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
         // Where: the machine, plus a command's directory.
         inner = callBoxHtml({
           ...input, body: inner, note: stopText ? stopNote(stopText) : "", bad: failed || dotState === "error", stop: Boolean(stopText),
-          host: trace.name === "read_url" || deps.isSearchTool(trace.name) ? "" : trace.host || "", cwd: trace.name === "run_terminal_command" ? trace.cwd || "" : "",
+          host: trace.name === "fetch_url" || deps.isSearchTool(trace.name) ? "" : trace.host || "", cwd: trace.name === "run_terminal_command" ? trace.cwd || "" : "",
         });
       }
       if (opts.part === "body") return inner;

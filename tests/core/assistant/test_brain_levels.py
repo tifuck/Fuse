@@ -93,7 +93,7 @@ def test_a_turn_gets_the_assistant_prompt_tools_and_board(adb):
     system = body["messages"][0]["content"]
     assert "the user's personal assistant" in system and "see: you can list chats" in system
     names = {tool["function"]["name"] for tool in body.get("tools") or []}
-    assert names - {"web_search", "read_url"} == {"list_work", "find_chat", *ANY}
+    assert names - {"web_search", "fetch_url"} == {"list_work", "find_chat", *ANY}
     tail = body["messages"][-1]["content"]
     assert "Board: 1 waiting on the user" in tail and target in tail
     assert "Board:" not in system

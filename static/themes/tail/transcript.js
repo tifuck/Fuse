@@ -370,10 +370,10 @@ function updateAssistant(article, msg, live) {
     article.hidden = !hasOutput;
     const sourceMap = new Map();
     traces.forEach((trace) => {
-      const rows = trace.results || (trace.name === "read_url" && trace.status === "done" && trace.url ? [{ url: trace.url, status: "read" }] : []);
+      const rows = trace.results || (trace.name === "fetch_url" && trace.status === "done" && trace.url ? [{ url: trace.url, status: "read" }] : []);
       rows.filter((row) => /^https?:/i.test(deps.safeUrl(row.url))).forEach((row) => {
         const prior = sourceMap.get(row.url) || {};
-        sourceMap.set(row.url, { ...prior, ...row, status: prior.status === "read" || row.status === "read" || trace.name === "read_url" ? "read" : "found" });
+        sourceMap.set(row.url, { ...prior, ...row, status: prior.status === "read" || row.status === "read" || trace.name === "fetch_url" ? "read" : "found" });
       });
     });
     const content = String(msg.content || "");

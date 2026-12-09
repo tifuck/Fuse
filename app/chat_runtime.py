@@ -613,7 +613,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         if "tools" not in raw:
             tools = parse_tool_names(thread.get("tools"))
     if not web_available:
-        tools = [name for name in tools if name not in ("web_search", "read_url")]
+        tools = [name for name in tools if name not in ("web_search", "fetch_url")]
     if isinstance(raw.get("thread_context"), str):
         thread_context = _clip(raw.get("thread_context"), chats.CONTEXT_MAX)
     project_session = bool(agent.get("project_session")) or bool(thread and thread.get("kind") == "project")

@@ -479,7 +479,7 @@ def estimate_messages(messages: list | None) -> int:
 
 _TOOL_FAMILY = {
     "web_search": "web search",
-    "read_url": "web search",
+    "fetch_url": "web search",
     "run_terminal_command": "shell",
     "get_command_output": "shell",
     "kill_command": "shell",

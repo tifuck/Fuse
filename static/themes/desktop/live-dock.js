@@ -496,7 +496,7 @@ function currentActivity(msg, groups, live) {
       if (deps.isSearchTool(current.name)) {
         phase = "searching";
         label = ("searching");
-      } else if (current.name === "read_url") {
+      } else if (current.name === "fetch_url") {
         phase = "reading";
         label = ("fetching");
       } else if (["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(current.name)) {

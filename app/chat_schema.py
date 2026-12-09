@@ -13,7 +13,7 @@ import re
 import secrets
 from uuid import uuid4
 
-from .chat_tools import AVAILABLE, DEFAULT_TOOLS, parse_tool_names
+from .chat_tools import _RENAMED, AVAILABLE, DEFAULT_TOOLS, parse_tool_names
 from .config import settings
 from .search.providers.base import source_id
 
@@ -304,7 +304,7 @@ def web_evidence_digest(messages: list[dict]) -> str:
         for msg in messages or []
         if isinstance(msg, dict) and msg.get("role") == "assistant"
         for trace in (msg.get("tools") or [])
-        if isinstance(trace, dict) and trace.get("name") in ("web_search", "read_url")
+        if isinstance(trace, dict) and trace.get("name") in ("web_search", "fetch_url")
     ]
     if not traces:
         return ""
@@ -333,7 +333,7 @@ def web_evidence_digest(messages: list[dict]) -> str:
         calls.append(call[:WEB_EVIDENCE_LINE_CHARS])
 
         rows = trace.get("results") if isinstance(trace.get("results"), list) else []
-        if name == "read_url" and not rows and trace.get("url"):
+        if name == "fetch_url" and not rows and trace.get("url"):
             rows = [{"url": trace.get("url"), "title": "", "snippet": ""}]
         for row in reversed(rows):
             if not isinstance(row, dict):
@@ -390,7 +390,7 @@ def worklog_digest(msg: dict) -> str:
         for t in (msg.get("tools") or [])
         if isinstance(t, dict)
         and t.get("name")
-        and t.get("name") not in ("fuse-steer", "web_search", "read_url")
+        and t.get("name") not in ("fuse-steer", "web_search", "fetch_url")
     ]
     if not traces:
         return ""
@@ -1064,10 +1064,10 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "question", "options", "ends_turn",
         }:
             raise ChatValidationError(f"{field}[{index}] contains unsupported fields")
-        name = item.get("name")
+        name = _RENAMED.get(item.get("name"), item.get("name"))
         if name not in (
             "web_search",
-            "read_url",
+            "fetch_url",
             "create_artifact",
             "update_artifact",
             "read_artifact",

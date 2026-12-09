@@ -52,7 +52,7 @@ def test_the_prompt_says_which_tools_code_can_call():
     assert only.count("always needs approval: write the script to a file in `<tmp>`") == 1
     # The helpers it names are the ones this agent can use.
     assert "write_file, search_replace, run_terminal_command and copy_file are async functions" in only
-    assert "run_terminal_command, copy_file, web_search, read_url, spawn_subagent and get_subagent_output are async functions" in mixed
+    assert "run_terminal_command, copy_file, web_search, fetch_url, spawn_subagent and get_subagent_output are async functions" in mixed
 
 
 def test_run_code_declares_web_and_subagent_helpers_only_where_they_work():
@@ -63,7 +63,7 @@ def test_run_code_declares_web_and_subagent_helpers_only_where_they_work():
         full, bare, web = desc(), desc(web=False, spawn=False), desc(spawn=False)
         assert "spawn_subagent" in full and "web_search" in full
         assert "spawn_subagent" not in bare and "web_search" not in bare and "Also: ." not in bare
-        assert "web_search and read_url, as those tools" in web and "spawn_subagent" not in web
+        assert "web_search and fetch_url, as those tools" in web and "spawn_subagent" not in web
     plan = code_mode.schema_for(False, "plan", web=False)["function"]["description"]
     assert "web_search" not in plan and "Also: file(path)" in plan
 
