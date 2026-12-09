@@ -1021,9 +1021,9 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
         return None
     from . import hosts
     result = chats._view(row, include_messages=True, coding=bool(hosts.settings_for(user_id, conn).get("agent_coding")), conn=conn)
+    # active_parent_thread (generated, unique) is set exactly on live root runs.
     run = run_view(conn.execute(
-        f"""SELECT {RUN_COLUMNS} FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')
-           AND parent_run_id IS NULL""",
+        f"SELECT {RUN_COLUMNS} FROM chat_runs WHERE active_parent_thread=? AND user_id=?",
         (thread_id, user_id),
     ).fetchone())
     result["run"] = run
