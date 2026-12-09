@@ -13,6 +13,7 @@ import threading
 import time
 from collections import OrderedDict
 from .providers import registry
+from .providers.spec import CATALOG_TTL
 from dataclasses import dataclass
 
 from .config import settings
@@ -85,7 +86,10 @@ _WINDOW_CACHE: dict[tuple[str, str], tuple[float, int]] = {}
 # Per-source learned windows behind each (type, model) entry: two sources of
 # one type can serve the same model name with different n_ctx.
 _WINDOW_SOURCES: dict[tuple[str, str], dict[int, tuple[float, int]]] = {}
-_WINDOW_TTL = 600.0
+# As long as the source catalogs that learn windows (llama n_ctx, Ollama,
+# endpoints): a cached catalog is not fetched again, so a shorter TTL dropped
+# the learned window to the type default until the next fetch.
+_WINDOW_TTL = CATALOG_TTL
 
 @dataclass(frozen=True)
 class CompactionConfig:

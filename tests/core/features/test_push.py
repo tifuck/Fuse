@@ -7,6 +7,8 @@ in front of the user, and the cap evicts the device longest unseen."""
 import base64
 import io
 import json
+import logging
+import threading
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -235,6 +237,19 @@ def test_payloads_are_redacted_and_storage_errors_never_escape(fresh_db):
     with patch.object(push, "ready", return_value=False), patch.object(push, "_send_one") as send:
         assert run_async(push.notify_user(uid, {"title": "t"})) == 0
     send.assert_not_called()
+
+
+def test_a_push_not_sent_in_time_is_dropped_with_a_warning(fresh_db, monkeypatch, caplog):
+    uid = quick_user()
+    subscribe(uid, "phone")
+    release = threading.Event()
+    monkeypatch.setattr(push, "SEND_WAIT_S", 0.05)
+    with patch.object(push, "ready", return_value=True), \
+            patch.object(push, "_send_one", side_effect=lambda row, payload: release.wait(5)), \
+            caplog.at_level(logging.WARNING, logger="app.push"):
+        assert run_async(push.notify_user(uid, {"title": "t"})) == 0
+    release.set()
+    assert "Web push dropped for " + FCM + "phone" in caplog.text
 
 
 def test_no_push_goes_out_while_a_page_is_in_front_of_the_user(fresh_db, monkeypatch):

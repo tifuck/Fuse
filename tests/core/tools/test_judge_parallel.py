@@ -299,6 +299,24 @@ def test_jev_verdicts_are_logged_too(verdict_log, wire, monkeypatch):
     assert "script" not in wire.remote[0]["state"]["action"]  # a script's text never leaves the network
 
 
+def test_a_full_jev_gate_is_the_users_card(verdict_log, wire, monkeypatch, caplog):
+    uid = quick_user()
+    _, tid = new_thread(uid)
+    monkeypatch.setattr(openrouter, "user_has_openrouter", lambda user_id: True)
+    monkeypatch.setattr(openrouter, "pick_key_for", lambda user_id, source_id=None: ({}, {}, "sk-or-test", "user"))
+    monkeypatch.setattr(jev, "QUEUE_S", 0.01)
+
+    async def full():
+        gate = jev._gate()
+        for _ in range(jev.GATE_CONCURRENCY):
+            await gate.acquire()  # every slot is busy with other users' judgements
+        return await asyncio.wait_for(jev.judge(uid, tid, dict(ACTION)), 10)
+
+    with caplog.at_level(logging.WARNING, logger="app.jev"):
+        assert asyncio.run(full()) is None
+    assert wire.remote == [] and "no free slot" in caplog.text
+
+
 def test_old_verdicts_are_pruned(user):
     for created in ("2000-01-01T00:00:00Z", db.now()):
         db.execute("INSERT INTO judge_verdicts (user_id, thread_id, created_at, judge, target, reasons, verdict,"

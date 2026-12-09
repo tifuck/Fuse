@@ -40,8 +40,8 @@ TIMEOUT_S = 2.0
 # reviews. The local judge takes its count from its settings ('slots').
 GATE_CONCURRENCY = 4
 MAX_SLOTS = 16
-# What one local judgement may spend waiting for a slot, retry and second
-# opinion included; out of it, the user's card decides.
+# What one judgement may spend waiting for a slot (a local one's retry and
+# second opinion included); out of it, the user's card decides.
 QUEUE_S = 3.0
 # kind -> (loop, slots, semaphore): rebuilt for a new event loop (one bound to
 # an ended loop would fail) and when the admin changes the slot count.
@@ -625,7 +625,11 @@ async def evaluate(user_id: int, state: dict, questions: dict | None = None, tim
             "questions": questions or QUESTIONS,
         }
         timeout_s = max(0.4, min(float(timeout), 2.0))
-        async with _gate():
+        gate = _gate()
+        if not await _acquire(gate, _Budget(QUEUE_S)):
+            logger.warning("Jev: no free slot within %.1f s", QUEUE_S)
+            return _Verdict(None, "jev", MODEL)
+        try:
             if getattr(chat_runs_mod, "_stopping", False):
                 return _Verdict(None, "jev", MODEL)
             client = http_pool.client(TIMEOUT_S)
@@ -634,6 +638,8 @@ async def evaluate(user_id: int, state: dict, questions: dict | None = None, tim
                             timeout=httpx.Timeout(timeout_s, connect=min(0.8, timeout_s))),
                 timeout=timeout_s + 0.2,
             )
+        finally:
+            gate.release()
         if response.status_code != 200:
             logger.warning("Jev HTTP %s body=%s", response.status_code, (response.text or "")[:300])
             return _Verdict(None, "jev", MODEL)

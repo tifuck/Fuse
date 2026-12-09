@@ -1,12 +1,13 @@
 """Transcript images: stored once per thread as a reference, back inline only
 for their owner, copied on fork, and gone with the thread."""
+import asyncio
 import json
 
 import pytest
 
-from app import chat_images, chat_store, chats, db
+from app import api, chat_images, chat_store, chats, db
 
-from tests.core.helpers import make_user
+from tests.core.helpers import make_user, wait_until_async
 
 from ._support import image_attachment, image_url, pk
 
@@ -109,3 +110,35 @@ def test_deleting_the_thread_deletes_its_images(fresh_db_fk):
     assert _image_rows(thread_pk) == []
     assert db.fetchone("SELECT COUNT(*) AS n FROM chat_images WHERE user_id=?", (uid,))["n"] == 0
     assert chat_images.resolve(uid, ref) is None
+
+
+def test_requests_hold_their_rehydrated_image_data_within_one_budget_in_turn():
+    budget = api._CharBudget(10)
+    held = []
+
+    async def request(name, chars, done):
+        async with budget.hold(chars):
+            held.append(name)
+            await done.wait()
+
+    async def body():
+        done = {name: asyncio.Event() for name in "abcd"}
+        tasks = {"a": asyncio.create_task(request("a", 6, done["a"]))}
+        await wait_until_async(lambda: held == ["a"])
+        # b is over the whole budget: it waits to run alone; c and d would fit, but wait their turn.
+        for name, chars in (("b", 50), ("c", 1), ("d", 2)):
+            tasks[name] = asyncio.create_task(request(name, chars, done[name]))
+        await asyncio.sleep(0.01)
+        assert held == ["a"] and budget.used == 6
+        tasks["d"].cancel()  # gave up while waiting: takes nothing
+        done["a"].set()
+        await wait_until_async(lambda: held == ["a", "b"])
+        assert budget.used == 10
+        done["b"].set()
+        await wait_until_async(lambda: held == ["a", "b", "c"])
+        done["c"].set()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        return budget.used, len(budget._queue)
+
+    assert asyncio.run(body()) == (0, 0)
+    assert api._rehydrated.limit == api._REHYDRATED_CHARS

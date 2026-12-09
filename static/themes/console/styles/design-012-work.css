@@ -178,9 +178,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-sum { display: block; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-model { display: none; }
 }
-/* Touch: rows and their stop buttons a finger's size. */
+/* Touch: main (it folds the tree and leads back) and the stop buttons a
+   finger's size; subagent and command rows keep the desktop pitch so the
+   tree's glyphs nearly meet. */
 @media (pointer: coarse) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work { --work-row: max(var(--console-row), 1.5rem); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work { --work-main: max(var(--console-row), 1.5rem); }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) { --work-act: 2.5rem; }
 }
 /* An opened background command: its output under its row (never inside the

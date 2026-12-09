@@ -1576,7 +1576,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
                         catalog = await asyncio.to_thread(cached_catalog, user["id"])
                     resolved_window = context_meter.window_for(upstream or model, src_type, catalog=catalog)
-                if not window_override and src_type != "explabs":
+                # These sources learn their real windows from the server; a
+                # guess stored here would stand in for it.
+                if not window_override and src_type not in ("explabs", "llama", "ollama", "endpoint"):
                     context_meter.remember_window(src_type, model, resolved_window)
                 msg = api._error_message(result.body) if result.status != 200 else ""
                 if result.status != 400:

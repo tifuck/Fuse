@@ -34,12 +34,16 @@ FRAME_BYTES = 32 * 1024
 HIGH_WATER = 512 * 1024
 LOW_WATER = 128 * 1024
 # A socket whose queue still grows past this (a connector ignoring its
-# window) is dropped; the browser reconnects and replays the ring.
-QUEUE_LIMIT = 4 * 1024 * 1024
+# window, a browser that stopped reading) is dropped; the browser reconnects
+# and replays the ring. Within the window a queue holds at most the ring's
+# replay and one window of output.
+QUEUE_LIMIT = 1024 * 1024
 DETACH_SECONDS = 600.0
 ENDED_SECONDS = 60.0
 MAX_PER_USER = 8
 MAX_PER_HOST = 4
+# Open on this server, every account's together.
+MAX_SESSIONS = 256
 LINUX_SHELLS = (("login", "Login shell"),)
 WINDOWS_SHELLS = (("powershell", "PowerShell"), ("cmd", "Command Prompt"), ("pwsh", "PowerShell 7"))
 _SELF_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
@@ -502,6 +506,8 @@ async def open_session(user_id: int, login: str, *, host_id=None, thread_id=None
             raise TerminalError("machine is offline", 409)
         if not agent_hub.has_cap(uid, int(row["id"]), "pty"):
             raise TerminalError(agent_hub.PTY_UPDATE, 409)
+    if sum(1 for s in _sessions.values() if s.alive) >= MAX_SESSIONS:
+        raise TerminalError(f"terminal limit reached ({MAX_SESSIONS} open terminals on this server)", 429)
     live = [s for s in _sessions.values() if s.uid == uid and s.alive]
     if len(live) >= MAX_PER_USER:
         raise TerminalError(f"terminal limit reached ({MAX_PER_USER} open terminals)", 429)

@@ -241,7 +241,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
     inset: auto 0 0 !important;
     z-index: 68;
     width: auto;
-    max-width: none;
+    max-width: none !important;
     max-height: calc(var(--vv-height, 100dvh) - 3rem) !important;
     padding: 0 1rem calc(0.9rem + var(--safe-bottom, 0px));
     border: 0;
