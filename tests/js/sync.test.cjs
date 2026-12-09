@@ -268,6 +268,22 @@ test('a turn still being sent from this view takes its run events from its reply
   assert.equal(calls.reconcile, 1, 'with no send in flight the chat is read');
 });
 
+test('a compaction in flight follows the server: its start and end, and an unchanged read', async () => {
+  baseState({ cursor: 10, viewCursor: 10, compacting: false, loadEpoch: 0 });
+  const calls = {};
+  const stream = makeStream(calls, {}, { ui: stub({ syncLiveDock: () => { calls.dock = (calls.dock || 0) + 1; } }) });
+  await stream.receiveEvent({ id: 11, type: 'compaction.running', thread_id: 'other', payload: { compacting: true } });
+  assert.equal(S.compacting, false, 'another chat\'s compaction');
+  await stream.receiveEvent({ id: 12, type: 'compaction.running', thread_id: 't', payload: { compacting: true } });
+  assert.equal(S.compacting, true);
+  assert.equal(calls.dock, 1, 'the status line shows it');
+  await stream.receiveEvent({ id: 13, type: 'compaction.running', thread_id: 't', payload: { compacting: false } });
+  assert.equal(S.compacting, false);
+  const apply = createApply(deps({ net: stub({ api: async () => ({ unchanged: true, compacting: true }), unpackThread: (data) => data, queuedParam: () => '' }) }));
+  await apply.reconcileThread();
+  assert.equal(S.compacting, true, 'a read of an unchanged chat still says one is running');
+});
+
 test('events resent by a gap replay fire only the open thread\'s run updates', async () => {
   baseState({ messages: [{ id: 'm', role: 'assistant', content: '' }], cursor: 40, viewCursor: 40, replayedThrough: 90,
     activeRun: { id: 'r', message_id: 'm', status: 'running' } });
