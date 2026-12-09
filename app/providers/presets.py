@@ -51,6 +51,7 @@ class KeyedPreset:
     catalog: str = "/models"
     id_strip: str = ""  # drop this prefix from catalog ids (Gemini "models/")
     hide: str = ""  # regex of catalog ids that are not chat models
+    types: tuple[str, ...] = ()  # catalog "type" values that are chat models; empty: any
     # (model id regex, levels) pairs, first match wins. No match: Fuse sends
     # no reasoning_effort and the picker offers none.
     efforts: tuple[tuple[str, tuple[str, ...]], ...] = ()
@@ -106,7 +107,7 @@ PRESETS: tuple[KeyedPreset, ...] = (
     KeyedPreset("opencode_zen", "OpenCode Zen", base_url="https://opencode.ai/inference/openai/v1", group="aggregator",
                 key_url="https://opencode.ai/auth"),
     KeyedPreset("opencode_go", "OpenCode Go", base_url="https://opencode.ai/inference/go/openai/v1",
-                catalog="https://opencode.ai/inference/go/v1/models", group="subscription",
+                catalog="https://opencode.ai/inference/go/v1/models", group="subscription", types=("chat",),
                 headers=(("User-Agent", "fuse/1.0"),), session_header="x-opencode-session",
                 usage="https://opencode.ai/inference/go/v1/usage", key_url="https://opencode.ai/auth"),
     KeyedPreset("openai_api", "OpenAI API", base_url="https://api.openai.com/v1", prefix="openai/", vendor="chatgpt",

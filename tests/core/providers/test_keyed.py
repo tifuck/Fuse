@@ -137,6 +137,24 @@ def test_opencode_go_gets_the_chats_session_and_reads_plan_usage_with_the_key(fr
     assert keyed.parse_usage({"type": "error", "error": {"type": "EntitlementError"}}) is None
 
 
+def test_opencode_go_lists_only_chat_models_with_their_catalog_windows(fresh_db, upstream):
+    from app import context_meter
+
+    sid = keyed.ensure_source("opencode_go")
+    uid = quick_user()
+    key(sid, "sk-go-personal", owner=uid)
+    upstream.on("GET", "opencode.ai/inference/go/v1/models", httpx.Response(200, json={"data": [
+        {"id": "deepseek-v4.1-flash", "type": "chat", "limit": {"context": 1000000, "output": 384000}},
+        {"id": "kimi-k3.1-pro", "type": "chat", "limit": {"context": 1048576, "output": 1048576}},
+        {"id": "jev-1.14", "type": "decision", "limit": {"context": 64000}},
+        {"id": "qwen3-embedding-8b", "type": "embedding", "limit": {"context": 32768, "output": 0}}]}))
+
+    assert sorted(asyncio.run(sources.models_union(user_id=uid))) == ["opencode-go/deepseek-v4.1-flash", "opencode-go/kimi-k3.1-pro"]
+    # A chat run looks the window up by the upstream id, the page by the public one.
+    assert context_meter.window_for("opencode-go/deepseek-v4.1-flash", "opencode_go") == 1_000_000
+    assert context_meter.window_for("kimi-k3.1-pro", "opencode_go") == 1_048_576
+
+
 def test_listing_follows_each_users_own_key_and_hides_non_chat_models(fresh_db, upstream):
     sid = keyed.ensure_source("openai_api")
     alice, bob = quick_user("alice@core.test"), quick_user("bob@core.test")
