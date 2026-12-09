@@ -17,35 +17,49 @@ def _cycles(cred):
 
 def test_a_fixed_window_starts_at_zero_and_prices_one_percent(fresh_db):
     uid, cred = account()
+    reading(cred, -1 * H, _week(90.0, reset_minutes=0), invokes=0)
     reading(cred, 1 * H, _week(10.0), invokes=1)
     event(uid, cred, 2 * H, 3_000_000)
     reading(cred, 3 * H, _week(25.0), invokes=2)
     event(uid, cred, 0.5 * H, 1_000_000)
     cycles.build(cred)
-    (cycle,) = _cycles(cred)
+    cycle = _cycles(cred)[-1]
     assert cycle["clean"] == 1 and cycle["pct_clean"] == 25.0 and cycle["cost_clean"] == 4_000_000
     assert views.capacity([cycle])["usd"] == 16.0
 
 
 def test_a_rise_without_fuse_traffic_marks_the_cycle_used_elsewhere(fresh_db):
     uid, cred = account()
+    reading(cred, -1 * H, _week(0.0, reset_minutes=0), invokes=0)
     reading(cred, 1 * H, _week(10.0), invokes=1)
     event(uid, cred, 0.5 * H, 1_000_000)
     reading(cred, 3 * H, _week(30.0), invokes=1)
     cycles.build(cred)
-    (cycle,) = _cycles(cred)
+    cycle = _cycles(cred)[-1]
     assert cycle["clean"] == 0 and cycle["offsite_pct"] == 20.0 and cycle["pct_total"] == 30.0
     assert views.capacity([cycle]) is None
 
 
 def test_requests_without_token_counts_keep_a_cycle_out(fresh_db):
     uid, cred = account()
+    reading(cred, 0.1 * H, _week(0.0), invokes=0)
     event(uid, cred, 0.5 * H, 1_000_000)
     event(uid, cred, 0.6 * H, 0, metered=False)
     reading(cred, 1 * H, _week(10.0), invokes=2)
     cycles.build(cred)
     (cycle,) = _cycles(cred)
     assert cycle["unmetered"] == 1 and cycle["clean"] == 0
+
+
+def test_the_first_cycle_watched_starts_at_its_first_reading_not_at_zero(fresh_db):
+    uid, cred = account()
+    event(uid, cred, 0.5 * H, 1_000_000)
+    reading(cred, 1 * H, _week(60.0), invokes=1)
+    event(uid, cred, 2 * H, 2_000_000)
+    reading(cred, 3 * H, _week(70.0), invokes=2)
+    cycles.build(cred)
+    (cycle,) = _cycles(cred)
+    assert cycle["pct_clean"] == 10.0 and cycle["cost_clean"] == 2_000_000
 
 
 def test_a_rolling_window_counts_one_span_from_a_cold_start(fresh_db):
@@ -65,10 +79,11 @@ def test_a_rolling_window_counts_one_span_from_a_cold_start(fresh_db):
 
 def test_usage_after_a_window_is_full_is_left_out(fresh_db):
     uid, cred = account()
+    reading(cred, -1 * H, _week(0.0, reset_minutes=0), invokes=0)
     event(uid, cred, 0.5 * H, 5_000_000)
     reading(cred, 1 * H, _week(100.0), invokes=1)
     event(uid, cred, 2 * H, 9_000_000)
     reading(cred, 3 * H, _week(100.0), invokes=2)
     cycles.build(cred)
-    (cycle,) = _cycles(cred)
+    cycle = _cycles(cred)[-1]
     assert cycle["pct_clean"] == 100.0 and cycle["cost_clean"] == 5_000_000

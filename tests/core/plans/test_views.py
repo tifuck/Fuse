@@ -10,6 +10,7 @@ from tests.core.usage._support import user
 
 def _measured(uid, cred, cost):
     week = lambda pct: [{"k": "7d", "span": 7 * 86400, "pct": pct, "reset": epoch(7 * 24 * 60)}]
+    reading(cred, -60, [{"k": "7d", "span": 7 * 86400, "pct": 50.0, "reset": epoch(0)}])
     event(uid, cred, 30, cost)
     reading(cred, 60, week(5.0), invokes=1)
     event(uid, cred, 90, cost)

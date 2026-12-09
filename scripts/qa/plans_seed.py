@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Made-up subscription accounts for checking the Plans page on dev.
 
-    ./venv/bin/python -m scripts.qa.plans_seed
+    ./venv/bin/python -m scripts.qa.plans_seed [--reset]
 
 Run from the dev tree after scripts.qa.dev_qa_account. Gives the QA login
 four disabled pool accounts ("QA plans · …", emails on .invalid) with three
@@ -35,13 +35,13 @@ DAYS = 21
 # label, provider, plan name, model, {window: (span s, USD per 100%, rolling)}, tokens per request
 ACCOUNTS = (
     ("QA plans · Claude Max", "claude", "max", "claude-opus-5",
-     {"5h": (5 * 3600, 210.0, False), "7d": (7 * 86400, 930.0, False)}, (60_000, 52_000, 2_400)),
+     {"5h": (5 * 3600, 31.0, False), "7d": (7 * 86400, 124.0, False)}, (240_000, 208_000, 9_600)),
     ("QA plans · Claude Pro", "claude", "pro", "claude-opus-5",
-     {"5h": (5 * 3600, 40.0, False), "7d": (7 * 86400, 150.0, False)}, (40_000, 34_000, 1_500)),
+     {"5h": (5 * 3600, 6.0, False), "7d": (7 * 86400, 20.0, False)}, (40_000, 34_000, 1_500)),
     ("QA plans · Z.AI Pro", "zai", "pro", "glm-5.3",
-     {"5h": (5 * 3600, 130.0, True), "7d": (7 * 86400, 520.0, False)}, (50_000, 44_000, 2_000)),
+     {"5h": (5 * 3600, 2.5, True), "7d": (7 * 86400, 8.0, False)}, (50_000, 44_000, 2_000)),
     ("QA plans · ChatGPT Plus", "chatgpt", "plus", "gpt-6-sol",
-     {"5h": (5 * 3600, 35.0, False), "7d": (7 * 86400, 140.0, False)}, (30_000, 24_000, 1_800)),
+     {"5h": (5 * 3600, 3.0, False), "7d": (7 * 86400, 9.0, False)}, (30_000, 24_000, 1_800)),
 )
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -86,8 +86,11 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
             else:
                 if five_start is None or when >= five_start + timedelta(seconds=span):
                     five_start = None
-                begin = five_start or when
-                reset = (five_start or when) + timedelta(seconds=span)
+                if five_start is None:
+                    # No window open: 0%, no reset time (as Claude and ChatGPT report it).
+                    out.append({"k": k, "span": span, "pct": 0.0, "reset": None})
+                    continue
+                begin, reset = five_start, five_start + timedelta(seconds=span)
             used = sum(usd for t, usd in history if begin < t <= when)
             pct = min(100.0, used * 100 / cap)
             pct = round(pct) if provider in ("zai", "chatgpt") else round(pct, 1)
@@ -106,7 +109,7 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
                 break
             if day == offsite_day and session_hour == 15:
                 # Someone used the account outside Fuse: quota moves, no Fuse request.
-                history.append((at, 60.0))
+                history.append((at, 30.0))
                 reading(at + timedelta(minutes=30))
                 continue
             reading(at - timedelta(minutes=3))
@@ -148,7 +151,7 @@ def _report(cred: int, uid: int) -> None:
 
 
 def main() -> None:
-    from app import db
+    from app import accounts, db
     from app.config import settings
     from app.plan_usage import catalog, cycles
 
@@ -163,6 +166,15 @@ def main() -> None:
         cred = int(row["id"]) if row else _seed_account(user["id"], label, provider, plan, model, windows, tokens)
         if row is None and provider == "zai":
             _report(cred, user["id"])
+        if "--reset" in sys.argv and row is not None:
+            # Only these made-up accounts: their cycles, then the credential
+            # (readings, plan periods and reports go with it). Their usage
+            # events stay, so every usage rollup still matches its events.
+            db.execute("DELETE FROM quota_cycles WHERE credential_id=?", (row["id"],))
+            accounts.delete_credential(int(row["id"]))
+            cred = _seed_account(user["id"], label, provider, plan, model, windows, tokens)
+            if provider == "zai":
+                _report(cred, user["id"])
         built = cycles.build(cred, full=True)
         print(f"{label}: credential {cred}, {built} cycles")
 
