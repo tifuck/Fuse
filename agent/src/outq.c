@@ -23,8 +23,9 @@ void out_wake(void) {
     }
 }
 
-/* Takes ownership of copy (freed on failure). */
-static int out_push(int opcode, unsigned char *copy, size_t n, int reliable) {
+/* Takes ownership of copy (freed on failure). id: the job of a chunk or
+ * result, NULL for other frames. */
+static int out_push(int opcode, unsigned char *copy, size_t n, int reliable, int chunk, const char *id) {
     pthread_mutex_lock(&g_out_mu);
     while (reliable && g_out_n >= OUT_QMAX)
         pthread_cond_wait(&g_out_space, &g_out_mu);
@@ -36,6 +37,9 @@ static int out_push(int opcode, unsigned char *copy, size_t n, int reliable) {
     g_outq[g_out_tail].opcode = opcode;
     g_outq[g_out_tail].data = copy;
     g_outq[g_out_tail].n = n;
+    g_outq[g_out_tail].chunk = chunk;
+    /* A clipped id can only match more chunks: the result waits, never jumps. */
+    snprintf(g_outq[g_out_tail].id, sizeof(g_outq[g_out_tail].id), "%s", id ? id : "");
     g_out_tail = (g_out_tail + 1) % OUT_QMAX;
     g_out_n++;
     pthread_mutex_unlock(&g_out_mu);
@@ -44,42 +48,112 @@ static int out_push(int opcode, unsigned char *copy, size_t n, int reliable) {
 }
 
 int out_push_text(char *s) {
-    return out_push(1, (unsigned char *)s, strlen(s), 1);
+    return out_push(1, (unsigned char *)s, strlen(s), 1, 0, NULL);
 }
 
 int out_enqueue(int opcode, const unsigned char *data, size_t n) {
     unsigned char *copy = malloc(n ? n : 1);
     if (!copy) return -1;
     if (n) memcpy(copy, data, n);
-    return out_push(opcode, copy, n, 0);
+    return out_push(opcode, copy, n, 0, 0, NULL);
+}
+
+/* Under g_out_mu: the frame at queue offset i must wait for the chunks ahead
+ * of it. Chunks keep their order; a result waits behind chunks of its own
+ * job, which the server must get first. */
+static int out_held(int i) {
+    const struct out_frame *f = &g_outq[(g_out_head + i) % OUT_QMAX];
+    if (f->chunk) return 1;
+    if (!f->id[0]) return 0;
+    for (int j = 0; j < i; j++) {
+        const struct out_frame *c = &g_outq[(g_out_head + j) % OUT_QMAX];
+        if (c->chunk && strcmp(c->id, f->id) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Under g_out_mu: queue offsets of the next frames to send, in send order,
+ * at most cap bytes but at least one frame. Frames not held first, then the
+ * rest in queue order; stopping at the first that does not fit keeps both
+ * orders. */
+static int out_pick(int *pick, size_t cap) {
+    char taken[OUT_QMAX] = {0};
+    size_t bytes = 0;
+    int k = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < g_out_n; i++) {
+            if (taken[i] || (pass == 0 && out_held(i))) continue;
+            size_t w = g_outq[(g_out_head + i) % OUT_QMAX].n + WS_HDR_MAX;
+            if (k && bytes + w > cap) return k;
+            pick[k++] = i;
+            taken[i] = 1;
+            bytes += w;
+        }
+    return k;
+}
+
+/* Under g_out_mu: drop the k picked frames, the others keep their order. */
+static void out_drop(const int *pick, int k) {
+    char gone[OUT_QMAX] = {0};
+    int last = 0;
+    for (int j = 0; j < k; j++) {
+        gone[pick[j]] = 1;
+        if (pick[j] > last) last = pick[j];
+    }
+    for (int src = last, dst = last; src >= 0; src--)
+        if (!gone[src]) g_outq[(g_out_head + dst--) % OUT_QMAX] = g_outq[(g_out_head + src) % OUT_QMAX];
+    for (int j = 0; j < k; j++) g_outq[(g_out_head + j) % OUT_QMAX].data = NULL;
+    g_out_head = (g_out_head + k) % OUT_QMAX;
+    g_out_n -= k;
+}
+
+int out_flush_with(int (*send)(void *ctx, const unsigned char *buf, size_t n), void *ctx) {
+    /* Peek, send, pop only on success: a frame whose send fails mid-stream
+     * stays queued and is re-sent whole on the next connection. Partial
+     * bytes went to a dead socket, so the re-send cannot duplicate. Frames
+     * written together fit one TLS record, which arrives whole or not at
+     * all. Bounded per call so the session reads between batches. */
+    static unsigned char small[OUT_COALESCE]; /* network thread only */
+    for (size_t sent = 0; sent < OUT_FLUSH_BUDGET;) {
+        int pick[OUT_QMAX];
+        struct out_frame f[OUT_QMAX];
+        size_t left = OUT_FLUSH_BUDGET - sent, total = 0, len = 0;
+        pthread_mutex_lock(&g_out_mu);
+        int k = out_pick(pick, left < OUT_COALESCE ? left : OUT_COALESCE);
+        for (int j = 0; j < k; j++) {
+            f[j] = g_outq[(g_out_head + pick[j]) % OUT_QMAX];
+            total += f[j].n + WS_HDR_MAX;
+        }
+        pthread_mutex_unlock(&g_out_mu);
+        if (!k) return 0;
+        unsigned char *buf = total <= sizeof(small) ? small : malloc(total);
+        if (!buf) return -1;
+        int rc = 0;
+        for (int j = 0; j < k && rc == 0; j++) {
+            size_t w = ws_frame(f[j].opcode, f[j].data, f[j].n, buf + len);
+            if (!w) rc = -1;
+            len += w;
+        }
+        if (rc == 0) rc = send(ctx, buf, len);
+        if (buf != small) free(buf);
+        if (rc != 0) return -1;
+        pthread_mutex_lock(&g_out_mu);
+        out_drop(pick, k);
+        pthread_cond_broadcast(&g_out_space); /* reliable producers and held streams */
+        pthread_mutex_unlock(&g_out_mu);
+        for (int j = 0; j < k; j++) free(f[j].data);
+        sent += total;
+    }
+    return 0;
+}
+
+static int tls_write_ctx(void *ctx, const unsigned char *buf, size_t n) {
+    struct tls *t = ctx;
+    return t && t->ssl ? tls_write_all(t, buf, n) : -1;
 }
 
 int out_flush(struct tls *t) {
-    /* Peek, send, pop only on success: a frame whose send fails mid-stream
-     * stays queued and is re-sent whole on the next connection. Partial
-     * bytes went to a dead socket, so the re-send cannot duplicate.
-     * Bounded per call so the session reads between batches. */
-    for (int sent = 0; sent < OUT_FLUSH_BATCH; sent++) {
-        pthread_mutex_lock(&g_out_mu);
-        if (g_out_n == 0) {
-            pthread_mutex_unlock(&g_out_mu);
-            return 0;
-        }
-        int opcode = g_outq[g_out_head].opcode;
-        unsigned char *data = g_outq[g_out_head].data;
-        size_t n = g_outq[g_out_head].n;
-        pthread_mutex_unlock(&g_out_mu);
-        int rc = (t && t->ssl) ? ws_send(t, opcode, data, n) : -1;
-        if (rc != 0) return -1;
-        pthread_mutex_lock(&g_out_mu);
-        g_outq[g_out_head].data = NULL;
-        g_out_head = (g_out_head + 1) % OUT_QMAX;
-        g_out_n--;
-        pthread_cond_broadcast(&g_out_space); /* reliable producers and held streams */
-        pthread_mutex_unlock(&g_out_mu);
-        free(data);
-    }
-    return 0;
+    return out_flush_with(tls_write_ctx, t);
 }
 
 int out_has_room(void) {
@@ -122,7 +196,7 @@ int send_chunk(const char *id, const char *stream, const char *data, size_t n) {
     w = stpcpy(w, "\",\"data\":\"");
     w = json_escape_into(w, data, n);
     w = stpcpy(w, "\"}");
-    return out_push(1, (unsigned char *)buf, (size_t)(w - buf), 0);
+    return out_push(1, (unsigned char *)buf, (size_t)(w - buf), 0, 1, id);
 }
 
 /* The http op's response bytes. Reliable: it waits for queue space like a
@@ -140,7 +214,7 @@ int send_chunk_b64(const char *id, const unsigned char *data, size_t n) {
         return -1;
     }
     w = stpcpy(w + strlen(w), "\"}");
-    return out_push(1, (unsigned char *)buf, (size_t)(w - buf), 1);
+    return out_push(1, (unsigned char *)buf, (size_t)(w - buf), 1, 1, id);
 }
 
 void send_res_tmo_len(struct tls *t, const char *id, int ok, int exit_code,
@@ -169,8 +243,8 @@ void send_res_tmo_len(struct tls *t, const char *id, int ok, int exit_code,
           * their slot until their terminal result has bounded queue space. */
          /* A refusal lost to a dead socket is queued (never waiting) for the
           * next session; dropped, the server would wait on a job that never ran. */
-         if (!t) out_push(1, (unsigned char *)s, strlen(s), 1);
-         else if (ws_send_text(t, s) != 0) out_push(1, (unsigned char *)s, strlen(s), 0);
+         if (!t) out_push(1, (unsigned char *)s, strlen(s), 1, 0, id);
+         else if (ws_send_text(t, s) != 0) out_push(1, (unsigned char *)s, strlen(s), 0, 0, id);
          else free(s);
      }
 }
