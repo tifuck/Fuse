@@ -124,6 +124,17 @@ def test_terminals_are_capped_per_machine_and_per_account(web, ssh_ptys, monkeyp
     assert len(ssh_ptys) == 2
 
 
+def test_terminals_are_capped_for_the_whole_server(web, ssh_ptys, monkeypatch):
+    monkeypatch.setattr(terminal, "MAX_SESSIONS", 1)
+    first, second = quick_user("a@core.test"), quick_user("b@core.test")
+    sign_in(web, first)
+    assert _open(web, host_id=make_host(first, "one")).status_code == 201
+    sign_in(web, second)
+    full = _open(web, host_id=make_host(second, "two"))
+    assert full.status_code == 429 and "1 open terminals on this server" in full.json()["detail"]
+    assert len(ssh_ptys) == 1
+
+
 def test_the_host_list_names_shells_and_leaves_out_disabled_hosts_and_this_server(web):
     uid = quick_user()
     sign_in(web, uid)
