@@ -18,7 +18,7 @@ function formatActivityElapsed(secondsF, live) {
 function consoleFlow(status, msg) {
     if (!status) return "down";
     if (status.phase === "thinking" || status.phase === "writing") return "down";
-    if (status.phase === "stopping" || status.phase === "error") return "";
+    if (status.phase === "stopping" || status.phase === "error" || status.phase === "compacting") return "";
     if (status.phase === "searching" || status.phase === "reading" || status.phase === "working"
         || status.phase === "building" || status.phase === "spawning") return "up";
     if (status.current && deps.toolPresentation(status.current, true).running) return "up";
@@ -133,6 +133,7 @@ function ccSpinnerState(status) {
     let state = "";
     if (status.phase === "queued") state = "queued";
     else if (status.phase === "stopping") state = "stopping";
+    else if (status.phase === "compacting") state = "compacting";
     else if (status.current) state = deps.executionState(status.current) === "cancelling" ? "cancelling"
       : deps.isSearchTool(status.current.name) ? "searching the web" : CC_SPINNER_STATES[status.current.name] || "running tool";
     else if (status.phase === "calling") state = !status.tool ? "calling tool"

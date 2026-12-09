@@ -158,11 +158,22 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
   --dock-veil: color-mix(in srgb, var(--ink) 88%, transparent);
 }
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box,
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock {
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:not(:has(> .dictation:not([hidden]))) {
   background: var(--dock-veil);
 }
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock :is(.chat-box, .chat-queue) {
   background: none;
+}
+/* The dictation strip grows the dock but stays on the transcript's veil:
+   while it shows, the dock wears the transcript's gradient over the strip's
+   row only (its 2rem and 0.6rem gap, dictation.css), and the rows under it
+   keep the bottom bar's veil. */
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:has(> .dictation:not([hidden])) {
+  background-size: 100% 2.6rem;
+  background-repeat: no-repeat;
+}
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:has(> .dictation:not([hidden])) > :is(.chat-box, .chat-queue) {
+  background: var(--dock-veil);
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { background: var(--ink); }

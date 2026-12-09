@@ -215,6 +215,28 @@ test('console status line: the token count keeps its place between rounds', asyn
   }
 });
 
+test('an auto-compaction mid-turn is the status line in every view', async (t) => {
+  const had = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  t.after(() => { globalThis.window = had; });
+  const run = { id: 'r', message_id: 'm', status: 'running' };
+  const msg = { id: 'm', tools: [], segments: [] };
+  for (const theme of ['console', 'tail', 'desktop']) {
+    let compacting = true;
+    const child = { id: 'c', message_id: 'cm', status: 'running', compaction: { meter: { compacting: true } } };
+    const dock = (await import(`../../static/themes/${theme}/live-dock.js`)).create({
+      activeRun: run, agentRun: child, get compacting() { return compacting; }, groupTraces: () => [], runIsStopping: () => false,
+      lastCurrentTrace: () => null, assistantSegments: () => [],
+    });
+    assert.equal(dock.currentActivity(msg, [], true).phase, 'compacting', theme);
+    compacting = false;
+    assert.equal(dock.currentActivity(msg, [], true).phase, 'waiting', `${theme}: then the turn goes on`);
+    assert.equal(dock.currentActivity({ id: 'cm', tools: [], segments: [] }, [], true).phase, 'compacting', `${theme}: a subagent by its own meter`);
+    const status = (await import(`../../static/themes/${theme}/live-status.js`)).create({});
+    assert.equal(status.ccSpinnerState({ phase: 'compacting' }), 'compacting', theme);
+  }
+});
+
 test('desktop live pane: what the line names, a run_code with the calls its code makes', async () => {
   const dock = (await import('../../static/themes/desktop/live-dock.js')).create({});
   const msg = { tools: [{ id: 'a', name: 'read_file' }, { id: 'b', name: 'run_terminal_command' }, { id: 'c', name: 'run_code' },

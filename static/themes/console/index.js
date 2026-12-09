@@ -84,6 +84,7 @@ export function createConsoleTheme(runtime) {
     get agentRun() { return runtime.agentRun; },
     get applySpinEl() { return runtime.applySpinEl; },
     get assistantSegments() { return runtime.assistantSegments; },
+    get compacting() { return runtime.compacting; },
     get consoleSpinFrame() { return runtime.consoleSpinFrame; },
     set consoleSpinFrame(value) { runtime.consoleSpinFrame = value; },
     get consoleSpinTimer() { return runtime.consoleSpinTimer; },
