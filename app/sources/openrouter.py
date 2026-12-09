@@ -12,7 +12,7 @@ from ..providers.spec import CATALOG_TTL
 from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
-from ..proxy import openai_chat
+from ..proxy import UsageStream, openai_chat
 from . import http_pool
 from ..providers import routing
 from .base import ChatResult
@@ -552,6 +552,37 @@ def quality_order(rows: list[dict], prefs: dict, upstream: str) -> list[str]:
     return list(dict.fromkeys(tags))[: routing.ORDER_MAX]
 
 
+# Fuse's own provider pin per conversation. OpenRouter's sticky routing
+# (session_id) is dropped whenever a request names an order (the "quality"
+# sort) and after any error from the sticky provider, so a conversation hopped
+# providers and lost its prompt cache. The provider that last served a session
+# leads the next request's order; fallbacks stay on. Idle past the TTL its
+# cache is cold anyway (OpenRouter's own sticky sessions also last 60 minutes).
+# shortcut: in memory, fine for the single uvicorn worker; after a restart
+# OpenRouter's session_id stickiness serves until the next reply pins again.
+STICKY_TTL = 3600.0
+_STICKY_MAX = 4096
+_sticky: dict[str, tuple[str, float]] = {}
+
+
+def sticky_provider(session_id: str | None) -> str | None:
+    """The provider slug that last served this session, while its cache is warm."""
+    hit = _sticky.get(session_id) if session_id else None
+    return hit[0] if hit and time.time() - hit[1] < STICKY_TTL else None
+
+
+async def _remember_provider(session_id: str | None, name) -> None:
+    """Pin the session to the provider (OpenRouter's display name) that served it."""
+    if not session_id or not isinstance(name, str) or not name:
+        return
+    slug = ((await fetch_providers()).get(name) or {}).get("slug")
+    if not slug:
+        return
+    _sticky[session_id] = (slug, time.time())
+    if len(_sticky) > _STICKY_MAX:
+        _sticky.pop(min(_sticky, key=lambda k: _sticky[k][1]), None)
+
+
 async def _order_for(upstream: str, prefs: dict) -> list[str] | None:
     """The explicit order "quality" sends; None when the endpoints are not
     at hand within a short wait (OpenRouter's default routing then serves)."""
@@ -987,7 +1018,7 @@ def denied_reason(model: str, user_id: int | None, catalog: dict | None = None) 
 
 def _chat_payload(
     body: dict, upstream: str, *, free: bool, session_id: str | None = None, prefs: dict | None = None,
-    order: list[str] | None = None,
+    order: list[str] | None = None, sticky: str | None = None,
 ) -> dict:
     payload = dict(body)
     payload["model"] = upstream
@@ -1028,6 +1059,9 @@ def _chat_payload(
         ours.pop("order", None)
     for key, value in ours.items():
         provider.setdefault(key, value)
+    if sticky and "order" not in (caller_provider or {}) and sticky in (provider.get("only") or [sticky]):
+        rest = [t for t in provider.get("order") or [] if t.split("/", 1)[0] != sticky]
+        provider["order"] = [sticky, *rest][: routing.ORDER_MAX]
     if free:
         max_price = dict(provider.get("max_price")) if isinstance(provider.get("max_price"), dict) else {}
         max_price["prompt"] = 0
@@ -1074,7 +1108,8 @@ class OpenRouterSource:
         cred, extra, key, _via = picked
         prefs = provider_prefs(user_id)
         payload = _chat_payload(
-            body, upstream, free=free, session_id=session_id, prefs=prefs, order=await _order_for(upstream, prefs)
+            body, upstream, free=free, session_id=session_id, prefs=prefs, order=await _order_for(upstream, prefs),
+            sticky=sticky_provider(session_id),
         )
         reasoning = payload.get("reasoning")
         if rec and (rec.get("reasoning") or {}).get("mandatory") and isinstance(reasoning, dict) and reasoning.get("effort") == "none":
@@ -1091,7 +1126,21 @@ class OpenRouterSource:
         if status == 200:
             forget_error(cred["id"])
         if stream is not None:
+            inner = stream
+
+            async def _pin_on_finish():
+                try:
+                    async for chunk in inner:
+                        yield chunk
+                finally:
+                    await inner.aclose()
+                    if inner.usage.get("stream_status") == "complete":
+                        await _remember_provider(session_id, inner.usage.get("provider_name"))
+
+            stream = UsageStream(_pin_on_finish(), inner.usage, cleanup=(inner.aclose,))
             return ChatResult(status=200, stream=stream, credential_id=cred["id"], model=upstream)
+        if status == 200 and isinstance(obj, dict) and not obj.get("error"):
+            await _remember_provider(session_id, obj.get("provider"))
         if _is_auth_failure(status, obj):
             # One rejection can be transient; disable only when it repeats.
             if auth_failure_confirmed(cred["id"]):

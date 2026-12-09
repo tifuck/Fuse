@@ -322,3 +322,49 @@ def test_routing_choices_survive_removing_the_key_and_linking_one_again(setup, u
     openrouter.disable_credential(new_id)
     assert asyncio.run(openrouter.add_user_key(sid, "sk-or-alice-key-1", alice))[0] == cid  # the old row again
     assert openrouter.provider_prefs(alice)["data_collection"] == "deny"
+
+
+def test_the_provider_that_served_a_session_leads_its_next_requests_order(setup, upstream, monkeypatch):
+    sid, (_k, alice, _b) = setup
+    _link(sid, alice, "sk-or-alice-key")
+    openrouter._sticky.clear()
+    upstream.on("GET", "openrouter.ai/api/v1/providers", httpx.Response(200, json={"data": [
+        {"name": "DeepInfra", "slug": "deepinfra"}, {"name": "Morph", "slug": "morph"}]}))
+    upstream.on("POST", "/chat/completions", httpx.Response(200, json={**completion(), "provider": "DeepInfra"}))
+
+    _chat(sid, alice, {"model": CLAUDE}, session_id="fx:one")
+    _chat(sid, alice, {"model": CLAUDE}, session_id="fx:one")
+    _chat(sid, alice, {"model": CLAUDE}, session_id="fx:other")
+    first, again, other = upstream.sent("/chat/completions")
+    assert "order" not in first["provider"] and "order" not in other["provider"]
+    assert again["provider"]["order"] == ["deepinfra"] and again["provider"]["allow_fallbacks"] is True
+    # A caller's own order wins; past the TTL the provider's cache is cold.
+    _chat(sid, alice, {"model": CLAUDE, "provider": {"order": ["morph"]}}, session_id="fx:one")
+    assert upstream.sent("/chat/completions")[-1]["provider"]["order"] == ["morph"]
+    monkeypatch.setattr(openrouter, "STICKY_TTL", 0.0)
+    assert openrouter.sticky_provider("fx:one") is None
+
+
+def test_a_completed_stream_pins_its_provider_and_a_failed_one_does_not(setup, upstream):
+    sid, (_k, alice, _b) = setup
+    _link(sid, alice, "sk-or-alice-key")
+    openrouter._sticky.clear()
+    upstream.on("GET", "openrouter.ai/api/v1/providers", httpx.Response(200, json={"data": [
+        {"name": "Morph", "slug": "morph"}]}))
+    chunk = b'data: {"provider": "Morph", "choices": [{"index": 0, "delta": {"content": "hi"}}]}\n\n'
+    src = openrouter.OpenRouterSource({"id": sid, "name": "OpenRouter"}, {}, [])
+
+    sse = lambda frames: httpx.Response(200, content=frames, headers={"content-type": "text/event-stream"})
+    upstream.on("POST", "/chat/completions", sse(chunk + b"data: [DONE]\n\n"),
+                sse(chunk + b'data: {"error": {"code": 502, "message": "gone"}}\n\ndata: [DONE]\n\n'))
+
+    async def run(session):
+        result = await src.chat({"model": CLAUDE, "stream": True, "messages": [{"role": "user", "content": "x"}]},
+                                user_id=alice, session_id=session)
+        async for _ in result.stream:
+            pass
+
+    asyncio.run(run("fx:done"))
+    asyncio.run(run("fx:failed"))
+    assert openrouter.sticky_provider("fx:done") == "morph"
+    assert openrouter.sticky_provider("fx:failed") is None

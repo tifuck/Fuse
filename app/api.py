@@ -481,6 +481,7 @@ async def _settle_tap(stream, usage: dict, request_status: str, user_id: int, so
     extra = getattr(stream, "usage", None)
     usage = merge_usage(usage, extra if isinstance(extra, dict) else None)
     usage.pop("stream_status", None)
+    usage.pop("provider_name", None)
     if not usage:
         # No usage frame anywhere: record the explicit unknown/zero shape.
         usage = usage_from_obj({})
