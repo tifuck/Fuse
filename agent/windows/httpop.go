@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"time"
 )
@@ -21,6 +22,18 @@ const (
 // nil means the system roots. Overridable so tests can trust httptest's
 // certificate; chain and hostname verification stay on either way.
 var httpOpRoots *x509.CertPool
+
+// httpOpSessions lets the next op to a host resume TLS instead of a full
+// handshake (keyed by host, default size 64). A resumed session's chain is
+// checked against the roots again.
+var httpOpSessions = tls.NewLRUClientSessionCache(0)
+
+// httpFillWait is how long a read waits for the next TLS record once it has
+// data: records that arrive together fill one chunk (a read returns at most
+// one 16 KiB record), and a peer that holds the connection open after its
+// response never holds back what it sent (the server cancels the op once
+// it has the whole response).
+const httpFillWait = 5 * time.Millisecond
 
 // httpOp is a one-shot pinned TLS pipe for the server's web search and page
 // fetch requests: connect to exactly ip (the server resolved and vetted it;
@@ -70,7 +83,7 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 	// The hello offers ALPN http/1.1, as a browser's does: Yahoo search
 	// answers Go's default hello (no ALPN) with HTTP 500.
 	conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: httpOpRoots,
-		NextProtos: []string{"http/1.1"}})
+		NextProtos: []string{"http/1.1"}, ClientSessionCache: httpOpSessions})
 	if err := conn.HandshakeContext(ctx); err != nil {
 		fail("tls failed")
 		return
@@ -81,7 +94,7 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 	}
 	buf := make([]byte, httpChunk)
 	for total := 0; ; {
-		n, err := conn.Read(buf[:min(httpChunk, maxBytes-total)])
+		n, err := httpFill(conn, buf[:min(httpChunk, maxBytes-total)])
 		if n > 0 {
 			// sendResult, not sendChunk: these wait for queue space and are
 			// never dropped, and stay ahead of this job's result.
@@ -103,4 +116,23 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 			return
 		}
 	}
+}
+
+// httpFill reads into b until it is full, an error (EOF, a cancel or the
+// deadline closing the socket) or httpFillWait passes with no more data.
+func httpFill(conn *tls.Conn, b []byte) (int, error) {
+	n, err := conn.Read(b)
+	for err == nil && n < len(b) {
+		conn.SetReadDeadline(time.Now().Add(httpFillWait))
+		var k int
+		k, err = conn.Read(b[n:])
+		n += k
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			// A read timeout leaves a tls.Conn usable, a partial record kept.
+			err = nil
+			break
+		}
+	}
+	conn.SetReadDeadline(time.Time{})
+	return n, err
 }
