@@ -38,6 +38,9 @@
 //                                  line, clocks, a call still running (use with
 //                                  --thread "live command", or "live code" for
 //                                  a run_code whose calls are still running)
+//                         compacting  the chat is being compacted (from any tab,
+//                                  or a reload in the middle): the status line
+//                                  says so; with running, mid-turn
 //                         ask      a pending permission prompt
 //                         asks     three at once (a command, a subagent's file write,
 //                                  a file read outside the project): the 1 of 3 card

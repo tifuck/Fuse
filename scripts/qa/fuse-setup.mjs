@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = join(ROOT, 'static', 'themes');
 const VIEWS = readdirSync(THEMES).filter((id) => existsSync(join(THEMES, id, 'theme.json')));
-const FAKES = ['running', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
+const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
 const SESSION = join(ROOT, 'data', 'dev-qa-session.json');
 
 // --fake: states no fixture can hold, made by rewriting what the page reads
@@ -340,6 +340,7 @@ const FIXES = {
     if (fake.has('ask')) Object.assign(data, { bypass_permissions: false, auto_permissions: false, running: true });
     // The page asks for an offer only for a chat whose turn is running.
     if (fake.has('secrets')) data.running = true;
+    if (fake.has('compacting')) data.compacting = true;
     if (fake.has('error') && last) last.error = 'Upstream returned 502 Bad Gateway after 3 retries (provider: qa/fixture-model)';
     // The badge app/sources/pool_badge.py would send for a shared Claude account.
     // model: null, as for a badge of any model: the page drops one whose model
@@ -592,7 +593,7 @@ export default {
     const has = (...names) => names.some((name) => fake.has(name));
     if (has('agents') && /^\/chat\/threads\/[^/]+\/work$/.test(path)) return 'agents';
     if (has('secrets') && /^\/chat\/threads\/[^/]+\/secrets\/offer$/.test(path)) return 'secrets';
-    if (has('running', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
+    if (has('running', 'compacting', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
     if (has('ask') && /^\/chat\/threads\/[^/]+\/permissions$/.test(path)) return 'perms';
     return has('running') && /^\/chat\/runs\/[^/]+$/.test(path) ? 'run' : '';
   },

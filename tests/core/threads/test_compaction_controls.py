@@ -8,6 +8,13 @@ from app import chat_runtime, chat_store, chat_views, chats, context_compact, co
 from tests.core.helpers import quick_user, run_async
 
 
+@pytest.fixture(autouse=True)
+def announced(monkeypatch):
+    calls = []
+    monkeypatch.setattr(chat_runtime, "_announce", lambda key, on: calls.append((key, on)))
+    return calls
+
+
 def _rows(*ids, handoff_in=None):
     rows = []
     for n, ident in enumerate(ids):
@@ -106,6 +113,28 @@ def test_a_compaction_in_flight_can_be_cancelled():
         with pytest.raises(chat_runtime.CompactionCancelled):
             await task
         assert not chat_runtime.cancel_compaction(1, 7)
+
+    run_async(scenario())
+
+
+def test_a_compaction_in_flight_shows_on_the_chats_pages_until_it_ends(announced):
+    async def scenario():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def summary():
+            started.set()
+            await release.wait()
+            return {"summary": "S"}
+
+        task = asyncio.create_task(chat_runtime.cancellable_compaction((1, 9), summary()))
+        await started.wait()
+        assert chat_runtime.compacting(1, 9) and not chat_runtime.compacting(1, 10)
+        assert announced == [((1, 9), True)]
+        release.set()
+        assert await task == {"summary": "S"}
+        assert not chat_runtime.compacting(1, 9)
+        assert announced == [((1, 9), True), ((1, 9), False)]
 
     run_async(scenario())
 

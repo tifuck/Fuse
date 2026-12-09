@@ -9,6 +9,7 @@ import logging
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -390,10 +391,28 @@ async def _persist_checkpoint_later(key, apply, **kwargs) -> None:
 # one from the context menu (cancel_compaction). Runs and requests share one
 # process (start.sh runs a single worker), so a dict reaches every one.
 _COMPACTIONS: dict = {}
+# One worker: a compaction's start and end reach the pages in that order.
+_COMPACTION_EVENTS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fuse-compaction-events")
 
 
 class CompactionCancelled(Exception):
     """The user cancelled this compaction; nothing was compacted."""
+
+
+def _publish_compacting(user_id: int, pk: int, on: bool) -> None:
+    """Tell the user's pages whether this chat is compacting (its status line
+    says so; a thread snapshot carries the same flag)."""
+    from . import chat_tx
+
+    try:
+        with chat_tx.transaction() as conn:
+            chat_tx.event(conn, user_id, "compaction.running", pk, {"compacting": on}, watermark=False)
+    except Exception:
+        logger.warning("compaction.running event for thread %s failed", pk, exc_info=True)
+
+
+def _announce(key, on: bool) -> None:
+    _COMPACTION_EVENTS.submit(_publish_compacting, *key, on)
 
 
 async def cancellable_compaction(key, awaitable):
@@ -402,6 +421,7 @@ async def cancellable_compaction(key, awaitable):
     task = asyncio.ensure_future(awaitable)
     if key:
         _COMPACTIONS[key] = task
+        _announce(key, True)
     try:
         return await task
     except asyncio.CancelledError:
@@ -411,6 +431,13 @@ async def cancellable_compaction(key, awaitable):
     finally:
         if key and _COMPACTIONS.get(key) is task:
             _COMPACTIONS.pop(key, None)
+            _announce(key, False)
+
+
+def compacting(user_id: int, pk: int | None) -> bool:
+    """Whether a summary for this chat is being written now."""
+    task = _COMPACTIONS.get((user_id, pk))
+    return task is not None and not task.done()
 
 
 def cancel_compaction(user_id: int, pk: int) -> bool:
