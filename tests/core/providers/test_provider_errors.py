@@ -17,7 +17,7 @@ import pytest
 
 from app import api, chat_runs, chat_runtime, chats, provider_errors
 from app.sources.base import ChatResult
-from tests.core.helpers import quick_user, run_async, run_turn, text_frames, stream_result
+from tests.core.helpers import frame, quick_user, run_async, run_turn, text_frames, stream_result
 
 from ._support import completion, key, route, source
 
@@ -114,6 +114,49 @@ def test_messages_name_the_provider_window_and_reset_and_hide_secrets():
          "anthropic-ratelimit-unified-reset": str(int(NOW + 2 * 3600))}, now=NOW)
     assert info["message"].startswith("Claude: 5-hour usage limit reached; resets in 2h (")
     assert "sk-abcdefghijk1234" not in info["message"] and "sk-***" in info["message"]
+
+
+def test_openrouter_errors_carry_the_upstream_providers_words_and_retry_notices_show_them():
+    raw = {"error": {"code": 429, "message": "Provider returned error", "metadata": {
+        "provider_name": "Chutes", "provider_code": "rate_limited",
+        "raw": '{"error": {"message": "deepseek-r1 is temporarily rate-limited upstream"}}'}}}
+    body, info = provider_errors.annotate("openrouter", 429, raw, now=NOW)
+    assert info["kind"] == "rate_limit"
+    assert "[Chutes] deepseek-r1 is temporarily rate-limited upstream; code rate_limited" in info["message"]
+    reason = provider_errors.retry_reason("openrouter", 429, body)
+    assert reason.startswith("OpenRouter: rate limited. Provider returned error [Chutes] deepseek-r1")
+    # A moderation flag names its reasons, never the flagged prompt text.
+    flagged = {"error": {"code": 403, "message": "Input flagged", "metadata": {
+        "reasons": ["violence"], "flagged_input": "secret prompt", "provider_name": "OpenAI"}}}
+    info = provider_errors.classify("openrouter", 403, flagged, now=NOW)
+    assert "[OpenAI] flagged: violence" in info["message"] and "secret prompt" not in info["message"]
+    # Mid-stream frames name the provider at the top level.
+    frame = {"provider": "Fireworks", "error": {"code": 502, "message": "Provider disconnected",
+                                               "metadata": {"error_type": "provider_unavailable"}}}
+    assert "[Fireworks]" in provider_errors.classify("openrouter", 502, frame, now=NOW)["message"]
+
+
+@pytest.mark.parametrize("delta,finish,status", [
+    ({"content": None, "refusal": "I can't help with that."}, "stop", "completed"),
+    ({}, "content_filter", "failed"),
+])
+def test_a_refusal_reaches_the_reply_and_a_silent_content_filter_fails_the_turn(fresh_db, delta, finish, status):
+    frames = [
+        frame({"choices": [{"index": 0, "delta": delta}]}),
+        frame({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}),
+        b"data: [DONE]\n\n",
+    ]
+    uid = quick_user()
+    invoke, calls = _failing_provider([frames])
+    with patch.object(api, "invoke_chat", new=invoke), patch.object(api, "_safe_record_usage"), \
+            patch.object(chat_runtime, "generate_thread_title", new_callable=AsyncMock, return_value=""):
+        thread_id, run = run_async(run_turn(uid, "hi"))
+    reply = chats.get_thread(uid, thread_id)["messages"][-1]
+    assert run["status"] == status and len(calls) == 1
+    if status == "completed":
+        assert reply["content"] == "I can't help with that."
+    else:
+        assert "content filter" in str(reply.get("error"))
 
 
 def test_annotate_rewrites_once_drops_private_headers_and_normalizes_code():

@@ -273,6 +273,11 @@ def _promote_provider_content_error(summary: dict) -> dict:
         return summary
     content = str(summary.get("content") or "")
     finish = str(summary.get("finish") or "").lower()
+    if finish == "content_filter" and not content.strip():
+        # A refusal with nothing said: name it instead of an empty reply.
+        summary = dict(summary)
+        summary["error"] = _error_obj(403, {"error": {"message": "Output blocked by the provider's content filter."}})
+        return summary
     if finish in ("error", "network_error") or _provider_error_content(content):
         msg = content.strip() or "upstream error"
         summary = dict(summary)
