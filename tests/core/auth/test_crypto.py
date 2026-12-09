@@ -109,6 +109,22 @@ def test_boot_refuses_a_credential_it_cannot_decrypt(sentinel):
     assert db.fetchone("SELECT secret FROM credentials WHERE id=?", (cred,))["secret"] == "corrupt"
 
 
+def test_a_credential_decrypts_once_per_key_and_each_read_gets_its_own_dict(fresh_db, other_secret, monkeypatch):
+    cred = accounts.add_credential(_source(), "label", "sk-real-secret", extra={"plan": "pro"})
+    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred,))
+    calls = []
+    monkeypatch.setattr(accounts, "decrypt", lambda token: calls.append(token) or decrypt(token))
+
+    first = accounts.cred_extra(row)
+    first["plan"] = "changed"
+    assert accounts.cred_extra(row) == {"plan": "pro"}
+    assert accounts.cred_secret(row) == accounts.cred_secret(row) == "sk-real-secret"
+    assert calls == [row["extra"], row["secret"]]
+    other_secret()
+    with pytest.raises(DecryptionError):
+        accounts.cred_extra(row)
+
+
 @pytest.mark.parametrize("plain", ["not json", "[1, 2]"])
 def test_a_decrypted_extra_that_is_not_an_object_is_a_data_error(fresh_db, plain):
     cred = accounts.add_credential(_source(), "label", "sk-real-secret")

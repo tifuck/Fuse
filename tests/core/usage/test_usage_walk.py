@@ -58,6 +58,19 @@ def test_one_hop_refreshes_only_the_stalest_account_and_survives_its_failure(own
     zai.assert_awaited_once()
 
 
+def test_a_bigger_pool_reads_more_accounts_per_hop(owner, monkeypatch):
+    # Three accounts each read every 30 s: a 10 s pause, two reads per 20 s hop.
+    monkeypatch.setattr(usage_walk, "WALK_CYCLE", 30.0)
+    first = pool_account("grok", owner, _grok("2026-01-01T00:00:00Z"))
+    second = pool_account("grok", owner, _grok("2026-01-02T00:00:00Z"))
+    pool_account("grok", owner, _grok("2026-01-03T00:00:00Z"))
+
+    with patch.object(usage_walk.grok_mod, "refresh_billing", new=AsyncMock()) as grok:
+        assert asyncio.run(usage_walk.walk_next()) == f"grok:{first},grok:{second}"
+
+    assert sorted(int(call.args[0]["id"]) for call in grok.await_args_list) == [first, second]
+
+
 def test_a_walk_without_accounts_does_nothing(fresh_db):
     assert asyncio.run(usage_walk.walk_next()) is None
 

@@ -7,6 +7,7 @@ import secrets
 import shutil
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from .database_errors import IntegrityError
 
 from . import db
@@ -536,8 +537,17 @@ def add_credential(source_id: int, label: str, secret: str, extra: dict | None =
         return db.last_id(conn)
 
 
+@lru_cache(maxsize=4096)
+def _decrypted(token: str, _app_secret: str) -> str:
+    """decrypt(token), kept per ciphertext and key: a pool pick reads every
+    account of the pool on each request (~25 µs of Fernet each). A write
+    stores a new ciphertext, so nothing goes stale; a failure raises and is
+    not kept."""
+    return decrypt(token)
+
+
 def cred_secret(row) -> str:
-    return decrypt(row["secret"])
+    return _decrypted(row["secret"], settings.app_secret)
 
 
 def _decode_extra(raw: str) -> tuple[dict, bool]:
@@ -550,7 +560,7 @@ def _decode_extra(raw: str) -> tuple[dict, bool]:
             data = None
         if isinstance(data, dict):
             return data, True
-    plain = decrypt(raw)
+    plain = _decrypted(raw, settings.app_secret)
     try:
         data = json.loads(plain)
     except json.JSONDecodeError as exc:

@@ -216,7 +216,7 @@ classes become globals of the context, so the chat's next run sees them, and
 a last expression statement is the run's value (`return` still works);
 promises inside a returned object are awaited. Code acorn cannot parse goes to
 V8 as written (its syntax error, or a run without those forms). At most
-`KERNELS` (32, about 40 MB each) live on the server and `KERNELS_PER_USER` (16)
+`KERNELS` (one per 128 MB of RAM, 32 to 128; about 40 MB each) live on the server and `KERNELS_PER_USER` (16)
 are kept per account. Only a kernel idle for `EVICT_IDLE_S` (5 minutes) is ever
 evicted (its account's own when it is at its share, else the server's longest
 idle): a shorter pause is an agent between its steps, and parallel subagents

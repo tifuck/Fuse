@@ -76,7 +76,8 @@ MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file")
 # run gets a kernel of its own that ends with it; past the server's, a new chat
 # evicts the longest idle one or waits up to SLOT_WAIT_S. One idle for IDLE_S
 # ends; a subagent's ends with its run (release_agent).
-KERNELS = 32
+# Sized from RAM: one per 128 MB (64 on 8 GB), 32 to 128.
+KERNELS = max(32, min(128, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (128 << 20)))
 KERNELS_PER_USER = 16
 # The top-level names a chat's REPL holds (_Kernel.held), at most HELD_MAX: its
 # restart note and a compaction's handoff (held_line) list the newest HELD_SHOWN.

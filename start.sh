@@ -36,7 +36,7 @@ exec python -m uvicorn app.main:app \
   --host "${HOST:-0.0.0.0}" \
   --port "${PORT:-8088}" \
   --workers 1 \
-  --limit-concurrency "${LIMIT_CONCURRENCY:-256}" \
+  --limit-concurrency "${LIMIT_CONCURRENCY:-4096}" \
   --timeout-graceful-shutdown 8 \
   --ws-max-size 1048576 \
   --ws-max-queue 32 \

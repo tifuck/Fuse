@@ -293,7 +293,7 @@ async def connect(ws: WebSocket):
     ip = ""
     if ws.client:
         ip = ws.client.host or ""
-    if ip and not limiter.allow(f"agent-ws:{ip}", 30, 60):
+    if ip and not limiter.allow(f"agent-ws:{ip}", 300, 60):
         await ws.close(code=4429)
         return
     await ws.accept()

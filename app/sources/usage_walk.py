@@ -1,7 +1,8 @@
 """Paced background refresh of paid pool usage.
 
-One live credential at a time, oldest-checked first, with a sleep between
-hops, and none read again within WALK_MIN_AGE. Free ChatGPT plans are skipped. Page loads never call this.
+The stalest live credentials first, a few per hop (more in a bigger pool, so
+each is read about every WALK_CYCLE), with a sleep between hops, and none read
+again within WALK_MIN_AGE. Free ChatGPT plans are skipped. Page loads never call this.
 """
 from __future__ import annotations
 
@@ -30,6 +31,11 @@ WALK_PAUSE = 20.0
 # An account read this recently is not read again, so a small pool is not
 # re-read every WALK_PAUSE: the walk idles until its stalest account ages past it.
 WALK_MIN_AGE = 120.0
+# Each walkable account is read about this often: as if the walk paused
+# WALK_CYCLE / n seconds between reads (WALK_MIN_PAUSE to WALK_PAUSE). main.py
+# sleeps WALK_PAUSE between hops, so a shorter pause means more reads per hop.
+WALK_CYCLE = 1800.0
+WALK_MIN_PAUSE = 2.0
 WALK_KINDS = tuple(spec.id for spec in registry.specs() if spec.usage_walk)
 # Credential id -> when its last refresh raised. A failing refresher never
 # stamps checked_at, so without this the walk would retry that one forever.
@@ -123,17 +129,26 @@ def _targets() -> list[tuple[str, object, datetime]]:
     return targets
 
 
-def _next_target() -> tuple[str, object] | None:
+def _hop_size(walkable: int) -> int:
+    pause = min(max(WALK_CYCLE / max(walkable, 1), WALK_MIN_PAUSE), WALK_PAUSE)
+    return max(1, round(WALK_PAUSE / pause))
+
+
+def _next_targets() -> list[tuple[str, object]]:
     targets = _targets()
-    if not targets or (datetime.now(timezone.utc) - targets[0][2]).total_seconds() < WALK_MIN_AGE:
-        return None
-    kind, row, _ = targets[0]
-    cred = db.fetchone(
-        """SELECT c.*, s.type AS source_type
-           FROM credentials c JOIN sources s ON s.id=c.source_id WHERE c.id=?""",
-        (row["id"],),
-    )
-    return (kind, cred) if cred else None
+    now = datetime.now(timezone.utc)
+    picked = []
+    for kind, row, when in targets[:_hop_size(len(targets))]:
+        if (now - when).total_seconds() < WALK_MIN_AGE:
+            break
+        cred = db.fetchone(
+            """SELECT c.*, s.type AS source_type
+               FROM credentials c JOIN sources s ON s.id=c.source_id WHERE c.id=?""",
+            (row["id"],),
+        )
+        if cred:
+            picked.append((kind, cred))
+    return picked
 
 
 async def refresh_one_usage(kind: str, cred):
@@ -164,11 +179,15 @@ async def refresh_one_usage(kind: str, cred):
 
 
 async def walk_next() -> str | None:
-    """Refresh the stalest paid account. Returns 'kind:id' or None."""
-    target = await asyncio.to_thread(_next_target)
-    if target is None:
+    """Refresh the stalest paid accounts, as many at once as the pool's size
+    calls for. Returns their 'kind:id', comma-separated, or None."""
+    targets = await asyncio.to_thread(_next_targets)
+    if not targets:
         return None
-    kind, cred = target
+    return ",".join(await asyncio.gather(*(_walk_one(kind, cred) for kind, cred in targets)))
+
+
+async def _walk_one(kind: str, cred) -> str:
     try:
         pool_refresh.note_result(kind, await refresh_one_usage(kind, cred))
     except Exception:
