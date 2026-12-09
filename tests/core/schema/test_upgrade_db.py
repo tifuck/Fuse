@@ -236,9 +236,9 @@ def test_productions_shape_needs_only_additive_changes_and_none_blocks_a_large_t
         assert upgrade(url, executed=executed, blocking=blocking) == 0
         assert set(_steps(url).values()) == {"found"}
         changes = [s for s in executed if not s.startswith(("INSERT INTO schema_meta", "SET "))]
-        # Additions only: new columns, and new tables.
-        assert changes and all(s.startswith("CREATE TABLE") or s.startswith("ALTER TABLE") and " ADD COLUMN " in s
-                               for s in changes), changes
+        # Additions only: new columns, new indexes, and new tables.
+        assert changes and all(s.startswith("CREATE TABLE") or s.startswith("ALTER TABLE")
+                               and (" ADD COLUMN " in s or " ADD KEY " in s) for s in changes), changes
         # users has a hashed unique key, so even ADD COLUMN pauses its writes: fine while it is small.
         assert not set(blocking) & set(LARGE), blocking
         assert "phase C" not in capsys.readouterr().out
