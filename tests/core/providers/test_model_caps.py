@@ -22,6 +22,7 @@ def _img(n):
 def test_image_input_comes_from_the_catalog_first_then_the_rules():
     assert model_caps.image_input("zai", "glm-5.3") is False
     assert model_caps.image_input("zai", "glm-5.3-flash") is True
+    assert model_caps.image_input("zai", "glm-5.4") is True
     assert model_caps.image_input("claude", "claude/claude-opus-5") is True
     assert model_caps.image_input("openai", "whatever") is None  # unknown: images are sent
     model_caps.remember("zai", "glm-5.3", True)
