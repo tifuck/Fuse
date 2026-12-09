@@ -130,6 +130,45 @@ def test_lifetime_spans_every_event_folds_the_heatmap_and_goes_weekly_past_120_d
     assert all(datetime.fromisoformat(p["at"].replace("Z", "+00:00")).weekday() == 0 for p in weekly["series"])
 
 
+def test_lifetime_sums_days_in_sql_and_shows_what_the_hourly_rows_show(fresh_db, monkeypatch):
+    admin, other = user("admin@core.test", admin=True), user("other@core.test")
+    key = api_key(admin)
+    _priced_zai()
+    # Two hours of one day under one key, another provider, a failed request,
+    # another account, and the current (partial) hour read from the events.
+    _event(admin, _ago(days=2, hours=3), key=key, prompt=1100)
+    _event(admin, _ago(days=2, hours=1), key=key, prompt=1300)
+    _event(admin, _ago(days=1), model="grok-4.5", provider="grok", status="failed", prompt=1700)
+    _event(other, _ago(hours=5), prompt=1900)
+    _event(admin, _ago(minutes=10), prompt=2300)
+    end = _iso(NOW + timedelta(seconds=1))
+    assert len(stats._lifetime_rows(admin, end, "", True)) < len(stats._window_rows(admin, "", end, "", True))
+    real_rows, real_heat = stats._lifetime_rows, stats._lifetime_heat
+
+    def hourly(user_id, end, provider, all_users, *, subject_id=None, **_):
+        return stats._window_rows(user_id, "", end, provider, all_users, subject_id=subject_id)
+
+    def both(**kwargs):
+        monkeypatch.setattr(stats, "_lifetime_rows", real_rows)
+        monkeypatch.setattr(stats, "_lifetime_heat", real_heat)
+        summed = stats.usage_analytics(admin, range_id="all", **kwargs)
+        monkeypatch.setattr(stats, "_lifetime_rows", hourly)
+        monkeypatch.setattr(stats, "_lifetime_heat", hourly)
+        return summed, stats.usage_analytics(admin, range_id="all", **kwargs)
+
+    token = stats.display_zone.set(ZoneInfo("America/New_York"))
+    try:
+        summed, hours = both(all_users=True)
+        assert summed == hours and summed["summary"]["requests"] == 5
+        # Past a month the heatmap folds into one week, summed in SQL too.
+        _event(admin, _ago(days=60), prompt=900)
+        for kwargs in ({"all_users": True}, {"include_paid": False}, {"provider": "zai"}):
+            summed, hours = both(**kwargs)
+            assert summed == hours
+    finally:
+        stats.display_zone.reset(token)
+
+
 def test_day_buckets_and_labels_follow_the_viewers_time_zone(fresh_db):
     uid = user()
     # 22:00 on the 10th and 01:00 on the 11th in New York (EST, UTC-5).

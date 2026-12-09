@@ -1,6 +1,8 @@
 import asyncio
 import base64
 import binascii
+import collections
+import contextlib
 import inspect
 import json
 import logging
@@ -17,6 +19,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from . import accounts, chat_images, db, model_caps, opencode as opencode_mod, provider_errors
 from .config import settings
 from .database_errors import is_lock_conflict
+from .mysql_compat import PoolExhausted
 from .providers.access import Access
 from .proxy import STREAM_STALLED, UPSTREAM_STREAM_ERRORS, merge_usage, scrub_secrets, usage_from_obj
 from .security import client_ip, limiter
@@ -57,6 +60,10 @@ _MAX_RETAINED_CHARS = 48_000_000
 # older half of the images is left out (frozen, like a provider refusal)
 # instead of failing the run.
 _MAX_IMAGE_CHARS = 48_000_000
+# Inline image data (base64 chars) that requests with rehydrated images hold
+# at once while they are validated, prepared and sent: ~3 bytes of memory per
+# char on the way out, about 512 MB in all. Past it a request waits its turn.
+_REHYDRATED_CHARS = 170_000_000
 _REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 # Request bodies past this are decoded and validated off the event loop.
 _LARGE_BODY = 65_536
@@ -125,6 +132,53 @@ def _upstream_error(status: int, body=None):
     )
 
 
+class _CharBudget:
+    """Characters held at once, granted first come, first served. A hold over
+    the whole budget waits until it can run alone."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.used = 0
+        self._queue: collections.deque[tuple[asyncio.Future, int]] = collections.deque()
+
+    @contextlib.asynccontextmanager
+    async def hold(self, chars: int):
+        chars = min(chars, self.limit)
+        if self._queue or self.used + chars > self.limit:
+            entry = (asyncio.get_running_loop().create_future(), chars)
+            self._queue.append(entry)
+            try:
+                await entry[0]
+            except BaseException:
+                if entry[0].cancelled():
+                    with contextlib.suppress(ValueError):
+                        self._queue.remove(entry)
+                else:
+                    self.used -= chars  # granted as it was cancelled
+                self._wake()
+                raise
+        else:
+            self.used += chars
+        try:
+            yield
+        finally:
+            self.used -= chars
+            self._wake()
+
+    def _wake(self) -> None:
+        while self._queue:
+            turn, chars = self._queue[0]
+            if not turn.cancelled():
+                if self.used + chars > self.limit:
+                    return
+                self.used += chars
+                turn.set_result(None)
+            self._queue.popleft()
+
+
+_rehydrated = _CharBudget(_REHYDRATED_CHARS)
+
+
 def _safe_record_usage(*args, **kwargs) -> bool:
     try:
         provider = kwargs.get("provider") or ""
@@ -135,11 +189,13 @@ def _safe_record_usage(*args, **kwargs) -> bool:
             db.record_usage(*args, **kwargs)
         except Exception as exc:
             # A deadlock victim or lock wait timeout rolled the whole write
-            # back, so one more try keeps the usage. Anything else may have
-            # committed (a lost connection) and is never replayed.
-            if not is_lock_conflict(exc):
+            # back, and a write that got no connection never started, so one
+            # more try keeps the usage. Anything else may have committed (a
+            # lost connection) and is never replayed.
+            if not is_lock_conflict(exc) and not isinstance(exc, PoolExhausted):
                 raise
-            logger.warning("Usage write hit lock contention; retrying once")
+            logger.warning("Usage write hit %s; retrying once",
+                           "an exhausted connection pool" if isinstance(exc, PoolExhausted) else "lock contention")
             db.record_usage(*args, **kwargs)
         return True
     except Exception:
@@ -585,8 +641,9 @@ async def invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: bo
     """
     try:
         user = dict(user)
-        return await _invoke_chat(request, user, body, cheap_reasoning=cheap_reasoning,
-                                  image_snapshot=image_snapshot, prepared=prepared)
+        async with contextlib.AsyncExitStack() as held:
+            return await _invoke_chat(request, user, body, cheap_reasoning=cheap_reasoning,
+                                      image_snapshot=image_snapshot, prepared=prepared, held=held)
     except HTTPException as exc:
         model = body.get("model") if isinstance(body, dict) else ""
         messages = body.get("messages") if isinstance(body, dict) else None
@@ -669,7 +726,7 @@ def _prepare_images(original, type_id: str, upstream: str, user_id: int, images:
 
 
 async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: bool = False,
-                       image_snapshot: dict | None = None, prepared=None):
+                       image_snapshot: dict | None = None, prepared=None, held: contextlib.AsyncExitStack):
     user = dict(user)
     if not isinstance(body, dict):
         raise HTTPException(400, "Invalid JSON")
@@ -680,6 +737,8 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
         # Stored transcripts keep large images once per thread; providers get
         # the same inline bytes as the first time. Lookups are this user's own.
         body = {**body, "messages": await asyncio.to_thread(chat_images.rehydrate, user["id"], body["messages"])}
+        # Held until the request is sent (invoke_chat closes held).
+        await held.enter_async_context(_rehydrated.hold(model_caps.inline_image_chars(body["messages"])))
     # Validation decodes every distinct image: off the loop, like the image
     # work below, so one large transcript does not stall every other stream.
     await asyncio.to_thread(_validate_messages, body.get("messages"),

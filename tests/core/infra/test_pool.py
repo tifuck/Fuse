@@ -52,3 +52,17 @@ def test_the_loop_thread_gets_a_connection_while_other_threads_hold_the_rest(mon
 
     assert asyncio.run(general_first()) is held[0]
     pool.close()
+
+
+def test_a_usage_write_that_found_the_pool_exhausted_is_tried_once_more(monkeypatch):
+    from app import api, db
+
+    calls = []
+
+    def record_usage(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise mysql_compat.PoolExhausted("MariaDB connection pool exhausted")
+
+    monkeypatch.setattr(db, "record_usage", record_usage)
+    assert api._safe_record_usage(1, None, None, "m", {}) is True and len(calls) == 2

@@ -43,9 +43,11 @@ except Exception:  # pragma: no cover - dependency missing
     HAVE_PYWEBPUSH = False
     _session = None
 
-# Sends block up to their 15 s socket timeout: a pool of their own keeps
+# Sends block up to their 5 s socket timeout: a pool of their own keeps
 # them from taking default-executor threads the database calls need.
-_send_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="fuse-push")
+_send_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="fuse-push")
+# What one send may take, waiting for a free thread included.
+SEND_WAIT_S = 20
 
 _keys: dict | None = None
 MAX_SUBSCRIPTIONS = 20
@@ -295,7 +297,7 @@ def _send_one(row, payload: str) -> bool:
             vapid_claims={"sub": _subject()},
             # The caller's wait_for cannot stop this worker thread: without a
             # socket timeout a stalled endpoint pins a shared executor slot.
-            timeout=15,
+            timeout=5,
             requests_session=_session,
         )
         db.execute(
@@ -319,7 +321,10 @@ def _send_one(row, payload: str) -> bool:
 async def _send_bounded(row: dict, payload: str) -> bool:
     try:
         loop = asyncio.get_running_loop()
-        return bool(await asyncio.wait_for(loop.run_in_executor(_send_pool, _send_one, row, payload), 20))
+        return bool(await asyncio.wait_for(loop.run_in_executor(_send_pool, _send_one, row, payload), SEND_WAIT_S))
+    except TimeoutError:
+        logger.warning("Web push dropped for %s: not sent within %s s", row["endpoint"][:96], SEND_WAIT_S)
+        return False
     except Exception:
         return False
 

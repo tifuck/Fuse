@@ -133,6 +133,33 @@ def test_refusals_say_what_to_do_and_write_nothing(lab, monkeypatch):
     assert not [a for op, a in lab.pc.connector.calls if op == "write_binary"]
 
 
+def test_copies_past_the_servers_limit_wait_for_a_free_slot(lab, monkeypatch):
+    monkeypatch.setattr(copy_ops, "_copy_slots", asyncio.Semaphore(1))
+    for name in ("a.bin", "b.bin"):
+        lab.box.fs.write(f"{ROOT}/{name}", os.urandom(1000))
+    actions = []
+    real = lab.pc.connector.op_write_binary
+
+    async def write_binary(args, on_chunk):
+        if args["action"] == "commit":
+            await asyncio.sleep(0.05)  # time for the other copy to start, were it allowed to
+        actions.append(args["action"])
+        return await real(args, on_chunk)
+
+    lab.pc.connector.op_write_binary = write_binary
+
+    async def both():
+        return await asyncio.gather(*(
+            workspace.execute("copy_file", json.dumps({"path": name, "to_host": "pc"}), user_id=lab.uid,
+                              bound_host_id=lab.box.host_id, bound_cwd=ROOT, gate=None)
+            for name in ("a.bin", "b.bin")))
+
+    results = asyncio.run(both())
+
+    assert [rec["status"] for _, rec in results] == ["done", "done"]
+    assert actions == ["open", "chunk", "commit"] * 2
+
+
 def test_an_absolute_path_needs_to_path_on_a_host_of_another_os():
     with pytest.raises(workspace.WorkspaceError, match="pass to_path"):
         copy_ops.dest_raw("/tmp/a.zip", "", False, True, "win")

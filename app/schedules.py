@@ -1061,8 +1061,12 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         else:
             thread_pk = schedule.get("thread_id")
             if thread_pk:
+                # Only the transcript's length, not the transcript: this runs
+                # under _START_LOCK. A stored transcript holds only rows
+                # parse_messages keeps (invalid JSON counts 0, as it parses).
                 row = db.fetchone(
-                    "SELECT id, messages, kind, host_id, project_id FROM chat_threads WHERE id=? AND user_id=?",
+                    "SELECT id, JSON_LENGTH(messages) AS n, kind, host_id, project_id"
+                    " FROM chat_threads WHERE id=? AND user_id=?",
                     (thread_pk, user_id),
                 )
                 if row and kind == "project" and (row["host_id"], row["project_id"]) != (hid, pid):
@@ -1073,8 +1077,7 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
                     # have been promoted into a project by its own work.)
                     row = None
                 if row:
-                    msgs = chats.parse_messages(row["messages"])
-                    if len(msgs) + 2 > chats.MSG_MAX - 8:
+                    if int(row["n"] or 0) + 2 > chats.MSG_MAX - 8:
                         title = f"Scheduled: {schedule['name']}"[: chats.TITLE_MAX]
                         thread = chats.create_thread(
                             user_id, model=schedule["model"], title=title, tools=schedule["tools"],

@@ -74,6 +74,22 @@ def test_reading_a_chat_turns_act_calls_into_proposals(adb):
     assert json.loads(run["request"])["agent"]["assistant_tainted"] is True
 
 
+def test_read_chat_shows_the_last_rows_numbered_in_the_whole_chat(adb):
+    uid = quick_user()
+    set_settings(uid, level="read")
+    pk, public = chat(uid)
+    settings = assistant.profile(uid)["settings"]
+    rows = [{"id": f"m{i}", "role": ("user", "assistant")[i % 2], "content": f"row {i}"} for i in range(5)]
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps(rows), pk))
+
+    _, body, shown, total = assistant_tools._read(uid, settings, {"chat": public, "last_n": 2})
+    assert (body, shown, total) == ("4. assistant: row 3\n5. user: row 4", 2, 5)
+    _, body, shown, total = assistant_tools._read(uid, settings, {"chat": public, "last_n": 40})
+    assert (body.splitlines()[0], shown, total) == ("1. user: row 0", 5, 5)
+    db.execute("UPDATE chat_threads SET messages='[{not json' WHERE id=?", (pk,))
+    assert assistant_tools._read(uid, settings, {"chat": public})[1:] == ("(no messages)", 0, 0)
+
+
 def _card(uid, public, text="hi"):
     settings = assistant.profile(uid)["settings"]
     checked = assistant_actions.check(uid, settings, "send_to_chat", {"chat": public, "text": text})

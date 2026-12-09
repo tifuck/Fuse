@@ -37,6 +37,11 @@ CALL_S = 60
 COMMIT_S = 300
 ABORT_S = 5
 COPY_DEADLINE_S = 30 * 60
+# Copies moving data at once on this server: each turns ~700 KB frames into
+# base64 and JSON on the event loop (~16 ms of loop time per MB). More wait
+# for a slot, inside their deadline.
+COPY_CONCURRENCY = 3
+_copy_slots = asyncio.Semaphore(COPY_CONCURRENCY)
 CONNECTOR_COPY_VERSION = (1, 14, 0)
 _PROGRESS_S = 0.5
 ARCHIVE_HINT = "archive it first (tar czf or zip) and copy the archive"
@@ -594,7 +599,7 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     digest = hashlib.sha256()
     copied = 0
     try:
-        async with asyncio.timeout(COPY_DEADLINE_S):
+        async with asyncio.timeout(COPY_DEADLINE_S), _copy_slots:
             size = await reader.open()
             if size > COPY_MAX:
                 raise WorkspaceError(_too_big(src.path, size))
@@ -630,7 +635,8 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
             if live():
                 async with contextlib.aclosing(reader.chunks()) as chunks:
                     async for piece in chunks:
-                        digest.update(piece)
+                        # hashlib lets go of the GIL on large data: off the loop it runs beside it.
+                        await asyncio.to_thread(digest.update, piece)
                         pending.extend(piece)
                         while len(pending) >= WRITE_CHUNK:
                             block, pending = bytes(pending[:WRITE_CHUNK]), pending[WRITE_CHUNK:]

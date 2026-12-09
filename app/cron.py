@@ -227,7 +227,7 @@ def implied_min_gap(expr: str, tz_name: str, after_utc: datetime) -> int | None:
 
 # The catch-up grace asks on every fire claim; the answer depends on the year
 # only through the cycle's start.
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=4096)
 def _min_gap(expr: str, tz_name: str, year: int) -> int | None:
     minute, hour, dom, month, dow = parse_cron(expr)
     tz = parse_tz(tz_name)

@@ -111,6 +111,14 @@ async def _maintenance_loop(app: FastAPI):
             raise
         except Exception:
             logger.exception("SSH idle reap failed")
+
+
+async def _retention_loop():
+    """Retention in a task of its own: a long sweep (a backlog after downtime
+    or a newly set limit) must not hold up the maintenance loop's run reaper
+    and wakes. retention.tick keeps the 10-minute cadence."""
+    while True:
+        await asyncio.sleep(_REFRESH_INTERVAL)
         try:
             await retention.tick()
         except asyncio.CancelledError:
@@ -416,6 +424,7 @@ async def lifespan(app: FastAPI):
         app.state.usage_walk_task = walk_task
         maint_task = asyncio.create_task(_maintenance_loop(app), name="fuse-maintenance")
         app.state.maintenance_task = maint_task
+        retention_task = asyncio.create_task(_retention_loop(), name="fuse-retention")
         recap_task = asyncio.create_task(chat_recaps.loop(), name="fuse-recaps")
         title_task = asyncio.create_task(chat_titles.loop(), name="fuse-titles")
         update_task = asyncio.create_task(_update_check_loop(), name="fuse-update-check")
@@ -456,6 +465,9 @@ async def lifespan(app: FastAPI):
         if "recap_task" in locals():
             recap_task.cancel()
             await asyncio.gather(recap_task, return_exceptions=True)
+        if "retention_task" in locals():
+            retention_task.cancel()
+            await asyncio.gather(retention_task, return_exceptions=True)
         await chat_recaps.drain()
         await chat_runs.stop()
         try:

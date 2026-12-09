@@ -44,6 +44,20 @@ def test_llama_lists_public_ids_and_sends_the_servers_own_name(fresh_db, upstrea
     assert upstream.sent("/chat/completions")[0]["model"] == "/models/bartowski-Qwen3-32B-Q4_K_M.gguf"
 
 
+def test_a_learned_llama_window_lasts_as_long_as_its_cached_catalog(fresh_db, upstream, monkeypatch):
+    rows = [{"id": "qwen3.6-35b", "memory": {"effective": {"n_ctx": 524288}}}]
+    upstream.on("GET", "/v1/models", httpx.Response(200, json={"data": rows}))
+    upstream.on("GET", "/props", httpx.Response(200, json={"modalities": {"vision": False}}))
+    sid = source("llama", {"base_url": "https://llama.test"})
+    src = _llama(sid, {"base_url": "https://llama.test"})
+    assert asyncio.run(src.models()) == ["qwen3.6-35b"]
+
+    later = context_meter.time.time() + 3600
+    monkeypatch.setattr(context_meter.time, "time", lambda: later)
+    assert asyncio.run(src.models()) == ["qwen3.6-35b"]  # served from the catalog cache
+    assert context_meter.window_for("qwen3.6-35b", "llama") == 524288
+
+
 def test_llama_never_advertises_the_placeholder_name(fresh_db, upstream):
     upstream.on("GET", "/v1/models", httpx.Response(503))
     upstream.on("GET", "/props", httpx.Response(503))

@@ -189,6 +189,49 @@ def test_group_commit_guards_each_item_by_its_own_run(fresh_db):
     assert [e["payload"]["n"] for e in events(uid, cursor)] == [0, 3]
 
 
+def test_group_commit_goes_on_without_a_user_whose_cursor_another_transaction_holds(fresh_db):
+    """Takes about a second: the committer waits _PUB_LOCK_WAIT on the held
+    cursor before it requeues that user's events."""
+    alice, bob = make_user("alice@core.test"), make_user("bob@core.test")
+    cursor = chat_store.cursor(alice)
+    held, release = threading.Event(), threading.Event()
+
+    def hold_alices_cursor():
+        with chat_tx.transaction() as conn:
+            chat_tx.event(conn, alice, "test.held", None, {})
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold_alices_cursor)
+    holder.start()
+    assert held.wait(10)
+
+    async def body():
+        chat_pub.start_publisher()
+        loop = asyncio.get_running_loop()
+        first, theirs, second = (loop.create_future() for _ in range(3))
+        try:
+            chat_pub.publish(alice, "test.a", None, {"n": 1}, future=first)
+            chat_pub.publish(bob, "test.b", None, {}, future=theirs)
+            chat_pub.publish(alice, "test.a", None, {"n": 2}, future=second)
+            await asyncio.wait_for(asyncio.shield(theirs), 10)
+            waiting = not first.done() and not second.done()
+        finally:
+            release.set()
+        results = await asyncio.gather(first, second)
+        await chat_pub.stop_publisher()
+        return waiting, results
+
+    waiting, (one, two) = run_async(body())
+    holder.join(10)
+
+    assert waiting
+    assert one < two
+    assert [(e["type"], e["payload"].get("n")) for e in events(alice, cursor)] == [
+        ("test.held", None), ("test.a", 1), ("test.a", 2)]
+    assert [e["type"] for e in events(bob)] == ["test.b"]
+
+
 def test_a_batch_whose_commit_may_have_landed_is_not_published_again(fresh_db):
     """The connection drops during COMMIT after the server applied it: the
     publisher cannot know, and committing the items again would publish them

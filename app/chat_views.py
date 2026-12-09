@@ -1331,6 +1331,36 @@ def historical_command_jobs(user_id, thread_id):
                 if row["status"] not in ("running", "cancelling")]
 
 
+# What a finished child's spawn trace takes from its message (often
+# megabytes), per (run id, message digest): opening a thread re-reads only the
+# children whose message changed since this process last settled them.
+_SETTLED_MAX = 2048
+_settled: dict[tuple[str, str], dict] = {}
+_settled_lock = threading.Lock()
+
+
+def _settled_fields(msg) -> dict:
+    if not isinstance(msg, dict):
+        return {"message": False, "work": {}, "summaries": {}}
+    usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+    return {
+        "message": True,
+        # As much of the message as run_work_ms reads.
+        "work": {"elapsedMs": msg.get("elapsedMs")},
+        "tool_uses": len([t for t in msg.get("tools") or [] if isinstance(t, dict) and t.get("name")]),
+        "gen": {key: usage[key] for key in ("gen_ms", "gen_out", "gen_est") if type(usage.get(key)) is int},
+        "error": str(msg.get("error") or "Subagent failed without a report.")[:400],
+        # child_writeup()[:2000] per _writeup_key.
+        "summaries": {},
+    }
+
+
+def _writeup_key(status, req) -> str:
+    """What child_writeup reads besides the message and transcripts."""
+    agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
+    return chat_tx.dumps([status, agent.get("unconsumed_followups"), agent.get("carried_report")])
+
+
 def settle_spawn_traces(conn, user_id, messages):
     """Reconcile pending spawn/join traces with children that outlive their turn."""
     from . import chat_run_state
@@ -1350,38 +1380,62 @@ def settle_spawn_traces(conn, user_id, messages):
     for offset in range(0, len(ids), 400):
         batch = ids[offset:offset + 400]
         placeholders = ",".join("?" for _ in batch)
-        # Settling reads a finished child's message and request.agent only;
+        # Settling reads a finished child's request.agent and message only;
         # a running child needs neither.
         rows.update((row["id"], row) for row in conn.execute(
-            f"""SELECT id, status,
-                       CASE WHEN status IN ('queued','running') THEN NULL ELSE message END AS message,
+            f"""SELECT id, status, message_digest,
                        CASE WHEN status IN ('queued','running') OR NOT json_valid(request) THEN NULL
                             ELSE JSON_QUERY(request, '$.agent') END AS agent
                 FROM chat_runs WHERE user_id=? AND id IN ({placeholders})""",
             (user_id, *batch),
         ))
-    parsed = {}
+    requests = {}
+    for ident, row in rows.items():
+        try:
+            agent = json.loads(row["agent"] or "{}")
+        except (json.JSONDecodeError, TypeError, ValueError):
+            agent = {}
+        requests[ident] = {"agent": agent} if row["agent"] is not None else {}
 
-    def columns(row):
-        # Each child's message (often large) is parsed once, however many
-        # traces name it.
-        if row["id"] not in parsed:
-            values = []
-            for key in ("message", "agent"):
-                try:
-                    values.append(json.loads(row[key] or "{}"))
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    values.append({})
-            msg, agent = values
-            parsed[row["id"]] = (msg, {"agent": agent} if row["agent"] is not None else {})
-        return parsed[row["id"]]
+    # A finished child's message is read (once, however many traces name it)
+    # only when _settled lacks that version of it or the writeup it needs now.
+    fields, needed = {}, []
+    with _settled_lock:
+        for ident, row in rows.items():
+            if row["status"] in chat_tx.ACTIVE:
+                continue
+            key = (ident, row["message_digest"])
+            known = _settled.pop(key, None)
+            if known is not None:
+                _settled[key] = fields[ident] = known
+            if known is None or _writeup_key(row["status"], requests[ident]) not in known["summaries"]:
+                needed.append(ident)
+    parsed = {}
+    for offset in range(0, len(needed), 400):
+        batch = needed[offset:offset + 400]
+        placeholders = ",".join("?" for _ in batch)
+        for item in conn.execute(f"SELECT id, message, message_digest FROM chat_runs WHERE user_id=? AND id IN ({placeholders})",
+                                 (user_id, *batch)):
+            try:
+                msg = json.loads(item["message"] or "{}")
+            except (json.JSONDecodeError, TypeError, ValueError):
+                msg = {}
+            parsed[item["id"]] = msg
+            with _settled_lock:
+                key = (item["id"], item["message_digest"])
+                entry = _settled.get(key)
+                if entry is None:
+                    entry = _settled[key] = _settled_fields(msg)
+                    while len(_settled) > _SETTLED_MAX:
+                        _settled.pop(next(iter(_settled)))
+            fields[item["id"]] = entry
 
     # A completed child without a written report falls back to its stored
     # transcript (then request.messages): one read for all of them.
     fallback = []
-    for ident, row in rows.items():
-        if row["status"] == "completed":
-            msg = columns(row)[0] if isinstance(columns(row)[0], dict) else {}
+    for ident, msg in parsed.items():
+        if rows[ident]["status"] == "completed":
+            msg = msg if isinstance(msg, dict) else {}
             if not str(msg.get("error") or "").strip() and not final_report_text(msg):
                 fallback.append(ident)
     transcripts = {}
@@ -1428,21 +1482,19 @@ def settle_spawn_traces(conn, user_id, messages):
         tool["execution_status"] = row["status"]
         if "state" in tool:
             tool["state"] = row["status"]
+        entry = fields.get(row["id"]) or _settled_fields({})
+        req = requests[row["id"]]
         if row["status"] in chat_tx.TERMINAL:
             # A background spawn's own call latency is milliseconds; the row
             # shows the child's total active time across all of its legs.
-            msg, req = columns(row)
-            agent = (req if isinstance(req, dict) else {}).get("agent")
-            tool["agent_work_ms"] = chat_run_state.run_work_ms(row["id"], agent, msg if isinstance(msg, dict) else {})
+            agent = req.get("agent")
+            tool["agent_work_ms"] = chat_run_state.run_work_ms(row["id"], agent, entry["work"])
             # What the agents pane counts for it (tool calls, context used, its
             # own speed), so a reload keeps the row's counts.
-            if isinstance(msg, dict):
-                calls = [t for t in msg.get("tools") or [] if isinstance(t, dict) and t.get("name")]
-                tool["agent_tool_uses"] = len(calls)
-                usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
-                for key in ("gen_ms", "gen_out", "gen_est"):
-                    if type(usage.get(key)) is int:
-                        tool[f"agent_{key}"] = usage[key]
+            if entry["message"]:
+                tool["agent_tool_uses"] = entry["tool_uses"]
+                for key, value in entry["gen"].items():
+                    tool[f"agent_{key}"] = value
             meter = agent.get("meter") if isinstance(agent, dict) and isinstance(agent.get("meter"), dict) else {}
             if isinstance(meter.get("used"), int) and meter["used"] > 0:
                 tool["agent_tokens"] = meter["used"]
@@ -1457,20 +1509,22 @@ def settle_spawn_traces(conn, user_id, messages):
         # it settles the report is the summary, not that envelope.
         if 'state="running"' in str(tool.get("output") or "")[:1000]:
             tool.pop("output", None)
-        msg, req = columns(row)
-        stored = transcripts.get(row["id"])
-        if stored is not None and stored["messages"] is not None:
-            try:
-                req = {**req, "messages": json.loads(stored["messages"])}
-            except (json.JSONDecodeError, TypeError, ValueError):
-                pass
-        writeup = child_writeup({"id": row["id"], "status": row["status"], "message": msg, "request": req}, conn,
-                                provider_messages=stored["provider_messages"] if stored is not None else _READ)
-        if isinstance(msg, dict):
-            if tool["status"] == "error":
-                tool["error"] = str(msg.get("error") or "Subagent failed without a report.")[:400]
+        key = _writeup_key(row["status"], req)
+        writeup = entry["summaries"].get(key)
+        if writeup is None:
+            stored = transcripts.get(row["id"])
+            if stored is not None and stored["messages"] is not None:
+                try:
+                    req = {**req, "messages": json.loads(stored["messages"])}
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    pass
+            writeup = entry["summaries"][key] = child_writeup(
+                {"id": row["id"], "status": row["status"], "message": parsed.get(row["id"], {}), "request": req}, conn,
+                provider_messages=stored["provider_messages"] if stored is not None else _READ)[:2000]
+        if entry["message"] and tool["status"] == "error":
+            tool["error"] = entry["error"]
         if writeup:
-            tool["summary"] = writeup[:2000]
+            tool["summary"] = writeup
             tool["preview"] = writeup[:800]
     return messages
 
