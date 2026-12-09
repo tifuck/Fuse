@@ -763,23 +763,23 @@ async def refresh_usage(cred, *, force: bool = False) -> dict | None:
         account_id = extra.get("account_id") or None
         status = 0
         payload: dict | None = None
+        client = http_pool.client(20)
         try:
-            async with httpx.AsyncClient(timeout=20) as client:
-                r = await client.get(_usage_url(), headers=_chat_headers(token, account_id))
-                status = r.status_code
-                if status == 401:
-                    if await _refresh_one_unlocked(row):
-                        row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
-                        extra = accounts.cred_extra(row)
-                        token = extra.get("access_token") or accounts.cred_secret(row)
-                        account_id = extra.get("account_id") or None
-                        r = await client.get(_usage_url(), headers=_chat_headers(token, account_id))
-                        status = r.status_code
-                if status == 200:
-                    try:
-                        payload = r.json()
-                    except json.JSONDecodeError:
-                        payload = None
+            r = await client.get(_usage_url(), headers=_chat_headers(token, account_id))
+            status = r.status_code
+            if status == 401:
+                if await _refresh_one_unlocked(row):
+                    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+                    extra = accounts.cred_extra(row)
+                    token = extra.get("access_token") or accounts.cred_secret(row)
+                    account_id = extra.get("account_id") or None
+                    r = await client.get(_usage_url(), headers=_chat_headers(token, account_id))
+                    status = r.status_code
+            if status == 200:
+                try:
+                    payload = r.json()
+                except json.JSONDecodeError:
+                    payload = None
         except Exception:
             logger.warning("ChatGPT usage fetch failed for credential %s", row["id"], exc_info=True)
             return _store_usage(row["id"], {}, error="fetch failed")

@@ -11,6 +11,7 @@ import threading
 
 from . import db, chat_checkpoint, chat_images, chat_schema, chat_tx, chat_views, chat_run_state, run_inbox
 from .chat_scratch import _scratch_of, _stored_request
+from .config import settings
 from .database_errors import is_lock_conflict
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,9 @@ PENDING_CHILD_RESULTS = 64
 PER_AGENT_PARENT = 32
 PER_AGENT_NESTED = 8
 LIVE_USER_RUNS = 128
-LIVE_PROCESS_RUNS = 256
+LIVE_PROCESS_RUNS = settings.chat_live_runs
+# Live root runs (one per chat turn) on the server.
+LIVE_ROOT_RUNS = settings.chat_live_root_runs
 
 
 class SpawnCapError(Exception):

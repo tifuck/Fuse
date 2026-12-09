@@ -19,7 +19,9 @@ logger = logging.getLogger(__name__)
 # Durable state snapshot cadence for live runs. Events (patches, tools,
 # permissions) are published immediately through the group committer; the
 # chat_runs message/request rewrite is only a restart-durability snapshot, so
-# it is throttled. Tool/permission/context events force an immediate snapshot.
+# it is throttled. Durable flushes (permission events, compaction, round
+# transitions) force an immediate snapshot; deferred ones (tool and phase
+# events) publish at once and wait for the same size-based interval.
 # Snapshot readers must not treat the user event cursor as "included in the
 # row": checkpoint stamps each run with the last committed cursor its state
 # write covers (_state_cursors), and snapshots clamp event_cursor to it so a
@@ -35,6 +37,8 @@ _state_cursors: dict[str, int] = {}
 # Runs whose latest flush published events but skipped the durable row
 # rewrite; their flush loop owes a trailing snapshot once the burst ends.
 _state_dirty: set[str] = set()
+# The activity such a skipped flush computed: the next row write carries it.
+_state_activity: dict[str, dict | None] = {}
 # Steered runs: the display projection last published, with the request and
 # message digests the row held then. While the row still holds them it is the
 # next patch's base, so a throttled tick need not read the message back.
@@ -67,8 +71,10 @@ def state_cursor_snapshot(user_id=None) -> dict:
     return stamps
 
 
-def state_write_pending(run_id) -> bool:
-    return run_id in _state_dirty
+def state_write_pending(run_id, due=False) -> bool:
+    """Whether a throttled flush left the run's row behind its published
+    events; with due, only once the row's write interval has passed."""
+    return run_id in _state_dirty and (not due or _state_due(run_id, time.monotonic()))
 
 
 def _forget_state_cursor(run_id: str) -> None:
@@ -122,7 +128,7 @@ def _frozen_legs(conn, run_id, message_id, stored_request, folds) -> str:
     return chat_tx.dumps(run["display_legs"])
 
 
-def checkpoint(run_id, message, events=None, durable=True, future=None, folded=None):
+def checkpoint(run_id, message, events=None, durable=True, future=None, folded=None, defer=False):
     # Plain read: no write transaction, no row locks. Heavy work (strict
     # re-parse, projection) never shares a transaction with publication, so
     # concurrent subagents cannot serialize on each other's payloads.
@@ -134,13 +140,20 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
     if row is None or row["status"] not in chat_tx.ACTIVE or disowned:
         if not disowned:  # else the id's write debt is the new leg's
             _state_dirty.discard(run_id)
+            _state_activity.pop(run_id, None)
         if future is not None:
             chat_pub._resolve_future(future, None)
         return
-    if durable or row["status"] == "queued":
-        # Durable boundaries (tool/permission events, round transitions, the
-        # final flush) keep the strict shape check: what restart recovery
-        # reads back must parse under the same rules as the seed.
+    now = time.monotonic()
+    # defer (tool and phase events): publish now, rewrite the row only once
+    # its interval is due. Rewriting a long reply (megabytes, hundreds of
+    # tools) on every tool event made a run's writes quadratic in its tools.
+    deferred = durable and defer and row["status"] != "queued" and not _state_due(run_id, now)
+    if (durable and not deferred) or row["status"] == "queued":
+        # Durable boundaries (permission events, round transitions, the
+        # final flush, a deferred flush once written) keep the strict shape
+        # check: what restart recovery reads back must parse under the same
+        # rules as the seed.
         message = chat_views._message(message, row["message_id"])
     else:
         # Periodic token flushes re-send the Output snapshot, which grew from
@@ -154,7 +167,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
     # The activity lives in its own column: in request.agent every phase
     # change rewrote the whole request (a subagent's carries its seed).
     stored_activity = _stored_activity(row, stored_request)
-    activity = stored_activity
+    # A queued row is a new leg: a skipped flush's activity was the old one's.
+    activity = stored_activity if row["status"] == "queued" else _state_activity.get(run_id, stored_activity)
     for item in events or []:
         event = item.get("fuse") or {}
         if event.get("event") == "activity" and event.get("phase") in ("model", "calling", "tools"):
@@ -258,17 +272,15 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
         kind = "run.progress"
 
     # 1) Durable state snapshot, own transaction, per-run row lock only.
-    now = time.monotonic()
     force_state = (
-        durable
+        (durable and not deferred)
         or row["status"] == "queued"
         or awaiting_steer
         or materialize_thread
         or bool(folds)
     )
     if not force_state:
-        last = _state_write_at.get(run_id)
-        force_state = last is None or now - last >= _state_interval(run_id)
+        force_state = _state_due(run_id, now)
         if len(_state_write_at) > 4096:
             cutoff = now - 600.0
             for ident, stamp in list(_state_write_at.items()):
@@ -276,6 +288,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
                     _state_write_at.pop(ident, None)
                     _state_cursors.pop(ident, None)
                     _state_dirty.discard(ident)
+                    _state_activity.pop(ident, None)
                     _request_cache.pop(ident, None)
                     _state_sizes.pop(ident, None)
                     _display_previous.pop(ident, None)
@@ -283,6 +296,9 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
         # e.g. a repeated heartbeat: rewriting identical bytes is pure cost.
         request_changed = False
     if force_state:
+        if deferred:
+            # Written after all (a steer, fold or new thread row forced it).
+            message = chat_views._message(message, row["message_id"])
         for attempt in range(1, STATE_WRITE_ATTEMPTS + 1):
             try:
                 with chat_tx.transaction() as conn:
@@ -336,6 +352,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
         if wrote:
             stamp_state_cursor(run_id, row["user_id"])
             _state_dirty.discard(run_id)
+            _state_activity.pop(run_id, None)
             if steer_parts and run_id in _request_cache:
                 _display_previous[run_id] = (_request_cache[run_id][0], hashlib.md5(message_json.encode("ascii")).hexdigest(), projected)
         else:
@@ -343,12 +360,18 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
             # Superseded: the row does not hold this state, so the cursor must
             # not claim it does. Keep the debt; the flush loop retries.
             _state_dirty.add(run_id)
+            if activity_changed:
+                _state_activity[run_id] = activity
             force_state = False
     else:
         # Events still publish through the group committer, but the durable
         # row now lags them; the run's flush loop must catch it up (see
         # flush_pending_state) or a quiet stream leaves the tail undurable.
         _state_dirty.add(run_id)
+        if activity_changed:
+            _state_activity[run_id] = activity
+        else:
+            _state_activity.pop(run_id, None)
         if steer_parts and "message_digest" in row.keys():
             _display_previous[run_id] = (guard, row["message_digest"], projected)
 
@@ -378,6 +401,7 @@ def flush_pending_state(run_id, message, future=None, folded=None):
     if row is None or row["status"] not in chat_tx.ACTIVE or disowned:
         if not disowned:
             _state_dirty.discard(run_id)
+            _state_activity.pop(run_id, None)
         if future is not None:
             chat_pub._resolve_future(future, None)
         return
@@ -389,6 +413,10 @@ def flush_pending_state(run_id, message, future=None, folded=None):
     changes = {"message": message_json} if _message_changed(row, message_json) else {}
     if folds:
         changes["request"] = chat_tx.dumps(request)
+    stored_activity = _stored_activity(row, stored_request)
+    activity = stored_activity if row["status"] == "queued" else _state_activity.get(run_id, stored_activity)
+    if activity != stored_activity:
+        changes["activity"] = chat_tx.dumps(activity) if activity is not None else None
     with chat_tx.transaction() as conn:
         if folds:
             changes["display_legs"] = _frozen_legs(conn, run_id, row["message_id"], stored_request, folds)
@@ -404,6 +432,7 @@ def flush_pending_state(run_id, message, future=None, folded=None):
     if wrote:
         stamp_state_cursor(run_id, row["user_id"])
         _state_dirty.discard(run_id)
+        _state_activity.pop(run_id, None)
         if folds:
             _display_previous.pop(run_id, None)
         cached = _display_previous.get(run_id)
@@ -562,11 +591,17 @@ def _state_interval(run_id) -> float:
     return min(10.0, max(STATE_WRITE_SECONDS, _state_sizes.get(run_id, 0) / (64 * 1024)))
 
 
+def _state_due(run_id, now) -> bool:
+    last = _state_write_at.get(run_id)
+    return last is None or now - last >= _state_interval(run_id)
+
+
 def clear_run_state(run_id) -> None:
     """Forget this process's per-run write state once the run is terminal."""
     _state_write_at.pop(run_id, None)
     _forget_state_cursor(run_id)
     _state_dirty.discard(run_id)
+    _state_activity.pop(run_id, None)
     _request_cache.pop(run_id, None)
     _state_sizes.pop(run_id, None)
     _display_previous.pop(run_id, None)

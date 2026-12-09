@@ -488,7 +488,7 @@ def _check_resume_admission(row, user_id, is_child):
         # active_parent_thread (generated) is set exactly on live root runs.
         if count("SELECT COUNT(*) AS n FROM chat_runs WHERE user_id=? AND active_parent_thread IS NOT NULL", (user_id,)) >= 20:
             raise chats.ChatValidationError("maximum of 20 active runs reached", 409)
-        if count("SELECT COUNT(*) AS n FROM chat_runs WHERE active_parent_thread IS NOT NULL") >= 32:
+        if count("SELECT COUNT(*) AS n FROM chat_runs WHERE active_parent_thread IS NOT NULL") >= chat_children.LIVE_ROOT_RUNS:
             raise chats.ChatValidationError("chat generation capacity reached; try again shortly", 429)
         return
     root = row["root_run_id"] or row["parent_run_id"]
@@ -588,7 +588,7 @@ def recover_one(row, allow_resume=True, capped=False):
     """Recover a single active run. Never raises to the caller.
 
     capped (the reaper): the resume drains the boot overflow, so it waits
-    while BOOT_RESUME_BATCH runs are already queued to start."""
+    until generation has room for it (chat_runs.resume_room)."""
     try:
         if row["cancel_requested"]:
             abort_active(row["id"], "cancelled")
@@ -616,13 +616,15 @@ def recover_one(row, allow_resume=True, capped=False):
                 return
             if not allow_resume:
                 # Boot batch cap: leave ACTIVE; the 60s reaper requeues the
-                # overflow gradually once generation capacity frees up.
+                # overflow as generation capacity allows.
                 return
             if capped:
                 # Counted and requeued under one lock: the page-load reaper
                 # runs beside the 60s one.
+                from . import chat_runs
+
                 with _reap_resume_lock:
-                    if int(db.fetchone("SELECT COUNT(*) AS n FROM chat_runs WHERE status='queued'")["n"]) < BOOT_RESUME_BATCH:
+                    if chat_runs.resume_room() > 0:
                         _requeue_for_resume(row, messages)
                 return
             _requeue_for_resume(row, messages)
@@ -660,7 +662,8 @@ def recover_runs():
     interrupted so a provider call with an uncertain outcome is not repeated.
     Queued runs that never started stay queued for resume_queued(). Only the
     BOOT_RESUME_BATCH oldest transcript runs requeue in the first pass so a
-    restart storm cannot stampede generation; the reaper drains the rest.
+    restart storm cannot stampede generation; the reaper drains the rest up
+    to the free generation capacity.
     """
     # (created_at, id) of the oldest resumable runs seen so far; they resume
     # once every page is read, every other run is recovered as it is seen.

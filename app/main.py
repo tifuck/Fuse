@@ -111,6 +111,14 @@ async def _maintenance_loop(app: FastAPI):
             raise
         except Exception:
             logger.exception("SSH idle reap failed")
+
+
+async def _retention_loop():
+    """Retention in a task of its own: a long sweep (a backlog after downtime
+    or a newly set limit) must not hold up the maintenance loop's run reaper
+    and wakes. retention.tick keeps the 10-minute cadence."""
+    while True:
+        await asyncio.sleep(_REFRESH_INTERVAL)
         try:
             await retention.tick()
         except asyncio.CancelledError:
@@ -192,6 +200,15 @@ async def _healthy_marker():
         logger.exception("Could not record this release as healthy")
 
 
+async def _resume_reprices():
+    """After boot, not before: an interrupted walk can outlast the 120 s the
+    updater gives a start to answer."""
+    try:
+        await asyncio.to_thread(db.resume_reprices)
+    except Exception:
+        logger.exception("Could not resume interrupted reprice walks")
+
+
 async def _update_check_loop():
     while True:
         try:
@@ -218,7 +235,8 @@ async def _run_refresh_job(name: str, job) -> str | None:
 
 
 async def _usage_walk_loop(app: FastAPI):
-    """One paid account at a time, oldest-checked first, with a pause between hops."""
+    """The stalest paid accounts first, more per hop in a bigger pool
+    (usage_walk._hop_size), with a pause between hops."""
     while True:
         try:
             await walk_next()
@@ -342,7 +360,6 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Dashboard runs require one Fuse worker per database.")
         app.state.worker_lock = worker_lock
         db.connect()
-        db.resume_reprices()
         changelog.record_deploy()
         accounts.validate_credential_encryption()
         setup_token = accounts.ensure_setup_token()
@@ -407,10 +424,12 @@ async def lifespan(app: FastAPI):
         app.state.usage_walk_task = walk_task
         maint_task = asyncio.create_task(_maintenance_loop(app), name="fuse-maintenance")
         app.state.maintenance_task = maint_task
+        retention_task = asyncio.create_task(_retention_loop(), name="fuse-retention")
         recap_task = asyncio.create_task(chat_recaps.loop(), name="fuse-recaps")
         title_task = asyncio.create_task(chat_titles.loop(), name="fuse-titles")
         update_task = asyncio.create_task(_update_check_loop(), name="fuse-update-check")
         healthy_task = asyncio.create_task(_healthy_marker(), name="fuse-healthy-marker")
+        reprice_task = asyncio.create_task(_resume_reprices(), name="fuse-reprice-resume")
         from . import zai_start
 
         zai_task = asyncio.create_task(zai_start.loop(), name="fuse-zai-start")
@@ -437,12 +456,18 @@ async def lifespan(app: FastAPI):
         if "healthy_task" in locals():
             healthy_task.cancel()
             await asyncio.gather(healthy_task, return_exceptions=True)
+        if "reprice_task" in locals():
+            reprice_task.cancel()
+            await asyncio.gather(reprice_task, return_exceptions=True)
         if "zai_task" in locals():
             zai_task.cancel()
             await asyncio.gather(zai_task, return_exceptions=True)
         if "recap_task" in locals():
             recap_task.cancel()
             await asyncio.gather(recap_task, return_exceptions=True)
+        if "retention_task" in locals():
+            retention_task.cancel()
+            await asyncio.gather(retention_task, return_exceptions=True)
         await chat_recaps.drain()
         await chat_runs.stop()
         try:

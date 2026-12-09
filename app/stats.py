@@ -471,6 +471,53 @@ def _window_rows(
     return rows
 
 
+def _lifetime_rows(
+    user_id: int, end: str, provider: str, all_users: bool, *, subject_id: int | None = None, utc_offset: int = 0,
+) -> list:
+    """_window_rows(user_id, "", end, ...) at whole-hour grain with each of the
+    viewer's days summed in SQL: one row per day, user, API key, provider and
+    model, dated at its first hour. Day and week buckets, totals and the first
+    bucket fold out of them as out of the hourly rows, without reading every
+    hour the rollup holds; the heatmap reads its hours apart (_lifetime_heat)."""
+    last = _hour_floor(end)
+    rows = list(_event_rows(3600, [(last, end)], user_id, provider, all_users, subject_id=subject_id)) if last < end else []
+    where, args = _window_filters(user_id, "", last, provider, all_users, subject_id=subject_id, column="e.hour")
+    rows += db.fetchall(
+        f"""SELECT MIN(CAST(strftime('%s', e.hour) AS INTEGER)) AS bucket, e.user_id,
+                   NULLIF(e.api_key_id, 0) AS api_key_id, e.source_type AS provider, e.model,
+                   {", ".join(f"SUM(e.{col}) AS {col}" for col in db.ROLLUP_SUMS)},
+                   MIN(NULLIF(e.first_at, '')) AS first_at, MAX(e.last_at) AS last_at
+            FROM usage_rollup_hourly e
+            WHERE {where}
+            GROUP BY CAST(strftime('%s', e.hour) + ? AS INTEGER) / {_DAY},
+                     e.user_id, e.api_key_id, e.source_type, e.model""",
+        (*args, utc_offset),
+    )
+    return rows
+
+
+def _lifetime_heat(
+    user_id: int, end: str, provider: str, all_users: bool, *, subject_id: int | None = None, fold: bool = False,
+) -> list:
+    """Tokens and requests per UTC hour, provider and model over the lifetime
+    window; with fold, per hour of the week (dated at its first hour), all a
+    heatmap folded into one week keeps."""
+    last = _hour_floor(end)
+    rows = list(_event_rows(3600, [(last, end)], user_id, provider, all_users, subject_id=subject_id)) if last < end else []
+    where, args = _window_filters(user_id, "", last, provider, all_users, subject_id=subject_id, column="e.hour")
+    hour = "CAST(strftime('%s', e.hour) AS INTEGER)"
+    slot = f"({hour} - {_MONDAY}) % {_WEEK}" if fold else "e.hour"
+    rows += db.fetchall(
+        f"""SELECT MIN({hour}) AS bucket, e.source_type AS provider, e.model,
+                   SUM(e.tokens) AS tokens, SUM(e.requests) AS requests
+            FROM usage_rollup_hourly e
+            WHERE {where}
+            GROUP BY {slot}, e.source_type, e.model""",
+        tuple(args),
+    )
+    return rows
+
+
 def _hit_rate(cached: int, prompt: int) -> float | None:
     if not prompt:
         return None
@@ -644,16 +691,25 @@ def usage_analytics(
     # for the whole range, so days before a DST change sit an hour off.
     utc_offset = int(end_dt.astimezone(display_zone.get()).utcoffset().total_seconds())
     # The one scan of the window, at hour (or finer) grain: series, models,
-    # providers, users, sources and the heatmap all fold out of these rows.
-    # Whole hours come from usage_rollup_hourly (see _window_rows).
+    # providers, users, sources and the heatmap all fold out of these rows
+    # (lifetime aside: see by_day). Whole hours come from usage_rollup_hourly
+    # (see _window_rows).
     # The grain divides the offset too: a +5:30 or +5:45 viewer's midnight
     # falls inside a UTC hour, and _window_rows reads such hours at that grain.
     granule = math.gcd(min(bucket_seconds, 3600), utc_offset)
     # A weekday x hour pattern needs a week of history even when the chosen
     # range is shorter, so short ranges scan seven days for the heatmap.
     short = not lifetime and duration < _HEATMAP_MIN
+    # Lifetime spans the whole rollup: at whole-hour grain SQL sums each day
+    # (_lifetime_rows) and the heatmap reads its hours apart (_lifetime_heat).
+    # shortcut: a +5:30 or +5:45 viewer's lifetime still reads every hour; sum
+    # those per day too if such viewers get many.
+    by_day = lifetime and granule == 3600
     prev_model_tokens: dict[str, int] = {}
-    if granule == 3600 or bucket_seconds > 3600:
+    if by_day:
+        rows_job = _SCANS.submit(_lifetime_rows, user_id, end, provider, all_users, subject_id=subject_id,
+                                 utc_offset=utc_offset)
+    elif granule == 3600 or bucket_seconds > 3600:
         rows_job = _SCANS.submit(_window_rows, user_id, start, end, provider, all_users, subject_id=subject_id,
                                  granule=granule, bucket_seconds=bucket_seconds, utc_offset=utc_offset)
     else:
@@ -713,7 +769,7 @@ def usage_analytics(
         billed[kind] += item["cost"]
         granule_at = int(item["bucket"])
         by_bucket.setdefault(_bucket_of(granule_at, bucket_seconds, utc_offset), []).append(item)
-        if not short:
+        if not (short or by_day):
             hour = by_hour.setdefault(granule_at - granule_at % 3600, [0, 0])
             hour[0] += item["tokens"]
             hour[1] += item["requests"]
@@ -887,9 +943,14 @@ def usage_analytics(
         for row in recent_job.result()
         if not keep or keep(row)
     ]
-    if heat_job:
+    if by_day:
+        heat = _lifetime_heat(user_id, end, provider, all_users, subject_id=subject_id,
+                              fold=span.total_seconds() > _HEATMAP_FOLD)
+    else:
+        heat = heat_job.result() if heat_job else None
+    if heat is not None:
         by_hour = {}
-        for row in heat_job.result():
+        for row in heat:
             if keep and not keep(row):
                 continue
             hour = by_hour.setdefault(int(row["bucket"]), [0, 0])

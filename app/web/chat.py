@@ -122,14 +122,14 @@ async def chat_sync_snapshot(request: Request):
         return err
 
     def _snapshot():
-        from ..chat_threads import LISTED_SQL, archived_counts, waiting_thread_ids
+        from ..chat_threads import _THREAD_LIST_BASE_COLS, LISTED_SQL, archived_counts, running_thread_ids, waiting_thread_ids
 
         changelog.announce(user["id"])
         zai_start.announce(user["id"])
         with db.tx() as conn:
             conn.execute("BEGIN")
             rows = conn.execute(
-                f"""SELECT {chats._THREAD_LIST_COLS}
+                f"""SELECT {_THREAD_LIST_BASE_COLS}
                    FROM chat_threads t
                    LEFT JOIN user_hosts h ON h.id=t.host_id
                    LEFT JOIN user_projects p ON p.id=t.project_id
@@ -144,10 +144,12 @@ async def chat_sync_snapshot(request: Request):
                    WHERE user_id=? AND parent_run_id IS NOT NULL AND status IN ('queued','running')""",
                 (user["id"],),
             ).fetchone()[0]
+            running = running_thread_ids(user["id"], conn)
             waiting = waiting_thread_ids(user["id"], conn)
             data = {
                 "cursor": int(high[0]) if high else 0,
-                "threads": [{**chats._view(row), "waiting": int(row["id"]) in waiting} for row in rows],
+                "threads": [{**chats._view(row), "running": int(row["id"]) in running, "waiting": int(row["id"]) in waiting}
+                            for row in rows],
                 "context": chats._context_view(account),
                 "live_agents": int(live_agents),
                 "drafts": chat_drafts.list_drafts(user["id"], conn),

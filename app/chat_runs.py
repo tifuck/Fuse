@@ -23,6 +23,9 @@ from .chat_generation.tool_runner import CheckpointFailed
 from .chat_output import Output
 
 FLUSH_SECONDS = 0.2
+# Past this many live runs the token flush cadence stretches, up to 1 s: each
+# flush is a row read and a published event per run.
+FLUSH_BUSY_RUNS = 64
 # Fallback cadence for the per-run status poll. Cancellation is delivered
 # in-process (see _cancel_signals); the database re-check only guards against
 # a lost worker or a run whose task handle vanished. With hundreds of
@@ -96,6 +99,10 @@ def leg_disowned(run_id) -> bool:
     """Whether the calling worker leg of run_id lost its row (disown). Thread-safe."""
     ident, task = _leg.get()
     return ident == run_id and getattr(task, "_fuse_disowned", False)
+
+
+def _flush_seconds() -> float:
+    return FLUSH_SECONDS * min(5.0, max(1.0, len(_tasks) / FLUSH_BUSY_RUNS))
 
 
 def _signal_cancel(ident: str):
@@ -482,9 +489,11 @@ def reap_orphans(user_id=None):
     # Light columns only: this scan runs every 60 s over every active run and
     # would otherwise ship each run's request/message/provider blobs. Genuine
     # orphans (no live worker) re-fetch their full row before recovery.
-    sql = """SELECT id,user_id,thread_id,parent_run_id,status,cancel_requested,
-                    cancel_requested_at,created_at,updated_at
-             FROM chat_runs WHERE status IN ('queued','running')"""
+    transcript = "provider_base IS NOT NULL OR provider_tail IS NOT NULL" if db.provider_split() else "provider_messages IS NOT NULL"
+    sql = f"""SELECT id,user_id,thread_id,parent_run_id,status,cancel_requested,
+                     cancel_requested_at,created_at,updated_at,resume_count,
+                     ({transcript}) AS has_transcript
+              FROM chat_runs WHERE status IN ('queued','running')"""
     args: tuple = ()
     if user_id is not None:
         sql += " AND user_id=?"
@@ -546,10 +555,26 @@ def _reap_one(row):
         # resume note and a spent resume attempt.
         return
     # No local worker: recover from the durable row, which needs the heavy
-    # blobs the scan no longer ships.
+    # blobs the scan no longer ships. One that would resume (the boot
+    # overflow) is not even read until generation has room for it;
+    # recover_one checks the room again under its lock.
+    if row["has_transcript"] and int(row["resume_count"] or 0) < chat_store.MAX_RESUME_ATTEMPTS and resume_room() <= 0:
+        return
     full = db.fetchone("SELECT * FROM chat_runs WHERE id=?", (ident,))
     if full is not None:
         chat_store.recover_one(full, capped=True)
+
+
+def resume_room() -> int:
+    """How many more runs the reaper may resume now: the process's
+    generation cap less the runs queued to start and those a worker here
+    owns. Rows a restart left running have no worker and do not count.
+    Thread-safe."""
+    from . import chat_children
+
+    queued = int(db.fetchone("SELECT COUNT(*) AS n FROM chat_runs WHERE status='queued'")["n"])
+    owned = sum(1 for task in list(_tasks.values()) if _owns_run(task))
+    return chat_children.LIVE_PROCESS_RUNS - queued - owned
 
 
 def _still_stopping(ident) -> bool:
@@ -939,7 +964,7 @@ async def _run(request, user, run):
     def disowned() -> bool:
         return getattr(task, "_fuse_disowned", False)
 
-    async def persist_checkpoint(stored, events, durable=True, state_only=False, folded=None):
+    async def persist_checkpoint(stored, events, durable=True, state_only=False, folded=None, defer=False):
         # Cancelling an asyncio waiter does not cancel a running thread. Drain
         # the actual write before releasing the run's persistence lock.
         loop = asyncio.get_running_loop()
@@ -950,7 +975,7 @@ async def _run(request, user, run):
             )
         else:
             write = asyncio.create_task(
-                asyncio.to_thread(chat_store.checkpoint, ident, stored, events=events, durable=durable, future=future, folded=folded)
+                asyncio.to_thread(chat_store.checkpoint, ident, stored, events=events, durable=durable, future=future, folded=folded, defer=defer)
             )
         cancelled = False
         while not write.done():
@@ -988,11 +1013,11 @@ async def _run(request, user, run):
             output.folded = [fold for fold in output.folded if fold["id"] not in frozen]
         return cancelled
 
-    async def flush(durable=True, state_only=False):
+    async def flush(durable=True, state_only=False, defer=False):
         async with flush_lock:
-            await flush_batch(durable=durable, state_only=state_only)
+            await flush_batch(durable=durable, state_only=state_only, defer=defer)
 
-    async def flush_batch(durable=True, state_only=False):
+    async def flush_batch(durable=True, state_only=False, defer=False):
         nonlocal pending_bytes, previous_segments
         output.message["elapsedMs"] = min(86_400_000, elapsed_before + int((time.monotonic() - started) * 1000))
         # When the turn last did work; the final flush leaves it at the end
@@ -1039,7 +1064,7 @@ async def _run(request, user, run):
             # no concurrent mutator exists, so no defensive copy is needed.
             events = [obj for obj in pending[:batch_count] if obj.get("fuse")]
             events.insert(0, {"fuse": patch})
-            cancelled = await persist_checkpoint(stored, events, durable=durable or bool(folded), folded=folded)
+            cancelled = await persist_checkpoint(stored, events, durable=durable or bool(folded), folded=folded, defer=defer)
             previous_text.update({field: stored.get(field, "") for field in previous_text})
             previous_segments = [dict(part) for part in (stored.get("segments") or [])]
             del pending[:batch_count]
@@ -1075,18 +1100,19 @@ async def _run(request, user, run):
                 return
             try:
                 if cancel_signal is not None:
-                    await asyncio.wait_for(cancel_signal.wait(), timeout=FLUSH_SECONDS)
+                    await asyncio.wait_for(cancel_signal.wait(), timeout=_flush_seconds())
                 else:
-                    await asyncio.sleep(FLUSH_SECONDS)
+                    await asyncio.sleep(_flush_seconds())
             except TimeoutError:
                 pass
             if not pending or flush_lock.locked():
                 # Nothing new, or an inline (tool/permission) flush is already
                 # persisting under the lock; the next tick re-checks.
-                if not pending and not flush_lock.locked() and chat_store.state_write_pending(ident):
+                if not pending and not flush_lock.locked() and chat_store.state_write_pending(ident, due=True):
                     # A throttled flush left the durable row behind the
-                    # journal; catch it up so restart recovery never misses
-                    # the tail of a burst that has gone quiet.
+                    # journal; catch it up (once its interval is due) so
+                    # restart recovery never misses the tail of a burst that
+                    # has gone quiet.
                     try:
                         await flush(state_only=True)
                         flush_failures = 0
@@ -1188,15 +1214,22 @@ async def _run(request, user, run):
                         # the throttled snapshot (hundreds per run would each
                         # rewrite the whole message).
                         await flush(durable=False)
-                    elif tool_status in ("running", "done", "error", "interrupted") or fuse_event in ("context", "activity", "permission") or got_usage or output.folded:
+                    elif (fuse_event == "permission" or (fuse_event == "context" and fuse.get("phase") == "compacted")
+                          or got_usage or output.folded):
+                        # Written at once: a compaction's output floor goes
+                        # into the request from this flush's events alone.
                         await flush()
+                    elif tool_status in ("running", "done", "error", "interrupted") or fuse_event in ("context", "activity"):
+                        # Publish now; the row write waits for its size-based
+                        # interval like a token flush's.
+                        await flush(defer=True)
                     elif fuse_event == "heartbeat":
                         # Publish now; the row write is throttled (liveness has
                         # updated_at touches, and a quiet heartbeat changes
                         # nothing else a snapshot needs at once).
                         await flush(durable=False)
                     elif len(pending) >= 128 or pending_bytes >= 64_000:
-                        await flush()
+                        await flush(defer=True)
                     await asyncio.sleep(0)
                 if done:
                     break
@@ -1268,6 +1301,13 @@ async def _run(request, user, run):
                     # The resume note is idempotent, so back-to-back restarts
                     # cannot stack "continue" prompts.
                     logger.info("Leaving run %s active for restart resume", ident)
+                    if chat_store.state_write_pending(ident):
+                        # Deferred tool events: the resume starts from the
+                        # row's reply, which must show them.
+                        try:
+                            await persist_checkpoint(output.stored(light=True), [], state_only=True, folded=list(output.folded))
+                        except Exception:
+                            logger.exception("Chat shutdown flush failed for %s", ident)
                     return
             if disowned():
                 current = await asyncio.to_thread(chat_store.get_run, user["id"], ident, transcript=False)

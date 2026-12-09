@@ -30,7 +30,7 @@ EVENT_MAX = 2_000
 MIN_CODING_INTERVAL = 900
 MIN_SEARCH_INTERVAL = 300
 MAX_CONCURRENT_USER = 2
-MAX_CONCURRENT_GLOBAL = 4
+MAX_CONCURRENT_GLOBAL = 16
 FRESH_CAP = 20
 CONTINUITY_KEEP = 5
 GRACE_CAP = 6 * 3600
@@ -974,7 +974,9 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
 
     def over_capacity() -> bool:
         # active_parent_thread (generated, indexed) is set exactly on live
-        # root runs: at most 32 rows, so instr() reads only their requests.
+        # root runs: at most LIVE_ROOT_RUNS rows, so instr() reads only their requests.
+        from . import chat_children
+
         row = db.fetchone(
             """SELECT COUNT(*) AS n_global,
                       SUM(CASE WHEN user_id=? THEN 1 ELSE 0 END) AS n_user,
@@ -985,7 +987,7 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         )
         n_sched, n_user, n_global, n_sched_global = (
             int(row[k] or 0) for k in ("n_sched", "n_user", "n_global", "n_sched_global"))
-        return n_sched >= MAX_CONCURRENT_USER or n_sched_global >= MAX_CONCURRENT_GLOBAL or n_user >= 20 or n_global >= 32
+        return n_sched >= MAX_CONCURRENT_USER or n_sched_global >= MAX_CONCURRENT_GLOBAL or n_user >= 20 or n_global >= chat_children.LIVE_ROOT_RUNS
 
     # The blocking steps run in worker threads. Their first result is
     # (status, error, consume) when the fire ends there, else None; that
@@ -1059,8 +1061,12 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         else:
             thread_pk = schedule.get("thread_id")
             if thread_pk:
+                # Only the transcript's length, not the transcript: this runs
+                # under _START_LOCK. A stored transcript holds only rows
+                # parse_messages keeps (invalid JSON counts 0, as it parses).
                 row = db.fetchone(
-                    "SELECT id, messages, kind, host_id, project_id FROM chat_threads WHERE id=? AND user_id=?",
+                    "SELECT id, JSON_LENGTH(messages) AS n, kind, host_id, project_id"
+                    " FROM chat_threads WHERE id=? AND user_id=?",
                     (thread_pk, user_id),
                 )
                 if row and kind == "project" and (row["host_id"], row["project_id"]) != (hid, pid):
@@ -1071,8 +1077,7 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
                     # have been promoted into a project by its own work.)
                     row = None
                 if row:
-                    msgs = chats.parse_messages(row["messages"])
-                    if len(msgs) + 2 > chats.MSG_MAX - 8:
+                    if int(row["n"] or 0) + 2 > chats.MSG_MAX - 8:
                         title = f"Scheduled: {schedule['name']}"[: chats.TITLE_MAX]
                         thread = chats.create_thread(
                             user_id, model=schedule["model"], title=title, tools=schedule["tools"],
@@ -1349,7 +1354,8 @@ def recover() -> None:
 
 def _claim_due():
     """Recover, reconcile and claim due rows (blocking DB work: run it in a
-    thread). Returns (claimed, backlog, cooling, now)."""
+    thread). Returns (claimed, backlog, cooling, now, dropped): dropped are
+    schedules whose capacity-skipped fire just ran out of grace."""
     global _last_reconcile
     recover()
     # reconcile() full-scans schedule_fires; on a long-lived instance that is a
@@ -1359,6 +1365,7 @@ def _claim_due():
         reconcile()
     now = utcnow()
     claimed = []
+    dropped = []
     # Due rows still in retry cooldown are paged past (keyset on
     # next_fire_at, id), so any number of them cannot starve the rest; they
     # set the next wake-up to their cooldown end instead of pinning 0.5s.
@@ -1420,6 +1427,8 @@ def _claim_due():
                         # it, and the row was just overwritten to 'queued'.
                         fire_status = fire_d.get("status") or "queued"
                     else:
+                        if fire_d.get("status") == "skipped_capacity":
+                            dropped.append(item)
                         if item.get("next_fire_at") == slot:
                             if item["recur_kind"] == "once":
                                 conn.execute(
@@ -1441,14 +1450,16 @@ def _claim_due():
                     )
                 conn.execute("UPDATE chat_schedules SET firing_at=? WHERE id=?", (iso_utc(now), item["id"]))
                 claimed.append((item, {"slot_key": slot, "fire_id": fire_id, "status": fire_status, "run_id": None}))
-    return claimed, backlog, cooling, now
+    return claimed, backlog, cooling, now, dropped
 
 
 async def tick() -> float:
     import asyncio
 
     # Off the event loop: a pool checkout can block for up to 30s.
-    claimed, backlog, cooling, now = await asyncio.to_thread(_claim_due)
+    claimed, backlog, cooling, now, dropped = await asyncio.to_thread(_claim_due)
+    for item in dropped:
+        _alert_skipped(item, "skipped_capacity", "the server was at capacity until its time window passed")
     for item, fire in claimed:
         _inflight_enter(item["id"])
         try:

@@ -167,17 +167,29 @@ def _read(user_id: int, settings: dict, args: dict) -> tuple[dict, str, int, int
     except (TypeError, ValueError):
         last_n = READ_DEFAULT
     last_n = max(1, min(last_n, READ_MAX))
-    row = db.fetchone("SELECT messages FROM chat_threads WHERE id=? AND user_id=?", (target["id"], int(user_id)))
-    rows = [m for m in (chats.parse_messages(row["messages"]) if row else []) if m.get("role") in ("user", "assistant")]
-    page = rows[-last_n:]
+    # The count and the last rows, not the whole transcript (it can be
+    # megabytes): a stored transcript holds only rows parse_messages keeps,
+    # each a user or assistant row, and invalid JSON counts 0 either way.
+    # Native SQL: the translator would make JSON_EXTRACT a JSON_VALUE, which
+    # returns no arrays.
+    with db.tx() as conn:
+        row = conn.native("SELECT JSON_LENGTH(messages) AS n FROM chat_threads WHERE id=%s AND user_id=%s",
+                          (target["id"], int(user_id))).fetchone()
+        total = min(int(row["n"] or 0), chats.MSG_MAX) if row else 0
+        tail = None
+        if total:
+            path = f"$[{max(0, total - last_n)} to {total - 1}]"
+            tail = conn.native("SELECT JSON_EXTRACT(messages, %s) AS tail FROM chat_threads WHERE id=%s AND user_id=%s",
+                               (path, target["id"], int(user_id))).fetchone()
+    page = chats.parse_messages(tail["tail"]) if tail else []
     bits = []
-    for pos, item in enumerate(page, start=len(rows) - len(page) + 1):
+    for pos, item in enumerate(page, start=total - len(page) + 1):
         text = " ".join((context_compact.handoff_message_text(item) or "").split())
         if len(text) > READ_CHARS:
             text = text[:READ_CHARS] + f" [clipped, {len(text)} chars total]"
         bits.append(f"{pos}. {item.get('role')}: {text or '(empty)'}")
     body = _ENVELOPE_CLOSE.sub(r"<\\/", "\n".join(bits) or "(no messages)")
-    return target, body, len(page), len(rows)
+    return target, body, len(page), total
 
 
 async def run_tool(name: str, args: dict, *, user_id: int, session: dict) -> tuple[str, dict]:

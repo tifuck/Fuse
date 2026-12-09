@@ -81,6 +81,7 @@ CREATE TABLE `artifacts` (
   UNIQUE KEY `sqlite_autoindex_artifacts_1` (`public_id`) USING HASH,
   KEY `artifacts_thread` (`thread_id`),
   KEY `artifacts_user_updated` (`user_id`,`updated_at`(191)),
+  KEY `artifacts_public_id_lookup` (`public_id`(64)),
   CONSTRAINT `fk_artifacts_0` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE SET NULL ON UPDATE NO ACTION,
   CONSTRAINT `fk_artifacts_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
@@ -406,6 +407,7 @@ CREATE TABLE `chat_schedules` (
   KEY `fk_chat_schedules_1` (`project_id`),
   KEY `chat_schedules_firing` (`firing_at`),
   KEY `chat_schedules_due` (`enabled`,`paused`,`next_fire_at`),
+  KEY `chat_schedules_public_id_lookup` (`public_id`(32)),
   CONSTRAINT `fk_chat_schedules_0` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE SET NULL ON UPDATE NO ACTION,
   CONSTRAINT `fk_chat_schedules_1` FOREIGN KEY (`project_id`) REFERENCES `user_projects` (`id`) ON DELETE SET NULL ON UPDATE NO ACTION,
   CONSTRAINT `fk_chat_schedules_2` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION
@@ -819,6 +821,7 @@ CREATE TABLE `schedule_fires` (
   KEY `fk_schedule_fires_0` (`user_id`),
   KEY `schedule_fires_status` (`status`(16)),
   KEY `schedule_fires_finished` (`finished_at`(20)),
+  KEY `schedule_fires_slot_key_lookup` (`schedule_id`,`slot_key`(64)),
   CONSTRAINT `fk_schedule_fires_0` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION,
   CONSTRAINT `fk_schedule_fires_1` FOREIGN KEY (`schedule_id`) REFERENCES `chat_schedules` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
@@ -1148,7 +1151,8 @@ CREATE TABLE `usage_events` (
   KEY `usage_events_provider_created` (`source_type`(191),`created_at`(191)),
   KEY `usage_events_created` (`created_at`(191)),
   KEY `usage_events_user_created` (`user_id`,`created_at`(191)),
-  KEY `usage_events_credential` (`credential_id`,`pricing_known`,`total_tokens`,`estimated_cost_micros`)
+  KEY `usage_events_credential` (`credential_id`,`pricing_known`,`total_tokens`,`estimated_cost_micros`),
+  KEY `usage_events_provider_model` (`source_type`(191),`model`(191),`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

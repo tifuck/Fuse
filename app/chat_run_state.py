@@ -269,9 +269,11 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         ).fetchone()[0] >= 20:
             raise chats.ChatValidationError("maximum of 20 active runs reached", 409)
         # active_parent_thread (generated) is set exactly on live root runs.
+        from . import chat_children
+
         if conn.execute(
             "SELECT COUNT(*) FROM chat_runs WHERE active_parent_thread IS NOT NULL"
-        ).fetchone()[0] >= 32:
+        ).fetchone()[0] >= chat_children.LIVE_ROOT_RUNS:
             raise chats.ChatValidationError("chat generation capacity reached; try again shortly", 429)
         # This thread's runs, then the thread row: the order every finalizer
         # locks them in (run, thread, cursor). purge_orphan_subagents below
