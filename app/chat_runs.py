@@ -23,6 +23,9 @@ from .chat_generation.tool_runner import CheckpointFailed
 from .chat_output import Output
 
 FLUSH_SECONDS = 0.2
+# Past this many live runs the token flush cadence stretches, up to 1 s: each
+# flush is a row read and a published event per run.
+FLUSH_BUSY_RUNS = 64
 # Fallback cadence for the per-run status poll. Cancellation is delivered
 # in-process (see _cancel_signals); the database re-check only guards against
 # a lost worker or a run whose task handle vanished. With hundreds of
@@ -96,6 +99,10 @@ def leg_disowned(run_id) -> bool:
     """Whether the calling worker leg of run_id lost its row (disown). Thread-safe."""
     ident, task = _leg.get()
     return ident == run_id and getattr(task, "_fuse_disowned", False)
+
+
+def _flush_seconds() -> float:
+    return FLUSH_SECONDS * min(5.0, max(1.0, len(_tasks) / FLUSH_BUSY_RUNS))
 
 
 def _signal_cancel(ident: str):
@@ -1093,9 +1100,9 @@ async def _run(request, user, run):
                 return
             try:
                 if cancel_signal is not None:
-                    await asyncio.wait_for(cancel_signal.wait(), timeout=FLUSH_SECONDS)
+                    await asyncio.wait_for(cancel_signal.wait(), timeout=_flush_seconds())
                 else:
-                    await asyncio.sleep(FLUSH_SECONDS)
+                    await asyncio.sleep(_flush_seconds())
             except TimeoutError:
                 pass
             if not pending or flush_lock.locked():
