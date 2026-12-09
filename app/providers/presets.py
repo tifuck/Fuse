@@ -68,6 +68,12 @@ class KeyedPreset:
     # The account balance route (a path under the base URL), read with the
     # key for the chat's usage badge; keyed.parse_balance reads its reply.
     balance: str = ""
+    # The plan usage route (an absolute URL), read with the key for the chat's
+    # usage badge; keyed.parse_usage reads its reply.
+    usage: str = ""
+    # A header that carries the chat's session id: OpenCode Go rejects a
+    # request without one (it routes and caches by it).
+    session_header: str = ""
     # Provider orders a user may pick (model_prefs.set_sort), as (sort, model
     # id suffix): a router that picks the upstream host by a suffix.
     sorts: tuple[tuple[str, str], ...] = ()
@@ -101,7 +107,8 @@ PRESETS: tuple[KeyedPreset, ...] = (
                 key_url="https://opencode.ai/auth"),
     KeyedPreset("opencode_go", "OpenCode Go", base_url="https://opencode.ai/inference/go/openai/v1",
                 catalog="https://opencode.ai/inference/go/v1/models", group="subscription",
-                key_url="https://opencode.ai/auth"),
+                headers=(("User-Agent", "fuse/1.0"),), session_header="x-opencode-session",
+                usage="https://opencode.ai/inference/go/v1/usage", key_url="https://opencode.ai/auth"),
     KeyedPreset("openai_api", "OpenAI API", base_url="https://api.openai.com/v1", prefix="openai/", vendor="chatgpt",
                 hide=r"embedding|whisper|tts|dall-e|image|moderation|transcribe|realtime|audio|search|davinci|babbage|sora",
                 efforts=((r"^(o\d|gpt-5)", _LOW_HIGH),), cache_key=True, per_key=True,

@@ -341,6 +341,28 @@ def test_keyed_balances_parse_and_show_only_on_the_callers_own_key(fresh_db, mon
     assert asyncio.run(pool_badge.preview(me, "deepseek/x")) is None
 
 
+def test_keyed_plan_usage_shows_as_the_badges_windows(fresh_db, monkeypatch):
+    from app.providers import registry
+    from app.sources import keyed
+
+    me = user("me@core.test")
+    rows = [{"id": 3, "label": "", "donated_by": me}]
+    src = type("Src", (), {"type_id": "opencode_go", "preset": registry.get("opencode_go").key,
+                           "usable": lambda self, user_id: rows})()
+
+    async def refresh(p, row, *, force=False):
+        return {"windows": [{"label": "5-hour", "percent": 30, "resets_at": "2099-01-01T05:00:00.000Z"},
+                            {"label": "Weekly", "percent": 100, "resets_at": "2099-01-05T00:00:00.000Z"},
+                            {"label": "Monthly", "percent": 50, "resets_at": "2099-02-01T00:00:00.000Z"}]}
+
+    _picks(monkeypatch, src)
+    monkeypatch.setattr(keyed, "refresh_usage", refresh)
+
+    view = asyncio.run(pool_badge.preview(me, "opencode-go/x"))
+    assert [(w["label"], w["short"], w["percent"]) for w in view["windows"]] == [("5-hour", "5h", 30), ("Weekly", "7d", 100), ("Monthly", "30d", 50)]
+    assert (view["name"], view["balance"]) == ("OpenCode Go key", None)
+
+
 def test_a_click_moves_the_chat_to_another_account_of_its_pool(fresh_db, monkeypatch):
     from app import chats, context_compact, db
 

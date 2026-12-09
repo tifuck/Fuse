@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+import uuid
 
 import httpx
 
@@ -211,6 +212,7 @@ class KeyedSource(OpenAICompatSource):
         self.send_cache_key = self.preset.cache_key
         self.all_creds = list(self.creds)
         self.region = ""
+        self.session = ""
 
     def usable(self, user_id: int | None) -> list:
         """The caller's own keys, then site keys opened to them.
@@ -233,7 +235,10 @@ class KeyedSource(OpenAICompatSource):
         return self.preset.base(self.region).rstrip("/")
 
     def _headers(self, key: str) -> dict:
-        return auth_headers(self.preset, key)
+        headers = auth_headers(self.preset, key)
+        if self.preset.session_header and self.session:
+            headers[self.preset.session_header] = self.session
+        return headers
 
     def catalog_creds(self) -> list:
         """Keys the shared catalog may be read with: site keys only. A
@@ -295,6 +300,7 @@ class KeyedSource(OpenAICompatSource):
         if not self.creds:
             return ChatResult(status=403, body={"error": {"message": f"Add a {self.preset.label} API key on Sources to use its models."}})
         payload = prepare(self.preset, body)
+        self.session = str(session_id or uuid.uuid4().hex)[:256]
         if self.preset.protocol == "anthropic_messages":
             return await self._anthropic(payload)
         model = str(payload.get("model") or "")
@@ -373,28 +379,55 @@ def parse_balance(data) -> dict | None:
     return {"amount": amount, "currency": "USD"} if amount is not None else None
 
 
-async def refresh_balance(p, row, *, force: bool = False) -> dict | None:
-    """The key's account balance, read at most once per BALANCE_TTL and kept
-    in extra["balance"]. A failed read keeps the last amount."""
-    if not p.balance:
+def parse_usage(data) -> dict | None:
+    """OpenCode Go's usage reply as plan windows: its 5-hour (rolling), weekly
+    and monthly meters, each {label, percent, resets_at}."""
+    meters = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(meters, dict):
         return None
+    windows = []
+    for name, label in (("rolling", "5-hour"), ("weekly", "Weekly"), ("monthly", "Monthly")):
+        meter = meters.get(name)
+        pct = creds.as_float(meter.get("percent")) if isinstance(meter, dict) else None
+        if pct is not None:
+            windows.append({"label": label, "percent": pct, "resets_at": meter.get("resetsAt")})
+    return {"windows": windows} if windows else None
+
+
+async def _refresh(p, row, slot: str, url: str, parse, force: bool) -> dict:
+    """What the key's account reports at url, read at most once per
+    BALANCE_TTL and kept in extra[slot]. A failed read keeps the last answer."""
     extra = _extra(row)
-    stored = extra.get("balance") if isinstance(extra.get("balance"), dict) else {}
+    stored = extra.get(slot) if isinstance(extra.get(slot), dict) else {}
     if not force and creds.usage_fresh(stored, BALANCE_TTL):
         return stored
-    url = p.base(str(extra.get("region") or "")).rstrip("/") + p.balance
     parsed, err = None, ""
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.get(url, headers=auth_headers(p, accounts.cred_secret(row)))
-        parsed = parse_balance(r.json()) if r.status_code == 200 else None
-        err = "" if parsed else f"balance http {r.status_code}"
+        parsed = parse(r.json()) if r.status_code == 200 else None
+        err = "" if parsed else f"{slot} http {r.status_code}"
     except (httpx.HTTPError, ValueError):
-        err = "balance request failed"
+        err = f"{slot} request failed"
     stored = {**stored, **(parsed or {}), "checked_at": db.now(), "last_error": err}
-    extra["balance"] = stored
+    extra[slot] = stored
     accounts.update_extra(int(row["id"]), extra)
     return stored
+
+
+async def refresh_balance(p, row, *, force: bool = False) -> dict | None:
+    """The key's account balance, kept in extra["balance"]."""
+    if not p.balance:
+        return None
+    url = p.base(str(_extra(row).get("region") or "")).rstrip("/") + p.balance
+    return await _refresh(p, row, "balance", url, parse_balance, force)
+
+
+async def refresh_usage(p, row, *, force: bool = False) -> dict | None:
+    """The key's plan windows (percent used), kept in extra["plan_usage"]."""
+    if not p.usage:
+        return None
+    return await _refresh(p, row, "plan_usage", p.usage, parse_usage, force)
 
 
 async def validate_key(p, key: str, region: str = "") -> str:

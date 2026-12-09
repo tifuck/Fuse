@@ -113,6 +113,30 @@ def test_the_wire_body_drops_fuse_fields_and_maps_efforts(fresh_db, upstream):
     assert "prompt_cache_key" in gpt5 and "prompt_cache_key" not in ds
 
 
+def test_opencode_go_gets_the_chats_session_and_reads_plan_usage_with_the_key(fresh_db, upstream):
+    sid = keyed.ensure_source("opencode_go")
+    uid = quick_user()
+    cid = key(sid, "sk-go-personal", owner=uid)
+    upstream.on("POST", "opencode.ai/inference/go/openai/v1/chat/completions", httpx.Response(200, json=completion()))
+    upstream.on("GET", "opencode.ai/inference/go/v1/usage", httpx.Response(200, json={"usage": {
+        "rolling": {"status": "ok", "percent": 30, "resetsAt": "2099-01-01T05:00:00.000Z"},
+        "weekly": {"status": "rate-limited", "percent": 100, "resetsAt": "2099-01-05T00:00:00.000Z"},
+        "monthly": {"status": "ok", "percent": 50, "resetsAt": "2099-02-01T00:00:00.000Z"}}}))
+
+    assert _chat(sid, uid, {"model": "deepseek-v4.1-flash"}, session_id="s1").status == 200
+    assert _chat(sid, uid, {"model": "deepseek-v4.1-flash"}).status == 200
+    # Go rejects a request without a session (MissingSessionID): one is always sent.
+    first, second = upstream.headers("opencode.ai")
+    assert first.get("x-opencode-session") == "s1" and second.get("x-opencode-session")
+    assert first.get("user-agent") == "fuse/1.0"
+
+    row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cid,))
+    stored = asyncio.run(keyed.refresh_usage(keyed.preset("opencode_go"), row))
+    assert [(w["label"], w["percent"]) for w in stored["windows"]] == [("5-hour", 30), ("Weekly", 100), ("Monthly", 50)]
+    assert upstream.headers("inference/go/v1/usage", method="GET")[0].get("authorization") == "Bearer sk-go-personal"
+    assert keyed.parse_usage({"type": "error", "error": {"type": "EntitlementError"}}) is None
+
+
 def test_listing_follows_each_users_own_key_and_hides_non_chat_models(fresh_db, upstream):
     sid = keyed.ensure_source("openai_api")
     alice, bob = quick_user("alice@core.test"), quick_user("bob@core.test")
