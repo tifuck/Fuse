@@ -429,8 +429,10 @@ def set_paid_model(user_id: int, upstream: str, on: bool) -> bool:
 # still moves between the allowed providers.
 
 ENDPOINTS_TTL = 3600.0
-# Output cap sent when the caller names none (see _chat_payload).
+# Output cap sent when the caller names none (see _chat_payload), halved
+# down to MIN_MAX_TOKENS while OpenRouter refuses the hold (_credit_hold).
 DEFAULT_MAX_TOKENS = 32768
+MIN_MAX_TOKENS = 4096
 PROVIDERS_TTL = 86400.0
 _ENDPOINTS_MAX = 512
 MAX_PREF_MODELS = 200
@@ -953,6 +955,15 @@ def disable_credential(cred_id: int, *, secret: str | None = None) -> None:
         db.execute("UPDATE credentials SET disabled=1 WHERE id=? AND secret=?", (cred_id, secret))
 
 
+def _credit_hold(obj) -> bool:
+    """A 402 for OpenRouter's up-front cost hold (in-flight budget full, or
+    this one request's estimate too big for it), not an empty balance."""
+    err = obj.get("error") if isinstance(obj, dict) else None
+    meta = err.get("metadata") if isinstance(err, dict) and isinstance(err.get("metadata"), dict) else {}
+    return (meta.get("reason") in ("in_flight_budget_exhausted", "weight_exceeds_budget")
+            or meta.get("limit_source") == "openrouter_in_flight_budget")
+
+
 def _is_auth_failure(status: int, obj) -> bool:
     if status == 401:
         return True
@@ -1125,12 +1136,20 @@ class OpenRouterSource:
             # before the catalog said so): leave the effort to its default.
             payload["reasoning"] = {k: v for k, v in reasoning.items() if k != "effort"}
         client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
-        status, obj, stream, usage, response_headers = await openai_chat(
-            client,
-            BASE_URL + "/chat/completions",
-            _headers(key),
-            payload,
-        )
+        own_cap = payload.get("max_tokens") == DEFAULT_MAX_TOKENS and body.get("max_tokens") is None
+        while True:
+            status, obj, stream, usage, response_headers = await openai_chat(
+                client,
+                BASE_URL + "/chat/completions",
+                _headers(key),
+                payload,
+            )
+            if not (own_cap and status == 402 and payload["max_tokens"] > MIN_MAX_TOKENS and _credit_hold(obj)):
+                break
+            # Refused before any provider ran, so free to resend: a smaller
+            # cap is a smaller hold, which may fit beside the requests still
+            # held (a dropped stream's included).
+            payload = {**payload, "max_tokens": payload["max_tokens"] // 2}
         if status == 200:
             forget_error(cred["id"])
         if stream is not None:
