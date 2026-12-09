@@ -528,7 +528,7 @@ def test_unreadable_values_stop_model_calls_until_reset(owner):
     assert secret_guard.map_for(uid).broken and secret_guard.overview(uid)["broken"]
     request = SimpleNamespace(scope={})
     with pytest.raises(api.HTTPException) as caught:
-        run_async(api._invoke_chat(request, {"id": uid}, {"model": "offline", "messages": [{"role": "user", "content": "hi"}]}))
+        run_async(api.invoke_chat(request, {"id": uid}, {"model": "offline", "messages": [{"role": "user", "content": "hi"}]}))
     assert caught.value.status_code == 409 and "Secret protection" in caught.value.detail
     secret_guard.delete(uid)
     assert not secret_guard.map_for(uid).broken
