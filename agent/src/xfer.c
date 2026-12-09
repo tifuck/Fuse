@@ -18,6 +18,7 @@
 #include "xfer.h"
 
 int64_t g_xfer_idle_ms = 300000;
+int64_t g_xfer_wait_ms = 30000;
 void (*g_xfer_open_hook)(void);
 
 /* used and id change under g_xfer_mu, with the slot's mu held when the
@@ -25,6 +26,7 @@ void (*g_xfer_open_hook)(void);
  * order: a slot's mu, then g_xfer_mu. */
 struct xfer {
     pthread_mutex_t mu;
+    pthread_cond_t moved; /* written advanced, or the transfer was dropped */
     int used;
     char id[65];
     int fd, dfd;
@@ -44,7 +46,10 @@ static struct xfer g_xfers[XFER_MAX];
 static pthread_once_t g_xfer_once = PTHREAD_ONCE_INIT;
 
 static void xfer_init(void) {
-    for (int i = 0; i < XFER_MAX; i++) pthread_mutex_init(&g_xfers[i].mu, NULL);
+    for (int i = 0; i < XFER_MAX; i++) {
+        pthread_mutex_init(&g_xfers[i].mu, NULL);
+        pthread_cond_init(&g_xfers[i].moved, NULL);
+    }
 }
 
 static int fail(char *why, size_t cap, const char *msg) {
@@ -91,6 +96,7 @@ static void xfer_drop(struct xfer *x, int unlink_tmp) {
     x->used = 0;
     x->id[0] = 0;
     pthread_mutex_unlock(&g_xfer_mu);
+    pthread_cond_broadcast(&x->moved);
 }
 
 /* Caller holds g_xfer_mu: -1 when id is already open, else the open count. */
@@ -240,10 +246,30 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
         return fail(why, cap, "transfer not found");
     }
     int rc = 0;
-    if (offset != x->written) {
+    /* Each chunk runs on its own worker and the server keeps several in
+     * flight: one a little ahead waits (mu released) for those before it. */
+    if (offset > x->written && offset - x->written < XFER_WINDOW) {
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += g_xfer_wait_ms / 1000;
+        until.tv_nsec += (long)(g_xfer_wait_ms % 1000) * 1000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_sec++;
+            until.tv_nsec -= 1000000000L;
+        }
+        int timed_out = 0;
+        while (!rc && !timed_out && offset > x->written) {
+            timed_out = pthread_cond_timedwait(&x->moved, &x->mu, &until) == ETIMEDOUT;
+            pthread_mutex_lock(&g_xfer_mu);
+            int ours = x->used && strcmp(x->id, tid) == 0; /* aborted, reaped or the session ended */
+            pthread_mutex_unlock(&g_xfer_mu);
+            if (!ours) rc = fail(why, cap, "transfer not found");
+        }
+    }
+    if (!rc && offset != x->written) {
         snprintf(why, cap, "out of order chunk: expected offset %" PRId64, x->written);
         rc = -1;
-    } else if ((int64_t)len > x->size - x->written) {
+    } else if (!rc && (int64_t)len > x->size - x->written) {
         rc = fail(why, cap, "chunk exceeds declared size");
     }
     /* pwrite at the offset: after a short write fails, the retried chunk
@@ -258,6 +284,7 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
     if (!rc) {
         x->written += (int64_t)len;
         x->last_ms = now_mono_ms();
+        pthread_cond_broadcast(&x->moved);
         cJSON_AddNumberToObject(res, "written", (double)x->written);
     }
     pthread_mutex_unlock(&x->mu);
