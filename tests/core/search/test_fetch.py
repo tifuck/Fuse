@@ -6,6 +6,7 @@ scripted transport (``web``), behind the real CappedTransport.
 """
 import asyncio
 import gzip
+import json
 import sys
 import threading
 import tracemalloc
@@ -641,3 +642,17 @@ def test_ip_pinned_page_reads_never_reuse_a_connection():
     # the same CDN address (HTTP 421); the search client may keep its pool.
     assert _connects_for_two_reads(client._new_fetch_client) == 2
     assert _connects_for_two_reads(lambda: client._new_client(cookies=httpx.Cookies())) == 1
+
+
+def test_a_placeholder_url_is_refused_before_any_fetch():
+    # Models that mean to read a local file call read_url on example.com.
+    from app import chat_tools
+
+    budgets = {}
+    for url in ("https://example.com/", "example.com", "http://docs.example.org/x?never=1", "https://EXAMPLE.NET"):
+        text, trace = run(chat_tools.execute_tool("read_url", json.dumps({"url": url}), user_id=1, allowed_urls=set(),
+                                                  budgets=budgets))
+        assert trace["status"] == "error" and text.startswith("Not run:") and "read_file" in text, url
+    assert budgets == {}
+    assert not chat_tools._PLACEHOLDER_HOST.match("https://example.community/")
+    assert not chat_tools._PLACEHOLDER_HOST.match("https://notexample.com/")

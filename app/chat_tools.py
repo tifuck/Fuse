@@ -588,6 +588,7 @@ def _openai_tools(names: list[str], *, coding: bool, extra: list[str] | None, al
 
 
 _BASE_TOOL_IDS = ("web_search", "read_url", *ARTIFACT_TOOL_IDS)
+_PLACEHOLDER_HOST = re.compile(r"(?i)^\s*(?:https?://)?(?:[^/?#@]*@)?(?:[\w-]+\.)*example\.(?:com|org|net)\.?(?::\d+)?(?:[/?#]|\s*$)")
 
 # Hallucinated tool names seen from models, mapped to the real tool. Keys are
 # normalized (lowercase, alnum+underscore). High-confidence entries only;
@@ -1757,6 +1758,12 @@ async def execute_tool(
             packed = f"{packed}\n\n{note}"
         return packed, trace
     url = str(args.get("url") or "")
+    if _PLACEHOLDER_HOST.match(url):
+        # Models that mean to read a local file call this tool with a docs
+        # placeholder URL instead (seen from GLM and Kimi in code-only chats).
+        msg = ("Not run: example.com/.org/.net are documentation placeholders, not pages. "
+               "To read a file on a machine, use read_file (inside run_code in code mode).")
+        return msg, {"name": "read_url", "status": "error", "kind": "invalid_arguments", "url": url[:2000], "error": msg}
     find = str(args.get("find") or "") or None
     query = str(args.get("query") or "") or None
     try:
