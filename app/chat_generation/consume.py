@@ -234,7 +234,8 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         choice = (body.get("choices") or [{}])[0] if isinstance(body.get("choices"), list) else {}
         message = choice.get("message") if isinstance(choice, dict) else {}
         if isinstance(message, dict):
-            content = _text_of(message.get("content"))
+            # OpenAI-shape refusals (OpenRouter relays them) carry no content.
+            content = _text_of(message.get("content")) or _text_of(message.get("refusal"))
             reasoning = _text_of(message.get("reasoning_content")) or _text_of(message.get("reasoning"))
             _take_calls(calls, message.get("tool_calls"))
             _take_thinking(thinking, message.get("claude_thinking"))
@@ -343,6 +344,15 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                         if not choice.get("delta")
                         else ""
                     )
+                    refused = _text_of(delta.get("refusal")) or (
+                        _text_of(message.get("refusal")) if not choice.get("delta") else ""
+                    )
+                    if refused and not text:
+                        # OpenAI-shape refusals (OpenRouter relays them) carry no content.
+                        text = refused
+                        part = "delta" if choice.get("delta") else "message"
+                        filled = {**choice, part: {**(delta if part == "delta" else message), "content": refused}}
+                        obj = {**obj, "choices": [filled, *obj["choices"][1:]]}
                     content += text
                     spoken = text
                     reasoning += thought

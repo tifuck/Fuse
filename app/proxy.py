@@ -453,6 +453,9 @@ async def openai_chat(
                     raise UpstreamProtocolError("upstream sent an invalid SSE object")
                 if obj.get("error"):
                     collected["stream_status"] = "failed"
+                elif isinstance(obj.get("provider"), str):
+                    # Who served it (OpenRouter): its sticky-provider pin.
+                    collected["provider_name"] = obj["provider"][:64]
                 # Only frames that carry a usage dict update the counts; a
                 # later delta frame must not zero what an earlier usage frame
                 # reported.

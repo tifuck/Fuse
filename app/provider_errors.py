@@ -17,6 +17,7 @@ Sources for every code and sentence below: each provider's error reference
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -332,6 +333,33 @@ def _parts(body):
     return err, code, etype, message, meta
 
 
+def _openrouter_detail(body, meta) -> str:
+    """What OpenRouter adds past its own message: the upstream provider, that
+    provider's code and words (metadata.raw, often a JSON string) and a
+    moderation flag's reasons. Never flagged_input: it is the user's prompt."""
+    who = _text(meta.get("provider_name")) or (_text(body.get("provider")) if isinstance(body, dict) else "")
+    raw = meta.get("raw")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            pass
+    words = _parts(raw)[3] if isinstance(raw, dict) else _text(raw)
+    if not words and isinstance(raw, (dict, list)):
+        words = json.dumps(raw, ensure_ascii=False)
+    bits = [words[:300]] if words else []
+    reasons = meta.get("reasons")
+    if isinstance(reasons, list) and reasons:
+        bits.append("flagged: " + ", ".join(str(r) for r in reasons[:5]))
+    code = _text(str(meta.get("provider_code") or ""))
+    if code:
+        bits.append(f"code {code}")
+    detail = "; ".join(bits)
+    if who:
+        return f"[{who}] {detail}" if detail else f"[{who}]"
+    return detail
+
+
 def _headers(headers, body) -> dict:
     out = {}
     for source in (headers, body.get("_fuse_headers") if isinstance(body, dict) else None):
@@ -584,6 +612,10 @@ def classify(provider: str, status: int, body, headers=None, *, now: float | Non
     now = time.time() if now is None else now
     status = status if isinstance(status, int) and not isinstance(status, bool) else 0
     err, code, etype, message, meta = _parts(body)
+    if provider == "openrouter":
+        extra = _openrouter_detail(body, meta)
+        if extra and extra.lower() not in message.lower():
+            message = f"{message} {extra}".strip()
     h = _headers(headers, body)
     kind = _structured(provider, err, code, etype, meta, h, message)
     if kind is None:
@@ -606,7 +638,7 @@ def classify(provider: str, status: int, body, headers=None, *, now: float | Non
     # A "rate limit" that clears in hours is a spent allowance.
     if kind == "rate_limit" and retry_after and retry_after > 3600:
         kind = "usage_exhausted"
-    original = scrub_secrets(message)[:400]
+    original = scrub_secrets(message)[:600]
     if not known or _FUSE_AUTH.search(original):
         # Unknown, or Fuse already wrote this sentence (pool credential rejected).
         text = original
@@ -690,11 +722,19 @@ def display_message(provider: str, status: int, message: str, kind: str = "") ->
 
 
 def retry_reason(provider: str, status: int, body) -> str:
-    """What a retry notice names: "Claude: overloaded", or the status alone."""
+    """What a retry notice names: "Claude: overloaded. <provider's words>", or
+    the status alone."""
     kind = kind_of(body)
-    if kind in _SUMMARY:
-        return f"{_LABELS.get(provider, 'Provider')}: {_SUMMARY[kind]}"
-    return f"Provider error ({status})"
+    if kind not in _SUMMARY:
+        return f"Provider error ({status})"
+    label = _LABELS.get(provider, "Provider")
+    head = f"{label}: {_SUMMARY[kind]}"
+    err = body.get("error") if isinstance(body, dict) else None
+    message = _text(err.get("message")) if isinstance(err, dict) else ""
+    # classify() wrote "<label>: <summary>[; <when>]." first; the notice names
+    # its own wait, so keep only what follows.
+    detail = re.sub(rf"^{re.escape(label)}: [^.]*\.\s*", "", message) if message.startswith(f"{label}: ") else message
+    return f"{head}. {detail[:300]}" if detail else head
 
 
 def kind_of(body) -> str:

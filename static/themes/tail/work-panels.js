@@ -16,13 +16,12 @@ function agentRowHtml(row, opts = {}) {
     const err = String(row.error || "").trim();
     const wake = row.wake_state === "dropped" ? "report not delivered" : row.wake_state === "held" ? "report waits for your next message" : row.wake_state === "retrying" ? "report pending" : "";
     const alert = err || wake;
-    const lastCall = !alert && live ? deps.ccAgentLastCall(row.recent) : "";
-    const activity = alert ? "" : lastCall || deps.agentActivitySummary(row);
     const status = deps.agentStatusText(row);
     const commands = deps.jobsFor(row.id).length;
     // Reported, but its background commands still run: the row stays running.
     const busy = !live && commands > 0;
-    const doing = busy ? `${commands} command${commands === 1 ? "" : "s"} running` : activity && !activity.startsWith(status) ? activity : "";
+    // Its tool calls so far, not its state: the dot and the tooltip say that.
+    const doing = deps.agentActivitySummary(row);
     const model = deps.agentModelParts(row);
     const title = [
       row.description || "Subagent",
@@ -35,6 +34,9 @@ function agentRowHtml(row, opts = {}) {
     ].filter(Boolean).join(" · ");
     const id = deps.escapeHtml(row.id);
     const who = deps.escapeHtml(row.description || "subagent");
+    // Each number is keyed so the runtime can bump the ones that changed.
+    let nth = 0;
+    const countsHtml = deps.escapeHtml(doing).replace(/\d+/g, (n) => `<b class="chat-count" data-count-key="${id}:${nth++}">${n}</b>`);
     // One connector per level: a line on through an ancestor with later
     // siblings, blank after a last one, then this row's tee or elbow.
     const glyphs = opts.tree ? [...opts.tree.ancestors.map((last) => last ? "blank" : "pipe"), opts.tree.last ? "elbow" : "tee"] : [];
@@ -54,9 +56,7 @@ function agentRowHtml(row, opts = {}) {
       (glyphs.length ? `<span class="chat-agents-tree" aria-hidden="true">${glyphs.map((kind) => `<i class="is-${kind}">${TREE_GLYPHS[kind] || ""}</i>`).join("")}</span>` : "") +
       '<span class="chat-agents-dot" aria-hidden="true"></span>' +
       `<span class="chat-agents-name">${deps.escapeHtml(row.description || "Subagent")}</span></span>` +
-      `<span class="chat-agents-meta"><span class="chat-agents-state">${deps.escapeHtml(status)}</span>` +
-      (alert ? `<span class="chat-agents-sum">${deps.escapeHtml(alert.slice(0, 180))}</span>` : doing ? `<span class="chat-agents-doing">${deps.escapeHtml(doing)}</span>` : "") +
-      "</span>" +
+      `<span class="chat-agents-meta"><span class="chat-agents-counts">${countsHtml}</span></span>` +
       (model ? `<span class="chat-agents-model">${model.provider ? `<span class="chat-agents-provider">${deps.escapeHtml(model.provider)}</span>` : ""}${deps.escapeHtml(model.name)}</span>` : "") +
       "</button>" +
       `<span class="chat-agents-time">${dur != null ? deps.formatActivityClock(dur) : ""}</span>` +

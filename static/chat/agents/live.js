@@ -45,7 +45,7 @@ const AGENT_ACTIVITY_LABELS = {
   monitor: "watch",
   kill_subagent: "kill",
   web_search: "search",
-  read_url: "page",
+  read_url: "fetch",
   read_file: "file",
   list_dir: "dir",
   write_file: "write",
@@ -81,18 +81,17 @@ function countLabel(n, label) {
   return `${n} ${label}s`;
 }
 
+// "Ran 3 shells, 1 fetch": every call the subagent made so far, calls made
+// inside run_code included and the run_code itself not counted.
 function agentActivitySummary(row) {
-  const entries = row.tool_counts && typeof row.tool_counts === "object" ? Object.entries(row.tool_counts) : [];
-  const counts = entries
-    .filter(([, n]) => Number(n) > 0)
-    .map(([name, n]) => countLabel(n, AGENT_ACTIVITY_LABELS[name] || name))
-    .join(", ");
-  // The state column already says stalled or waiting on model.
-  if (agentIsStalled(row)) return counts;
-  if (agentIsWaiting(row) && (!row.current || row.current === "thinking" || row.current === "waiting")) return counts;
-  if (!row.current) return counts;
-  const label = row.current === "thinking" ? "thinking" : AGENT_ACTIVITY_LABELS[row.current] || row.current;
-  return counts ? `${label} · ${counts}` : label;
+  const counts = new Map();
+  Object.entries(row.tool_counts && typeof row.tool_counts === "object" ? row.tool_counts : {}).forEach(([name, n]) => {
+    if (name === "run_code" || !(Number(n) > 0)) return;
+    const label = AGENT_ACTIVITY_LABELS[name] || name;
+    counts.set(label, (counts.get(label) || 0) + Number(n));
+  });
+  const text = [...counts].map(([label, n]) => countLabel(n, label)).join(", ");
+  return text ? `Ran ${text}` : "";
 }
 
 // The row's model, short: its provider slug and the picker's name for it.
@@ -125,7 +124,7 @@ function compactionMarkerText(line) {
 }
 
 export function createLive(ctx) {
-  const { composer, jobs, net, overlays, perms, picker, sidebar, traces, transcript, ui, view } = ctx;
+  const { composer, context, jobs, net, overlays, perms, picker, sidebar, traces, transcript, ui, view } = ctx;
     // A subagent that reported while its background commands still run is
   // not idle: it stays running in the tree until the last one ends.
   const agentBusy = (row) => agentLive(row.status) || Boolean(jobs?.jobsFor(row.id).length);
@@ -256,7 +255,17 @@ export function createLive(ctx) {
       const tree = expanded ? { ancestors: item.ancestors, last: item.last } : { ancestors: [], last: index === shown.length - 1 };
       html += ui.agentRowHtml(item.row, { tree, selected: String(item.row.id) === viewing });
     });
+    const shownRows = new Set([...S.agentsListEl.querySelectorAll("[data-agent-row]")].map((el) => el.dataset.agentRow));
+    const counts = new Map([...S.agentsListEl.querySelectorAll("[data-count-key]")].map((el) => [el.dataset.countKey, el.textContent]));
     FuseChatDOM.reconcile(S.agentsListEl, html);
+    // A tool count that went up (or a new kind of call) bumps into place.
+    S.agentsListEl.querySelectorAll("[data-count-key]").forEach((el) => {
+      const was = counts.get(el.dataset.countKey);
+      if (was === el.textContent || !shownRows.has(el.closest("[data-agent-row]")?.dataset.agentRow)) return;
+      el.classList.remove("is-bump");
+      void el.offsetWidth;
+      el.classList.add("is-bump");
+    });
     S.agentsListEl.hidden = false;
     S.agentsListEl.classList.toggle("is-folded", !expanded);
     syncWorkStrip();
@@ -432,8 +441,9 @@ export function createLive(ctx) {
     }
     syncAgentsUi();
     syncAgentLiveDock();
-    // The picker shows the model of the agent on screen.
+    // The picker and the context meter show the agent on screen.
     picker.renderPickerButton();
+    context.syncContextMeter();
     if (!next && S.thread) {
       const saved = S.mainScroll;
       S.mainScroll = null;
