@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from app import chat_runtime, chat_store, chat_views, chats, context_compact, context_meter
+from app import chat_runtime, chat_store, chat_tx, chat_views, chats, context_compact, context_meter
 from tests.core.helpers import quick_user, run_async
 
 
@@ -137,6 +137,16 @@ def test_a_compaction_in_flight_shows_on_the_chats_pages_until_it_ends(announced
         assert announced == [((1, 9), True), ((1, 9), False)]
 
     run_async(scenario())
+
+
+def test_the_pages_hear_which_chat_is_compacting(fresh_db):
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline", messages=[{"role": "user", "content": "hi"}])
+
+    chat_runtime._publish_compacting(uid, chats.resolve_thread_pk(uid, thread["id"]), True)
+
+    heard = [(e["thread_id"], e["payload"]) for e in chat_tx.events_after(uid, 0) if e["type"] == "compaction.running"]
+    assert heard == [(thread["id"], {"compacting": True})]
 
 
 def test_stopping_the_run_is_not_read_as_a_cancelled_compaction():
