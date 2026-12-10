@@ -153,6 +153,10 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         latest = db.fetchone("SELECT taken_at, windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
                              (cid,))
         current = {w["k"]: w for w in json.loads(latest["windows"] if latest else "[]")}
+        for win in current.values():
+            if win.get("reset") and win["reset"] <= time.time():
+                # A window past its reset has started over (as the pool badge shows it).
+                win.update(pct=0.0, reset=None)
         own_cycles = by_account.get(cid, [])
         keys = list(dict.fromkeys([*current, *(c["k"] for c in own_cycles)]))
         caps = {}
