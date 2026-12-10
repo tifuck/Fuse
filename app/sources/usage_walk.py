@@ -2,9 +2,7 @@
 
 The stalest live credentials first, a few per hop (more in a bigger pool, so
 each is read about every WALK_CYCLE), with a sleep between hops, and none read
-again within WALK_MIN_AGE. Free ChatGPT plans are skipped, and an account whose
-last read answered 401 or 403 waits pool_refresh.AUTH_RETRY. Page loads never
-call this.
+again within WALK_MIN_AGE. Free ChatGPT plans are skipped. Page loads never call this.
 """
 from __future__ import annotations
 
@@ -114,7 +112,6 @@ def _targets() -> list[tuple[str, object, datetime]]:
             ORDER BY c.id""",
         WALK_KINDS,
     )
-    now = datetime.now(timezone.utc)
     targets: list[tuple[str, object, datetime]] = []
     for row in rows:
         kind = str(row["source_type"] or "")
@@ -128,9 +125,6 @@ def _targets() -> list[tuple[str, object, datetime]]:
             continue
         when = _parse_ts(_checked_at(extra)) or datetime.min.replace(tzinfo=timezone.utc)
         when = max(when, _failed_at.get(int(row["id"]), when))
-        if (pool_refresh.auth_failed(extra.get("billing")) or pool_refresh.auth_failed(extra.get("key_info"))) \
-                and (now - when).total_seconds() < pool_refresh.AUTH_RETRY:
-            continue
         targets.append((kind, row, when))
     targets.sort(key=lambda item: (item[2], int(item[1]["id"])))
     return targets
