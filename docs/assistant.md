@@ -183,7 +183,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     is not listed as unread too), finished-and-unread open chats.
   - moving: active root runs (with their live subagent count), live
     subagents whose root finished, background commands.
-  - each item: `{kind, thread_id, public_id, project, title, detail, at, actions, ref}`.
+  - each item: `{kind, thread_id, public_id, project, title, detail, at, actions, ref, ack}`.
     `thread_id` is `chat_threads.id` (for the brain), `public_id` the
     chat's public id (for the page; both null when no chat), `project`
     `{id, name}` or null, `at` an ISO time, `ref` the id the actions
@@ -192,8 +192,8 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | kind | ref | actions |
     | --- | --- | --- |
     | ask | ask id | allow, deny, open |
-    | failed | run id | resume, open (interrupted); open (failed) |
-    | schedule | schedule public id | open |
+    | failed | run id | resume, dismiss, open (interrupted); dismiss, open (failed) |
+    | schedule | schedule public id | dismiss, open |
     | question | null | dismiss, open; `options` holds its answers |
     | unread | null | open |
     | held | null | send, open |
@@ -202,7 +202,15 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | agents | null | open |
     | command | job id | open |
 
-    `open` is left out when the item has no chat.
+    `open` is left out when the item has no chat. A failed item's `detail`
+    is the run's error (secrets redacted), else "Failed" or "Interrupted".
+  - Acknowledgement (table `attention_acks`): every needs item has an
+    `ack`, `<kind>:<what it is about>` (`failed:<run id>`,
+    `schedule:<public id>@<fire time>`, `question:<thread>@<asked at>`, …),
+    so a new failure, fire or question is a new item. Later hides one item
+    for 2 hours on every device; Dismiss hides a failure (run or schedule)
+    for good. Opening a page or a chat never acknowledges anything; the
+    user acts on the one item. A question's Dismiss deletes the question.
   Ordered: asks, failures (runs, schedules), questions (chats' closing
   questions, see Questions), unread, the rest; newest first within each. Each list capped (50).
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
@@ -213,6 +221,10 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     `[{type, title, models: [{id, name}]}]`, one group per provider, from the
     same source as `/chat`'s picker (`_models_page_families`).
     Page markup is wave 2's.
+  - `POST /assistant/acks` `{ack, later?, undo?}` hides one board item
+    (`later: true` for 2 hours; else a failure for good) or shows it again
+    (`undo: true`); 422 for an ack that is no board item's or a permanent
+    dismiss of anything but a failure. The board updates.
   - `POST /assistant/questions/{public_id}/dismiss` drops that chat's open
     question (404 when it has none) without a turn; the board updates.
   - `GET /start` (the web app manifest's `start_url`) redirects (303) a
@@ -241,13 +253,15 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
 - **Pinned row.** On `/chat`, every view draws a row above the sidebar's
   lists (before `[data-history-top]`: above the Chats/Projects bar in
   Console and Tail, above New chat in Desktop) with the avatar, the name and
-  one status line (`2 need you, 3 running`, else `N ready`, else `All
-  clear`), linking to `/assistant`. "Need you" counts the board's needs but
-  unread chats and notices, as the page's tags do.
+  one status line (`2 need you, 1 failed, 1 question, 3 running`, else
+  `N ready`, else `All clear`), linking to `/assistant`. "Need you" counts
+  only what blocks work until the user acts (asks, held messages) and is
+  amber; failures are their own red count; questions are neutral; unread
+  chats and notices are not counted. The page's tags count the same way.
 - **Header toggle.** At the end of the header (`[data-chat-bar]`) in every
   view: the avatar and the name, with one count in a small bubble on the
-  avatar's corner (`entryView`'s `badge`: what waits in amber, else what
-  runs in the accent; the full status is the toggle's label), edged amber
+  avatar's corner (`entryView`'s `badge`: what waits in amber, else failures
+  in red, else questions, else what runs in the accent; the full status is the toggle's label), edged amber
   while something needs the user; a phone (640 px and under) keeps the
   avatar and its bubble. The
   assistant page puts its way back ("Back to chat", "Chats" when the tab
@@ -259,7 +273,13 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   pure parts in `static/chat/assistant-core.js`) places them, reads
   `GET /assistant/state` once and follows `assistant.board` and
   `assistant.updated` on the chat socket. The avatar's state: needs,
-  working while chats run, sleeping in quiet hours, else idle.
+  error while a failure is not dismissed, sleeping in quiet hours, working
+  while chats run, else idle.
+- **In the chat.** A failed turn's error line has Dismiss next to Continue,
+  and a chat's closing question has "Dismiss question", in every view
+  (`[data-attn-dismiss]`, hidden by default): `static/chat/assistant.js`
+  shows each while the board lists that item for the open chat and clears
+  it for good on a tap.
 - **Keys.** Ctrl/Cmd+J opens `/assistant` from a chat. The chat page keeps
   where it was in sessionStorage (`fuse.assistant.from`); on `/assistant`,
   Ctrl/Cmd+J, Esc and the top bar's

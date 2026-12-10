@@ -387,7 +387,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     ui,
   });
 
-  const assistantEntry = createAssistantEntry({ net, ui });
+  const assistantEntry = createAssistantEntry({ net, ui, state: S });
 
   const sync = createSync({
     agents: { compactionMarkerText: (...args) => agents.compactionMarkerText(...args), pollAgentView: (...args) => agents.pollAgentView(...args), refreshAgents: (...args) => agents.refreshAgents(...args), renderAgentsList: (...args) => agents.renderAgentsList(...args), scheduleAgentView: (...args) => agents.scheduleAgentView(...args) },

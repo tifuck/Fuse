@@ -411,3 +411,18 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked {
   font: 400 calc(0.8125rem * var(--chat-text-scale, 1))/1.45 var(--sans);
 }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked-label { color: var(--dk-mute, var(--mute)); font-weight: 500; }
+/* Dismiss on the closing question (static/chat/assistant.js): drops it from
+   the assistant's board; the answers stay. */
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-dismiss {
+  min-height: 2rem;
+  margin-top: 0.375rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--mute, currentColor);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-dismiss:hover { text-decoration: underline; }
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-dismiss:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

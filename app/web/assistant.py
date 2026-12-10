@@ -95,6 +95,22 @@ async def assistant_question_dismiss(request: Request, public_id: str):
     return JSONResponse({"ok": True}, headers=_NO_STORE)
 
 
+@router.post("/assistant/acks")
+async def assistant_ack(request: Request):
+    """{ack, later?, undo?}: hide one board item for a while or (failures)
+    for good, or show it again. The board updates."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    try:
+        await asyncio.to_thread(assistant.acknowledge, user["id"], raw.get("ack"),
+                                later=raw.get("later") is True, undo=raw.get("undo") is True)
+    except assistant.AssistantError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return JSONResponse({"ok": True}, headers=_NO_STORE)
+
+
 @router.post("/assistant/actions")
 async def assistant_action(request: Request):
     """Confirm a proposal card: {ok: true, result_text} or {ok: false, error}."""
