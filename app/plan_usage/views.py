@@ -109,7 +109,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     cycles = db.fetchall(f"SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE end_at>=?", (since,))
     plans = {int(p["id"]): p for p in catalog.plans()}
     rows = db.fetchall(
-        """SELECT c.id, c.label, c.disabled, c.donated_by, c.extra, s.type FROM credentials c JOIN sources s ON s.id=c.source_id
+        """SELECT c.id, c.label, c.disabled, c.donated_by, c.extra, c.created_at, s.type FROM credentials c JOIN sources s ON s.id=c.source_id
            WHERE c.id IN (SELECT credential_id FROM credential_plans)
               OR c.id IN (SELECT DISTINCT credential_id FROM quota_readings)
               OR c.id IN (SELECT credential_id FROM quota_cycles WHERE credential_id IS NOT NULL)
@@ -124,8 +124,6 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     realized = {int(r["credential_id"]): int(r["cost"] or 0) for r in db.fetchall(
         f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost FROM usage_events
             WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, since))}
-    # Use over the range, scaled to a month to set against monthly cost and capacity.
-    to_month = MONTH / (days * 86400)
     owners = {}
     if is_admin:
         donors = sorted({int(r["donated_by"]) for r in rows if r["donated_by"]})
@@ -179,6 +177,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         cost = catalog.monthly_cost(account_plan, plan)
         possible = _possible(caps, spans)
         used = realized.get(cid, 0)
+        # Use over the range as a monthly rate; an account added since counts from then (a day at least).
+        used_month = round(used * MONTH / max(86400, min(days * 86400, time.time() - ts(row["created_at"]))))
         moved = sum(c["pct_total"] for c in own_cycles)
         history_key = next((k for k in _LADDER_KEYS if k in caps), next(iter(caps), None))
         out_accounts.append({
@@ -206,8 +206,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "windows": windows,
             "month": {
                 "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
-                "value_per_dollar": _ratio(possible, cost), "realized_per_dollar": _ratio(used * to_month, cost),
-                "utilization": _ratio(used * to_month, possible),
+                "value_per_dollar": _ratio(possible, cost), "realized_month_usd": _usd(used_month),
+                "realized_per_dollar": _ratio(used_month, cost), "utilization": _ratio(used_month, possible),
             },
             "offsite_share": _ratio(sum(c["offsite_pct"] for c in own_cycles), moved),
             "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
@@ -272,8 +272,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "possible_usd": round(sum(a["month"]["possible_usd"] for a in both), 2),
             "value_per_dollar": _ratio(sum(a["month"]["possible_usd"] for a in both),
                                        sum(a["month"]["cost_usd"] for a in both)),
-            "realized_per_dollar": _ratio(sum(a["month"]["realized_usd"] or 0 for a in priced) * to_month, cost_all),
-            "utilization": _ratio(sum(a["month"]["realized_usd"] or 0 for a in measured) * to_month,
+            "realized_per_dollar": _ratio(sum(a["month"]["realized_month_usd"] for a in priced), cost_all),
+            "utilization": _ratio(sum(a["month"]["realized_month_usd"] for a in measured),
                                   sum(a["month"]["possible_usd"] for a in measured)),
         },
         "catalog": [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
