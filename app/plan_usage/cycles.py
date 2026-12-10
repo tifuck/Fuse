@@ -7,9 +7,12 @@ A rolling window (Z.AI's and Kimi's 5-hour: each unit comes back a span
 after it was used) is measured only from a reading at about 0%, for one span:
 nothing used inside that stretch can have expired yet.
 
-A cycle is clean, and counts toward capacity, when every rise in it had Fuse
-traffic behind it (else the account was used elsewhere), its percent never
-fell without a reset, its plan did not change, at most MAX_UNMETERED of its
+A rise with no Fuse traffic behind it is use elsewhere: it is left out of
+the cycle's clean percent and the rest still counts. A stretch with Fuse
+traffic is credited to Fuse whole, so an account used both ways at once reads
+a little low. A cycle is clean, and counts toward capacity, when its percent
+never fell without a reset, its plan did not change (a finer name for the
+same plan, "max" then "max_5x", is no change), at most MAX_UNMETERED of its
 requests lack token counts (failed or cancelled requests still spend quota)
 and at least MIN_PRICED of its tokens have a price. Usage after a window hits
 100% is left out: it is blocked or billed as overage.
@@ -168,12 +171,17 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
         last = b
     pct_total = max(0.0, last.pct - points[0].pct)
     used_total = last.used - points[0].used if last.used is not None and points[0].used is not None else None
-    clean = (offsite == 0 and not anomaly and count > 0 and len({p.plan for p in points}) == 1
+    names = {p.plan for p in points}
+    clean = (not anomaly and count > 0 and all(a.startswith(b) or b.startswith(a) for a in names for b in names)
              and unmetered <= MAX_UNMETERED * count and priced >= MIN_PRICED * tokens)
+    pct_clean = max(0.0, pct_total - offsite) if clean else 0.0
+    used_clean = None
+    if clean and used_total is not None:
+        used_clean = used_total * pct_clean / pct_total if pct_total else used_total
     return {
         "start_at": iso(points[0].t), "end_at": iso(last.t), "readings": len(points),
-        "plan": last.plan, "pct_total": round(pct_total, 3), "pct_clean": round(pct_total, 3) if clean else 0.0,
-        "used_total": used_total, "used_clean": used_total if clean else None,
+        "plan": last.plan, "pct_total": round(pct_total, 3), "pct_clean": round(pct_clean, 3),
+        "used_total": used_total, "used_clean": used_clean,
         "cost_total": cost, "cost_clean": cost if clean else 0,
         "tok_in": tok_in if clean else 0, "tok_cache_read": cache_read if clean else 0,
         "tok_cache_write": cache_write if clean else 0, "tok_out": out if clean else 0,

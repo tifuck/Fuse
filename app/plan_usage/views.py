@@ -23,6 +23,7 @@ MIN_CLEAN_PCT = 5.0
 MONTH = 30.44 * 86400
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _LADDER_KEYS = ("7d", "5h", "30d", "plan")
+_CONFIDENCE = ("low", "medium", "high")
 
 
 def window_label(k: str) -> str:
@@ -70,6 +71,24 @@ def capacity(cycles: list) -> dict | None:
         "spread": [_usd(each[len(each) // 4]), _usd(each[(3 * len(each)) // 4])] if len(each) >= 4 else None,
         "mix": mix,
     }
+
+
+def by_window(caps: dict[str, dict]) -> dict[str, dict]:
+    """100% of each window length, summed over separately metered groups
+    (Antigravity's Gemini and Claude/GPT weeks): what plans compare on."""
+    out: dict[str, dict] = {}
+    for k, cap in caps.items():
+        if k.startswith("m:"):
+            continue
+        base = k.rpartition(":")[2]
+        w = out.setdefault(base, {"label": window_label(base), "usd": 0.0, "tokens": dict.fromkeys(cap["tokens"], 0),
+                                  "confidence": cap["confidence"], "rolling": False})
+        w["usd"] = round(w["usd"] + cap["usd"], 4)
+        for name, n in cap["tokens"].items():
+            w["tokens"][name] += n
+        w["confidence"] = min(w["confidence"], cap["confidence"], key=_CONFIDENCE.index)
+        w["rolling"] = w["rolling"] or bool(cap.get("rolling"))
+    return out
 
 
 def _possible(windows: dict[str, dict], spans: dict[str, int]) -> int | None:
@@ -237,6 +256,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "monthly_usd": _usd(cost), "confirmed": bool(plan["confirmed"]),
             "accounts": len({c["credential_id"] for c in tier_cycles if c["credential_id"] is not None}),
             "windows": {k: {**cap, "label": window_label(k)} for k, cap in caps.items()},
+            "by_window": by_window(caps),
             "possible_usd": _usd(possible), "value_per_dollar": _ratio(possible, cost),
             "published": catalog.published(plan),
         })

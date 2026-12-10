@@ -61,3 +61,12 @@ def test_use_follows_the_range_and_scales_to_a_month(fresh_db):
     assert views.page(uid, False, 7)["totals"]["realized_per_dollar"] == 2.131
     db.execute("UPDATE credentials SET created_at=? WHERE id=?", (db.now(), cred))
     assert views.page(uid, False, 7)["totals"]["realized_per_dollar"] == 3.551
+
+
+def test_plans_compare_on_each_window_length_summed_over_metered_groups():
+    cap = lambda usd, confidence: {"usd": usd, "confidence": confidence, "rolling": False,
+                                   "tokens": {"input": 10, "cache_read": 0, "cache_write": 0, "output": 1}}
+    got = views.by_window({"gemini:7d": cap(10.0, "high"), "claude_gpt:7d": cap(5.0, "low"), "5h": cap(2.0, "medium"),
+                           "m:flash": cap(1.0, "high")})
+    assert set(got) == {"7d", "5h"} and got["7d"]["usd"] == 15.0 and got["7d"]["confidence"] == "low"
+    assert got["7d"]["tokens"]["input"] == 20 and got["7d"]["label"] == "Weekly"

@@ -28,7 +28,7 @@ def test_a_fixed_window_starts_at_zero_and_prices_one_percent(fresh_db):
     assert views.capacity([cycle])["usd"] == 16.0
 
 
-def test_a_rise_without_fuse_traffic_marks_the_cycle_used_elsewhere(fresh_db):
+def test_a_rise_without_fuse_traffic_is_left_out_and_the_rest_counts(fresh_db):
     uid, cred = account()
     reading(cred, -1 * H, _week(0.0, reset_minutes=0), invokes=0)
     reading(cred, 1 * H, _week(10.0), invokes=1)
@@ -36,8 +36,8 @@ def test_a_rise_without_fuse_traffic_marks_the_cycle_used_elsewhere(fresh_db):
     reading(cred, 3 * H, _week(30.0), invokes=1)
     cycles.build(cred)
     cycle = _cycles(cred)[-1]
-    assert cycle["clean"] == 0 and cycle["offsite_pct"] == 20.0 and cycle["pct_total"] == 30.0
-    assert views.capacity([cycle]) is None
+    assert cycle["clean"] == 1 and cycle["offsite_pct"] == 20.0 and cycle["pct_total"] == 30.0
+    assert cycle["pct_clean"] == 10.0 and views.capacity([cycle])["usd"] == 10.0
 
 
 def test_requests_without_token_counts_keep_a_cycle_out(fresh_db):
@@ -49,6 +49,16 @@ def test_requests_without_token_counts_keep_a_cycle_out(fresh_db):
     cycles.build(cred)
     (cycle,) = _cycles(cred)
     assert cycle["unmetered"] == 1 and cycle["clean"] == 0
+
+
+def test_a_finer_name_for_the_same_plan_keeps_a_cycle_clean(fresh_db):
+    uid, cred = account()
+    reading(cred, 0.1 * H, _week(0.0), plan="max")
+    event(uid, cred, 0.5 * H, 1_000_000)
+    reading(cred, 1 * H, _week(10.0), plan="max_5x", invokes=1)
+    cycles.build(cred)
+    (cycle,) = _cycles(cred)
+    assert cycle["clean"] == 1 and cycle["pct_clean"] == 10.0
 
 
 def test_the_first_cycle_watched_starts_at_its_first_reading_not_at_zero(fresh_db):

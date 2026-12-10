@@ -126,6 +126,10 @@ def note_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> Non
     """Keep the account's plan period current with a reading's plan name."""
     current = _open(conn, cred_id)
     if current is not None and (not detected or current["detected"] == detected):
+        # The catalog may have learnt the name since the period began.
+        plan_id = match(conn, provider, detected) if detected and current["plan_id"] is None else None
+        if plan_id is not None:
+            conn.execute("UPDATE credential_plans SET plan_id=? WHERE id=?", (plan_id, current["id"]))
         return
     if current is not None and current["detected"] and detected.startswith(current["detected"]):
         # A finer name for the same plan ("max" -> "max_20x" once Claude's

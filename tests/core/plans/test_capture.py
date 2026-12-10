@@ -61,3 +61,17 @@ def test_a_finer_plan_name_continues_the_period_and_a_new_one_starts_another(fre
     read(cred, {**WEEK, "plan_type": "pro"})
     periods = db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY id", (cred,))
     assert [(p["detected"], p["ended_at"] is None) for p in periods] == [("max_20x", False), ("pro", True)]
+
+
+def test_an_open_period_maps_to_a_plan_once_the_catalog_knows_its_name(fresh_db):
+    catalog.ensure_seed()
+    _, cred = account()
+    max_5x = {**WEEK, "rate_limit_tier": "default_claude_max_5x"}
+    db.execute("UPDATE sub_plans SET aliases='[]' WHERE provider='claude' AND tier='max'")
+    read(cred, max_5x)
+    assert db.fetchone("SELECT plan_id FROM credential_plans WHERE credential_id=?", (cred,))["plan_id"] is None
+    catalog.ensure_seed()
+    read(cred, {**max_5x, "windows": [{**WEEK["windows"][0], "percent": 12.0}]})
+    period = db.fetchone("SELECT * FROM credential_plans WHERE credential_id=?", (cred,))
+    plan = db.fetchone("SELECT tier FROM sub_plans WHERE id=?", (period["plan_id"],))
+    assert period["detected"] == "max_5x" and plan["tier"] == "max"
