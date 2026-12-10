@@ -69,6 +69,16 @@ TOKEN_CONCURRENCY = 8
 RATE_LIMIT_PAUSE = 300.0
 _paused_until: dict[str, float] = {}
 _LIMITED = re.compile(r"\bhttp 429\b")
+# After a usage read answers 401 or 403, the sweeps and the usage walk read
+# that account again at most this often: a dead key is not polled every few
+# minutes. A good read (or a re-link) clears the stored error.
+AUTH_RETRY = 3600.0
+_AUTH_FAILED = re.compile(r"\bhttp 40[13]\b")
+
+
+def auth_failed(reading) -> bool:
+    """A stored usage read (billing or key_info) whose last error is a 401 or 403."""
+    return isinstance(reading, dict) and bool(_AUTH_FAILED.search(str(reading.get("last_error") or "")))
 
 
 def paused(name: str) -> bool:
@@ -104,7 +114,7 @@ def _stale(rows, ttl: float) -> list:
         except Exception:
             return False
         billing = extra.get("billing")
-        return isinstance(billing, dict) and creds.usage_fresh(billing, ttl)
+        return isinstance(billing, dict) and creds.usage_fresh(billing, max(ttl, AUTH_RETRY) if auth_failed(billing) else ttl)
 
     return [row for row in rows if not fresh(row)]
 

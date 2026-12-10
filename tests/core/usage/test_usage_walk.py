@@ -85,6 +85,16 @@ def test_a_freshly_read_pool_is_left_alone(owner):
     refresh.assert_not_awaited()
 
 
+def test_a_small_pool_is_not_read_again_within_a_cycle(owner):
+    from datetime import datetime, timedelta, timezone
+
+    read = datetime.now(timezone.utc) - timedelta(seconds=usage_walk.WALK_CYCLE - 60)
+    pool_account("zai", owner, _zai(read.strftime("%Y-%m-%dT%H:%M:%SZ")))
+    with patch.object(usage_walk.zai_mod, "refresh_quota", new=AsyncMock()) as refresh:
+        assert asyncio.run(usage_walk.walk_next()) is None
+    refresh.assert_not_awaited()
+
+
 def test_a_kind_without_a_refresher_fails_instead_of_passing_silently(fresh_db):
     with pytest.raises(ValueError):
         asyncio.run(usage_walk.refresh_one_usage("speech", {"id": 1}))
