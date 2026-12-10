@@ -229,7 +229,7 @@ def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch):
     monkeypatch.setattr(openrouter, "cached_catalog", lambda: {"by_id": {"x/y": {}}})
     monkeypatch.setattr(openrouter, "cached_at", lambda: fetched[0])
     monkeypatch.setattr(pricing, "sync_openrouter_prices", sync)
-    monkeypatch.setattr(pricing, "auto_price", lambda catalog: [])
+    monkeypatch.setattr(pricing, "auto_price", lambda catalog, **kwargs: [])
     monkeypatch.setattr(pricing, "_synced_catalog_at", 0.0)
     for at in (100.0, 100.0, 200.0):
         fetched[0] = at
@@ -443,3 +443,22 @@ def test_grok_pool_usage_costs_its_estimate_and_old_reported_costs_are_dropped_o
     assert rollup_drift() == {}
     monkeypatch.setattr(db, "drop_reported_costs", lambda *args: pytest.fail("history walked twice"))
     pricing.drop_untrusted_costs()  # once per provider
+
+
+def test_the_first_price_pass_reaches_history_older_than_the_window(fresh_db, no_listed_models):
+    db.execute("DELETE FROM schema_meta WHERE key=?", (pricing._HISTORY_PRICED,))  # kept between tests
+    uid = user()
+    sid = source("devin")
+    for model in ("glm-old", "glm-later"):
+        db.record_usage(uid, sid, None, model, {"usage_status": "complete", "prompt_tokens": 1000},
+                        at="2020-01-01T00:00:00Z", provider="devin")
+    db.save_model_price("zai", "glm-old", 1_000_000, None, 1_000_000, None)
+
+    assert pricing.auto_price() == []  # outside the 30-day window
+    assert pricing._auto_price_pass(None) == ["devin/glm-old"]
+    assert _cost("devin", "glm-old") == (1000, 1)
+
+    # Once only: later passes keep to the window.
+    db.save_model_price("zai", "glm-later", 1_000_000, None, 1_000_000, None)
+    assert pricing._auto_price_pass(None) == []
+    assert rollup_drift() == {}

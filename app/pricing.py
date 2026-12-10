@@ -1019,9 +1019,11 @@ def _listed_pool_models() -> set[tuple[str, str]]:
     return out
 
 
-def auto_price(catalog: dict | None = None, *, since_days: int = 30) -> list[str]:
-    """Price listed or recently used pool models that have no exact row."""
-    since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def auto_price(catalog: dict | None = None, *, since_days: int | None = 30) -> list[str]:
+    """Price listed or recently used pool models that have no exact row.
+    since_days None looks at the whole history."""
+    since = "" if since_days is None else (
+        datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     marks = ",".join("?" * len(_AUTO_PROVIDERS))
     used = db.fetchall(
         f"""SELECT DISTINCT source_type, model FROM usage_events
@@ -1067,9 +1069,23 @@ async def auto_price_due() -> None:
     if catalog and catalog.get("by_id") and fetched_at > _synced_catalog_at:
         await sync_openrouter_prices(catalog)
         _synced_catalog_at = fetched_at
-    await asyncio.to_thread(auto_price, catalog)
+    await asyncio.to_thread(_auto_price_pass, catalog)
     await asyncio.to_thread(drop_untrusted_costs)
     _auto_last_run = time.time()
+
+
+_HISTORY_PRICED = "auto_price_history"
+
+
+def _auto_price_pass(catalog: dict | None) -> list[str]:
+    """auto_price over the recent window; the first pass reads the whole
+    history once, so models last used before then are priced too."""
+    if db.fetchone("SELECT 1 FROM schema_meta WHERE key=?", (_HISTORY_PRICED,)):
+        return auto_price(catalog)
+    priced = auto_price(catalog, since_days=None)
+    db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (_HISTORY_PRICED, db.now()))
+    return priced
 
 
 def drop_untrusted_costs() -> None:
