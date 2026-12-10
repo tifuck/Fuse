@@ -31,9 +31,11 @@ SEED = (
     ("claude", "max", "Max", ["max", "max_5x"], 100, {"5h": 5, "7d": 5}),
     ("claude", "ultra", "Ultra (Max 20x)", ["max_20x", "ultra"], 200, {"7d": 10}),
     ("chatgpt", "plus", "Plus", ["plus"], 20, {}),
-    ("chatgpt", "pro_100", "Pro 100", [], 100, {}),
-    ("chatgpt", "pro_200", "Pro 200", [], 200, {}),
-    ("chatgpt", "pro_500", "Pro 500", [], 500, {}),
+    # Codex names the Pro tiers prolite, pro and promax ("Pro Standard", "Pro
+    # Extra", "Pro Max" in its TUI); which price each is, is inferred.
+    ("chatgpt", "pro_100", "Pro 100", ["prolite"], 100, {}),
+    ("chatgpt", "pro_200", "Pro 200", ["pro"], 200, {}),
+    ("chatgpt", "pro_500", "Pro 500", ["promax"], 500, {}),
     ("kimi", "plus", "Plus", ["plus"], 19, {}),
     ("kimi", "pro", "Pro", ["pro"], 39, {}),
     ("kimi", "max", "Max", ["max"], 99, {}),
@@ -41,23 +43,50 @@ SEED = (
     ("cursor", "pro", "Pro", ["pro"], 20, {}),
     ("cursor", "pro_plus", "Pro+", ["pro+", "pro_plus", "pro plus"], 60, {}),
     ("cursor", "ultra", "Ultra", ["ultra"], 200, {}),
+    # OpenCode Go's usage reply names no plan, so these match no reading.
     ("opencode_go", "go", "Go", [], 10, {}),
     ("opencode_go", "go_plus", "Go Plus", [], 40, {}),
+    ("opencode_go", "go_teams", "Go Teams (per member)", [], 20, {}),
+    # Fuse reads no plan name from Ollama Cloud, and MiMo's catalog probe
+    # reports none.
+    ("ollama", "pro", "Pro", [], 20, {}),
+    ("ollama", "max", "Max", [], 100, {}),
+    ("ollama", "team", "Team", [], 500, {}),
+    ("mimo", "lite", "Lite", [], 6, {}),
+    ("mimo", "standard", "Standard", [], 16, {}),
+    ("mimo", "pro", "Pro", [], 50, {}),
+    ("mimo", "max", "Max", [], 100, {}),
+    ("devin", "pro", "Pro", ["pro"], 20, {}),
+    ("devin", "max", "Max", ["max"], 200, {}),
+    ("devin", "teams", "Teams", ["teams"], 80, {}),
+    # Antigravity reports Google's tier name (paidTier.name): only Pro's is
+    # confirmed, and nothing seen tells the two Ultra tiers apart.
+    ("antigravity", "plus", "Google AI Plus", [], 4.99, {}),
+    ("antigravity", "pro", "Google AI Pro", ["google ai pro"], 19.99, {}),
+    ("antigravity", "ultra_5x", "Google AI Ultra 5x", [], 99.99, {}),
+    ("antigravity", "ultra_20x", "Google AI Ultra 20x", [], 199.99, {}),
 )
 
 
 def ensure_seed() -> None:
-    """Add the seeded tiers a database lacks; never touches existing rows."""
+    """Add the seeded tiers a database lacks and bring rows still as seeded
+    (origin 'seed') up to SEED; rows an admin saved are never touched."""
     now = db.now()
     with db.tx() as conn:
-        have = {(r["provider"], r["tier"]) for r in conn.execute("SELECT provider, tier FROM sub_plans").fetchall()}
+        have = {(r["provider"], r["tier"]): r for r in conn.execute(
+            "SELECT id, provider, tier, label, aliases, price_micros, published, origin FROM sub_plans").fetchall()}
         for provider, tier, label, aliases, usd, published in SEED:
-            if (provider, tier) not in have:
+            values = (label, json.dumps(aliases), round(usd * 1_000_000), json.dumps(published))
+            row = have.get((provider, tier))
+            if row is None:
                 conn.execute(
                     """INSERT INTO sub_plans (provider, tier, label, aliases, price_micros, published, origin, updated_at)
                        VALUES (?,?,?,?,?,?,?,?)""",
-                    (provider, tier, label, json.dumps(aliases), usd * 1_000_000, json.dumps(published), "seed", now),
+                    (provider, tier, *values, "seed", now),
                 )
+            elif row["origin"] == "seed" and (row["label"], row["aliases"], int(row["price_micros"]), row["published"]) != values:
+                conn.execute("UPDATE sub_plans SET label=?, aliases=?, price_micros=?, published=?, updated_at=? WHERE id=?",
+                             (*values, now, row["id"]))
 
 
 def aliases(row) -> list[str]:

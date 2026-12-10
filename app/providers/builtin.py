@@ -85,7 +85,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         efforts=lambda model, user_id: () if model == "grok-build-0.1" else ("low", "medium", "high", "xhigh"),
         claim="soft", claims=lambda model: model.startswith("grok"),
         connect_copy="Connect a Grok account with an active subscription to use Grok models",
-        guard=True, usage_walk=True,
+        guard=True, usage_walk=True, reported_cost=False,
         title="Grok", context_window=500_000, guess=_starts("grok"), aliases=("grok", "xai", "x.ai", "x-ai"), probe="_probe_grok",
         lock_copy={
             "none": "You need to link a Grok account.",
@@ -118,7 +118,8 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         id="ollama", label="Ollama Cloud", type_label="Ollama Cloud", builder="ollama:OllamaSource",
         error_label="Ollama Cloud", efforts=_model_efforts("ollama"), personal=True,
         key=OLLAMA_KEY, user_catalog=_fn("ollama", "user_catalog"), group="api_key", site=True,
-        # Ollama Cloud sells plans with usage limits, not per-token billing.
+        # Ollama Cloud meters usage at per-token rates and draws it from a
+        # plan's monthly usage credits first (ollama.com/pricing).
         billing="subscription",
         catalog_state=True,
         title="Ollama Cloud", context_window=128_000, aliases=("ollama",),

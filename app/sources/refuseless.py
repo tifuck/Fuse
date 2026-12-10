@@ -134,9 +134,12 @@ _FALLBACK = parse_catalog({"data": [
     {"id": "glm-5.3-abliterated", "context_length": 1048576, "reasoning_efforts": ["low", "high", "max"], "reasoning_default": "low"},
     {"id": "glm-5.3-flash-abliterated", "context_length": 1048576, "reasoning_efforts": ["low", "high", "max"], "reasoning_default": "low"},
     {"id": "deepseek-v4.1-flash-abliterated", "context_length": 1048576, "reasoning_efforts": ["off", "low", "high", "max"], "reasoning_default": "low"},
+    {"id": "deepseek-v4.1-flash-abliterated-fast", "context_length": 1048576, "reasoning_efforts": ["off", "low", "high", "max"], "reasoning_default": "low"},
     {"id": "deepseek-v4.1-flash-fast", "context_length": 1048576, "reasoning_efforts": ["off", "low", "high", "max"], "reasoning_default": "low"},
+    {"id": "kimi-k3.1-pro-abliterated", "context_length": 1048576, "reasoning_efforts": ["low", "high", "max"], "reasoning_default": "low"},
+    {"id": "kimi-k3.1-pro", "context_length": 1048576, "reasoning_efforts": ["low", "high", "max"], "reasoning_default": "low"},
     {"id": "minimax-m3.1-flash", "context_length": 1048576, "reasoning_efforts": ["low", "high", "max"], "reasoning_default": "low"},
-    {"id": "deepseek-v4.1-flash-abliterated-free", "context_length": 524288, "reasoning_efforts": ["off", "low", "high", "max"], "reasoning_default": "low"},
+    {"id": "gemma-4-26b-storyteller", "context_length": 262144, "reasoning_efforts": ["off", "low", "high", "max"], "reasoning_default": "off"},
 ]})
 
 

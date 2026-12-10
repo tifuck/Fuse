@@ -20,11 +20,15 @@ FUSE_PREFIX = "devin/"
 # belong to the Devin pool — they must not fall through to ChatGPT.
 # Seeds only backfill when the live catalog omits a still-served SKU, so
 # this list must stay conservative: claude-fable-5-1, gpt-6-astra, gpt-5-5,
-# and gpt-5-6-{sol,terra,luna} were retired by Cognition (absent from both
-# the account's CLI model list and the Windsurf catalog as of 2026-09-15)
-# and must not be seeded. If a SKU returns to the catalog it lists again.
+# and gpt-5-6-{terra,luna} were retired by Cognition (absent from both the
+# account's CLI model list and the Windsurf catalog as of 2026-09-15) and
+# must not be seeded. gpt-5-6-sol is still on Devin's models page (its rates
+# changed 2026-11-21) but is left to the live catalog. If a SKU returns to
+# the catalog it lists again.
 DEVIN_MODELS = [
+    "devin/swe-2-1",
     "devin/swe-2",
+    "devin/swe-2-flash",
     "devin/swe-1-6-fast",
     "devin/claude-opus-5",
     "devin/claude-sonnet-5",

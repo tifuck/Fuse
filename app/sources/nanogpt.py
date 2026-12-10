@@ -207,7 +207,10 @@ def catalog_available() -> bool:
 
 
 def catalog_record(model: str) -> dict | None:
-    return ((cached_catalog() or {}).get("by_id") or {}).get(upstream_id(model))
+    """The record of a Fuse id or of an upstream id. Some upstream ids start
+    with the Fuse prefix themselves (nanogpt/coding-router)."""
+    by_id = (cached_catalog() or {}).get("by_id") or {}
+    return by_id.get(model) or by_id.get(upstream_id(model))
 
 
 async def refresh_due() -> None:
