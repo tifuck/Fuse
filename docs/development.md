@@ -74,7 +74,10 @@ complete and pins routing with a golden table.
   from a cold start for one span. `sub_plans` is the tier catalog
   (/admin/pricing#plans, seeded unconfirmed), `credential_plans` each
   account's plan periods and owner price, `provider_reports` a provider's
-  own usage figures compared with Fuse's (`reports.compare`). Readings are
+  own usage figures compared with Fuse's (`reports.compare`): typed in, or read
+  by `fetch.py` where the provider publishes them (Z.AI's undocumented
+  model-usage hours in UTC+8, NanoGPT's usage API), one report per closed UTC
+  day per account (`fetch_due`, last 7 days) or any range on request. Readings are
   kept 180 days, cycles for good; a credential's removal keeps its cycles
   without the link. `scripts/qa/plans_seed.py` seeds made-up accounts on dev.
 - Model on/off (`app/providers/model_prefs.py`): per user and provider,
