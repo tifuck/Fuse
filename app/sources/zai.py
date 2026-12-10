@@ -24,18 +24,19 @@ HOLD_HOURS = 24
 _models_cache: tuple[float, list[str]] | None = None
 _refresh_locks: dict[int, asyncio.Lock] = {}
 
-# The Coding Plan serves GLM-5.3 and GLM-5.3-Flash; it routes GLM-5.2/5.1 to
-# GLM-5.3 and GLM-4.7 to GLM-5.3-Flash, so those are not listed.
+# Every Coding Plan tier serves GLM-5.4, GLM-5.3 and GLM-5.3-Flash
+# (docs.z.ai/devpack/overview).
 ZAI_MODELS = [
     "glm-5.3",
     "glm-5.3-flash",
     "glm-5-turbo",
+    "glm-5.4",
 ]
 
 # Models only Z.ai's free Start Plan may serve (the Coding Plan catalog
 # lacks them): listed to a user only while their Start Plan has tokens for
 # them (listable_models, app/zai_start.py).
-START_PLAN_MODELS = ("glm-5.4",)
+START_PLAN_MODELS: tuple[str, ...] = ()
 _upstream_ids: frozenset = frozenset()
 
 _REGIONS = ("global", "cn")
