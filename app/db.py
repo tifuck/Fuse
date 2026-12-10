@@ -387,8 +387,6 @@ def record_usage(
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
-        if reported_cost is not None and not _trusts_reported_cost(provider):
-            reported_cost = None
         # Shared lock: a price save/delete for this model reprices only the
         # events its snapshot can see, so one priced at the old rate must not
         # commit after it starts. Each side now waits for the other.
@@ -396,6 +394,9 @@ def record_usage(
             "SELECT * FROM model_prices WHERE provider=? AND model=?" + for_share(conn),
             (provider, model),
         ).fetchone()
+        # A model with no price yet keeps the cost its provider reported.
+        if reported_cost is not None and price and not _trusts_reported_cost(provider):
+            reported_cost = None
         estimated_cost = _estimated_cost(price, pt, output, visible, rt, cached, cache_write) if price else 0
         effective_cost = reported_cost if reported_cost is not None else estimated_cost
         conn.execute(

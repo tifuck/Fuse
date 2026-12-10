@@ -59,6 +59,8 @@ DEFAULT_GROK_PRICING: dict[str, tuple[tuple, tuple | None]] = {
     "grok-4.6": (("2", "0.50", None, "6"), ("4", "1.00", None, "12")),
     "grok-4.5": (("2", "0.30", None, "6"), ("4", "0.60", None, "12")),
     "grok-build-0.1": (("1", "0.20", None, "2"), ("2", "0.40", None, "4")),
+    # Grok 4.7 (Fast) on Grok Build (docs.grok.com/build/agents-window/models-and-pricing).
+    "grok-4.7-build-fast": (("4", "1", None, "12"), None),
 }
 
 # Z.AI list prices (USD per million tokens) for Coding Plan models, used as
@@ -1090,12 +1092,14 @@ def _auto_price_pass(catalog: dict | None) -> list[str]:
 
 def drop_untrusted_costs() -> None:
     """Once per provider whose reported cost is not what its usage costs
-    (spec.reported_cost False): cost its recorded history at the estimate."""
+    (spec.reported_cost False): cost its recorded history at the estimate.
+    A model with no price keeps its reported cost."""
     for spec in registry.specs():
         done = f"estimate_costs:{spec.id}"
         if spec.reported_cost or db.fetchone("SELECT 1 FROM schema_meta WHERE key=?", (done,)):
             continue
         for row in db.fetchall("SELECT DISTINCT model FROM usage_events WHERE source_type=?", (spec.id,)):
-            db.drop_reported_costs(spec.id, row["model"])
+            if db.fetchone("SELECT 1 FROM model_prices WHERE provider=? AND model=?", (spec.id, row["model"])):
+                db.drop_reported_costs(spec.id, row["model"])
         db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (done, db.now()))

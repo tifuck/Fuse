@@ -433,13 +433,15 @@ def test_grok_pool_usage_costs_its_estimate_and_old_reported_costs_are_dropped_o
     _use(uid, "grok", "grok-z", prompt_tokens=1_000_000, cost_micros=680_000)
     monkeypatch.undo()
     _use(uid, "grok", "grok-z", prompt_tokens=1_000_000, cost_micros=680_000)
-    assert reported() == [680_000, None]
+    # A model with no price yet keeps the reported cost: better than none.
+    _use(uid, "grok", "grok-new", prompt_tokens=1_000_000, cost_micros=500_000)
+    assert reported() == [680_000, None, 500_000]
 
     pricing.drop_untrusted_costs()
 
-    assert reported() == [None, None]
+    assert reported() == [None, None, 500_000]
     sums = cost_sums()
-    assert (sums["events"], sums["providers"], sums["hourly"]) == (4_000_000, 4_000_000, 4_000_000)
+    assert (sums["events"], sums["providers"], sums["hourly"]) == (4_500_000, 4_500_000, 4_500_000)
     assert rollup_drift() == {}
     monkeypatch.setattr(db, "drop_reported_costs", lambda *args: pytest.fail("history walked twice"))
     pricing.drop_untrusted_costs()  # once per provider
