@@ -16,7 +16,7 @@ import math
 import time
 
 from .. import accounts, db
-from . import catalog, reports
+from . import catalog, fetch, reports
 from .cycles import iso, ts
 
 MIN_CLEAN_PCT = 5.0
@@ -303,6 +303,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
     return {
         "id": cred_id,
         "provider": row["type"],
+        "fetchable": row["type"] in fetch.ADAPTERS,
         "start": start,
         "end": end,
         "windows": [{"k": k, "label": window_label(k), "points": pts} for k, pts in series.items()],

@@ -38,6 +38,7 @@ from .sources.refuseless import refresh_due as refuseless_refresh_due
 from .sources.openrouter import refresh_due as openrouter_refresh_due
 from .pricing import auto_price_due
 from .plan_usage.cycles import build_due_job as plan_cycles_due
+from .plan_usage.fetch import fetch_due as provider_usage_due
 from .providers import logins
 from .sources.usage_walk import WALK_PAUSE, walk_next
 from .security import AccessLogRedactor, MaxBodyMiddleware, SecurityHeadersMiddleware
@@ -269,6 +270,7 @@ async def _refresh_loop(app: FastAPI):
         ("nanogpt catalog", nanogpt_refresh_due),
         ("refuseless catalog", refuseless_refresh_due),
         ("provider catalogs", refresh_due_catalogs),
+        ("provider usage figures", provider_usage_due),
     )
     local_jobs = (
         ("model pricing", auto_price_due),

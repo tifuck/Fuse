@@ -625,6 +625,7 @@ ISOLATED = {
     # test_plan_accounts_and_reports_belong_to_their_owner
     ("GET", "/plans/account/{cred_id}"), ("POST", "/plans/account/{cred_id}"),
     ("POST", "/plans/account/{cred_id}/reports"), ("POST", "/plans/account/{cred_id}/reports/{report_id}/delete"),
+    ("POST", "/plans/account/{cred_id}/reports/fetch"),
     # test_skills_and_skill_drafts_belong_to_their_owner
     ("GET", "/skills/{slug}/review"), ("POST", "/skills/{slug}/approve"), ("PATCH", "/skills/{slug}"),
     ("DELETE", "/skills/{slug}"), ("GET", "/skills/proposals/{proposal_id}"),
@@ -715,6 +716,7 @@ def test_plan_accounts_and_reports_belong_to_their_owner(web, alice, bob):
     assert web.post(base, json={"price_usd": "1", "period_months": 1}).status_code == 404
     assert web.post(f"{base}/reports", json={"start": "2026-12-01", "end": "2026-12-01"}).status_code == 404
     assert web.post(f"{base}/reports/{report}/delete").status_code == 404
+    assert web.post(f"{base}/reports/fetch", json={"start": "2026-12-01", "end": "2026-12-01"}).status_code == 404
     assert all(a["id"] != cred for a in web.get("/plans.json").json()["accounts"])
     assert db.fetchone("SELECT COUNT(*) AS n FROM credential_plans WHERE credential_id=?", (cred,))["n"] == 0
     assert db.fetchone("SELECT COUNT(*) AS n FROM provider_reports WHERE credential_id=?", (cred,))["n"] == 1

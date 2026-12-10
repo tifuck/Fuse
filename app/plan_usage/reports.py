@@ -2,12 +2,15 @@
 page, and the figures a provider reported for the same period beside it.
 
 breakdown() sums the account's usage_events over a period: requests, input
-(prompt minus cache reads and writes), cache reads, cache writes, output,
-API-equivalent cost, per model and per day. A provider report is what the
-provider's dashboard showed for a period (entered by the account's owner or
-an admin): totals and per-model rows. compare() lines the two up by model,
-matching on the name after the last "/" so "opencode_go/kimi-k3.1-pro" meets
-"kimi-k3.1-pro".
+(prompt minus cache reads and writes), prompt (all input), cache reads,
+cache writes, output, total tokens and API-equivalent cost, per model and per
+day. A provider report is what the
+provider showed for a period: typed in from its dashboard by the account's
+owner or an admin (source "manual"), or read from its API (source "api",
+app/plan_usage/fetch.py). compare() lines the two up by model, matching on
+the name after the last "/" with spaces as hyphens, case aside, so
+"opencode_go/kimi-k3.1-pro" meets "kimi-k3.1-pro" and "GLM-5.4" meets
+"glm-5.4".
 """
 
 from __future__ import annotations
@@ -16,11 +19,11 @@ import json
 
 from .. import db
 
-METRICS = ("requests", "input", "cache_read", "cache_write", "output", "cost_usd")
+METRICS = ("requests", "input", "prompt", "cache_read", "cache_write", "output", "tokens", "cost_usd")
 
 
 def _model_key(name) -> str:
-    return str(name or "").strip().lower().rsplit("/", 1)[-1]
+    return str(name or "").strip().lower().rsplit("/", 1)[-1].replace(" ", "-")
 
 
 def breakdown(cred_id: int, start: str, end: str) -> dict:
@@ -40,12 +43,12 @@ def breakdown(cred_id: int, start: str, end: str) -> dict:
         prompt, cached, written = int(r["prompt"] or 0), int(r["cached"] or 0), int(r["written"] or 0)
         models.append({
             "model": r["model"] or "", "requests": int(r["requests"] or 0), "ok": int(r["ok"] or 0),
-            "input": max(prompt - cached - written, 0), "cache_read": cached, "cache_write": written,
+            "input": max(prompt - cached - written, 0), "prompt": prompt, "cache_read": cached, "cache_write": written,
             "output": int(r["output"] or 0), "reasoning": int(r["reasoning"] or 0), "tokens": int(r["total"] or 0),
             "cost_usd": round(int(r["cost"] or 0) / 1e6, 4), "unpriced": int(r["unpriced"] or 0),
         })
     models.sort(key=lambda m: -m["cost_usd"])
-    totals = {key: sum(m[key] for m in models) for key in ("requests", "ok", "input", "cache_read", "cache_write",
+    totals = {key: sum(m[key] for m in models) for key in ("requests", "ok", "input", "prompt", "cache_read", "cache_write",
                                                            "output", "reasoning", "tokens", "unpriced")}
     totals["cost_usd"] = round(sum(m["cost_usd"] for m in models), 4)
     daily = [{"day": r["day"], "cost_usd": round(int(r["cost"] or 0) / 1e6, 4), "tokens": int(r["tokens"] or 0),
@@ -71,14 +74,19 @@ def _figures(raw) -> dict:
     return out
 
 
-def save(cred_id: int, user_id: int, start: str, end: str, totals: dict, models: list) -> int:
+def save(cred_id: int, user_id: int | None, start: str, end: str, totals: dict, models: list, *,
+         source: str = "manual") -> int:
+    """Store a report. A fresh API read replaces the last one for the same period."""
     rows = [{"model": str(m.get("model") or "").strip()[:200], **_figures(m)} for m in models[:100]
             if isinstance(m, dict) and str(m.get("model") or "").strip()]
     with db.tx() as conn:
+        if source == "api":
+            conn.execute("DELETE FROM provider_reports WHERE credential_id=? AND source='api' AND period_start=? AND period_end=?",
+                         (cred_id, start, end))
         cur = conn.execute(
-            """INSERT INTO provider_reports (credential_id, period_start, period_end, totals, models, created_by, created_at)
-               VALUES (?,?,?,?,?,?,?)""",
-            (cred_id, start, end, json.dumps(_figures(totals)), json.dumps(rows), user_id, db.now()),
+            """INSERT INTO provider_reports (credential_id, period_start, period_end, totals, models, created_by, created_at, source)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (cred_id, start, end, json.dumps(_figures(totals)), json.dumps(rows), user_id, db.now(), source),
         )
         return int(cur.lastrowid)
 
@@ -111,12 +119,12 @@ def compare(report, fuse: dict) -> dict:
         rows.append({"model": key_name, "matched": False, **{key: _delta(mine[key], None) for key in METRICS}})
     return {
         "id": int(report["id"]), "start": report["period_start"], "end": report["period_end"],
-        "created_at": report["created_at"],
+        "created_at": report["created_at"], "source": report["source"],
         "totals": {key: _delta(fuse["totals"][key], totals[key]) for key in METRICS},
         "models": rows,
     }
 
 
 def reports(cred_id: int) -> list:
-    return db.fetchall("SELECT * FROM provider_reports WHERE credential_id=? ORDER BY period_start DESC, id DESC LIMIT 20",
+    return db.fetchall("SELECT * FROM provider_reports WHERE credential_id=? ORDER BY period_start DESC, id DESC LIMIT 60",
                        (cred_id,))

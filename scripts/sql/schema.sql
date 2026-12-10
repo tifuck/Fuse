@@ -776,6 +776,7 @@ CREATE TABLE `provider_reports` (
   `models` longtext NOT NULL DEFAULT '[]',
   `created_by` bigint(20) DEFAULT NULL,
   `created_at` varchar(20) NOT NULL,
+  `source` varchar(16) NOT NULL DEFAULT 'manual',
   PRIMARY KEY (`id`),
   KEY `provider_reports_credential` (`credential_id`,`period_start`),
   CONSTRAINT `provider_reports_credential` FOREIGN KEY (`credential_id`) REFERENCES `credentials` (`id`) ON DELETE CASCADE

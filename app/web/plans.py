@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import db
 from ..database_errors import IntegrityError
-from ..plan_usage import catalog, reports, views
+from ..plan_usage import catalog, fetch, reports, views
 from ..sources import TYPES
 from .deps import _json_object, render, require_admin, require_user
 
@@ -131,6 +131,21 @@ async def plans_report_save(request: Request, cred_id: int):
     models = body.get("models") if isinstance(body.get("models"), list) else []
     totals = body.get("totals") if isinstance(body.get("totals"), dict) else {}
     report_id = await asyncio.to_thread(reports.save, cred_id, user["id"], start, end, totals, models)
+    return JSONResponse({"ok": True, "id": report_id})
+
+
+@router.post("/plans/account/{cred_id}/reports/fetch")
+async def plans_report_fetch(request: Request, cred_id: int):
+    user, redir = await asyncio.to_thread(require_user, request)
+    if redir:
+        return JSONResponse({"error": "auth"}, status_code=401)
+    if not await asyncio.to_thread(_editable, user, cred_id):
+        raise HTTPException(404, "No such account")
+    body = await _json_object(request)
+    start, end = _period(body.get("start"), body.get("end"))
+    report_id, error = await fetch.fetch(cred_id, start, end, user_id=user["id"])
+    if report_id is None:
+        return JSONResponse({"ok": False, "error": error}, status_code=502)
     return JSONResponse({"ok": True, "id": report_id})
 
 
