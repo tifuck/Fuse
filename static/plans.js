@@ -20,6 +20,8 @@
   const RANGES = [7, 30, 90, 180];
   // The window an account's history follows (app/plan_usage/views.py _LADDER_KEYS).
   const HISTORY_KEYS = ["7d", "5h", "30d", "plan"];
+  // Window lengths plans can be compared on, shortest first.
+  const VIEW_ORDER = ["5h", "1d", "7d", "30d", "plan"];
   const METRICS = [["requests", "Requests"], ["input", "Input"], ["prompt", "Prompt"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"], ["tokens", "Tokens"], ["cost_usd", "Cost"]];
   const USAGE_COLUMNS = ["Requests", "Input", "Cache read", "Cache write", "Output", "Cost"];
   const PERIODS = [[1, "Monthly"], [3, "Every 3 months"], [6, "Every 6 months"], [12, "Yearly"]];
@@ -38,6 +40,7 @@
     start: isDay(params.get("start")) ? params.get("start") : "",
     end: isDay(params.get("end")) ? params.get("end") : "",
     metric: "cost",
+    vpd: "",
     editing: 0,
     allCycles: false,
     fetched: "",
@@ -88,6 +91,10 @@
   }
   function plural(n, word) {
     return `${intFmt.format(n)} ${word}${n === 1 ? "" : "s"}`;
+  }
+  function tokenText(t) {
+    t = t || {};
+    return [`${compact(t.input)} in`, `${compact(t.cache_read)} cache read`, t.cache_write ? `${compact(t.cache_write)} cache write` : "", `${compact(t.output)} out`].filter(Boolean).join(" · ");
   }
   // A unix second count or an ISO string, in the chosen time zone.
   function when(value, opts) {
@@ -183,7 +190,7 @@
     </header>
     <section class="uz-stats pl-stats" aria-label="Summary" data-pl-stats></section>
     <section class="uz-panel" aria-labelledby="pl-value-title">
-      <header class="uz-panel-head"><div><h2 id="pl-value-title">Value per dollar</h2><p class="uz-sub">API value of each plan at full use, per $1 it costs</p></div></header>
+      <header class="uz-panel-head"><div><h2 id="pl-value-title">Value per dollar</h2><p class="uz-sub" data-pl-vpd-sub></p></div><div class="uz-panel-tools" data-pl-vpd-tools></div></header>
       <div data-pl-tiers></div>
     </section>
     <section class="uz-panel" aria-labelledby="pl-ladder-title">
@@ -191,7 +198,7 @@
       <div data-pl-ladders></div>
     </section>
     <section class="pl-accounts" aria-labelledby="pl-accounts-title">
-      <header class="pl-head"><h2 id="pl-accounts-title">Accounts</h2><p class="uz-sub">Quota now, what 100% of each window is worth, and the last 30 days</p></header>
+      <header class="pl-head"><h2 id="pl-accounts-title">Accounts</h2><p class="uz-sub">Quota now, what 100% of each window is worth, and use over the chosen range</p></header>
       <div class="pl-cards" data-pl-cards></div>
     </section>
     <section class="uz-panel pl-detail" id="pl-detail" data-pl-detail aria-labelledby="pl-detail-title" hidden></section>`;
@@ -217,20 +224,18 @@
     return `<div class="uz-stat"><p class="uz-stat-top"><span>${esc(label)}</span></p><p class="uz-stat-value">${value}</p><p class="uz-stat-sub">${esc(sub)}</p></div>`;
   }
   function renderCaption() {
-    const measured = data.tiers.filter((t) => num(t.value_per_dollar) !== null).length;
+    const measured = data.tiers.filter((t) => Object.keys(t.by_window || {}).length).length;
     $("[data-plans-status]").innerHTML = `<b>Last ${data.days} days</b> of quota cycles · ${plural(data.accounts.length, "account")} · ${plural(measured, "plan")} measured`;
   }
   function renderStats() {
     const t = data.totals || {};
     const accounts = data.accounts;
     const priced = accounts.filter((a) => a.month.cost_usd).length;
-    const both = accounts.filter((a) => num(a.month.possible_usd) !== null);
-    const possible = both.reduce((s, a) => s + a.month.possible_usd, 0);
-    const used = both.reduce((s, a) => s + (a.month.realized_usd || 0), 0);
-    const util = possible ? used / possible : null;
+    const possible = accounts.filter((a) => num(a.month.possible_usd) !== null).reduce((s, a) => s + a.month.possible_usd, 0);
+    const util = num(t.utilization);
     $("[data-pl-stats]").innerHTML =
       stat("Plan cost", priced ? `${money(t.cost_usd)}<small>/mo</small>` : "—", priced ? `${priced} of ${plural(accounts.length, "account")} priced` : "No prices yet") +
-      stat("API value used", money(t.realized_usd), "Last 30 days at API prices") +
+      stat("API value used", money(t.realized_usd), `Last ${data.days} days at API prices`) +
       stat("Value per $1 at full use", times(t.value_per_dollar), t.possible_usd ? `${perMonth(t.possible_usd)} possible` : "Not measured yet") +
       stat("Realized per $1", times(t.realized_per_dollar), "What each $1 bought") +
       stat("Utilization", util === null ? "—" : share(util), util === null ? "Not measured yet" : `of ${perMonth(possible)} possible`);
@@ -245,34 +250,69 @@
     const line = mark === undefined ? "" : `<line class="one" x1="${mark}%" x2="${mark}%" y1="-3" y2="13"/>`;
     return `<svg class="pl-bar" aria-hidden="true"><rect class="track" width="100%" height="100%" rx="3"/><rect width="${w}%" height="100%" rx="3" fill="${fill}"/>${line}</svg>`;
   }
+  // What plans are compared on: a month at full use, or 100% of one window length.
+  function vpdViews() {
+    const keys = [...new Set((data.tiers || []).flatMap((t) => Object.keys(t.by_window || {})))];
+    const at = (k) => (VIEW_ORDER.includes(k) ? VIEW_ORDER.indexOf(k) : VIEW_ORDER.length);
+    return ["month", ...keys.sort((a, b) => at(a) - at(b) || a.localeCompare(b))];
+  }
+  function vpdValue(t, view) {
+    if (view === "month") return num(t.value_per_dollar);
+    const w = (t.by_window || {})[view];
+    return w && t.monthly_usd ? w.usd / t.monthly_usd : null;
+  }
+  function vpdLabel(view) {
+    if (view === "month") return "Full month";
+    const t = (data.tiers || []).find((x) => (x.by_window || {})[view]);
+    return t ? t.by_window[view].label : view;
+  }
   function renderTiers() {
     const el = $("[data-pl-tiers]");
     const tiers = data.tiers || [];
-    const measured = tiers.filter((t) => num(t.value_per_dollar) !== null).sort((a, b) => b.value_per_dollar - a.value_per_dollar);
-    const waiting = tiers.filter((t) => num(t.value_per_dollar) === null).map(tierName);
+    const views = vpdViews();
+    const count = (v) => tiers.filter((t) => vpdValue(t, v) !== null).length;
+    // Until one is picked: the view that measures the most plans, a month on a tie.
+    const view = views.includes(state.vpd) ? state.vpd : views.reduce((best, v) => (count(v) > count(best) ? v : best), "month");
+    const month = view === "month";
+    $("[data-pl-vpd-tools]").innerHTML = views.length > 1
+      ? `<div class="uz-seg uz-seg-sm" role="group" aria-label="Compare plans on">${views
+          .map((v) => `<button type="button" data-pl-vpd="${esc(v)}" class="${v === view ? "on" : ""}" aria-pressed="${v === view}">${esc(vpdLabel(v))}</button>`)
+          .join("")}</div>`
+      : "";
+    $("[data-pl-vpd-sub]").textContent = month
+      ? "API value of each plan at full use, per $1 it costs"
+      : `What 100% of one ${vpdLabel(view).toLowerCase()} window is worth at API prices, per $1 of the monthly price`;
+    const measured = tiers.filter((t) => vpdValue(t, view) !== null).sort((a, b) => vpdValue(b, view) - vpdValue(a, view));
+    const waiting = tiers.filter((t) => vpdValue(t, view) === null).map(tierName);
     const seen = new Set(tiers.map((t) => t.plan_id));
     data.accounts.forEach((a) => {
       if (!a.plan.plan_id || seen.has(a.plan.plan_id)) return;
       seen.add(a.plan.plan_id);
       waiting.push(`${a.provider_label} ${a.plan.label}`);
     });
-    const top = Math.max(1, ...measured.map((t) => t.value_per_dollar)) * 1.05;
+    const top = Math.max(month ? 1 : 0, ...measured.map((t) => vpdValue(t, view))) * 1.05;
     const one = ((1 / top) * 100).toFixed(2);
+    const key = month
+      ? '<p class="uz-note pl-key"><i aria-hidden="true"></i>The mark is 1x: the plan pays back its price in API use.</p>'
+      : '<p class="uz-note pl-key">Measured on Fuse\'s own traffic: value and tokens follow the models it sent.</p>';
     let html = measured.length
       ? `<ol class="pl-vpd">${measured
           .map((t) => {
             const color = providerColor(t.provider);
             const flag = t.confirmed ? "" : ' · <span class="pl-flag">list price unconfirmed</span>';
+            const w = (t.by_window || {})[view];
+            const detail = month
+              ? `up to ${perMonth(t.possible_usd)} of API use`
+              : [`${money(w.usd)} per 100%`, tokenText(w.tokens), `${esc(w.confidence)} confidence`, w.rolling ? "rolling" : ""].filter(Boolean).join(" · ");
             return `<li class="pl-vpd-row">
-              <p class="pl-vpd-head"><span class="pl-vpd-name"><i class="uz-dot" style="background:${color}"></i>${esc(tierName(t))}</span><b>${times(t.value_per_dollar)}</b></p>
-              ${bar(t.value_per_dollar, top, color, one)}
-              <p class="pl-vpd-sub">${perMonth(t.monthly_usd)} · up to ${perMonth(t.possible_usd)} of API use · ${plural(t.accounts, "account")}${flag}</p>
+              <p class="pl-vpd-head"><span class="pl-vpd-name"><i class="uz-dot" style="background:${color}"></i>${esc(tierName(t))}</span><b>${times(vpdValue(t, view))}</b></p>
+              ${bar(vpdValue(t, view), top, color, month ? one : undefined)}
+              <p class="pl-vpd-sub">${perMonth(t.monthly_usd)} · ${detail} · ${plural(t.accounts, "account")}${flag}</p>
             </li>`;
           })
-          .join("")}</ol>
-        <p class="uz-note pl-key"><i aria-hidden="true"></i>The mark is 1x: the plan pays back its price in API use.</p>`
-      : '<p class="uz-empty">No plan is measured yet. A plan is measured once its accounts finish a weekly cycle with Fuse traffic.</p>';
-    if (waiting.length) html += `<p class="pl-waiting"><b>Not measured yet:</b> ${waiting.map(esc).join(", ")}</p>`;
+          .join("")}</ol>${key}`
+      : '<p class="uz-empty">No plan is measured yet. A plan is measured once one of its windows moves with Fuse traffic.</p>';
+    if (waiting.length) html += `<p class="pl-waiting"><b>${month ? "Not measured yet" : `No ${esc(vpdLabel(view).toLowerCase())} measurement yet`}:</b> ${waiting.map(esc).join(", ")}</p>`;
     el.innerHTML = html;
   }
 
@@ -325,9 +365,8 @@
     const sub = [resetText(w.reset_at), w.rolling ? '<span title="Each unit comes back one window after it was used">rolling</span>' : ""].filter(Boolean).join(" · ");
     let capHtml = '<p class="pl-cap uz-quiet">Capacity: measuring</p>';
     if (cap) {
-      const t = cap.tokens || {};
       const why = `${plural(cap.cycles, "cycle")}, ${pct(cap.pct_measured)} of the window measured` + (cap.spread ? `; middle half ${money(cap.spread[0])} to ${money(cap.spread[1])}` : "");
-      const tokens = [`${compact(t.input)} in`, `${compact(t.cache_read)} cache read`, t.cache_write ? `${compact(t.cache_write)} cache write` : "", `${compact(t.output)} out`].filter(Boolean).join(" · ");
+      const tokens = tokenText(cap.tokens);
       capHtml = `<p class="pl-cap"><span><b>${money(cap.usd)}</b> per 100%</span><span class="uz-badge ${CONFIDENCE[cap.confidence] || ""}" title="${esc(why)}">${esc(cap.confidence)} confidence</span></p>
         <p class="pl-tokens">${tokens} <span class="visually-hidden">tokens per 100%</span></p>`;
     }
@@ -380,7 +419,7 @@
     const m = a.month;
     const open = state.account === a.id;
     const notes = [];
-    if (num(a.offsite_share) > 0.05) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of quota use came from outside Fuse. Those cycles are left out of capacity.</p>`);
+    if (num(a.offsite_share) > 0.05) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of quota use came from outside Fuse. That use is left out of capacity.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests had no token counts.</p>`);
     const owner = admin && !a.own && a.owner ? `<p class="uz-sub">${esc(a.owner)}</p>` : "";
     return `<article class="uz-card pl-card${a.disabled ? " is-off" : ""}" aria-labelledby="pl-card-${a.id}">
@@ -394,7 +433,7 @@
       </header>
       <div class="pl-wins">${a.windows.length ? a.windows.map(windowHtml).join("") : '<p class="pl-note">No quota reading yet.</p>'}</div>
       <dl class="pl-month">
-        <div><dt>Used, 30d</dt><dd>${money(m.realized_usd)}</dd></div>
+        <div><dt>Used, ${data.days}d</dt><dd>${money(m.realized_usd)}</dd></div>
         <div><dt>Possible/mo</dt><dd>${money(m.possible_usd)}</dd></div>
         <div><dt>Per $1</dt><dd>${times(m.value_per_dollar)}</dd></div>
         <div><dt>Utilization</dt><dd>${share(m.utilization)}</dd></div>
@@ -1103,6 +1142,10 @@
       if (Number(ds.days) === state.days) return;
       state.days = Number(ds.days);
       load();
+    } else if (ds.plVpd) {
+      state.vpd = ds.plVpd;
+      renderTiers();
+      $(`[data-pl-vpd="${state.vpd}"]`)?.focus();
     } else if (ds.plOpen) {
       const id = Number(ds.plOpen);
       id === state.account ? closeDetail() : openDetail(id);
