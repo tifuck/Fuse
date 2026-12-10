@@ -28,14 +28,15 @@ from .pool_pick import CHATGPT_FREE_PLANS, chatgpt_plan_type
 logger = logging.getLogger(__name__)
 
 WALK_PAUSE = 20.0
-# An account read this recently is not read again, so a small pool is not
-# re-read every WALK_PAUSE: the walk idles until its stalest account ages past it.
-WALK_MIN_AGE = 120.0
 # Each walkable account is read about this often: as if the walk paused
 # WALK_CYCLE / n seconds between reads (WALK_MIN_PAUSE to WALK_PAUSE). main.py
 # sleeps WALK_PAUSE between hops, so a shorter pause means more reads per hop.
 WALK_CYCLE = 1800.0
 WALK_MIN_PAUSE = 2.0
+# An account read this recently is not read again: a pool too small to fill
+# WALK_CYCLE at one read per WALK_PAUSE idles until its stalest account ages
+# past it, instead of re-reading every account every few minutes.
+WALK_MIN_AGE = WALK_CYCLE
 WALK_KINDS = tuple(spec.id for spec in registry.specs() if spec.usage_walk)
 # Credential id -> when its last refresh raised. A failing refresher never
 # stamps checked_at, so without this the walk would retry that one forever.

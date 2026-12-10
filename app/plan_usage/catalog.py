@@ -1,0 +1,184 @@
+"""Subscription plans and what each account pays.
+
+`sub_plans` is the catalog: one row per provider tier with its monthly list
+price (in its currency, with a USD rate), the plan names providers report
+for it (aliases) and its published limits, whose ratios the Plans page sets
+beside the measured ones. Seeded rows start unconfirmed: an admin checks
+the price on /admin/pricing.
+
+`credential_plans` is each account's plan over time: a row per plan period,
+opened when a reading reports a new plan name (capture), closed when the
+next one starts. Its owner (or an admin) picks the tier when the name is
+ambiguous, sets what they really pay and over how many months, and can say
+the account is used only through Fuse.
+"""
+
+from __future__ import annotations
+
+import json
+
+from .. import db
+
+# Monthly list prices in USD from the providers' pricing pages as of
+# 2026-12 (third-party summaries), unconfirmed until an admin checks them.
+# published: each tier's stated allowance per window, in any one unit per
+# provider; only ratios between tiers are used.
+SEED = (
+    ("zai", "lite", "Lite", ["lite"], 18, {"5h": 2000, "7d": 10000}),
+    ("zai", "pro", "Pro", ["pro"], 80, {"5h": 12000, "7d": 60000}),
+    ("zai", "max", "Max", ["max"], 168, {"5h": 28000, "7d": 140000}),
+    ("claude", "pro", "Pro", ["pro"], 20, {"5h": 1, "7d": 1}),
+    ("claude", "max", "Max", ["max", "max_5x"], 100, {"5h": 5, "7d": 5}),
+    ("claude", "ultra", "Ultra (Max 20x)", ["max_20x", "ultra"], 200, {"7d": 10}),
+    ("chatgpt", "plus", "Plus", ["plus"], 20, {}),
+    ("chatgpt", "pro_100", "Pro 100", [], 100, {}),
+    ("chatgpt", "pro_200", "Pro 200", [], 200, {}),
+    ("chatgpt", "pro_500", "Pro 500", [], 500, {}),
+    ("kimi", "plus", "Plus", ["plus"], 19, {}),
+    ("kimi", "pro", "Pro", ["pro"], 39, {}),
+    ("kimi", "max", "Max", ["max"], 99, {}),
+    ("kimi", "ultra", "Ultra", ["ultra"], 199, {}),
+    ("cursor", "pro", "Pro", ["pro"], 20, {}),
+    ("cursor", "pro_plus", "Pro+", ["pro+", "pro_plus", "pro plus"], 60, {}),
+    ("cursor", "ultra", "Ultra", ["ultra"], 200, {}),
+    ("opencode_go", "go", "Go", [], 10, {}),
+    ("opencode_go", "go_plus", "Go Plus", [], 40, {}),
+)
+
+
+def ensure_seed() -> None:
+    """Add the seeded tiers a database lacks; never touches existing rows."""
+    now = db.now()
+    with db.tx() as conn:
+        have = {(r["provider"], r["tier"]) for r in conn.execute("SELECT provider, tier FROM sub_plans").fetchall()}
+        for provider, tier, label, aliases, usd, published in SEED:
+            if (provider, tier) not in have:
+                conn.execute(
+                    """INSERT INTO sub_plans (provider, tier, label, aliases, price_micros, published, origin, updated_at)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (provider, tier, label, json.dumps(aliases), usd * 1_000_000, json.dumps(published), "seed", now),
+                )
+
+
+def aliases(row) -> list[str]:
+    try:
+        names = json.loads(row["aliases"] or "[]")
+    except ValueError:
+        return []
+    return [str(n).strip().lower() for n in names if str(n).strip()] if isinstance(names, list) else []
+
+
+def published(row) -> dict:
+    try:
+        data = json.loads(row["published"] or "{}")
+    except ValueError:
+        return {}
+    return {str(k): float(v) for k, v in data.items() if isinstance(v, (int, float)) and v > 0} if isinstance(data, dict) else {}
+
+
+def match(conn, provider: str, detected: str) -> int | None:
+    """The catalog tier a reported plan name maps to, or None."""
+    if not detected:
+        return None
+    for row in conn.execute("SELECT id, tier, aliases FROM sub_plans WHERE provider=? ORDER BY id", (provider,)).fetchall():
+        if detected == row["tier"] or detected in aliases(row):
+            return int(row["id"])
+    return None
+
+
+def _open(conn, cred_id: int):
+    return conn.execute(
+        "SELECT * FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
+        (cred_id,),
+    ).fetchone()
+
+
+def note_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> None:
+    """Keep the account's plan period current with a reading's plan name."""
+    current = _open(conn, cred_id)
+    if current is not None and (not detected or current["detected"] == detected):
+        return
+    if current is not None and current["detected"] and detected.startswith(current["detected"]):
+        # A finer name for the same plan ("max" -> "max_20x" once Claude's
+        # tier is read): the period goes on, its tier follows unless picked.
+        plan_id = current["plan_id"] if current["confirmed"] else match(conn, provider, detected)
+        conn.execute("UPDATE credential_plans SET detected=?, plan_id=? WHERE id=?", (detected, plan_id, current["id"]))
+        return
+    if current is not None:
+        conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (now, current["id"]))
+    conn.execute(
+        """INSERT INTO credential_plans (credential_id, plan_id, detected, fuse_only, started_at)
+           VALUES (?,?,?,?,?)""",
+        (cred_id, match(conn, provider, detected), detected, int(current["fuse_only"]) if current is not None else 0, now),
+    )
+
+
+def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, period_months: int | None,
+                fuse_only: bool) -> None:
+    """The owner's settings for the account's current plan period. plan_id
+    None goes back to the tier its plan name maps to."""
+    with db.tx() as conn:
+        current = _open(conn, cred_id)
+        if current is None:
+            conn.execute("INSERT INTO credential_plans (credential_id, detected, started_at) VALUES (?,?,?)",
+                         (cred_id, "", db.now()))
+            current = _open(conn, cred_id)
+        if plan_id is None:
+            provider = conn.execute("SELECT s.type FROM credentials c JOIN sources s ON s.id=c.source_id WHERE c.id=?",
+                                    (cred_id,)).fetchone()
+            plan_id = match(conn, provider["type"] if provider else "", current["detected"])
+            confirmed = 0
+        else:
+            confirmed = 1
+        conn.execute(
+            """UPDATE credential_plans SET plan_id=?, confirmed=?, price_micros=?, period_months=?, fuse_only=?
+               WHERE id=?""",
+            (plan_id, confirmed, price_micros, period_months if price_micros is not None else None,
+             1 if fuse_only else 0, current["id"]),
+        )
+
+
+def monthly_cost(account_plan, plan) -> int | None:
+    """What the account costs a month, USD micros: the owner's price over its
+    period, else the tier's list price. None when neither is known."""
+    if account_plan is not None and account_plan["price_micros"] is not None:
+        return int(account_plan["price_micros"]) // max(1, int(account_plan["period_months"] or 1))
+    if plan is not None and plan["price_micros"]:
+        return int(int(plan["price_micros"]) * float(plan["usd_rate"] or 1))
+    return None
+
+
+def save_plan(*, plan_id: int | None, provider: str, tier: str, label: str, alias_list: list[str],
+              price_micros: int, currency: str, usd_rate: float, published_json: dict, confirmed: bool) -> None:
+    now = db.now()
+    values = (provider, tier, label, json.dumps(alias_list), price_micros, currency, usd_rate,
+              json.dumps(published_json), 1 if confirmed else 0, now)
+    with db.tx() as conn:
+        if plan_id:
+            conn.execute(
+                """UPDATE sub_plans SET provider=?, tier=?, label=?, aliases=?, price_micros=?, currency=?, usd_rate=?,
+                   published=?, confirmed=?, updated_at=?, origin='manual' WHERE id=?""",
+                (*values, plan_id),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO sub_plans (provider, tier, label, aliases, price_micros, currency, usd_rate, published,
+                   confirmed, updated_at, origin) VALUES (?,?,?,?,?,?,?,?,?,?,'manual')""",
+                values,
+            )
+
+
+def delete_plan(plan_id: int) -> None:
+    db.execute("DELETE FROM sub_plans WHERE id=?", (plan_id,))
+
+
+def admin_rows() -> list[dict]:
+    """The catalog as /admin/pricing edits it."""
+    return [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
+             "aliases": ", ".join(aliases(p)), "price": f"{int(p['price_micros']) / 1e6:g}", "currency": p["currency"],
+             "usd_rate": f"{float(p['usd_rate']):g}", "confirmed": bool(p["confirmed"]), "origin": p["origin"],
+             "published": ", ".join(f"{k}={v:g}" for k, v in published(p).items())} for p in plans()]
+
+
+def plans() -> list:
+    return db.fetchall("SELECT * FROM sub_plans ORDER BY provider, price_micros, id")

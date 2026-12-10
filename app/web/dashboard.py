@@ -8,6 +8,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 from .. import accounts, db, pricing as pricing_mod, stats, tool_failures, tool_stats
+from ..plan_usage import catalog as plan_catalog
 from .. import opencode as opencode_mod
 from ..config import settings
 from ..sources import TYPES, models_by_source
@@ -57,6 +58,7 @@ def _pricing_response(request: Request, user):
         "admin_pricing.html",
         user,
         pricing=stats.pricing_views(),
+        sub_plans=plan_catalog.admin_rows(),
         provider_types=TYPES,
         pricing_synced=request.query_params.get("synced", ""),
         pricing_sync_error=request.query_params.get("error") == "1",

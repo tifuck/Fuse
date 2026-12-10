@@ -249,7 +249,7 @@ export function createNet(ctx) {
       const data = await res.json().catch(() => null);
       if (signal?.aborted) throw signal.reason;
       if (data?.unchanged) {
-        try { return openKept(kept, seen); } catch (_) { snapshots.drop(id); }
+        try { return { ...openKept(kept, seen), compacting: Boolean(data.compacting) }; } catch (_) { snapshots.drop(id); }
       }
     }
     if (signal?.aborted) throw signal.reason;

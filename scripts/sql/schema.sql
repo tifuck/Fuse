@@ -526,6 +526,26 @@ CREATE TABLE `command_jobs` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `credential_plans` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `credential_id` bigint(20) NOT NULL,
+  `plan_id` bigint(20) DEFAULT NULL,
+  `detected` varchar(64) NOT NULL DEFAULT '',
+  `confirmed` bigint(20) NOT NULL DEFAULT 0,
+  `price_micros` bigint(20) DEFAULT NULL,
+  `period_months` bigint(20) DEFAULT NULL,
+  `fuse_only` bigint(20) NOT NULL DEFAULT 0,
+  `started_at` varchar(20) NOT NULL,
+  `ended_at` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `credential_plans_credential` (`credential_id`,`started_at`),
+  KEY `credential_plans_plan` (`plan_id`),
+  CONSTRAINT `credential_plans_credential` FOREIGN KEY (`credential_id`) REFERENCES `credentials` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `credential_plans_plan` FOREIGN KEY (`plan_id`) REFERENCES `sub_plans` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `credentials` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `source_id` bigint(20) NOT NULL,
@@ -747,6 +767,23 @@ CREATE TABLE `provider_logins` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `provider_reports` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `credential_id` bigint(20) NOT NULL,
+  `period_start` varchar(20) NOT NULL,
+  `period_end` varchar(20) NOT NULL,
+  `totals` longtext NOT NULL DEFAULT '{}',
+  `models` longtext NOT NULL DEFAULT '[]',
+  `created_by` bigint(20) DEFAULT NULL,
+  `created_at` varchar(20) NOT NULL,
+  `source` varchar(16) NOT NULL DEFAULT 'manual',
+  PRIMARY KEY (`id`),
+  KEY `provider_reports_credential` (`credential_id`,`period_start`),
+  CONSTRAINT `provider_reports_credential` FOREIGN KEY (`credential_id`) REFERENCES `credentials` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `provider_usage` (
   `user_id` bigint(20) NOT NULL,
   `provider` varchar(64) NOT NULL,
@@ -785,6 +822,65 @@ CREATE TABLE `push_subscriptions` (
   KEY `push_subscriptions_user` (`user_id`),
   KEY `push_subscriptions_endpoint` (`endpoint`(191)),
   CONSTRAINT `fk_push_subscriptions_0` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `quota_cycles` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `credential_id` bigint(20) DEFAULT NULL,
+  `provider` varchar(64) NOT NULL,
+  `plan_id` bigint(20) DEFAULT NULL,
+  `plan` varchar(64) NOT NULL DEFAULT '',
+  `k` varchar(64) NOT NULL,
+  `reset_at` bigint(20) NOT NULL,
+  `span` bigint(20) DEFAULT NULL,
+  `start_at` varchar(20) NOT NULL,
+  `end_at` varchar(20) NOT NULL,
+  `readings` bigint(20) NOT NULL DEFAULT 0,
+  `closed` bigint(20) NOT NULL DEFAULT 0,
+  `rolling` bigint(20) NOT NULL DEFAULT 0,
+  `clean` bigint(20) NOT NULL DEFAULT 0,
+  `pct_total` double NOT NULL DEFAULT 0,
+  `pct_clean` double NOT NULL DEFAULT 0,
+  `used_total` double DEFAULT NULL,
+  `used_clean` double DEFAULT NULL,
+  `cost_total` bigint(20) NOT NULL DEFAULT 0,
+  `cost_clean` bigint(20) NOT NULL DEFAULT 0,
+  `tok_in` bigint(20) NOT NULL DEFAULT 0,
+  `tok_cache_read` bigint(20) NOT NULL DEFAULT 0,
+  `tok_cache_write` bigint(20) NOT NULL DEFAULT 0,
+  `tok_out` bigint(20) NOT NULL DEFAULT 0,
+  `tok_reasoning` bigint(20) NOT NULL DEFAULT 0,
+  `events` bigint(20) NOT NULL DEFAULT 0,
+  `unmetered` bigint(20) NOT NULL DEFAULT 0,
+  `offsite_pct` double NOT NULL DEFAULT 0,
+  `peak_share` double DEFAULT NULL,
+  `model_mix` longtext NOT NULL DEFAULT '{}',
+  `computed_at` varchar(20) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `quota_cycles_key` (`credential_id`,`k`,`reset_at`),
+  KEY `quota_cycles_end` (`end_at`),
+  KEY `quota_cycles_plan` (`plan_id`),
+  CONSTRAINT `quota_cycles_credential` FOREIGN KEY (`credential_id`) REFERENCES `credentials` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `quota_cycles_plan` FOREIGN KEY (`plan_id`) REFERENCES `sub_plans` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `quota_readings` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `credential_id` bigint(20) NOT NULL,
+  `provider` varchar(64) NOT NULL,
+  `taken_at` varchar(20) NOT NULL,
+  `plan` varchar(64) NOT NULL DEFAULT '',
+  `invokes` bigint(20) NOT NULL DEFAULT 0,
+  `busy` bigint(20) NOT NULL DEFAULT 0,
+  `windows` longtext NOT NULL DEFAULT '[]',
+  PRIMARY KEY (`id`),
+  KEY `quota_readings_credential` (`credential_id`,`taken_at`),
+  KEY `quota_readings_taken` (`taken_at`),
+  CONSTRAINT `quota_readings_credential` FOREIGN KEY (`credential_id`) REFERENCES `credentials` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -927,6 +1023,25 @@ CREATE TABLE `sources` (
   `config` longtext NOT NULL DEFAULT '{}',
   `created_at` longtext NOT NULL,
   PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `sub_plans` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `provider` varchar(64) NOT NULL,
+  `tier` varchar(64) NOT NULL,
+  `label` varchar(80) NOT NULL DEFAULT '',
+  `aliases` longtext NOT NULL DEFAULT '[]',
+  `price_micros` bigint(20) NOT NULL DEFAULT 0,
+  `currency` varchar(8) NOT NULL DEFAULT 'USD',
+  `usd_rate` double NOT NULL DEFAULT 1,
+  `published` longtext NOT NULL DEFAULT '{}',
+  `origin` varchar(16) NOT NULL DEFAULT 'manual',
+  `confirmed` bigint(20) NOT NULL DEFAULT 0,
+  `updated_at` varchar(20) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `sub_plans_tier` (`provider`,`tier`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -1152,7 +1267,8 @@ CREATE TABLE `usage_events` (
   KEY `usage_events_created` (`created_at`(191)),
   KEY `usage_events_user_created` (`user_id`,`created_at`(191)),
   KEY `usage_events_credential` (`credential_id`,`pricing_known`,`total_tokens`,`estimated_cost_micros`),
-  KEY `usage_events_provider_model` (`source_type`(191),`model`(191),`id`)
+  KEY `usage_events_provider_model` (`source_type`(191),`model`(191),`id`),
+  KEY `usage_events_cred_time` (`credential_id`,`created_at`(20))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

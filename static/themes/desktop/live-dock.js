@@ -1,7 +1,7 @@
 // live-dock presentation. Dependencies are live getters supplied by index.js.
 // The dock's clock and token count tick several times a second, so it is not
 // a live region. Screen readers hear the phase when it changes and the end.
-const SPOKEN_PHASE = { thinking: "Thinking", writing: "Writing", stopping: "Stopping", queued: "Queued", searching: "Searching" };
+const SPOKEN_PHASE = { thinking: "Thinking", writing: "Writing", stopping: "Stopping", queued: "Queued", searching: "Searching", compacting: "Compacting" };
 let spokenPhase = "";
 let spokenMsg = null;
 function speakPhase(phase, msg) {
@@ -13,7 +13,7 @@ function speakPhase(phase, msg) {
 }
 function speakEnd() {
   if (!spokenPhase) return;
-  const text = spokenMsg?.error ? "Response failed" : spokenPhase === "Stopping" || spokenMsg?.stopped ? "Stopped" : "Response finished";
+  const text = spokenMsg?.error ? "Response failed" : spokenPhase === "Stopping" || spokenMsg?.stopped ? "Stopped" : spokenMsg ? "Response finished" : "Compaction finished";
   spokenPhase = "";
   spokenMsg = null;
   globalThis.fuseAnnounce?.(text);
@@ -109,7 +109,7 @@ const PANE_KEY = "fuse.desktop.livePane";
 const PANE_LINES = 40;
 const PANE_MS = 240;
 const PANE_EASE = "cubic-bezier(0.2, 0, 0, 1)";
-const PANE_IDLE = { thinking: "Thinking", writing: "The reply is coming in above" };
+const PANE_IDLE = { thinking: "Thinking", writing: "The reply is coming in above", compacting: "Summarizing the conversation so far" };
 const PANE_DOTS = '<span class="dk-fe-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
 let paneOpen = false;
 try { paneOpen = localStorage.getItem(PANE_KEY) === "1"; } catch (_) {}
@@ -486,6 +486,11 @@ function currentActivity(msg, groups, live) {
     if (stopping) {
       phase = "stopping";
       label = "Stopping";
+    } else if (live && owner && (owner === deps.activeRun ? deps.compacting : owner.compaction?.meter?.compacting)) {
+      // An auto-compaction mid-turn: the history is summarized before the next request.
+      phase = "compacting";
+      label = "compacting";
+      current = null;
     } else if (live && owner?.status === "queued") {
       phase = "queued";
       label = "Queued";
@@ -695,7 +700,9 @@ function syncLiveDock() {
     const live = Boolean(deps.streaming || (deps.runIsActive(deps.activeRun) && deps.runIsStopping(deps.activeRun)));
     const msg = live ? deps.activeAssistant() : null;
     const on = Boolean(live && msg && msg.role === "assistant");
-    if (on) {
+    // A compaction the user started has no reply: the line is all it shows.
+    const compacting = !on && deps.compacting;
+    if (on || compacting) {
       if (deps.liveDockHideTimer) {
         clearTimeout(deps.liveDockHideTimer);
         deps.liveDockHideTimer = 0;
@@ -703,14 +710,20 @@ function syncLiveDock() {
       const wasShown = !deps.liveDock.hidden && deps.liveDock.getAttribute("aria-hidden") === "false";
       deps.liveDock.hidden = false;
       if (deps.liveDock.getAttribute("aria-hidden") !== "false") deps.liveDock.setAttribute("aria-hidden", "false");
-      const groups = deps.groupTraces(Array.isArray(msg.tools) ? msg.tools : []);
-      const status = currentActivity(msg, groups, true);
-      setLivePhase(deps.liveDock, status.phase);
-      speakPhase(status.phase, msg);
-      {
+      if (on) {
+        const groups = deps.groupTraces(Array.isArray(msg.tools) ? msg.tools : []);
+        const status = currentActivity(msg, groups, true);
+        setLivePhase(deps.liveDock, status.phase);
+        speakPhase(status.phase, msg);
         const line = deps.formatConsoleLiveStatus(msg, groups);
         setLiveLabelText(deps.liveDockLabel, line.verb, line.meta, line.arg);
         syncLivePane(deps.liveDock, msg, line);
+      } else {
+        const line = { verb: "Compacting…", arg: "", key: "", phase: "compacting" };
+        setLivePhase(deps.liveDock, line.phase);
+        speakPhase(line.phase, null);
+        setLiveLabelText(deps.liveDockLabel, line.verb, null);
+        syncLivePane(deps.liveDock, null, line);
       }
       if (instant) {
         if (deps.liveDockShowFrame) cancelAnimationFrame(deps.liveDockShowFrame);
@@ -719,7 +732,7 @@ function syncLiveDock() {
       } else if (!deps.root.classList.contains("is-live-dock") && !deps.liveDockShowFrame) {
         deps.liveDockShowFrame = requestAnimationFrame(() => {
           deps.liveDockShowFrame = 0;
-          if (!deps.runIsActive(deps.activeRun)) return;
+          if (!deps.runIsActive(deps.activeRun) && !deps.compacting) return;
           deps.root.classList.add("is-live-dock");
           followLiveDockSlide();
         });
@@ -759,7 +772,7 @@ function syncLiveDock() {
     }
     deps.liveDockHideTimer = setTimeout(() => {
       deps.liveDockHideTimer = 0;
-      if (!deps.runIsActive(deps.activeRun) || !deps.activeAssistant()) hideLiveDock();
+      if ((!deps.runIsActive(deps.activeRun) || !deps.activeAssistant()) && !deps.compacting) hideLiveDock();
     }, wait);
   }
 

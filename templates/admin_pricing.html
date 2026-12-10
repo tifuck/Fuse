@@ -51,5 +51,48 @@
     <p class="uz-empty">No rates yet. Sync catalog rates or add one above.</p>
     {% endif %}
   </section>
+
+  <section class="uz-card" id="plans" aria-labelledby="plans-title">
+    <header class="uz-card-head">
+      <div><h2 id="plans-title">Subscription plans</h2><p class="uz-sub">Monthly list prices Plans values accounts against. Seeded prices stay unconfirmed until you save them.</p></div>
+    </header>
+    <p class="uz-note">Reported as: the plan names providers report that map to this tier (comma-separated). Published limits: the tier's stated allowance per window, as window=number pairs in any one unit per provider (5h=12000, 7d=60000); Plans compares their ratios with the measured ones. Owners can override the price of their own accounts on Plans.</p>
+    {% for p in sub_plans %}
+    <details class="uz-plan">
+    <summary><strong>{{ provider_types.get(p.provider, p.provider) }} · {{ p.label }}</strong> <span class="mono">{{ p.price }} {{ p.currency }}/mo</span>{% if p.aliases %} <span class="uz-sub">reported as {{ p.aliases }}</span>{% endif %} {% if p.confirmed %}<span class="badge">checked</span>{% else %}<span class="badge">unconfirmed</span>{% endif %}</summary>
+    <form method="post" action="/admin/plans" class="uz-price-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="plan_id" value="{{ p.id }}">
+      <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}"{% if id == p.provider %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Tier <input type="text" name="tier" required maxlength="64" value="{{ p.tier }}"></label>
+      <label>Label <input type="text" name="label" maxlength="80" value="{{ p.label }}"></label>
+      <label class="uz-wide">Reported as <input type="text" name="aliases" value="{{ p.aliases }}"></label>
+      <label>Monthly <input type="number" name="price" min="0" step="0.01" value="{{ p.price }}"></label>
+      <label>Currency <input type="text" name="currency" maxlength="8" value="{{ p.currency }}"></label>
+      <label>USD rate <input type="number" name="usd_rate" min="0" step="0.0001" value="{{ p.usd_rate }}"></label>
+      <label class="uz-wide">Published limits <input type="text" name="published" value="{{ p.published }}"></label>
+      <label class="check"><input type="checkbox" name="confirmed" value="1"{% if p.confirmed %} checked{% endif %}> Price checked</label>
+      <button type="submit" class="btn sm">Save</button>
+      <button type="submit" class="btn danger sm" formaction="/admin/plans/delete" data-confirm="Delete the {{ p.label }} plan?">Delete</button>
+    </form>
+    </details>
+    {% endfor %}
+    <details class="uz-plan">
+    <summary><strong>Add a plan</strong></summary>
+    <form method="post" action="/admin/plans" class="uz-price-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select></label>
+      <label>Tier <input type="text" name="tier" required maxlength="64" placeholder="pro"></label>
+      <label>Label <input type="text" name="label" maxlength="80" placeholder="Pro"></label>
+      <label class="uz-wide">Reported as <input type="text" name="aliases" placeholder="pro"></label>
+      <label>Monthly <input type="number" name="price" min="0" step="0.01" value="0"></label>
+      <label>Currency <input type="text" name="currency" maxlength="8" value="USD"></label>
+      <label>USD rate <input type="number" name="usd_rate" min="0" step="0.0001" value="1"></label>
+      <label class="uz-wide">Published limits <input type="text" name="published" placeholder="5h=12000, 7d=60000"></label>
+      <label class="check"><input type="checkbox" name="confirmed" value="1" checked> Price checked</label>
+      <button type="submit" class="btn sm">Add plan</button>
+    </form>
+    </details>
+  </section>
 </div>
 {% endblock %}

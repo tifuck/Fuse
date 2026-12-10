@@ -61,6 +61,25 @@ complete and pins routing with a golden table.
   provider's usage is a subscription (API-equivalent value), paid per token or
   free; /usage can hide the paid part. The price job imports each new copy of
   the OpenRouter catalog once and auto-prices models that served unpriced usage.
+- Plan usage (`app/plan_usage/`, page /plans): every successful usage read of
+  an account (a new `billing.fetched_at`, or an error-free `plan_usage` read)
+  is kept in `quota_readings` by `accounts.update_extra` (`capture`), as
+  windows with stable keys (`windows.normalize`); an unchanged read is skipped
+  for up to an hour. `cycles.build_due` (refresh loop) joins them with the
+  account's `usage_events` into `quota_cycles`: per window cycle, the percent
+  moved and the API-equivalent cost and tokens behind it. A cycle counts
+  toward capacity only when clean (no rise without Fuse traffic, no unmetered
+  requests, priced, same plan, nothing after 100%); a fixed window starts at
+  0% only if the account was already watched then, a rolling one is measured
+  from a cold start for one span. `sub_plans` is the tier catalog
+  (/admin/pricing#plans, seeded unconfirmed), `credential_plans` each
+  account's plan periods and owner price, `provider_reports` a provider's
+  own usage figures compared with Fuse's (`reports.compare`): typed in, or read
+  by `fetch.py` where the provider publishes them (Z.AI's undocumented
+  model-usage hours in UTC+8, NanoGPT's usage API), one report per closed UTC
+  day per account (`fetch_due`, last 7 days) or any range on request. Readings are
+  kept 180 days, cycles for good; a credential's removal keeps its cycles
+  without the link. `scripts/qa/plans_seed.py` seeds made-up accounts on dev.
 - Model on/off (`app/providers/model_prefs.py`): per user and provider,
   group defaults (`spec.model_groups`) plus per-model overrides in
   `user_model_prefs`; every listing and `pick` apply them.

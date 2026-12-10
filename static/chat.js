@@ -122,6 +122,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     set consoleSpinFrame(value) { S.consoleSpinFrame = value; },
     get consoleSpinTimer() { return S.consoleSpinTimer; },
     set consoleSpinTimer(value) { S.consoleSpinTimer = value; },
+    get compacting() { return Boolean(S.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)); },
     get countsLabel() { return traces.countsLabel; },
     get deliveryTraces() { return traces.deliveryTraces; },
     get currentRunSpin() { return sidebar.currentRunSpin; },

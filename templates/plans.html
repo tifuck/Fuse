@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Plans · Fuse{% endblock %}
+{% block page_title %}Plans{% endblock %}
+{% block page_lead %}<p>What each subscription is worth at API prices, measured from its quota readings and Fuse's own usage.</p>{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ asset('usage.css') }}"><link rel="stylesheet" href="{{ asset('plans.css') }}">{% endblock %}
+{% block body %}
+<div class="uz pl" data-plans data-admin="{{ 1 if user['is_admin'] else 0 }}">
+  <p class="uz-caption" data-plans-status>Loading plans…</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ asset('plans.js') }}"></script>{% endblock %}

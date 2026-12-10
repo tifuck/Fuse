@@ -359,6 +359,8 @@ def _profile_billing(profile: dict) -> dict:
         "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "subscription_type": mapped,
         "organization_type": org_type,
+        # Tells Max (5x) from Ultra (20x), which share organization_type.
+        "rate_limit_tier": str(org.get("rate_limit_tier") or "")[:64],
         "plan_type": mapped or "Claude",
         "email": str(account.get("email") or account.get("email_address") or ""),
         "account_id": str(account.get("uuid") or ""),

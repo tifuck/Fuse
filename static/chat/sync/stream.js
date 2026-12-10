@@ -132,6 +132,12 @@ export function createStream(ctx) {
         else context.syncContextMeter();
         apply.reconcileThread().catch(() => {});
       }
+    } else if (event.type === "compaction.running") {
+      if (event.thread_id === S.currentId) {
+        S.compacting = Boolean(payload.compacting);
+        context.syncContextMeter();
+        ui.syncLiveDock();
+      }
     } else if (event.type.startsWith("thread.")) {
       archiveTouched?.add(payload.id || event.thread_id);
       if (S.renameSaving) await S.renameSaving.catch(() => {});
@@ -560,6 +566,9 @@ export function createStream(ctx) {
       const ws = S.socket = new WebSocket(url);
       ws.onopen = () => {
         heartbeat();
+        // A compaction's end this page may never hear of (the server restarted
+        // mid-summary): the snapshot says whether one is still running.
+        if (S.compacting) apply.reconcileThread().catch(() => {});
         // Re-assert the viewed subagent so a reconnect keeps full patches
         // coming for it (the new socket starts with no view).
         S._syncViewSent = null;

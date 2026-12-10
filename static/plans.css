@@ -1,0 +1,178 @@
+/* Plans page (/plans): what each subscription account is worth at API
+   prices. Built on usage.css (the .uz tokens, cards, stats, tables and
+   segmented controls); this file adds only what that page has no piece for.
+   Sized by the page container, like the usage dashboard. */
+
+.pl [hidden] { display: none !important; }
+.pl h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; line-height: 1.3; }
+.pl h4 { margin: 0; font-size: var(--fs-md); font-weight: 600; line-height: 1.3; }
+.pl ol { margin: 0; padding: 0; list-style: none; }
+.pl fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.pl-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0.4rem 0 0.1rem; }
+.pl-flag { color: var(--uz-warn); }
+.pl .uz-badge.warn { background: color-mix(in srgb, var(--uz-warn) 16%, transparent); color: var(--uz-warn); }
+.pl-msg { color: var(--uz-bad); font-size: var(--fs-sm); }
+.pl-msg:empty { display: none; }
+.pl-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+/* —— Summary: five numbers —— */
+.pl-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+/* —— Bars: inline SVG at the row's width —— */
+.pl-bar { display: block; width: 100%; height: 0.6rem; overflow: visible; }
+.pl-bar .track { fill: var(--uz-track); }
+.pl-bar .one { stroke: var(--mist); stroke-width: 2; }
+
+/* —— Value per dollar —— */
+.pl-vpd { display: grid; gap: 1.1rem; }
+.pl-vpd-row { display: flex; flex-direction: column; gap: 0.4rem; }
+.pl-vpd-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.pl-vpd-name { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; font-weight: 500; }
+.pl-vpd-head b { font-size: var(--fs-base); font-weight: 600; white-space: nowrap; }
+.pl-vpd-sub { color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-key { display: flex; align-items: center; gap: 0.5rem; padding-top: 1rem; }
+.pl-key i { flex: none; width: 2px; height: 0.9rem; background: var(--mist); }
+.pl-waiting { margin-top: 0.9rem !important; padding-top: 0.8rem; border-top: 1px solid var(--line); color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-waiting b { color: var(--mist); font-weight: 500; }
+
+/* —— Tier ladders —— */
+.pl-ladders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.25rem 2.5rem; }
+.pl-ladder { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+.pl-ladder h3 { display: flex; align-items: center; gap: 0.5rem; }
+.pl-step { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.7rem 0; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); font-size: var(--fs-md); }
+.pl-step strong, .pl-step b { font-weight: 600; }
+.pl-pair { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 3rem; align-items: center; gap: 0.35rem 0.6rem; color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-pair .num { color: var(--mist); }
+.pl-step-notes { color: var(--uz-sub); font-size: var(--fs-sm); }
+
+/* —— Account cards —— */
+.pl-accounts { display: flex; flex-direction: column; gap: var(--uz-gap); }
+.pl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--uz-gap); }
+.pl-card { container-type: inline-size; display: flex; flex-direction: column; gap: 0.95rem; }
+.pl-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.pl-card-id { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+.pl-card-id h3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.pl-card-id .uz-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-provider { display: flex; align-items: center; gap: 0.4rem; color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-plan { display: flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; flex: none; max-width: 50%; text-align: right; }
+.pl-plan strong { font-weight: 600; }
+.pl-plan span { font-size: var(--fs-md); }
+.pl-plan small { color: var(--mute); font-size: var(--fs-xs); }
+.pl-pick { min-height: 1.75rem; color: var(--brass); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.pl-wins { display: flex; flex-direction: column; gap: 0.85rem; }
+.pl-win { display: flex; flex-direction: column; gap: 0.3rem; }
+.pl-win-top { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-win-top b { color: var(--mist); font-weight: 600; }
+.pl-meter { height: 6px; border-radius: var(--radius-pill); background: var(--uz-track); overflow: hidden; }
+.pl-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--brass); }
+.pl-meter.is-high > span { background: var(--uz-warn); }
+.pl-win-sub, .pl-tokens { color: var(--mute); font-size: var(--fs-xs); }
+.pl-cap { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.25rem 0.5rem; color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-cap b { color: var(--mist); font-weight: 600; }
+.pl-month { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.pl-month dt { color: var(--mute); font-size: var(--fs-xs); white-space: nowrap; }
+.pl-month dd { overflow: hidden; font-size: var(--fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.pl-note { color: var(--uz-sub); font-size: var(--fs-sm); line-height: 1.45; }
+.pl-note.warn { color: var(--uz-warn); }
+.pl-hist { display: flex; align-items: center; gap: 0.6rem; color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-hist > span { flex: 1; min-width: 0; }
+.pl-hist b { color: var(--mist); font-weight: 500; }
+.pl-hist .uz-trend { flex: none; width: 4.5rem; }
+.pl-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; margin-top: auto; padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.pl-card.is-off > :not(.pl-card-foot, .pl-edit) { opacity: 0.55; }
+@container (max-width: 18rem) {
+  .pl-month { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* —— Plan settings (in the card) and the detail's forms —— */
+.pl-edit { display: flex; flex-direction: column; gap: 0.7rem; padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.pl-edit-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+.pl :is(.pl-edit, .pl-dates, .pl-fig) label:not(.check) { gap: 0.3rem; color: var(--uz-sub); font-size: var(--fs-xs); }
+.pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select) { height: 2.25rem; padding-block: 0; font-size: var(--fs-md); }
+.pl-edit label.check { font-size: var(--fs-md); }
+.pl-hint { color: var(--mute); font-size: var(--fs-xs); }
+
+/* —— Account detail —— */
+.pl-detail { display: flex; flex-direction: column; gap: 1.1rem; scroll-margin-top: 5rem; }
+.pl-detail > .uz-panel-head { margin-bottom: 0; }
+.pl-detail h2 { overflow-wrap: anywhere; }
+.pl-detail h2:focus { outline: none; }
+.pl-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; }
+.pl-dates label { width: 10.5rem; }
+.pl-detail-body { display: flex; flex-direction: column; gap: 1.5rem; }
+.pl-block { display: flex; flex-direction: column; gap: 0.85rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+.pl-block-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem 1rem; }
+.pl-block .uz-legend { margin-top: 0; }
+.pl-plot { position: relative; min-width: 0; }
+.pl-plot svg { display: block; touch-action: pan-y; }
+.pl-plot .grid { stroke: var(--uz-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.pl-plot .grid.base { stroke: var(--line); }
+.pl-plot .axis { fill: var(--mute); font-family: var(--mono); font-size: var(--fs-2xs); }
+.pl-plot .line { fill: none; stroke-width: 1.75; stroke-linejoin: round; }
+.pl-plot .cursor { stroke: var(--mist); stroke-opacity: 0.45; }
+.pl-plot .uz-empty { display: grid; place-items: center; min-height: 7rem; }
+.pl-readout { min-height: 1lh; color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-usage-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* Wide tables scroll inside their own box, never the page. */
+.pl-scroll { overflow-x: auto; margin: 0 calc(var(--uz-pad) * -1); padding: 0 var(--uz-pad); }
+.pl .uz-table th[scope="row"] { padding: 0.6rem 0.6rem 0.6rem 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); color: var(--mist); font-size: var(--fs-md); font-weight: 500; }
+.pl .uz-table tbody tr:last-child th { border-bottom: 0; }
+.pl .uz-table th small { display: block; color: var(--mute); font-size: var(--fs-xs); font-weight: 400; }
+.pl-cell-name > span { display: block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+.pl-cell-notes { color: var(--uz-sub); font-size: var(--fs-sm); }
+.pl-models tfoot td { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 600; }
+.pl-compare .pl-total th, .pl-compare .pl-total td { font-weight: 600; }
+.pl-delta.is-far { color: var(--uz-warn); font-weight: 600; }
+.pl-summary { font-size: var(--fs-md); }
+.pl-done { color: var(--uz-good); font-size: var(--fs-sm); }
+.pl-done:empty { display: none; }
+.pl-report-head .uz-badge { font-weight: 500; }
+
+/* Daily check: a day opens to its models. */
+.pl-days .uz-row-toggle { font-weight: 500; white-space: nowrap; }
+.pl .pl-day.is-open > * { border-bottom-color: transparent; }
+.pl .pl-day-models > td { padding: 0 0 0.75rem; white-space: normal; }
+.pl-day-body { margin-left: 1.35rem; padding: 0.35rem 0.8rem; border-radius: var(--radius-md); background: var(--uz-track); }
+
+/* —— Provider figures —— */
+.pl-report { display: flex; flex-direction: column; gap: 0.6rem; }
+.pl-report + .pl-report { padding-top: 1rem; border-top: 1px dashed var(--line); }
+.pl-report-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.8rem; }
+.pl-report-head .btn { margin-left: auto; }
+.pl-report-form { display: flex; flex-direction: column; gap: 0.85rem; padding: var(--uz-pad); border-radius: var(--radius-md); background: var(--uz-track); }
+.pl-fig { display: flex; flex-direction: column; gap: 0.5rem; }
+.pl-fig legend { margin-bottom: 0.45rem; padding: 0; color: var(--mist); font-size: var(--fs-sm); font-weight: 600; }
+.pl-fig-models { display: flex; flex-direction: column; gap: 0.9rem; }
+.pl-fig-models .pl-fig { padding-top: 0.9rem; border-top: 1px solid var(--line); }
+/* At most four figures a row, at least 7rem each. */
+.pl-fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 7rem), (100% - 1.5rem) / 4), 1fr)); gap: 0.5rem; }
+.pl-fig-model { display: flex; align-items: flex-end; gap: 0.5rem; }
+.pl-fig-model label { flex: 1; min-width: 0; }
+
+/* —— By available width —— */
+@container page (max-width: 46rem) {
+  .pl-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pl-stats .uz-stat { border-left: 0; border-top: 1px solid var(--line); }
+  .pl-stats .uz-stat:first-child { grid-column: 1 / -1; border-top: 0; }
+  .pl-stats .uz-stat:nth-child(odd):not(:first-child) { border-left: 1px solid var(--line); }
+}
+@container page (max-width: 46rem) {
+  .pl-range { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pl-usage-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pl-usage-stats .uz-stat { padding-inline: 0.7rem; }
+  .pl-usage-stats .uz-stat + .uz-stat { border-top: 0; border-left: 1px solid var(--line); }
+  .pl-usage-stats .uz-stat-value { font-size: 1.2rem; }
+  .pl-usage-stats .uz-stat-sub { white-space: normal; }
+  .pl-dates label { flex: 1 1 8rem; width: auto; }
+  .pl-pair { grid-template-columns: 4rem minmax(0, 1fr) 2.75rem; }
+}
+/* Phones and touch screens: every control is at least 44px tall. */
+@container page (max-width: 46rem) {
+  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button, .pl .uz-row-toggle { min-height: 2.75rem; }
+  .pl-pick { min-height: 2.75rem; }
+}
+@media (pointer: coarse), (max-width: 46rem) {
+  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button, .pl .uz-row-toggle { min-height: 2.75rem; }
+  .pl-pick, .pl label.check { min-height: 2.75rem; }
+}

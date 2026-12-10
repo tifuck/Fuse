@@ -224,6 +224,7 @@ export function createApply(ctx) {
     S.activeRun = keepLive ? { ...data.run, status: priorRun.status, activity: priorRun.activity || data.run.activity } : data.run;
     if (S.activeRun && S.stoppingRunId && S.activeRun.id === S.stoppingRunId) S.activeRun.cancel_requested = true;
     if (!traces.runIsActive(S.activeRun) && (!S.activeRun || !S.stoppingRunId || S.activeRun.id === S.stoppingRunId)) S.stoppingRunId = "";
+    if (Object.prototype.hasOwnProperty.call(data, "compacting")) S.compacting = Boolean(data.compacting);
     status.setRunning(false);
     status.healStuckRun(S.activeRun);
     // Unsaved local settings (model, search, thread context) outrank the
@@ -335,6 +336,11 @@ export function createApply(ctx) {
     }
     if (id !== S.currentId || gen !== S.generation || load !== S.loadEpoch) return;
     if (!data.unchanged) acceptThread(data);
+    else if (Boolean(data.compacting) !== S.compacting) {
+      S.compacting = Boolean(data.compacting);
+      context.syncContextMeter();
+      ui.syncLiveDock();
+    }
     if (!S.streaming) turns.drainQueue();
   }
 

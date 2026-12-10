@@ -126,6 +126,8 @@ html[data-chat-theme="ivory"] .uz {
   margin: -0.35rem 0 0;
   padding: 0.35rem 0 0.6rem;
   background: var(--ink);
+  /* Sticks below the scroller's top padding (up to 2rem): cover that band too. */
+  box-shadow: 0 -2rem 0 var(--ink);
 }
 /* The caption's box never depends on its text (it arrives with the data):
    the bar wraps by this basis, and a line that does not fit is cut. */
@@ -448,6 +450,9 @@ html[data-chat-theme="ivory"] .uz {
 .uz-pricing-table td[data-label="Model"] { min-width: 14ch; white-space: normal; overflow-wrap: anywhere; }
 .uz-price-form { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.6rem; align-items: end; }
 .uz-price-form .uz-wide { grid-column: span 2; }
+.uz-plan { border-top: 1px solid var(--line); }
+.uz-plan > summary { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; min-height: 44px; cursor: pointer; }
+.uz-plan > form { padding: 0.4rem 0 0.9rem; }
 .uz-price-form label { display: grid; gap: 0.25rem; color: var(--mute); font-size: var(--fs-xs); }
 .uz-price-form input, .uz-price-form select {
   height: 1.9rem;

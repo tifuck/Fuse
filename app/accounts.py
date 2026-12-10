@@ -12,6 +12,7 @@ from .database_errors import IntegrityError
 
 from . import db
 from .config import ROOT, settings
+from .plan_usage.capture import capture as capture_quota
 from .crypto import DecryptionError, decrypt, encrypt, hash_password, password_needs_rehash, verify_password
 from .vault import VaultError, create_wrapped_dek, rewrap as vault_rewrap, unlock as vault_unlock
 
@@ -610,7 +611,9 @@ _TOKEN_KEYS = ("access_token", "refresh_token", "expires_at", "id_token")
 def update_extra(cred_id: int, extra: dict, **columns) -> None:
     """Write metadata into a credential's `extra` (plus optional plain columns)."""
     with db.tx() as conn:
-        row = conn.execute("SELECT extra FROM credentials WHERE id=?" + db.for_update(conn), (cred_id,)).fetchone()
+        row = conn.execute(
+            "SELECT id, source_id, pool_invokes, extra FROM credentials WHERE id=?" + db.for_update(conn), (cred_id,)
+        ).fetchone()
         if row is None:
             return
         current, _legacy = _decode_extra(row["extra"])
@@ -625,6 +628,8 @@ def update_extra(cred_id: int, extra: dict, **columns) -> None:
             f"UPDATE credentials SET extra=?{sets} WHERE id=?",
             (encrypt(json.dumps(merged)), *columns.values(), cred_id),
         )
+        # A new usage read also goes to the quota history (app/plan_usage).
+        capture_quota(conn, row, current, merged)
 
 
 def disable_credential(cred_id: int, *, extra: str | None = None) -> None:
