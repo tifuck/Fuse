@@ -69,7 +69,8 @@ def _cost_micros(u: dict) -> int | None:
         return max(0, _half_up(Decimal(_int(u.get("cost_in_usd_ticks"))) / 10_000))
     if "cost_micros" in u and u.get("cost_micros") is not None:
         return max(0, _int(u.get("cost_micros")))
-    for key in ("cost", "total_cost", "cost_usd"):
+    # estimated_cost: DeepInfra's charge in USD.
+    for key in ("cost", "total_cost", "cost_usd", "estimated_cost"):
         if key not in u:
             continue
         v = u.get(key)
@@ -93,6 +94,14 @@ def _cost_micros(u: dict) -> int | None:
         if unit not in ("", "usd", "cent", "cents"):
             # Another currency is not dollars: leave the cost unknown.
             continue
+        # Venice: a call paid in DIEM (each worth $1 of usage) reports usd 0
+        # beside the DIEM it spent.
+        paid = [v.get("usd"), v.get("diem")]
+        if v.get("diem") is not None and all(
+            isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and 0 <= x <= _MAX_USAGE_VALUE / 1_000_000
+            for x in paid
+        ):
+            return _half_up((Decimal(str(paid[0])) + Decimal(str(paid[1]))) * 1_000_000)
         for k2 in ("total", "amount", "usd", "total_cost", "value", "val"):
             v2 = v.get(k2)
             if isinstance(v2, bool) or not isinstance(v2, (int, float)):
@@ -213,10 +222,11 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
         if reported_cost == 0:
             reported_cost = None
     # OpenCode reports cost 0 for Go usage within its limits (billing_source
-    # go, go-plus): the same subscription case.
+    # go, go-plus): the same subscription case. Its list_cost is that usage
+    # at the model's price (peak hours and long context included).
     opencode = u.get("opencode")
     if isinstance(opencode, dict) and str(opencode.get("billing_source") or "").startswith("go"):
-        reported_cost = None
+        reported_cost = _cost_micros({"cost": opencode.get("list_cost")})
     return {
         "prompt_tokens": prompt,
         "completion_tokens": completion,

@@ -85,7 +85,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         efforts=lambda model, user_id: () if model == "grok-build-0.1" else ("low", "medium", "high", "xhigh"),
         claim="soft", claims=lambda model: model.startswith("grok"),
         connect_copy="Connect a Grok account with an active subscription to use Grok models",
-        guard=True, usage_walk=True,
+        guard=True, usage_walk=True, reported_cost=False,
         title="Grok", context_window=500_000, guess=_starts("grok"), aliases=("grok", "xai", "x.ai", "x-ai"), probe="_probe_grok",
         lock_copy={
             "none": "You need to link a Grok account.",

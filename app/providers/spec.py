@@ -94,3 +94,7 @@ class ProviderSpec:
     admin_anchor: str = ""  # its settings on the admin pages; default /admin/sources#<id>
     # How its usage is paid for (registry.billing); "" derives it from group.
     billing: str = ""
+    # The cost its responses report is what its usage costs. False prices
+    # usage at the estimate instead (the Grok pool reports a discounted
+    # figure, not the API price a subscription's usage is valued at).
+    reported_cost: bool = True

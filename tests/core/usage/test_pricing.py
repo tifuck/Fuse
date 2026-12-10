@@ -81,7 +81,7 @@ def test_a_manual_rate_edit_keeps_long_context_tiers_and_a_new_row_starts_with_t
              "cache_write_rate": None, "output_rate": 6_000_000}]
     db.save_model_price("grok", "grok-x", 1_000_000, None, 2_000_000, None, tiers=tier, origin="openrouter")
     _use(uid, "grok", "grok-x", prompt_tokens=100_000, completion_tokens=1000)
-    _use(uid, "chatgpt", "gpt-5.5", prompt_tokens=272_000, completion_tokens=1000)
+    _use(uid, "chatgpt", "gpt-5.5", prompt_tokens=272_001, completion_tokens=1000)
 
     # What the pricing page saves: base rates only.
     for provider, model in (("grok", "grok-x"), ("chatgpt", "gpt-5.5")):
@@ -92,8 +92,8 @@ def test_a_manual_rate_edit_keeps_long_context_tiers_and_a_new_row_starts_with_t
     assert (edited["origin"], edited["input_micros_per_million"]) == ("manual", 2_000_000)
     assert [t["input_rate"] for t in json.loads(edited["tiers_json"])] == [3_000_000]
     assert _cost("grok", "grok-x") == (100_000 * 3 + 1000 * 6, 1)
-    # gpt-5.5's built-in tier from 272K: $10 in, $45 out.
-    assert _cost("chatgpt", "gpt-5.5") == (272_000 * 10 + 1000 * 45, 1)
+    # gpt-5.5's built-in tier above 272K: $10 in, $45 out.
+    assert _cost("chatgpt", "gpt-5.5") == (272_001 * 10 + 1000 * 45, 1)
     assert rollup_drift() == {}
 
 
@@ -125,7 +125,8 @@ def test_auto_price_prefers_the_same_provider_and_strips_tails_only_for_service_
 
     # Devin's own row beats ChatGPT's for a Devin wire SKU.
     assert _price("devin", "gpt-5-6-sol-high")["input_micros_per_million"] == 1_000_000
-    assert _price("chatgpt", "gpt-5.6-sol-fast")["input_micros_per_million"] == 4_000_000
+    # Fast mode is a service tier that bills twice the standard rate.
+    assert _price("chatgpt", "gpt-5.6-sol-fast")["input_micros_per_million"] == 8_000_000
     # On Grok "-fast" is a different model, never priced from grok-4.
     assert _price("grok", "grok-4-fast") is None and _cost("grok", "grok-4-fast") == (0, 0)
 
@@ -180,6 +181,7 @@ def test_auto_price_rates_api_key_and_openrouter_usage_but_not_local_servers(fre
     _use(uid, "anthropic", "claude-sonnet-9", prompt_tokens=1000)
     _use(uid, "openrouter", "x-ai/grok-9", prompt_tokens=1000, completion_tokens=1000)
     _use(uid, "openrouter", "x-ai/grok-9:free", prompt_tokens=1000)
+    _use(uid, "openrouter", "x-ai/grok-old:free", prompt_tokens=1000)  # retired: gone from the catalog
     _use(uid, "llama", "claude-sonnet-9", prompt_tokens=1000)
     catalog = {"by_id": {
         "x-ai/grok-9": {"id": "x-ai/grok-9", "pricing": {"prompt": "0.000002", "completion": "0.000006"}},
@@ -187,12 +189,14 @@ def test_auto_price_rates_api_key_and_openrouter_usage_but_not_local_servers(fre
     }}
 
     assert sorted(pricing.auto_price(catalog)) == [
-        "anthropic/claude-sonnet-9", "openrouter/x-ai/grok-9", "openrouter/x-ai/grok-9:free"]
+        "anthropic/claude-sonnet-9", "openrouter/x-ai/grok-9", "openrouter/x-ai/grok-9:free",
+        "openrouter/x-ai/grok-old:free"]
 
     # The vendor's own list price; OpenRouter's rate for each exact id, $0 when free.
     assert _cost("anthropic", "claude-sonnet-9") == (3000, 1)
     assert _cost("openrouter", "x-ai/grok-9") == (2000 + 6000, 1)
     assert _cost("openrouter", "x-ai/grok-9:free") == (0, 1)
+    assert _cost("openrouter", "x-ai/grok-old:free") == (0, 1)
     assert _price("llama", "claude-sonnet-9") is None
     assert rollup_drift() == {}
 
@@ -316,15 +320,14 @@ def test_claude_long_context_starts_over_100k_prompt_tokens(fresh_db):
 
 
 def test_openrouter_sync_keeps_a_manual_openrouter_row_and_prices_only_listed_pool_models(fresh_db, monkeypatch):
-    from app.sources import chatgpt, chatgpt_catalog
+    from app.sources import chatgpt_catalog
 
-    monkeypatch.setattr(chatgpt_catalog, "_models_cache", None)
-    listed = sorted(chatgpt.CHATGPT_MODELS)[0]
+    monkeypatch.setattr(chatgpt_catalog, "_models_cache", (0.0, ["gpt-listed"]))
     db.save_model_price("openrouter", "x-ai/grok-9", 5_000_000, None, 5_000_000, None)
+    rates = {"prompt": "0.000001", "completion": "0.000002"}
     catalogs = {
         "x-ai": [{"id": "x-ai/grok-9", "pricing": {"prompt": "0.000002", "completion": "0.000006"}}],
-        "openai": [{"id": f"openai/{listed}", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
-                   {"id": "openai/gpt-unlisted", "pricing": {"prompt": "0.000001", "completion": "0.000002"}}],
+        "openai": [{"id": f"openai/{model}", "pricing": rates} for model in ("gpt-listed", "gpt-5.6-sol", "gpt-unlisted")],
     }
 
     def handler(request):
@@ -338,7 +341,105 @@ def test_openrouter_sync_keeps_a_manual_openrouter_row_and_prices_only_listed_po
     assert "x-ai/grok-9" not in result["models"]
     kept = _price("openrouter", "x-ai/grok-9")
     assert (kept["origin"], kept["input_micros_per_million"]) == ("manual", 5_000_000)
-    assert _price("chatgpt", listed)["origin"] == "openrouter"
-    # Off the ChatGPT pool's list: priced for OpenAI and OpenRouter only.
-    assert _price("chatgpt", "gpt-unlisted") is None
-    assert _price("openai", "gpt-unlisted") is not None and "openai/gpt-unlisted" in result["models"]
+    assert _price("chatgpt", "gpt-listed")["origin"] == "openrouter"
+    # A built-in list price is the vendor's: one OpenRouter endpoint's rate never replaces it.
+    assert _price("chatgpt", "gpt-5.6-sol") is None
+    # Off the ChatGPT pool's list: priced for OpenRouter only ("openai" is a local, free type).
+    assert _price("chatgpt", "gpt-unlisted") is None and _price("openai", "gpt-unlisted") is None
+    assert _price("openrouter", "openai/gpt-unlisted") is not None and "openai/gpt-unlisted" in result["models"]
+
+
+def test_builtin_defaults_replace_synced_pool_rows_retire_stale_ones_and_drop_local_synced_rows(fresh_db, no_listed_models):
+    uid = user()
+    db.save_model_price("chatgpt", "gpt-5.6-sol", 5_500_000, None, 33_000_000, None, origin="openrouter")
+    db.save_model_price("devin", "devin/claude-opus-5", 15_000_000, None, 75_000_000, None, origin="default")
+    db.save_model_price("openai", "gpt-oss-20b", 30_000, None, 130_000, None, origin="openrouter")
+    _use(uid, "openai", "gpt-oss-20b", prompt_tokens=1_000_000)
+
+    pricing.ensure_default_prices()
+
+    synced = _price("chatgpt", "gpt-5.6-sol")
+    assert (synced["origin"], synced["input_micros_per_million"]) == ("default", 5_000_000)
+    # Left the defaults: an auto row now, following Devin's own claude-opus-5.
+    assert _price("devin", "devin/claude-opus-5")["origin"] == pricing.AUTO_ORIGIN
+    assert "devin/devin/claude-opus-5" in pricing.auto_price()
+    assert _price("devin", "devin/claude-opus-5")["input_micros_per_million"] == 5_000_000
+    # A local OpenAI-compatible server is free: its history is unpriced again.
+    assert _price("openai", "gpt-oss-20b") is None and _cost("openai", "gpt-oss-20b") == (0, 0)
+    assert rollup_drift() == {}
+
+
+def test_variant_suffixes_and_fireworks_spelling_price_from_the_base_model(fresh_db, no_listed_models):
+    uid = user()
+    db.save_model_price("ollama", "gemma4", 140_000, None, 400_000, None)
+    db.save_model_price("anthropic", "claude-z", 4_000_000, None, 20_000_000, None)
+    db.save_model_price("moonshot", "kimi-k9.1-pro", 2_000_000, None, 10_000_000, None)
+    for provider, model in (("ollama", "gemma4:31b"), ("cursor", "claude-z@1m:max"), ("cursor", "claude-z:fast"),
+                            ("fireworks", "accounts/fireworks/models/kimi-k9p1-pro")):
+        _use(uid, provider, model, prompt_tokens=1_000_000)
+
+    assert len(pricing.auto_price()) == 4
+
+    assert _cost("ollama", "gemma4:31b") == (140_000, 1)
+    assert _cost("cursor", "claude-z@1m:max") == (4_000_000, 1)
+    assert _cost("cursor", "claude-z:fast") == (8_000_000, 1)  # Fast mode: twice the rate
+    assert _cost("fireworks", "accounts/fireworks/models/kimi-k9p1-pro") == (2_000_000, 1)
+
+
+def test_nanogpt_prices_its_prefixed_router_ids_and_long_context_tiers(fresh_db, no_listed_models, monkeypatch):
+    from app.sources import nanogpt
+
+    catalog = {"by_id": {
+        "nanogpt/coding-router": {"pricing": {"prompt": 1.1, "completion": 2.2}},
+        "openai/gpt-z": {"pricing": {"prompt": 10, "completion": 50, "highContextThresholdTokens": 272000,
+                                     "inputPer1kTokensAbove200k": 0.02, "outputPer1kTokensAbove200k": 0.075}},
+    }}
+    monkeypatch.setattr(nanogpt, "cached_catalog", lambda: catalog)
+    uid = user()
+    _use(uid, "nanogpt", "nanogpt/coding-router", prompt_tokens=1_000_000)
+    for prompt in (272_000, 272_001):
+        _use(uid, "nanogpt", "openai/gpt-z", prompt_tokens=prompt)
+
+    assert sorted(pricing.auto_price()) == ["nanogpt/nanogpt/coding-router", "nanogpt/openai/gpt-z"]
+
+    assert _cost("nanogpt", "nanogpt/coding-router") == (1_100_000, 1)
+    # Above the threshold the whole request bills at the long-context rate.
+    assert _costs("nanogpt", "openai/gpt-z") == [272_000 * 10, 272_001 * 20]
+
+
+def test_a_claude_pool_model_priced_from_the_catalog_takes_its_one_hour_write(fresh_db, no_listed_models):
+    uid = user()
+    _use(uid, "claude", "claude-z", prompt_tokens=1000)
+    catalog = {"by_id": {"anthropic/claude-z": {"id": "anthropic/claude-z", "pricing": {
+        "prompt": "0.000008", "completion": "0.00004", "input_cache_write": "0.00001", "input_cache_write_1h": "0.000016"}}}}
+
+    assert pricing.auto_price(catalog) == ["claude/claude-z"]
+
+    # The pool marks every breakpoint for an hour: 2x input, not the 5-minute 1.25x.
+    assert _price("claude", "claude-z")["cache_write_micros_per_million"] == 16_000_000
+
+
+def test_grok_pool_usage_costs_its_estimate_and_old_reported_costs_are_dropped_once(fresh_db, monkeypatch):
+    from tests.core.usage._support import cost_sums
+
+    def reported():
+        return [row["r"] for row in db.fetchall("SELECT reported_cost_micros AS r FROM usage_events ORDER BY id")]
+
+    db.execute("DELETE FROM schema_meta WHERE key='estimate_costs:grok'")  # kept between tests
+    uid = user()
+    db.save_model_price("grok", "grok-z", 2_000_000, None, 6_000_000, None)
+    # Recorded while the pool's discounted cost still counted.
+    monkeypatch.setattr(db, "_trusts_reported_cost", lambda provider: True)
+    _use(uid, "grok", "grok-z", prompt_tokens=1_000_000, cost_micros=680_000)
+    monkeypatch.undo()
+    _use(uid, "grok", "grok-z", prompt_tokens=1_000_000, cost_micros=680_000)
+    assert reported() == [680_000, None]
+
+    pricing.drop_untrusted_costs()
+
+    assert reported() == [None, None]
+    sums = cost_sums()
+    assert (sums["events"], sums["providers"], sums["hourly"]) == (4_000_000, 4_000_000, 4_000_000)
+    assert rollup_drift() == {}
+    monkeypatch.setattr(db, "drop_reported_costs", lambda *args: pytest.fail("history walked twice"))
+    pricing.drop_untrusted_costs()  # once per provider

@@ -152,7 +152,9 @@ validates a pasted key unless `validate` is set), `hide` (non-chat ids),
 `group`, `vendor` (sits on that provider's Sources pane) and `key_url`.
 Users then add personal keys on Sources; admins enable it and add site keys
 on /admin/sources. A logo is `static/logos/<id>.svg` (else the Fuse icon).
-Pricing for API-key providers is not wired yet. Tests: run
+Its usage is priced by a built-in row (`DEFAULT_<ID>_PRICING` in
+`app/pricing.py`, its own list prices) or a reported cost; a model without
+one is auto-priced from the closest row (the same provider's first). Tests: run
 `scripts/test.sh providers`; add a wire test in
 `tests/core/providers/test_keyed.py` only for a new protocol, header or field
 rule.

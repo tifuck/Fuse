@@ -69,6 +69,10 @@ def test_every_usage_shape_normalizes_to_the_same_fields(usage, expected):
     ({"cost": {"amount": 1, "currency": "eur"}}, {}, None),
     ({"cost": {"amount": 1, "currency": "eur"}, "cost_usd": 1.08}, {}, 1_080_000),
     ({}, {"cost": 0.01}, 10_000),  # top-level cost beside the usage dict
+    ({"estimated_cost": 0.0000268}, {}, 27),  # DeepInfra
+    # Venice: a call paid in DIEM ($1 of usage each) reports usd 0 beside it.
+    ({}, {"cost": {"diem": 0.0005, "usd": 0}}, 500),
+    ({}, {"cost": {"diem": 0, "usd": 0.00042}}, 420),
     ({"cost": -1}, {}, None),
     ({"cost": float("inf")}, {}, None),
     ({}, {}, None),
@@ -89,10 +93,12 @@ def test_nanogpt_cost_is_read_from_its_pricing_block_and_zero_means_subscription
     assert covered["cost_micros"] is None
 
 
-def test_opencode_go_plan_cost_is_left_to_the_estimate():
+def test_opencode_go_plan_usage_costs_its_list_price():
     go = _u({"prompt_tokens": 100, "completion_tokens": 5, "cost": "0",
              "opencode": {"billing_source": "go", "list_cost": 0.0012}})
-    assert go["cost_micros"] is None
+    assert go["cost_micros"] == 1200
+    unlisted = _u({"prompt_tokens": 100, "completion_tokens": 5, "cost": "0", "opencode": {"billing_source": "go-plus"}})
+    assert unlisted["cost_micros"] is None  # left to the estimate
     balance = _u({"prompt_tokens": 100, "completion_tokens": 5, "cost": 0.0012,
                   "opencode": {"billing_source": "balance", "list_cost": 0.0012}})
     assert balance["cost_micros"] == 1200

@@ -387,6 +387,8 @@ def record_usage(
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
+        if reported_cost is not None and not _trusts_reported_cost(provider):
+            reported_cost = None
         # Shared lock: a price save/delete for this model reprices only the
         # events its snapshot can see, so one priced at the old rate must not
         # commit after it starts. Each side now waits for the other.
@@ -509,6 +511,13 @@ def record_usage(
                     1 if total > 0 and not price else 0, credential_id,
                 ),
             )
+
+
+def _trusts_reported_cost(provider: str) -> bool:
+    from .providers import registry
+
+    spec = registry.get(provider)
+    return spec is None or spec.reported_cost
 
 
 def _event_total(prompt: int, output: int, total: int) -> int:
@@ -773,6 +782,20 @@ def resume_reprices() -> None:
 
 
 def _reprice_history(provider: str, model: str, price) -> None:
+    _walk_history(provider, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
+    execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
+
+
+def drop_reported_costs(provider: str, model: str) -> None:
+    """Cost one model's history at its estimate instead of the cost its
+    provider reported (the Grok pool reports a discounted figure, not the API
+    price). Rollups move by exactly what the events moved."""
+    with _price_lock(provider, model):
+        _walk_history(provider, model, lambda conn, rows: _unreport_batch(conn, provider, model, rows))
+
+
+def _walk_history(provider: str, model: str, apply) -> None:
+    """apply(conn, rows) for one model's events, one id window per transaction."""
     # One usage_events_provider_model entry per end: MIN()/MAX() cannot stop
     # early on its prefix columns and scans the whole table instead.
     span = fetchone(
@@ -794,7 +817,7 @@ def _reprice_history(provider: str, model: str, price) -> None:
                         (provider, model, lo, lo + REPRICE_WINDOW),
                     ).fetchall()
                     if rows:
-                        _reprice_batch(conn, provider, model, rows, price)
+                        apply(conn, rows)
                 break
             except Exception as exc:
                 if not is_lock_conflict(exc) or attempt == REPRICE_ATTEMPTS - 1:
@@ -802,7 +825,30 @@ def _reprice_history(provider: str, model: str, price) -> None:
                 logger.warning("Reprice of %s/%s hit lock contention; retrying the window", provider, model)
                 time.sleep(random.uniform(0.02, 0.1) * (attempt + 1))
         lo += REPRICE_WINDOW
-    execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
+
+
+def _unreport_batch(conn, provider, model, rows) -> None:
+    """Drop each event's reported cost, leaving its estimate as its cost."""
+    dropped = [row for row in rows if row["reported_cost_micros"] is not None]
+    key_deltas: dict[int, int] = {}
+    user_deltas: dict[int, int] = {}
+    cred_deltas: dict[int, list] = {}
+    rollup_deltas: dict[tuple, list] = {}
+    for row in dropped:
+        estimate, known = int(row["estimated_cost_micros"] or 0), int(row["pricing_known"] or 0)
+        old = _price_measures(row, estimate, known)
+        new = _price_measures({**dict(row), "reported_cost_micros": None}, estimate, known)
+        delta = new[0] - old[0]
+        user_deltas[row["user_id"]] = user_deltas.get(row["user_id"], 0) + delta
+        if row["api_key_id"]:
+            key_deltas[row["api_key_id"]] = key_deltas.get(row["api_key_id"], 0) + delta
+        if row["credential_id"]:
+            cred_deltas.setdefault(row["credential_id"], [0, 0, 0, 0])[0] += delta
+        moved = rollup_deltas.setdefault(_rollup_key(row, provider, model), [0] * len(new) + [row["created_at"]])
+        for n, (after, before) in enumerate(zip(new, old)):
+            moved[n] += after - before
+    conn.executemany("UPDATE usage_events SET reported_cost_micros=NULL WHERE id=?", [(row["id"],) for row in dropped])
+    _apply_cost_deltas(conn, provider, key_deltas, user_deltas, cred_deltas, rollup_deltas)
 
 
 def _price_measures(row, estimate: int, known: int) -> tuple[int, int, int, int, int]:

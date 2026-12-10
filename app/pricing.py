@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -26,13 +27,17 @@ CURSOR_PROVIDER = "cursor"
 NANOGPT_PROVIDER = "nanogpt"
 REFUSELESS_PROVIDER = "refuseless"
 OPENROUTER_PROVIDER = "openrouter"
+ANTHROPIC_PROVIDER = "anthropic"
 
 # OpenAI list prices (USD per million tokens) for the ChatGPT pool models:
-# model -> (input, cached_input, cache_write, output). GPT-5.6 charges cache
-# writes at 1.25x; earlier families have no separate write rate. Long-context
-# tiers apply from 272K prompt tokens (inclusive). gpt-5.3-codex-spark has no
-# separate public listing; it uses gpt-5.3-codex rates.
+# model -> (input, cached_input, cache_write, output). GPT-5.6 and later
+# charge 30-minute cache writes at 1.25x; earlier families have no separate
+# write rate. Long-context tiers apply above 272K prompt tokens.
+# gpt-5.3-codex-spark has no separate public listing; it uses gpt-5.3-codex
+# rates.
 DEFAULT_CHATGPT_PRICING: dict[str, tuple[tuple, tuple | None]] = {
+    "gpt-6.2-astra": (("8", "0.40", "10", "40"), ("16", "0.80", "20", "60")),
+    "gpt-6.2-sol": (("2", "0.10", "2.50", "10"), ("4", "0.20", "5", "15")),
     "gpt-6-astra": (("10", "1", "12.50", "50"), ("20", "2", "25", "75")),
     "gpt-6-sol": (("2", "0.20", "2.50", "10"), ("4", "0.40", "5", "15")),
     "gpt-6-luna": (("0.10", "0.01", "0.125", "0.50"), ("0.20", "0.02", "0.25", "0.75")),
@@ -42,7 +47,7 @@ DEFAULT_CHATGPT_PRICING: dict[str, tuple[tuple, tuple | None]] = {
     "gpt-5.4": (("2.50", "0.25", None, "15"), ("5", "0.50", None, "22.50")),
     "gpt-5.4-mini": (("0.75", "0.075", None, "4.50"), None),
     "gpt-5.3-codex-spark": (("1.75", "0.175", None, "14"), None),
-    "gpt-5.6-sol": (("4", "0.40", "5", "20"), ("8", "0.80", "10", "30")),
+    "gpt-5.6-sol": (("5", "0.50", "6.25", "30"), ("10", "1", "12.50", "45")),
     "gpt-5.6-terra": (("2", "0.20", "2.50", "12"), ("4", "0.40", "5", "18")),
     "gpt-5.6-luna": (("0.20", "0.02", "0.25", "1.20"), ("0.40", "0.04", "0.50", "1.80")),
 }
@@ -62,40 +67,41 @@ DEFAULT_ZAI_PRICING: dict[str, tuple[tuple, tuple | None]] = {
     "glm-5.3": (("1.40", "0.26", None, "4.40"), None),
     "glm-5.3-highspeed": (("1.40", "0.26", None, "4.40"), None),
     "glm-5.3-flash": (("0.15", "0.03", None, "0.50"), None),
+    "glm-5.4": (("1.40", "0.26", None, "4.40"), None),
     "glm-5.2": (("1.40", "0.26", None, "4.40"), None),
+    "glm-5.1": (("1.40", "0.26", None, "4.40"), None),
     "glm-5.2-highspeed": (("1.40", "0.26", None, "4.40"), None),
     "glm-5-turbo": (("1.40", "0.26", None, "4.40"), None),
     "glm-4.7": (("0.60", "0.11", None, "2.20"), None),
+    "glm-4.6": (("0.60", "0.11", None, "2.20"), None),
 }
 
-# Devin CLI / Cascade list prices (USD per million). Fable 5.1 Medium is the
-# recommended pairing; SWE-2 is the Cognition in-house SKU. Seeded rows are
-# API-equivalent estimates — Devin bills quota/credits, not these rates.
+# Devin token rates for extra usage (USD per million, docs.devin.ai/desktop/models),
+# keyed by the id usage records (devin_catalog.canonical_upstream: dashes, no
+# effort tails). Claude rows carry the 5-minute cache write. Seeded rows are
+# API-equivalent estimates: Devin bills quota/credits, not these rates.
 DEFAULT_DEVIN_PRICING: dict[str, tuple[tuple, tuple | None]] = {
-    "claude-fable-5-1": (("10", "1.00", "12.50", "50"), None),
     "swe-2": (("3", "0.30", None, "15"), None),
+    "swe-2-1": (("2", "0.20", None, "10"), None),
+    "swe-2-1-ultrafast": (("5", "0.50", None, "25"), None),
+    "swe-2-flash": (("0.10", "0.01", "0.125", "0.50"), None),
+    # No published rate: an estimate.
     "swe-1-6-fast": (("0.80", "0.08", None, "2.50"), None),
-    "claude-opus-5": (("15", "1.50", "18.75", "75"), None),
-    "claude-sonnet-5": (("3", "0.30", "3.75", "15"), None),
-    "devin/claude-fable-5-1": (("10", "1.00", "12.50", "50"), None),
-    "devin/swe-2": (("3", "0.30", None, "15"), None),
-    "devin/swe-1-6-fast": (("0.80", "0.08", None, "2.50"), None),
-    "devin/claude-opus-5": (("15", "1.50", "18.75", "75"), None),
-    "devin/claude-sonnet-5": (("3", "0.30", "3.75", "15"), None),
-    "devin/gpt-6-astra": (("10", "1", "12.50", "50"), ("20", "2", "25", "75")),
-    "devin/gpt-5.5": (("5", "0.50", None, "30"), ("10", "1.00", None, "45")),
-    "devin/gpt-5.4": (("2.50", "0.25", None, "15"), ("5", "0.50", None, "22.50")),
-    "devin/gpt-5.4-mini": (("0.75", "0.075", None, "4.50"), None),
-    "devin/gpt-5.6-sol": (("4", "0.40", "5", "20"), ("8", "0.80", "10", "30")),
-    "devin/gpt-5.6-terra": (("2", "0.20", "2.50", "12"), ("4", "0.40", "5", "18")),
-    "devin/gpt-5.6-luna": (("0.20", "0.02", "0.25", "1.20"), ("0.40", "0.04", "0.50", "1.80")),
+    "claude-fable-5-2": (("8", "0.20", "10", "40"), None),
+    "claude-fable-5-1": (("10", "0.25", "12.50", "50"), None),
+    "claude-opus-5-5": (("4", "0.20", "5", "20"), None),
+    "claude-opus-5": (("5", "0.50", "6.25", "25"), None),
+    "claude-sonnet-5": (("2", "0.20", "2.50", "10"), None),
     "gpt-6-astra": (("10", "1", "12.50", "50"), ("20", "2", "25", "75")),
-    "gpt-5.5": (("5", "0.50", None, "30"), ("10", "1.00", None, "45")),
-    "gpt-5.4": (("2.50", "0.25", None, "15"), ("5", "0.50", None, "22.50")),
-    "gpt-5.4-mini": (("0.75", "0.075", None, "4.50"), None),
-    "gpt-5.6-sol": (("4", "0.40", "5", "20"), ("8", "0.80", "10", "30")),
-    "gpt-5.6-terra": (("2", "0.20", "2.50", "12"), ("4", "0.40", "5", "18")),
-    "gpt-5.6-luna": (("0.20", "0.02", "0.25", "1.20"), ("0.40", "0.04", "0.50", "1.80")),
+    "gpt-5-6-sol": (("5", "0.50", "6.25", "30"), ("10", "1", "12.50", "45")),
+    "gpt-5-6-terra": (("2", "0.20", "2.50", "12"), ("4", "0.40", "5", "18")),
+    "gpt-5-6-luna": (("0.20", "0.02", "0.25", "1.20"), ("0.40", "0.04", "0.50", "1.80")),
+    "gpt-5-5": (("5", "0.50", None, "30"), ("10", "1.00", None, "45")),
+    "gpt-5-4": (("2.50", "0.25", None, "15"), ("5", "0.50", None, "22.50")),
+    "gpt-5-4-mini": (("0.75", "0.075", None, "4.50"), None),
+    "kimi-k3": (("3", "0.30", None, "15"), None),
+    # GLM-5.2 with a 1M window; no separate long-context rate is published.
+    "glm-5-2-1m": (("1.40", "0.26", None, "4.40"), None),
 }
 
 # Kimi Open Platform list prices (USD per million) used as API-equivalent
@@ -116,6 +122,7 @@ DEFAULT_KIMI_PRICING: dict[str, tuple[tuple, tuple | None]] = {
 DEFAULT_MIMO_PRICING: dict[str, tuple[tuple, tuple | None]] = {
     "mimo-v2.6-pro": (("0.435", "0.0036", None, "0.87"), None),
     "mimo-v2.6-flash": (("0.14", "0.0028", None, "0.28"), None),
+    "mimo-v2.6-pro-ultraspeed": (("4.35", "0.036", None, "8.70"), None),
 }
 
 # Anthropic list prices (USD per million) for the Claude subscription pool:
@@ -123,8 +130,12 @@ DEFAULT_MIMO_PRICING: dict[str, tuple[tuple, tuple | None]] = {
 # 1h TTL, whose writes cost 2x input. Haiku 5.5 prompts over 100K tokens pay
 # its long-context rates. The plan itself is a subscription.
 _CLAUDE_LIST_PRICES: dict[str, tuple[tuple, tuple | None]] = {
+    "claude-fable-5-2": (("8", "0.20", "16", "40"), None),
+    "claude-mythos-5-2": (("8", "0.20", "16", "40"), None),
     "claude-fable-5-1": (("10", "0.25", "20", "50"), None),
+    "claude-mythos-5-1": (("10", "0.25", "20", "50"), None),
     "claude-fable-5": (("10", "1", "20", "50"), None),
+    "claude-mythos-5": (("10", "1", "20", "50"), None),
     "claude-opus-5-5": (("4", "0.20", "8", "20"), None),
     "claude-opus-5": (("5", "0.50", "10", "25"), None),
     "claude-opus-4-8": (("5", "0.50", "10", "25"), None),
@@ -135,16 +146,215 @@ _CLAUDE_LIST_PRICES: dict[str, tuple[tuple, tuple | None]] = {
     "claude-sonnet-4-6": (("3", "0.30", "6", "15"), None),
     "claude-haiku-5-5": (("0.10", "0.01", "0.20", "0.50"), ("0.50", "0.05", "1", "2.50")),
     "claude-haiku-4-5-20251001": (("1", "0.10", "2", "5"), None),
+    "claude-haiku-4-5": (("1", "0.10", "2", "5"), None),
 }
 DEFAULT_CLAUDE_PRICING: dict[str, tuple[tuple, tuple | None]] = {
     **_CLAUDE_LIST_PRICES,
     **{"claude/" + model: rates for model, rates in _CLAUDE_LIST_PRICES.items()},
 }
 
-_LONG_CONTEXT_THRESHOLD = 272_000
-_GROK_LONG_THRESHOLD = 200_000
-# "Over 100,000 tokens": tiers are inclusive.
-_CLAUDE_LONG_THRESHOLD = 100_001
+
+def _five_minute_writes(rates: tuple | None) -> tuple | None:
+    """The same Anthropic rates with the 5-minute cache write (1.25x input)."""
+    if rates is None:
+        return None
+    inp, cached, _write, out = rates
+    return inp, cached, str(Decimal(inp) * Decimal("1.25")), out
+
+
+# The Anthropic API (keyed): Fuse sends the default 5-minute TTL there
+# (protocols/anthropic_messages.py), so writes cost 1.25x input, not the
+# pool's 1-hour 2x.
+DEFAULT_ANTHROPIC_PRICING: dict[str, tuple[tuple, tuple | None]] = {
+    model: (_five_minute_writes(base), _five_minute_writes(long_rates))
+    for model, (base, long_rates) in _CLAUDE_LIST_PRICES.items()
+}
+
+# API-key providers' own list prices (USD per million, as of 2026-12-10), so
+# their usage is never priced at another host's rate. Keys are the providers'
+# API ids; usage of a spelling not listed here is priced from the closest
+# same-provider row (auto_price). Peak rates where a provider has off-peak ones.
+
+# Gemini API (ai.google.dev/gemini-api/docs/pricing). Caching is implicit or
+# billed as storage, never as writes. gemini-3.8-flash and gemini-3.6-flash
+# rise to 1.50 / 0.15 / 7.50 on 2027-01-01.
+DEFAULT_GEMINI_PRICING: dict[str, tuple] = {
+    "gemini-4-carbon": (("4", "0.20", None, "20"), None),
+    "gemini-4-neon": (("3", "0.15", None, "15"), None),
+    "gemini-4-hydrogen": (("1.50", "0.075", None, "7.50"), None),
+    "gemini-4-argon": (("4", "0.20", None, "20"), None),
+    "gemini-3.8-flash": (("0.75", "0.075", None, "3.75"), None),
+    "gemini-3.6-flash": (("0.75", "0.075", None, "3.75"), None),
+    "gemini-3.5-flash-lite": (("0.30", "0.03", None, "2.50"), None),
+    "gemini-3.1-flash-lite": (("0.25", "0.025", None, "1.50"), None),
+    "gemini-3.1-pro-preview": (("2", "0.20", None, "12"), ("4", "0.40", None, "18")),
+    "gemini-3.1-pro-preview-customtools": (("2", "0.20", None, "12"), ("4", "0.40", None, "18")),
+    "gemini-3-flash-preview": (("0.50", "0.05", None, "3"), None),
+    "gemini-2.5-flash-lite": (("0.10", "0.01", None, "0.40"), None),
+}
+
+# Kimi API (platform.kimi.ai): cache writes at the default 5-minute TTL.
+DEFAULT_MOONSHOT_PRICING: dict[str, tuple] = {
+    "kimi-k3.1-pro": (("2", "0.20", "2", "10"), None),
+    "kimi-k3.1-pro-highspeed": (("4", "0.20", "4", "20"), None),
+    "kimi-k3": (("3", "0.30", "3", "15"), None),
+    "kimi-k2.6": (("0.95", "0.16", None, "4"), None),
+    "kimi-k2.7-code": (("0.95", "0.19", None, "4"), None),
+}
+
+# DeepSeek (api-docs.deepseek.com/quick_start/pricing): peak rates; off-peak
+# hours bill half. deepseek-v4-flash is a legacy alias served by deepseek-flash.
+DEFAULT_DEEPSEEK_PRICING: dict[str, tuple] = {
+    "deepseek-flash": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-v4-flash": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-v4-flash-vision-exp": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-v4-pro": (("1.32", "0.044", None, "3.96"), None),
+}
+
+# Mistral (docs.mistral.ai/models); -latest ids are aliases of the row above them.
+DEFAULT_MISTRAL_PRICING: dict[str, tuple] = {
+    "mistral-large-4": (("0.70", "0.07", None, "2.10"), None),
+    "mistral-large-latest": (("0.70", "0.07", None, "2.10"), None),
+    "mistral-small-2603": (("0.15", None, None, "0.60"), None),
+    "mistral-small-latest": (("0.15", None, None, "0.60"), None),
+    "ministral-3b-2512": (("0.10", None, None, "0.10"), None),
+    "ministral-3b-latest": (("0.10", None, None, "0.10"), None),
+    "zai-glm-5-3": (("1.40", "0.14", None, "4.40"), None),
+    "zai-glm-latest": (("1.40", "0.14", None, "4.40"), None),
+    "zai-glm-5-3-flash": (("0.15", "0.03", None, "0.50"), None),
+    "zai-glm-5-4": (("1.40", "0.14", None, "4.40"), None),
+    "deepseek-v4-1-flash-1017": (("0.30", "0.007", None, "1.20"), None),
+}
+
+# MiniMax (platform.minimax.io/docs/pricing/overview): cache hits only, no
+# write premium. MiniMax-M3 carries its permanent 50% discount.
+DEFAULT_MINIMAX_PRICING: dict[str, tuple] = {
+    "MiniMax-M4": (("0.80", "0.05", None, "3.10"), None),
+    "MiniMax-M3.1-Flash": (("0.15", "0.015", None, "0.60"), None),
+    "MiniMax-M3": (("0.30", "0.06", None, "1.20"), ("0.60", "0.12", None, "2.40"), 512_001),
+}
+
+# Groq (console.groq.com/docs/models).
+DEFAULT_GROQ_PRICING: dict[str, tuple] = {
+    "openai/gpt-oss-120b": (("0.33", "0.17", None, "0.71"), None),
+    "openai/gpt-oss-20b": (("0.17", "0.09", None, "0.36"), None),
+    "openai/gpt-oss-safeguard-20b": (("0.17", "0.09", None, "0.36"), None),
+    "qwen/qwen3.8-27b": (("0.80", None, None, "4"), None),
+}
+
+# Cerebras (api.cerebras.ai/public/v1/models).
+DEFAULT_CEREBRAS_PRICING: dict[str, tuple] = {
+    "gpt-oss-120b": (("0.35", None, None, "0.75"), None),
+    "qwen-3.8-27b": (("0.99", None, None, "1.49"), None),
+}
+
+# Together AI serverless (docs.together.ai/docs/serverless-models).
+DEFAULT_TOGETHER_PRICING: dict[str, tuple] = {
+    "deepseek-ai/DeepSeek-V4.1-Flash": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": (("0.60", "0.012", None, "2.40"), None),
+    "elorian-labs/glimpse-1.0": (("0.60", "0.06", None, "3"), None),
+    "meta-models/Muse-Glimmer-30B": (("0.35", "0.04", None, "1.50"), None),
+    "meta-models/Muse-Spark-Open-816B-A42B": (("1.25", "0.15", None, "4.25"), None),
+    "MiniMaxAI/MiniMax-M3.1-Flash": (("0.15", "0.015", None, "0.60"), None),
+    "moonshotai/Kimi-K3": (("3", "0.30", None, "15"), None),
+    "moonshotai/Kimi-K3.1-Pro": (("2", "0.20", None, "10"), None),
+    "nvidia/NVIDIA-Nemotron-3.5-Super-VL": (("0.15", "0.02", None, "0.50"), None),
+    "Qwen/Qwen3.5-9B": (("0.17", None, None, "0.25"), None),
+    "Qwen/Qwen3.6-Plus": (("0.50", None, None, "3"), None),
+    "Qwen/Qwen3.7-Max": (("2.50", "0.50", None, "7.50"), None),
+    "Qwen/Qwen3.7-Plus": (("0.32", None, None, "1.28"), None),
+    "Qwen/Qwen3.8-Flash": (("0.15", None, None, "0.47"), None),
+    "Qwen/Qwen4-Max": (("1.50", "0.075", None, "4.50"), None),
+    "ricursive-ai/Ripple-65B-Preview": (("0.20", "0.02", None, "0.60"), None),
+    "stepfun-ai/Step-5": (("1", "0.10", None, "2.70"), None),
+    "tencent/Hy4": (("0.834", "0.042", None, "2.501"), None),
+    "thinkingmachines/Inkling-2-Small": (("0.30", "0.03", None, "1"), None),
+    "zai-org/GLM-5.2": (("1.40", "0.26", None, "4.40"), None),
+    # The docs table; together.ai/pricing shows 1.26 / 0.234 / 3.96.
+    "zai-org/GLM-5.3": (("1.40", "0.26", None, "4.40"), None),
+    "zai-org/GLM-5.3-Flash": (("0.15", "0.03", None, "0.50"), None),
+    "reflection/Beam-1.0-501B-A23B": (("0.40", "0.04", None, "1.20"), None),
+}
+
+# Fireworks serverless, standard tier (docs.fireworks.ai/serverless/pricing).
+DEFAULT_FIREWORKS_PRICING: dict[str, tuple] = {
+    "accounts/fireworks/models/ember-1": (("3", "0.30", None, "15"), None),
+    "accounts/fireworks/models/muse-spark-open": (("1.25", "0.15", None, "4.25"), None),
+    "accounts/fireworks/models/inkling-2-small": (("0.30", "0.03", None, "1"), None),
+    "accounts/fireworks/models/inkling-2-mini": (("0.15", "0.015", None, "0.50"), None),
+    "accounts/fireworks/models/kimi-k3p1-pro": (("2", "0.20", None, "10"), None),
+    "accounts/fireworks/models/kimi-k3": (("3", "0.30", None, "15"), None),
+    "accounts/fireworks/models/deepseek-v4p1-flash": (("0.30", "0.006", None, "1.20"), None),
+    "accounts/fireworks/models/deepseek-v4p1-flash-1017": (("0.30", "0.006", None, "1.20"), None),
+    "accounts/fireworks/models/glm-5p3-flash": (("0.15", "0.03", None, "0.50"), None),
+    "accounts/fireworks/models/ultramarine-1-flash-us": (("0.15", "0.03", None, "0.50"), None),
+    "accounts/fireworks/models/glm-5p3": (("1.40", "0.26", None, "4.40"), None),
+    "accounts/fireworks/models/hy4-flash": (("0.07", "0.003", None, "0.281"), None),
+    "accounts/fireworks/models/qwen4-max": (("1.50", "0.075", None, "4.50"), None),
+    "accounts/fireworks/models/qwen3p8-max": (("2", "0.25", None, "6"), None),
+    "accounts/fireworks/models/minimax-m3": (("0.30", "0.06", None, "1.20"), None),
+    "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b": (("0.05", "0.01", None, "0.20"), None),
+    "accounts/fireworks/models/nemotron-3-ultra-nvfp4": (("0.60", "0.12", None, "2.40"), None),
+    "accounts/fireworks/models/muse-glimmer-30b": (("0.35", "0.04", None, "1.50"), None),
+    "accounts/fireworks/routers/kimi-k3-fast": (("4.50", "0.45", None, "22.50"), None),
+    "accounts/fireworks/routers/glm-5p3-fast": (("2.10", "0.39", None, "6.60"), None),
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast": (("1.20", "0.024", None, "4.80"), None),
+    "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast": (("5", "0.50", None, "25"), None),
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex": (("0.15", "0.003", None, "0.60"), None),
+    "accounts/fireworks/routers/glm-5p3-flex": (("0.70", "0.13", None, "2.20"), None),
+    "accounts/fireworks/routers/glm-5p3-flash-flex": (("0.075", "0.015", None, "0.25"), None),
+}
+
+# Abliteration (docs.abliteration.ai/pricing): cache creation bills as input.
+DEFAULT_ABLITERATION_PRICING: dict[str, tuple] = {
+    "abliterated-model": (("1", "0.10", None, "3"), None),
+    "abliterated-model-large-flash": (("1", "0.10", None, "2"), None),
+    "abliterated-model-large-v2": (("3", "0.30", None, "5"), None),
+    "abliterated-model-large": (("3", "0.30", None, "5"), None),
+}
+
+# Ollama Cloud (ollama.com/pricing), billed from plan or bought credits.
+# Names as Ollama lists them; a tagged id (gemma4:31b) falls back to its name.
+DEFAULT_OLLAMA_PRICING: dict[str, tuple] = {
+    "beam": (("0.125", "0.015", None, "0.40"), None),
+    "deepseek-v4.1-flash": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-v4-pro": (("1.32", "0.044", None, "3.96"), None),
+    "ergo": (("1.10", "0.033", None, "3.30"), None),
+    "gemma4": (("0.14", "0.05", None, "0.40"), None),
+    "glm-5.4": (("1.40", "0.26", None, "4.40"), None),
+    "glm-5.3": (("1.40", "0.26", None, "4.40"), None),
+    "glm-5.3-flash": (("0.15", "0.03", None, "0.50"), None),
+    "glm-5.2": (("1.40", "0.26", None, "4.40"), None),
+    "gpt-oss:120b": (("0.15", "0.014", None, "0.60"), None),
+    "gpt-oss:20b": (("0.07", "0.035", None, "0.30"), None),
+    "hy4": (("0.834", "0.042", None, "2.501"), None),
+    "inkling-2-small": (("0.30", "0.03", None, "1"), None),
+    "kimi-k3.1-pro": (("2", "0.20", None, "10"), None),
+    "kimi-k3": (("3", "0.30", None, "15"), None),
+    "kimi-k2.7-code": (("0.95", "0.19", None, "4"), None),
+    "kimi-k2.6": (("0.95", "0.16", None, "4"), None),
+    "mimo-v2.6-flash": (("0.14", "0.0028", None, "0.28"), None),
+    "mimo-v2.6-pro": (("0.435", "0.0036", None, "0.87"), None),
+    "minimax-m3.1-flash": (("0.15", "0.015", None, "0.60"), None),
+    "minimax-m3": (("0.60", "0.12", None, "2.40"), None),
+    "mistral-large-4": (("0.70", "0.07", None, "2.10"), None),
+    "muse-spark-open": (("1.25", "0.15", None, "4.25"), None),
+    "nemotron-3-super": (("0.015", "0.015", None, "0.60"), None),
+    "nemotron-3-ultra": (("0.10", "0.10", None, "3"), None),
+}
+
+# Cursor's own model (Grok Build models and pricing page). Auto publishes no
+# rate: it bills as whichever model serves it.
+DEFAULT_CURSOR_PRICING: dict[str, tuple] = {
+    "composer-2.5": (("0.50", "0.20", None, "2.50"), None),
+}
+
+# A tier's min_prompt_tokens is inclusive: "over 272K" (OpenAI) and "over
+# 100,000 tokens" (Anthropic) start one token past the limit; xAI's tier
+# applies from 200K itself.
+_LONG_CONTEXT_THRESHOLD = 272_001
+_LONG_THRESHOLDS = {GROK_PROVIDER: 200_000, CLAUDE_PROVIDER: 100_001, ANTHROPIC_PROVIDER: 100_001, "gemini": 200_001}
 
 
 def _usd_per_million(value: str) -> int:
@@ -170,24 +380,38 @@ _DEFAULT_PRICING = (
     (KIMI_PROVIDER, DEFAULT_KIMI_PRICING),
     (MIMO_PROVIDER, DEFAULT_MIMO_PRICING),
     (CLAUDE_PROVIDER, DEFAULT_CLAUDE_PRICING),
+    (ANTHROPIC_PROVIDER, DEFAULT_ANTHROPIC_PRICING),
+    ("gemini", DEFAULT_GEMINI_PRICING),
+    ("moonshot", DEFAULT_MOONSHOT_PRICING),
+    ("deepseek", DEFAULT_DEEPSEEK_PRICING),
+    ("mistral", DEFAULT_MISTRAL_PRICING),
+    ("minimax", DEFAULT_MINIMAX_PRICING),
+    ("groq", DEFAULT_GROQ_PRICING),
+    ("cerebras", DEFAULT_CEREBRAS_PRICING),
+    ("together", DEFAULT_TOGETHER_PRICING),
+    ("fireworks", DEFAULT_FIREWORKS_PRICING),
+    ("abliteration", DEFAULT_ABLITERATION_PRICING),
+    ("ollama", DEFAULT_OLLAMA_PRICING),
+    (CURSOR_PROVIDER, DEFAULT_CURSOR_PRICING),
 )
 
 
-def _long_threshold(provider: str) -> int:
-    if provider == GROK_PROVIDER:
-        return _GROK_LONG_THRESHOLD
-    if provider == CLAUDE_PROVIDER:
-        return _CLAUDE_LONG_THRESHOLD
-    return _LONG_CONTEXT_THRESHOLD
+def _default_entry(provider: str, entry: tuple) -> tuple[tuple, list[dict] | None]:
+    """A built-in entry as (base rates, tiers). An entry is (base, long), or
+    (base, long, threshold) for a model whose tier starts elsewhere than its
+    provider's."""
+    base, long_rates, *threshold = entry
+    start = threshold[0] if threshold else _LONG_THRESHOLDS.get(provider, _LONG_CONTEXT_THRESHOLD)
+    return base, [_tier(start, long_rates)] if long_rates else None
 
 
 def default_tiers(provider: str, model: str) -> list[dict] | None:
     """The built-in long-context tiers for a model, None when it has none."""
-    _base, long_rates = dict(_DEFAULT_PRICING).get(provider, {}).get(model, (None, None))
-    return [_tier(_long_threshold(provider), long_rates)] if long_rates else None
+    entry = dict(_DEFAULT_PRICING).get(provider, {}).get(model)
+    return _default_entry(provider, entry)[1] if entry else None
 
 
-def _default_row_matches(existing, *, inp: str, cached: str | None, write: str | None, out: str, tiers: list[dict] | None, threshold: int) -> bool:
+def _default_row_matches(existing, *, inp: str, cached: str | None, write: str | None, out: str, tiers: list[dict] | None) -> bool:
     """Full-tuple comparison of a seeded row against the current defaults.
 
     Comparing only input+output let changes to cached, cache-write, or
@@ -231,28 +455,29 @@ def _default_row_matches(existing, *, inp: str, cached: str | None, write: str |
 
 
 def ensure_default_prices() -> list[str]:
-    """Seed missing pool prices and refresh stale seeded rows.
+    """Seed missing built-in prices and refresh stale seeded rows.
 
-    Never touches manual or openrouter-synced rows: a manual edit must win
-    over a changed built-in default.
+    Never touches manual rows: a manual edit must win over a changed built-in
+    default. A row the OpenRouter sync wrote for a provider other than
+    OpenRouter yields to a built-in default: it holds one OpenRouter
+    endpoint's price, not the vendor's list price.
     """
     seeded = []
     for provider, defaults in _DEFAULT_PRICING:
-        threshold = _long_threshold(provider)
-        for model, (base, long_rates) in defaults.items():
+        for model, entry in defaults.items():
+            base, tiers = _default_entry(provider, entry)
             inp, cached, write, out = base
             existing = db.fetchone(
                 "SELECT * FROM model_prices WHERE provider=? AND model=?",
                 (provider, model),
             )
             # An auto-priced row was only a stand-in until a built-in default existed.
-            if existing and existing["origin"] not in ("default", AUTO_ORIGIN):
+            if existing and existing["origin"] not in ("default", AUTO_ORIGIN, "openrouter"):
                 continue
-            tiers = [_tier(threshold, long_rates)] if long_rates else None
             # A matching auto row is still re-saved, so it becomes the default
             # and auto_price can no longer replace it.
             if existing and existing["origin"] == "default" and _default_row_matches(
-                existing, inp=inp, cached=cached, write=write, out=out, tiers=tiers, threshold=threshold
+                existing, inp=inp, cached=cached, write=write, out=out, tiers=tiers
             ):
                 continue
             db.save_model_price(
@@ -267,6 +492,17 @@ def ensure_default_prices() -> list[str]:
                 origin="default",
             )
             seeded.append(f"{provider}/{model}")
+        # A model that left the defaults keeps pricing its history as an auto
+        # row: it follows its reference from now on and is no longer one.
+        stale = [row["model"] for row in db.fetchall(
+            "SELECT model FROM model_prices WHERE provider=? AND origin='default'", (provider,)) if row["model"] not in defaults]
+        for model in stale:
+            db.execute("UPDATE model_prices SET origin=? WHERE provider=? AND model=? AND origin='default'",
+                       (AUTO_ORIGIN, provider, model))
+    # The OpenRouter sync once filed OpenAI's rates under the local
+    # OpenAI-compatible type, which is free: they priced local servers.
+    for row in db.fetchall("SELECT model FROM model_prices WHERE provider='openai' AND origin='openrouter'"):
+        db.delete_model_price("openai", row["model"])
     return seeded
 
 
@@ -318,7 +554,6 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
 
     author_providers = (
         ("x-ai", "grok", None),
-        ("openai", "openai", None),
         ("openai", CHATGPT_PROVIDER, listed(chatgpt.CHATGPT_MODELS, chatgpt_catalog._models_cache)),
         ("z-ai", "zai", listed(zai.ZAI_MODELS, zai._models_cache)),
     )
@@ -337,6 +572,7 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
                 raise ValueError(f"invalid OpenRouter catalog for {author}")
             catalogs.append((author, provider, allow, payload["data"]))
 
+    builtin = dict(_DEFAULT_PRICING)
     staged: dict[tuple[str, str], dict] = {}
     for author, provider, allow, items in catalogs:
         for item in items:
@@ -354,8 +590,6 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
             if ":" in model and not model.endswith(":free"):
                 continue
             pool_model = model[: -len(":free")] if model.endswith(":free") else model
-            if allow is not None and pool_model not in allow:
-                continue
             values = {
                 "input_rate": input_rate,
                 "cached_rate": _token_rate(pricing.get("input_cache_read")),
@@ -368,8 +602,11 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
             }
             # The scheduled import (catalog given) keeps OpenRouter's own rows
             # live only: OpenRouter's price for a model can sit far below the
-            # vendor's list price a pool row stands for.
-            if not model.endswith(":free") and catalog is None:
+            # vendor's list price a pool row stands for. For the same reason a
+            # pool model with a built-in price keeps it, and a pool prices only
+            # the models it lists.
+            if (not model.endswith(":free") and catalog is None and (allow is None or pool_model in allow)
+                    and pool_model not in builtin.get(provider, {})):
                 staged[(provider, pool_model)] = values
             staged[("openrouter", model_id)] = values
             imported.add(model_id)
@@ -455,21 +692,30 @@ _synced_catalog_at = 0.0
 def price_key(model: str) -> str:
     """One spelling per model: no provider/author prefix, no :free, dots as
     dashes (Devin's gpt-5-6-sol is ChatGPT's gpt-5.6-sol)."""
-    mid = (model or "").strip().lower().rsplit("/", 1)[-1]
+    raw = (model or "").strip().lower()
+    mid = raw.rsplit("/", 1)[-1]
     if mid.endswith(":free"):
         mid = mid[: -len(":free")]
+    if raw.startswith("accounts/"):
+        # Fireworks writes a version's dot as "p" (kimi-k3p1-pro).
+        mid = re.sub(r"(?<=\d)p(?=\d)", "-", mid)
     return mid.replace(".", "-")
 
 
 def price_keys(model: str, *, tiered: bool = True) -> list[str]:
-    """The model's key, then the same key with SKU tails stripped one by one.
+    """The model's key, then without a variant suffix (Cursor's :max, :fast,
+    @1m; Ollama's :120b tag), then with SKU tails stripped one by one.
 
-    `tiered=False` is an exact-key lookup for providers whose tails name
-    distinct models."""
-    parts = price_key(model).split("-")
-    keys = ["-".join(parts)]
+    `tiered=False` keeps the tails: on those providers they name distinct
+    models."""
+    key = price_key(model)
+    keys = [key]
+    base = re.split(r"[:@]", key, maxsplit=1)[0]
+    if base and base != key:
+        keys.append(base)
     if not tiered:
         return keys
+    parts = base.split("-")
     while len(parts) > 1 and parts[-1] in _SKU_TAILS:
         parts.pop()
         keys.append("-".join(parts))
@@ -503,14 +749,17 @@ def _catalog_values(rec: dict) -> dict | None:
     output_rate = _token_rate(pricing.get("completion"))
     if input_rate is None or output_rate is None or (input_rate == 0 and output_rate == 0):
         return None
+    mid = str(rec.get("id") or "")
     return {
         "input_rate": input_rate,
         "cached_rate": _token_rate(pricing.get("input_cache_read")),
         "output_rate": output_rate,
         "reasoning_rate": _token_rate(pricing.get("internal_reasoning")),
-        "cache_write_rate": _token_rate(pricing.get("input_cache_write")),
+        # Gemini's input_cache_write is five minutes of cache storage, not a
+        # write fee: its caching is implicit and bills no writes.
+        "cache_write_rate": None if mid.startswith("google/") else _token_rate(pricing.get("input_cache_write")),
         "tiers": _long_context_tiers(pricing),
-        "openrouter_id": str(rec.get("id") or ""),
+        "openrouter_id": mid,
     }
 
 
@@ -554,7 +803,8 @@ def _nanogpt_rate(value, per_tokens: int) -> int | None:
 
 def _nanogpt_values(model: str) -> dict | None:
     """NanoGPT's own list price for one of its ids: prompt/completion per
-    million tokens, cache read/write per thousand."""
+    million tokens, cache read/write per thousand. A long-context tier bills
+    the whole request once the prompt is above its threshold."""
     from .sources import nanogpt
 
     rec = nanogpt.catalog_record(model) or {}
@@ -563,18 +813,36 @@ def _nanogpt_values(model: str) -> dict | None:
     output_rate = _nanogpt_rate(pricing.get("completion"), 1_000_000)
     if input_rate is None or output_rate is None or (input_rate == 0 and output_rate == 0):
         return None
-    write_rate = _nanogpt_rate(pricing.get("cacheWriteInputPer1kTokens"), 1000)
-    if nanogpt.auto_caches(nanogpt.upstream_id(model), rec):
-        # The catalog lists the 5-minute write rate; Fuse's helper asks for
-        # one hour, which NanoGPT bills at 2x input.
-        write_rate = input_rate * 2
+    # Fuse's cache helper asks paid Claude for one-hour writes (2x input),
+    # which the catalog lists beside its 5-minute rate.
+    hour = "1h" if nanogpt.auto_caches(nanogpt.upstream_id(model), rec) else ""
+
+    def write(suffix: str, inp: int | None) -> int | None:
+        rate = _nanogpt_rate(pricing.get(f"cacheWriteInputPer1kTokens{hour}{suffix}"), 1000)
+        return inp * 2 if rate is None and hour and inp is not None else rate
+
+    tiers = []
+    for threshold_key, suffix in (("highContextThresholdTokens", "Above200k"),
+                                  ("firstContextThresholdTokens", "AboveFirstThreshold")):
+        threshold = pricing.get(threshold_key)
+        tier_input = _nanogpt_rate(pricing.get(f"inputPer1kTokens{suffix}"), 1000)
+        if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold < 0 or tier_input is None:
+            continue
+        tiers.append({
+            "min_prompt_tokens": threshold + 1,
+            "input_rate": tier_input,
+            "cached_rate": _nanogpt_rate(pricing.get(f"cacheReadInputPer1kTokens{suffix}"), 1000),
+            "cache_write_rate": write(suffix, tier_input),
+            "output_rate": _nanogpt_rate(pricing.get(f"outputPer1kTokens{suffix}"), 1000),
+        })
+    tiers.sort(key=lambda t: t["min_prompt_tokens"])
     return {
         "input_rate": input_rate,
         "cached_rate": _nanogpt_rate(pricing.get("cacheReadInputPer1kTokens"), 1000),
         "output_rate": output_rate,
         "reasoning_rate": None,
-        "cache_write_rate": write_rate,
-        "tiers": [],
+        "cache_write_rate": write("", input_rate),
+        "tiers": tiers,
         "openrouter_id": None,
     }
 
@@ -632,11 +900,41 @@ def _openrouter_values(catalog: dict | None, model: str) -> dict | None:
     }
 
 
+_FAST_TAILS = frozenset({"fast", "priority"})
+_RATE_KEYS = ("input_rate", "cached_rate", "output_rate", "reasoning_rate", "cache_write_rate",
+              "long_input_rate", "long_cached_rate", "long_output_rate")
+
+
+def _doubled(values: dict) -> dict:
+    """Fast mode (OpenAI, Anthropic, Devin) bills twice the standard rate."""
+    def twice(rate):
+        return None if rate is None else rate * 2
+
+    return {
+        **values,
+        **{key: twice(values[key]) for key in _RATE_KEYS if key in values},
+        "tiers": [{**tier, **{key: twice(tier.get(key)) for key in _RATE_KEYS if key in tier}}
+                  for tier in values.get("tiers") or []],
+    }
+
+
+def _with_hour_write(values: dict, catalog: dict | None) -> dict:
+    """The Claude pool marks every cache breakpoint for one hour: an
+    OpenRouter record's 1-hour write rate, not its 5-minute one."""
+    rec = ((catalog or {}).get("by_id") or {}).get(values.get("openrouter_id") or "") or {}
+    hour = _token_rate((rec.get("pricing") or {}).get("input_cache_write_1h"))
+    return values if hour is None else {**values, "cache_write_rate": hour}
+
+
 def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None = None) -> dict | None:
     if provider == OPENROUTER_PROVIDER:
         # OpenRouter bills each id at its own catalog rate, never another
-        # spelling's.
-        return _openrouter_values(catalog, model)
+        # spelling's. A retired free id has left the catalog but cost nothing.
+        values = _openrouter_values(catalog, model)
+        if values is None and model.endswith(":free"):
+            values = {"input_rate": 0, "cached_rate": None, "output_rate": 0, "reasoning_rate": None,
+                      "cache_write_rate": None, "tiers": [], "openrouter_id": model}
+        return values
     if provider == NANOGPT_PROVIDER:
         # Its catalog prices every id it serves; a same-named pool price is
         # not NanoGPT's.
@@ -644,13 +942,20 @@ def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None
     if provider == REFUSELESS_PROVIDER:
         # Its own lineup and its own prices: never a same-named pool's.
         return _refuseless_values(model)
+    full = price_key(model)
     for key in price_keys(model, tiered=provider in _TIER_TAIL_PROVIDERS):
         refs = index.get(key)
         if not refs:
             continue
         # Same provider first (Devin's own gpt-5.6-sol row over ChatGPT's).
         same = [ref for ref in refs if ref[1] == provider]
-        return (same or refs)[0][2]
+        rank, _provider, values = (same or refs)[0]
+        if provider == CLAUDE_PROVIDER and rank == 2:
+            values = _with_hour_write(values, catalog)
+        # A stripped fast or priority tail is Fast mode on the base model.
+        if _FAST_TAILS & set(re.split(r"[-:@]", full[len(key):])):
+            values = _doubled(values)
+        return values
     return None
 
 
@@ -709,8 +1014,8 @@ def _listed_pool_models() -> set[tuple[str, str]]:
 
     out.update((REFUSELESS_PROVIDER, mid) for mid in ((refuseless.cached_catalog() or {}).get("by_id") or {}))
     cache = cursor._models_cache
-    # The Cursor pool records the base model with its tier tails (resolve's slug).
-    out.update((CURSOR_PROVIDER, cursor.resolve(mid, None)["slug"]) for mid in (cache[1] if cache else []))
+    # The Cursor pool records the routed upstream id (claude-opus-5-5:max).
+    out.update((CURSOR_PROVIDER, cursor.upstream_id(mid)) for mid in (cache[1] if cache else []))
     return out
 
 
@@ -763,4 +1068,18 @@ async def auto_price_due() -> None:
         await sync_openrouter_prices(catalog)
         _synced_catalog_at = fetched_at
     await asyncio.to_thread(auto_price, catalog)
+    await asyncio.to_thread(drop_untrusted_costs)
     _auto_last_run = time.time()
+
+
+def drop_untrusted_costs() -> None:
+    """Once per provider whose reported cost is not what its usage costs
+    (spec.reported_cost False): cost its recorded history at the estimate."""
+    for spec in registry.specs():
+        done = f"estimate_costs:{spec.id}"
+        if spec.reported_cost or db.fetchone("SELECT 1 FROM schema_meta WHERE key=?", (done,)):
+            continue
+        for row in db.fetchall("SELECT DISTINCT model FROM usage_events WHERE source_type=?", (spec.id,)):
+            db.drop_reported_costs(spec.id, row["model"])
+        db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (done, db.now()))

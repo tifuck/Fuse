@@ -820,7 +820,7 @@ def resolve(model: str, effort: str | None) -> dict:
     label = _EFFORT_ALIASES.get(label, label)
     if label not in efforts:
         label = row["default"] if row["default"] in efforts else next(iter(efforts))
-    # Usage records the base model with its tier tails, which pricing strips.
+    # The run's display slug; usage records the routed upstream id (app/api.py).
     slug = "-".join(part for part in (row["model"], label, "fast" if row["fast"] else "", "max" if row["max"] else "") if part)
     return {"model_id": row["model"], "params": efforts[label], "max": row["max"], "name": row["name"], "slug": slug}
 
