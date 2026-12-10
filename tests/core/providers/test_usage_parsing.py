@@ -89,6 +89,15 @@ def test_nanogpt_cost_is_read_from_its_pricing_block_and_zero_means_subscription
     assert covered["cost_micros"] is None
 
 
+def test_opencode_go_plan_cost_is_left_to_the_estimate():
+    go = _u({"prompt_tokens": 100, "completion_tokens": 5, "cost": "0",
+             "opencode": {"billing_source": "go", "list_cost": 0.0012}})
+    assert go["cost_micros"] is None
+    balance = _u({"prompt_tokens": 100, "completion_tokens": 5, "cost": 0.0012,
+                  "opencode": {"billing_source": "balance", "list_cost": 0.0012}})
+    assert balance["cost_micros"] == 1200
+
+
 def test_cache_status_tells_a_reported_zero_from_a_missing_field():
     assert _u({"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}})["cache_usage_status"] == "known"
     assert _u({"prompt_tokens": 5, "cache_read_input_tokens": 0})["cache_usage_status"] == "known"
