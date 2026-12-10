@@ -158,10 +158,10 @@
 }
 /* Phones and touch screens: every control is at least 44px tall. */
 @container page (max-width: 46rem) {
-  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select) { height: 2.75rem; }
+  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button { min-height: 2.75rem; }
   .pl-pick { min-height: 2.75rem; }
 }
-@media (pointer: coarse) {
-  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select) { height: 2.75rem; }
+@media (pointer: coarse), (max-width: 46rem) {
+  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button { min-height: 2.75rem; }
   .pl-pick, .pl label.check { min-height: 2.75rem; }
 }
