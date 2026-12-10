@@ -11,6 +11,7 @@ const failed = { kind: 'failed', public_id: 'Fail1234', ref: 'r1', actions: ['op
 const unread = { kind: 'unread', public_id: 'Done1234', ref: null, actions: ['open'] };
 const run = { kind: 'run', public_id: 'Run12345', ref: 'r2', actions: ['stop', 'open'] };
 const command = { kind: 'command', public_id: null, ref: 'j1', actions: [] };
+const question = { kind: 'question', public_id: 'Ques1234', ref: null, actions: [] };
 
 test('entry view: what needs the user, what runs, else what is ready, else all clear', async () => {
   const { entryView } = await core();
@@ -26,6 +27,14 @@ test('entry view: what needs the user, what runs, else what is ready, else all c
     { name: 'Quill', status: 'All clear', state: 'idle', needs: false, badge: null });
   assert.equal(entryView({ name: 'Quill', settings: { quiet: { from: '11:00', to: '13:00' } } }, { needs: [], moving: [] }, noon).state, 'sleeping');
   assert.equal(entryView(null, null, noon).name, 'Assistant');
+});
+
+test('an open question is counted, never as something that needs the user', async () => {
+  const { entryView } = await core();
+  const profile = { name: 'Quill', settings: { quiet: null } };
+  assert.deepEqual(entryView(profile, { needs: [question], moving: [run] }, noon),
+    { name: 'Quill', status: '1 question, 1 running', state: 'working', needs: false, badge: { n: 1, tone: 'ask', word: 'questions' } });
+  assert.deepEqual(entryView(profile, { needs: [question, ask], moving: [] }, noon).badge, { n: 1, tone: 'wait', word: 'waiting' });
 });
 
 test('Ctrl or Cmd + J, nothing else', async () => {

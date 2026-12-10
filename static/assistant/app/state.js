@@ -7,7 +7,7 @@ import { CHAT_ID, mdText } from "./md.js";
 // How each board kind reads on a card, and the colour of its dot.
 export const KINDS = {
   ask: { label: "needs your OK", tone: "wait" },
-  question: { label: "asks you", tone: "wait" },
+  question: { label: "asks you", tone: "info" },
   proposal: { label: "wants your OK", tone: "wait" },
   failed: { label: "failed", tone: "err" },
   schedule: { label: "schedule failed", tone: "err" },
@@ -147,7 +147,8 @@ export function boardFlash(prev, next) {
 
 export function tagCounts(needs, moving) {
   return {
-    waiting: needs.filter((i) => i.kind !== "unread" && i.kind !== "notice").length,
+    waiting: needs.filter((i) => i.kind !== "unread" && i.kind !== "notice" && i.kind !== "question").length,
+    asked: needs.filter((i) => i.kind === "question").length,
     ready: needs.filter((i) => i.kind === "unread").length,
     running: moving.filter((i) => i.kind === "run" || i.kind === "agents").length,
   };

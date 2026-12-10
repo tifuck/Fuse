@@ -114,7 +114,7 @@ function lists() {
 
 function avatarState(needs, moving) {
   return S.avatarState({
-    flash: app.flash, thinking: running(), waiting: needs.filter((i) => i.kind !== "unread" && i.kind !== "notice").length,
+    flash: app.flash, thinking: running(), waiting: S.tagCounts(needs, moving).waiting,
     moving: moving.length, quiet: app.model.profile.settings && app.model.profile.settings.quiet, now: new Date(),
   });
 }
@@ -147,6 +147,7 @@ function tagsHtml(needs, moving) {
   const c = S.tagCounts(needs, moving);
   let out = "";
   if (c.waiting) out += '<span class="as-tag"><i class="as-dot is-wait"></i>' + c.waiting + " waiting</span>";
+  if (c.asked) out += '<span class="as-tag"><i class="as-dot is-info"></i>' + c.asked + (c.asked === 1 ? " question" : " questions") + "</span>";
   if (c.running) out += '<span class="as-tag"><i class="as-dot is-run"></i>' + c.running + " running</span>";
   if (c.ready && !c.waiting) out += '<span class="as-tag"><i class="as-dot is-ok"></i>' + c.ready + " ready</span>";
   if (app.status === "offline" || app.status === "reconnecting") out += '<span class="as-tag is-off">' + (app.status === "offline" ? "Offline" : "Reconnecting") + "</span>";
