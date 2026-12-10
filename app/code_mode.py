@@ -58,12 +58,14 @@ ERROR_CHARS = 2_000
 # Text the helpers may hand one run (each result is also piped to the
 # worker): 16 whole 2 MB files, or hundreds of ordinary ones.
 RESULT_BUDGET = 32_000_000
-# What a run's value shows the model: each part (a string, or each multi-line
-# text of a returned object) up to PART_CHARS, what one direct read of a file
-# shows, and VALUE_CHARS in all, three such reads. More is cut head and tail
-# where marked, the whole kept for read_result. A code-only agent reads its
-# files through this: at 20,000 for the whole value (until 2026-11-28), reading
-# two source files took four steps, each "No calls" run fetching another slice.
+# What a run's value shows the model: each multi-line text of a returned object
+# up to PART_CHARS, what one direct read of a file shows, and VALUE_CHARS in all,
+# three such reads; any other value (a string, say) up to VALUE_CHARS. More is
+# cut head and tail where marked, the whole kept for read_result. A code-only
+# agent reads its files through this: at 20,000 for the whole value (until
+# 2026-11-28), reading two source files took four steps, each "No calls" run
+# fetching another slice; with a string held to PART_CHARS (until 2026-12-10), a
+# model that joined each batch of notes into one string lost the middle of each.
 PART_CHARS = 50_000
 VALUE_CHARS = 150_000
 # Calls that change something keep their order per host, like direct calls
@@ -342,7 +344,7 @@ SCHEMA = {
             "too. Limits: 500 calls; timeout in ms, default 300000, max 600000 (30 s in an unattended chat), then the "
             "code moves to the background (background: true starts it there once it parses): its result arrives on "
             "its own as a command result, so do not poll it. A value shows up to "
-            f"{PART_CHARS:,} characters of each string or key and {VALUE_CHARS:,} in all; more is cut head and tail, "
+            f"{VALUE_CHARS:,} characters in all and {PART_CHARS:,} of each key; more is cut head and tail, "
             "with a marker naming the missing characters.\n"
             "Example (two searches at once, the file read before its edit, then the test and, where one was asked for, "
             "the commit: sh throws unless its command exits 0, so each runs only if the one before worked):\n"

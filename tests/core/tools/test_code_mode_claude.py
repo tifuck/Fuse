@@ -237,12 +237,19 @@ def test_files_returned_under_a_key_each_come_back_whole_as_direct_reads_did():
     assert len(tool_jobs._code_clip(text)) == len(text)
 
 
+def test_a_batch_joined_into_one_string_comes_back_whole_up_to_the_value_limit():
+    # Three notes joined into one string of 63,000 characters: past one key's limit, within the value's.
+    text, trace = run_code("['a', 'b', 'c'].map((k) => `${k} note\\n`.repeat(3000)).join('\\n')", Runner())
+    assert trace["status"] == "done" and " cut" not in text
+    assert all(text.count(f"{k} note\n") == 3000 for k in "abc")
+
+
 def test_a_cut_marker_names_the_slice_that_gets_exactly_what_is_missing():
-    whole = "".join(f"row {i}\n" for i in range(9000))
-    text, _ = run_code("Array.from({length: 9000}, (_, i) => `row ${i}\\n`).join('')", Runner())
+    whole = "".join(f"row {i}\n" for i in range(20000))
+    text, _ = run_code("Array.from({length: 20000}, (_, i) => `row ${i}\\n`).join('')", Runner())
     start, end, total, a, b = map(int, re.search(
         r"\[… characters (\d+)-(\d+) of (\d+) cut: a variable holding this text has them as \.slice\((\d+), (\d+)\)", text).groups())
-    assert (start, end, total) == (a, b, len(whole)) and len(whole) > code_mode.PART_CHARS
+    assert (start, end, total) == (a, b, len(whole)) and len(whole) > code_mode.VALUE_CHARS
     head, _, rest = text.partition("\n[… characters ")
     tail = rest.partition(" …]\n")[2].split("\n[Fuse:")[0]
     assert head + whole[start:end] + tail == whole
