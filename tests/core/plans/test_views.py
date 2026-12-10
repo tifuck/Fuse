@@ -46,3 +46,13 @@ def test_a_provider_report_meets_fuse_figures_by_model(fresh_db):
     assert row["matched"] and row["input"]["fuse"] == 200_000 and row["input"]["pct"] == -1.7
     assert row["cache_read"]["diff"] == 0 and got["totals"]["cost_usd"]["diff"] == 0.08
     assert json.loads(report["totals"])["cache_read"] is None
+
+
+def test_use_follows_the_range_and_scales_to_a_month(fresh_db):
+    uid, cred = account()
+    catalog.set_account(cred, plan_id=None, price_micros=20_000_000, period_months=1, fuse_only=False)
+    event(uid, cred, 0, 7_000_000)
+    event(uid, cred, -10 * 24 * 60, 50_000_000)
+    week, month = views.page(uid, False, 7), views.page(uid, False, 30)
+    assert week["totals"]["realized_usd"] == 7.0 and month["totals"]["realized_usd"] == 57.0
+    assert week["totals"]["realized_per_dollar"] == 1.522 and month["totals"]["realized_per_dollar"] == 2.892

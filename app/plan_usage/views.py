@@ -121,10 +121,11 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     marks = ",".join("?" * len(ids)) or "NULL"
     account_plans = {int(r["credential_id"]): r for r in db.fetchall(
         f"SELECT * FROM credential_plans WHERE ended_at IS NULL AND credential_id IN ({marks})", tuple(ids))}
-    month_ago = iso(time.time() - MONTH)
     realized = {int(r["credential_id"]): int(r["cost"] or 0) for r in db.fetchall(
         f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost FROM usage_events
-            WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, month_ago))}
+            WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, since))}
+    # Use over the range, scaled to a month to set against monthly cost and capacity.
+    to_month = MONTH / (days * 86400)
     owners = {}
     if is_admin:
         donors = sorted({int(r["donated_by"]) for r in rows if r["donated_by"]})
@@ -205,8 +206,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "windows": windows,
             "month": {
                 "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
-                "value_per_dollar": _ratio(possible, cost), "realized_per_dollar": _ratio(used, cost),
-                "utilization": _ratio(used, possible),
+                "value_per_dollar": _ratio(possible, cost), "realized_per_dollar": _ratio(used * to_month, cost),
+                "utilization": _ratio(used * to_month, possible),
             },
             "offsite_share": _ratio(sum(c["offsite_pct"] for c in own_cycles), moved),
             "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
@@ -257,6 +258,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
 
     priced = [a for a in out_accounts if a["month"]["cost_usd"]]
     both = [a for a in priced if a["month"]["possible_usd"] is not None]
+    measured = [a for a in out_accounts if a["month"]["possible_usd"] is not None]
     cost_all = sum(a["month"]["cost_usd"] for a in priced)
     return {
         "days": days,
@@ -270,7 +272,9 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "possible_usd": round(sum(a["month"]["possible_usd"] for a in both), 2),
             "value_per_dollar": _ratio(sum(a["month"]["possible_usd"] for a in both),
                                        sum(a["month"]["cost_usd"] for a in both)),
-            "realized_per_dollar": _ratio(sum(a["month"]["realized_usd"] or 0 for a in priced), cost_all),
+            "realized_per_dollar": _ratio(sum(a["month"]["realized_usd"] or 0 for a in priced) * to_month, cost_all),
+            "utilization": _ratio(sum(a["month"]["realized_usd"] or 0 for a in measured) * to_month,
+                                  sum(a["month"]["possible_usd"] for a in measured)),
         },
         "catalog": [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
                      "monthly_usd": _usd(catalog.monthly_cost(None, p)), "confirmed": bool(p["confirmed"])}

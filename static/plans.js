@@ -191,7 +191,7 @@
       <div data-pl-ladders></div>
     </section>
     <section class="pl-accounts" aria-labelledby="pl-accounts-title">
-      <header class="pl-head"><h2 id="pl-accounts-title">Accounts</h2><p class="uz-sub">Quota now, what 100% of each window is worth, and the last 30 days</p></header>
+      <header class="pl-head"><h2 id="pl-accounts-title">Accounts</h2><p class="uz-sub">Quota now, what 100% of each window is worth, and use over the chosen range</p></header>
       <div class="pl-cards" data-pl-cards></div>
     </section>
     <section class="uz-panel pl-detail" id="pl-detail" data-pl-detail aria-labelledby="pl-detail-title" hidden></section>`;
@@ -224,13 +224,11 @@
     const t = data.totals || {};
     const accounts = data.accounts;
     const priced = accounts.filter((a) => a.month.cost_usd).length;
-    const both = accounts.filter((a) => num(a.month.possible_usd) !== null);
-    const possible = both.reduce((s, a) => s + a.month.possible_usd, 0);
-    const used = both.reduce((s, a) => s + (a.month.realized_usd || 0), 0);
-    const util = possible ? used / possible : null;
+    const possible = accounts.filter((a) => num(a.month.possible_usd) !== null).reduce((s, a) => s + a.month.possible_usd, 0);
+    const util = num(t.utilization);
     $("[data-pl-stats]").innerHTML =
       stat("Plan cost", priced ? `${money(t.cost_usd)}<small>/mo</small>` : "—", priced ? `${priced} of ${plural(accounts.length, "account")} priced` : "No prices yet") +
-      stat("API value used", money(t.realized_usd), "Last 30 days at API prices") +
+      stat("API value used", money(t.realized_usd), `Last ${data.days} days at API prices`) +
       stat("Value per $1 at full use", times(t.value_per_dollar), t.possible_usd ? `${perMonth(t.possible_usd)} possible` : "Not measured yet") +
       stat("Realized per $1", times(t.realized_per_dollar), "What each $1 bought") +
       stat("Utilization", util === null ? "—" : share(util), util === null ? "Not measured yet" : `of ${perMonth(possible)} possible`);
@@ -394,7 +392,7 @@
       </header>
       <div class="pl-wins">${a.windows.length ? a.windows.map(windowHtml).join("") : '<p class="pl-note">No quota reading yet.</p>'}</div>
       <dl class="pl-month">
-        <div><dt>Used, 30d</dt><dd>${money(m.realized_usd)}</dd></div>
+        <div><dt>Used, ${data.days}d</dt><dd>${money(m.realized_usd)}</dd></div>
         <div><dt>Possible/mo</dt><dd>${money(m.possible_usd)}</dd></div>
         <div><dt>Per $1</dt><dd>${times(m.value_per_dollar)}</dd></div>
         <div><dt>Utilization</dt><dd>${share(m.utilization)}</dd></div>
