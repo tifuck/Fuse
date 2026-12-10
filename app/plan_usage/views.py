@@ -121,8 +121,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     marks = ",".join("?" * len(ids)) or "NULL"
     account_plans = {int(r["credential_id"]): r for r in db.fetchall(
         f"SELECT * FROM credential_plans WHERE ended_at IS NULL AND credential_id IN ({marks})", tuple(ids))}
-    realized = {int(r["credential_id"]): int(r["cost"] or 0) for r in db.fetchall(
-        f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost FROM usage_events
+    realized = {int(r["credential_id"]): r for r in db.fetchall(
+        f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost, MIN(created_at) AS first FROM usage_events
             WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, since))}
     owners = {}
     if is_admin:
@@ -176,9 +176,11 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         plan = plans.get(int(account_plan["plan_id"])) if account_plan is not None and account_plan["plan_id"] else None
         cost = catalog.monthly_cost(account_plan, plan)
         possible = _possible(caps, spans)
-        used = realized.get(cid, 0)
-        # Use over the range as a monthly rate; an account added since counts from then (a day at least).
-        used_month = round(used * MONTH / max(86400, min(days * 86400, time.time() - ts(row["created_at"]))))
+        use = realized.get(cid)
+        used = int(use["cost"] or 0) if use else 0
+        # Use over the range as a monthly rate; an account added (or first used) since counts from then, a day at least.
+        start = min(ts(row["created_at"]), ts(use["first"]) if use else math.inf)
+        used_month = round(used * MONTH / max(86400, min(days * 86400, time.time() - start)))
         moved = sum(c["pct_total"] for c in own_cycles)
         history_key = next((k for k in _LADDER_KEYS if k in caps), next(iter(caps), None))
         out_accounts.append({

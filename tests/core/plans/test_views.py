@@ -57,5 +57,7 @@ def test_use_follows_the_range_and_scales_to_a_month(fresh_db):
     week, month = views.page(uid, False, 7), views.page(uid, False, 30)
     assert week["totals"]["realized_usd"] == 7.0 and month["totals"]["realized_usd"] == 57.0
     assert week["totals"]["realized_per_dollar"] == 1.522 and month["totals"]["realized_per_dollar"] == 2.892
-    db.execute("UPDATE credentials SET created_at=? WHERE id=?", (at(0), cred))
+    db.execute("UPDATE credentials SET created_at=? WHERE id=?", (at(-2 * 24 * 60), cred))
+    assert views.page(uid, False, 7)["totals"]["realized_per_dollar"] == 2.131
+    db.execute("UPDATE credentials SET created_at=? WHERE id=?", (db.now(), cred))
     assert views.page(uid, False, 7)["totals"]["realized_per_dollar"] == 3.551
