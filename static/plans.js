@@ -20,7 +20,8 @@
   const RANGES = [7, 30, 90, 180];
   // The window an account's history follows (app/plan_usage/views.py _LADDER_KEYS).
   const HISTORY_KEYS = ["7d", "5h", "30d", "plan"];
-  const METRICS = [["requests", "Requests"], ["input", "Input"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"], ["cost_usd", "Cost"]];
+  const METRICS = [["requests", "Requests"], ["input", "Input"], ["prompt", "Prompt"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"], ["tokens", "Tokens"], ["cost_usd", "Cost"]];
+  const USAGE_COLUMNS = ["Requests", "Input", "Cache read", "Cache write", "Output", "Cost"];
   const PERIODS = [[1, "Monthly"], [3, "Every 3 months"], [6, "Every 6 months"], [12, "Yearly"]];
   const CONFIDENCE = { high: "good", medium: "", low: "warn" };
   const CYCLES_PREVIEW = 10;
@@ -39,6 +40,7 @@
     metric: "cost",
     editing: 0,
     allCycles: false,
+    fetched: "",
   };
   let data = null;
   let detail = null;
@@ -145,11 +147,12 @@
   async function errorText(r, fallback) {
     try {
       const body = await r.json();
+      if (typeof body.error === "string" && body.error) return body.error;
       if (typeof body.detail === "string") return body.detail;
     } catch (_) {}
     return fallback;
   }
-  async function post(url, body) {
+  async function post(url, body, fallback = "Could not save. Try again.") {
     let r;
     try {
       r = await fetch(url, {
@@ -164,7 +167,7 @@
       location.assign("/login");
       throw new Error("Signed out.");
     }
-    if (!r.ok) throw new Error(await errorText(r, "Could not save. Try again."));
+    if (!r.ok) throw new Error(await errorText(r, fallback));
     return r.json().catch(() => ({}));
   }
 
@@ -731,7 +734,7 @@
       </tr>`;
     const table = models.length
       ? `<div class="pl-scroll"><table class="uz-table pl-models">
-          <thead><tr><th scope="col">Model</th>${METRICS.map(([, l]) => `<th scope="col" class="num">${l}</th>`).join("")}</tr></thead>
+          <thead><tr><th scope="col">Model</th>${USAGE_COLUMNS.map((l) => `<th scope="col" class="num">${l}</th>`).join("")}</tr></thead>
           <tbody>${models.map((m) => row(m, `<span title="${esc(m.model)}">${esc(m.model || "Unknown")}</span>`)).join("")}</tbody>
           ${models.length > 1 ? `<tfoot>${row(t, "Total")}</tfoot>` : ""}
         </table></div>`
@@ -804,40 +807,115 @@
     el.innerHTML = svg + "</svg>";
   }
 
-  /* The provider's own figures beside Fuse's. */
+  /* The provider's own figures beside Fuse's: daily reads from its API in
+     one table, every other report (typed in, or read over a longer range)
+     in a table of its own. */
+  const isDaily = (r) => r.source === "api" && Date.parse(r.end) - Date.parse(r.start) === DAY * 1000;
+  // Daily rows opened, by report id: kept across a reload of the detail.
+  const openDays = new Set();
   function figure(key, v) {
     if (num(v) === null) return "—";
     if (key === "cost_usd") return money(v);
     return key === "requests" ? intFmt.format(v) : compact(v);
   }
+  function deltaText(p) {
+    return `<span class="pl-delta${Math.abs(p) >= 5 ? " is-far" : ""}">${p > 0 && Math.round(p) ? "+" : ""}${pct(p)}</span>`;
+  }
   function deltaCell(key, d) {
     if (!d || (num(d.reported) === null && num(d.fuse) === null)) return '<td class="num"><span class="uz-quiet">—</span></td>';
     const p = num(d.pct);
-    const delta = p === null ? "" : ` · <span class="pl-delta${Math.abs(p) >= 5 ? " is-far" : ""}">${p > 0 && Math.round(p) ? "+" : ""}${pct(p)}</span>`;
     const exact = (v) => (num(v) === null ? "none" : key === "cost_usd" ? money(v) : intFmt.format(v));
-    return `<td class="num" title="Provider ${exact(d.reported)}, Fuse ${exact(d.fuse)}">${num(d.reported) === null ? '<span class="uz-quiet">—</span>' : figure(key, d.reported)}<small>Fuse ${figure(key, d.fuse)}${delta}</small></td>`;
+    return `<td class="num" title="Provider ${exact(d.reported)}, Fuse ${exact(d.fuse)}">${num(d.reported) === null ? '<span class="uz-quiet">—</span>' : figure(key, d.reported)}<small>Fuse ${figure(key, d.fuse)}${p === null ? "" : " · " + deltaText(p)}</small></td>`;
+  }
+  // Why a model row has no partner: the provider listed it and Fuse saw none, or the reverse.
+  function modelNote(m, key) {
+    if (m.matched) return "";
+    const reported = key ? num(m[key]?.reported) !== null : METRICS.some(([k]) => num(m[k]?.reported) !== null);
+    return reported ? "Fuse saw none" : "not in the report";
+  }
+  // Fuse's count as a percent of the provider's; null when the provider gave none.
+  function through(d) {
+    const fuse = num(d?.fuse);
+    const reported = num(d?.reported);
+    return fuse === null || !reported ? null : (fuse * 100) / reported;
+  }
+  function percentText(p) {
+    if (p === null) return "—";
+    if (p > 0 && p < 0.05) return "<0.1%";
+    return (p && p < 10 ? p.toFixed(1) : Math.round(p)) + "%";
+  }
+  function dailySummary(days) {
+    const counted = days.filter((r) => through(r.totals?.tokens) !== null);
+    if (!counted.length) return "The provider gave no token counts for these days.";
+    const fuse = counted.reduce((s, r) => s + num(r.totals.tokens.fuse), 0);
+    const reported = counted.reduce((s, r) => s + num(r.totals.tokens.reported), 0);
+    const p = (fuse * 100) / reported;
+    let span = counted.length === days.length ? `Over these ${plural(days.length, "day")}` : `Over the ${plural(counted.length, "day")} the provider counted`;
+    if (days.length === 1) span = `On ${dayLabel(days[0].start)}`;
+    if (p > 105) return `${span}, Fuse counted ${percentText(p - 100)} more tokens than the provider.`;
+    return `${span}, ${percentText(p)} of the tokens the provider counted went through Fuse.`;
+  }
+  function dayRow(r) {
+    const t = r.totals || {};
+    const p = through(t.tokens);
+    const flag = p === null ? "" : p < 95 ? "used elsewhere" : p > 105 ? "Fuse counted more" : "";
+    const open = openDays.has(r.id);
+    const models = (r.models || [])
+      .map((m) => {
+        const d = m.tokens || {};
+        const note = modelNote(m, "tokens");
+        return `<tr><th scope="row" class="pl-cell-name"><span title="${esc(m.model)}">${esc(m.model)}</span>${note ? `<small>${note}</small>` : ""}</th>
+          <td class="num">${figure("tokens", d.reported)}</td>
+          <td class="num">${figure("tokens", d.fuse)}</td>
+          <td class="num">${num(d.pct) === null ? '<span class="uz-quiet">—</span>' : deltaText(num(d.pct))}</td></tr>`;
+      })
+      .join("");
+    return `<tr class="uz-row pl-day${open ? " is-open" : ""}">
+        <th scope="row"><button type="button" class="uz-row-toggle" data-pl-day="${r.id}" aria-expanded="${open}" aria-controls="pl-day-${r.id}">
+          <svg class="uz-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          ${esc(dayLabel(r.start))}</button></th>
+        ${deltaCell("requests", t.requests)}
+        ${deltaCell("tokens", t.tokens)}
+        <td class="num"><span class="${flag ? "pl-flag" : ""}">${percentText(p)}</span>${flag ? `<small>${flag}</small>` : ""}</td>
+      </tr>
+      <tr class="pl-day-models" id="pl-day-${r.id}"${open ? "" : " hidden"}><td colspan="4"><div class="pl-day-body">
+        ${models
+          ? `<table class="uz-table"><thead><tr><th scope="col">Model</th><th scope="col" class="num">Provider tokens</th><th scope="col" class="num">Fuse tokens</th><th scope="col" class="num">Delta</th></tr></thead><tbody>${models}</tbody></table>`
+          : '<p class="uz-quiet">No figures per model for this day.</p>'}
+      </div></td></tr>`;
+  }
+  function dailyCheck(days) {
+    return `<article class="pl-report" aria-labelledby="pl-days-title">
+      <div class="pl-report-head"><h4 id="pl-days-title">Daily check</h4><span class="uz-badge">From the provider</span></div>
+      <p class="pl-summary">${esc(dailySummary(days))}</p>
+      <div class="pl-scroll"><table class="uz-table pl-compare pl-days">
+        <thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Through Fuse</th></tr></thead>
+        <tbody>${days.map(dayRow).join("")}</tbody>
+      </table></div>
+    </article>`;
   }
   function reportHtml(r, canEdit) {
-    const rows = [{ name: "Totals", cells: r.totals, note: "" }].concat(
-      (r.models || []).map((m) => {
-        const onlyFuse = !m.matched && METRICS.every(([k]) => num(m[k]?.reported) === null);
-        return { name: m.model, cells: m, note: m.matched ? "" : onlyFuse ? "not in the report" : "Fuse saw none" };
-      })
-    );
+    const rows = [{ name: "Totals", cells: r.totals, note: "" }].concat((r.models || []).map((m) => ({ name: m.model, cells: m, note: modelNote(m) })));
+    // Only the figures the provider gave: an API read gives a few, a typed-in report what was typed.
+    const shown = METRICS.filter(([k]) => rows.some((row) => num(row.cells[k]?.reported) !== null));
     const body = rows
-      .map((row) => `<tr${row.name === "Totals" ? ' class="pl-total"' : ""}><th scope="row" class="pl-cell-name"><span title="${esc(row.name)}">${esc(row.name)}</span>${row.note ? `<small>${esc(row.note)}</small>` : ""}</th>${METRICS.map(([k]) => deltaCell(k, row.cells[k])).join("")}</tr>`)
+      .map((row) => `<tr${row.name === "Totals" ? ' class="pl-total"' : ""}><th scope="row" class="pl-cell-name"><span title="${esc(row.name)}">${esc(row.name)}</span>${row.note ? `<small>${esc(row.note)}</small>` : ""}</th>${shown.map(([k]) => deltaCell(k, row.cells[k])).join("")}</tr>`)
       .join("");
-    return `<article class="pl-report" aria-label="${esc(`Provider figures ${dayLabel(r.start)} to ${dayLabel(lastDay(r.end))}`)}">
+    const range = `${dayLabel(r.start)} – ${dayLabel(lastDay(r.end))}`;
+    return `<article class="pl-report" aria-label="${esc(`Provider figures ${range}`)}">
       <div class="pl-report-head">
-        <h4>${esc(dayLabel(r.start))} – ${esc(dayLabel(lastDay(r.end)))}</h4>
+        <h4>${esc(range)}</h4>
+        <span class="uz-badge">${r.source === "api" ? "From the provider" : "Typed in"}</span>
         <span class="uz-sub">added ${esc(when(r.created_at, { month: "short", day: "numeric" }))}</span>
         ${canEdit ? `<button type="button" class="btn ghost sm" data-pl-delete-report="${r.id}">Delete</button>` : ""}
       </div>
       <p class="pl-msg" role="alert" data-pl-msg></p>
-      <div class="pl-scroll"><table class="uz-table pl-compare">
-        <thead><tr><th scope="col">Model</th>${METRICS.map(([, l]) => `<th scope="col" class="num">${l}</th>`).join("")}</tr></thead>
-        <tbody>${body}</tbody>
-      </table></div>
+      ${shown.length
+        ? `<div class="pl-scroll"><table class="uz-table pl-compare">
+            <thead><tr><th scope="col">Model</th>${shown.map(([, l]) => `<th scope="col" class="num">${l}</th>`).join("")}</tr></thead>
+            <tbody>${body}</tbody>
+          </table></div>`
+        : '<p class="uz-quiet">This report has no figures.</p>'}
     </article>`;
   }
   function figuresGrid() {
@@ -854,6 +932,7 @@
     return `<form class="pl-report-form" data-pl-report aria-labelledby="pl-report-title">
       <h4 id="pl-report-title">Add provider figures</h4>
       <p class="uz-sub">Copy them from the provider's usage page for the same days. Leave out what it does not show.</p>
+      <p class="pl-hint">Input is input without cache reads; Prompt is all input, cache reads included; Tokens is the total.</p>
       <div class="pl-dates">
         <label>From<input type="date" name="start" value="${esc(detail.start.slice(0, 10))}" required></label>
         <label>To<input type="date" name="end" value="${esc(lastDay(detail.end))}" required></label>
@@ -867,14 +946,51 @@
   }
   function compareBlock(canEdit) {
     const reports = detail.reports || [];
-    const list = reports.length
-      ? `<p class="uz-note">Each cell is the provider's figure, then Fuse's and how far Fuse is off. Gaps of 5% or more are marked.</p>${reports.map((r) => reportHtml(r, canEdit)).join("")}`
-      : '<p class="uz-empty">No provider figures yet. Add them to check Fuse\'s counts against the provider\'s.</p>';
+    const days = reports.filter(isDaily).sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
+    const others = reports.filter((r) => !isDaily(r));
+    const fetchable = canEdit && detail.fetchable;
+    const done = state.fetched;
+    state.fetched = "";
+    let body = '<p class="uz-note">Each cell is the provider\'s figure, then Fuse\'s and how far Fuse is off. Gaps of 5% or more are marked.</p>';
+    if (days.length) body += dailyCheck(days);
+    body += others.map((r) => reportHtml(r, canEdit)).join("");
+    if (!reports.length) {
+      body = `<p class="uz-empty">No provider figures yet. ${fetchable ? "Fetch them from the provider, or add them by hand." : "Add them to check Fuse's counts against the provider's."}</p>`;
+    }
     return `<section class="pl-block" aria-labelledby="pl-compare-title">
-      <div class="pl-block-head"><div><h3 id="pl-compare-title">Compare with the provider</h3><p class="uz-sub">The provider's usage page next to Fuse's count for the same days</p></div></div>
-      ${list}
+      <div class="pl-block-head">
+        <div><h3 id="pl-compare-title">Compare with the provider</h3><p class="uz-sub">The provider's usage page next to Fuse's count for the same days</p></div>
+        ${fetchable ? '<div class="pl-actions"><button type="button" class="btn ghost sm" data-pl-fetch>Fetch from the provider</button></div>' : ""}
+      </div>
+      <p class="pl-msg" role="alert" data-pl-fetch-msg></p>
+      <p class="pl-done" role="status">${esc(done || "")}</p>
+      ${body}
       ${canEdit ? reportForm() : ""}
     </section>`;
+  }
+  // Reads the provider's figures for the From/To days shown above, saved as a report.
+  async function fetchReport(btn) {
+    const msg = $("[data-pl-fetch-msg]");
+    const dates = $("[data-pl-dates]");
+    const start = dates.elements.namedItem("start").value || detail.start.slice(0, 10);
+    const end = dates.elements.namedItem("end").value || lastDay(detail.end);
+    msg.textContent = "";
+    if (start > end) {
+      msg.textContent = "Pick a start day on or before the end day.";
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "Reading…";
+    try {
+      await post(`/plans/account/${state.account}/reports/fetch`, { start, end }, "Could not read the provider. Try again.");
+      state.fetched = `Read the provider's figures for ${dayLabel(start)} to ${dayLabel(end)}.`;
+      await loadDetail();
+      $("[data-pl-fetch]")?.focus({ preventScroll: true });
+    } catch (err) {
+      msg.textContent = err.message;
+      btn.disabled = false;
+      btn.textContent = "Fetch from the provider";
+    }
   }
   function reportBody(form) {
     const figures = (box) =>
@@ -1008,6 +1124,15 @@
       b.closest("[data-pl-fig]").remove();
       $("[data-pl-add-model]")?.focus();
     } else if (ds.plDeleteReport) deleteReport(b);
+    else if ("plFetch" in ds) fetchReport(b);
+    else if (ds.plDay) {
+      const id = Number(ds.plDay);
+      const open = !openDays.has(id);
+      open ? openDays.add(id) : openDays.delete(id);
+      b.setAttribute("aria-expanded", open ? "true" : "false");
+      b.closest("tr").classList.toggle("is-open", open);
+      root.querySelector(`#pl-day-${id}`).hidden = !open;
+    }
   });
   root.addEventListener("submit", (e) => {
     const form = e.target;

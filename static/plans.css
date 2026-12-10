@@ -124,6 +124,16 @@
 .pl-models tfoot td { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 600; }
 .pl-compare .pl-total th, .pl-compare .pl-total td { font-weight: 600; }
 .pl-delta.is-far { color: var(--uz-warn); font-weight: 600; }
+.pl-summary { font-size: var(--fs-md); }
+.pl-done { color: var(--uz-good); font-size: var(--fs-sm); }
+.pl-done:empty { display: none; }
+.pl-report-head .uz-badge { font-weight: 500; }
+
+/* Daily check: a day opens to its models. */
+.pl-days .uz-row-toggle { font-weight: 500; white-space: nowrap; }
+.pl .pl-day.is-open > * { border-bottom-color: transparent; }
+.pl .pl-day-models > td { padding: 0 0 0.75rem; white-space: normal; }
+.pl-day-body { margin-left: 1.35rem; padding: 0.35rem 0.8rem; border-radius: var(--radius-md); background: var(--uz-track); }
 
 /* —— Provider figures —— */
 .pl-report { display: flex; flex-direction: column; gap: 0.6rem; }
@@ -135,7 +145,8 @@
 .pl-fig legend { margin-bottom: 0.45rem; padding: 0; color: var(--mist); font-size: var(--fs-sm); font-weight: 600; }
 .pl-fig-models { display: flex; flex-direction: column; gap: 0.9rem; }
 .pl-fig-models .pl-fig { padding-top: 0.9rem; border-top: 1px solid var(--line); }
-.pl-fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: 0.5rem; }
+/* At most four figures a row, at least 7rem each. */
+.pl-fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 7rem), (100% - 1.5rem) / 4), 1fr)); gap: 0.5rem; }
 .pl-fig-model { display: flex; align-items: flex-end; gap: 0.5rem; }
 .pl-fig-model label { flex: 1; min-width: 0; }
 
@@ -158,10 +169,10 @@
 }
 /* Phones and touch screens: every control is at least 44px tall. */
 @container page (max-width: 46rem) {
-  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button { min-height: 2.75rem; }
+  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button, .pl .uz-row-toggle { min-height: 2.75rem; }
   .pl-pick { min-height: 2.75rem; }
 }
 @media (pointer: coarse), (max-width: 46rem) {
-  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button { min-height: 2.75rem; }
+  .pl .uz-seg, .pl .btn.sm, .pl :is(.pl-edit, .pl-dates, .pl-fig) :is(input:not([type="checkbox"]), select), .pl .uz-seg button, .pl .uz-row-toggle { min-height: 2.75rem; }
   .pl-pick, .pl label.check { min-height: 2.75rem; }
 }
