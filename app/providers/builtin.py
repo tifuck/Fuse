@@ -118,7 +118,8 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         id="ollama", label="Ollama Cloud", type_label="Ollama Cloud", builder="ollama:OllamaSource",
         error_label="Ollama Cloud", efforts=_model_efforts("ollama"), personal=True,
         key=OLLAMA_KEY, user_catalog=_fn("ollama", "user_catalog"), group="api_key", site=True,
-        # Ollama Cloud sells plans with usage limits, not per-token billing.
+        # Ollama Cloud meters usage at per-token rates and draws it from a
+        # plan's monthly usage credits first (ollama.com/pricing).
         billing="subscription",
         catalog_state=True,
         title="Ollama Cloud", context_window=128_000, aliases=("ollama",),
