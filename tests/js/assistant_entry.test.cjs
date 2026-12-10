@@ -17,7 +17,7 @@ test('entry view: what needs the user, what runs, else what is ready, else all c
   const { entryView } = await core();
   const profile = { name: 'Quill', settings: { quiet: null } };
   assert.deepEqual(entryView(profile, { needs: [ask, failed, unread], moving: [run, run, run, command] }, noon),
-    { name: 'Quill', status: '2 need you, 3 running', state: 'needs', needs: true, badge: { n: 2, tone: 'wait', word: 'waiting' } });
+    { name: 'Quill', status: '1 needs you, 1 failed, 3 running', state: 'needs', needs: true, badge: { n: 1, tone: 'wait', word: 'waiting' } });
   assert.deepEqual(entryView(profile, { needs: [ask], moving: [] }, noon).status, '1 needs you');
   assert.deepEqual(entryView(profile, { needs: [unread], moving: [run] }, noon),
     { name: 'Quill', status: '1 running', state: 'working', needs: false, badge: { n: 1, tone: 'run', word: 'running' } });
@@ -35,6 +35,13 @@ test('an open question is counted, never as something that needs the user', asyn
   assert.deepEqual(entryView(profile, { needs: [question], moving: [run] }, noon),
     { name: 'Quill', status: '1 question, 1 running', state: 'working', needs: false, badge: { n: 1, tone: 'ask', word: 'questions' } });
   assert.deepEqual(entryView(profile, { needs: [question, ask], moving: [] }, noon).badge, { n: 1, tone: 'wait', word: 'waiting' });
+});
+
+test('a failure is red, not something waiting on the user', async () => {
+  const { entryView } = await core();
+  const profile = { name: 'Quill', settings: { quiet: null } };
+  assert.deepEqual(entryView(profile, { needs: [failed, question], moving: [] }, noon),
+    { name: 'Quill', status: '1 failed, 1 question', state: 'error', needs: false, badge: { n: 1, tone: 'fail', word: 'failed' } });
 });
 
 test('Ctrl or Cmd + J, nothing else', async () => {

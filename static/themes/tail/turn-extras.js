@@ -30,7 +30,7 @@ export function create(deps) {
       '<span class="chat-next-mark" aria-hidden="true">?</span>' +
       `<div class="chat-next-body"><p class="chat-next-head">${esc(question.question)}</p><div class="chat-next-list">` +
       items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
-      "</div></div></div>";
+      '</div><button type="button" class="chat-next-dismiss" data-attn-dismiss="question" hidden>Dismiss question</button></div></div>';
   }
 
   // An earlier reply's question, once the chat moved on.

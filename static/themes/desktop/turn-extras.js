@@ -33,7 +33,7 @@ export function create(deps) {
     const head = question ? esc(question.question) : `Next step${items.length > 1 ? "s" : ""}`;
     return `<div class="chat-next${question ? " is-question" : ""}" role="group" aria-label="${question ? head : "Suggested next steps"}" data-recap-next><p class="chat-next-head">${head}</p><div class="chat-next-list">` +
       items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
-      "</div></div>";
+      "</div>" + (question ? '<button type="button" class="chat-next-dismiss" data-attn-dismiss="question" hidden>Dismiss question</button>' : "") + "</div>";
   }
 
   // An earlier reply's question, once the chat moved on.

@@ -32,6 +32,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     font: 700 9px/14px var(--sans, system-ui, sans-serif); text-align: center; font-variant-numeric: tabular-nums;
   }
   & .dk-assistant-badge[data-tone="wait"] { background: var(--dk-warn); }
+  & .dk-assistant-badge[data-tone="fail"] { background: #ff6b6b; }
   & .dk-assistant-head.is-needs { border-color: color-mix(in srgb, var(--dk-warn) 60%, transparent); }
   & :is(.dk-assistant, .dk-assistant-head):focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
   @media (pointer: coarse) {

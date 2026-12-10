@@ -139,6 +139,17 @@ CREATE TABLE `assistant_profiles` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `attention_acks` (
+  `user_id` bigint(20) NOT NULL,
+  `ack` varchar(255) NOT NULL,
+  `until` varchar(32) DEFAULT NULL,
+  `created_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`user_id`,`ack`),
+  CONSTRAINT `attention_acks_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_commands` (
   `user_id` bigint(20) NOT NULL,
   `command_id` varchar(128) NOT NULL,

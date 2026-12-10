@@ -33,7 +33,11 @@ function headline(item) {
   const d = esc(item.detail || "");
   switch (item.kind) {
     case "ask": return '<p class="as-ct">' + t + ' wants to run</p>' + (d ? '<code class="as-cmd">' + d + "</code>" : "");
-    case "failed": return '<p class="as-ct">' + t + (item.detail === "Interrupted" ? " was interrupted" : " failed") + "</p>";
+    case "failed": {
+      const cut = (item.actions || []).includes("resume");
+      const why = d && item.detail !== "Interrupted" && item.detail !== "Failed" ? '<p class="as-cd is-clamp">' + d + "</p>" : "";
+      return '<p class="as-ct">' + t + (cut ? " was interrupted" : " failed") + "</p>" + why;
+    }
     case "schedule": return '<p class="as-ct">Schedule ' + t + " failed</p>" + (d ? '<p class="as-cd">' + d + "</p>" : "");
     case "unread": return '<p class="as-ct">' + t + " finished</p>";
     case "held": return '<p class="as-ct">' + t + '</p><p class="as-cd">' + d + "</p>";

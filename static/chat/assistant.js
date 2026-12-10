@@ -4,10 +4,12 @@
 // them (assistantRowHtml, assistantHeadHtml) and keeps data-assistant-entry.
 // GET /assistant/state fills them once; the socket's assistant.board and
 // assistant.updated (sync/stream.js) keep them live. Ctrl/Cmd+J opens the
-// assistant.
+// assistant. A failed turn's error and a chat's closing question carry a
+// Dismiss ([data-attn-dismiss]) shown while the board lists that item for
+// the open chat; it clears the item for good, on every device.
 import { ASSISTANT_PATH, FROM_KEY, entryView, isAssistantKey } from './assistant-core.js';
 
-export function createAssistantEntry({ net, ui }) {
+export function createAssistantEntry({ net, ui, state }) {
   let profile = null;
   let board = null;
   let draw = null;
@@ -33,6 +35,32 @@ export function createAssistantEntry({ net, ui }) {
     }
   }
 
+  function openItem(kind) {
+    const id = state?.currentId;
+    return (id && (board?.needs || []).find((i) => i.kind === kind && i.public_id === String(id))) || null;
+  }
+
+  function syncDismiss() {
+    document.querySelectorAll("[data-attn-dismiss]").forEach((btn) => {
+      const hide = !openItem(btn.dataset.attnDismiss);
+      if (btn.hidden !== hide) btn.hidden = hide;
+    });
+  }
+
+  async function dismiss(btn) {
+    const item = openItem(btn.dataset.attnDismiss);
+    if (!item) return;
+    btn.hidden = true;
+    try {
+      if (item.kind === "question") await net.api("/assistant/questions/" + encodeURIComponent(item.public_id) + "/dismiss", { method: "POST" });
+      else await net.api("/assistant/acks", { method: "POST", body: JSON.stringify({ ack: item.ack }) });
+      board = { ...board, needs: board.needs.filter((i) => i !== item) };
+      paint();
+    } catch (_) {
+      btn.hidden = false;
+    }
+  }
+
   function leave() {
     try { sessionStorage.setItem(FROM_KEY, location.pathname + location.search); } catch (_) {}
   }
@@ -45,6 +73,7 @@ export function createAssistantEntry({ net, ui }) {
       document.dispatchEvent(new CustomEvent("fuse:assistant-profile", { detail: profile }));
     } else return;
     paint();
+    syncDismiss();
   }
 
   async function start() {
@@ -56,7 +85,18 @@ export function createAssistantEntry({ net, ui }) {
     });
     document.addEventListener("click", (event) => {
       if (event.target.closest?.("[data-assistant-entry]")) leave();
+      const btn = event.target.closest?.("[data-attn-dismiss]");
+      if (btn) {
+        event.preventDefault();
+        dismiss(btn);
+      }
     });
+    // The views redraw a reply's error and question as they please: show
+    // each new Dismiss as the board says.
+    let queued = 0;
+    new MutationObserver(() => {
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; syncDismiss(); });
+    }).observe(document.body, { childList: true, subtree: true });
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.repeat || !isAssistantKey(event)) return;
       event.preventDefault();
@@ -70,6 +110,7 @@ export function createAssistantEntry({ net, ui }) {
       board = board || state.board;
       draw = avatar.render;
       paint();
+      syncDismiss();
       // Quiet hours start and end on the clock.
       setInterval(paint, 60000);
     } catch (_) {}

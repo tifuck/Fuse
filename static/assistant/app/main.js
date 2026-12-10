@@ -13,9 +13,7 @@ import { ICONS, waitingCard, workRow } from "./cards.js";
 import { buzz, createToast, fitViewport, holdable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
-const SNOOZE = "fuse.assistant.snoozed.v1";
 const SETTLED = "fuse.assistant.settled.v1";
-const LATER_MS = 2 * 3600 * 1000;
 const BRIEF_WAIT_MS = 15000;
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
@@ -43,18 +41,12 @@ const store = {
 const app = {
   model: S.initialModel(config),
   brief: { text: null, pending: true, loaded: false, since: Date.now() },
-  snoozed: prune(store.get(SNOOZE, {})),
   settled: store.get(SETTLED, {}),
   flash: null,
   status: "connecting",
   removed: new Map(),
   items: new Map(),
 };
-
-function prune(map) {
-  const now = Date.now();
-  return Object.fromEntries(Object.entries(map || {}).filter(([, until]) => until > now));
-}
 
 // ---- shell ----------------------------------------------------------------
 
@@ -105,8 +97,7 @@ function hidden(key) {
 }
 
 function lists() {
-  const now = Date.now();
-  const needs = [...S.threadNeeds(messages(), app.settled), ...S.visibleNeeds(app.model.board.needs, app.snoozed, now)]
+  const needs = [...S.threadNeeds(messages(), app.settled), ...S.visibleNeeds(app.model.board.needs)]
     .filter((i) => !hidden(S.itemKey(i)));
   const moving = (app.model.board.moving || []).filter((i) => !hidden(S.itemKey(i)));
   return { needs, moving };
@@ -114,7 +105,7 @@ function lists() {
 
 function avatarState(needs, moving) {
   return S.avatarState({
-    flash: app.flash, thinking: running(), waiting: S.tagCounts(needs, moving).waiting,
+    flash: app.flash, thinking: running(), waiting: S.tagCounts(needs, moving).waiting, failed: S.tagCounts(needs, moving).failed,
     moving: moving.length, quiet: app.model.profile.settings && app.model.profile.settings.quiet, now: new Date(),
   });
 }
@@ -147,6 +138,7 @@ function tagsHtml(needs, moving) {
   const c = S.tagCounts(needs, moving);
   let out = "";
   if (c.waiting) out += '<span class="as-tag"><i class="as-dot is-wait"></i>' + c.waiting + " waiting</span>";
+  if (c.failed) out += '<span class="as-tag"><i class="as-dot is-err"></i>' + c.failed + " failed</span>";
   if (c.asked) out += '<span class="as-tag"><i class="as-dot is-info"></i>' + c.asked + (c.asked === 1 ? " question" : " questions") + "</span>";
   if (c.running) out += '<span class="as-tag"><i class="as-dot is-run"></i>' + c.running + " running</span>";
   if (c.ready && !c.waiting) out += '<span class="as-tag"><i class="as-dot is-ok"></i>' + c.ready + " ready</span>";
@@ -405,15 +397,18 @@ function collapse(key) {
 
 async function act(action, key, btn) {
   const entry = key && app.items.get(key);
-  if (action === "later" && entry) {
-    app.snoozed[key] = Date.now() + LATER_MS;
-    store.set(SNOOZE, app.snoozed);
+  if (action === "later" && entry && entry.item && entry.item.ack) {
+    const ack = entry.item.ack;
+    try {
+      await api("/assistant/acks", { method: "POST", body: { ack, later: true } });
+    } catch (error) {
+      return toast(error.message);
+    }
     buzz(8);
     collapse(key);
     toast("Back in 2 hours", { label: "Undo", run: () => {
-      delete app.snoozed[key];
       app.removed.delete(key);
-      store.set(SNOOZE, app.snoozed);
+      api("/assistant/acks", { method: "POST", body: { ack, undo: true } }).then(() => scheduleBoard(300), (error) => toast(error.message));
       paint();
     } });
     return;

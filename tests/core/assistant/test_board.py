@@ -72,9 +72,10 @@ def test_each_signal_appears_in_board_order(adb):
     ask = needs[0]
     assert ask == {"kind": "ask", "thread_id": asked, "public_id": asked_public,
                    "project": {"id": project, "name": "api"}, "title": "asks", "detail": "make deploy",
-                   "at": "2026-11-01T00:00:00Z", "actions": ["allow", "deny", "open"], "ref": ask_id}
-    assert needs[1]["ref"] == run_id and needs[1]["actions"] == ["open"]
-    assert needs[2]["ref"] == schedule and needs[2]["detail"] == "boom"
+                   "at": "2026-11-01T00:00:00Z", "actions": ["allow", "deny", "open"], "ref": ask_id,
+                   "ack": f"ask:{ask_id}"}
+    assert needs[1]["ref"] == run_id and needs[1]["actions"] == ["dismiss", "open"] and needs[1]["detail"] == "Failed"
+    assert needs[2]["ref"] == schedule and needs[2]["detail"] == "boom" and needs[2]["actions"] == ["dismiss"]
     assert needs[4]["ref"] == notice["id"] and needs[4]["thread_id"] is None and needs[4]["actions"] == ["dismiss"]
     assert needs[5]["detail"] == "2 queued messages on hold"
 
@@ -155,3 +156,39 @@ def test_only_a_turn_that_ended_on_ask_user_has_a_question():
     # A call run_code made under it does not count as the last step.
     assert chat_questions.question_of({"tools": [ask, {"name": "read_file", "status": "done", "parent": "x"}]})
     assert chat_questions.question_of({"tools": []}) is None
+
+
+def test_a_failure_shows_its_error_until_dismissed_and_later_hides_any_item_for_a_while(adb):
+    uid = quick_user()
+    failed, _ = _thread(uid, "broke")
+    asked, _ = _thread(uid, "asks")
+    run_id = _run(uid, failed, "failed", "2026-11-02T00:00:00Z")
+    db.execute("UPDATE chat_runs SET message=? WHERE id=?",
+               ('{"error": "Provider error 529: overloaded (token: notarealvalue)"}', run_id))
+    ask_id = _ask(uid, asked, "2026-11-01T00:00:00Z")
+
+    needs = assistant.board(uid)["needs"]
+    assert needs[1]["detail"].startswith("Provider error 529: overloaded") and "notarealvalue" not in needs[1]["detail"]
+
+    assistant.acknowledge(uid, f"ask:{ask_id}", later=True)
+    assistant.acknowledge(uid, f"failed:{run_id}")
+    assert assistant.board(uid)["needs"] == []
+    db.execute("UPDATE attention_acks SET until='2000-01-01T00:00:00Z' WHERE ack=?", (f"ask:{ask_id}",))
+    assert [i["kind"] for i in assistant.board(uid)["needs"]] == ["ask"]
+    assistant.acknowledge(uid, f"failed:{run_id}", undo=True)
+    assert [i["kind"] for i in assistant.board(uid)["needs"]] == ["ask", "failed"]
+    # A new failure in the same chat is a new item.
+    _run(uid, failed, "failed", "2026-11-03T00:00:00Z")
+    assistant.acknowledge(uid, f"failed:{run_id}")
+    assert [i["kind"] for i in assistant.board(uid)["needs"]] == ["ask", "failed"]
+
+
+def test_only_failures_can_be_dismissed_for_good(adb):
+    uid = quick_user()
+    for bad in ("ask:x", "nope:x", "failed", None, "failed:" + "x" * 300):
+        try:
+            assistant.acknowledge(uid, bad)
+        except assistant.AssistantError:
+            continue
+        raise AssertionError(bad)
+    assistant.acknowledge(uid, "ask:x", later=True)

@@ -95,6 +95,7 @@ export function actionRequest(item, action) {
   if (action === "resume" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/resume", body: null };
   if (action === "stop" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/cancel", body: null };
   if (action === "dismiss" && item.fromChat && item.public_id) return { url: "/assistant/questions/" + enc(item.public_id) + "/dismiss", body: null };
+  if (action === "dismiss" && (item.kind === "failed" || item.kind === "schedule") && item.ack) return { url: "/assistant/acks", body: { ack: item.ack } };
   if (action === "dismiss" && item.ref != null) return { url: "/chat/notices/" + enc(item.ref) + "/dismiss", body: null };
   return null;
 }
@@ -109,8 +110,8 @@ export function chatQuestion(item) {
   return { ...item, fromChat: true, question: { id: item.public_id, question: item.detail, options: item.options || [], chat: item.public_id } };
 }
 
-export function visibleNeeds(needs, snoozed, now) {
-  return (needs || []).filter((item) => !(snoozed[itemKey(item)] > now)).map(chatQuestion);
+export function visibleNeeds(needs) {
+  return (needs || []).map(chatQuestion);
 }
 
 export function inQuiet(quiet, date) {
@@ -124,15 +125,19 @@ export function inQuiet(quiet, date) {
 }
 
 // idle | thinking | working | needs | done | error | sleeping.
-export function avatarState({ flash, thinking, waiting, moving, quiet, now }) {
+export function avatarState({ flash, thinking, waiting, failed, moving, quiet, now }) {
   if (flash) return flash;
   if (thinking) return "thinking";
   if (waiting > 0) return "needs";
+  if (failed > 0) return "error";
   if (inQuiet(quiet, now)) return "sleeping";
   if (moving > 0) return "working";
   return "idle";
 }
 
+// What the counts mean: waiting is what blocks work until the user acts
+// (asks, held messages); failed is a failure not yet dismissed; asked is
+// a chat's closing question; none of the others is counted as needing the user.
 // The flash a board change earns: error when a failure appeared, done when
 // work in motion finished without one.
 export function boardFlash(prev, next) {
@@ -147,7 +152,8 @@ export function boardFlash(prev, next) {
 
 export function tagCounts(needs, moving) {
   return {
-    waiting: needs.filter((i) => i.kind !== "unread" && i.kind !== "notice" && i.kind !== "question").length,
+    waiting: needs.filter((i) => i.kind === "ask" || i.kind === "held").length,
+    failed: needs.filter((i) => i.kind === "failed" || i.kind === "schedule").length,
     asked: needs.filter((i) => i.kind === "question").length,
     ready: needs.filter((i) => i.kind === "unread").length,
     running: moving.filter((i) => i.kind === "run" || i.kind === "agents").length,

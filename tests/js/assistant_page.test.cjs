@@ -35,7 +35,7 @@ test('markdown renders blocks the replies use', async () => {
 const board = {
   needs: [
     { kind: 'ask', public_id: 'Ask12345', title: 'pg-api', detail: 'rm -rf /var/log/old', ref: 'ask1', actions: ['allow', 'deny', 'open'], at: '2026-11-29T10:00:00Z' },
-    { kind: 'failed', public_id: 'Fail1234', title: 'hako', detail: 'Interrupted', ref: 'run9', actions: ['resume', 'open'], at: '2026-11-29T09:00:00Z' },
+    { kind: 'failed', public_id: 'Fail1234', title: 'hako', detail: 'Interrupted', ref: 'run9', ack: 'failed:run9', actions: ['resume', 'dismiss', 'open'], at: '2026-11-29T09:00:00Z' },
     { kind: 'unread', public_id: 'Done1234', title: 'gnome [topbar]', detail: 'Finished', ref: null, actions: ['open'], at: '' },
     { kind: 'held', public_id: 'Held1234', title: 'q', detail: '1 queued', ref: null, actions: ['send', 'open'], at: '' },
     { kind: 'notice', public_id: null, title: 'Fuse was updated', detail: '', ref: 3, actions: ['dismiss'], at: '' },
@@ -48,7 +48,7 @@ test('card actions: destructive allow and stop hold to confirm; held opens; requ
   const [ask, failed, , held, notice] = board.needs;
   assert.deepEqual(cardActions(ask).map((a) => [a.id, Boolean(a.hold)]), [['allow', true], ['deny', false]]);
   assert.equal(cardActions({ ...ask, detail: 'ls -la' })[0].hold, false);
-  assert.deepEqual(cardActions(failed).map((a) => a.id), ['resume']);
+  assert.deepEqual(cardActions(failed).map((a) => a.id), ['resume', 'dismiss']);
   assert.deepEqual(cardActions(held).map((a) => a.id), ['open']);
   assert.deepEqual(cardActions(board.moving[0]), [{ id: 'stop', label: 'Stop', hold: true }]);
   assert.deepEqual(cardActions(board.needs[2]).map((a) => a.id), ['open']);
@@ -56,6 +56,7 @@ test('card actions: destructive allow and stop hold to confirm; held opens; requ
   assert.deepEqual(actionRequest(failed, 'resume'), { url: '/chat/runs/run9/resume', body: null });
   assert.deepEqual(actionRequest(board.moving[0], 'stop'), { url: '/chat/runs/r1/cancel', body: null });
   assert.deepEqual(actionRequest(notice, 'dismiss'), { url: '/chat/notices/3/dismiss', body: null });
+  assert.deepEqual(actionRequest(failed, 'dismiss'), { url: '/assistant/acks', body: { ack: 'failed:run9' } });
   assert.equal(actionRequest(notice, 'allow'), null);
 });
 
@@ -91,6 +92,8 @@ test('avatar state: flash, thinking, needs, sleeping in quiet hours, working, id
   assert.equal(avatarState(base), 'idle');
   assert.equal(avatarState({ ...base, moving: 2 }), 'working');
   assert.equal(avatarState({ ...base, moving: 2, waiting: 1 }), 'needs');
+  assert.equal(avatarState({ ...base, moving: 2, failed: 1 }), 'error');
+  assert.equal(avatarState({ ...base, waiting: 1, failed: 1 }), 'needs');
   assert.equal(avatarState({ ...base, waiting: 1, thinking: true }), 'thinking');
   assert.equal(avatarState({ ...base, thinking: true, flash: 'done' }), 'done');
   const quiet = { from: '23:00', to: '07:00' };
@@ -201,7 +204,7 @@ test('a chat question from the board fills its chat and dismisses on the server'
   const { visibleNeeds, actionRequest, briefFallback } = await state();
   const item = { kind: 'question', public_id: 'Chat1234', title: 'login bug', detail: 'Fix the reset bugs too?',
     options: ['Fix both', 'Leave them'], actions: ['dismiss', 'open'], at: '2026-12-07T00:00:00Z', ref: null };
-  const [card] = visibleNeeds([item], {}, Date.now());
+  const [card] = visibleNeeds([item]);
   assert.equal(card.fromChat, true);
   assert.deepEqual(card.question, { id: 'Chat1234', question: 'Fix the reset bugs too?', options: ['Fix both', 'Leave them'], chat: 'Chat1234' });
   assert.deepEqual(actionRequest(card, 'dismiss'), { url: '/assistant/questions/Chat1234/dismiss', body: null });

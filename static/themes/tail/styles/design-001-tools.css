@@ -433,3 +433,18 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .chat-asked-label { color: v
   html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-item { display: flex; min-height: 2.75rem; }
   html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-key { display: none; }
 }
+/* Dismiss on the closing question (static/chat/assistant.js): drops it from
+   the assistant's board; the answers stay. */
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-dismiss {
+  min-height: 2rem;
+  margin-top: 0.375rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--mute, currentColor);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-dismiss:hover { text-decoration: underline; }
+html[data-chat-view="tail"] .chat[data-view="tail"] .chat-next-dismiss:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
