@@ -233,6 +233,9 @@ def test_start_plan_only_models_are_listed_only_to_users_with_tokens_for_them(fr
     linked(holder, balance_payload())
     monkeypatch.setattr(zai, "_upstream_ids", frozenset({"glm-5.3", "glm-5.3-flash", "glm-5-turbo"}))
     names = ["glm-5.3", "glm-5.3-flash", "glm-5-turbo", "glm-5.4"]
+    assert zai.listable_models(names, other) == names  # GLM-5.4 is on every Coding Plan
+    monkeypatch.setattr(zai, "START_PLAN_MODELS", ("glm-5.4",))
+    monkeypatch.setattr(zai, "ZAI_MODELS", names[:3])
     assert zai.listable_models(names, holder) == names
     assert zai.listable_models(names, other) == names[:3]
     monkeypatch.setattr(zai, "_upstream_ids", frozenset(names))  # the Coding Plan lists it too

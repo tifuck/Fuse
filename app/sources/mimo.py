@@ -39,9 +39,11 @@ _models_cache: tuple[float, list[str]] | None = None
 _refresh_locks: dict[int, asyncio.Lock] = {}
 
 # Text models on the Token Plan. Speech models are not chat completions.
+# Ultraspeed is on the Pro and Max plans only.
 MIMO_MODELS = [
     "mimo-v2.6-pro",
     "mimo-v2.6-flash",
+    "mimo-v2.6-pro-ultraspeed",
 ]
 
 # USD per million, API-equivalent. Token Plan bills credits, not these rates.

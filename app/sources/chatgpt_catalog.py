@@ -13,15 +13,18 @@ from .. import model_caps
 from .base import EFFORTS
 
 CHATGPT_MODELS = [
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
     "gpt-6-astra",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
     "gpt-6-sol",
     "gpt-6-luna",
+    # Left the Codex picker 2026-12-02; from 2026-12-23 Codex switches their
+    # threads to gpt-6.2-sol and gpt-6.1-terra.
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
-    "gpt-5.5",
 ]
 # Codex Fast mode is a service tier on the base slug, not its own model. The
 # catalog advertises it as service_tiers id "priority" (named Fast) plus
@@ -40,7 +43,7 @@ _levels: dict[str, tuple[tuple[str, ...], str]] = {}
 # slug -> context window Codex uses (context_window, else max_context_window;
 # the larger max_context_window is only an opt-in ceiling). Seeded from Codex's
 # models.json until the live catalog is read.
-_windows: dict[str, int] = {**{slug: 272_000 for slug in CHATGPT_MODELS}, "gpt-6.1-terra": 500_000}
+_windows: dict[str, int] = {**{slug: 272_000 for slug in CHATGPT_MODELS}, "gpt-6.1-terra": 500_000, "gpt-6.2-sol": 500_000}
 # Responses Lite rows: Codex sends reasoning.context=all_turns so replayed
 # reasoning of earlier turns is rendered, not only the current turn's.
 _all_turns: set[str] = set()
