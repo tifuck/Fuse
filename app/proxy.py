@@ -212,6 +212,11 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
         # price estimate (API equivalent), as for every other pool.
         if reported_cost == 0:
             reported_cost = None
+    # OpenCode reports cost 0 for Go usage within its limits (billing_source
+    # go, go-plus): the same subscription case.
+    opencode = u.get("opencode")
+    if isinstance(opencode, dict) and str(opencode.get("billing_source") or "").startswith("go"):
+        reported_cost = None
     return {
         "prompt_tokens": prompt,
         "completion_tokens": completion,
