@@ -52,7 +52,7 @@ async function checkServer(input) {
   const origin = serverOrigin(input);
   let res;
   try {
-    res = await net.fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(10000) });
+    res = await net.fetch(`${origin}/v1/health`, { redirect: "error", signal: AbortSignal.timeout(10000) });
   } catch (err) {
     throw new Error(`Can't reach ${origin} (${err.message}).`);
   }

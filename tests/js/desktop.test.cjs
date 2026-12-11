@@ -97,21 +97,21 @@ test('permissions: the site\'s own top frame gets notifications, mic and clipboa
   assert.equal(allowPermission('openExternal', { requestingUrl: 'https://evil.example/', externalURL: 'mailto:a@b.c' }, APP), false);
 });
 
-test('site URL must be a full http(s) URL from the allowed list', () => {
+test('site URL must use HTTPS', () => {
   assert.equal(checkSiteUrl('https://fuse.example.com').origin, 'https://fuse.example.com');
   for (const value of ['fuse.example.com', '', undefined]) {
     assert.throws(() => checkSiteUrl(value), /is not a URL; use https:\/\/your-host/);
   }
-  assert.throws(() => checkSiteUrl('file:///etc/passwd'), /must use https:\/\/ or http:\/\//);
-  assert.throws(() => checkSiteUrl('http://fuse.example.com', ['https:']), /must use https:\/\//);
+  assert.throws(() => checkSiteUrl('file:///etc/passwd'), /must use https:\/\//);
+  assert.throws(() => checkSiteUrl('http://fuse.example.com'), /must use https:\/\//);
 });
 
 test('connect page: a typed server becomes an origin, https by default', () => {
   assert.equal(serverOrigin(' fuse.example.com '), 'https://fuse.example.com');
   assert.equal(serverOrigin('https://fuse.example.com/chat?x=1'), 'https://fuse.example.com');
-  assert.equal(serverOrigin('http://box:8088'), 'http://box:8088');
+  assert.throws(() => serverOrigin('http://box:8088'), /must use https:\/\//);
   assert.throws(() => serverOrigin(''), /is not a URL/);
-  assert.throws(() => serverOrigin('file:///etc/passwd'), /must use https:\/\/ or http:\/\//);
+  assert.throws(() => serverOrigin('file:///etc/passwd'), /must use https:\/\//);
 });
 
 test('connect page: only a Fuse /v1/health answer counts as a Fuse server', () => {
