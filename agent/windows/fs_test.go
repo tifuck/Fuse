@@ -184,6 +184,15 @@ func TestReplaceOverlappingNotUnique(t *testing.T) {
 	}
 }
 
+// An old_string that starts with a line break matches a CRLF once, at its
+// CR, not a second time at its LF.
+func TestReplaceCRLFLeadingNewlineIsUnique(t *testing.T) {
+	got, n, err := applyEdit("a\r\nb\r\n", fileEdit{"\nb", "\nc", false})
+	if err != nil || n != 1 || got != "a\r\nc\r\n" {
+		t.Fatalf("%q %d %v", got, n, err)
+	}
+}
+
 func TestReplaceTooLargeNamesLimit(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "big.txt")

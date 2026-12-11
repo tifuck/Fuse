@@ -240,8 +240,14 @@ func applyEditEOL(text string, e fileEdit) (string, int, error) {
 			if j < 0 {
 				break
 			}
-			if n := eolMatch(text, i+j, e.Old); n > 0 {
-				return i + j, n
+			at := i + j
+			// A CRLF's LF belongs to the match starting at its CR.
+			if k == 0 && at > 0 && text[at] == '\n' && text[at-1] == '\r' {
+				i = at + 1
+				continue
+			}
+			if n := eolMatch(text, at, e.Old); n > 0 {
+				return at, n
 			}
 			i += j + 1
 		}
