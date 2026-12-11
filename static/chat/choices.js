@@ -184,7 +184,7 @@ export function createChoices(ctx) {
       const project = needProject(spec);
       const src = svgUrl(option.svg);
       const media = swap(window.FuseProjects.icon(project, { size: 48 }), `<img src="${src}" width="48" height="48" alt="">`);
-      if (!(await window.fuseConfirm(`Use “${option.name}” as the logo for ${project.name}?`, { confirmLabel: "Use logo", media }))) return false;
+      if (!(await window.fuseConfirm(`Use “${option.name}” as the logo for ${project.name}?`, { confirmLabel: "Use logo", media, focusYes: false }))) return false;
       const data = await window.FuseProjects.rasterLogoUrl(src);
       keep(await net.api(`/hosts/${project.host_id}/projects/${project.id}/logo`, { method: "PUT", body: JSON.stringify({ data }) }));
       hint(`${project.name} now uses the “${option.name}” logo.`);
@@ -195,14 +195,14 @@ export function createChoices(ctx) {
       const icon = (color) => window.FuseProjects.icon({ color }, { size: 48 });
       const media = swap(icon(window.FuseProjects.colorFor(project)), icon(option.color));
       const note = project.logo_url ? "\n\nIts logo shows in place of the folder until you remove it." : "";
-      if (!(await window.fuseConfirm(`Use “${option.name}” as the folder color for ${project.name}?${note}`, { confirmLabel: "Use color", media }))) return false;
+      if (!(await window.fuseConfirm(`Use “${option.name}” as the folder color for ${project.name}?${note}`, { confirmLabel: "Use color", media, focusYes: false }))) return false;
       await patchProject(project, { color: option.color });
       hint(`${project.name}'s folder is now ${option.name}.`);
       return true;
     },
     async project_name(spec, option) {
       const project = needProject(spec);
-      if (!(await window.fuseConfirm(`Rename the project “${project.name}” to “${option}”?`, { confirmLabel: "Rename project" }))) return false;
+      if (!(await window.fuseConfirm(`Rename the project “${project.name}” to “${option}”?`, { confirmLabel: "Rename project", focusYes: false }))) return false;
       await patchProject(project, { name: option });
       hint(`Renamed the project to “${option}”.`);
       return true;
@@ -211,7 +211,7 @@ export function createChoices(ctx) {
       const thread = await findThread(spec);
       if (!thread) throw new Error("That chat is no longer in your chats.");
       const question = thread.id === S.currentId ? `Rename this chat to “${option}”?` : `Rename the chat “${thread.title}” to “${option}”?`;
-      if (!(await window.fuseConfirm(question, { confirmLabel: "Rename chat" }))) return false;
+      if (!(await window.fuseConfirm(question, { confirmLabel: "Rename chat", focusYes: false }))) return false;
       const updated = await net.api("/chat/threads/" + encodeURIComponent(thread.id), {
         method: "PATCH",
         body: JSON.stringify({ title: option, command_id: newSession() }),
@@ -225,7 +225,7 @@ export function createChoices(ctx) {
       const [{ render }, profile] = await Promise.all([import("../assistant/avatar/render.js"), assistantProfile()]);
       const look = (avatar, uid) => render(avatar, "idle", { uid }).replace("<svg ", '<svg width="48" height="48" ');
       const media = swap(look(profile.avatar, "choice-before"), look(option.spec, "choice-after"));
-      if (!(await window.fuseConfirm(`Use “${option.name}” as the look for ${profile.name}?`, { confirmLabel: "Use look", media }))) return false;
+      if (!(await window.fuseConfirm(`Use “${option.name}” as the look for ${profile.name}?`, { confirmLabel: "Use look", media, focusYes: false }))) return false;
       // The server's copy of the option (load), never the page's; the PUT
       // checks it again and announces it as assistant.updated.
       const saved = await net.api("/assistant/avatar", { method: "PUT", body: JSON.stringify(option.spec) });

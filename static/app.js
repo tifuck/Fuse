@@ -14,6 +14,8 @@ window.fuseConfirm = function fuseConfirm(message, opts) {
   }
   if (dialog._fuseConfirmBusy) return Promise.resolve(false);
   // options.media: a node shown above the question (what a choice looks like).
+  // options.focusYes: false for a confirm a page in a frame asked for: focus
+  // starts on Cancel, so the user's next Enter cannot accept it.
   const media = dialog.querySelector("[data-confirm-media]");
   dialog._fuseConfirmBusy = new Promise((resolve) => {
     const label = options.confirmLabel || "Confirm";
@@ -66,7 +68,7 @@ window.fuseConfirm = function fuseConfirm(message, opts) {
     dialog.addEventListener("click", onBackdrop);
     dialog.addEventListener("close", onClose, { once: true });
     if (!dialog.open) dialog.showModal();
-    yes.focus();
+    (options.focusYes === false ? no : yes).focus();
   });
   return dialog._fuseConfirmBusy;
 };
@@ -127,6 +129,23 @@ window.fuseChoose = function fuseChoose(message, choices) {
     actions.querySelector("button").focus();
   });
   return dialog._fuseConfirmBusy;
+};
+
+// Whether a message from an artifact frame comes from the user's own click or
+// key inside it: this page's activation is live (a gesture in a frame activates
+// this page too), the frame holds focus, and this page itself had no press or
+// key for as long as an activation lasts. A page in a frame can focus itself
+// at any time, so an activation from a gesture out here must not count.
+const FRAME_GESTURE_MS = 5000;
+let pageGestureAt = -Infinity;
+for (const type of ["pointerdown", "pointerup", "keydown"]) {
+  window.addEventListener(type, (event) => {
+    if (event.isTrusted) pageGestureAt = performance.now();
+  }, true);
+}
+window.fuseFrameGesture = function fuseFrameGesture(frame) {
+  return Boolean(frame) && navigator.userActivation?.isActive === true && document.activeElement === frame
+    && performance.now() - pageGestureAt >= FRAME_GESTURE_MS;
 };
 
 // Screen-reader announcements through the page's two standing live regions
@@ -1086,16 +1105,17 @@ if (artifactPage) {
     if (!frame || event.source !== frame.contentWindow) return;
     const data = event.data;
     if (!data || data.fuseArtifact !== 1) return;
-    if (data.type === "open") {
+    // Only after a click in the page: a shared page must not rewrite a
+    // visitor's clipboard or raise a confirm by itself.
+    const clicked = window.fuseFrameGesture(frame);
+    if (data.type === "open" && clicked) {
       let url;
       try { url = new URL(String(data.url || "")); } catch (_) { return; }
       if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return;
-      fuseConfirm(`Open this link from the page in a new tab?\n\n${url.href}`, { confirmLabel: "Open" })
+      fuseConfirm(`Open this link from the page in a new tab?\n\n${url.href}`, { confirmLabel: "Open", focusYes: false })
         .then((ok) => ok && window.open(url.href, "_blank", "noopener,noreferrer"));
     } else if (data.type === "copy" || data.type === "compose") {
-      // Only after a click in the page (which activates this one too): a
-      // shared page must not rewrite a visitor's clipboard by itself.
-      if (!navigator.userActivation?.isActive) return;
+      if (!clicked) return;
       Promise.resolve().then(() => navigator.clipboard.writeText(String(data.text || "").slice(0, 200000)))
         .then(() => window.fuseUI?.toast({ key: "artifact-copy", msg: "Copied." }), () => window.fuseUI?.toast({ key: "artifact-copy", msg: "Could not copy: the browser refused the clipboard." }));
     } else if (data.type === "error" && errorBox) {
