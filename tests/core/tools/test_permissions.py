@@ -905,3 +905,14 @@ def test_a_public_key_is_no_secret_even_beside_the_private_ones():
     assert not permissions.is_secret_path("~/.ssh/id_ed25519.pub")
     assert permissions.is_secret_path("~/.ssh/id_ed25519") and permissions.is_secret_path("~/.ssh/authorized_keys")
     assert permissions.is_secret_path("~/.ssh/config") and permissions.is_secret_dir("~/.ssh")
+
+
+def test_shell_words_preserve_hashes_and_split_command_boundaries():
+    assert permissions._shell_tokens("echo item#2; (echo ok)\necho done", False) == [
+        "echo", "item#2", ";", "(", "echo", "ok", ")\n", "echo", "done",
+    ]
+
+
+def test_watch_may_read_but_not_create_a_local_file():
+    assert permissions.check_probe_command("test -f report.txt") is None
+    assert permissions.check_probe_command("touch report.txt")
