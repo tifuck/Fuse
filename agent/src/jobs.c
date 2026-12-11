@@ -348,12 +348,13 @@ static void handle_job_impl(struct tls *t, cJSON *msg) {
         return;
     }
     if (strcmp(op, "list") == 0) {
-        if (list_dir(json_cstr(msg, "path", "."), out, sizeof(out)) != 0) {
+        int clipped = list_dir(json_cstr(msg, "path", "."), out, sizeof(out));
+        if (clipped < 0) {
             char why[256];
             snprintf(why, sizeof(why), "list failed: %s", strerror(errno));
             send_res(t, id, 0, 1, "", why, "list failed");
         }
-        else send_res(t, id, 1, 0, out, "", "");
+        else send_res_tmo(t, id, 1, 0, out, "", "", 0, clipped);
         return;
     }
     if (strcmp(op, "browse") == 0) {
@@ -407,6 +408,8 @@ static void handle_job_impl(struct tls *t, cJSON *msg) {
                          EDIT_FILE_MAX);
             else if (errno == EINVAL)
                 snprintf(why, sizeof(why), "file is not UTF-8 text (contains NUL bytes)");
+            else if (errno == EAGAIN)
+                snprintf(why, sizeof(why), "file grew while reading for edit; read it again");
             else
                 snprintf(why, sizeof(why), "read failed: %s", strerror(errno));
             send_res(t, id, 0, 1, "", why, "replace failed");
@@ -479,5 +482,5 @@ int agent_idle(void) {
     pthread_mutex_lock(&g_out_mu);
     int out_n = g_out_n;
     pthread_mutex_unlock(&g_out_mu);
-    return out_n == 0 && jobs == 0;
+    return out_n == 0 && jobs == 0 && !xfer_busy();
 }

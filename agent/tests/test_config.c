@@ -33,6 +33,13 @@ static cJSON *reply(const char *json) {
 }
 
 int main(void) {
+#if defined(__aarch64__)
+    assert(!strcmp(arch_sku(), "linux-arm64"));
+#elif defined(__x86_64__) && !defined(__ILP32__)
+    assert(!strcmp(arch_sku(), "linux-amd64"));
+#else
+    assert(!arch_sku()[0]);
+#endif
     assert(mkdtemp(dir));
     snprintf(conf, sizeof(conf), "%s/agent.conf", dir);
     struct profiles ps;

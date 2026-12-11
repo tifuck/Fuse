@@ -42,7 +42,7 @@ static int add_profile(struct profiles *ps, const char *url, const char *token) 
  * a rewrite would lose the rest). */
 int config_read(const char *path, struct profiles *ps) {
     memset(ps, 0, sizeof(*ps));
-    FILE *f = fopen(path, "r");
+    FILE *f = fopen(path, "re");
     if (!f) return -1;
     char token[sizeof(ps->p[0].token)] = {0};
     struct profile extra[MAX_PROFILES];
@@ -274,7 +274,9 @@ void hostname_user(char *host, size_t hcap, char *user, size_t ucap) {
 const char *arch_sku(void) {
 #if defined(__aarch64__)
     return "linux-arm64";
-#else
+#elif defined(__x86_64__) && !defined(__ILP32__)
     return "linux-amd64";
+#else
+    return "";
 #endif
 }

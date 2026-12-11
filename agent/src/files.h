@@ -20,6 +20,7 @@ int expand_home(const char *path, char *out, size_t cap);
 char *read_binary(const char *path, int64_t offset, int limit);
 int read_file_slice(const char *path, int offset, int limit, char *out, size_t cap);
 char *browse_json(const char *path);
+/* -1 on error, 0 if complete, 1 if clipped. */
 int list_dir(const char *path, char *out, size_t cap);
 
 #endif
