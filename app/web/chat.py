@@ -163,13 +163,14 @@ async def chat_sync_snapshot(request: Request):
 
     data = await asyncio.to_thread(_snapshot)
     # The snapshot is already taken; the maintenance loop repeats this every minute.
-    task = asyncio.create_task(_reap_and_resume(user["id"]))
-    _sync_tasks.add(task)
-    task.add_done_callback(_sync_tasks.discard)
+    uid = user["id"]
+    if uid not in _sync_tasks:
+        task = _sync_tasks[uid] = asyncio.create_task(_reap_and_resume(uid))
+        task.add_done_callback(lambda _: _sync_tasks.pop(uid, None))
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
-_sync_tasks: set[asyncio.Task] = set()
+_sync_tasks: dict[int, asyncio.Task] = {}
 
 
 async def _reap_and_resume(user_id):
@@ -1463,6 +1464,8 @@ async def chat_thread_fork(request: Request, thread_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
+    if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
+        raise HTTPException(429, "Too many requests")
     raw = await _json_object(request)
     try:
         thread = await asyncio.to_thread(

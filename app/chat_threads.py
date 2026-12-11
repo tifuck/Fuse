@@ -1477,6 +1477,7 @@ def delete_schedule_owned_thread(user_id: int, thread_id: int, *, keep_thread_id
 # fork rewrites every occurrence (traces, provider transcripts, "task_id: …"
 # lines the model saw) so the copy never shares an id with its source.
 _FORK_ID_EDGE = r"(?<![0-9A-Za-z-])(?:{alts})(?![0-9A-Za-z-])"
+_FORK_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 _FORK_ID_TOKEN = re.compile(r"[0-9A-Za-z-]+")
 def _fork_rewriter(id_map: dict):
     """An edge-bounded id made only of [0-9A-Za-z-] is exactly one maximal
@@ -1576,11 +1577,11 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
         messages = parse_messages(src["messages"])
         id_map: dict[str, str] = {}
         for msg in messages:
-            if msg.get("id"):
+            if _FORK_UUID.fullmatch(str(msg.get("id") or "")):
                 id_map[str(msg["id"])] = str(uuid4())
         for run in runs:
             id_map[str(run["id"])] = str(uuid4())
-            if run["message_id"] and str(run["message_id"]) not in id_map:
+            if _FORK_UUID.fullmatch(str(run["message_id"] or "")) and str(run["message_id"]) not in id_map:
                 id_map[str(run["message_id"])] = str(uuid4())
         for job in jobs:
             id_map[str(job["id"])] = uuid4().hex[:12]
