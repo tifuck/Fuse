@@ -75,7 +75,7 @@ def failed(source_id: int, provider: str, error: str, ttl: float, *, now: float 
         if row and started is not None and float(row["fetched_at"] or 0) >= started:
             return max(0.0, float(row["next_due"] or 0) - now)
         failures = (int(row["failures"] or 0) if row else 0) + 1
-        delay = _jitter(min(ttl, BACKOFF_BASE * 2 ** (failures - 1)))
+        delay = _jitter(min(ttl, BACKOFF_BASE * 2 ** min(failures - 1, 20)))
         if row:
             conn.execute("UPDATE provider_catalogs SET failures=?, next_due=?, error=? WHERE source_id=?",
                          (failures, now + delay, str(error)[:300], source_id))

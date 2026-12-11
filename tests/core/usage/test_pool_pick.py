@@ -340,3 +340,12 @@ def test_a_success_between_two_401s_clears_the_first_strike():
     pool_pick.forget_error(9)  # the account served a request since
     with _at(1000 + pool_pick.AUTH_CONFIRM_WINDOW - 1):
         assert pool_pick.auth_failure_confirmed(9) is False
+
+
+def test_401s_in_one_cooldown_count_as_one_strike():
+    with _at(1000):
+        assert not pool_pick.auth_failure_confirmed(9)
+    with _at(1001):
+        assert not pool_pick.auth_failure_confirmed(9)
+    with _at(1000 + pool_pick.AUTH_RECHECK_SECONDS):
+        assert pool_pick.auth_failure_confirmed(9)

@@ -257,9 +257,10 @@ def bind(kind: str, session_id: str | None, credential_id: int | None, *, now: d
             _mem[(kind, session_id)] = (cid, stamp, prev[2] if same else stamp)
             # Bounded: pins idle past retention are dropped so the map can't grow
             # forever. A healthy active pin is refreshed by every lookup.
-            for key in [k for k, (_, updated, _saved) in _mem.items() if updated < cutoff]:
-                _mem.pop(key, None)
-                _chosen.pop(key, None)
+            if random.random() < 0.02:
+                for key in [k for k, (_, updated, _saved) in _mem.items() if updated < cutoff]:
+                    _mem.pop(key, None)
+                    _chosen.pop(key, None)
         if persist and not same:
             # Under _write_lock, so the durable row ends on the pin memory holds.
             # Pinning runs after the upstream already served the request: a DB

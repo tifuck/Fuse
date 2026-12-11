@@ -7,12 +7,13 @@ turns can replay them verbatim.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
 import httpx
 
-from ..proxy import UpstreamProtocolError
+from ..proxy import STREAM_STALLED, UpstreamProtocolError, _int
 from .antigravity_catalog import fuse_id
 from .base import ALIVE_MARK, THINKING_MARK
 
@@ -132,12 +133,12 @@ class _Translator:
     def _note_usage(self, meta: dict) -> None:
         if not isinstance(meta, dict):
             return
-        prompt = int(meta.get("promptTokenCount") or 0)
-        cand = int(meta.get("candidatesTokenCount") or 0)
-        thoughts = int(meta.get("thoughtsTokenCount") or 0)
-        cached = int(meta.get("cachedContentTokenCount") or 0)
+        prompt = _int(meta.get("promptTokenCount"))
+        cand = _int(meta.get("candidatesTokenCount"))
+        thoughts = _int(meta.get("thoughtsTokenCount"))
+        cached = _int(meta.get("cachedContentTokenCount"))
         completion = cand + thoughts
-        total = int(meta.get("totalTokenCount") or (prompt + completion))
+        total = _int(meta.get("totalTokenCount")) or (prompt + completion)
         usage: dict = {
             "prompt_tokens": prompt,
             "completion_tokens": completion,
@@ -282,20 +283,31 @@ async def _translated_stream(
                     yield translator._error_chunk(translator.error, translator.error_type)
                     return
                 yield item
+        if not translator.finish_reason:
+            raise UpstreamProtocolError("upstream stream ended before a terminal response")
+        collected["stream_status"] = "complete"
         for item in translator.final_chunks():
             yield item
-        collected["stream_status"] = "complete"
     except UpstreamProtocolError as exc:
         collected["stream_status"] = "failed"
         collected["stream_error"] = str(exc)
         collected["stream_error_type"] = "upstream_protocol_error"
         yield translator._error_chunk(str(exc), "upstream_protocol_error")
+    except httpx.HTTPError as exc:
+        message = f"upstream stream failed ({type(exc).__name__})"
+        collected.update(stream_status="failed", stream_error=message, stream_error_type="upstream_error")
+        yield translator._error_chunk(message)
+    except (GeneratorExit, asyncio.CancelledError) as exc:
+        if collected.get("stream_status") is None:
+            collected["stream_status"] = "failed" if exc.args == (STREAM_STALLED,) else "cancelled"
+        raise
     finally:
         if translator.usage:
             collected.update(translator.usage)
         reply["text"] = "".join(translator.text)
         reply["tool_calls"] = translator.tool_calls
         reply["thinking"] = translator.thinking
+        await resp.aclose()
 
 
 async def _aggregate(resp: httpx.Response, model: str, reply: dict, public_id: str | None = None) -> tuple[int, dict, dict]:
@@ -305,6 +317,8 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict, public_id: s
             chunks = translator.handle(event)
             if b"__ERROR__" in chunks:
                 return 502, {"error": {"message": translator.error, "type": translator.error_type}}, translator.usage
+        if not translator.finish_reason:
+            raise UpstreamProtocolError("upstream stream ended before a terminal response")
     except UpstreamProtocolError as exc:
         return 502, {"error": {"message": str(exc), "type": "upstream_protocol_error"}}, translator.usage
     message: dict = {"role": "assistant", "content": "".join(translator.text)}

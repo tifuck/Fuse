@@ -70,7 +70,7 @@ def test_a_failed_replacement_keeps_the_working_key_and_a_duplicate_key_is_refus
     assert list(explabs.cached_catalog(a)["by_id"]) == ["alpha", "beta"]
 
 
-def test_a_catalog_401_disables_the_key_on_the_second_strike_but_a_quota_error_keeps_it(lab, upstream):
+def test_a_catalog_401_disables_the_key_on_the_second_strike_but_a_quota_error_keeps_it(lab, upstream, monkeypatch):
     sid, a, b = lab
     ca = explabs.accounts.add_credential(sid, "k", "xl-key-a", extra={"role": "user"}, donated_by=a)
     cb = explabs.accounts.add_credential(sid, "k", "xl-key-b", extra={"role": "user"}, donated_by=b)
@@ -79,7 +79,10 @@ def test_a_catalog_401_disables_the_key_on_the_second_strike_but_a_quota_error_k
 
     assert asyncio.run(explabs.fetch_catalog(a)) == {"by_id": {}}
     assert not cred_row(ca)["disabled"]
-    pool_pick._cooldown_until.clear()
+    from types import SimpleNamespace
+
+    now = pool_pick.time.time()
+    monkeypatch.setattr(pool_pick, "time", SimpleNamespace(time=lambda: now + pool_pick.AUTH_RECHECK_SECONDS))
     asyncio.run(explabs.fetch_catalog(a, force=True))
     assert cred_row(ca)["disabled"]
 

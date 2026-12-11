@@ -877,7 +877,7 @@ def test_user_agent_mirrors_the_cli_and_follows_its_release_manifest(fresh_db, m
         run(ver.refresh_due())
     assert ver.current_version() == "1.6.0"
     monkeypatch.setattr(ver, "_next_check", 0.0)
-    with http(lambda req: httpx.Response(200, json={"version": "not-a-version"}), monkeypatch):
+    with http(lambda req: httpx.Response(200, json=[{"version": "1.6.1"}]), monkeypatch):
         run(ver.refresh_due())
     assert ver.current_version() == "1.6.0"
 
@@ -1020,3 +1020,31 @@ def test_claude_turns_replay_in_agys_claude_shape(pool, monkeypatch):
     messages[1] = {**messages[1], "claude_thinking": [{"thinking": "", "signature": "SIG-OLD", "after_text": False}]}
     old = antigravity_payload.build_generate_payload({"messages": messages[:3]}, "claude-opus-5-5")["request"]["contents"]
     assert old[1]["parts"] == [{"functionCall": call, "thoughtSignature": "SIG-OLD"}]
+
+
+def test_eof_without_terminal_frame_is_not_a_success(pool, monkeypatch):
+    body = {"messages": [{"role": "user", "content": "hello"}]}
+    with http(lambda req: ok_stream({"response": {"usageMetadata": {"promptTokenCount": 3}}}), monkeypatch):
+        aggregate, _ = chat(pool, {**body, "stream": False})
+        pool_pick.reset_health()
+        result, frames = chat(pool, body)
+    assert result.stream.usage["stream_status"] == "failed"
+    assert frames[-1]["error"]["type"] == "upstream_protocol_error"
+    assert aggregate.status == 502
+
+
+def test_bad_usage_count_does_not_interrupt_a_reply(pool, monkeypatch):
+    event = {"response": {"candidates": [{"finishReason": "STOP"}], "usageMetadata": {
+        "promptTokenCount": "unknown", "candidatesTokenCount": 2}}}
+    with http(lambda req: ok_stream(event), monkeypatch):
+        result, frames = chat(pool, {"messages": [{"role": "user", "content": "hello"}]})
+    assert result.stream.usage["stream_status"] == "complete"
+    assert usage_of(frames)["total_tokens"] == 2
+
+
+def test_relink_keeps_the_same_donors_row(pool):
+    owner, _, source = pool
+    profile = {"email": "other@example.test"}
+    cid = antigravity.store_tokens(source.source_id, {"access_token": "first", "refresh_token": "saved"}, owner, profile=profile)
+    assert antigravity.store_tokens(source.source_id, {"access_token": "second"}, owner, profile=profile) == cid
+    assert extra_of(cid)["refresh_token"] == "saved"

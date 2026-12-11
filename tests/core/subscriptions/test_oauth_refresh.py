@@ -230,7 +230,12 @@ def test_a_rejected_cursor_api_key_is_disabled_on_its_second_strike_and_a_403_ne
             assert run(cursor.refresh_one(row(forbidden))) is False
         assert run(cursor.refresh_one(row(rejected))) is False
         assert row(rejected)["disabled"] == 0 and pool_pick.cooling_down(rejected)
-        assert run(cursor.refresh_one(row(rejected))) is False
+        from types import SimpleNamespace
+
+        now = pool_pick.time.time()
+        with monkeypatch.context() as clock:
+            clock.setattr(pool_pick, "time", SimpleNamespace(time=lambda: now + pool_pick.AUTH_RECHECK_SECONDS))
+            assert run(cursor.refresh_one(row(rejected))) is False
     assert len(calls.requests) == 5
     assert row(rejected)["disabled"] == 1
     assert row(forbidden)["disabled"] == 0 and pool_pick.cooling_down(forbidden)

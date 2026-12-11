@@ -151,7 +151,7 @@ def test_a_busy_model_is_returned_with_its_retry_after_not_retried_on_another_ke
     assert len(upstream.sent("/chat/completions")) == 1 and not result.attempts
 
 
-def test_a_rejected_key_is_disabled_on_the_second_strike(pool, upstream):
+def test_a_rejected_key_is_disabled_on_the_second_strike(pool, upstream, monkeypatch):
     src, sid, (a, _b, _c) = pool
     ka = _link(sid, a, "rl-key-aaaaaaaa")
     upstream.on("POST", "/chat/completions", httpx.Response(401, json={"error": {"code": "invalid_key"}}))
@@ -160,7 +160,10 @@ def test_a_rejected_key_is_disabled_on_the_second_strike(pool, upstream):
     first, _ = _chat(src, a)
     assert first.status == 502 and first.body["error"]["code"] == "invalid_key"
     assert not cred_row(ka)["disabled"]
-    pool_pick._cooldown_until.clear()  # the first strike's recheck cooldown has passed
+    from types import SimpleNamespace
+
+    now = pool_pick.time.time()
+    monkeypatch.setattr(pool_pick, "time", SimpleNamespace(time=lambda: now + pool_pick.AUTH_RECHECK_SECONDS))
     _chat(src, a)
     assert cred_row(ka)["disabled"]
 
