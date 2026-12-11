@@ -272,13 +272,14 @@ def create_key(request: Request, name: str = Form()):
         return redir
     try:
         raw = accounts.create_api_key(user["id"], name)
-    except ValueError:
+    except ValueError as exc:
+        named = str(exc) == "name"
         return _keys_response(
             request,
             user,
-            key_error="Name must be 1–80 characters and cannot contain control characters.",
+            key_error="Name must be 1–80 characters and cannot contain control characters." if named else str(exc),
             key_name=name,
-            status_code=400,
+            status_code=400 if named else 409,
         )
     _stash_key_reveal(request, user["id"], raw)
     return RedirectResponse("/keys?created=1", status_code=303)

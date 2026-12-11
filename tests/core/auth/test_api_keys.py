@@ -7,8 +7,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app import accounts, api, db
 from app.config import settings
+from tests.core.auth._support import sign_in
 from tests.core.helpers import quick_user
 
+CAPPED = "You can have at most 50 API keys. Delete a key before creating another."
 BODY = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
 
 
@@ -49,6 +51,16 @@ def test_key_names_are_validated(fresh_db, name):
     with pytest.raises(ValueError):
         accounts.create_api_key(uid, name)
     assert accounts.keys_for(uid) == []
+
+
+def test_a_full_key_list_is_refused_with_its_own_status(web, monkeypatch):
+    uid = quick_user()
+    sign_in(web, uid)
+    monkeypatch.setattr(accounts, "create_api_key", lambda uid, name: (_ for _ in ()).throw(ValueError(CAPPED)))
+    capped = web.post("/keys", data={"name": "ci"}, follow_redirects=False)
+    assert capped.status_code == 409 and CAPPED in capped.text
+    monkeypatch.setattr(accounts, "create_api_key", lambda uid, name: (_ for _ in ()).throw(ValueError("name")))
+    assert web.post("/keys", data={"name": "ci"}, follow_redirects=False).status_code == 400
 
 
 def test_only_a_live_bearer_key_authenticates(web, served):
