@@ -500,7 +500,8 @@ _SNIPPET_DROP = (
     (re.compile(r"(?m)^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*(?:\|[ \t]*)?$"), " "),
     (re.compile(r"(?m)^[ \t]*(?:#{1,6}|>+|[-*+]|\d+[.)])[ \t]+"), ""),
     (re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>"), " "),
-    (re.compile(r"!?\[([^\]\[\n]*)\]\([^)\s]*\)"), r"\1"),
+    # No ( in a link's target either: "[a](" repeated scanned to the end from every link (128 KB: 10 s).
+    (re.compile(r"!?\[([^\]\[\n]*)\]\([^()\s]*\)"), r"\1"),
     (re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{32}\b", re.I), " "),
     (re.compile(r"\|"), " "),
     (re.compile(r"[`*]+"), ""),
@@ -511,10 +512,39 @@ def _message_text(msg) -> str | None:
     # Automated turns (background results handed back) are internal markup, not a preview.
     if not isinstance(msg, dict) or msg.get("auto"):
         return None
-    text = msg.get("content") or ""
+    return _snippet_text(msg.get("content") or "")
+def _snippet_text(text: str) -> str:
     for pattern, repl in _SNIPPET_DROP:
         text = pattern.sub(repl, text)
     return " ".join(text.split())
+# A message longer than this is cleaned only around where its raw text holds
+# a word: cleaning a multi-MB message whole on every search holds the GIL.
+_SNIPPET_WINDOW = 2048
+def _message_pieces(msg, words: list[str]):
+    """The cleaned text search reads in one message, in order: all of it, or
+    for a long message a window around each raw hit."""
+    if not isinstance(msg, dict) or msg.get("auto"):
+        return
+    raw = msg.get("content") or ""
+    if len(raw) <= _SNIPPET_WINDOW:
+        yield _snippet_text(raw)
+        return
+    lower = raw.lower()
+    half = _SNIPPET_WINDOW // 2
+    longest = max(map(len, words))
+    # Each word's next hit, found again only once the windows pass it, so
+    # every word's search moves forward through the message once.
+    hits = {word: lower.find(word) for word in words}
+    while True:
+        idx = min((i for i in hits.values() if i >= 0), default=-1)
+        if idx < 0:
+            return
+        end = idx + longest + half
+        yield _snippet_text(raw[max(0, idx - half):end])
+        pos = end - longest + 1
+        for word, i in hits.items():
+            if 0 <= i < pos:
+                hits[word] = lower.find(word, pos)
 def _clip(text: str, idx: int, needle: str) -> str:
     # Cut at spaces so neither edge shows half a word.
     start = max(0, idx - 42)
@@ -573,19 +603,19 @@ def _scan_messages(msgs, words: list[str], needed: set[str]) -> tuple[set[str], 
     snippet = ""
     look = [w for w in words if w in needed] or words
     for msg in msgs:
-        text = _message_text(msg)
-        if not text:
-            continue
-        lower = text.lower()
-        found.update(w for w in needed if w in lower)
-        if not snippet:
-            for word in look:
-                idx = lower.find(word)
-                if idx >= 0:
-                    snippet = _clip(text, idx, word)
-                    break
-        if snippet and found == needed:
-            break
+        for text in _message_pieces(msg, words):
+            if not text:
+                continue
+            lower = text.lower()
+            found.update(w for w in needed if w in lower)
+            if not snippet:
+                for word in look:
+                    idx = lower.find(word)
+                    if idx >= 0:
+                        snippet = _clip(text, idx, word)
+                        break
+            if snippet and found == needed:
+                return found, snippet
     return found, snippet
 # Transcript search cannot use an index, so it only scans the newest window
 # of threads. Title, project and host matches stay unbounded (small columns).
