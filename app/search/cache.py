@@ -36,15 +36,16 @@ class TtlLru:
         size = self._sizeof(value) if self._sizeof is not None else 0
         with self._lock:
             self._drop(key)
+            if self.max_bytes and size > self.max_bytes:
+                return
             self._data[key] = (now + ttl, value, size)
             self._bytes += size
             # Expiry is otherwise only noticed when the same key is read
             # again: expired values would stay resident until displaced.
             for stale in [k for k, item in self._data.items() if item[0] <= now]:
                 self._drop(stale)
-            # The newest entry always stays, even over the byte budget.
             while len(self._data) > self.max_entries or (
-                self.max_bytes and self._bytes > self.max_bytes and len(self._data) > 1
+                self.max_bytes and self._bytes > self.max_bytes
             ):
                 self._drop(next(iter(self._data)))
 

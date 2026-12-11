@@ -92,7 +92,7 @@ def test_caches_are_bounded_by_bytes_and_drop_expired_entries(monkeypatch):
     lru.set("c", "x" * 4, 60)
     assert lru.get("a") is None and lru.get("c") == "xxxx", "over the byte budget the oldest goes"
     lru.set("huge", "x" * 50, 60)
-    assert lru.get("huge") == "x" * 50 and lru.get("b") is None and lru.get("c") is None, "the newest always stays"
+    assert lru.get("huge") is None and lru.get("b") == lru.get("c") == "xxxx"
 
     lru = TtlLru(10, max_bytes=100, sizeof=len)
     lru.set("old", "x" * 40, 5)
