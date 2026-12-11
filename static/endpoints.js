@@ -799,9 +799,9 @@
     });
     if (v.status !== "approved") {
       const approve = h("button", { type: "button", class: "btn sm", text: "Approve" });
-      approve.addEventListener("click", () => post(approve, "approve", { mode: "normal" }, "Approved. The owner was told."));
+      approve.addEventListener("click", () => post(approve, "approve", { mode: "normal", version: v.review_version }, "Approved. The owner was told."));
       const chats = h("button", { type: "button", class: "btn ghost sm", text: "Approve for chats only" });
-      chats.addEventListener("click", () => post(chats, "approve", { mode: "chat_only" }, "Approved for chats only. The owner was told."));
+      chats.addEventListener("click", () => post(chats, "approve", { mode: "chat_only", version: v.review_version }, "Approved for chats only. The owner was told."));
       buttons.push(approve, chats);
     }
     if (v.status === "pending") buttons.push(h("button", { type: "button", class: "btn ghost sm", text: "Reject", onclick: () => rejectDialog(v) }));

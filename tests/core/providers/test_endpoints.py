@@ -135,6 +135,20 @@ def test_only_the_owner_uses_an_endpoint_until_an_admin_approves_it(people):
     assert sid not in endpoints.visible_ids(bob["id"])
 
 
+def test_approval_tracks_the_reviewed_endpoint_settings(people):
+    alice, _, admin = people
+    sid = _create(alice)
+    initial = endpoints.admin_page()["rows"][0]["review_version"]
+    saved, secrets = _settings(name="Renamed GPU")
+    endpoints.update(alice, sid, saved, secrets, OK)
+    review = endpoints.admin_page()["rows"][0]
+    assert review["review_version"] != initial
+    with pytest.raises(endpoints.StaleReview):
+        endpoints.approve(admin, sid, "normal", initial)
+    endpoints.approve(admin, sid, "normal", review["review_version"])
+    assert endpoints.admin_page()["rows"][0]["approved"]["name"] == "Renamed GPU"
+
+
 def test_picked_sharing_reaches_only_invited_people(people):
     alice, bob, admin = people
     carol = {"id": quick_user("carol@core.test"), "email": "carol@core.test"}

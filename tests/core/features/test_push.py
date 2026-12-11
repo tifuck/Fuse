@@ -241,7 +241,7 @@ def test_payloads_are_redacted_and_storage_errors_never_escape(fresh_db):
 
 def test_a_push_not_sent_in_time_is_dropped_with_a_warning(fresh_db, monkeypatch, caplog):
     uid = quick_user()
-    subscribe(uid, "phone")
+    row = subscribe(uid, "phone")
     release = threading.Event()
     monkeypatch.setattr(push, "SEND_WAIT_S", 0.05)
     with patch.object(push, "ready", return_value=True), \
@@ -249,7 +249,7 @@ def test_a_push_not_sent_in_time_is_dropped_with_a_warning(fresh_db, monkeypatch
             caplog.at_level(logging.WARNING, logger="app.push"):
         assert run_async(push.notify_user(uid, {"title": "t"})) == 0
     release.set()
-    assert "Web push dropped for " + FCM + "phone" in caplog.text
+    assert f"Web push dropped for subscription {row['id']}" in caplog.text and FCM not in caplog.text
 
 
 def test_no_push_goes_out_while_a_page_is_in_front_of_the_user(fresh_db, monkeypatch):
@@ -290,3 +290,13 @@ def test_a_finished_turn_previews_its_final_text_block(fresh_db):
     assert notify.await_args.args[2] == "completed"
     content = notify.await_args.kwargs["content"]
     assert "Final answer here." in content and "Let me look first." not in content
+
+
+def test_push_rejection_logs_status_without_device_details(fresh_db, caplog):
+    row = subscribe(quick_user(), "test-device-id")
+    error = push.WebPushException("example response detail", response=_Response(503))
+    with patch.object(push, "webpush", side_effect=error):
+        assert not push._send_one(row, "{}")
+    assert f"subscription {row['id']} (status 503)" in caplog.text
+    assert "test-device-id" not in caplog.text
+    assert "example response detail" not in caplog.text

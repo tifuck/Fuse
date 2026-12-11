@@ -83,3 +83,46 @@ def test_oversized_or_malformed_bodies_are_refused_before_any_handler(edge):
     assert big.status_code == 413
     bad = edge.post("/login", content=b"x=1", headers={"content-length": "-1"})
     assert bad.status_code == 400
+
+
+def test_request_body_chunks_are_replayed_as_one_body():
+    import asyncio
+
+    from app.security import MaxBodyMiddleware
+
+    chunks = iter([
+        {"type": "http.request", "body": b"hello ", "more_body": True},
+        {"type": "http.request", "body": b"world", "more_body": False},
+        {"type": "http.disconnect"},
+    ])
+
+    async def receive():
+        return next(chunks)
+
+    async def app(scope, replay, send):
+        assert await replay() == {"type": "http.request", "body": b"hello world", "more_body": False}
+        assert await replay() == {"type": "http.disconnect"}
+
+    asyncio.run(MaxBodyMiddleware(app)({"type": "http", "method": "POST"}, receive, None))
+
+
+def test_a_body_that_stops_arriving_gets_408(monkeypatch):
+    import asyncio
+
+    from app.security import MaxBodyMiddleware
+
+    monkeypatch.setattr(MaxBodyMiddleware, "READ_TIMEOUT", 0.01)
+    monkeypatch.setattr(MaxBodyMiddleware, "MIN_RATE", float("inf"))
+    sent = []
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    async def app(scope, replay, send):
+        raise AssertionError("the route ran")
+
+    asyncio.run(MaxBodyMiddleware(app)({"type": "http", "method": "POST", "headers": []}, receive, send))
+    assert sent[0]["status"] == 408

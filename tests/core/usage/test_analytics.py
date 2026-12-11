@@ -364,3 +364,11 @@ def test_a_source_card_counts_cache_writes_apart_from_uncached_input(fresh_db):
 
     view = stats.fuse_view(db.fetchone("SELECT * FROM credentials WHERE id=?", (cred,)))
     assert (view["uncached_tokens"], view["cached_tokens"]) == (100, 600)
+
+
+def test_provider_options_follow_the_selected_account(fresh_db):
+    ada, bob = user("ada@core.test"), user("bob@core.test")
+    _event(ada, _ago(hours=1), provider="zai")
+    _event(bob, _ago(hours=1), provider="openrouter")
+    assert [p["id"] for p in stats.usage_analytics(ada)["provider_options"]] == ["zai"]
+    assert [p["id"] for p in stats.usage_analytics(ada, subject_id=bob)["provider_options"]] == ["openrouter"]

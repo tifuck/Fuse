@@ -51,6 +51,8 @@ async def _run(fn, *args) -> JSONResponse | None:
         await asyncio.to_thread(fn, *args)
     except LookupError:
         return _answer("Not found", 404)
+    except endpoints.StaleReview as exc:
+        return _answer(str(exc), 409)
     except EndpointError as exc:
         return _answer(str(exc))
     return None
@@ -206,7 +208,10 @@ async def endpoint_approve(request: Request, source_id: int):
     if fail := _admin_gate(user, redir):
         return fail
     body = await _body(request)
-    return await _run(endpoints.approve, user["id"], source_id, str(body.get("mode") or "normal")) or JSONResponse({"ok": True})
+    version = body.get("version")
+    if not isinstance(version, str) or not version:
+        return _answer("Reload before approving.", 409)
+    return await _run(endpoints.approve, user["id"], source_id, str(body.get("mode") or "normal"), version) or JSONResponse({"ok": True})
 
 
 @router.post("/admin/endpoints/{source_id}/reject")
