@@ -1095,7 +1095,7 @@ if (artifactPage) {
     } else if (data.type === "copy" || data.type === "compose") {
       // Only after a click in the page (which activates this one too): a
       // shared page must not rewrite a visitor's clipboard by itself.
-      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      if (!navigator.userActivation?.isActive) return;
       Promise.resolve().then(() => navigator.clipboard.writeText(String(data.text || "").slice(0, 200000)))
         .then(() => window.fuseUI?.toast({ key: "artifact-copy", msg: "Copied." }), () => window.fuseUI?.toast({ key: "artifact-copy", msg: "Could not copy: the browser refused the clipboard." }));
     } else if (data.type === "error" && errorBox) {

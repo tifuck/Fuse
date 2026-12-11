@@ -813,7 +813,7 @@ export function createArtifacts(ctx) {
     if (!data || data.fuseArtifact !== 1 || typeof data.type !== "string") return;
     const frame = inlineFrame(event.source);
     if (!frame) return;
-    const clicked = !navigator.userActivation || navigator.userActivation.isActive;
+    const clicked = navigator.userActivation?.isActive === true;
     if (data.type === "choices-hello" || data.type === "choose") {
       choices.onMessage(event.source, frame.dataset.id, frame.dataset.version, data, clicked);
     } else if (data.type === "size") {
@@ -857,7 +857,7 @@ export function createArtifacts(ctx) {
     const key = cur ? `${cur.identifier}:${cur.version || ""}` : "";
     // Only a click in the page may reach the clipboard or the message box (a
     // click there activates this page too); a page acting by itself may not.
-    const clicked = !navigator.userActivation || navigator.userActivation.isActive;
+    const clicked = navigator.userActivation?.isActive === true;
     if (data.type === "error") {
       const message = String(data.message || "Error").slice(0, 600);
       const where = String(data.where || "").slice(0, 200);
