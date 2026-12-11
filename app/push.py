@@ -311,10 +311,10 @@ def _send_one(row, payload: str) -> bool:
         if status in (404, 410):
             db.execute("DELETE FROM push_subscriptions WHERE endpoint=?", (row["endpoint"],))
         else:
-            logger.warning("Web push rejected for %s: %s", row["endpoint"][:96], exc)
+            logger.warning("Web push rejected for subscription %s (status %s)", row["id"], status)
         return False
     except Exception as exc:
-        logger.warning("Web push failed: %s", exc)
+        logger.warning("Web push failed for subscription %s: %s", row["id"], type(exc).__name__)
         return False
 
 
@@ -323,7 +323,7 @@ async def _send_bounded(row: dict, payload: str) -> bool:
         loop = asyncio.get_running_loop()
         return bool(await asyncio.wait_for(loop.run_in_executor(_send_pool, _send_one, row, payload), SEND_WAIT_S))
     except TimeoutError:
-        logger.warning("Web push dropped for %s: not sent within %s s", row["endpoint"][:96], SEND_WAIT_S)
+        logger.warning("Web push dropped for subscription %s: not sent within %s s", row["id"], SEND_WAIT_S)
         return False
     except Exception:
         return False
