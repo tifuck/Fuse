@@ -15,6 +15,9 @@ import pytest
 
 from app import db, notices, zai_start
 from app.sources import pool_badge, pool_policy, zai, zcode
+from app.providers import logins
+from app.security import limiter
+from tests.core.auth._support import sign_in, web_client
 from tests.core.subscriptions._support import account, fresh_billing, http, jwt, run, user
 
 USAGE = {"prompt_tokens": 1, "completion_tokens": 1, "cached_tokens": 0}
@@ -265,6 +268,18 @@ def test_opening_the_walkthrough_keeps_what_the_account_can_claim(fresh_db, monk
         run(zai_start.discover(uid))
     (promo,) = zai_start.open_promos(uid)
     assert promo["plan_id"] == "weekend-5-4" and zai_start.summary(promo) == "100M GLM-5.4 tokens"
+
+
+def test_link_polls_past_the_rate_limit_wait_without_asking_zcode(fresh_db, monkeypatch):
+    uid = user()
+    monkeypatch.setattr(limiter, "allow", lambda key, limit, window: key != f"zai-start-poll:{uid}")
+    monkeypatch.setattr(zcode, "poll_flow", AsyncMock())
+    logins.put(uid, zai_start.PROVIDER, {"flow_id": "f1", "poll_token": "p1", "interval": 5, "expires_at": time.time() + 600})
+    with web_client() as web:
+        sign_in(web, uid)
+        answer = web.post("/zai/start/link/poll", json={})
+    assert answer.status_code == 429 and answer.json()["pending"] is True
+    zcode.poll_flow.assert_not_awaited()
 
 
 def test_a_notice_link_must_stay_on_this_site(fresh_db):

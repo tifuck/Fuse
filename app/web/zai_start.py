@@ -102,6 +102,8 @@ async def link_poll(request: Request):
     if float(pending.get("expires_at") or 0) < time.time():
         await asyncio.to_thread(logins.drop, user["id"], zai_start.PROVIDER)
         return JSONResponse({"error": "The sign-in expired. Start it again."}, status_code=410)
+    if not limiter.allow(f"zai-start-poll:{user['id']}", 30, 60):
+        return JSONResponse({"pending": True, "error": "Too many checks; slowing down.", "retry_after": 10}, status_code=429)
     result = await zcode.poll_flow(user["id"], pending["flow_id"], pending["poll_token"])
     if result["status"] == "pending":
         return JSONResponse({"pending": True, "retry_after": interval})
