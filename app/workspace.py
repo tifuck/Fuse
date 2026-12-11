@@ -18,6 +18,7 @@ import time
 import traceback
 import weakref
 from contextvars import ContextVar
+from typing import NamedTuple
 from uuid import uuid4
 
 from . import hosts
@@ -140,7 +141,9 @@ logger = logging.getLogger(__name__)
 # Programs that run a command from their arguments (strace -o log cmd,
 # nsenter -t 1 -m cmd, tmux new -d 'cmd', su -c cmd) may put any words first.
 # Blanks at a command start never cross a newline ([^\S\n]): ^ matches at every
-# line, and \s there rescanned the rest of the text from each one.
+# line, and \s there rescanned the rest of the text from each one. For the same
+# reason a runner's words before its command, and kill's before -1, are
+# bounded ({0,16}): unbounded, each runner word rescanned the rest of the text.
 _CMD_ASSIGN = r"(?:[A-Za-z_]\w*=\S*[^\S\n]+)*"
 _CMD_WRAP_ARG = r"(?:-\S*|\d\S*|(?-i:[A-Z][A-Z0-9_]*))"
 _CMD_RUNNERS = (
@@ -151,7 +154,7 @@ _CMD_START = (
     r"(?:(?:^|[;&|(`{]|\$\()[^\S\n]*(?:![^\S\n]*)?" + _CMD_ASSIGN
     + r"|\b(?:then|do|else|exec|command|builtin|xargs|env|nohup|time|nice|ionice|eval|setsid|busybox"
     r"|timeout|stdbuf|chrt|taskset|watch|unbuffer)(?:\s+" + _CMD_WRAP_ARG + r")*\s+" + _CMD_ASSIGN + r"['\"]?"
-    r"|(?<![\w.-])(?:" + _CMD_RUNNERS + r")(?:\s+[^\s;&|()`]+)*?\s+['\"]?"
+    r"|(?<![\w.-])(?:" + _CMD_RUNNERS + r")(?:\s+[^\s;&|()`]+){0,16}?\s+['\"]?"
     r"|\b(?:(?:ba|z|k|c|da|fi|tc|a)?sh(?:\.exe)?|pwsh|powershell(?:\.exe)?)\s+(?:-\S+\s+)*-[a-z]*c(?:ommand)?\s+['\"]?)"
 )
 _DENY = re.compile(
@@ -171,7 +174,7 @@ _DENY = re.compile(
     r"|telinit\b"
     r"|init\s+[06](?=\s|$|[;&|)])"
     # pid -1 signals every process the caller may signal
-    r"|kill\b[^\n;&|]*\s-1(?=\s|$|[;&|)])"
+    r"|kill\b(?:[^\S\n]+[^\s;&|]+){0,16}?[^\S\n]*\s-1(?=\s|$|[;&|)])"
     # recursive world-writable on the root
     r"|chmod\s+(?=(?:-\w+\s+)*-R\s)(?:-\w+\s+)*0?777\s+/(?=\s|$|[;&|)])"
     r"|chmod\s+(?:-\w+\s+)*0?777\s+(?:-\w+\s+)*-R\s+/(?=\s|$|[;&|)])"
@@ -199,7 +202,7 @@ _GLOB_BAD_WIN = re.compile(r"[|;<>`$\"]")
 # (saps, start) or cmd /c.
 _DENY_WIN = re.compile(
     r"(?:Stop-Computer|Restart-Computer|Format-Volume|Clear-Disk"
-    r"|(?:(?:^|[;&|({])\s*|\b(?:start-process|saps|start)\s+(?:-\w+\s+)*|\bcmd(?:\.exe)?\s+(?:/\w+\s+)*/[ck]\s+)"
+    r"|(?:(?:^|[;&|({])[^\S\n]*|\b(?:start-process|saps|start)\s+(?:-\w+\s+)*|\bcmd(?:\.exe)?\s+(?:/\w+\s+)*/[ck]\s+)"
     r"(?:[^\s;&|()'\"`]*[\\/])?shutdown(?:\.exe)?\b)",
     re.I | re.M,
 )
@@ -1161,11 +1164,8 @@ async def _remote_group_kill(user_id, host_id, token: str) -> bool:
     from . import ssh_pool
 
     conn = await ssh_pool.connection(user_id, host_id)
-    result = await conn.run(
-        "bash -c " + shlex.quote(_ssh_kill_confirm_script(token)),
-        check=False,
-        timeout=_KILL_CONFIRM_TIMEOUT_S,
-    )
+    result = await _ssh_capped_run(conn, "bash -c " + shlex.quote(_ssh_kill_confirm_script(token)),
+                                   _KILL_CONFIRM_TIMEOUT_S)
     return result.exit_status == 0
 
 
@@ -1320,19 +1320,25 @@ async def _realpaths(user_id, host_id, paths: list[str]) -> list[str | None]:
     from . import db
     from .permissions import expand_temp
 
+    valid = [p for p in paths if "\r" not in p and "\n" not in p]
+    if not valid:
+        return [None] * len(paths)
     marker = "__fuse_realpath__"
     script = f"printf '%s\\n' {marker}; " + "; ".join(
         # -m resolves through missing components (a write's new dirs) so a
         # symlinked parent is still followed; -f where -m is unsupported.
-        f'printf "%s\\n" "$(readlink -m -- {_shell_path_arg(p)} 2>/dev/null || readlink -f -- {_shell_path_arg(p)} 2>/dev/null)"'
-        for p in paths
+        # Preserve trailing newlines until the resolved name has been checked.
+        f'r=$(readlink -m -- {_shell_path_arg(p)} 2>/dev/null || readlink -f -- {_shell_path_arg(p)} 2>/dev/null; printf .); '
+        'r=${r%.}; r=${r%$\'\\n\'}; '
+        'case "$r" in *$\'\\r\'*|*$\'\\n\'*) r=;; esac; printf "%s\\n" "$r"'
+        for p in valid
     )
     try:
         row = await asyncio.to_thread(
             db.fetchone, "SELECT agent_os FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
         if row and _is_windows_row(row):
             data = ",".join(
-                "'" + base64.b64encode(expand_temp(p, True).encode("utf-8")).decode("ascii") + "'" for p in paths)
+                "'" + base64.b64encode(expand_temp(p, True).encode("utf-8")).decode("ascii") + "'" for p in valid)
             script = _WIN_REALPATH_PS.replace("__MARKER__", marker).replace("__PATHS__", data)
         res = await _run_remote(user_id, host_id, script, "", 10, rate=False, login=False)
         out = str(res.stdout or "").replace("\r\n", "\n")
@@ -1340,9 +1346,10 @@ async def _realpaths(user_id, host_id, paths: list[str]) -> list[str | None]:
         lines = out.split(marker + "\n", 1)[1].split("\n") if marker + "\n" in out else []
     except Exception:
         return [None] * len(paths)
-    if len(lines) < len(paths):
+    if len(lines) != len(valid) + 1 or lines[-1]:
         return [None] * len(paths)
-    return [line.strip() or None for line in lines[:len(paths)]]
+    resolved = iter(line if line and "\r" not in line else None for line in lines[:-1])
+    return [None if "\r" in p or "\n" in p else next(resolved) for p in paths]
 
 
 async def _run_remote(user_id, host_id, command: str, cwd: str, seconds: int, *, rate: bool = True, login: bool = True):
@@ -1367,45 +1374,55 @@ async def _run_remote(user_id, host_id, command: str, cwd: str, seconds: int, *,
         _rate_ok(user_id, host_id)
     conn = await ssh_pool.connection(user_id, host_id)
     shell = "bash -lc " if login else "bash --noprofile --norc -c "
-    proc = await conn.create_process(shell + shlex.quote(_ssh_job_script(cwd, command)))
-
-    async def drain(stream):
-        # Keep at most _SSH_OUT_MAX but keep reading: communicate() buffered
-        # everything first, so a chatty login profile or helper could grow
-        # Fuse's memory without bound before the slice below.
-        kept, size = [], 0
-        while True:
-            chunk = await stream.read(65536)
-            if not chunk:
-                break
-            if size < _SSH_OUT_MAX:
-                kept.append(chunk[: _SSH_OUT_MAX - size])
-                size += len(kept[-1])
-        return (b"" if kept and isinstance(kept[0], bytes) else "").join(kept)
-
-    try:
-        stdout, stderr, _ = await asyncio.wait_for(
-            asyncio.gather(drain(proc.stdout), drain(proc.stderr), proc.wait()), timeout=seconds)
-    except asyncio.CancelledError:
-        with contextlib.suppress(Exception):
-            proc.kill()
-        _close_channel(proc)
-        raise
-    except TimeoutError:
-        with contextlib.suppress(Exception):
-            proc.kill()
-        _close_channel(proc)
+    result = await _ssh_capped_run(conn, shell + shlex.quote(_ssh_job_script(cwd, command)), seconds)
+    if result.timed_out:
         raise WorkspaceError("command timed out")
-    class _Res:
-        pass
-    res = _Res()
-    out = stdout if isinstance(stdout, str) else (stdout or b"").decode("utf-8", "replace")
-    err = stderr if isinstance(stderr, str) else (stderr or b"").decode("utf-8", "replace")
-    res.stdout = out[:_SSH_OUT_MAX]
-    res.stderr = err[:_SSH_OUT_MAX]
-    res.exit_status = proc.exit_status
-    res.process = proc
-    return res
+    return result
+
+
+class _CappedSSHResult(NamedTuple):
+    stdout: str
+    stderr: str
+    exit_status: int | None
+    timed_out: bool
+    stdout_clipped: bool
+
+
+async def _ssh_capped_run(conn, command: str, seconds: float) -> _CappedSSHResult:
+    proc = None
+    buffers = [bytearray(), bytearray()]
+    stdout_clipped = False
+
+    # Drain both streams without wait()/communicate() buffering their output.
+    async def drain(stream, index):
+        nonlocal stdout_clipped
+        kept = buffers[index]
+        while chunk := await stream.read(65536):
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8", "replace")
+            room = _SSH_OUT_MAX - len(kept)
+            if index == 0 and len(chunk) > room:
+                stdout_clipped = True
+            kept.extend(chunk[:room])
+
+    timed_out = False
+    try:
+        async with asyncio.timeout(seconds):
+            proc = await conn.create_process(command)
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(drain(proc.stdout, 0))
+                tasks.create_task(drain(proc.stderr, 1))
+            await proc.wait_closed()
+    except TimeoutError:
+        timed_out = True
+    finally:
+        if proc is not None:
+            if timed_out or proc.exit_status in (None, -1):
+                with contextlib.suppress(Exception):
+                    proc.kill()
+            _close_channel(proc)
+    return _CappedSSHResult(*(_as_text(bytes(buf)) for buf in buffers),
+                            124 if timed_out else proc.exit_status, timed_out, stdout_clipped)
 
 
 def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int, env: dict | None = None):
@@ -1651,15 +1668,13 @@ def _fuse_temp_mkdir_cmd(path: str, windows: bool) -> str:
     parts = posixpath.normpath(path).split("/")[2:]  # "/tmp/fuse/a" -> fuse, a
     dirs = " ".join(shlex.quote("/tmp/" + "/".join(parts[:i + 1])) for i in range(len(parts)))
     return (
-        f"umask 077 && mkdir -p -- {shlex.quote(posixpath.normpath(path))} || exit 1\n"
+        "umask 077\n"
         "u=$(id -u)\n"
         f"for d in {dirs}; do\n"
+        '  mkdir -- "$d" 2>/dev/null || :\n'
         '  set -- $(ls -ldn -- "$d" 2>/dev/null)\n'
         '  case "$1" in d????w*|d???????w*) ok=0 ;; d*) ok=1 ;; *) ok=0 ;; esac\n'
         f'  [ "$ok" = 1 ] && [ "$3" = "$u" ] || {{ echo "{_TEMP_UNSAFE}$d"; exit 3; }}\n'
-        # No other account can reach below a folder of ours that only we may enter (no ACL: no "+"), so what a
-        # command made there (775 under a umask of 002) is safe.
-        '  case "$1" in d???------|d???------.) break ;; esac\n'
         "done\n"
     )
 
@@ -2179,7 +2194,7 @@ async def browse(user_id: int, host_id: int, path: str = "") -> dict:
     try:
         conn = await ssh_pool.connection(user_id, host_id)
         script = _ssh_tool_script(needle, "pwd && ls -1p")
-        result = await conn.run(f"bash -lc {shlex.quote(script)}", check=False, timeout=20)
+        result = await _ssh_capped_run(conn, f"bash -lc {shlex.quote(script)}", 20)
     except VaultLocked as exc:
         raise WorkspaceError("vault locked") from exc
     except WorkspaceError:
@@ -2224,7 +2239,7 @@ async def make_folder(user_id: int, host_id: int, parent: str, name: str) -> Non
     try:
         conn = await ssh_pool.connection(user_id, host_id)
         cmd = _shell_prefix(cwd) + " && mkdir -- " + shlex.quote(name)
-        result = await conn.run(f"bash -lc {shlex.quote(cmd)}", check=False, timeout=15)
+        result = await _ssh_capped_run(conn, f"bash -lc {shlex.quote(cmd)}", 15)
     except VaultLocked as exc:
         raise WorkspaceError("vault locked") from exc
     except Exception as exc:
@@ -2263,7 +2278,7 @@ class _SftpLease:
         return self._client
 
     async def __aexit__(self, exc_type, exc, tb):
-        if exc is not None and _sftp_transport_error(exc):
+        if isinstance(exc, (TimeoutError, asyncio.CancelledError)) or _sftp_transport_error(exc):
             if _sftp_clients.get(self._conn) is self._client:
                 _sftp_clients.pop(self._conn, None)
                 from . import ssh_pool
@@ -2415,14 +2430,28 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None):
             if chown is not None and uid is not None and gid is not None:
                 with contextlib.suppress(Exception):
                     await chown(tmp, uid, gid)
-        if expected is not None and _sftp_version(await sftp.lstat(path)) != expected:
-            raise _changed_during_edit(path)
+        if expected is not None:
+            try:
+                current = await sftp.lstat(path)
+            except (asyncssh.SFTPError, FileNotFoundError) as exc:
+                if _sftp_transport_error(exc):
+                    raise
+                if _sftp_missing(exc):
+                    raise _changed_during_edit(path) from exc
+                raise _sftp_error(exc, path, "write") from exc
+            if _sftp_version(current) != expected:
+                raise _changed_during_edit(path)
         try:
-            await sftp.posix_rename(tmp, path)
-        except asyncssh.SFTPOpUnsupported:
-            if attrs is not None:
-                raise WorkspaceError("server does not support atomic replacement; original file preserved")
-            await sftp.rename(tmp, path)
+            try:
+                await sftp.posix_rename(tmp, path)
+            except asyncssh.SFTPOpUnsupported:
+                if attrs is not None:
+                    raise WorkspaceError("server does not support atomic replacement; original file preserved")
+                await sftp.rename(tmp, path)
+        except asyncssh.SFTPError as exc:
+            if _sftp_transport_error(exc):
+                raise
+            raise _sftp_error(exc, path, "write") from exc
     finally:
         with contextlib.suppress(Exception):
             await sftp.remove(tmp)
@@ -2438,9 +2467,9 @@ async def _ssh_link_count(user_id, host_id, path: str) -> int:
     try:
         async with asyncio.timeout(8):
             conn = await ssh_pool.connection(user_id, host_id)
-            result = await conn.run("sh -c " + shlex.quote(cmd), check=False)
-        text = _as_text(result.stdout).strip().splitlines()
-        return int(text[-1]) if text and text[-1].isdigit() else 1
+            result = await _ssh_capped_run(conn, "sh -c " + shlex.quote(cmd), 8)
+        text = result.stdout.strip().splitlines()
+        return int(text[-1]) if result.exit_status == 0 and not result.stdout_clipped and text and text[-1].isdigit() else 1
     except Exception:
         return 1
 
@@ -2860,31 +2889,21 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
     lease = await _sftp(user_id, host_id)
     async with lease as sftp:
         try:
-            path = await _sftp_expand_home(sftp, path, int(host_id))
-            async with sftp.open(path, "rb") as handle:
-                is_dir = False
-                stat_fn = getattr(handle, "stat", None)
-                if stat_fn is not None:
-                    try:
-                        attrs = await stat_fn()
-                    except Exception:
-                        attrs = None
-                    is_dir = stat.S_ISDIR(getattr(attrs, "permissions", 0) or 0)
-                if is_dir:
+            async with asyncio.timeout(15):
+                path = await _sftp_expand_home(sftp, path, int(host_id))
+                attrs = await sftp.lstat(path)
+                mode = attrs.permissions or 0
+                if stat.S_ISDIR(mode):
                     raise WorkspaceError("path is a directory; use list_dir to list it")
-                data, bytes_truncated = await _sftp_read_window(handle, offset, limit)
-        except WorkspaceError:
+                if not stat.S_ISREG(mode):
+                    raise WorkspaceError("read target must be a regular file")
+                async with sftp.open(path, "rb") as handle:
+                    data, bytes_truncated = await _sftp_read_window(handle, offset, limit)
+        except (WorkspaceError, TimeoutError):
             raise
         except Exception as exc:
             if _sftp_transport_error(exc):
                 raise
-            try:
-                await sftp.listdir(path)
-                listable = True
-            except Exception:
-                listable = False
-            if listable:
-                raise WorkspaceError("path is a directory; use list_dir to list it") from exc
             raise _sftp_error(exc, path, "read") from exc
     if not raw and isinstance(data, bytes) and (b"\x00" in data or (file_images.image_magic(data) and _not_utf8(data))):
         return await _image_read(user_id, host_id, alias, path, args)
@@ -3138,24 +3157,17 @@ async def _tool_exec(user_id, host_id, cmd: str, cwd: str, seconds: int) -> dict
         return {"exit": code, "out": str(data.get("out") or ""), "err": str(data.get("err") or ""),
                 "error": str(data.get("error") or ""), "timed_out": timed,
                 "clipped": bool(data.get("truncated"))}
-    import asyncssh
-
     from . import ssh_pool
 
     conn = await ssh_pool.connection(user_id, host_id)
-    try:
-        result = await conn.run("bash -lc " + shlex.quote(_ssh_tool_script(cwd, cmd)), check=False, timeout=seconds + 5)
-    except (asyncssh.TimeoutError, TimeoutError) as exc:
-        out = getattr(exc, "stdout", "") or ""
-        err = getattr(exc, "stderr", "") or ""
-        return {"exit": 124, "out": _strip_begin(_as_text(out)), "err": _as_text(err), "error": "", "timed_out": True}
-    code = result.exit_status
+    result = await _ssh_capped_run(conn, "bash -lc " + shlex.quote(_ssh_tool_script(cwd, cmd)), seconds + 5)
     return {
-        "exit": code,
-        "out": _strip_begin(_as_text(result.stdout)),
-        "err": _as_text(result.stderr),
+        "exit": result.exit_status,
+        "out": _strip_begin(result.stdout),
+        "err": result.stderr,
         "error": "",
-        "timed_out": code == 124,
+        "timed_out": result.timed_out or result.exit_status == 124,
+        "clipped": result.stdout_clipped,
     }
 
 
@@ -3466,6 +3478,45 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
     return _label(alias, receipt), {"name": "write_file", "status": "done", "host": alias, "path": path}
 
 
+def _prepare_ssh_edit(path, data, edits, kept, total):
+    if len(data) > _REPLACE_FILE_MAX:
+        raise WorkspaceError(_too_large_edit())
+    if isinstance(data, bytes) and b"\x00" in data:
+        raise WorkspaceError("file is not UTF-8 text (contains NUL bytes); apply the change with run_terminal_command")
+    try:
+        text = data.decode() if isinstance(data, bytes) else str(data)
+    except UnicodeDecodeError:
+        raise WorkspaceError("file is not UTF-8 text; apply the change with run_terminal_command") from None
+    updated = text
+    count = 0
+    for number, (old, new, replace_all) in zip(kept, edits):
+        try:
+            step, n = _apply_replace(updated, old, new, replace_all)
+        except WorkspaceError as exc:
+            detail = exc.detail
+            if detail.startswith("old_string not found"):
+                detail += _closest_match(updated, old) or _NO_CLOSE_MATCH
+            if total > 1:
+                detail = f"edit {number} of {total}: {detail}\nNo edits were applied."
+            raise WorkspaceError(detail) from None
+        updated = step
+        count += n
+    encoded = updated.encode()
+    if len(encoded) > _REPLACE_FILE_MAX:
+        raise WorkspaceError(
+            f"replacement too large (maximum {_REPLACE_FILE_MAX} bytes); apply the change "
+            "with run_terminal_command instead"
+        )
+    if len(edits) == 1:
+        old, new, _a = edits[0]
+        snippet = _edit_snippet(text, updated, old, new)
+        preview = _replace_preview(path, *_whole_lines(text, old, new), count, start=_edit_first_line(text, old, new))
+    else:
+        snippet = _multi_diff(path, text, updated)
+        preview = snippet[:800]
+    return encoded, count, snippet, preview
+
+
 @_serialize_file_mutation
 async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False):
     """No prior read is required: old_string is matched against the file as
@@ -3597,51 +3648,22 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                 raise WorkspaceError("target is a directory, not a file")
             if stat.S_ISLNK(getattr(attrs, "permissions", 0) or 0):
                 raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
+            raise WorkspaceError("edit target must be a regular file")
         expected = _sftp_version(attrs)
         if getattr(attrs, "size", 0) and attrs.size > _REPLACE_FILE_MAX:
             raise WorkspaceError(_too_large_edit())
         try:
-            async with sftp.open(path, "rb") as handle:
-                data = await handle.read(_REPLACE_FILE_MAX + 1)
+            async with asyncio.timeout(30):
+                async with sftp.open(path, "rb") as handle:
+                    data = await handle.read(_REPLACE_FILE_MAX + 1)
+        except TimeoutError:
+            raise
         except Exception as exc:
             if _sftp_transport_error(exc):
                 raise
             raise _sftp_error(exc, path, "edit") from exc
-        if len(data) > _REPLACE_FILE_MAX:
-            raise WorkspaceError(_too_large_edit())
-        if isinstance(data, bytes) and b"\x00" in data:
-            raise WorkspaceError("file is not UTF-8 text (contains NUL bytes); apply the change with run_terminal_command")
-        try:
-            text = data.decode() if isinstance(data, bytes) else str(data)
-        except UnicodeDecodeError:
-            raise WorkspaceError("file is not UTF-8 text; apply the change with run_terminal_command") from None
-        updated = text
-        count = 0
-        for number, (old, new, replace_all) in zip(kept, edits):
-            try:
-                step, n = _apply_replace(updated, old, new, replace_all)
-            except WorkspaceError as exc:
-                detail = exc.detail
-                if detail.startswith("old_string not found"):
-                    detail += _closest_match(updated, old) or _NO_CLOSE_MATCH
-                if total > 1:
-                    detail = f"edit {number} of {total}: {detail}\nNo edits were applied."
-                raise WorkspaceError(detail) from None
-            updated = step
-            count += n
-        if len(updated.encode()) > _REPLACE_FILE_MAX:
-            raise WorkspaceError(
-                f"replacement too large (maximum {_REPLACE_FILE_MAX} bytes); apply the change "
-                "with run_terminal_command instead"
-            )
-        await _sftp_publish(user_id, host_id, sftp, path, updated.encode(), attrs=attrs, expected=expected)
-    if len(edits) == 1:
-        old, new, _a = edits[0]
-        snippet = _edit_snippet(text, updated, old, new)
-        preview = _replace_preview(path, *_whole_lines(text, old, new), count, start=_edit_first_line(text, old, new))
-    else:
-        snippet = _multi_diff(path, text, updated)
-        preview = snippet[:800]
+        encoded, count, snippet, preview = await asyncio.to_thread(_prepare_ssh_edit, path, data, edits, kept, total)
+        await _sftp_publish(user_id, host_id, sftp, path, encoded, attrs=attrs, expected=expected)
     label = f"updated {path} ({count} replacement{'s' if count != 1 else ''}"
     label += f" from {len(edits)} edits)" if len(edits) > 1 else ")"
     if snippet:
