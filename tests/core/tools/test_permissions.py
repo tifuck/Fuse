@@ -330,7 +330,10 @@ def test_always_allowing_a_reading_command_never_grants_writes_there(chat):
 
 
 def test_a_cd_moves_where_later_relative_paths_point(chat):
-    assert permissions.extract_shell_paths("cd; cat .git-credentials", ROOT, False) == [("~/.git-credentials", False)]
+    assert permissions.extract_shell_paths("cd; cat .git-credentials", ROOT, False) == [
+        ("~", True), ("~/.git-credentials", False),
+    ]
+    assert asks(chat, "run_terminal_command", command="cd; pwd")
     assert ("~/.git-credentials", False) in permissions.extract_shell_paths("cd ~; cat .git-credentials", ROOT, False)
     assert ("/srv/app/src/lib/a.py", False) in permissions.extract_shell_paths("cd src && cat lib/a.py", ROOT, False)
     for command in ("cd -; cat notes.txt", "pushd; cat notes.txt", "pushd src; popd; cat notes.txt"):
