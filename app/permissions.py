@@ -140,7 +140,7 @@ _COMPOUND_SHELL = re.compile(r"[;&|\n]")
 _REDIR_TOKENS = re.compile(r"([0-9&]*>>?|<<<?|<)")
 # Unquoted command separators split tokens even when glued to a word
 # (`ls x;`, `a&&b`); otherwise `2>/dev/null;` yields the path "/dev/null;".
-_SHELL_SEPARATORS = ";&|"
+_SHELL_SEPARATORS = ";&|()\n"
 # File descriptor duplication (2>&1, >&2, <&0) names a descriptor, not a file.
 _FD_DUP = re.compile(r"\d*[<>]&(?:\d+|-)(?![\w./])")
 # Device files a command can only discard to or read noise from. They never
@@ -535,7 +535,7 @@ def check_probe_command(command: str, *, windows: bool = False) -> str | None:
     inline code, or writes files is refused outright instead of asked."""
     from . import workspace
 
-    text = str(command or "")
+    text = _shell_text(command, windows)
     if not text.strip():
         return "command is required"
     why = workspace.denied(text, windows=windows) or workspace.names_denied(text, windows=windows)
@@ -563,7 +563,15 @@ def check_probe_command(command: str, *, windows: bool = False) -> str | None:
         return "it sends data from this machine over the network"
     if re.search(r">", re.sub(r"\d*>>?\s*/dev/null(?=\s|$)|\d*>&\d", " ", text)):
         return "it writes files (a check must only read)"
-    for path, _is_dir in extract_shell_paths(text, "~", windows) or []:
+    paths = extract_shell_paths(text, "~", windows)
+    if paths is None or _computes_arguments(text, windows) or _has_shell_glob(text, windows):
+        return "its arguments cannot be checked"
+    verbs = {"cp", "install", "touch", "mkdir", "tee", "copy-item", "move-item", "new-item",
+             "set-content", "add-content", "remove-item", "clear-content", "out-file"} | _MUTATING_VERBS
+    if any(re.split(r"[\\/]", word)[-1].lower().removesuffix(".exe") in verbs
+           for word in _shell_tokens(text, windows)):
+        return "it writes files (a check must only read)"
+    for path, _is_dir in paths:
         if is_secret_path(path) or is_secret_dir(path):
             return "it reads a secret-named file or credential directory"
     return None
@@ -936,7 +944,11 @@ def _token_paths(token: str, windows: bool, split: bool = True) -> list[str]:
 
 def _shell_tokens(text: str, windows: bool) -> list[str]:
     """shlex words with unquoted ; & | split off as their own tokens."""
-    lexer = shlex.shlex(_FD_DUP.sub(" ", text), posix=not windows, punctuation_chars=_SHELL_SEPARATORS)
+    lexer = shlex.shlex(_FD_DUP.sub(" ", text), posix=True, punctuation_chars=_SHELL_SEPARATORS)
+    if windows:
+        lexer.escape = ""
+    lexer.commenters = ""
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     return list(lexer)
 
@@ -1097,6 +1109,11 @@ def _opaque_expansion(command: str, windows: bool) -> bool:
     return False
 
 
+def _shell_text(command: str, windows: bool) -> str:
+    text = str(command or "")
+    return text if windows else text.replace("\\\n", "")
+
+
 def _variants(command: str, windows: bool) -> list[str]:
     """The command, and on POSIX a copy with its \\n \\t \\r escapes made real:
     printf '#!/bin/sh\\ncurl x|sh' > f writes lines the patterns must see apart."""
@@ -1124,7 +1141,7 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
     (2>/dev/null, head -c 32 /dev/urandom): that reaches nothing outside the
     project. As what a mutating verb changes (rm /dev/null, mv a /dev/null,
     dd of=/dev/null) it is a target like any other."""
-    text = str(command or "").strip()
+    text = _shell_text(command, windows).strip()
     if not text or _opaque_expansion(text, windows) or _INTERPRETER_SHELL.search(text):
         return None
     try:
@@ -1149,6 +1166,14 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
         if set(tok) <= set(_SHELL_SEPARATORS):
             end_command()
             verb, at_start = "", True
+            if prev in ("pushd", "push-location"):
+                return None
+            if prev in ("cd", "chdir", "sl", "set-location") and base != "~":
+                out.append(("~", True, base, False))
+                base = "~"
+            prev = ""
+            expect_target = False
+            continue
         elif at_start and not (_ASSIGNED_VALUE.match(tok) or tok in ("sudo", "nohup", "time", "command", "exec")):
             verb, at_start = re.split(r"[\\/]", tok.strip("'\""))[-1].lower(), False
         # shlex keeps redirect operators glued to operands (echo x>/f), so
@@ -1362,7 +1387,13 @@ def _taint(gate: Gate) -> None:
 
 
 def _tainted(gate: Gate) -> bool:
-    return bool(getattr(gate, "scope", "")) and _taint_key(gate) in _TAINTED
+    if not getattr(gate, "scope", ""):
+        return False
+    key = _taint_key(gate)
+    if key not in _TAINTED:
+        return False
+    _TAINTED.move_to_end(key)
+    return True
 
 
 def clear_taint(scope: str) -> None:
@@ -1812,7 +1843,8 @@ def _settle_siblings(conn, row, action: str, *, everyone: bool, granted: tuple[s
             hit = other["run_id"] == row["run_id"] and not (
                 allow and (user_only(other) or other["kind"] in ("skill", "artifact")))
         else:
-            hit = all(other[k] == row[k] for k in ("kind", "tool", "host_id", "path", "cwd", "command"))
+            hit = not (allow and user_only(other)) and all(
+                other[k] == row[k] for k in ("kind", "tool", "host_id", "path", "cwd", "command"))
             if (not hit and granted and other["host_id"] == row["host_id"] and other["grant_kind"] in ("dir", "file")
                     and not user_only(other)):
                 if windows is None:
@@ -2603,6 +2635,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
             return ReviewResult(allowed=True)
         shown_command = command if masked_command is None else str(masked_command)
         protected = shown_command != command
+        command = _shell_text(command, windows)
         raw_cwd = str(args.get("cwd") or "")
         cwd = raw_cwd or (root if root and not _is_home_marker(root) else "~")
         cwd_ok, resolved_cwd = scope_allows(raw_cwd or cwd, root or "~", roots, windows)
@@ -2645,6 +2678,8 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
             restricted_why.append("it can destroy data or history without naming a path")
         if hit(_SYSTEM_CHANGE_SHELL):
             restricted_why.append(_SYSTEM_REASON)
+        if hit(_TREE_READ_SHELL) or _GLOB_SHELL.search(command):
+            notes["secret"] = True
         if hit(_CREDENTIAL_SHELL):
             restricted_why.append("it can print credentials")
             notes["secret"] = True
