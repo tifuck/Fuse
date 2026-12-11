@@ -1199,7 +1199,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
         if item.get("version") is not None:
             try:
                 rec["version"] = int(item["version"])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 if strict:
                     raise ChatValidationError(f"{field}[{index}].version must be an integer")
         if name == "copy_file":
@@ -1231,26 +1231,26 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
         if item.get("latency_ms") is not None:
             try:
                 rec["latency_ms"] = int(item["latency_ms"])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 if strict:
                     raise ChatValidationError(f"{field}[{index}].latency_ms must be an integer")
         for ms_key in ("duration_ms", "elapsed_ms", "started_ms", "timeout_ms", "call_duration_ms", "execution_duration_ms", "agent_work_ms", "offset", "limit", "max_matches"):
             if item.get(ms_key) is not None:
                 try:
                     rec[ms_key] = int(item[ms_key])
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     if strict:
                         raise ChatValidationError(f"{field}[{index}].{ms_key} must be an integer")
         if item.get("exit_code") is not None:
             try:
                 rec["exit_code"] = int(item["exit_code"])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 if strict:
                     raise ChatValidationError(f"{field}[{index}].exit_code must be an integer")
         if item.get("event_count") is not None:
             try:
                 rec["event_count"] = max(0, int(item["event_count"]))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 if strict:
                     raise ChatValidationError(f"{field}[{index}].event_count must be an integer")
         for count_key in ("bytes", "http_status", "agent_tool_uses", "agent_tokens", "agent_gen_ms", "agent_gen_out", "agent_gen_est",

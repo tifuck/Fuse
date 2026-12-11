@@ -177,7 +177,8 @@
     var raw = (hi - lo) / count, p = Math.pow(10, Math.floor(Math.log10(raw)));
     var step = [1, 2, 2.5, 5, 10].map(function (m) { return m * p; }).find(function (s) { return s >= raw; });
     var bottom = Math.floor(lo / step) * step, top = Math.ceil(hi / step) * step, ticks = [];
-    for (var v = bottom; v <= top + step / 1e6; v += step) ticks.push(Math.round(v * 1e6) / 1e6);
+    var tickCount = Math.min(50, Math.floor((top - bottom) / step + 1e-6) + 1);
+    for (var i = 0; i < tickCount; i++) ticks.push(Math.round((bottom + i * step) * 1e6) / 1e6);
     return { lo: bottom, hi: top, ticks: ticks };
   }
   function keysOf(list) {

@@ -119,6 +119,11 @@ def test_pruning_keeps_the_shared_version_and_revert_republishes(fresh_db):
         artifacts.set_shared_version(uid, ident, 2)  # pruned
 
 
+def test_public_creation_mints_a_separate_share_link(fresh_db):
+    art = make(quick_user(), visibility="public")
+    assert link(art) != art["identifier"]
+
+
 def test_sharing_mints_a_fresh_link_and_the_identifier_never_becomes_public(fresh_db):
     owner, other = quick_user(), quick_user("other@core.test")
     ident = make(owner)["identifier"]

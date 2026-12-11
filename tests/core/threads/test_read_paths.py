@@ -339,3 +339,15 @@ def test_a_search_preview_of_a_long_run_of_blanks_or_brackets_is_read_at_once():
         quick(chat_threads._message_text, {"content": text})
     table = "| a | b |\n|---|:--:|\n| 1 | 2 |\nsee [the docs](https://x.test/a) and ![pic](p.png)"
     assert chat_threads._message_text({"content": table}) == "a b --- :--: 1 2 see the docs and pic"
+
+
+def test_search_preview_in_late_prose(fresh_db):
+    uid = quick_user()
+    prose = "filler words " * 400 + "see [the docs](https://example.test/a) then the compass tool"
+    chats.create_thread(uid, model="offline", title="Prose", messages=[{"role": "assistant", "content": prose}])
+
+    assert chats.search_threads(uid, "compass")[0]["snippet"].endswith("see the docs then the compass tool")
+
+
+def test_provisional_title_cleans_markdown():
+    assert chat_titles.provisional_title([{"role": "user", "content": "# **Plan** the garden"}]) == "Plan the garden"

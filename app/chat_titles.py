@@ -340,11 +340,14 @@ def parse_generated_title(raw: str) -> str:
         return ""
     return _clean_title(line)
 def _title_plain(text: str) -> str:
-    text = re.sub(r"```.*?(?:```|$)", " ", text or "", flags=re.S)
+    # Only PROVISIONAL_TITLE_CHARS of it survive: the rest of a long prompt is never read.
+    text = re.sub(r"```.*?(?:```|$)", " ", (text or "")[:4000], flags=re.S)
     text = re.sub(r"https?://(?:www\.)?([^/\s]+)(?:/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+))?\S*",
                   lambda m: f"{m.group(2)}#{m.group(3)}" if m.group(3) else m.group(1), text)
     text = re.sub(r"^\s*/\w[\w-]*", " ", text)
-    text = re.sub(r"[`*_#>~\[\]]+(?=\s|$)|(?:^|(?<=\s))[`*_#>~\[\]]+", " ", text)
+    # Only a run's first character starts the first alternative: from every one, a long
+    # run not followed by a space cost its square (16,000 underscores: over 2 s).
+    text = re.sub(r"(?<![`*_#>~\[\]])[`*_#>~\[\]]+(?=\s|$)|(?:^|(?<=\s))[`*_#>~\[\]]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 def _first_user(messages: list[dict]) -> dict | None:
     return next((m for m in messages if m.get("role") == "user" and not m.get("auto")), None)
