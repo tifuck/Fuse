@@ -29,7 +29,7 @@ func xferCall(t *testing.T, action, tid string, fields map[string]any) (map[stri
 	if err := json.Unmarshal(b, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	return writeBinary(nil, parsed)
+	return writeBinary(nil, xferEpoch(nil), parsed)
 }
 
 func xferOK(t *testing.T, action, tid string, fields map[string]any) map[string]any {
@@ -237,7 +237,7 @@ func TestWriteBinaryChunksAhead(t *testing.T) {
 	}
 	const n = 17500
 	chunk := func(i int) error {
-		_, err := writeBinary(nil, map[string]any{"action": "chunk", "transfer": xferID, "offset": float64(i * n),
+		_, err := writeBinary(nil, xferEpoch(nil), map[string]any{"action": "chunk", "transfer": xferID, "offset": float64(i * n),
 			"data": base64.StdEncoding.EncodeToString(data[i*n : (i+1)*n])})
 		return err
 	}
@@ -280,7 +280,7 @@ func TestWriteBinaryChunksAhead(t *testing.T) {
 		xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "wake"), "size": 10})
 		waiter := make(chan error, 1)
 		go func() {
-			_, err := writeBinary(nil, map[string]any{"action": "chunk", "transfer": xferID, "offset": float64(5), "data": "AA=="})
+			_, err := writeBinary(nil, xferEpoch(nil), map[string]any{"action": "chunk", "transfer": xferID, "offset": float64(5), "data": "AA=="})
 			waiter <- err
 		}()
 		time.Sleep(50 * time.Millisecond)
@@ -364,7 +364,7 @@ func TestWriteBinaryEdges(t *testing.T) {
 			{"action": "commit", "sha256": hex.EncodeToString(sum[:])},
 		} {
 			m["transfer"] = tid
-			if _, err := writeBinary(nil, m); err != nil {
+			if _, err := writeBinary(nil, xferEpoch(nil), m); err != nil {
 				return err
 			}
 		}
@@ -395,6 +395,21 @@ func TestWriteBinaryEdges(t *testing.T) {
 		t.Fatal("session ended left a part file")
 	}
 	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "late"), "size": 1})
+	xferOK(t, "abort", xferID, nil)
+}
+
+// An open that waited in the queue while its session ended is refused when
+// it runs: nothing would abort its part file.
+func TestWriteBinaryRefusesQueuedOpenAfterSessionEnd(t *testing.T) {
+	defer xferAbortAll(nil)
+	dir := t.TempDir()
+	gen := xferEpoch(nil)
+	xferAbortAll(nil)
+	_, err := writeBinary(nil, gen, map[string]any{"action": "open", "transfer": xferID, "path": filepath.Join(dir, "queued"), "size": float64(1)})
+	if err == nil || err.Error() != "session ended" || partExists(dir, xferID) {
+		t.Fatalf("queued open: %v", err)
+	}
+	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "queued"), "size": 1})
 	xferOK(t, "abort", xferID, nil)
 }
 

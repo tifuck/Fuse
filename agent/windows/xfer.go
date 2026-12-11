@@ -58,8 +58,8 @@ type xfer struct {
 var (
 	xferMu sync.Mutex
 	xfers  = map[string]*xfer{}
-	// Bumped under xferMu by each end of the owning session: an open that
-	// began before one must not add its transfer after it.
+	// Bumped under xferMu by each end of the owning session: an operation
+	// taken in before one must not act after it.
 	xferGen = map[*session]uint64{}
 )
 
@@ -89,14 +89,27 @@ func bareErr(err error) error {
 	return err
 }
 
-func writeBinary(owner *session, msg map[string]any) (map[string]any, error) {
+// xferEpoch is owner's session generation; intake records it with each job.
+func xferEpoch(owner *session) uint64 {
+	xferMu.Lock()
+	defer xferMu.Unlock()
+	return xferGen[owner]
+}
+
+// writeBinary runs one write_binary action taken in at generation gen: one
+// that waited in the queue while its session ended is refused, or an open
+// would leave a part file nobody aborts.
+func writeBinary(owner *session, gen uint64, msg map[string]any) (map[string]any, error) {
+	if gen != xferEpoch(owner) {
+		return nil, errors.New("session ended")
+	}
 	tid, _ := msg["transfer"].(string)
 	if !validTransfer(tid) {
 		return nil, errors.New("invalid transfer id")
 	}
 	switch action, _ := msg["action"].(string); action {
 	case "open":
-		return xferOpen(owner, tid, msg)
+		return xferOpen(owner, tid, msg, gen)
 	case "chunk":
 		return xferChunk(owner, tid, msg)
 	case "commit":
@@ -154,7 +167,7 @@ func (x *xfer) wake() {
 	x.moved = make(chan struct{})
 }
 
-func xferOpen(owner *session, tid string, msg map[string]any) (map[string]any, error) {
+func xferOpen(owner *session, tid string, msg map[string]any, gen uint64) (map[string]any, error) {
 	size, ok := binaryInt(msg, "size", -1, 0, binaryFileMax)
 	if !ok || size < 0 {
 		return nil, errors.New("invalid size")
@@ -165,7 +178,6 @@ func xferOpen(owner *session, tid string, msg map[string]any) (map[string]any, e
 	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	xferMu.Lock()
-	gen := xferGen[owner]
 	_, dup := xfers[tid]
 	n := len(xfers)
 	xferMu.Unlock()
