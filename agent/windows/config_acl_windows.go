@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"unsafe"
 
@@ -162,6 +163,21 @@ func secureSystemDir(dir string) error {
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		admins, nil, dacl, nil)
 }
+
+// knownFolder is a system folder from the shell's known folders, never from
+// the environment: an elevated install inherits the user's own variables,
+// and PROGRAMDATA or PROGRAMFILES set there would put the SYSTEM service's
+// config and binary in a folder that user can write.
+func knownFolder(id *windows.KNOWNFOLDERID, fallback string) string {
+	if dir, err := windows.KnownFolderPath(id, 0); err == nil && filepath.IsAbs(dir) {
+		return dir
+	}
+	return fallback
+}
+
+func programDataDir() string { return knownFolder(windows.FOLDERID_ProgramData, `C:\ProgramData`) }
+
+func programFilesDir() string { return knownFolder(windows.FOLDERID_ProgramFiles, `C:\Program Files`) }
 
 // secretAccess is one SID's access to the config and its folder. Written by
 // an elevated process (installer, SYSTEM service), the config steers the

@@ -35,12 +35,22 @@ var ptySupported = sync.OnceValue(func() bool {
 	return windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole").Find() == nil
 })
 
-// pwshPath is PowerShell 7 from PATH, or "". LookPath never returns a
-// current-directory match, and the service's PATH is the machine's. Every
-// hello and terminal open asks, and an offline drive on PATH can make the
-// lookup take seconds, so it runs once.
+// pwshPath is PowerShell 7, or "". An elevated connector (the SYSTEM
+// service) takes only the machine-wide install under Program Files: the
+// machine PATH may hold a folder users can write, and a pwsh.exe placed
+// there would run with the connector's rights. An unelevated one looks it
+// up on its own PATH (LookPath never returns a current-directory match).
+// Every hello and terminal open asks, and an offline drive on PATH can make
+// the lookup take seconds, so it runs once.
 // shortcut: a pwsh installed later shows after the agent restarts; refresh on a TTL if that matters.
 var pwshPath = sync.OnceValue(func() string {
+	if isElevated() {
+		p := filepath.Join(programFilesDir(), "PowerShell", "7", "pwsh.exe")
+		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+			return ""
+		}
+		return p
+	}
 	p, err := exec.LookPath("pwsh.exe")
 	if err != nil || !filepath.IsAbs(p) {
 		return ""
