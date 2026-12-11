@@ -24,7 +24,7 @@ try {
 }
 const url = String(process.env.FUSE_URL || site.url || "").replace(/\/+$/, "");
 const appId = process.env.FUSE_APP_ID || site.appId || DEFAULT_APP_ID;
-const bin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "electron-builder.cmd" : "electron-builder");
+const bin = require.resolve("electron-builder/cli.js");
 const args = [
   ...process.argv.slice(2),
   `-c.appId=${appId}`,
@@ -34,13 +34,13 @@ if (url) {
   // https only: the app refuses redirects off its origin, so an http URL the
   // server upgrades would open a blank window.
   try {
-    checkSiteUrl(url, ["https:"]);
+    checkSiteUrl(url);
   } catch (err) {
     fail(err.message);
   }
   args.push(`-c.extraMetadata.fuseUrl=${url}`);
 }
-const result = spawnSync(bin, args, { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
+const result = spawnSync(process.execPath, [bin, ...args], { stdio: "inherit", cwd: root });
 if (result.error) fail(`Cannot run ${bin}: ${result.error.message}`);
 if (result.signal) fail(`electron-builder was killed by ${result.signal}`);
 process.exit(result.status);
