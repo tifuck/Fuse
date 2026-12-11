@@ -76,7 +76,7 @@ def spoken(text: str) -> str:
     out = _ALERT.sub("", out)
     out = _MARKS.sub("", out)
     out = _EMPHASIS.sub(r"\2", out)
-    out = re.sub(r"[ \t]+", " ", out)
+    out = re.sub(r"[^\S\n]+", " ", out)
     out = re.sub(r"\s*\n\s*", "\n", out).strip()
     return out[:MAX_CHARS]
 
