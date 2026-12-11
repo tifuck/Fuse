@@ -29,6 +29,12 @@ def test_an_install_code_is_shown_once_and_stored_only_as_a_hash(fresh_db):
     assert [(p["id"], p["code"], p["install"]) for p in pending] == [(pairing["id"], "", "")]
 
 
+def test_pairing_defaults_the_missing_username(fresh_db):
+    uid = quick_user()
+    view, _ = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "box"})
+    assert view["username"] == "user"
+
+
 def test_a_code_pairs_one_machine_once(fresh_db):
     uid = quick_user()
     code = hosts.mint_pairing(uid)["code"]

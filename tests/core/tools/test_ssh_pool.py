@@ -26,6 +26,7 @@ class Conn:
 @pytest.fixture(autouse=True)
 def pool(monkeypatch):
     """A private pool (and loop-free locks) for each test."""
+    monkeypatch.setattr(ssh_pool, "unlocked", lambda uid: True)
     monkeypatch.setattr(ssh_pool, "_pool", {})
     monkeypatch.setattr(ssh_pool, "_gen", {})
     monkeypatch.setattr(ssh_pool, "_key_locks", {})
@@ -80,6 +81,13 @@ def test_a_busy_connection_past_the_idle_window_is_reused_not_replaced(pool, dia
 
     assert asyncio.run(ssh_pool.connection(1, 5)) is busy
     assert not busy.closed and dials == []
+
+
+def test_a_locked_vault_refuses_a_pooled_connection(pool, monkeypatch):
+    pool[(1, 5)] = {"conn": Conn(), "last": time.monotonic()}
+    monkeypatch.setattr(ssh_pool, "unlocked", lambda uid: False)
+    with pytest.raises(ssh_pool.SshError, match="vault locked"):
+        asyncio.run(ssh_pool.connection(1, 5))
 
 
 def test_a_connect_racing_an_eviction_is_discarded(pool, monkeypatch):

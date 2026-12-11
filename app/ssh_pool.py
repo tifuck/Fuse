@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from .config import settings
 from .hosts import HostError, secret_plain, set_host_status, set_pin
 from .search.ssrf import _is_global, is_blocked_host
-from .vault import VaultLocked
+from .vault import VaultLocked, unlocked
 
 _BLOCK_NETS = (
     ipaddress.ip_network("127.0.0.0/8"),
@@ -349,6 +349,9 @@ async def close_user(user_id: int) -> None:
     async with _lock:
         keys = [k for k in _pool if k[0] == int(user_id)]
         items = [_pool.pop(k) for k in keys]
+        for key in _key_locks:
+            if key[0] == int(user_id):
+                _gen[key] = _gen.get(key, 0) + 1
     for item in items:
         conn = item.get("conn")
         if conn is None:
@@ -367,6 +370,8 @@ async def connection(user_id: int, host_id: int):
     """Pinned connect; reuse idle multiplexed sessions."""
     key = (int(user_id), int(host_id))
     async with _lock:
+        if not unlocked(user_id):
+            raise SshError("vault locked", 401)
         rec = _pool.get(key)
         if _reusable(rec):
             rec["last"] = time.monotonic()
@@ -377,6 +382,8 @@ async def connection(user_id: int, host_id: int):
     async with _connect_gate(key):
         # Another caller may have connected while we waited for the gate.
         async with _lock:
+            if not unlocked(user_id):
+                raise SshError("vault locked", 401)
             rec = _pool.get(key)
             if _reusable(rec):
                 rec["last"] = time.monotonic()
@@ -384,14 +391,15 @@ async def connection(user_id: int, host_id: int):
         gen = _gen.get(key, 0)
         conn, _algo, _digest = await _connect_once(user_id, host_id, probe=False)
         async with _lock:
-            current = _gen.get(key, 0) == gen
+            current = _gen.get(key, 0) == gen and unlocked(user_id)
             if current:
                 _pool[key] = {"conn": conn, "last": time.monotonic()}
         if not current:
             # Evicted mid-connect (pin or host changed): never hand this out.
             _close(conn)
-            return await connection(user_id, host_id)
-        return conn
+        else:
+            return conn
+    return await connection(user_id, host_id)
 
 
 async def open_pty(user_id: int, host_id: int, *, cols: int, rows: int, command: str | None = None):
