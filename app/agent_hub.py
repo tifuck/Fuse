@@ -728,27 +728,29 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
         hello_ok["token"] = minted
     if paired.get("dead"):
         hello_ok["dead"] = paired["dead"]
-    try:
-        await ws.send_json(hello_ok)
-    except Exception:
-        code = str(msg.get("code") or "")
-        if paired.get("reused"):
-            # The machine existed before this pairing: keep it, reopen the code.
-            try:
-                await asyncio.to_thread(hosts.reopen_pairing, user_id, code)
-            except Exception:
-                logger.exception("Could not reopen pairing for host %s", host_id)
-        elif minted:
-            # hello_ok carried the only copy of the device token: undo the
-            # pairing so the connector can retry with the same install code.
-            try:
-                await asyncio.to_thread(hosts.undo_pairing, user_id, host_id, code)
-            except Exception:
-                logger.exception("Could not undo pairing for host %s", host_id)
-        raise
+    async def send_hello() -> None:
+        try:
+            await ws.send_json(hello_ok)
+        except Exception:
+            code = str(msg.get("code") or "")
+            if paired.get("reused"):
+                # The machine existed before this pairing: keep it, reopen the code.
+                try:
+                    await asyncio.to_thread(hosts.reopen_pairing, user_id, code)
+                except Exception:
+                    logger.exception("Could not reopen pairing for host %s", host_id)
+            elif minted:
+                # hello_ok carried the only copy of the device token: undo the
+                # pairing so the connector can retry with the same install code.
+                try:
+                    await asyncio.to_thread(hosts.undo_pairing, user_id, host_id, code)
+                except Exception:
+                    logger.exception("Could not undo pairing for host %s", host_id)
+            raise
+
     if paired.get("reused"):
-        # This account already had the machine and its connector is likely
-        # online: the installer's one-shot socket must not replace that one.
+        # This installer socket must not replace the machine's live connector.
+        await send_hello()
         await ws.close()
         return
     key = (int(user_id), int(host_id))
@@ -760,6 +762,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
     token = minted or str(msg.get("token") or "").strip()
     async with _lock:
         if await asyncio.to_thread(hosts.agent_token_current, user_id, host_id, hosts.token_hash(token)):
+            await send_hello()
             old = _conns.pop(key, None)
             held = _held.get(key)
             if held:

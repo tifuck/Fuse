@@ -1401,7 +1401,7 @@ def extract_page(
     clipped = len(full) > MAX_FULL_TEXT
     full = full[:MAX_FULL_TEXT]
     if kind == "spa":
-        text = full
+        text, truncated = full, False
     else:
         text, truncated = _window(full, offset, JSON_CHARS if kind == "json" else FETCH_CHARS)
     truncated = truncated or clipped
