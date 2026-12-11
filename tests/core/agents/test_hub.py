@@ -137,13 +137,13 @@ def test_a_host_disabled_after_the_token_check_is_disconnected(box):
     hosts.patch_host(uid, hid, {"disabled": True})
 
     async def body():
-        # The token lookup ran before the disable committed; the hello
-        # bookkeeping must close the socket that slipped through.
+        # The first lookup ran before the disable committed; the second
+        # must reject the socket before acknowledging the handshake.
         ws = ConnectorWS(_hello(token))
         with patch.object(hosts, "host_by_device_token", return_value=row):
             task = asyncio.create_task(agent_hub.handle_socket(ws))
             await wait_until_async(lambda: {"v": 1, "t": "bye", "reason": "disabled"} in ws.sent)
-        assert ws.sent[0]["t"] == "hello_ok"
+        assert ws.sent == [{"v": 1, "t": "bye", "reason": "disabled"}]
         assert not agent_hub.is_online(uid, hid)
         await _hang_up(ws, task)
 
