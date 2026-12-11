@@ -1,5 +1,6 @@
 """Google and Mojeek: parsing saved result pages, the walls each puts up, and
 Mojeek's ALTCHA challenge, all over the scripted transport."""
+import asyncio
 import base64
 import hashlib
 import json
@@ -158,6 +159,24 @@ def test_mojeek_wall_despite_a_token_is_blocked(web):
     # The stale token is dropped and solved once more before giving up.
     assert len(answers) == 2
     assert mojeek._tokens == {}
+
+
+def test_concurrent_mojeek_searches_share_a_failed_challenge_request(web):
+    web.on(MOJEEK + "/captcha/challenge", lambda _r: httpx.Response(503))
+
+    async def go():
+        provider = MojeekProvider()
+
+        async def query(text):
+            return await provider.search(search_client.get_client(), text, recency_days=None, timeout=provider.timeout)
+
+        with egress.through(1):
+            results = await asyncio.gather(query("orchards"), query("gardens"))
+            results.append(await query("parks"))
+        assert all(result.error == "blocked" for result in results)
+
+    run(go())
+    assert len(web.requests) == 1
 
 
 def test_mojeek_unsolvable_challenge_is_blocked(web):
