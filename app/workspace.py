@@ -140,7 +140,9 @@ logger = logging.getLogger(__name__)
 # Programs that run a command from their arguments (strace -o log cmd,
 # nsenter -t 1 -m cmd, tmux new -d 'cmd', su -c cmd) may put any words first.
 # Blanks at a command start never cross a newline ([^\S\n]): ^ matches at every
-# line, and \s there rescanned the rest of the text from each one.
+# line, and \s there rescanned the rest of the text from each one. For the same
+# reason a runner's words before its command, and kill's before -1, are
+# bounded ({0,16}): unbounded, each runner word rescanned the rest of the text.
 _CMD_ASSIGN = r"(?:[A-Za-z_]\w*=\S*[^\S\n]+)*"
 _CMD_WRAP_ARG = r"(?:-\S*|\d\S*|(?-i:[A-Z][A-Z0-9_]*))"
 _CMD_RUNNERS = (
@@ -151,7 +153,7 @@ _CMD_START = (
     r"(?:(?:^|[;&|(`{]|\$\()[^\S\n]*(?:![^\S\n]*)?" + _CMD_ASSIGN
     + r"|\b(?:then|do|else|exec|command|builtin|xargs|env|nohup|time|nice|ionice|eval|setsid|busybox"
     r"|timeout|stdbuf|chrt|taskset|watch|unbuffer)(?:\s+" + _CMD_WRAP_ARG + r")*\s+" + _CMD_ASSIGN + r"['\"]?"
-    r"|(?<![\w.-])(?:" + _CMD_RUNNERS + r")(?:\s+[^\s;&|()`]+)*?\s+['\"]?"
+    r"|(?<![\w.-])(?:" + _CMD_RUNNERS + r")(?:\s+[^\s;&|()`]+){0,16}?\s+['\"]?"
     r"|\b(?:(?:ba|z|k|c|da|fi|tc|a)?sh(?:\.exe)?|pwsh|powershell(?:\.exe)?)\s+(?:-\S+\s+)*-[a-z]*c(?:ommand)?\s+['\"]?)"
 )
 _DENY = re.compile(
@@ -171,7 +173,7 @@ _DENY = re.compile(
     r"|telinit\b"
     r"|init\s+[06](?=\s|$|[;&|)])"
     # pid -1 signals every process the caller may signal
-    r"|kill\b[^\n;&|]*\s-1(?=\s|$|[;&|)])"
+    r"|kill\b(?:[^\S\n]+[^\s;&|]+){0,16}?[^\S\n]*\s-1(?=\s|$|[;&|)])"
     # recursive world-writable on the root
     r"|chmod\s+(?=(?:-\w+\s+)*-R\s)(?:-\w+\s+)*0?777\s+/(?=\s|$|[;&|)])"
     r"|chmod\s+(?:-\w+\s+)*0?777\s+(?:-\w+\s+)*-R\s+/(?=\s|$|[;&|)])"
@@ -199,7 +201,7 @@ _GLOB_BAD_WIN = re.compile(r"[|;<>`$\"]")
 # (saps, start) or cmd /c.
 _DENY_WIN = re.compile(
     r"(?:Stop-Computer|Restart-Computer|Format-Volume|Clear-Disk"
-    r"|(?:(?:^|[;&|({])\s*|\b(?:start-process|saps|start)\s+(?:-\w+\s+)*|\bcmd(?:\.exe)?\s+(?:/\w+\s+)*/[ck]\s+)"
+    r"|(?:(?:^|[;&|({])[^\S\n]*|\b(?:start-process|saps|start)\s+(?:-\w+\s+)*|\bcmd(?:\.exe)?\s+(?:/\w+\s+)*/[ck]\s+)"
     r"(?:[^\s;&|()'\"`]*[\\/])?shutdown(?:\.exe)?\b)",
     re.I | re.M,
 )
