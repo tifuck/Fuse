@@ -140,6 +140,36 @@ func TestExecOutputFinishCutsBothHeldPipesInOneGrace(t *testing.T) {
 	}
 }
 
+// Captured output past the cap is flagged cut with no text appended to it
+// (a rune split at the cap is dropped); streamed output has no capture cap
+// and is never flagged for its size.
+func TestExecOutputCapFlagsCapturedOutputOnly(t *testing.T) {
+	finish := func(o *execOutput) bool {
+		var copies []*pipeCopy
+		for _, sw := range []*streamWriter{o.out, o.err} {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			copies = append(copies, startCopy(r, sw))
+		}
+		return o.finish(copies[0], copies[1], time.Now().Add(time.Minute))
+	}
+	data := []byte(strings.Repeat("x", outCap-1) + "€")
+	o := newExecOutput(nil, nil)
+	_, _ = o.out.Write(data)
+	if !finish(o) || o.stdout.String() != string(data[:outCap-1]) || o.stderr.Len() != 0 {
+		t.Fatalf("captured: %d bytes out, %q err", o.stdout.Len(), o.stderr.String())
+	}
+	streamed := 0
+	o = newExecOutput(func(p []byte) { streamed += len(p) }, nil)
+	_, _ = o.out.Write(data)
+	if finish(o) || o.stdout.Len() != 0 || o.stderr.Len() != 0 || streamed != len(data) {
+		t.Fatalf("streamed: out %q, err %q, %d bytes sent", o.stdout.String(), o.stderr.String(), streamed)
+	}
+}
+
 type fakeShell struct {
 	dead      bool
 	discarded atomic.Bool
