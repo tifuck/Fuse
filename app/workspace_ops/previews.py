@@ -380,6 +380,8 @@ def _parse_edits(args: dict) -> tuple[list[tuple[str, str, bool]], list[int]]:
 
 def _multi_diff(path: str, before: str, after: str, limit: int = 4000) -> str:
     """Unified diff of the whole change set with real line numbers."""
+    if max(before.count("\n"), after.count("\n")) >= 4000:
+        return ""
     a_side, b_side = _diff_sides(path)
     diff = difflib.unified_diff(
         before.replace("\r\n", "\n").split("\n"),

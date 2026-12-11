@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shlex
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from app.workspace_ops import copy as copy_ops
 from tests.core.helpers import quick_user
 from app import db
 from tests.core.helpers import wait_until_async
-from tests.core.tools._support import (CardUser, FakeConn, FakeConnector, FakeFS, FakeShell, make_host, make_project,
+from tests.core.tools._support import (CardUser, FakeConn, FakeConnector, FakeFS, FakeShell, Reply, make_host, make_project,
                                         new_thread)
 
 ROOT = "/srv/app"
@@ -51,6 +52,12 @@ def lab(fresh_db, monkeypatch):
     async def call(user_id, hid, op, args, timeout=30, on_chunk=None):
         return await machines[int(hid)].connector(user_id, hid, op, args, timeout, on_chunk)
 
+    def hash_part(command):
+        part = shlex.split(command.split("; then sha256sum < ", 1)[1].split("; else ", 1)[0])[0]
+        return Reply(hashlib.sha256(box.fs.read(part)).hexdigest() + "  -\n")
+
+    original = box.shell._scripted
+    monkeypatch.setattr(box.shell, "_scripted", lambda cmd: hash_part(cmd) if cmd.startswith("if command -v sha256sum ") else original(cmd))
     monkeypatch.setattr(ssh_pool, "connection", connection)
     monkeypatch.setattr(agent_hub, "call", call)
     return SimpleNamespace(uid=uid, box=box, pc=pc, pc2=pc2, pc3=pc3, old=old)
@@ -99,6 +106,20 @@ def test_a_connector_file_overwrites_an_ssh_file_atomically_and_keeps_its_mode(l
     assert not parts(lab.box.fs) and "overwrote /srv/app/bin/build.zip (was 3 bytes)" in text
     reads = [a for op, a in lab.pc.connector.calls if op == "read_binary"]
     assert len(reads) == 3
+
+
+def test_ssh_copy_leaves_original_when_destination_hash_differs(lab, monkeypatch):
+    lab.pc.fs.write(f"{ROOT}/report.txt", b"new")
+    lab.box.fs.write(f"{ROOT}/report.txt", b"old")
+    original = lab.box.shell._scripted
+    monkeypatch.setattr(lab.box.shell, "_scripted", lambda cmd:
+                        Reply(hashlib.sha256(b"bad").hexdigest() + "  -\n")
+                        if cmd.startswith("if command -v sha256sum ") else original(cmd))
+
+    text, rec = copy(lab, lab.pc, path="report.txt", to_host="box")
+
+    assert rec["status"] == "error" and "source SHA-256" in text
+    assert lab.box.fs.read(f"{ROOT}/report.txt") == b"old" and not parts(lab.box.fs)
 
 
 def test_one_failed_destination_is_cleaned_up_and_the_others_still_get_the_file(lab):
