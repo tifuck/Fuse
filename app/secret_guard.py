@@ -207,6 +207,9 @@ def map_for(user_id) -> SecretMap:
 _cache: OrderedDict = OrderedDict()
 _cache_lock = threading.Lock()
 _CACHE_MAX = 4096
+# The cache counts entries, not bytes: a masked text longer than this is not
+# kept (a text with nothing to mask is kept as None, whatever its size).
+_CACHE_TEXT_MAX = 16_384
 _WORD_EDGE = "(?<![A-Za-z0-9])%s(?![A-Za-z0-9])"
 
 
@@ -264,6 +267,8 @@ def mask_text(m: SecretMap, text):
             hit = _cache[key]
             return text if hit is None else hit
     out = _mask(m, text)
+    if out != text and len(out) > _CACHE_TEXT_MAX:
+        return out
     with _cache_lock:
         _cache[key] = None if out == text else out
         while len(_cache) > _CACHE_MAX:

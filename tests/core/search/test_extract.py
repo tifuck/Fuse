@@ -2,10 +2,28 @@
 JSON and feeds; find/query passages and paging over the full text."""
 import json
 
+import pytest
+
+from app.search import extract
+
 from app.search.extract import (FETCH_CHARS, PASSAGE_CHARS, TABLE_MAX_ROWS, best_excerpt, extract_page, find_windows,
                                 select_passages)
 
 PAD = "<p>" + "Ordinary article body text. " * 12 + "</p>"
+
+
+def test_json_keeps_original_layout_when_pretty_printing_exceeds_budget(monkeypatch):
+    monkeypatch.setattr(extract, "MAX_FULL_TEXT", 40)
+    raw = '{"items":["apples","pears","plums"]}'
+    assert extract_page(raw, content_type="application/json").full_text == raw
+    plain = extract_page("Orchard notes " * 5, content_type="text/plain")
+    assert len(plain.full_text) == 40 and plain.truncated
+
+
+def test_render_budget_rejects_an_article_larger_than_the_limit(monkeypatch):
+    monkeypatch.setattr(extract, "MAX_FULL_TEXT", 200)
+    with pytest.raises(extract.PageTooComplex, match="rendered text is too large"):
+        extract_page("<article>" + PAD + "</article>")
 
 
 def test_html_keeps_the_article_and_drops_site_chrome_scripts_and_hidden_text():

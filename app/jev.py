@@ -399,7 +399,7 @@ def _masked(user_id: int, state: dict) -> dict | None:
 
 
 def _p_yes(payload) -> float | None:
-    """P(yes) of the one-token answer, from its top logprobs. None when neither shows."""
+    """P(yes) of the one-token answer, from its top logprobs. None when answer tokens carry less than half the mass."""
     try:
         top = payload["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
         yes = sum(math.exp(t["logprob"]) for t in top if str(t.get("token", "")).strip().lower() == "yes")
@@ -407,7 +407,7 @@ def _p_yes(payload) -> float | None:
     except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError):
         return None
     total = yes + no
-    if not total > 0:
+    if not total >= 0.5:
         return None
     return yes / total
 

@@ -42,6 +42,9 @@ _FULL = [(kind, label, re.compile(rx)) for kind, label, rx in _FORMATS]
 _INSIDE = [(kind, label, re.compile(r"(?<![A-Za-z0-9_-])" + rx + r"(?![A-Za-z0-9_-])")) for kind, label, rx in _FORMATS]
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}")
 _PEM = re.compile(r"-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----(.*?)-----END \1PRIVATE KEY-----", re.S)
+# _PEM costs the square of its input on repeated BEGIN lines with no END; a
+# value longer than this is never kept (secret_guard.MAX_LEN), so never tried.
+_PEM_MAX = 8192
 # Published example values: every model knows them, and they open nothing.
 _PUBLIC = frozenset({"AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"})
 # A real value with any of these is never placed into command text.
@@ -63,7 +66,7 @@ def match_format(value: str) -> tuple[str, int] | None:
             return kind, len(m.group("p"))
     if _JWT.fullmatch(value):
         return "jwt", value.rfind(".") + 1
-    if _PEM.search(value):
+    if len(value) <= _PEM_MAX and _PEM.search(value):
         return "pem", 0
     return None
 

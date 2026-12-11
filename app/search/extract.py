@@ -26,6 +26,8 @@ FETCH_CHARS = 24_000
 FIND_MAX_CHARS = 80
 FIND_MAX_MATCHES = 8
 JSON_CHARS = FETCH_CHARS
+MAX_FULL_TEXT = 3_000_000
+MAX_PREFIX_DEPTH = 12
 CODE_BLOCK_CHARS = 20_000
 TABLE_MAX_ROWS = 150
 TABLE_CELL_CHARS = 300
@@ -489,11 +491,20 @@ def _render_children(node, ctx: _Ctx, depth: int = 0) -> list[str]:
     blocks: list[str] = []
     run: list[str] = []
 
+    size = 0
+
+    def add(parts: list[str]) -> None:
+        nonlocal size
+        for part in parts:
+            size += len(part) + (2 if blocks else 0)
+            _check_render_size(size)
+            blocks.append(part)
+
     def flush() -> None:
         if run:
             text = _norm_inline("".join(run))
             if text:
-                blocks.append(text)
+                add([text])
             run.clear()
 
     for child in _children(node):
@@ -507,7 +518,7 @@ def _render_children(node, ctx: _Ctx, depth: int = 0) -> list[str]:
             flush()
             if tag == "a":
                 ctx.add_link(child.attributes.get("href") or "", _norm_inline(child.text() or ""))
-            blocks.extend(_render_block(child, ctx, depth + 1))
+            add(_render_block(child, ctx, depth + 1))
         else:
             run.append(_inline(child, ctx, depth + 1))
     flush()
@@ -597,7 +608,13 @@ def _join_item(blocks: list[str]) -> str:
     return out
 
 
+def _check_render_size(size: int) -> None:
+    if size > MAX_FULL_TEXT:
+        raise PageTooComplex("The page is too complex to read (rendered text is too large).")
+
+
 def _indent(text: str, marker: str) -> str:
+    _check_render_size(len(text) + (1 + text.count("\n")) * len(marker))
     pad = " " * len(marker)
     lines = text.split("\n")
     out = [marker + lines[0]]
@@ -620,15 +637,18 @@ def _render_block(node, ctx: _Ctx, depth: int) -> list[str]:
         return _render_list(node, ctx, depth, ordered=tag == "ol")
     if tag == "li":
         body = _join_item(_render_children(node, ctx, depth))
-        return [_indent(body, "- ")] if body else []
+        return [_indent(body, "- ") if depth < MAX_PREFIX_DEPTH else body] if body else []
     if tag == "table":
         return _render_table(node, ctx, depth)
     if tag == "dl":
         return _render_dl(node, ctx, depth)
     if tag == "blockquote":
+        if depth >= MAX_PREFIX_DEPTH:
+            return _render_children(node, ctx, depth)
         inner = "\n\n".join(_render_children(node, ctx, depth))
         if not inner:
             return []
+        _check_render_size(len(inner) + 2 * (1 + inner.count("\n")))
         return ["\n".join(("> " + line) if line else ">" for line in inner.split("\n"))]
     if tag == "hr":
         return []
@@ -681,7 +701,7 @@ def _render_list(node, ctx: _Ctx, depth: int, *, ordered: bool) -> list[str]:
             marker = f"{number}. " if ordered else "- "
             number += step
             if body:
-                items.append(_indent(body, marker))
+                items.append(_indent(body, marker) if depth < MAX_PREFIX_DEPTH else body)
         else:
             items.extend(_render_block(child, ctx, depth + 1))
     return ["\n".join(items)] if items else []
@@ -811,6 +831,7 @@ def _render_root(root, ctx: _Ctx) -> str:
         blocks = _render_block(root, ctx, 0)
     else:
         blocks = _render_children(root, ctx, 0)
+    _check_render_size(sum(map(len, blocks)) + 2 * max(0, len(blocks) - 1))
     return _collapse("\n\n".join(blocks))
 
 
@@ -1318,6 +1339,18 @@ def _looks_html(raw: str) -> bool:
     )
 
 
+def _pretty_json(raw: str) -> str:
+    parsed = json.loads(raw)
+    parts = []
+    size = 0
+    for part in json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(parsed):
+        size += len(part)
+        if size > MAX_FULL_TEXT:
+            return raw
+        parts.append(part)
+    return "".join(parts)
+
+
 def extract_page(
     raw: str,
     *,
@@ -1332,7 +1365,6 @@ def extract_page(
     raw = raw or ""
     ctype = (content_type or "").lower()
     used_find = bool(find and len(re.sub(r"\s+", " ", find).strip()) >= 2)
-    truncated = False
     kind = "html"
     title = ""
     text = ""
@@ -1343,34 +1375,36 @@ def extract_page(
     if "json" in ctype and "html" not in ctype:
         kind = "json"
         try:
-            parsed = json.loads(raw)
-            full = json.dumps(parsed, indent=2, ensure_ascii=False)
+            full = _pretty_json(raw)
         except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
             kind = "text"
             full = _clean_plain(raw)
-        text, truncated = _window(full, offset, JSON_CHARS)
     elif _is_feed(raw, ctype):
         kind = "text"
         full = _feed_text(raw)
-        text, truncated = _window(full, offset, FETCH_CHARS)
     elif "html" in ctype or _looks_html(raw):
         title, picked, links, meta, structured = _html_extract(raw, url)
         published = meta.get("published") or meta.get("modified") or ""
         if len(picked) < SPA_MIN_CHARS and not structured:
             kind = "spa"
             full = _spa_text(meta)
-            text = full
             links = []
         else:
             kind = "html"
             if title and title.lower() not in picked[:400].lower():
                 picked = f"# {title}\n\n{picked}"
             full = picked
-            text, truncated = _window(full, offset, FETCH_CHARS)
     else:
         kind = "text"
         full = _clean_plain(raw)
-        text, truncated = _window(full, offset, FETCH_CHARS)
+
+    clipped = len(full) > MAX_FULL_TEXT
+    full = full[:MAX_FULL_TEXT]
+    if kind == "spa":
+        text = full
+    else:
+        text, truncated = _window(full, offset, JSON_CHARS if kind == "json" else FETCH_CHARS)
+    truncated = truncated or clipped
 
     if used_find:
         source = full or text
