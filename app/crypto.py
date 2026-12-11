@@ -1,7 +1,10 @@
+import asyncio
+import contextvars
 import hashlib
 import hmac
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -24,6 +27,14 @@ _LEGACY_SCRYPT = (2**14, 8, 1)
 # semaphore keeps a burst of sign-ins from holding more than a few at once.
 _SCRYPT_MAXMEM = 2**28
 _scrypt_slots = threading.BoundedSemaphore(4)
+# Password work gets its own threads: a burst of sign-ins cannot fill the
+# default pool every other route's asyncio.to_thread shares.
+_auth_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="auth-kdf")
+
+
+async def run_password_work(fn, *args):
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(_auth_pool, context.run, fn, *args)
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
@@ -113,7 +124,8 @@ def vault_kdf(password: str, salt: bytes, params: dict | None = None) -> bytes:
     # scrypt allocate unbounded memory (cost ~128*n*r bytes) at unlock.
     if not (2 <= n <= 2**20) or not (1 <= r <= 32) or not (1 <= p <= 8) or dklen != 32:
         raise DecryptionError("invalid vault kdf params")
-    return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=dklen)
+    with _scrypt_slots:
+        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=dklen)
 
 
 def wrap_dek(dek: bytes, kek: bytes) -> str:

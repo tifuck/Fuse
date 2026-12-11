@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.background import BackgroundTask
 
 from .. import accounts, chat_events, vault
+from ..crypto import run_password_work
 from ..security import ensure_csrf
 from .deps import (
     DEVICE_COOKIE,
@@ -50,7 +51,7 @@ async def login_post(request: Request, email: str = Form(), password: str = Form
     if _auth_limited(request, email, device_uid):
         return render(request, "login.html", error="Too many attempts. Try again in a minute.", next=target, status_code=429)
     # scrypt is ~300 ms of CPU: off the event loop, or every guess stalls the site.
-    user = await asyncio.to_thread(accounts.login, email, password)
+    user = await run_password_work(accounts.login, email, password)
     if not user:
         _auth_failed(request, email, device_uid)
         return render(request, "login.html", error="Email or password is wrong.", next=target, status_code=401)
@@ -59,7 +60,7 @@ async def login_post(request: Request, email: str = Form(), password: str = Form
     ensure_csrf(request)
     resp = set_device_cookie(RedirectResponse(target, status_code=303), user["id"])
     try:
-        await asyncio.to_thread(vault.unlock, user["id"], password)
+        await run_password_work(vault.unlock, user["id"], password)
         await asyncio.to_thread(_set_vault_cookie, resp, request, user["id"])
     except Exception:
         logger.exception("vault unlock after login failed")
@@ -92,7 +93,7 @@ async def register_post(request: Request, email: str = Form(), password: str = F
         return _register_page(request, invite=invite, setup=setup,
                               error="Too many attempts. Try again in a minute.", status_code=429)
     try:
-        user = await asyncio.to_thread(accounts.register, email, password, invite[:128], setup[:128])
+        user = await run_password_work(accounts.register, email, password, invite[:128], setup[:128])
     except ValueError as exc:
         mapped = {
             "email": ("Enter a valid email address.", 400),
@@ -110,7 +111,7 @@ async def register_post(request: Request, email: str = Form(), password: str = F
     ensure_csrf(request)
     resp = RedirectResponse("/chat", status_code=303)
     try:
-        await asyncio.to_thread(vault.unlock, user["id"], password)
+        await run_password_work(vault.unlock, user["id"], password)
         await asyncio.to_thread(_set_vault_cookie, resp, request, user["id"])
     except Exception:
         logger.exception("vault unlock after register failed")
@@ -169,7 +170,7 @@ async def account_password(request: Request):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
-    if _auth_limited(request, f"uid:{user['id']}", user["id"]):
+    if _auth_limited(request, user["id"], user["id"]):
         raise HTTPException(429, "Too many attempts. Try again in a minute.")
     raw = await _json_object(request)
     old = raw.get("old_password")
@@ -177,11 +178,11 @@ async def account_password(request: Request):
     if not isinstance(old, str) or not isinstance(new, str):
         raise HTTPException(400, "invalid password")
     try:
-        await asyncio.to_thread(accounts.change_password, user["id"], old, new)
+        await run_password_work(accounts.change_password, user["id"], old, new)
     except ValueError as exc:
         code = str(exc)
         if code == "auth":
-            _auth_failed(request, f"uid:{user['id']}", user["id"])
+            _auth_failed(request, user["id"], user["id"])
             raise HTTPException(401, "Current password is wrong.") from None
         if code == "password":
             raise HTTPException(400, "Password must be between 8 and 256 characters.") from None
@@ -213,18 +214,18 @@ async def account_vault_unlock(request: Request):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
-    if _auth_limited(request, f"uid:{user['id']}", user["id"]):
+    if _auth_limited(request, user["id"], user["id"]):
         raise HTTPException(429, "Too many attempts. Try again in a minute.")
     raw = await _json_object(request)
     password = raw.get("password")
     if not isinstance(password, str) or not password:
         raise HTTPException(400, "password required")
     try:
-        await asyncio.to_thread(accounts.unlock_vault, user["id"], password)
+        await run_password_work(accounts.unlock_vault, user["id"], password)
     except ValueError as exc:
         if str(exc) == "vault":
             raise HTTPException(500, "Your account vault could not be decrypted.") from None
-        _auth_failed(request, f"uid:{user['id']}", user["id"])
+        _auth_failed(request, user["id"], user["id"])
         raise HTTPException(401, "Password is wrong.") from None
     resp = JSONResponse({"ok": True, "vault": "unlocked"})
     await asyncio.to_thread(_set_vault_cookie, resp, request, user["id"])

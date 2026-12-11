@@ -187,11 +187,13 @@ def _device_nonce(request: Request, user_id) -> str:
     return data["n"]
 
 
-def _auth_account_key(account: str) -> str:
+def _auth_account_key(account: str | int) -> str:
+    if isinstance(account, int):
+        return f"auth-user:{account}"
     return "auth-account:" + hashlib.sha256(account.strip().lower().encode()).hexdigest()
 
 
-def _auth_bucket(request: Request, account: str, user_id) -> tuple[str, int]:
+def _auth_bucket(request: Request, account: str | int, user_id) -> tuple[str, int]:
     """Where a failed guess counts: the device's own bucket when it presents a
     valid device cookie for this account, else the account's shared budget."""
     nonce = _device_nonce(request, user_id)
@@ -200,7 +202,7 @@ def _auth_bucket(request: Request, account: str, user_id) -> tuple[str, int]:
     return _auth_account_key(account), settings.auth_rate_per_minute * 3
 
 
-def _auth_limited(request: Request, account: str = "", user_id=None) -> bool:
+def _auth_limited(request: Request, account: str | int = "", user_id=None) -> bool:
     """Per IP, and per account when one is named: failed guesses spread over
     many addresses still use up the account's budget, and once it is full the
     account refuses every client without a device cookie for it until the
@@ -214,7 +216,7 @@ def _auth_limited(request: Request, account: str = "", user_id=None) -> bool:
     return limiter.retry_after(key, budget, _AUTH_ACCOUNT_WINDOW) > 0
 
 
-def _auth_failed(request: Request, account: str = "", user_id=None) -> None:
+def _auth_failed(request: Request, account: str | int = "", user_id=None) -> None:
     """Record a wrong password against the device or the named account."""
     if account:
         key, budget = _auth_bucket(request, account, user_id)

@@ -10,7 +10,8 @@ import pytest
 from app import accounts, crypto, db, vault
 from app.config import settings
 from app.security import RateLimiter, limiter
-from app.web.deps import DEVICE_COOKIE
+from app.web.deps import DEVICE_COOKIE, _auth_failed, _auth_limited
+from starlette.requests import Request
 from tests.core.auth._support import (
     PASSWORD, anonymous, cookie, login, main_client, read_session, session_options, set_session, sign_in, sign_session,
 )
@@ -480,3 +481,17 @@ def test_a_forged_cookie_signed_with_another_secret_is_ignored(web):
     web.cookies.clear()
     web.cookies.set("session", sign_session(session))
     assert _signed_in(web)
+
+
+def _from(address):
+    return Request({"type": "http", "headers": [], "client": (address, 1)})
+
+
+def test_an_accounts_own_budget_is_apart_from_sign_in_names(fresh_db, tight_limit):
+    uid = quick_user()
+    for _ in range(settings.auth_rate_per_minute * 3):
+        _auth_failed(_from("192.0.2.10"), f"uid:{uid}")
+    assert not _auth_limited(_from("192.0.2.11"), uid, uid)
+    for _ in range(settings.auth_rate_per_minute * 3):
+        _auth_failed(_from("192.0.2.10"), uid, uid)
+    assert _auth_limited(_from("192.0.2.12"), uid, uid)
