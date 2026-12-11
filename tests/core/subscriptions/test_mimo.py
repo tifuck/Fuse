@@ -13,7 +13,9 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import db
+from app.providers import logins
 from app.sources import mimo, pool_policy
+from app.web.source_routes import mimo as mimo_routes
 from tests.core.subscriptions._support import account, extra_of, fresh_billing, http, run, user
 
 USAGE = {"prompt_tokens": 1, "completion_tokens": 1, "cached_tokens": 0}
@@ -153,3 +155,30 @@ def test_a_live_listing_is_the_lineup_and_a_failed_one_keeps_the_last(fresh_db, 
     monkeypatch.setattr(mimo, "_models_cache", (0.0, names))
     with http(lambda request: httpx.Response(503, json={}), monkeypatch):
         assert run(mimo.fetch_catalog("tp-k", "cn")) == names
+
+
+def test_mimo_catalog_without_model_ids_does_not_validate_a_key(monkeypatch):
+    with http(lambda request: httpx.Response(200, json={"data": []}), monkeypatch):
+        assert run(mimo.fetch_quota("tp-example", "cn")) == (None, "no models")
+
+
+def test_mimo_sign_in_requires_a_token_plan_key(fresh_db):
+    sid = mimo.ensure_mimo_source()
+    owner = user()
+    with pytest.raises(ValueError, match="key"):
+        mimo.store_login(sid, {"sk": "sk-standard-key-example"}, owner)
+    assert mimo.store_login(sid, {"sk": "tp-plan-key-example"}, owner)
+
+
+def test_a_pasted_callback_url_finishes_with_its_u_parameter(fresh_db, monkeypatch):
+    owner = user()
+    login = mimo.start_login()
+    logins.put(owner, "mimo", login)
+    blob = _seal(login["public_key"], {"sk": "tp-pasted-key", "url": "https://token-plan-sgp.xiaomimimo.com/v1"})
+    monkeypatch.setattr(mimo_routes, "require_user", lambda request: ({"id": owner}, None))
+    monkeypatch.setattr(mimo, "refresh_quota", AsyncMock())
+    response = run(mimo_routes.mimo_complete(None, code=f"https://mimo.test/callback?menu=1&u={blob}"))
+    assert response.status_code == 303
+    (cred,) = db.fetchall("SELECT id FROM credentials WHERE donated_by=?", (owner,))
+    assert extra_of(cred["id"])["api_key"] == "tp-pasted-key"
+    assert logins.get(owner, "mimo") is None

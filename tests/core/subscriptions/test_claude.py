@@ -400,3 +400,18 @@ def test_a_usage_read_fetches_the_profile_only_once_an_hour(fresh_db):
 
     assert (profile.await_count, usage.await_count) == (1, 2)
     assert extra_of(cred)["billing"]["plan_type"] == "max"
+
+
+def test_a_403_usage_cap_fails_over_but_a_generic_403_does_not(pool, monkeypatch):
+    owner, _cred, _source = pool
+    account("claude", owner, {"auth_kind": "oauth", "access_token": "at-2", "expires_at": iso(8 * 3600)})
+    body = {"messages": [{"role": "user", "content": "hello"}]}
+    forbidden = {"error": {"type": "permission_error", "message": "Forbidden"}}
+    with http([httpx.Response(403, json=forbidden)], monkeypatch) as calls:
+        result, _ = chat(pool, body)
+    assert result.status == 403 and len(calls.requests) == 1
+
+    limited = httpx.Response(403, json=forbidden, headers={"anthropic-ratelimit-unified-status": "rejected"})
+    with http([limited, ok()], monkeypatch) as calls:
+        result, _ = chat(pool, body)
+    assert result.status == 200 and len(calls.requests) == 2

@@ -274,3 +274,23 @@ def test_a_notice_link_must_stay_on_this_site(fresh_db):
     with pytest.raises(ValueError):
         notices.post(uid, "k", title="t", url="//elsewhere.test/")
     assert notices.post(uid, "k", title="t", url="/zai/start")["url"] == "/zai/start"
+
+
+def test_zai_balance_403_keeps_the_account_linked(fresh_db, monkeypatch):
+    owner = user()
+    linked(owner, balance_payload())
+    with http(lambda request: httpx.Response(403, json={"message": "Temporarily refused"}), monkeypatch):
+        snapshot = run(zai_start.refresh_balance(owner, force=True))
+    assert snapshot["buckets"]
+    assert not zai_start.link(owner)["expired"]
+
+
+def test_a_generic_403_skips_the_start_plan_without_expiring_the_sign_in(pool, monkeypatch):
+    owner, source, coding_plan = pool
+    linked(owner, balance_payload())
+    with http(lambda request: httpx.Response(403, json={"error": {"message": "Forbidden"}}), monkeypatch):
+        result = ask(source, owner)
+    assert result.status == 200
+    coding_plan.assert_awaited_once()
+    assert not zai_start.link(owner)["expired"]
+    assert zai_start.start_plan_auth(owner, "glm-5.4") is None

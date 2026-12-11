@@ -250,3 +250,10 @@ def test_the_catalog_reads_capabilities_without_completions_and_never_caches_a_b
     assert model_caps.image_input("ollama", "a") is True and model_caps.image_input("ollama", "b") is False
     assert ollama.efforts_for("b") == () and ollama.efforts_for("a") == ollama.EFFORTS
     assert not upstream.calls("/api/chat")
+
+
+def test_ollama_json_schema_requires_a_schema_object():
+    source = ollama.OllamaSource({"id": 0, "name": "Ollama"}, {}, [])
+    schema = {"type": "object"}
+    assert source._payload({"response_format": {"type": "json_schema", "json_schema": {"schema": schema}}})["format"] == schema
+    assert "format" not in source._payload({"response_format": {"type": "json_schema", "json_schema": "draft"}})

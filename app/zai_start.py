@@ -131,7 +131,7 @@ async def refresh_balance(user_id: int, *, force: bool = False) -> dict | None:
     try:
         snapshot = await zcode.balance(acct["jwt"], int(user_id))
     except zcode.ZCodeError as exc:
-        if exc.status in (401, 403):
+        if exc.status == 401:
             await asyncio.to_thread(mark_expired, user_id)
             return None
         logger.info("Z.ai Start Plan balance read failed for user %s: %s", user_id, exc)
@@ -300,7 +300,7 @@ async def discover(user_id: int, *, force: bool = False) -> None:
         await asyncio.to_thread(save_claimable, user_id, plans)
         found.update((p["plan_id"], p) for p in plans)
     except zcode.ZCodeError as exc:
-        if exc.status in (401, 403):
+        if exc.status == 401:
             await asyncio.to_thread(mark_expired, user_id)
             return
     try:
@@ -354,7 +354,7 @@ async def check() -> dict:
             try:
                 plans = await zcode.claimable(acct["jwt"], user_id)
             except zcode.ZCodeError as exc:
-                if exc.status in (401, 403):
+                if exc.status == 401:
                     await asyncio.to_thread(mark_expired, user_id)
                 return 0
             for plan in plans:
@@ -497,7 +497,7 @@ async def claim(user_id: int, plan_id: str, captcha_param: str) -> dict:
     try:
         plan = await zcode.claim(acct["jwt"], int(user_id), plan_id, captcha_param, (cap or {}).get("region", ""))
     except zcode.ZCodeError as exc:
-        if exc.status in (401, 403):
+        if exc.status == 401:
             await asyncio.to_thread(mark_expired, user_id)
             return {"ok": False, "status": "signin", "message": "Your Z.ai sign-in expired. Sign in again."}
         if str(exc.code) in ("3007",) or "verification" in str(exc).lower():

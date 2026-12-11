@@ -274,7 +274,13 @@ def _quota_reset(raw) -> str:
     if not isinstance(raw, dict):
         return ""
     value = raw.get("reset_time") or raw.get("resetAt") or raw.get("reset_at") or ""
-    return str(value)[:64] if value else ""
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return ""
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return value
 
 
 def parse_usage_payload(data: dict) -> dict:
@@ -827,6 +833,10 @@ async def refresh_one(cred) -> bool:
 
 
 async def refresh_quota(cred, *, force: bool = False, parsed: dict | None = None, region: str | None = None) -> dict | None:
+    return await shield_refresh(_refresh_quota(cred, force=force, parsed=parsed, region=region))
+
+
+async def _refresh_quota(cred, *, force: bool = False, parsed: dict | None = None, region: str | None = None) -> dict | None:
     async with _refresh_lock(int(cred["id"])):
         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
         if not row or row["disabled"]:
@@ -852,8 +862,12 @@ async def refresh_quota(cred, *, force: bool = False, parsed: dict | None = None
                 if due:
                     if await _refresh_one_unlocked(row):
                         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+                        if not row or row["disabled"]:
+                            return None
                         extra = accounts.cred_extra(row)
                         token = _bearer(row, extra)
+                        if not token:
+                            return _store_billing(row["id"], {}, error="missing key")
             parsed, err = await fetch_usage_for_token(token, stored_region, extra)
             if parsed is None and stored_region == "global":
                 other, other_err = await fetch_usage_for_token(token, "cn", extra)

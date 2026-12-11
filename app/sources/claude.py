@@ -447,6 +447,10 @@ def _store_billing(cred_id: int, billing: dict) -> dict:
 
 
 async def refresh_quota(cred, *, force: bool = False) -> dict | None:
+    return await shield_refresh(_refresh_quota(cred, force=force))
+
+
+async def _refresh_quota(cred, *, force: bool = False) -> dict | None:
     async with _refresh_lock(int(cred["id"])):
         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
         if not row or row["disabled"]:
@@ -463,8 +467,12 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
             if not when or when <= datetime.now(timezone.utc) + REFRESH_WINDOW:
                 if await _refresh_one_unlocked(row):
                     row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+                    if not row or row["disabled"]:
+                        return None
                     extra = accounts.cred_extra(row)
         token = _bearer(row, extra)
+        if not token:
+            return _store_billing(row["id"], {**billing, "last_error": "missing key", "checked_at": db.now()})
         if creds.usage_fresh({"checked_at": billing.get("profile_at")}, PROFILE_TTL):
             profile, (parsed, err) = None, await fetch_usage(token)
         else:
@@ -886,11 +894,12 @@ class ClaudeSource:
                         attempts.append({"credential_id": cred["id"], "status": status, "usage": {}})
                         last.attempts = attempts
                         continue
-                    if status == 429 or (
+                    info = provider_errors.classify("claude", status, last.body) if status in (403, 429) else None
+                    limited = status == 429 or (info and info["kind"] in ("rate_limit", "usage_exhausted", "insufficient_balance"))
+                    if limited or (
                         status in (500, 502, 503, 529) and failover.server_error(cred["id"], status, 15)
                     ):
-                        if status == 429:
-                            info = provider_errors.classify("claude", status, last.body)
+                        if limited:
                             note_failure(cred["id"], cooldown_seconds=provider_errors.cooldown(info, 60), limit=True)
                         attempts.append({"credential_id": cred["id"], "status": status, "usage": {}})
                         last.attempts = attempts

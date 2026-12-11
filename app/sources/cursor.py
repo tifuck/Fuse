@@ -43,7 +43,7 @@ from .grok import apply_usage_guard, is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
 from . import http_pool, pool_policy, pool_refresh
 from .pool_session import bind
-from .token_store import persist_rotated, reread, shield_refresh
+from .token_store import dead_grant, oauth_reason, persist_rotated, reread, revoked_grant, shield_refresh
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +183,11 @@ def _iso(when: datetime) -> str:
 
 
 def _ms_iso(value) -> str:
+    value = creds.as_int(value)
+    if value is None or value <= 0:
+        return ""
     try:
-        return _iso(datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc))
+        return _iso(datetime.fromtimestamp(value / 1000, tz=timezone.utc))
     except (TypeError, ValueError, OverflowError, OSError):
         return ""
 
@@ -326,6 +329,19 @@ def store_tokens(source_id: int, access: str, refresh: str, donated_by: int | No
     if api_key:
         extra["api_key"] = api_key
     name = (label or "").strip()[:80] or "Cursor account"
+    if api_key:
+        existing = creds.find_key(source_id, api_key, extra_field="api_key")
+        if existing:
+            if not existing["disabled"] and existing["donated_by"] != donated_by:
+                raise ValueError("pooled")
+            current = accounts.cred_extra(existing)
+            current.update(extra)
+            db.execute(
+                "UPDATE credentials SET disabled=0, donated_by=?, label=?, secret=?, extra=? WHERE id=?",
+                (donated_by, name if label else (existing["label"] or name), encrypt(access),
+                 encrypt(json.dumps(current)), existing["id"]),
+            )
+            return int(existing["id"])
     if account_id:
         rows = db.fetchall(
             "SELECT * FROM credentials WHERE source_id=? AND donated_by IS ? ORDER BY disabled, id",
@@ -382,7 +398,12 @@ async def add_api_key(source_id: int, raw: str, donated_by: int, *, label: str =
     tokens, err = await exchange_api_key(key)
     if tokens is None:
         return None, err
-    cred_id = store_tokens(source_id, tokens["access_token"], tokens["refresh_token"], donated_by, api_key=key, label=label)
+    try:
+        cred_id = store_tokens(source_id, tokens["access_token"], tokens["refresh_token"], donated_by, api_key=key, label=label)
+    except ValueError as exc:
+        if str(exc) != "pooled":
+            raise
+        return None, "That key is already in the pool."
     row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred_id,))
     if row:
         await refresh_quota(row, force=True)
@@ -411,7 +432,11 @@ async def _refresh_one_unlocked(cred) -> bool:
             return False
         access, refresh = tokens["access_token"], tokens["refresh_token"] or extra.get("refresh_token", "")
     else:
-        if not settings.oauth_refresh_enabled or not extra.get("refresh_token"):
+        rt = extra.get("refresh_token")
+        if not settings.oauth_refresh_enabled or not rt:
+            return False
+        if dead_grant(row["id"], rt):
+            revoked_grant(row, extra, "cursor", disable_credential)
             return False
         try:
             r = await http_pool.client(20).post(
@@ -429,8 +454,11 @@ async def _refresh_one_unlocked(cred) -> bool:
         if not isinstance(data, dict):
             note_failure(row["id"], cooldown_seconds=30)
             return False
-        if data.get("shouldLogout"):
+        if data.get("shouldLogout") is True:
             disable_credential(row["id"], extra=row["extra"])
+            return False
+        if r.status_code in (400, 401, 403) and data.get("error") == "invalid_grant":
+            revoked_grant(row, extra, "cursor", disable_credential, oauth_reason(r.status_code, data))
             return False
         if r.status_code != 200 or not _valid_token(data.get("access_token")):
             note_failure(row["id"], cooldown_seconds=60 if r.status_code == 429 else 30)
@@ -512,8 +540,8 @@ def parse_usage_payload(usage: dict, plan: dict | None = None) -> dict:
     total = _as_float(plan_usage.get("totalPercentUsed"))
     limit = _as_float(plan_usage.get("limit"))
     remaining = _as_float(plan_usage.get("remaining"))
-    if total is None and limit:
-        total = (limit - (remaining or 0.0)) / limit * 100.0
+    if total is None and limit and remaining is not None:
+        total = (limit - remaining) / limit * 100.0
     products = []
     for name, key in (("Auto + Composer", "autoPercentUsed"), ("API", "apiPercentUsed")):
         pct = _as_float(plan_usage.get(key))
@@ -593,6 +621,10 @@ def _store_billing(cred_id: int, parsed: dict, *, error: str = "", email: str = 
 
 
 async def refresh_quota(cred, *, force: bool = False) -> dict | None:
+    return await shield_refresh(_refresh_quota(cred, force=force))
+
+
+async def _refresh_quota(cred, *, force: bool = False) -> dict | None:
     async with _refresh_lock(int(cred["id"])):
         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
         if not row or row["disabled"]:
@@ -603,8 +635,13 @@ async def refresh_quota(cred, *, force: bool = False) -> dict | None:
             return billing
         if _due(extra, within=timedelta(minutes=5)) and await _refresh_one_unlocked(row):
             row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+            if not row or row["disabled"]:
+                return None
             extra = accounts.cred_extra(row)
-        parsed, email, err = await fetch_usage(extra.get("access_token") or "")
+        token = extra.get("access_token")
+        if not token:
+            return _store_billing(row["id"], {}, error="missing key")
+        parsed, email, err = await fetch_usage(token)
         if parsed is None:
             return _store_billing(row["id"], {}, error=err)
         return _store_billing(row["id"], parsed, email=email)

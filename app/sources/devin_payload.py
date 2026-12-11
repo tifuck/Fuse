@@ -7,6 +7,7 @@ wire encoding itself lives in `devin_proto`.
 from __future__ import annotations
 
 import json
+import math
 import uuid
 
 from ..config import settings
@@ -186,7 +187,9 @@ def build_chat_request(
     temperature = body.get("temperature")
     try:
         temperature = 0.4 if temperature is None else float(temperature)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        temperature = 0.4
+    if not math.isfinite(temperature):
         temperature = 0.4
     if temperature == 0:
         temperature = 0.01
@@ -197,8 +200,14 @@ def build_chat_request(
     if max_tokens is not None:
         try:
             max_tokens = max(1, min(int(max_tokens), 64000))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             max_tokens = None
+    try:
+        top_p = float(body.get("top_p") or 1) or 1
+    except (TypeError, ValueError, OverflowError):
+        top_p = 1
+    if not math.isfinite(top_p):
+        top_p = 1
     tools = _tools_from_body(body)
     stop = body.get("stop")
     stops = [stop] if isinstance(stop, str) else [s for s in stop if isinstance(s, str)] if isinstance(stop, list) else []
@@ -226,7 +235,7 @@ def build_chat_request(
             "temperature": temperature,
             "first_temperature": temperature,
             "top_k": 50,
-            "top_p": float(body.get("top_p") or 1) or 1,
+            "top_p": top_p,
             "stop_patterns": [s for s in stops if s] + ([] if tools else list(DEFAULT_STOP)),
             "fim_eot": 1,
         },
