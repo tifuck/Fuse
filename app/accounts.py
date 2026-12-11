@@ -388,11 +388,16 @@ def create_api_key(uid: int, name: str) -> str:
     name = name.strip()
     if not name or len(name) > 80 or any(ord(char) < 32 or ord(char) == 127 for char in name):
         raise ValueError("name")
-    raw = mint_api_key()
-    db.execute(
-        "INSERT INTO api_keys (user_id, name, prefix, key_hash, created_at) VALUES (?,?,?,?,?)",
-        (uid, name, raw[:9], key_hash(raw), db.now()),
-    )
+    with db.tx() as conn:
+        conn.execute("SELECT id FROM users WHERE id=?" + db.for_update(conn), (uid,)).fetchone()
+        count = conn.execute("SELECT COUNT(*) AS n FROM api_keys WHERE user_id=?", (uid,)).fetchone()
+        if int(count["n"]) >= 50:
+            raise ValueError("You can have at most 50 API keys. Delete a key before creating another.")
+        raw = mint_api_key()
+        conn.execute(
+            "INSERT INTO api_keys (user_id, name, prefix, key_hash, created_at) VALUES (?,?,?,?,?)",
+            (uid, name, raw[:9], key_hash(raw), db.now()),
+        )
     return raw
 
 
@@ -504,6 +509,7 @@ def delete_user(user_id: int, *, actor_id: int) -> str:
         conn.execute("DELETE FROM registration_whitelist WHERE email=?", (email,))
         # No foreign key on command_jobs (adding one copies the large table).
         conn.execute("DELETE FROM command_jobs WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM tool_failures WHERE user_id=?", (user_id,))
         conn.execute("DELETE FROM api_keys WHERE user_id=?", (user_id,))
         conn.execute("DELETE FROM provider_usage WHERE user_id=?", (user_id,))
         conn.execute("DELETE FROM usage_events WHERE user_id=?", (user_id,))

@@ -219,3 +219,10 @@ def test_a_half_hour_offset_viewer_gets_the_raw_event_page_from_the_rollup(fresh
     # read from the events; the whole hours around it stay rollup rows.
     assert ("2026-11-10T18:00:00Z", "2026-11-10T19:00:00Z") in raw_spans
     assert ("2026-11-10T20:00:00Z", "2026-11-10T21:00:00Z") not in raw_spans
+
+
+def test_long_model_ids_keep_the_event_and_rollup(fresh_db):
+    model = "m" * 513
+    db.record_usage(user(), None, None, model, {"prompt_tokens": 12}, provider="zai")
+    assert db.fetchone("SELECT model FROM usage_events")["model"] == model
+    assert db.fetchone("SELECT model FROM usage_rollup_hourly")["model"] == model[:512]

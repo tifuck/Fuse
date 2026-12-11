@@ -1,22 +1,8 @@
-"""Refuse code whose tables, columns, indexes or foreign keys the connected schema lacks.
+"""Read-only check for tables, columns, indexes and foreign keys the code needs.
 
-Usage: python -m scripts.check_schema [--apply] [schema.sql]   (DATABASE_URL from .env or the environment)
-
-schema.sql (default scripts/sql/schema.sql) is dumped from fuse_dev after every
-schema change, so it lists every table, column, index and foreign key the code at that
-commit may use. Exits 1 and names each missing one; extra ones in the database
-(a table a pending migration drops) are fine. Run the new commit's copy against
-production before deploying it: on MariaDB db._init never adds columns, and
-boot refuses a missing index.
-
---apply adds what is missing first, taken verbatim from schema.sql: whole
-tables, columns, indexes and foreign keys. It only ever adds, so the code still running
-keeps working. It never drops, renames, retypes or backfills; a migration
-that does (scripts/sql/) is still its own step. Generated and INVISIBLE columns
-of an existing table are such a step (provider_base/provider_tail replace a
-plain provider_messages, which becomes generated): when one is missing, or a
-column schema.sql generates is plain, it names the migration, adds nothing
-and exits 1.
+Usage: python -m scripts.check_schema [schema.sql]
+DATABASE_URL comes from .env or the environment. Extra schema objects are fine.
+Use python -m scripts.upgrade_db to make changes.
 """
 import re
 import sys
@@ -24,7 +10,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SCHEMA_SQL = Path(__file__).resolve().parent / "sql" / "schema.sql"
-MIGRATIONS = SCHEMA_SQL.parent
 
 _TABLE = re.compile(r"^CREATE TABLE `([^`]+)` \($")
 _COLUMN = re.compile(r"^\s+`([^`]+)` ")
@@ -88,14 +73,6 @@ def pending_migrations(expected, actual_columns, actual_generated):
             if (_MIGRATION_ONLY.search(definition) and column not in actual_columns[table])
             or (_GENERATED.search(definition) and column in actual_columns[table]
                 and column not in actual_generated.get(table, set()))]
-
-
-def migrations_naming(name):
-    """The scripts/sql/ migrations that mention both table and column of table.column."""
-    table, column = name.split(".")
-    return [path.name for path in sorted(MIGRATIONS.glob("*.sql")) if path.name != SCHEMA_SQL.name
-            and all(re.search(rf"\b{re.escape(word)}\b", path.read_text(encoding="utf-8"))
-                    for word in (table, column))]
 
 
 def additions(expected, actual_columns, actual_keys, actual_constraints):
@@ -166,41 +143,14 @@ def live_constraints(url):
     return actual
 
 
-class ApplyError(Exception):
-    pass
-
-
-def apply(url, statements):
-    import pymysql
-
-    creates = [sql for sql in statements if sql.startswith("CREATE TABLE ")]
-    alters = [sql for sql in statements if not sql.startswith("CREATE TABLE ")]
-    conn = _connect(url)
-    try:
-        with conn.cursor() as cur:
-            # New tables can reference each other; schema.sql loads the same way.
-            # They are empty, so nothing goes unchecked.
-            cur.execute("SET FOREIGN_KEY_CHECKS=0")
-            for sql in creates:
-                cur.execute(sql)
-            # A foreign key added to an existing table must hold for its rows.
-            cur.execute("SET FOREIGN_KEY_CHECKS=1")
-            for sql in alters:
-                try:
-                    cur.execute(sql)
-                except (pymysql.IntegrityError, pymysql.OperationalError) as exc:
-                    raise ApplyError(f"{sql.splitlines()[0]}\n    failed: {exc}") from exc
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--apply" in args:
+        print("check_schema: --apply is disabled; use python -m scripts.upgrade_db", file=sys.stderr)
+        return 1
+
     from app.config import settings
 
-    args = list(sys.argv[1:] if argv is None else argv)
-    do_apply = "--apply" in args
-    args = [arg for arg in args if arg != "--apply"]
     path = Path(args[0]) if args else SCHEMA_SQL
     url = settings.database_url.strip()
     if not url.startswith("mysql://"):
@@ -215,32 +165,16 @@ def main(argv=None):
         print(f"check_schema: {schema!r} needs a migration before the code can run (nothing was added):",
               file=sys.stderr)
         for name in pending:
-            found = migrations_naming(name)
-            print(f"  {name}: " + (", ".join(f"scripts/sql/{m}" for m in found) if found
-                                   else "no migration in scripts/sql/ names it"), file=sys.stderr)
-        print("Apply the migration first, then rerun.", file=sys.stderr)
+            print(f"  {name}", file=sys.stderr)
+        print("Use python -m scripts.upgrade_db, then rerun.", file=sys.stderr)
         return 1
-    if do_apply:
-        statements = additions(expected, columns, keys, constraints)
-        if statements:
-            print(f"check_schema: adding to {schema!r}:")
-            for sql in statements:
-                print("  " + sql.splitlines()[0] + (" ..." if "\n" in sql else ""))
-            try:
-                apply(url, statements)
-            except ApplyError as exc:
-                print(f"check_schema: could not add to {schema!r}:\n  {exc}\nA foreign key fails when rows"
-                      " reference a parent that is gone: delete those rows (or run the migration that does),"
-                      " then rerun.", file=sys.stderr)
-                return 1
-            columns, keys, constraints = live_columns(url), live_keys(url), live_constraints(url)
     gone = missing({table: spec["columns"] for table, spec in expected.items()}, columns)
     gone += missing_keys(expected, columns, keys, constraints)
     if gone:
         print(f"check_schema: {schema!r} is missing {len(gone)} of what the code expects:", file=sys.stderr)
         for name in gone:
             print(f"  {name}", file=sys.stderr)
-        print("Apply the pending migration from scripts/sql/ to it first, or rerun with --apply.", file=sys.stderr)
+        print("Use python -m scripts.upgrade_db, then rerun.", file=sys.stderr)
         return 1
     print(f"check_schema: {schema!r} has all {len(expected)} tables, their columns, indexes and foreign keys")
     return 0
