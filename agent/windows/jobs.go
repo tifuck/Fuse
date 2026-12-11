@@ -45,8 +45,9 @@ func (r jobRes) wire() any {
 }
 
 type liveJob struct {
-	id     string
-	cancel chan struct{}
+	id      string
+	cancel  chan struct{}
+	xferGen uint64
 }
 
 type jobHub struct {
@@ -74,7 +75,7 @@ func (h *jobHub) handle(s *session, msg map[string]any) {
 		s.sendRefusal(id, "agent is busy or job id is invalid")
 		return
 	}
-	h.live[id] = &liveJob{id: id, cancel: make(chan struct{})}
+	h.live[id] = &liveJob{id: id, cancel: make(chan struct{}), xferGen: xferEpoch(s)}
 	h.mu.Unlock()
 	go h.run(s, msg)
 }
@@ -366,7 +367,11 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: string(out), TerminationConfirmed: true})
 	case "write_binary":
 		// Not under mutationMu: each transfer has its own lock.
-		result, err := writeBinary(s, msg)
+		gen := xferEpoch(s)
+		if job != nil {
+			gen = job.xferGen
+		}
+		result, err := writeBinary(s, gen, msg)
 		if err != nil {
 			s.sendRes(id, false, 1, "", err.Error(), err.Error())
 			return

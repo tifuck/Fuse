@@ -245,6 +245,34 @@ func stageUpdateBinary(self string, data []byte) (string, error) {
 	return path, nil
 }
 
+// cleanupUpdateBackups removes the backups earlier swaps left beside target
+// (swapBinaries): target.old, and target.old-<n> made while a running copy
+// held target.old. One still running stays until a later swap. Nothing else
+// in the folder is touched.
+func cleanupUpdateBackups(target string) {
+	dir, base := filepath.Dir(target), filepath.Base(target)+".old"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		if name != base {
+			suffix, ok := strings.CutPrefix(name, base+"-")
+			if !ok {
+				continue
+			}
+			if _, err := strconv.ParseUint(suffix, 10, 64); err != nil {
+				continue
+			}
+		}
+		_ = os.Remove(filepath.Join(dir, name))
+	}
+}
+
 // fileHasSHA256 reports whether the served binary is already the one running:
 // a manifest whose version outruns its binaries (a SKU left unbuilt, a
 // rollback) would otherwise download and relaunch the same file every check.

@@ -35,7 +35,7 @@ const swapReadyTimeout = 2 * time.Minute
 // under a soon-to-die process.
 func swapAndRelaunch(self, neu, cfgPath string, lock *os.File) error {
 	args := []string{"swap", "--target", self, "--staged", neu, "--config", cfgPath}
-	if serviceInstalled() {
+	if runningInService() {
 		args = append(args, "--service")
 	}
 	cmd := exec.Command(self, args...)
@@ -178,6 +178,9 @@ func runSwapHelper(target, staged, config string, asService bool) int {
 			log.Printf("fuse-agent: swap helper: relaunch: %v", err)
 			rc = 1
 		}
+	}
+	if rc == 0 {
+		cleanupUpdateBackups(target)
 	}
 	// Lock is released when the helper exits; until then no contender can
 	// commit. The parent has already exited by the time the moves ran.

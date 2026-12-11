@@ -118,13 +118,13 @@ func TestTransferAbortIsPerSession(t *testing.T) {
 	dir := t.TempDir()
 	open := func(s *session, tid string) {
 		msg := map[string]any{"transfer": tid, "action": "open", "path": filepath.Join(dir, tid), "size": float64(1)}
-		if _, err := writeBinary(s, msg); err != nil {
+		if _, err := writeBinary(s, xferEpoch(s), msg); err != nil {
 			t.Fatal(err)
 		}
 	}
 	open(a, "aaaaaaaaaaaaaaaa")
 	open(b, "bbbbbbbbbbbbbbbb")
-	if _, err := writeBinary(b, map[string]any{"transfer": "aaaaaaaaaaaaaaaa", "action": "abort"}); err != nil {
+	if _, err := writeBinary(b, xferEpoch(b), map[string]any{"transfer": "aaaaaaaaaaaaaaaa", "action": "abort"}); err != nil {
 		t.Fatal(err)
 	}
 	xferAbortAll(a)

@@ -9,3 +9,16 @@ import "os"
 func createSecretFile(path string, previous string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 }
+
+// programDataDir and programFilesDir name the Windows folders for builds
+// and tests off Windows, which have no known folders to ask.
+func programDataDir() string { return envDir("PROGRAMDATA", `C:\ProgramData`) }
+
+func programFilesDir() string { return envDir("PROGRAMFILES", `C:\Program Files`) }
+
+func envDir(name, fallback string) string {
+	if dir := os.Getenv(name); dir != "" {
+		return dir
+	}
+	return fallback
+}

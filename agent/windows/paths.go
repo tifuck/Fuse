@@ -24,17 +24,9 @@ func defaultUserBinPath() string {
 }
 
 func defaultSystemConfigPath() string {
-	base := os.Getenv("PROGRAMDATA")
-	if base == "" {
-		base = `C:\ProgramData`
-	}
-	return filepath.Join(base, "FuseAgent", "agent.conf")
+	return filepath.Join(programDataDir(), "FuseAgent", "agent.conf")
 }
 
 func defaultSystemBinPath() string {
-	base := os.Getenv("PROGRAMFILES")
-	if base == "" {
-		base = `C:\Program Files`
-	}
-	return filepath.Join(base, "FuseAgent", "fuse-agent.exe")
+	return filepath.Join(programFilesDir(), "FuseAgent", "fuse-agent.exe")
 }

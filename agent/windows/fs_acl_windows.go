@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -93,7 +94,7 @@ func (p *pinnedDir) create(name string) (*os.File, error) {
 	var h windows.Handle
 	var iosb windows.IO_STATUS_BLOCK
 	err = windows.NtCreateFile(&h,
-		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE|windows.WRITE_DAC|windows.SYNCHRONIZE,
+		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE|windows.WRITE_DAC|windows.WRITE_OWNER|windows.SYNCHRONIZE,
 		&oa, &iosb, nil, windows.FILE_ATTRIBUTE_NORMAL,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_CREATE,
 		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
@@ -116,9 +117,6 @@ func (p *pinnedDir) lstat(name string) (os.FileInfo, error) {
 }
 
 func (p *pinnedDir) remove(name string) error { return os.Remove(filepath.Join(p.dir, name)) }
-
-// keepOwner is a no-op on Windows: copyFileSecurity carries access over.
-func keepOwner(f *os.File, old os.FileInfo) {}
 
 // fileRenameInformationEx is FileRenameInformationEx (Windows 10 1709+),
 // which x/sys/windows does not name.
@@ -186,12 +184,13 @@ func finalPath(h windows.Handle) (string, error) {
 	return windows.UTF16ToString(buf[:n]), nil
 }
 
-// copyFileSecurity gives dst the DACL of src (protected flag included). The
-// atomic write replaces a file through a temp sibling; without this the new
-// file would carry the directory's inherited ACL instead of the original's,
-// widening access to a file that was deliberately restricted.
-func copyFileSecurity(src string, dst *os.File) error {
-	sd, err := windows.GetNamedSecurityInfo(src, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+// preserveFileSecurity gives dst the DACL of src (protected flag included),
+// and its owner and group where permitted (keepOwner). The atomic write
+// replaces a file through a temp sibling; without this the new file would
+// carry the directory's inherited ACL instead of the original's, widening
+// access to a file that was deliberately restricted.
+func preserveFileSecurity(src string, dst *os.File, _ os.FileInfo) error {
+	sd, err := windows.GetNamedSecurityInfo(src, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -209,5 +208,49 @@ func copyFileSecurity(src string, dst *os.File) error {
 	} else {
 		info |= windows.UNPROTECTED_DACL_SECURITY_INFORMATION
 	}
-	return windows.SetSecurityInfo(windows.Handle(dst.Fd()), windows.SE_FILE_OBJECT, info, nil, nil, dacl, nil)
+	h := windows.Handle(dst.Fd())
+	if err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, info, nil, nil, dacl, nil); err != nil {
+		return err
+	}
+	keepOwner(h, sd)
+	return nil
+}
+
+// keepOwner gives h the owner and group in sd where permitted: an owner
+// other than the caller takes SeRestorePrivilege, which the elevated and
+// SYSTEM connector hold but do not enable. It is enabled for this one call
+// on this thread only, never on the process token. An unelevated connector
+// cannot, and that is not an error (as off Windows).
+func keepOwner(h windows.Handle, sd *windows.SECURITY_DESCRIPTOR) {
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return
+	}
+	group, _, err := sd.Group()
+	if err != nil {
+		return
+	}
+	runtime.LockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		return
+	}
+	defer func() {
+		// A thread still impersonating is never handed back to the runtime.
+		if windows.RevertToSelf() == nil {
+			runtime.UnlockOSThread()
+		}
+	}()
+	var tok windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES, true, &tok); err == nil {
+		tp := windows.Tokenprivileges{PrivilegeCount: 1}
+		tp.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+		if name, err := windows.UTF16PtrFromString("SeRestorePrivilege"); err == nil &&
+			windows.LookupPrivilegeValue(nil, name, &tp.Privileges[0].Luid) == nil {
+			_ = windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil)
+		}
+		tok.Close()
+	}
+	_ = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION, owner, group, nil, nil)
 }

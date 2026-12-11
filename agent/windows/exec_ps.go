@@ -42,6 +42,16 @@ func (w *streamWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// trimOverflow removes a rune split at the buffer cap. Streaming has no
+// capture cap; loss during delivery is tracked by the session.
+func (w *streamWriter) trimOverflow() bool {
+	if w.buf == nil || w.n <= w.cap {
+		return false
+	}
+	w.buf.Truncate(w.buf.Len() - utf8Tail(w.buf.Bytes()))
+	return true
+}
+
 // flush sends a held-back partial sequence once the stream has ended.
 func (w *streamWriter) flush() {
 	if w.on != nil && len(w.carry) > 0 {
@@ -81,17 +91,11 @@ func (o *execOutput) finish(outCopy, errCopy *pipeCopy, limit time.Time) bool {
 	}
 	o.out.flush()
 	o.err.flush()
+	outCut, errCutAtCap := o.out.trimOverflow(), o.err.trimOverflow()
 	if cut {
 		o.stderr.WriteString("\n[fuse-agent: a background process kept the output open; output may be incomplete]\n")
 	}
-	// Preserve overflow information until sendResFull sets the protocol flag.
-	if o.out.n > outCap {
-		o.stdout.WriteString("\n[fuse-agent: output truncated]\n")
-	}
-	if o.err.n > outCap {
-		o.stderr.WriteString("\n[fuse-agent: output truncated]\n")
-	}
-	return cut
+	return cut || outCut || errCutAtCap
 }
 
 // pipeCopy copies a child's output pipe to w on its own goroutine (not
