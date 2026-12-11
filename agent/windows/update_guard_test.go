@@ -17,6 +17,34 @@ const (
 	handoffTimeout    = 10 * time.Second
 )
 
+// A finished swap removes the backups earlier swaps left beside the binary,
+// and nothing else.
+func TestCleanupUpdateBackupsRemovesOnlyBackups(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "fuse-agent.exe")
+	drop := []string{"fuse-agent.exe.old", "fuse-agent.exe.old-1765400000000000000"}
+	keep := []string{"fuse-agent.exe", "fuse-agent.exe.old-x", "fuse-agent.exe.update.log", "other.exe.old", "fuse-agent.exe.olden"}
+	for _, name := range append(drop, keep...) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "fuse-agent.exe.old-5"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cleanupUpdateBackups(target)
+	for _, name := range drop {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s kept: %v", name, err)
+		}
+	}
+	for _, name := range append(keep, "fuse-agent.exe.old-5") {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s removed: %v", name, err)
+		}
+	}
+}
+
 // Coalesces this process's own update callers before the cross-process lock.
 func TestUpdateSingleFlight(t *testing.T) {
 	if !tryBeginUpdate() {

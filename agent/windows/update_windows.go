@@ -179,6 +179,9 @@ func runSwapHelper(target, staged, config string, asService bool) int {
 			rc = 1
 		}
 	}
+	if rc == 0 {
+		cleanupUpdateBackups(target)
+	}
 	// Lock is released when the helper exits; until then no contender can
 	// commit. The parent has already exited by the time the moves ran.
 	return rc
