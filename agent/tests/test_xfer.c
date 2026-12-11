@@ -14,6 +14,16 @@
 
 static char dir[] = "/tmp/fuse/xfer-XXXXXX";
 
+static int end_during_write;
+ssize_t __real_pwrite64(int fd, const void *buf, size_t len, off_t offset);
+ssize_t __wrap_pwrite64(int fd, const void *buf, size_t len, off_t offset) {
+    if (end_during_write) {
+        end_during_write = 0;
+        xfer_abort_all(); /* simulates teardown while the worker holds the slot */
+    }
+    return __real_pwrite64(fd, buf, len, offset);
+}
+
 static void abort_all_hook(void) {
     xfer_abort_all();
 }
@@ -172,7 +182,7 @@ int main(void) {
     cJSON *out = expect_ok("open", t1, f);
     assert(!json_bool(out, "existed") && cJSON_IsNull(cJSON_GetObjectItem(out, "old_size")));
     cJSON_Delete(out);
-    assert(part_exists(t1));
+    assert(part_exists(t1) && !agent_idle());
     expect_error("open", t1, f, "transfer already open");
     assert(chunk(t1, 0, data, 40000) == 40000);
     assert(chunk(t1, 40000, data + 40000, 30000) == 70000);
@@ -181,7 +191,7 @@ int main(void) {
     sha_hex(data, sizeof(data), hex);
     assert(cJSON_GetObjectItem(out, "size")->valuedouble == 70000 && !strcmp(json_cstr(out, "sha256", ""), hex));
     cJSON_Delete(out);
-    assert(!part_exists(t1));
+    assert(!part_exists(t1) && agent_idle());
     read_whole("new", back, sizeof(data));
     assert(!memcmp(back, data, sizeof(data)));
     struct stat st, st2;
@@ -292,6 +302,11 @@ int main(void) {
     /* A session end drops them all. */
     xfer_abort_all();
     for (int i = 0; i < XFER_MAX; i++) assert(!part_exists(ids[i]));
+
+    open_file(t1, "interrupted", 1);
+    end_during_write = 1;
+    expect_error("chunk", t1, "\"offset\":0,\"data\":\"AA==\"", "transfer not found");
+    assert(!end_during_write && !part_exists(t1) && agent_idle());
 
     /* The idle reaper: a busy-free transfer past the timeout goes. */
     open_file(t1, "idle", 1);

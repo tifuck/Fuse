@@ -134,7 +134,7 @@ void request_reconnect(int reason) {
 
 #ifdef __linux__
 static int default_route_up(void) {
-    FILE *f = fopen("/proc/net/route", "r");
+    FILE *f = fopen("/proc/net/route", "re");
     if (f) {
         char line[256];
         int up = 0;
@@ -153,7 +153,7 @@ static int default_route_up(void) {
         fclose(f);
         if (up) return 1;
     }
-    f = fopen("/proc/net/ipv6_route", "r");
+    f = fopen("/proc/net/ipv6_route", "re");
     if (!f) return 0;
     char line[256];
     int up = 0;

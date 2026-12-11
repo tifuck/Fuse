@@ -29,6 +29,18 @@ static int valid_utf8(const unsigned char *s, size_t n) {
     return 1;
 }
 
+static const char *grow_after_ftell;
+long __real_ftell(FILE *f);
+long __wrap_ftell(FILE *f) {
+    long size = __real_ftell(f);
+    if (grow_after_ftell) {
+        FILE *append = fopen(grow_after_ftell, "a");
+        assert(append && fputs("more", append) >= 0 && fclose(append) == 0);
+        grow_after_ftell = NULL;
+    }
+    return size;
+}
+
 static void *run_job(void *msg) {
     handle_job(NULL, msg);
     return NULL;
@@ -389,6 +401,11 @@ int main(void) {
         snprintf(lock, sizeof(lock), "%s.lock", conf);
         assert(unlink(twin) == 0 && unlink(hard) == 0 && unlink(conf) == 0 && unlink(lock) == 0);
     }
+    char *grown = NULL;
+    size_t grown_len = 0;
+    grow_after_ftell = path;
+    assert(load_whole(path, &grown, &grown_len) == -1 && errno == EAGAIN);
+    assert(!grow_after_ftell && !grown);
     assert(unlink(link) == 0);
     assert(unlink(path) == 0);
     /* write and replace serialize per file: every spelling of one file
@@ -447,7 +464,16 @@ int main(void) {
         char *js = browse_json(many);
         assert(js && strstr(js, "\"name\":\"f000\"") && strstr(js, "\"name\":\"f399\"") && !strstr(js, "f400"));
         free(js);
-        for (int i = 0; i < 1000; i++) {
+        assert(list_dir(many, out, 6) == 1 && !strcmp(out, "f000\n"));
+        for (int i = 1000; i <= 1500; i++) {
+            snprintf(f, sizeof(f), "%s/f%04d", many, i);
+            int fd = open(f, O_CREAT | O_WRONLY, 0600);
+            assert(fd >= 0);
+            close(fd);
+            if (i == 1499) assert(list_dir(many, out, sizeof(out)) == 0);
+        }
+        assert(list_dir(many, out, sizeof(out)) == 1);
+        for (int i = 0; i <= 1500; i++) {
             snprintf(f, sizeof(f), "%s/f%03d", many, i);
             unlink(f);
         }

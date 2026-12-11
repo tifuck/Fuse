@@ -36,7 +36,6 @@ BIN := dist/fuse-agent-$(SKU)
 # aarch64 OpenSSL build; static crypto so the target only needs glibc.
 #   make OPENSSL_ARM64=/path/to/ssl-arm64 linux-arm64
 ARM64_CC ?= aarch64-linux-gnu-gcc
-OPENSSL_ARM64 ?= /tmp/opencode/ssl-arm64
 
 .PHONY: all dist clean test windows linux-arm64
 
@@ -52,6 +51,7 @@ $(BIN): $(SRC) $(HDRS) VERSION
 dist: all linux-arm64 windows
 
 linux-arm64:
+	@test -n "$(strip $(OPENSSL_ARM64))" || { echo "Set OPENSSL_ARM64 to a trusted aarch64 OpenSSL build" >&2; exit 1; }
 	mkdir -p dist
 	$(ARM64_CC) $(CFLAGS) $(HARDEN) $(CPPFLAGS) -I$(OPENSSL_ARM64)/include \
 	  -o dist/fuse-agent-linux-arm64.tmp $(SRC) \
@@ -72,7 +72,7 @@ tests/test_reconnect: tests/test_reconnect.c src/reconnect.c src/reconnect.h
 	$(CC) $(CFLAGS) -Isrc -o $@ tests/test_reconnect.c src/reconnect.c
 
 tests/test_files: tests/test_files.c $(LIB_SRC) $(HDRS)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_files.c $(LIB_SRC) $(LIBS)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Wl,--wrap=ftell -o $@ tests/test_files.c $(LIB_SRC) $(LIBS)
 
 tests/test_lifecycle: tests/test_lifecycle.c $(LIB_SRC) $(HDRS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_lifecycle.c $(LIB_SRC) $(LIBS)
@@ -108,7 +108,7 @@ tests/test_pty: tests/test_pty.c $(LIB_SRC) $(HDRS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_pty.c $(LIB_SRC) $(LIBS)
 
 tests/test_xfer: tests/test_xfer.c $(LIB_SRC) $(HDRS)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_xfer.c $(LIB_SRC) $(LIBS)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Wl,--wrap=pwrite64 -o $@ tests/test_xfer.c $(LIB_SRC) $(LIBS)
 
 tests/test_config: tests/test_config.c $(LIB_SRC) $(HDRS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_config.c $(LIB_SRC) $(LIBS)

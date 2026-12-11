@@ -25,4 +25,9 @@ char **env_with(char *const *extra);
 /* Readable once pid exits (Linux 5.3+); -1 means poll waitpid instead. */
 int open_pidfd(pid_t pid);
 
+/* A reaped child no longer waits on pipes, but still waits for queue room. */
+static inline int exec_queue_wait_ms(int reaped, long poll_ms) {
+    return reaped || poll_ms > 100 ? 100 : (int)poll_ms;
+}
+
 #endif

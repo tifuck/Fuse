@@ -59,6 +59,8 @@ static void *session(void *unused) {
 }
 
 int main(void) {
+    assert(exec_queue_wait_ms(1, 0) == 100);
+    assert(exec_queue_wait_ms(0, 25) == 25);
     pthread_t drain;
     assert(pthread_create(&drain, NULL, session, NULL) == 0);
     char out[EXEC_CAP], err[EXEC_CAP]; /* as jobs.c passes them */
