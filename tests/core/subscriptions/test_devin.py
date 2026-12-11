@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from app.sources import devin, devin_catalog, pool_pick, pool_policy, pool_session
+from app.sources import devin, devin_catalog, devin_payload, pool_pick, pool_policy, pool_session
 from app.sources import devin_proto as proto
 from tests.core.subscriptions._support import account, drain, finish_of, http, reasoning_of, run, text_of, tool_calls_of, user
 
@@ -294,3 +294,13 @@ def test_the_catalog_collapses_effort_skus_and_keeps_learned_wires_after_a_short
     merged = devin_catalog._remember_models(later, later_labels)
     assert "devin/claude-opus-6" in merged
     assert devin_catalog.resolve_wire_uid("devin/claude-opus-6", "high") == "claude-opus-6-high"
+
+
+def test_devin_nonfinite_sampling_options_use_defaults():
+    payload = devin_payload.build_chat_request(
+        {"temperature": float("nan"), "max_tokens": float("inf"), "top_p": "unknown"},
+        token="test-token", user_jwt="", model_uid="test-model", cascade_id="test-cascade",
+    )
+    assert payload["configuration"]["temperature"] == 0.4
+    assert payload["configuration"]["max_tokens"] == 0
+    assert payload["configuration"]["top_p"] == 1
