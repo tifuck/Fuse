@@ -102,7 +102,10 @@ def _platform() -> str:
 
 
 def region_for_url(url: str) -> str:
-    host = (urlparse(url or "").hostname or "").lower()
+    parsed = urlparse(url or "")
+    if parsed.scheme != "https":
+        return ""
+    host = parsed.hostname or ""
     for region, name in _HOSTS.items():
         if host == name:
             return region
@@ -239,20 +242,16 @@ def decrypt_payload(private_key_b64: str, encrypted_b64: str) -> dict:
 
 
 def _normalize_login(data: dict) -> tuple[str, str, str]:
-    key = str(data.get("sk") or data.get("api_key") or "").strip()
+    raw_key = data.get("sk") or data.get("api_key")
+    key = _key_shape(raw_key) if isinstance(raw_key, str) else ""
     uid = str(data.get("uid") or "")[:80]
     url = str(data.get("url") or "").strip()
-    if not key or len(key) < 8 or len(key) > 4096 or any(ord(ch) < 32 for ch in key):
+    if not key:
         raise ValueError("key")
     region = region_for_url(url)
     if url and not region:
         raise ValueError("url")
-    if not region:
-        region = "cn"
-        url = base_for_region(region)
-    if not url.endswith("/v1"):
-        url = base_for_region(region)
-    return key, region, uid
+    return key, region or "cn", uid
 
 
 _find_key = creds.find_key
@@ -397,12 +396,15 @@ async def fetch_quota(key: str, region: str) -> tuple[dict | None, str]:
         return None, "invalid JSON"
     if not isinstance(data, dict):
         return None, "invalid JSON"
-    names = [m.get("id") for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
+    models = data.get("data")
+    if not isinstance(models, list):
+        return None, "no models"
+    names = [m["id"] for m in models if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]]
     if not names:
         return None, "no models"
     parsed = parse_quota_payload(data)
     parsed["plan_type"] = parsed.get("plan_type") or "token plan"
-    parsed["_models"] = [n for n in names if isinstance(n, str)]
+    parsed["_models"] = names
     return parsed, ""
 
 

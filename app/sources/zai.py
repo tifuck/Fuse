@@ -100,7 +100,7 @@ def _chat_headers(key: str) -> dict:
 
 def _unix_iso(value) -> str:
     raw = _as_int(value)
-    if raw is None:
+    if raw is None or raw <= 0:
         return ""
     if raw > 10_000_000_000:
         raw //= 1000
@@ -588,7 +588,7 @@ def _start_failure(user_id: int, model: str, status: int, raw: str) -> str:
     hit = re.search(r'"code"\s*:\s*"?(\d{3,5})', raw or "")
     code = hit.group(1) if hit else ""
     tail = " so this reply used your Z.ai Coding Plan."
-    if status in (401, 403):
+    if status == 401:
         zai_start.mark_expired(user_id)
         return "Your Z.ai sign-in for the free Start Plan expired," + tail + " Sign in again at /zai/start."
     if code == "1005" or (status == 429 and code not in _START_BUSY):
@@ -599,6 +599,8 @@ def _start_failure(user_id: int, model: str, status: int, raw: str) -> str:
     if code == "3007":
         zai_start.note_spent(user_id)
         return "Z.ai asked for a security check on free Start Plan requests," + tail
+    if status == 403:
+        zai_start.note_spent(user_id)
     return f"Z.ai's free Start Plan could not serve this request ({status})," + tail
 
 
