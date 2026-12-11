@@ -35,7 +35,7 @@ const swapReadyTimeout = 2 * time.Minute
 // under a soon-to-die process.
 func swapAndRelaunch(self, neu, cfgPath string, lock *os.File) error {
 	args := []string{"swap", "--target", self, "--staged", neu, "--config", cfgPath}
-	if serviceInstalled() {
+	if runningInService() {
 		args = append(args, "--service")
 	}
 	cmd := exec.Command(self, args...)
