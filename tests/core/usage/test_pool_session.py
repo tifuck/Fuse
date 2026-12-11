@@ -110,3 +110,15 @@ def test_a_lookup_never_waits_on_another_binds_database_write(fresh_db):
         finally:
             release.set()
             binder.join(5)
+
+
+def test_memory_pin_vacuum_runs_only_occasionally(monkeypatch):
+    monkeypatch.setattr(pool_session, "persist", False)
+    later = T0 + timedelta(days=RETENTION_DAYS + 1)
+    with patch.object(pool_session.random, "random", return_value=0.5):
+        bind("grok", "idle", 1, now=T0, chosen=True)
+        bind("grok", "active", 2, now=later)
+        assert pool_session.chosen("grok", "idle") == 1
+    with patch.object(pool_session.random, "random", return_value=0.0):
+        bind("grok", "active", 2, now=later)
+    assert pool_session.chosen("grok", "idle") is None

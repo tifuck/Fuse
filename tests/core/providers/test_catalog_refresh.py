@@ -217,3 +217,12 @@ def test_a_pool_that_lists_its_whole_lineup_drops_retired_ids_and_others_keep_th
     asyncio.run(sources.refresh_due_catalogs())
     assert sources._model_cache[(ids["chatgpt"], None)][1] == ["gpt-7"]
     assert sources._model_cache[(ids["grok"], None)][1] == ["grok-6", "grok-kept", "grok-retired"]
+
+
+def test_long_failure_history_keeps_backoff_at_the_ttl(fresh_db, monkeypatch):
+    sid = keyed.ensure_source("deepseek")
+    catalogs.saved(sid, "deepseek", ["deepseek/deepseek-chat"], 21600, now=0)
+    db.execute("UPDATE provider_catalogs SET failures=1100 WHERE source_id=?", (sid,))
+    monkeypatch.setattr(catalogs.random, "uniform", lambda *_: 1)
+    assert catalogs.failed(sid, "deepseek", "unavailable", 21600, now=0) == 21600
+    assert catalogs.get(sid)["failures"] == 1101

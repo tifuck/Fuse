@@ -254,7 +254,7 @@ def test_a_mandatory_reasoning_model_drops_a_stale_none_effort(setup, upstream):
     assert "effort" not in upstream.sent("/chat/completions")[0]["reasoning"]
 
 
-def test_a_rejected_key_is_disabled_only_on_a_confirmed_second_strike(setup, upstream):
+def test_a_rejected_key_is_disabled_only_on_a_confirmed_second_strike(setup, upstream, monkeypatch):
     sid, (_k, alice, _b) = setup
     cid = _link(sid, alice, "sk-or-alice-key")
     upstream.on("POST", "/chat/completions",
@@ -268,6 +268,10 @@ def test_a_rejected_key_is_disabled_only_on_a_confirmed_second_strike(setup, ups
     first = _chat(sid, alice, {"model": CLAUDE})
     assert first.status == 502 and first.body["error"]["message"] == "OpenRouter rejected the configured API key"
     assert not cred_row(cid)["disabled"]
+    from types import SimpleNamespace
+
+    now = pool_pick.time.time()
+    monkeypatch.setattr(pool_pick, "time", SimpleNamespace(time=lambda: now + pool_pick.AUTH_RECHECK_SECONDS))
     _chat(sid, alice, {"model": CLAUDE})
     assert cred_row(cid)["disabled"]
 

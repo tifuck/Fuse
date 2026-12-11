@@ -265,7 +265,8 @@ def test_the_owners_terms_bound_what_borrowers_list_and_run(people, upstream):
         endpoints.set_terms(alice, sid, "lots", "", None)
 
     src = sources.get(sid)
-    assert asyncio.run(src.models(user_id=bob["id"])) == [f"ep/{slug}/qwen3"]
+    for _ in range(2):
+        assert asyncio.run(src.models(user_id=bob["id"])) == [f"ep/{slug}/qwen3"]
     assert asyncio.run(src.models(user_id=alice["id"])) == [f"ep/{slug}/qwen3", f"ep/{slug}/llama4"]
     assert asyncio.run(src.chat(body, user_id=bob["id"])).status == 403
     assert asyncio.run(src.chat(body, user_id=alice["id"])).status == 200
@@ -334,3 +335,43 @@ def test_an_endpoint_whose_test_chat_fails_is_not_saved(people, monkeypatch):
         res = web.post("/sources/endpoints", json={"name": "Alice GPU", "kind": "llama_cpp", "url": "https://gpu.example.com/v1"})
     assert res.status_code == 400 and res.json()["checks"] == failed
     assert db.fetchone("SELECT id FROM sources WHERE type='endpoint'") is None
+
+
+def test_closing_an_unread_stream_frees_its_slot(people, upstream, monkeypatch):
+    from ._support import sse_response
+
+    alice, _, _ = people
+    src = sources.get(_create(alice))
+    monkeypatch.setattr(custom_endpoint, "CONCURRENCY", 1)
+    monkeypatch.setattr(custom_endpoint, "QUEUE_WAIT_S", 0.1)
+    upstream.on("GET", "/models", MODELS)
+    upstream.on("POST", "/chat/completions", lambda _: sse_response())
+
+    async def go():
+        for _ in range(2):
+            result = await src.chat({"model": "qwen3", "stream": True}, user_id=alice["id"])
+            assert result.status == 200
+            await result.stream.aclose()
+
+    asyncio.run(go())
+
+
+def test_catalog_refresh_is_shared_and_timeout_keeps_cached_models(monkeypatch):
+    src = custom_endpoint.EndpointSource({"id": -1, "name": "test"}, {"owner": 1}, [])
+    key = (-1, "latest")
+    model = "ep/test/model"
+    monkeypatch.setitem(custom_endpoint._catalogs, key, (0, [model], {}))
+    calls = []
+
+    async def timeout(coro, seconds):
+        coro.close()
+        calls.append(seconds)
+        raise asyncio.TimeoutError
+
+    async def go():
+        monkeypatch.setattr(custom_endpoint.asyncio, "wait_for", timeout)
+        assert await asyncio.gather(src.models(user_id=1), src.models(user_id=1)) == [[model], [model]]
+        assert await src.models(user_id=1) == [model]
+
+    asyncio.run(go())
+    assert calls == [20]

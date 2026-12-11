@@ -118,7 +118,8 @@ async def refresh_due() -> None:
                 request.headers = httpx.Headers([("Host", httpx.URL(url).host), ("User-Agent", GO_USER_AGENT), ("Accept-Encoding", "gzip")])
                 response = await client.send(request)
                 response.raise_for_status()
-                version = (response.json() or {}).get("version")
+                manifest = response.json()
+                version = manifest.get("version") if isinstance(manifest, dict) else None
                 if not _valid(version):
                     raise ValueError("manifest has no valid version")
         except (httpx.HTTPError, ValueError) as exc:

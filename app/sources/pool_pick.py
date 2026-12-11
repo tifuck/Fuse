@@ -85,6 +85,8 @@ def auth_failure_confirmed(cred_id: int) -> bool:
     with _failure_lock:
         first = _auth_strikes.get(cid)
         if first is not None and now - first <= AUTH_CONFIRM_WINDOW:
+            if now - first < AUTH_RECHECK_SECONDS:
+                return False
             _auth_strikes.pop(cid, None)
             return True
         _auth_strikes[cid] = now

@@ -155,7 +155,7 @@ def test_a_failed_stale_or_unavailable_reading_stops_lending(nano, upstream):
     assert not nanogpt.reading_recent({"billing": {"fetched_at": "2020-01-01T00:00:00Z"}})
 
 
-def test_failures_move_to_the_next_safe_key_and_a_rejected_key_goes_on_the_second_strike(nano, upstream):
+def test_failures_move_to_the_next_safe_key_and_a_rejected_key_goes_on_the_second_strike(nano, upstream, monkeypatch):
     src, sid, (a, b, c) = nano
     kb = _link(sid, b, "sk-nano-bbbbbbbbbbbb", allows_balance=False)
     kc = _link(sid, c, "sk-nano-cccccccccccc", allows_balance=False)
@@ -177,7 +177,10 @@ def test_failures_move_to_the_next_safe_key_and_a_rejected_key_goes_on_the_secon
     first = _chat(src, a, SUB)
     assert first.status == 502 and "sign in again" in first.body["error"]["message"]
     assert not cred_row(kb)["disabled"]
-    pool_pick._cooldown_until.clear()  # the first strike's recheck cooldown has passed
+    from types import SimpleNamespace
+
+    now = pool_pick.time.time()
+    monkeypatch.setattr(pool_pick, "time", SimpleNamespace(time=lambda: now + pool_pick.AUTH_RECHECK_SECONDS))
     _chat(src, a, SUB)
     assert cred_row(kb)["disabled"] and cred_row(kc)["disabled"]
 

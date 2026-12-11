@@ -176,6 +176,7 @@ def stable(monkeypatch, tmp_path):
     monkeypatch.setattr(grok_version, "_version", None)
     monkeypatch.setattr(grok_version, "_next_check", 0.0)
     monkeypatch.setattr(grok_version, "_lock", asyncio.Lock())
+    monkeypatch.setattr(grok_version, "_last_check", None)
     monkeypatch.setattr(settings, "grok_client_version_auto_refresh", True)
     monkeypatch.setattr(settings, "grok_client_version", "1.0.46")
     clock = [2_000_000_000.0]
@@ -243,6 +244,9 @@ def test_a_pinned_version_never_checks_and_force_refresh_reports_a_change(stable
     _clock, answers, calls = stable
     answers.extend([(200, "1.0.70"), (200, "1.0.70")])
     assert run(grok_version.force_refresh()) is True
+    assert run(grok_version.force_refresh()) is False
+    assert len(calls.requests) == 1
+    monkeypatch.setattr(grok_version, "_last_check", grok_version.time.monotonic() - grok_version.FORCE_INTERVAL - 1)
     assert run(grok_version.force_refresh()) is False
     assert len(calls.requests) == 2
 
@@ -322,3 +326,8 @@ def test_usage_from_a_request_in_flight_at_the_last_reading_never_holds_the_acco
     assert reading(12.0, timedelta(minutes=1)) is None
     # A rise with nothing of Fuse's running since is still someone else's.
     assert reading(14.0, timedelta(minutes=2))
+
+
+def test_expired_account_without_refresh_token_is_not_due(fresh_db):
+    cid = account("grok", user(), {"access_token": "test-access", "expires_at": iso(-60)})
+    assert not run(grok.refresh_due([row(cid)]))
