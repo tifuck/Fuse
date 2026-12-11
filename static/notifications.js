@@ -6,17 +6,29 @@
    driven by the live chat event socket while this app is open. */
 (() => {
   "use strict";
-  // Signing out drops queued chat messages (static/chat/turns/queue-store.js)
-  // and the new chat's draft copy (static/chat/composer/drafts.js): they hold
-  // prompt text. Set before the check below, so it runs everywhere.
-  document.addEventListener("submit", (ev) => {
-    if (!(ev.target instanceof HTMLFormElement) || ev.target.getAttribute("action") !== "/logout") return;
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i);
-      if (key?.startsWith("fuse.chat.queue.") || key === "fuse.chat.newDraft.v1") localStorage.removeItem(key);
-    }
-  });
-  if (!("serviceWorker" in navigator)) return;
+  const STORE_KEY = "fuse.alerts.mode";
+  let signingOut = false;
+  let localSub = null;
+
+  function clearLogoutStorage() {
+    try {
+      localStorage.removeItem(STORE_KEY);
+      localStorage.removeItem("fuse.chat.newDraft.v1");
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key?.startsWith("fuse.chat.queue.")) localStorage.removeItem(key);
+      }
+    } catch {}
+    try {
+      sessionStorage.removeItem("fuse.chat.pendingTurn");
+      sessionStorage.removeItem("fuse.chat.resume.v1");
+      sessionStorage.removeItem("fuse.assistant.from");
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith("fuse.chat.undo.")) sessionStorage.removeItem(key);
+      }
+    } catch {}
+  }
 
   const csrf = () => {
     const el = document.querySelector('meta[name="csrf-token"]');
@@ -33,39 +45,49 @@
     return res.json();
   }
 
-  // Signing out stops this device's alerts: otherwise chat titles and reply
-  // previews keep arriving on a signed-out (possibly shared) device. The
-  // sign-out itself carries the endpoint, so the server drops it even when
-  // the browser's own unsubscribe does not finish in time.
-  async function dropDeviceSubscription(form) {
-    const reg = await navigator.serviceWorker.getRegistration("/").catch(() => null);
-    const sub = reg && "PushManager" in window ? await reg.pushManager.getSubscription().catch(() => null) : null;
-    if (!sub) return;
+  function addEndpoint(form, sub) {
     const field = document.createElement("input");
     field.type = "hidden";
     field.name = "push_endpoint";
     field.value = sub.endpoint;
     form.appendChild(field);
-    await sub.unsubscribe().catch(() => {});
+  }
+
+  async function dropDeviceSubscription(form, known) {
+    if (known) addEndpoint(form, known);
+    const reg = await navigator.serviceWorker.getRegistration("/").catch(() => null);
+    const close = reg?.getNotifications?.().then((notes) => notes.forEach((note) => note.close())).catch(() => {});
+    const sub = known || await reg?.pushManager?.getSubscription().catch(() => null);
+    if (sub && !known) addEndpoint(form, sub);
+    await Promise.all([close, sub?.unsubscribe().catch(() => {})]);
   }
 
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
-    if (!(form instanceof HTMLFormElement) || form.getAttribute("action") !== "/logout" || form.dataset.pushCleared) return;
+    if (!(form instanceof HTMLFormElement) || form.getAttribute("action") !== "/logout") return;
     ev.preventDefault();
-    form.dataset.pushCleared = "1";
-    const timeout = new Promise((resolve) => setTimeout(resolve, 2500));
-    Promise.race([dropDeviceSubscription(form), timeout]).finally(() => form.submit());
+    if (signingOut) return;
+    signingOut = true;
+    // Clear again after the chat's pagehide handlers save reload state.
+    window.addEventListener("pagehide", clearLogoutStorage, { once: true });
+    clearLogoutStorage();
+    if (!("serviceWorker" in navigator)) return form.submit();
+    let timer;
+    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 2500); });
+    Promise.race([dropDeviceSubscription(form, localSub).catch(() => {}), timeout]).finally(() => {
+      clearTimeout(timer);
+      clearLogoutStorage();
+      form.submit();
+    });
   });
+  if (!("serviceWorker" in navigator)) return;
 
   const btn = document.querySelector("[data-notif-toggle]");
   if (!btn) return;
-  const STORE_KEY = "fuse.alerts.mode";
   let busy = false;
   let vapid = "";
   let serverCount = 0;
   let mode = null; // "push" | "local" | null (off)
-  let localSub = null;
 
   // Alerts stay in the OS notification list (and in the dock counter GNOME
   // derives from it) until closed, and a tag does not replace one on Linux:
@@ -77,7 +99,7 @@
 
   // `open` shows the thread in place: a reload would orphan every other alert.
   function show(threadId, title, body, open) {
-    if (mode !== "local" || Notification.permission !== "granted") return;
+    if (signingOut || mode !== "local" || Notification.permission !== "granted") return;
     if (shown.has(threadId)) shown.get(threadId).close();
     const note = new Notification(title, { body, icon: "/static/icon-maskable-192.png", tag: tagFor(threadId) });
     shown.set(threadId, note);
@@ -172,6 +194,11 @@
         applicationServerKey: urlB64ToUint8Array(vapid),
       });
     }
+    if (signingOut) {
+      await sub.unsubscribe().catch(() => {});
+      throw new Error("signing out");
+    }
+    localSub = sub;
     const json = sub.toJSON();
     try {
       await post("/notifications/subscribe", {
@@ -181,10 +208,10 @@
       });
     } catch (error) {
       // Without the server row the bell would claim "on" for a dead subscription.
+      localSub = null;
       await sub.unsubscribe().catch(() => {});
       throw error;
     }
-    localSub = sub;
     return "push";
   }
 
@@ -205,6 +232,7 @@
       // still cover this device through the live event socket while open.
       mode = "local";
     }
+    if (signingOut) return;
     save();
     paint();
     hint("ok", mode === "push" ? "On for this device." : "On for this device while a Fuse chat is open.");
@@ -287,7 +315,7 @@
   }
 
   btn.addEventListener("click", async () => {
-    if (busy) return;
+    if (busy || signingOut) return;
     busy = true;
     try {
       if (mode) await disable();
