@@ -39,7 +39,7 @@ function showGpuState({ on, forced }) {
 window.addEventListener("DOMContentLoaded", placeGpuToggle);
 ipcRenderer.on("gpu-state", (_event, state) => showGpuState(state));
 document.addEventListener("change", (event) => {
-  if (event.target.matches && event.target.matches("[data-desktop-gpu-toggle]")) ipcRenderer.send("site-gpu", event.target.checked);
+  if (event.isTrusted && event.target.matches && event.target.matches("[data-desktop-gpu-toggle]")) ipcRenderer.send("site-gpu", event.target.checked);
 });
 
 // A clicked alert asks for the window: the page's window.focus() neither
@@ -60,16 +60,19 @@ document.addEventListener("focusin", terminalFocus);
 document.addEventListener("focusout", () => setTimeout(terminalFocus, 0));
 
 // The update toast's Restart button; main ignores it until an update is downloaded.
-window.addEventListener("fuse:restart", () => ipcRenderer.send("site-restart"));
+window.addEventListener("fuse:restart", () => {
+  if (navigator.userActivation.isActive) ipcRenderer.send("site-restart");
+});
 
 // Change server (the site's sign-in page, load-error.html) and the connect
 // page's form. [data-desktop-only] stays hidden in a browser.
 document.addEventListener("click", (event) => {
-  if (!event.target.closest || !event.target.closest("[data-desktop-change-server]")) return;
+  if (!event.isTrusted || !event.target.closest || !event.target.closest("[data-desktop-change-server]")) return;
   event.preventDefault();
   ipcRenderer.send("site-change-server");
 });
 document.addEventListener("submit", (event) => {
+  if (!event.isTrusted || !navigator.userActivation.isActive) return;
   const form = event.target.closest("[data-desktop-connect]");
   if (!form) return;
   event.preventDefault();

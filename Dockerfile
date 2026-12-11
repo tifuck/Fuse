@@ -22,5 +22,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 COPY --from=linux-agent /src/agent/dist/ agent/dist/
 COPY --from=windows-agent /src/agent/dist/ agent/dist/
+RUN groupadd --gid 10001 fuse && useradd --uid 10001 --gid 10001 --no-create-home fuse \
+    && install -d -m 0700 -o fuse -g fuse /app/data /app/certs
+USER 10001:10001
 EXPOSE 8088
 CMD ["scripts/docker-entrypoint.sh"]
