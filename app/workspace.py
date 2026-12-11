@@ -2891,7 +2891,8 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
         try:
             async with asyncio.timeout(15):
                 path = await _sftp_expand_home(sftp, path, int(host_id))
-                attrs = await sftp.lstat(path)
+                # stat, not lstat: the gate judged a symlink by its real target.
+                attrs = await sftp.stat(path)
                 mode = attrs.permissions or 0
                 if stat.S_ISDIR(mode):
                     raise WorkspaceError("path is a directory; use list_dir to list it")

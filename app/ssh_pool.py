@@ -370,10 +370,10 @@ async def connection(user_id: int, host_id: int):
     """Pinned connect; reuse idle multiplexed sessions."""
     key = (int(user_id), int(host_id))
     async with _lock:
-        if not unlocked(user_id):
-            raise SshError("vault locked", 401)
         rec = _pool.get(key)
         if _reusable(rec):
+            if not unlocked(user_id):
+                raise SshError("vault locked", 401)
             rec["last"] = time.monotonic()
             return rec["conn"]
         stale = _pool.pop(key, None)
@@ -382,10 +382,10 @@ async def connection(user_id: int, host_id: int):
     async with _connect_gate(key):
         # Another caller may have connected while we waited for the gate.
         async with _lock:
-            if not unlocked(user_id):
-                raise SshError("vault locked", 401)
             rec = _pool.get(key)
             if _reusable(rec):
+                if not unlocked(user_id):
+                    raise SshError("vault locked", 401)
                 rec["last"] = time.monotonic()
                 return rec["conn"]
         gen = _gen.get(key, 0)

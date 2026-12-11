@@ -304,7 +304,8 @@ def test_host_payloads_never_carry_the_secret_or_passphrase(web):
 
 def test_artifacts_are_private_to_their_owner(web, alice, bob):
     private = artifacts.create(alice, title="Private", html="<p>secret sauce</p>")["identifier"]
-    public = artifacts.create(alice, title="Public", html="<p>shared</p>", visibility="public")["identifier"]
+    made = artifacts.create(alice, title="Public", html="<p>shared</p>", visibility="public")
+    public, link = made["identifier"], made["share_url"].rsplit("/", 1)[-1]
     bob_thread = chats.create_thread(bob, model="offline")["id"]
     alice_thread = chats.create_thread(alice, model="offline")["id"]
     own = artifacts.create(bob, title="Bob's", html="<p>bob</p>")["identifier"]
@@ -343,10 +344,10 @@ def test_artifacts_are_private_to_their_owner(web, alice, bob):
     assert {k: v for k, v in answers.items() if v != 404} == {}
     # A public artifact is viewable by design; it is the shared page only,
     # served sandboxed.
-    shown = web.get(f"/a/{public}/content")
+    shown = web.get(f"/a/{link}/content")
     assert shown.status_code == 200 and "shared" in shown.text
     assert "allow-scripts" in _sandbox(shown) and "allow-same-origin" not in _sandbox(shown)
-    assert web.get(f"/a/{public}/meta").json()["owner"] is False
+    assert web.get(f"/a/{link}/meta").json()["owner"] is False
     # His own artifact cannot be filed into her chat.
     assert web.post(f"/a/{own}/attach", json={"thread_id": alice_thread}).status_code == 404
     assert "Private" not in web.get("/artifacts/list").text
