@@ -147,17 +147,20 @@ def test_failing_checks_back_off_mark_the_task_failed_and_recover(fresh_db):
     assert watch_state(item)["fail_streak"] == 0 and stored(item["id"])["last_status"] == ""
 
 
-def test_too_many_fires_in_a_day_pause_the_task(fresh_db):
+@pytest.mark.parametrize("started", [True, False])
+def test_daily_cap_counts_only_started_runs(fresh_db, started):
     uid = quick_user()
     item = make_watch(uid, make_host(uid))
     for n in range(task_watches.DAY_FIRE_CAP):
         db.execute(
-            """INSERT INTO schedule_fires(schedule_id, user_id, trigger, status, slot_key, fire_id, started_at)
-               VALUES(?,?, 'watch', 'completed', ?, ?, ?)""",
-            (item["id"], uid, f"event:{n}", f"f{n}", db.now()))
+            """INSERT INTO schedule_fires(schedule_id, user_id, trigger, status, slot_key, fire_id, started_at, run_id)
+               VALUES(?,?, 'watch', ?, ?, ?, ?, ?)""",
+            (item["id"], uid, "completed" if started else "failed", f"event:{n}", f"f{n}", db.now(),
+             f"run-{n}" if started else None))
     with patch.object(task_watches, "_notify"):
         out, fire = checked(item, {"exit": 3, "out": "failed", "error": ""})
-    assert not out["fired"] and fire.await_count == 0 and stored(item["id"])["paused"] == 1
+    assert out["fired"] is not started and fire.await_count == int(not started)
+    assert stored(item["id"])["paused"] == int(started)
 
 
 def test_deleting_the_machine_pauses_its_watch_tasks(fresh_db):

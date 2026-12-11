@@ -66,6 +66,7 @@ def test_drafts_translate_every_trigger_kind(fresh_db):
 
 @pytest.mark.parametrize("spec, why", [
     ({"trigger": {"kind": "sometimes"}}, "trigger.kind"),
+    ({"trigger": {"kind": "every", "every_minutes": "inf"}}, "must be a number"),
     ({"trigger": {"kind": "every", "every_minutes": 1}}, "frequent"),
     ({"trigger": {"kind": "watch"}, "watch": {"host": "nope", "command": "uptime", "condition": "changed"}},
      "connector"),
@@ -85,6 +86,35 @@ def test_pending_drafts_are_capped_per_chat(fresh_db):
         draft(uid, pk, name=f"t{n}")
     with pytest.raises(ScheduleError, match="pending"):
         draft(uid, pk, name="one more")
+
+
+def test_confirmation_can_retry_after_an_unexpected_error(fresh_db, monkeypatch):
+    uid = quick_user()
+    card = draft(uid, thread(uid))
+
+    def fail(*args):
+        raise RuntimeError("temporarily unavailable")
+
+    with monkeypatch.context() as m:
+        m.setattr(schedules, "create_schedule", fail)
+        with pytest.raises(RuntimeError, match="temporarily unavailable"):
+            task_proposals.confirm(uid, card["id"])
+    assert task_proposals.confirm(uid, card["id"])["status"] == "saved"
+
+
+def test_stale_resolution_expires(fresh_db):
+    uid = quick_user()
+    card = draft(uid, thread(uid))
+    db.execute("UPDATE task_proposals SET status='resolving', resolved_at='2020-01-01T00:00:00Z' WHERE id=?",
+               (card["id"],))
+    assert task_proposals.get(uid, card["id"])["status"] == "expired"
+
+
+def test_draft_card_keeps_the_full_prompt(fresh_db):
+    uid = quick_user()
+    prompt = "Summarize the weekly notes. " * 30 + "Include open questions."
+    card = draft(uid, thread(uid), prompt=prompt, allow_coding=True)
+    assert card["prompt"] == prompt and card["allow_coding"] is True
 
 
 def test_a_stale_draft_expires(fresh_db):

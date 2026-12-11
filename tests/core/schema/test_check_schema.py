@@ -1,5 +1,5 @@
 """scripts/check_schema.py: promote refuses code whose tables, columns, indexes
-or foreign keys the live schema lacks, and --apply only ever adds them.
+or foreign keys the live schema lacks, and --apply is disabled.
 
 On 2026-10-15 a promote shipped code reading user_projects.default_permissions
 before its migration reached fuse_live, and every /chat/sync failed."""
@@ -7,7 +7,7 @@ import pytest
 
 from app.config import settings
 from scripts import check_schema
-from tests.core.schema._support import admin, before_provider_tail, run, scratch_schema, show_create
+from tests.core.schema._support import before_provider_tail, run, scratch_schema
 
 FULL = check_schema.expected_schema(check_schema.SCHEMA_SQL.read_text(encoding="utf-8"))
 COLUMNS = {table: list(spec["columns"]) for table, spec in FULL.items()}
@@ -38,7 +38,7 @@ def drifted(tmp_path, monkeypatch):
         yield url, name, spec
 
 
-def test_drift_is_named_then_applied_additively(drifted, capsys):
+def test_drift_is_named_and_apply_leaves_it_unchanged(drifted, capsys):
     url, name, spec = drifted
     assert check_schema.main([str(spec)]) == 1
     err = capsys.readouterr().err
@@ -48,17 +48,12 @@ def test_drift_is_named_then_applied_additively(drifted, capsys):
         "user_projects.user_projects_host", "user_projects.fk_user_projects_1",
     ]
 
-    assert check_schema.main(["--apply", str(spec)]) == 0
-    assert f"'{name}' has all 4 tables" in capsys.readouterr().out
-    with admin() as conn:
-        live = check_schema.expected_schema(";\n".join(show_create(conn, name).values()) + ";\n")
-    for table in TABLES:
-        for part in ("columns", "keys", "constraints"):
-            # Verbatim from schema.sql, so the definitions match exactly.
-            assert FULL[table][part].items() <= live[table][part].items(), (table, part)
-    # Additive only: what the code no longer names stays for its own migration.
-    assert "bug_reports" in live and "dropped_later" in live["users"]["columns"]
-    assert check_schema.main([str(spec)]) == 0
+    assert check_schema.main(["--apply", str(spec)]) == 1
+    assert "python -m scripts.upgrade_db" in capsys.readouterr().err
+    assert check_schema.main([str(spec)]) == 1
+    assert f"'{name}' is missing 4" in capsys.readouterr().err
+    assert "bug_reports" in check_schema.live_columns(url)
+    assert "dropped_later" in check_schema.live_columns(url)["users"]
     assert run(url, "SELECT COUNT(*) FROM users")[0][0] == 0
 
 
@@ -92,29 +87,23 @@ def test_a_new_column_is_added_before_its_index_and_foreign_key():
     assert column < statement.index("ADD KEY `fk_chat_schedules_0`") < statement.index("ADD CONSTRAINT `fk_chat_schedules_0`")
 
 
-def test_apply_refuses_a_column_only_a_migration_may_create(tmp_path, monkeypatch, capsys):
+def test_check_names_columns_only_an_upgrade_may_create(tmp_path, monkeypatch, capsys):
     # Adding provider_base/provider_tail by name next to a plain provider_messages
     # made the code write provider_base while readers kept the stale column.
     spec = tmp_path / "schema.sql"
     spec.write_text(";\n".join(FULL[t]["create"] for t in ("users", "chat_runs")) + ";\n")
-    (tmp_path / "2026-10-20-provider-tail.sql").write_text(
-        "ALTER TABLE chat_runs ADD COLUMN provider_base LONGTEXT, ADD COLUMN provider_tail LONGTEXT, "
-        "ADD COLUMN provider_messages LONGTEXT;\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(check_schema, "MIGRATIONS", tmp_path)
     with scratch_schema(FULL["users"]["create"], before_provider_tail(FULL["chat_runs"]["create"])) as (url, _name):
         monkeypatch.setattr(settings, "database_url", url)
-        assert check_schema.main(["--apply", str(spec)]) == 1
+        assert check_schema.main([str(spec)]) == 1
         err = capsys.readouterr().err
         for column in ("provider_base", "provider_tail", "provider_messages"):
-            assert f"chat_runs.{column}: scripts/sql/2026-10-20-provider-tail.sql" in err
+            assert f"chat_runs.{column}" in err
         columns = {row[0] for row in run(url, "SELECT column_name FROM information_schema.columns"
                                               " WHERE table_schema=DATABASE() AND table_name='chat_runs'")}
         assert "provider_tail" not in columns and "activity" not in columns
 
 
-def test_apply_refuses_a_foreign_key_its_rows_break(tmp_path, monkeypatch, capsys):
+def test_check_names_missing_foreign_key(tmp_path, monkeypatch, capsys):
     spec = tmp_path / "schema.sql"
     spec.write_text(";\n".join(FULL[t]["create"] for t in ("users", "user_hosts", "user_projects")) + ";\n")
     projects = _without(FULL["user_projects"]["create"], "CONSTRAINT `fk_user_projects_1`")
@@ -123,9 +112,9 @@ def test_apply_refuses_a_foreign_key_its_rows_break(tmp_path, monkeypatch, capsy
         # A project whose account is gone (its host is not checked: that key exists).
         run(url, "SET FOREIGN_KEY_CHECKS=0",
             "INSERT INTO user_projects (user_id, host_id, name, remote_path, created_at) VALUES (99, 1, 'p', '/', 'now')")
-        assert check_schema.main(["--apply", str(spec)]) == 1
+        assert check_schema.main([str(spec)]) == 1
         err = capsys.readouterr().err
-        assert "ADD CONSTRAINT `fk_user_projects_1`" in err and "reference a parent that is gone" in err
+        assert "user_projects.fk_user_projects_1" in err
         assert not run(url, "SELECT 1 FROM information_schema.table_constraints WHERE table_schema=DATABASE()"
                             " AND constraint_name='fk_user_projects_1'")
 

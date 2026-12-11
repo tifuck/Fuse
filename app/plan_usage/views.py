@@ -24,6 +24,8 @@ MONTH = 30.44 * 86400
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _LADDER_KEYS = ("7d", "5h", "30d", "plan")
 _CONFIDENCE = ("low", "medium", "high")
+# Tier capacity fields that sum the donors' own cycles: admins only.
+_DONOR_FIELDS = ("mix", "spread", "pct_measured", "cycles")
 
 
 def window_label(k: str) -> str:
@@ -277,6 +279,13 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "published_x": _ratio(t["published"].get(key), base["published"].get(key)),
             "mix_similarity": _cosine(t["windows"][key]["mix"], base["windows"][key]["mix"]),
         } for t in rungs]})
+
+    if not is_admin:
+        # Tier figures are per 100% of a window; what the donors behind them sent stays theirs.
+        for t in tiers:
+            for w in t["windows"].values():
+                for key in _DONOR_FIELDS:
+                    w.pop(key, None)
 
     priced = [a for a in out_accounts if a["month"]["cost_usd"]]
     both = [a for a in priced if a["month"]["possible_usd"] is not None]

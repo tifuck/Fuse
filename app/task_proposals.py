@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -23,7 +24,11 @@ KINDS = ("once", "daily", "weekly", "every", "cron", "watch")
 def expire_stale(user_id: int, conn=None) -> None:
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=TTL_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     sql = "UPDATE task_proposals SET status='expired' WHERE user_id=? AND status='pending' AND created_at < ?"
-    (conn.execute if conn is not None else db.execute)(sql, (user_id, cutoff))
+    execute = conn.execute if conn is not None else db.execute
+    execute(sql, (user_id, cutoff))
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    execute("UPDATE task_proposals SET status='expired' WHERE user_id=? AND status='resolving' AND resolved_at < ?",
+            (user_id, stale))
 
 
 def _minutes(value, name: str) -> int:
@@ -31,6 +36,8 @@ def _minutes(value, name: str) -> int:
         raise ScheduleError(f"{name} must be a number of minutes")
     try:
         minutes = float(value)
+        if not math.isfinite(minutes):
+            raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ScheduleError(f"{name} must be a number of minutes") from None
     return int(round(minutes)) * 60
@@ -165,10 +172,11 @@ def build_card(item: dict, raw: dict, *, proposal_id: str, status: str = "pendin
         "when": when[:200],
         "target": target[:120],
         "model": item["model"][:200],
-        "prompt": item["prompt"][:400],
+        "prompt": item["prompt"],
+        "allow_coding": bool(item["allow_coding"]),
         "next_fires": schedules.preview_fires(item)[:5],
         "watch_host": (watch.get("host_alias") or "")[:80],
-        "watch_command": (watch.get("command") or "")[:400],
+        "watch_command": watch.get("command") or "",
         "watch_rule": (schedules._rule_words(watch) + f", checked every {schedules.span_label(watch['every_seconds'])}"
                        if watch else "")[:200],
         "schedule_id": "",
@@ -261,6 +269,10 @@ def confirm(user_id: int, proposal_id: str) -> dict:
                        (proposal_id, user_id))
             raise
         return _finish(user_id, prop, proposal_id, "error", error=detail)
+    except Exception:
+        db.execute("UPDATE task_proposals SET status='pending', resolved_at=NULL "
+                   "WHERE id=? AND user_id=? AND status='resolving'", (proposal_id, user_id))
+        raise
     return _finish(user_id, prop, proposal_id, "saved", schedule_id=created["public_id"])
 
 

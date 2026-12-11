@@ -135,3 +135,12 @@ def test_a_key_used_again_within_a_minute_is_not_rewritten(fresh_db):
     db.execute("UPDATE api_keys SET last_used_at=? WHERE user_id=?", (stale, uid))
     accounts.user_by_api_key(raw)
     assert accounts.keys_for(uid)[0]["last_used_at"] > stale
+
+
+def test_api_keys_are_capped_per_user(fresh_db):
+    uid = quick_user()
+    for n in range(50):
+        accounts.create_api_key(uid, f"key {n}")
+    with pytest.raises(ValueError, match="at most 50"):
+        accounts.create_api_key(uid, "one more")
+    assert accounts.create_api_key(quick_user("other-keys@core.test"), "other")

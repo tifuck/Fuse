@@ -287,3 +287,22 @@ def test_a_long_sweep_does_not_hold_up_the_maintenance_loop(monkeypatch):
             await asyncio.gather(*loops, return_exceptions=True)
 
     run_async(body())
+
+
+def test_history_error_does_not_block_other_retention(fresh_db, monkeypatch):
+    def fail(**kwargs):
+        raise RuntimeError("temporarily unavailable")
+
+    steps = []
+    monkeypatch.setattr(retention, "prune_history", fail)
+    monkeypatch.setattr(retention, "prune_transcripts", lambda **kw: steps.append("transcripts") or {})
+    retention.sweep(now=NOW)
+    assert steps == ["transcripts"]
+
+
+def test_history_prunes_old_tool_failures_without_new_writes(fresh_db):
+    uid = quick_user()
+    for age in (1, 31):
+        db.execute("INSERT INTO tool_failures (user_id, created_at) VALUES (?, ?)", (uid, _iso(age)))
+    retention.prune_history(now=NOW)
+    assert [row["created_at"] for row in db.fetchall("SELECT created_at FROM tool_failures")] == [_iso(1)]

@@ -213,7 +213,8 @@ def _notify(user_id: int, name: str, body: str) -> None:
 def _fires_last_day(schedule_id: int) -> int:
     since = iso_utc(utcnow() - timedelta(days=1))
     row = db.fetchone(
-        "SELECT COUNT(*) AS n FROM schedule_fires WHERE schedule_id=? AND `trigger`='watch' AND started_at >= ?",
+        "SELECT COUNT(*) AS n FROM schedule_fires WHERE schedule_id=? AND `trigger`='watch' "
+        "AND run_id IS NOT NULL AND run_id<>'' AND started_at >= ?",
         (schedule_id, since),
     )
     return int(row["n"] if row else 0)

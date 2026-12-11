@@ -148,15 +148,17 @@ def test_an_unchanged_openrouter_price_is_not_saved_again(fresh_db, monkeypatch)
     real = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **kw: real(transport=httpx.MockTransport(handler)))
     asyncio.run(pricing.sync_openrouter_prices())
-    db.execute("UPDATE model_prices SET synced_at='2026-01-01T00:00:00Z'")
+    db.execute("UPDATE model_prices SET synced_at='2026-01-01T00:00:00Z', updated_at='2026-01-01T00:00:00Z'")
     saves = []
     monkeypatch.setattr(db, "save_model_price", lambda *a, **kw: saves.append(a))
 
     result = asyncio.run(pricing.sync_openrouter_prices())
 
     assert saves == [] and result["models"] == ["x-ai/grok-9"]
-    rows = db.fetchall("SELECT synced_at FROM model_prices")
+    rows = db.fetchall("SELECT synced_at, updated_at FROM model_prices")
     assert len(rows) == 2 and all(row["synced_at"] != "2026-01-01T00:00:00Z" for row in rows)
+    # updated_at moves only with a price: plan cycles rebuild in full when it does.
+    assert all(row["updated_at"] == "2026-01-01T00:00:00Z" for row in rows)
     catalog[0]["pricing"]["prompt"] = "0.000003"
     asyncio.run(pricing.sync_openrouter_prices())
     assert len(saves) == 2
@@ -217,3 +219,10 @@ def test_a_half_hour_offset_viewer_gets_the_raw_event_page_from_the_rollup(fresh
     # read from the events; the whole hours around it stay rollup rows.
     assert ("2026-11-10T18:00:00Z", "2026-11-10T19:00:00Z") in raw_spans
     assert ("2026-11-10T20:00:00Z", "2026-11-10T21:00:00Z") not in raw_spans
+
+
+def test_long_model_ids_keep_the_event_and_rollup(fresh_db):
+    model = "m" * 513
+    db.record_usage(user(), None, None, model, {"prompt_tokens": 12}, provider="zai")
+    assert db.fetchone("SELECT model FROM usage_events")["model"] == model
+    assert db.fetchone("SELECT model FROM usage_rollup_hourly")["model"] == model[:512]

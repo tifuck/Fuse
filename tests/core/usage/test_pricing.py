@@ -217,6 +217,16 @@ def test_openrouter_sync_reads_a_given_catalog_without_fetching(fresh_db, monkey
         "default", 5_000_000)
 
 
+def test_an_absurd_catalog_price_is_skipped_and_the_rest_imports(fresh_db):
+    catalog = {"by_id": {
+        "x-ai/grok-huge": {"id": "x-ai/grok-huge", "pricing": {"prompt": "1e999990", "completion": "0.000006"}},
+        "x-ai/grok-9": {"id": "x-ai/grok-9", "pricing": {"prompt": "0.000002", "completion": "0.000006"}},
+    }}
+
+    assert asyncio.run(pricing.sync_openrouter_prices(catalog))["models"] == ["x-ai/grok-9"]
+    assert _price("openrouter", "x-ai/grok-huge") is None
+
+
 def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch):
     from app.sources import openrouter
 

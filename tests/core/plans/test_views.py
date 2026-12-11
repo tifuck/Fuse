@@ -35,6 +35,30 @@ def test_users_see_their_own_accounts_and_every_tier(fresh_db):
     assert views.account(me, False, theirs, at(0), at(10_000)) is None
 
 
+def test_tier_figures_carry_no_donor_usage_except_for_admins(fresh_db):
+    catalog.ensure_seed()
+    donor, theirs = account(uid=user("donor@core.test"))
+    _measured(donor, theirs, 3_000_000)
+    pro = db.fetchone("SELECT id FROM sub_plans WHERE provider='claude' AND tier='pro'")["id"]
+    db.execute("UPDATE quota_cycles SET plan_id=?", (pro,))
+    me = user("me@core.test")
+    (tier,) = views.page(me, False, 30)["tiers"]
+    week = tier["windows"]["7d"]
+    assert week["usd"] == 24.0 and not {"mix", "spread", "pct_measured", "cycles"} & set(week)
+    (tier,) = views.page(me, True, 30)["tiers"]
+    assert tier["windows"]["7d"]["mix"] == {"m": 6_000_000}
+
+
+def test_a_report_figure_that_is_not_finite_is_not_reported(fresh_db):
+    uid, cred = account("opencode_go")
+    rid = reports.save(cred, uid, at(0), at(60), {"requests": 3, "tokens": "nan", "cost_usd": "inf"},
+                       [{"model": "kimi-k3.1-pro", "input": "1e400", "output": "-inf"}])
+    report = db.fetchone("SELECT * FROM provider_reports WHERE id=?", (rid,))
+    totals, (model,) = json.loads(report["totals"]), json.loads(report["models"])
+    assert (totals["requests"], totals["tokens"], totals["cost_usd"]) == (3, None, None)
+    assert model["input"] is None and model["output"] is None
+
+
 def test_a_provider_report_meets_fuse_figures_by_model(fresh_db):
     uid, cred = account("opencode_go")
     event(uid, cred, 10, 1_280_000, model="opencode_go/kimi-k3.1-pro", prompt=3_700_000, cached=3_500_000, output=15_500)
