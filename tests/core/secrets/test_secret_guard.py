@@ -7,6 +7,7 @@ import base64
 import json
 import pathlib
 import random
+from collections import OrderedDict
 from types import SimpleNamespace
 
 import pytest
@@ -172,6 +173,16 @@ def test_a_clipped_key_is_still_masked_but_never_restored(owner):
     assert masked == f"log: {fake[:30]}\n...{fake[-20:]} end"
     # A value with no public prefix is not head-matched: its start could be ordinary text.
     assert secret_guard.mask_text(m, f"id {HEX[:20]} x") == f"id {HEX[:20]} x"
+
+
+def test_a_long_masked_text_is_not_kept_in_the_cache(owner, monkeypatch):
+    _uid, m = owner
+    monkeypatch.setattr(secret_guard, "_cache", OrderedDict())
+    short, long = f"key {OPENAI} " + "x" * 600, f"key {OPENAI} " + "x" * secret_guard._CACHE_TEXT_MAX
+    masked = secret_guard.mask_text(m, short)
+    assert OPENAI not in masked and OPENAI not in secret_guard.mask_text(m, long)
+    secret_guard.mask_text(m, "y" * 100_000)
+    assert list(secret_guard._cache.values()) == [masked, None]
 
 
 def test_the_tool_door_restores_typed_fields_and_nothing_else(owner):
