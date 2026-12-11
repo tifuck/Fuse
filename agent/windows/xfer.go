@@ -214,7 +214,7 @@ func xferOpen(owner *session, tid string, msg map[string]any) (map[string]any, e
 	if old != nil {
 		// Before any content lands: the temp file starts with the folder's
 		// inherited ACL, not the original file's.
-		if err := copyFileSecurity(filepath.Join(dir, base), f); err != nil {
+		if err := preserveFileSecurity(filepath.Join(dir, base), f, old); err != nil {
 			x.drop(true)
 			return nil, fmt.Errorf("cannot carry the target's access control over: %v", bareErr(err))
 		}
@@ -328,9 +328,6 @@ func xferCommit(owner *session, tid string, msg map[string]any) (map[string]any,
 	}
 	if err := x.f.Chmod(mode); err != nil && runtime.GOOS != "windows" {
 		return fail(err)
-	}
-	if x.old != nil {
-		keepOwner(x.f, x.old)
 	}
 	if err := x.f.Sync(); err != nil {
 		return fail(err)
