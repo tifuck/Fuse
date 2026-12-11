@@ -760,7 +760,7 @@ def list_fires(user_id: int, token, *, limit: int = 40) -> list[dict]:
 def _event_block(event: str | None, host: str) -> str:
     if event is None:
         return "(no event: this run was not started by its watch)"
-    text = _SECRET_RE.sub("[redacted]", str(event))[:EVENT_MAX].replace("</watch_event>", "</ watch_event>")
+    text = _SECRET_RE.sub("[redacted]", str(event))[:EVENT_MAX].replace("<", "&lt;")
     return f'<watch_event host="{host or "?"}">\n{text}\n</watch_event>'
 
 
