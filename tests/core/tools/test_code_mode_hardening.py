@@ -188,6 +188,8 @@ def test_subagent_repl_stays_warm_for_quick_resume_and_evicts_first_under_pressu
 
 def test_over_call_cap_is_reported_in_notes_and_counted_once_with_total(fresh_db, monkeypatch):
     monkeypatch.setattr(code_mode, "MAX_CALLS", 3)
+    # Counts other tests left unflushed in this worker would join the same issue.
+    monkeypatch.setattr(tool_stats, "_pending", {})
     text, trace = asyncio.run(code_mode.run(
         json.dumps({"code": "for (let i = 0; i < 6; i++) { try { await read_file('a'); } catch (e) {} }\n'ok'",
                     "description": "Cap"}),
