@@ -2,11 +2,13 @@
 the key or the value's own format says so. What the removed feature took for
 secrets (code, paths, identifiers) must never be one."""
 import asyncio
+import weakref
+from types import SimpleNamespace
 
 import pytest
 
 from app import secret_guard, secret_scan, workspace
-from tests.core.helpers import quick_user, run_async, wait_until_async
+from tests.core.helpers import quick, quick_user, run_async, wait_until_async
 
 from ._values import ANTHROPIC, CUSTOM, GITHUB, HEX, JWT, OPENAI, PASSWORD, PEM, SLASHY, STRIPE, WORDS
 
@@ -183,6 +185,31 @@ def test_a_scan_whose_read_failed_reads_the_folder_again(fresh_db, monkeypatch):
         assert await secret_scan.ensure(uid, 5, "/srv/app") == 1 and reads == ["failed", None]
 
     run_async(body())
+
+
+def test_folders_listed_long_ago_are_forgotten(fresh_db, monkeypatch):
+    uid = quick_user()
+    scanned_from(monkeypatch, {".env": f"OPENAI_API_KEY={OPENAI}\n"})
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(secret_scan, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(secret_scan, "_last", {})
+    monkeypatch.setattr(secret_scan, "_files", {})
+    monkeypatch.setattr(secret_scan, "_locks", weakref.WeakValueDictionary())
+
+    async def body():
+        for root in ("/srv/a", "/srv/b", "/srv/c"):
+            await secret_scan.ensure(uid, 5, root)
+        clock.now += secret_scan._RESCAN_AFTER_S
+        await secret_scan.ensure(uid, 5, "/srv/d")
+
+    run_async(body())
+    assert set(secret_scan._last) == set(secret_scan._files) == {(uid, 5, "/srv/d")}
+    assert not secret_scan._locks, "a lock no scan holds is not kept"
+
+
+def test_a_value_built_to_stall_the_scan_is_read_at_once():
+    begin = "-----BEGIN RSA PRIVATE KEY-----"
+    assert quick(secret_scan.find, ".env", "KEY=" + begin * (secret_scan.MAX_FILE_CHARS // len(begin))) == []
 
 
 def test_nothing_is_scanned_while_detection_is_off(fresh_db, monkeypatch):
