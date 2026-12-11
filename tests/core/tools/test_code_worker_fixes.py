@@ -6,6 +6,8 @@ command, cut uncut values, and which run a call belongs to.
 The real V8 worker runs the code; calls come back to recording fakes.
 """
 import asyncio
+import io
+from types import SimpleNamespace
 import json
 
 from app import code_mode, code_worker
@@ -68,6 +70,17 @@ def test_write_counts_utf8_bytes_of_text_with_a_lone_surrogate():
     runner = Runner()
     assert runs("await write('a.txt', 'a\\ud800\u00e9')", runner=runner) == ["6"]
     assert runner.calls[0][0] == "write_file"
+
+
+def test_worker_writes_unicode_json(monkeypatch):
+    buffer = io.BytesIO()
+    monkeypatch.setattr(code_worker.sys, "stdout", SimpleNamespace(buffer=buffer))
+    code_worker._write({"value": "café 🙂"})
+    assert json.loads(buffer.getvalue()) == {"value": "café 🙂"}
+
+
+def test_worker_joins_console_lines():
+    assert code_worker._clip({"logs": ["one", "two"]})["logs"] == "one\ntwo"
 
 
 def test_sh_without_a_command_says_so():

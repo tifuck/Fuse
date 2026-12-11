@@ -117,6 +117,17 @@ def test_a_root_directory_others_could_change_or_fill_fails_closed(worker_os, ch
     assert not any(c.startswith("chdir") for c in libc.calls)
 
 
+@pytest.mark.parametrize("call", ["setgroups", "setgid", "setuid"])
+def test_a_refused_privilege_drop_fails_closed(worker_os, monkeypatch, call):
+    worker_os["use"](Libc())
+
+    def refuse(*args):
+        raise PermissionError(call)
+
+    monkeypatch.setattr(code_worker.os, call, refuse)
+    assert code_worker._confine() is False
+
+
 def test_an_unprivileged_server_refuses_unless_the_parent_allows_it(worker_os, monkeypatch):
     libc = worker_os["use"](Libc())
     worker_os["uid"] = 1000
