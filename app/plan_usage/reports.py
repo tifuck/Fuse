@@ -16,6 +16,7 @@ the name after the last "/" with spaces as hyphens, case aside, so
 from __future__ import annotations
 
 import json
+import math
 
 from .. import db
 
@@ -69,6 +70,8 @@ def _figures(raw) -> dict:
         try:
             number = float(value) if value not in (None, "") else None
         except (TypeError, ValueError):
+            number = None
+        if number is not None and not math.isfinite(number):
             number = None
         out[key] = None if number is None or number < 0 else (round(number, 4) if key == "cost_usd" else int(number))
     return out

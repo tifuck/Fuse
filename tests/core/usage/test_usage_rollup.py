@@ -148,15 +148,17 @@ def test_an_unchanged_openrouter_price_is_not_saved_again(fresh_db, monkeypatch)
     real = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **kw: real(transport=httpx.MockTransport(handler)))
     asyncio.run(pricing.sync_openrouter_prices())
-    db.execute("UPDATE model_prices SET synced_at='2026-01-01T00:00:00Z'")
+    db.execute("UPDATE model_prices SET synced_at='2026-01-01T00:00:00Z', updated_at='2026-01-01T00:00:00Z'")
     saves = []
     monkeypatch.setattr(db, "save_model_price", lambda *a, **kw: saves.append(a))
 
     result = asyncio.run(pricing.sync_openrouter_prices())
 
     assert saves == [] and result["models"] == ["x-ai/grok-9"]
-    rows = db.fetchall("SELECT synced_at FROM model_prices")
+    rows = db.fetchall("SELECT synced_at, updated_at FROM model_prices")
     assert len(rows) == 2 and all(row["synced_at"] != "2026-01-01T00:00:00Z" for row in rows)
+    # updated_at moves only with a price: plan cycles rebuild in full when it does.
+    assert all(row["updated_at"] == "2026-01-01T00:00:00Z" for row in rows)
     catalog[0]["pricing"]["prompt"] = "0.000003"
     asyncio.run(pricing.sync_openrouter_prices())
     assert len(saves) == 2

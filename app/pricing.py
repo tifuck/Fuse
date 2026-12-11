@@ -3,7 +3,7 @@ import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import httpx
 import json
@@ -514,7 +514,7 @@ def _token_rate(value) -> int | None:
     try:
         rate = Decimal(str(value))
         stored = int((rate * Decimal("1000000000000")).quantize(Decimal("1")))
-    except (InvalidOperation, ValueError, OverflowError):
+    except (ArithmeticError, ValueError):
         return None
     if not rate.is_finite() or rate < 0 or stored > db.SQLITE_INT_MAX:
         return None
@@ -643,9 +643,9 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
         for provider in {p for p, _ in unchanged}:
             models = [m for p, m in unchanged if p == provider]
             db.execute(
-                f"""UPDATE model_prices SET synced_at=?, updated_at=?
+                f"""UPDATE model_prices SET synced_at=?
                     WHERE origin='openrouter' AND provider=? AND model IN ({','.join('?' * len(models))})""",
-                (ts, ts, provider, *models),
+                (ts, provider, *models),
             )
         return manual_ids
 
@@ -796,7 +796,7 @@ def _nanogpt_rate(value, per_tokens: int) -> int | None:
     try:
         rate = Decimal(str(value)) * Decimal(1_000_000_000_000) / Decimal(per_tokens)
         stored = int(rate.quantize(Decimal("1")))
-    except (InvalidOperation, ValueError, OverflowError):
+    except (ArithmeticError, ValueError):
         return None
     if rate < 0 or stored > db.SQLITE_INT_MAX:
         return None

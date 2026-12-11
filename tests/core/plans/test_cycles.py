@@ -1,5 +1,7 @@
 """Cycles turn readings and Fuse usage into the value of 100% of a window."""
 
+import pytest
+
 from app import db
 from app.plan_usage import cycles, views
 from tests.core.plans._support import account, epoch, event, reading
@@ -70,6 +72,22 @@ def test_the_first_cycle_watched_starts_at_its_first_reading_not_at_zero(fresh_d
     cycles.build(cred)
     (cycle,) = _cycles(cred)
     assert cycle["pct_clean"] == 10.0 and cycle["cost_clean"] == 2_000_000
+
+
+@pytest.mark.parametrize("drift", [0, 1])
+def test_a_first_cycle_older_than_the_rebuild_range_is_replaced_not_duplicated(fresh_db, drift):
+    uid, cred = account()
+    day = 24 * H
+    reading(cred, -9 * day, _week(10.0, reset_minutes=-3 * day))
+    reading(cred, -7 * day, _week(20.0, reset_minutes=-3 * day), invokes=1)
+    event(uid, cred, -4.5 * day, 1_000_000)
+    reading(cred, -4 * day, _week(30.0, reset_minutes=-3 * day + drift), invokes=2)
+    event(uid, cred, -3.7 * day, 1_000_000)
+    reading(cred, -3.5 * day, _week(40.0, reset_minutes=-3 * day + drift), invokes=3)
+    cycles.build(cred, full=True)
+    cycles.build(cred)
+    (cycle,) = _cycles(cred)
+    assert cycle["pct_total"] == 10.0 and cycle["cost_total"] == 1_000_000
 
 
 def test_a_rolling_window_counts_one_span_from_a_cold_start(fresh_db):
