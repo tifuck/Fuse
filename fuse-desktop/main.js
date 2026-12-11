@@ -73,7 +73,10 @@ const BACKGROUND = "#141615";
 const CUSTOM_FRAME = process.platform !== "darwin";
 const TITLEBAR_HEIGHT = CUSTOM_FRAME ? 34 : 0;
 
-// Chromium uses user namespaces or the packaged setuid sandbox helper.
+// Chromium sandboxes through user namespaces when it can, else through the
+// setuid chrome-sandbox helper. Only when neither is available (AppImage or a
+// stripped helper on a kernel that restricts unprivileged user namespaces)
+// is the sandbox turned off; it used to be off for every AppImage.
 function userNamespacesUsable() {
   const flag = (file) => {
     try {
@@ -97,6 +100,11 @@ function setuidSandboxHelper() {
   } catch {
     return false;
   }
+}
+
+if (process.platform === "linux" && process.getuid() !== 0 && !setuidSandboxHelper() && !userNamespacesUsable()) {
+  console.warn("fuse: no root-owned setuid chrome-sandbox and unprivileged user namespaces are restricted; running without the Chromium sandbox");
+  app.commandLine.appendSwitch("no-sandbox");
 }
 
 // Fuse draws on the GPU wherever Chromium's own GPU blocklist allows it.
