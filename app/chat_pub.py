@@ -70,7 +70,7 @@ async def stop_publisher():
             _pub_gate = None
 
 
-def _publish_submit(user_id, type, thread_id, payload, guard_run=None, future=None):
+def _publish_submit(user_id, type, thread_id, payload, guard_run=None, future=None, stale=None):
     """Enqueue one event; safe from worker threads. FIFO order is preserved."""
     with _pub_lock:
         if _pub_stopping:
@@ -79,7 +79,7 @@ def _publish_submit(user_id, type, thread_id, payload, guard_run=None, future=No
             # Fail the flush explicitly; never drop an ordered patch or grow
             # an unbounded queue while storage is unavailable.
             raise RuntimeError("Event publication queue is full")
-        _pub_queue.append((user_id, type, thread_id, payload, guard_run, future))
+        _pub_queue.append((user_id, type, thread_id, payload, guard_run, future, stale))
     loop = _pub_loop
     gate = _pub_gate
     if loop is not None and gate is not None:
@@ -152,13 +152,15 @@ def _commit_publications(batch):
                 rows = conn.native(f"SELECT id, status FROM chat_runs WHERE id IN ({marks}) FOR UPDATE WAIT {_PUB_LOCK_WAIT}",
                                    guards).fetchall()
                 status = {row["id"]: row["status"] for row in rows}
-            alive = [guard_run is None or status.get(guard_run) in chat_tx.ACTIVE
-                     for _user_id, _type, _thread_id, _payload, guard_run, _future in batch]
+            # A worker leg's progress also dies with the leg (stale): Stop and
+            # Continue requeue the same run id, active again for the next leg.
+            alive = [(guard_run is None or status.get(guard_run) in chat_tx.ACTIVE) and not (stale is not None and stale())
+                     for _user_id, _type, _thread_id, _payload, guard_run, _future, stale in batch]
             # Phase 2: FIFO event allocation under the per-user cursor locks,
             # taken first with the same bounded wait.
             for user_id in dict.fromkeys(item[0] for index, item in enumerate(batch) if alive[index]):
                 conn.native(f"SELECT 1 FROM chat_event_cursors WHERE user_id=%s FOR UPDATE WAIT {_PUB_LOCK_WAIT}", (user_id,))
-            for index, (user_id, type, thread_id, payload, guard_run, _future) in enumerate(batch):
+            for index, (user_id, type, thread_id, payload, guard_run, _future, _stale) in enumerate(batch):
                 if not alive[index]:
                     eids.append(None)
                     continue
@@ -261,7 +263,7 @@ async def _pub_committer():
                 # Nothing went through: an immediate retry meets the same
                 # contention.
                 await asyncio.sleep(random.uniform(0.02, 0.1))
-            for index, (_user_id, _type, _thread_id, _payload, _guard_run, future) in enumerate(batch):
+            for index, (_user_id, _type, _thread_id, _payload, _guard_run, future, _stale) in enumerate(batch):
                 if future is None or future.done() or (eids and eids[index] is _DEFERRED):
                     continue
                 try:
@@ -278,9 +280,11 @@ async def _pub_committer():
                     logger.exception("Failed to settle event publication future")
 
 
-def publish(user_id, type, thread_id=None, payload=None, guard_run=None, future=None):
+def publish(user_id, type, thread_id=None, payload=None, guard_run=None, future=None, stale=None):
     """Queue one event for group commit. Callers that need commit ordering
-    pass an asyncio.Future (created on their loop) and await it.
+    pass an asyncio.Future (created on their loop) and await it. stale, a
+    thread-safe test, drops the event when true at commit (a worker leg that
+    lost its run).
 
     When the committer is not running (standalone scripts, tests, startup
     recovery), fall back to one direct tiny transaction instead of queueing
@@ -294,7 +298,8 @@ def publish(user_id, type, thread_id=None, payload=None, guard_run=None, future=
         try:
             eid = None
             with chat_tx.transaction() as conn:
-                eid = chat_tx.event(conn, user_id, type, thread_id, payload, guard_run=guard_run)
+                if stale is None or not stale():
+                    eid = chat_tx.event(conn, user_id, type, thread_id, payload, guard_run=guard_run)
             if future is not None:
                 _resolve_future(future, eid)
             return
@@ -302,7 +307,7 @@ def publish(user_id, type, thread_id=None, payload=None, guard_run=None, future=
             if future is not None:
                 _resolve_future(future, None, error=True)
             raise
-    _publish_submit(user_id, type, thread_id, payload, guard_run=guard_run, future=future)
+    _publish_submit(user_id, type, thread_id, payload, guard_run=guard_run, future=future, stale=stale)
 
 
 def _resolve_future(future, value, error=False):

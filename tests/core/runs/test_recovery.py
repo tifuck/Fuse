@@ -148,7 +148,9 @@ def test_missing_tool_results_are_sealed_and_the_resume_note_is_added_once(fresh
 
     chat_recovery.recover_runs()
     first = provider_messages(run["id"])
-    # The process dies again before the resumed leg made progress.
+    # The resumed leg starts, then the process dies again before it made
+    # progress. (Still queued, the run was only waiting for its worker.)
+    db.execute("UPDATE chat_runs SET status='running' WHERE id=?", (run["id"],))
     chat_recovery.recover_runs()
     second = provider_messages(run["id"])
 
@@ -231,6 +233,21 @@ def test_boot_requeues_a_bounded_batch_and_the_reaper_drains_the_rest_as_generat
     db.execute("UPDATE chat_runs SET status='completed' WHERE id=?", (runs[0]["id"],))
     chat_runs.reap_orphans()
     assert [run_row(r["id"])["status"] for r in runs[1:]].count("queued") == batch + 2
+
+
+@pytest.mark.parametrize("resume_count", [0, MAX_RESUME_ATTEMPTS])
+def test_boot_leaves_a_queued_run_with_a_transcript_for_its_worker(fresh_db, resume_count):
+    # A Continue, a Send-now continuation or a subagent follow-up queued the
+    # run with its transcript before the restart: it was never interrupted.
+    uid = quick_user()
+    _, run = _crashed_run(uid, _transcript({"role": "assistant", "content": "p"}), status="queued")
+    db.execute("UPDATE chat_runs SET resume_count=? WHERE id=?", (resume_count, run["id"]))
+    before = provider_messages(run["id"])
+
+    chat_recovery.recover_runs()
+
+    assert dict(run_row(run["id"])) == {"status": "queued", "cancel_requested": 0, "resume_count": resume_count}
+    assert provider_messages(run["id"]) == before
 
 
 def test_reaper_leaves_a_requeued_run_for_its_worker(fresh_db):
@@ -490,3 +507,26 @@ def test_an_abandon_that_requeues_a_pending_send_now_leaves_it_queued(fresh_db):
     # finish_run requeued the accepted message; the abandon path must not
     # then force the row terminal and strand it.
     assert run_row(run["id"])["status"] == "queued"
+
+
+def test_a_forced_terminal_of_a_steered_turn_keeps_the_steer_split(fresh_db):
+    from app import chat_children
+
+    uid = quick_user()
+    thread, run = _crashed_run(uid)
+    chat_checkpoint.checkpoint(run["id"], {"content": "before"}, [])
+    chat_store.steer_turn(uid, thread["id"], "also this", "steer-1")
+    chat_checkpoint.save_turn_progress(run["id"], [*run["request"]["messages"], {"role": "user", "content": "also this (steer:steer-1)"}])
+    chat_children.seal_steer_display(run["id"], ["steer-1"])
+    chat_checkpoint.checkpoint(run["id"], {"content": "before, after"}, [])
+    cursor = chat_store.cursor(uid)
+
+    with patch.object(chat_recovery, "finish_run", side_effect=RuntimeError("finish failed")):
+        chat_store.abort_active(run["id"], "cancelled")
+
+    assert run_row(run["id"])["status"] == "cancelled"
+    messages = chats.get_thread(uid, thread["id"])["messages"]
+    assert [(m["role"], m["content"]) for m in messages[-3:]] == [
+        ("assistant", "before"), ("user", "also this"), ("assistant", ", after")]
+    ended = [e for e in chat_store.events_after(uid, cursor) if e["type"] == "run.cancelled"]
+    assert len(ended) == 1 and ended[0]["payload"]["message"]["content"] == ", after"

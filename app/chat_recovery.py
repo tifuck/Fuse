@@ -216,6 +216,12 @@ def _force_terminal(run_id, status, message):
             )
             chat_tx.thread_event(conn, row["user_id"], row["thread_id"])
             return
+        display_request = request if isinstance(request, dict) else {}
+        try:
+            projected = chat_views.display_messages(display_request, stored, row["message_id"])
+        except Exception:
+            logger.exception("Failed to project the steered reply of run %s", run_id)
+            projected = {row["message_id"]: stored}
         thread = chat_tx.lock_thread(conn, row["thread_id"], row["user_id"])
         revision = None
         if thread:
@@ -223,7 +229,8 @@ def _force_terminal(run_id, status, message):
                 messages = chat_schema.stored_messages(thread["messages"])
                 if messages is None:
                     raise chats.ChatValidationError(chat_schema.UNREADABLE_TRANSCRIPT, 409)
-                messages = [stored if msg["id"] == row["message_id"] else msg for msg in messages]
+                # As finish_run: a steer split the reply into its parts.
+                messages = chat_views._project_thread_messages(messages, projected, display_request)
                 # History first: if it fails, the transcript and revision stay
                 # as they were instead of landing without their history.
                 from . import chat_history
@@ -247,7 +254,7 @@ def _force_terminal(run_id, status, message):
             {
                 "run_id": run_id,
                 "message_id": row["message_id"],
-                "message": stored,
+                "message": projected[row["message_id"]],
                 "status": status,
                 "revision": revision,
             },
@@ -594,7 +601,10 @@ def recover_one(row, allow_resume=True, capped=False):
             abort_active(row["id"], "cancelled")
             return
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
-        if row["status"] == "queued" and not row["provider_messages"]:
+        if row["status"] == "queued":
+            # Start-ready (a new turn, or a resume or continuation requeued
+            # with its transcript): resume_queued launches it. Recovering it
+            # added a restart note and spent a resume attempt.
             return
         raw_pm = row["provider_messages"]
         messages = None
@@ -660,7 +670,7 @@ def recover_runs():
 
     Never re-executes tools. An in-flight LLM stream with no saved tool round is
     interrupted so a provider call with an uncertain outcome is not repeated.
-    Queued runs that never started stay queued for resume_queued(). Only the
+    Queued runs stay queued for resume_queued(). Only the
     BOOT_RESUME_BATCH oldest transcript runs requeue in the first pass so a
     restart storm cannot stampede generation; the reaper drains the rest up
     to the free generation capacity.
@@ -681,7 +691,7 @@ def recover_runs():
         for row in (_active_run(ident) for ident in ids):
             if row is None:
                 continue
-            if not (row["provider_messages"]
+            if row["status"] == "queued" or not (row["provider_messages"]
                     and not row["cancel_requested"]
                     and int(row["resume_count"] if "resume_count" in row.keys() else 0) < MAX_RESUME_ATTEMPTS):
                 recover_one(row, allow_resume=False)
