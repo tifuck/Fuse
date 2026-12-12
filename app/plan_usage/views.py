@@ -332,7 +332,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
             "pct": c["pct_total"], "cost_usd": _usd(c["cost_total"]),
             "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] else None,
             "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
-            "peak_share": c["peak_share"], "plan": c["plan"], "start": c["start_kind"],
+            "peak_share": c["peak_share"], "plan": c["plan"], "start_kind": c["start_kind"],
         } for c in cycles],
         "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
                     for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],

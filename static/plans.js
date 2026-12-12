@@ -944,7 +944,7 @@
     const rows = shown
       .map((c) => {
         const notes = [
-          c.start === "reset" ? "began on an early reset" : c.start === "plan" ? "began on a plan change" : "",
+          c.start_kind === "reset" ? "began on an early reset" : c.start_kind === "plan" ? "began on a plan change" : "",
           c.closed ? "" : "open",
           c.rolling ? "rolling" : "",
           c.clean ? "" : "not counted",
