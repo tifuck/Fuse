@@ -20,3 +20,9 @@ All are MIT licensed by the xterm.js authors; `LICENSE` is the one from
 To update: `npm pack @xterm/xterm@X @xterm/addon-…@Y` in a temp dir, copy
 `package/lib/*.mjs` and `package/css/xterm.css`, drop the trailing
 `//# sourceMappingURL=` line, and update this table.
+
+Local patch in `addon-webgl.mjs` (reapply on update unless upstream has it):
+the canvas font strings (`_drawToCache` and `_getFont`) put the space after
+`italic`, so they never start with whitespace. Some Chromium builds (Electron
+43.8.9, 45.2.3) reject a leading space in `ctx.font` and draw every glyph in
+10px sans-serif (xtermjs/xterm.js#6297).
