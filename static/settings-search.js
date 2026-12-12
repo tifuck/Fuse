@@ -41,16 +41,24 @@ function bind(root) {
   const sections = Array.from(root.querySelectorAll(".set"));
   const keywords = (el) => [el.dataset.search || "", ...Array.from(el.querySelectorAll("[data-search]"), (e) => e.dataset.search)].join(" ");
   let index = null;
+  // Text node by text node: a label and its help, or a select's options, sit
+  // side by side in the markup with nothing between them.
+  const text = (el) => {
+    const parts = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) parts.push(node.data);
+    return parts.join(" ");
+  };
 
   // Built on the first search: Appearance fills its fonts and time zones after load.
   function build() {
     return sections.map((section) => {
       const title = section.querySelector(".set-head h2")?.textContent || "";
       const own = words(title + " " + (section.dataset.search || ""));
-      const units = Array.from(section.querySelectorAll(UNITS), (el) => ({ el, hay: words(`${el.textContent} ${keywords(el)} ${title}`) }));
+      const units = Array.from(section.querySelectorAll(UNITS), (el) => ({ el, hay: words(`${text(el)} ${keywords(el)} ${title}`) }));
       const groups = Array.from(section.querySelectorAll(".ap-section:has(.ap-switch)"), (el) => ({
         el,
-        hay: words(`${el.querySelector(".ap-intro")?.textContent || ""} ${el.dataset.search || ""} ${title}`),
+        hay: words(`${text(el.querySelector(".ap-intro") || el)} ${el.dataset.search || ""} ${title}`),
         units: units.filter((u) => el.contains(u.el)),
       }));
       return { section, own, units, groups, link: jump?.querySelector(`a[href="#${section.id}"]`) };

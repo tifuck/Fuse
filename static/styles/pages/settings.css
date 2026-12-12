@@ -174,6 +174,9 @@
   padding: 0.5rem 0 0.6rem;
   background: var(--ink);
 }
+/* No top padding in the scroll box, so rows cannot pass above the search box. */
+html:root body.is-settings .settings-scroll:has(.set-find) { padding-top: 0; }
+html:root body.is-settings .settings-scroll:has(.set-find) > .settings-lead { margin-top: 1.1rem; }
 :where(html:not(.is-chat-root)) .set-search {
   position: relative;
   flex: 1 1 22rem;
@@ -184,6 +187,8 @@
 :where(html:not(.is-chat-root)) .set-search svg {
   position: absolute;
   left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
   width: 1rem;
   height: 1rem;
   fill: none;
@@ -196,6 +201,8 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
 :where(html:not(.is-chat-root)) .set-search kbd {
   position: absolute;
   right: 0.6rem;
+  top: 50%;
+  transform: translateY(-50%);
   padding: 0 0.4rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -204,7 +211,8 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
   pointer-events: none;
 }
 :where(html:not(.is-chat-root)) .set-search:focus-within kbd { display: none; }
-:where(html:not(.is-chat-root)) .set-jump { display: flex; flex-wrap: wrap; gap: 0.15rem 0.35rem; }
+:where(html:not(.is-chat-root)) .set-jump { display: flex; gap: 0.35rem; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+:where(html:not(.is-chat-root)) .set-jump a { flex: none; }
 :where(html:not(.is-chat-root)) .set-jump a {
   display: inline-flex;
   align-items: center;
@@ -231,6 +239,7 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
 .set-more > p { margin: 0.4rem 0 0; }
 /* Switches read as one control: the switch, then what it does. */
 :where(html:not(.is-chat-root)) .set-switch { display: inline-flex; align-items: center; gap: 0.6rem; }
+label.check.set-switch input[type="checkbox"] { width: 2.1rem; height: 1.2rem; }
 :where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(12rem, 19rem) minmax(0, 46rem); column-gap: 2rem; }
 @container page (max-width: 40rem) {
   :where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(0, 1fr); }
@@ -257,7 +266,7 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
 /* Settings sections: one panel per concern, a short description under the
    heading, then rows of label + help beside the control. Rows stack on
    narrow screens. */
-.set-page { display: flex; flex-direction: column; gap: 0.85rem; }
+.set-page { display: flex; flex-direction: column; gap: 0.85rem; max-width: 80rem; }
 :where(html:not(.is-chat-root)) .set-page > .settings-jump { margin-bottom: 0.1rem; }
 :where(html:not(.is-chat-root)) .set[hidden] { display: none; }
 body.is-settings .panel.set { padding: 0; }
