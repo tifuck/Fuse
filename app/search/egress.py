@@ -19,6 +19,7 @@ import base64
 import binascii
 import contextlib
 import contextvars
+import hashlib
 import ipaddress
 import time
 from urllib.parse import unquote, urlsplit
@@ -146,8 +147,13 @@ def available(user_id: int) -> bool:
 
 
 def scope(user_id: int) -> str:
-    """Cache-key prefix: what a user's connector fetched is that user's only."""
-    return f"u{int(user_id)}|"
+    """Cache-key prefix: what a user's connector fetched is that user's only,
+    and only for the way out it took. Picking other machines or changing a
+    proxy starts a fresh cache, so a page fetched without the proxy is never
+    served once one is set."""
+    user_id = int(user_id)
+    route = ",".join(f"{host_id}={proxy(user_id, host_id)}" for host_id, _ in sorted(_selected(user_id)))
+    return f"u{user_id}:{hashlib.sha256(route.encode()).hexdigest()[:16]}|"
 
 
 def _ready(user_id: int, host_id: int) -> bool:
