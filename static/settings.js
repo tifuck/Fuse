@@ -207,11 +207,37 @@
     const out = web.querySelector("[data-web-status]");
     // The page groups machines by network, so it is drawn again from the server.
     const reload = () => { window.location.hash = "web"; window.location.reload(); };
+    // A proxy row shows under a picked machine; only a typed or removed proxy is sent.
+    const proxies = {};
+    const removed = new Set();
+    web.querySelectorAll('input[name="web_machine"]').forEach((box) => {
+      box.addEventListener("change", () => {
+        const row = web.querySelector(`[data-web-proxy-row="${box.value}"]`);
+        if (row) row.hidden = !box.checked;
+      });
+    });
+    web.querySelectorAll('input[name="web_proxy"]').forEach((input) => {
+      input.addEventListener("input", () => {
+        const url = input.value.trim();
+        if (url || removed.has(input.dataset.host)) proxies[input.dataset.host] = url;
+        else delete proxies[input.dataset.host];
+      });
+    });
+    web.querySelectorAll("[data-web-proxy-clear]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        proxies[btn.dataset.webProxyClear] = "";
+        removed.add(btn.dataset.webProxyClear);
+        const input = web.querySelector(`input[name="web_proxy"][data-host="${btn.dataset.webProxyClear}"]`);
+        if (input) { input.value = ""; input.placeholder = "Removed when you save"; }
+        btn.hidden = true;
+      });
+    });
     web.addEventListener("submit", (event) => {
       event.preventDefault();
       run(web, out, async () => {
         const machines = [...web.querySelectorAll('input[name="web_machine"]:checked')].map((el) => Number(el.value));
-        await api("/settings/web", "POST", { machines });
+        const picked = Object.fromEntries(Object.entries(proxies).filter(([id]) => machines.includes(Number(id))));
+        await api("/settings/web", "POST", { machines, proxies: picked });
         await api("/settings/web/detect", "POST", {}).catch(() => {});
         reload();
         return "Saved.";

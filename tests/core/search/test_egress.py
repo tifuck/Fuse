@@ -205,6 +205,97 @@ def test_connector_failures_surface_as_the_matching_http_error(monkeypatch, dns,
         run(get())
 
 
+# -- a proxy on the connector ----------------------------------------------------
+
+@pytest.mark.parametrize("url, want", [
+    ("socks5://u%40x:p%3Ass@gw.example.com:824", {"host": "gw.example.com", "port": 824, "user": "u@x", "pass": "p:ss"}),
+    ("SOCKS5H://10.0.0.2:1080/", {"host": "10.0.0.2", "port": 1080, "user": "", "pass": ""}),
+])
+def test_a_socks5_url_is_read_whole(url, want):
+    assert egress.parse_proxy(url) == want
+
+
+@pytest.mark.parametrize("url", [
+    "http://gw.example.com:8080", "socks4://gw.example.com:1080", "socks5://gw.example.com",
+    "socks5://gw.example.com:99999", "socks5://:p@gw.example.com:1080", "socks5://gw.example.com:1080/path",
+    "socks5://" + "u" * 256 + ":p@gw.example.com:1080", "gw.example.com:1080",
+])
+def test_anything_else_is_not_a_proxy(url):
+    with pytest.raises(ValueError):
+        egress.parse_proxy(url)
+
+
+def test_a_proxy_goes_to_the_connector_as_an_address_with_its_login(monkeypatch, dns):
+    dns.add("example.com", "93.184.216.10")
+    dns.add("gw.example.com", "93.184.216.20")
+    pick(monkeypatch, [(5, "203.0.113.5")], version="1.17.0")
+    monkeypatch.setattr(egress, "proxy", lambda uid, host: "socks5://u:p@gw.example.com:824")
+    fake = connector(monkeypatch, reply(b"ok"))
+
+    async def get():
+        async with httpx.AsyncClient(transport=egress.ConnectorTransport(1, 5, 1000)) as http:
+            return await http.get("https://example.com/")
+
+    assert run(get()).text == "ok"
+    args = fake.jobs[0][3]
+    assert args["ip"] == "93.184.216.10", "the site stays pinned by the server"
+    assert args["proxy"] == {"ip": "93.184.216.20", "port": 824, "user": "u", "pass": "p"}
+
+    # A proxy name must be public, like a site's; an address may be the machine's own network.
+    dns.add("gw.example.com", "10.0.0.2")
+    with pytest.raises(httpx.ConnectError):
+        run(get())
+    monkeypatch.setattr(egress, "proxy", lambda uid, host: "socks5://127.0.0.1:1080")
+    run(get())
+    assert fake.jobs[-1][3]["proxy"] == {"ip": "127.0.0.1", "port": 1080, "user": "", "pass": ""}
+
+
+def test_a_connector_too_old_for_its_proxy_is_never_used_without_it(monkeypatch, dns):
+    dns.add("example.com", "93.184.216.10")
+    pick(monkeypatch, [(5, "203.0.113.5")], version="1.16.1")
+    monkeypatch.setattr(egress, "proxy", lambda uid, host: "socks5://198.51.100.20:1080")
+    fake = connector(monkeypatch, reply(b"ok"))
+
+    with pytest.raises(egress.NoEgress):
+        egress.pick(1)
+
+    async def get():
+        async with httpx.AsyncClient(transport=egress.ConnectorTransport(1, 5, 1000)) as http:
+            return await http.get("https://example.com/")
+
+    with pytest.raises(httpx.ConnectError):
+        run(get())
+    assert fake.jobs == []
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_a_proxy_is_saved_encrypted_and_only_for_a_picked_machine(monkeypatch):
+    monkeypatch.setattr(egress, "_selected", REAL_SELECTED)
+    uid = quick_user("proxy@core.test")
+    with db.tx() as conn:
+        conn.execute(
+            "INSERT INTO user_hosts (user_id, alias, hostname, username, auth_type, secret, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?)", (uid, "pc", "host.invalid", "dev", "agent", "", db.now(), db.now()))
+        host = int(db.last_id(conn))
+    url = "socks5://u:secret@gw.example.com:824"
+
+    with pytest.raises(ValueError):
+        egress.save(uid, [], {host: url})
+    with pytest.raises(ValueError):
+        egress.save(uid, [host], {host: "http://gw.example.com:824"})
+    egress.save(uid, [host], {host: url})
+
+    stored = db.fetchone("SELECT web_proxy FROM user_hosts WHERE id=?", (host,))["web_proxy"]
+    assert "secret" not in stored
+    assert egress.proxy(uid, host) == url
+    [machine] = egress.machines(uid)
+    assert machine["proxy"] == "socks5://u:•••@gw.example.com:824"
+    egress.save(uid, [host])
+    assert egress.proxy(uid, host) == url, "saving the picks alone keeps the proxy"
+    egress.save(uid, [host], {host: ""})
+    assert egress.proxy(uid, host) == ""
+
+
 # -- what stays with the server, what follows the exit ----------------------------
 
 def test_site_keys_never_travel_through_a_users_machine(monkeypatch):

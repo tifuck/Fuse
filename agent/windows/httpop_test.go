@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/base64"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -246,5 +247,126 @@ func TestHTTPOpCancelEndsAHeldRead(t *testing.T) {
 	data, _, res := httpOpFrames(t, s)
 	if res.OK || res.Exit != 1 || res.Error != "cancelled" || !bytes.Contains(data, []byte("partial")) {
 		t.Fatalf("want cancelled after the relayed bytes, got %+v, %q", res, data)
+	}
+}
+
+// socksTestServer is a SOCKS5 server for user "u", password "p": it reports
+// each CONNECT target, connects there and relays both ways.
+func socksTestServer(t *testing.T) (addr *net.TCPAddr, targets chan string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	targets = make(chan string, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				b := make([]byte, 512)
+				if _, err := io.ReadFull(c, b[:2]); err != nil || b[0] != 5 {
+					return
+				}
+				if _, err := io.ReadFull(c, b[:b[1]]); err != nil || !bytes.Contains(b[:b[1]], []byte{2}) {
+					return
+				}
+				c.Write([]byte{5, 2})
+				if _, err := io.ReadFull(c, b[:2]); err != nil {
+					return
+				}
+				user := make([]byte, b[1])
+				io.ReadFull(c, user)
+				io.ReadFull(c, b[:1])
+				pass := make([]byte, b[0])
+				io.ReadFull(c, pass)
+				if string(user) != "u" || string(pass) != "p" {
+					c.Write([]byte{1, 1})
+					return
+				}
+				c.Write([]byte{1, 0})
+				if _, err := io.ReadFull(c, b[:10]); err != nil || b[3] != 1 {
+					return
+				}
+				target := net.JoinHostPort(net.IP(b[4:8]).String(), strconv.Itoa(int(b[8])<<8|int(b[9])))
+				targets <- target
+				up, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				// The bound address as a name, which the client must skip.
+				c.Write([]byte{5, 0, 0, 3, 4, 'h', 'o', 's', 't', 0, 0})
+				go io.Copy(up, c)
+				io.Copy(c, up)
+			}()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr), targets
+}
+
+// Through a proxy the op asks for the pinned address, never a name, and
+// still checks the certificate for the host end to end.
+func TestHTTPOpThroughSocks5(t *testing.T) {
+	_, ip, port := httpOpTestServer(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("via proxy")) })
+	paddr, targets := socksTestServer(t)
+	msg := func(host, pass string) map[string]any {
+		return map[string]any{"host": host, "ip": ip, "port": float64(port),
+			"req": base64.StdEncoding.EncodeToString([]byte(httpOpGet)), "timeout_ms": float64(10000),
+			"proxy": map[string]any{"ip": "127.0.0.1", "port": float64(paddr.Port), "user": "u", "pass": pass}}
+	}
+
+	s := &session{}
+	s.httpOp("job", msg("example.com", "p"), nil)
+	data, _, res := httpOpFrames(t, s)
+	if !res.OK || !bytes.HasSuffix(data, []byte("via proxy")) {
+		t.Fatalf("want the page through the proxy, got %+v, %q", res, data)
+	}
+	if got, want := <-targets, net.JoinHostPort(ip, strconv.Itoa(port)); got != want {
+		t.Fatalf("proxy asked for %s, want %s", got, want)
+	}
+
+	s = &session{}
+	s.httpOp("job", msg("other.test", "p"), nil)
+	if _, _, res := httpOpFrames(t, s); res.OK || res.Error != "tls failed" {
+		t.Fatalf("certificate for another name accepted through the proxy: %+v", res)
+	}
+	<-targets
+
+	s = &session{}
+	s.httpOp("job", msg("example.com", "wrong"), nil)
+	if _, chunks, res := httpOpFrames(t, s); res.OK || res.Error != "proxy failed" || chunks != 0 {
+		t.Fatalf("want proxy failed for a wrong password, got %+v", res)
+	}
+
+	// A proxy by name, without an address, or not an object is refused before any connection.
+	for _, px := range []any{
+		map[string]any{"ip": "localhost", "port": float64(paddr.Port)},
+		map[string]any{"port": float64(paddr.Port)},
+		"socks5://127.0.0.1:1",
+	} {
+		m := msg("example.com", "p")
+		m["proxy"] = px
+		s = &session{}
+		s.httpOp("job", m, nil)
+		if len(s.results) != 1 || s.results[0].Error != "invalid args" {
+			t.Fatalf("proxy %v: want invalid args, got %+v", px, s.results)
+		}
+	}
+
+	// A proxy that is not there.
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadPort := dead.Addr().(*net.TCPAddr).Port
+	dead.Close()
+	m := msg("example.com", "p")
+	m["proxy"] = map[string]any{"ip": "127.0.0.1", "port": float64(deadPort)}
+	s = &session{}
+	s.httpOp("job", m, nil)
+	if _, _, res := httpOpFrames(t, s); res.OK || res.Error != "proxy failed" {
+		t.Fatalf("want proxy failed for a dead proxy, got %+v", res)
 	}
 }
