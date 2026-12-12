@@ -296,6 +296,24 @@ def test_a_proxy_is_saved_encrypted_and_only_for_a_picked_machine(monkeypatch):
     assert egress.proxy(uid, host) == ""
 
 
+def test_a_page_fetched_before_a_proxy_is_set_is_not_served_after(monkeypatch, dns):
+    dns.add("example.com", "93.184.216.10")
+    pick(monkeypatch, [(5, "203.0.113.5")], version="1.17.0")
+    proxies = {}
+    monkeypatch.setattr(egress, "proxy", lambda uid, host: proxies.get(host, ""))
+    fake = connector(monkeypatch, reply(PAGE.format("The connector").encode()))
+
+    def read():
+        return run(fetch_url("https://example.com/doc", user_id=1, allowed=set()))[0].text
+
+    read()
+    read()
+    assert len(fake.jobs) == 1, "the same way out reads from the cache"
+    proxies[5] = "socks5://93.184.216.20:1080"
+    read()
+    assert len(fake.jobs) == 2 and "proxy" in fake.jobs[-1][3], "a new proxy fetches again, through it"
+
+
 # -- what stays with the server, what follows the exit ----------------------------
 
 def test_site_keys_never_travel_through_a_users_machine(monkeypatch):
