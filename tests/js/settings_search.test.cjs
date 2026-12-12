@@ -20,5 +20,6 @@ test('words match by prefix only, with one typo forgiven from five letters', asy
   const row = words('Notifications alerts');
   assert.equal(matches(words('ifications'), row), false);
   assert.equal(matches(words('notifcations'), row), true);
-  assert.equal(matches(words('alrts'), row), false);
+  assert.equal(matches(words('alrt'), row), false);
+  assert.equal(matches(words('alrts'), row), true);
 });
