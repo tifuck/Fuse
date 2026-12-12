@@ -15,7 +15,8 @@ function scrollerOf(el) {
     return null;
   }
 
-// part: what appears and goes. apply: sets the open state at once; settle:
+// part: what appears and goes. apply: sets the open or folded state (at
+// once when opening, once shrunk when folding); settle:
 // what waits until a fold has stopped moving. A folding part stays drawn
 // until its motion ends, then settle hides it.
 function foldInPlace(li, part, open, apply, settle) {
@@ -43,7 +44,10 @@ function foldInPlace(li, part, open, apply, settle) {
     const release = () => { run.held = false; };
     box?.addEventListener("wheel", release, { passive: true });
     box?.addEventListener("touchstart", release, { passive: true });
-    apply();
+    // A folding part keeps its open state, and so its text and layout, until
+    // it has shrunk: folded at once, its text vanished and the folded line
+    // rode the shrinking box.
+    if (open) apply();
     let motion = null;
     if (part && !deps.reduceMotion?.matches) {
       // Rows folded away are skipped by content-visibility and would measure
@@ -73,7 +77,7 @@ function foldInPlace(li, part, open, apply, settle) {
       part?.style.removeProperty("overflow");
       part?.style.removeProperty("display");
       run.drawn?.forEach((row) => row.style.removeProperty("content-visibility"));
-      if (finished) settle?.();
+      if (finished) { if (!open) apply(); settle?.(); }
       if (li._tlFold === run) li._tlFold = null;
       pin();
       if (!owner) return;

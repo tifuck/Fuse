@@ -21,7 +21,8 @@ function measure(part) {
   }
 
 // part: what grows and shrinks (a group's list, a call's box, a reveal).
-// apply: sets the open state at once; settle: what waits until a fold has
+// apply: sets the open or folded state (at once when opening, once shrunk
+// when folding); settle: what waits until a fold has
 // stopped moving (the part's own closed state, so its content does not jump
 // while it shrinks). closed: for a part still drawn once folded (a call's box
 // keeps its one-line summary), how it settles: given a measure of the part,
@@ -57,7 +58,10 @@ function foldInPlace(li, part, open, apply, settle, closed) {
     const release = () => { run.held = false; };
     box?.addEventListener("wheel", release, { passive: true });
     box?.addEventListener("touchstart", release, { passive: true });
-    apply();
+    // A folding part keeps its open state, and so its text and layout, until
+    // it has shrunk: folded at once, its text vanished and the folded line
+    // rode the shrinking box.
+    if (open) apply();
     let motion = null;
     if (part && !deps.reduceMotion?.matches) {
       // Rows that were folded away are skipped by content-visibility and
@@ -76,8 +80,6 @@ function foldInPlace(li, part, open, apply, settle, closed) {
       const frac = run.full ? Math.min(1, Math.abs(to.height - from.height) / run.full) : 1;
       if (Math.abs(to.height - from.height) >= 0.5) {
         part.style.setProperty("overflow", "hidden");
-        // A folding part stays drawn until it has shrunk away.
-        if (!open) part.style.setProperty("display", "block", "important");
         motion = part.animate([
           { height: `${from.height}px`, marginTop: from.top, marginBottom: from.bottom, opacity: from.opacity },
           { height: `${to.height}px`, marginTop: to.top, marginBottom: to.bottom, opacity: to.opacity },
@@ -90,8 +92,7 @@ function foldInPlace(li, part, open, apply, settle, closed) {
       box?.removeEventListener("touchstart", release);
       part?.style.removeProperty("overflow");
       run.drawn?.forEach((row) => row.style.removeProperty("content-visibility"));
-      part?.style.removeProperty("display");
-      if (finished) settle?.();
+      if (finished) { if (!open) apply(); settle?.(); }
       if (li._ccFold === run) li._ccFold = null;
       pin();
       if (!owner) return;

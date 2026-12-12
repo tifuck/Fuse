@@ -27,7 +27,7 @@ function nextBelow(li, box) {
   }
 
 // part: what appears and goes (a group's list, a call's box). apply: sets the
-// open state at once; settle: what waits until a fold has stopped moving (the
+// open or folded state (at once when opening, once shrunk when folding); settle: what waits until a fold has stopped moving (the
 // box's own open state, so its content does not jump while it shrinks).
 function foldInPlace(li, part, open, apply, settle) {
     const box = scrollerOf(li);
@@ -66,7 +66,10 @@ function foldInPlace(li, part, open, apply, settle) {
     const release = () => { run.held = false; };
     box?.addEventListener("wheel", release, { passive: true });
     box?.addEventListener("touchstart", release, { passive: true });
-    apply();
+    // A folding part keeps its open state, and so its text and layout, until
+    // it has shrunk: folded at once, its text vanished and the folded line
+    // rode the shrinking box.
+    if (open) apply();
     let motion = null;
     if (part && !deps.reduceMotion?.matches) {
       // Rows that were folded away are skipped by content-visibility and
@@ -82,7 +85,6 @@ function foldInPlace(li, part, open, apply, settle) {
         : { height: 0, top: "0px", bottom: "0px", opacity: "0" };
       part.style.setProperty("overflow", "hidden");
       // A folding part stays drawn until it has shrunk away.
-      if (!open) part.style.setProperty("display", "block", "important");
       motion = part.animate([
         { height: `${from.height}px`, marginTop: from.top, marginBottom: from.bottom, opacity: from.opacity },
         { height: `${to.height}px`, marginTop: to.top, marginBottom: to.bottom, opacity: to.opacity },
@@ -94,8 +96,7 @@ function foldInPlace(li, part, open, apply, settle) {
       box?.removeEventListener("touchstart", release);
       part?.style.removeProperty("overflow");
       run.drawn?.forEach((row) => row.style.removeProperty("content-visibility"));
-      part?.style.removeProperty("display");
-      if (finished) settle?.();
+      if (finished) { if (!open) apply(); settle?.(); }
       if (li._dkFold === run) li._dkFold = null;
       pin();
       if (!owner) return;
