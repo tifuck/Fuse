@@ -322,7 +322,7 @@ html[data-chat-theme="ivory"] .uz {
 .uz-rows td.uz-cell-name { width: 100%; max-width: 0; }
 .uz-rows .uz-name strong { max-width: 100%; }
 .uz-row:hover { background: var(--uz-hover); }
-.uz-row.is-open td { border-bottom-color: transparent; }
+/* The open row keeps its divider: it closes the row off from its detail card. */
 .uz-row-toggle {
   display: flex;
   align-items: center;
@@ -334,8 +334,10 @@ html[data-chat-theme="ivory"] .uz {
   text-align: left;
   cursor: pointer;
 }
-.uz-chev { flex: none; width: 0.75rem; height: 0.75rem; color: var(--mute); transition: transform var(--dur-1) var(--ease-snap); }
-.uz-row.is-open .uz-chev { transform: rotate(90deg); }
+.uz-chev { flex: none; width: 0.75rem; height: 0.75rem; color: var(--mute); }
+/* Open: filled, upright triangle — the page's language for "open". */
+.uz-row-toggle .uz-chev path { transition: fill var(--dur-1) var(--ease-snap); }
+.uz-row.is-open .uz-chev path { fill: currentColor; }
 .uz-share { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.6rem; }
 .uz-share > i { display: flex; width: 4.5rem; height: 4px; border-radius: var(--radius-xs); background: var(--uz-track); overflow: hidden; }
 .uz-share > i b { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--mist); }
@@ -350,7 +352,8 @@ html[data-chat-theme="ivory"] .uz {
   align-items: center;
   gap: 0.75rem 1.5rem;
   margin-left: 1.35rem;
-  padding: 0.75rem 0.9rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   border-radius: var(--radius-md);
   background: var(--uz-track);
   white-space: normal;
@@ -515,7 +518,7 @@ html[data-chat-theme="ivory"] .uz {
   .uz-rows thead, .uz-recent thead { display: none; }
   .uz-rows, .uz-rows tbody, .uz-recent, .uz-recent tbody { display: block; }
   .uz-rows tr.uz-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 0.85rem; padding: 0.55rem 0 0.6rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
-  .uz-rows tr.uz-row.is-open { border-bottom-color: transparent; }
+  .uz-rows tr.uz-row.is-open { border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent); }
   .uz-rows tr.uz-row:hover { background: none; }
   .uz-rows td { display: block; padding: 0; border: 0; }
   .uz-rows td.uz-cell-name { grid-column: 1 / 4; max-width: none; min-width: 0; }
