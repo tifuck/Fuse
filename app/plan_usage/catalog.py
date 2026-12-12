@@ -65,7 +65,9 @@ SEED = (
     ("devin", "teams", "Teams", ["teams"], 80, {}),
     # Antigravity is matched on Google's tier id (paidTier.id; agy 1.5.21 knows
     # G1_PLUS, G1_PRO, G1_ULTRA_LITE and G1_ULTRA): both Ultra tiers are named
-    # "Google AI Ultra". That Ultra Lite is the 5x ($99.99) tier is inferred.
+    # "Google AI Ultra". Ultra Lite is the 5x ($99.99) tier: an account upgraded
+    # from Pro to Ultra 5x reports g1-ultra-lite-tier (agy 1.5.27, 2026-12-09);
+    # g1-ultra-tier is then the 20x one.
     ("antigravity", "plus", "Google AI Plus", ["g1-plus-tier"], 4.99, {}),
     ("antigravity", "pro", "Google AI Pro", ["g1-pro-tier", "google ai pro"], 19.99, {}),
     ("antigravity", "ultra_5x", "Google AI Ultra 5x", ["g1-ultra-lite-tier"], 99.99, {}),
