@@ -203,7 +203,7 @@
   .pl-table tr.pl-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: 0.55rem 0.75rem; padding: 0.8rem 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
   .pl .pl-table tr.pl-plan > * { display: block; width: auto; min-width: 0; padding: 0; border: 0; text-align: left; }
   .pl-table tr.pl-plan { position: relative; }
-  .pl .pl-table tr.pl-plan > th { grid-column: 1 / -1; align-self: center; min-height: 2.75rem; padding-right: 8.5rem; }
+  .pl .pl-table tr.pl-plan > th { display: flex; align-items: center; grid-column: 1 / -1; min-height: 2.75rem; padding-right: 8.5rem; }
   .pl .pl-table tr.pl-plan > .pl-col-pick { position: absolute; top: 0.8rem; right: 0; }
   .pl .pl-table tr.pl-plan > :is(.pl-col-month, .pl-col-wait) { grid-column: 1 / -1; order: 1; }
   .pl .pl-table tr.pl-plan > td:not(.pl-col-month, .pl-col-pick, .pl-col-wait) { order: 2; }
