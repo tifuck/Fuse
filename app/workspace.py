@@ -921,7 +921,8 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
             if len(body) > _RAW_READ_MAX:
                 raise WorkspaceError(f"file is larger than {_RAW_READ_MAX} characters; pass offset and limit to read part of it")
             text, rec = _label(alias, body), {"name": "read_file", "status": "done", "host": alias,
-                                              "path": page.get("path") or args.get("path"), "preview": body[:800]}
+                                              "path": page.get("path") or args.get("path"), "preview": body[:800],
+                                              **({"read_fallback": True} if page.get("read_fallback") else {})}
         elif name == "read_file":
             text, rec = await _read(user_id, host_id, alias, args, root, windows=windows)
         elif name == "list_dir":
@@ -1030,6 +1031,10 @@ async def read_env_files(user_id, host_id, root: str, *, pick, depth: int, max_c
     return alias, out
 
 
+# Line-read refusals that a byte read can still answer as text.
+_TEXT_FALLBACK = ("not utf-8", "read frame", "read byte limit")
+
+
 async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_chars: int) -> tuple[str, dict]:
     """A file's text without line numbers or host label: the offset/limit
     window when limit is given, else everything from offset in raw pages.
@@ -1048,7 +1053,20 @@ async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_c
             # A file of exactly N full pages: the page after it is EOF.
             if body and "beyond the end of the file" in str(exc):
                 break
-            raise
+            if not any(word in exc.detail.lower() for word in _TEXT_FALLBACK):
+                raise
+            # Text a line read refuses (bytes that are not UTF-8, a line over the read frame): the whole file's
+            # bytes, decoded here. shortcut: one more whole read (up to 20 MiB) per fallback; page it if logs grow past that.
+            path = _confine(str(args.get("path") or ""), root, windows=windows)
+            lines = (await _image_read(user_id, host_id, alias, path, {}, text_only=True)).splitlines(keepends=True)
+            if offset > 1 and offset > len(lines):
+                if body:
+                    break
+                raise WorkspaceError(f"offset {offset} is beyond the end of the file") from None
+            rest = "".join(lines[offset - 1:offset - 1 + left] if left else lines[offset - 1:])
+            body += ("\n" if body and rest and not body.endswith("\n") else "") + rest
+            rec = {"name": "read_file", "status": "done", "host": alias, "path": path, "read_fallback": True}
+            break
         chunk = unlabel_host(alias, labeled)
         if body and chunk and not body.endswith("\n"):
             body += "\n"
@@ -2680,6 +2698,15 @@ def _utf16_text(blob: bytes) -> str | None:
         return None
 
 
+def _bytes_text(blob: bytes) -> str | None:
+    """A whole file's bytes as text: UTF-16 with a BOM, else UTF-8 with bad
+    bytes replaced (as SSH reads show them). None for binary (NUL bytes)."""
+    text = _utf16_text(blob)
+    if text is not None or b"\x00" in blob:
+        return text
+    return blob.decode("utf-8", "replace")
+
+
 def _text_read(alias, path, text: str, args):
     offset = _int_arg(args, "offset", 1, 1, 10_000_000)
     limit = _int_arg(args, "limit", _READ_DEFAULT_LIMIT, 1, _READ_MAX_LINES)
@@ -2696,15 +2723,16 @@ def _text_read(alias, path, text: str, args):
                                  "path": path, "preview": "\n".join(chunk[:24])[:800]}
 
 
-async def _image_read(user_id, host_id, alias, path, args, *, probe=False):
+async def _image_read(user_id, host_id, alias, path, args, *, probe=False, text_only=False):
+    """A picture, or a file a line read refused shown as text; text_only: just that text."""
     try:
         async with asyncio.timeout(120):
-            return await _image_read_bounded(user_id, host_id, alias, path, args, probe=probe)
+            return await _image_read_bounded(user_id, host_id, alias, path, args, probe=probe, text_only=text_only)
     except asyncio.TimeoutError:
-        raise WorkspaceError("image read exceeded the time limit") from None
+        raise WorkspaceError("file read exceeded the time limit") from None
 
 
-async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=False):
+async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=False, text_only=False):
     from . import file_images
 
     payload = bytearray()
@@ -2744,7 +2772,7 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
                     return None
                 identity, size = current_identity, current_size
                 if size > file_images.MAX_SOURCE:
-                    raise WorkspaceError("image source exceeds 20 MiB")
+                    raise WorkspaceError("file exceeds 20 MiB; read part of it with grep or run_terminal_command")
             elif identity != current_identity or size != current_size:
                 raise WorkspaceError("image changed while it was being read; retry read_file")
             payload.extend(chunk)
@@ -2770,11 +2798,11 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
                     if probe and not file_images.image_magic(chunk):
                         return None
                     if (getattr(before, "size", 0) or 0) > file_images.MAX_SOURCE:
-                        raise WorkspaceError("image source exceeds 20 MiB")
+                        raise WorkspaceError("file exceeds 20 MiB; read part of it with grep or run_terminal_command")
                     while chunk:
                         payload.extend(chunk)
                         if len(payload) > file_images.MAX_SOURCE:
-                            raise WorkspaceError("image source exceeds 20 MiB")
+                            raise WorkspaceError("file exceeds 20 MiB; read part of it with grep or run_terminal_command")
                         chunk = await handle.read(min(32768, file_images.MAX_SOURCE + 1 - len(payload)))
                     after = await handle.stat()
                     if _content_version(before) != _content_version(after) or len(payload) != before.size:
@@ -2786,12 +2814,16 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
                     raise
                 raise _sftp_error(exc, path, "read") from exc
     blob = bytes(payload)
-    if not file_images.image_magic(blob):
+    magic = file_images.image_magic(blob)
+    if text_only or not magic:
         if probe:
             return None
-        text = _utf16_text(blob)
+        text = None if magic else _bytes_text(blob)
+        if text is not None and text_only:
+            return text
         if text is not None:
-            return _text_read(alias, path, text, args)
+            labeled, rec = _text_read(alias, path, text, args)
+            return labeled, {**rec, "read_fallback": True}
         # Routed here by a NUL-byte read, not by an image extension: the file
         # is binary, not a broken image.
         raise WorkspaceError(
@@ -2841,7 +2873,7 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
             else:
                 source, got_limit = await _agent_read_page(user_id, host_id, path, offset, limit)
         except WorkspaceError as exc:
-            if not raw and any(word in exc.detail.lower() for word in ("binary", "nul", "utf-8", "utf8")):
+            if not raw and any(word in exc.detail.lower() for word in ("binary", "nul", "utf-8", "utf8", "read frame")):
                 return await _image_read(user_id, host_id, alias, path, args)
             raise
         # Text that merely starts like an image ("BMW ...", "GIF89a is ...")
@@ -2922,7 +2954,9 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
         raise WorkspaceError(f"offset {offset} is beyond the end of the file")
     if bytes_truncated and len(lines) <= limit:
         if len(lines) == 1:
-            raise WorkspaceError("line exceeds the read byte limit; use grep")
+            if raw:
+                raise WorkspaceError("line exceeds the read byte limit; use grep")
+            return await _image_read(user_id, host_id, alias, path, args)
         lines.pop()  # never present a byte-clipped final line as complete
     chunk = lines[:limit]
     total = offset - 1 + len(lines) if not bytes_truncated else None

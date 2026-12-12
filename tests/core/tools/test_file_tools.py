@@ -384,6 +384,46 @@ def test_connector_read_of_an_exact_page_is_not_reported_as_continuing(agent_hos
     assert [op for op, _ in agent_host.connector.calls].count("read") == 2
 
 
+def raw_read(h, **args):
+    text, rec = asyncio.run(workspace.execute(
+        "read_file", json.dumps(args), user_id=h.uid, bound_host_id=h.host_id, bound_cwd=h.root, raw=True))
+    return workspace.unlabel_host(h.alias, text), rec
+
+
+def test_connector_reads_text_its_line_read_refuses_through_the_bytes(agent_host):
+    # Telemetry 2026-11-30..12-12: 151 not_text (109 of them .log files) and 74 too_large "64KB read frame"
+    # failures, mostly run_code's raw reads, which skipped the byte fallback a direct read had.
+    put(agent_host, "app.log", b"start\n\xff\xfe bad byte\nend\n")
+    put(agent_host, "out.txt", "\ufeffhello\r\nworld\r\n".encode("utf-16-le"))
+    put(agent_host, "one.json", "[" + "1," * 40_000 + "1]\nnext\n")
+    put(agent_host, "blob.bin", b"\x7fELF\x00\x01\x02")
+
+    body, rec = call(agent_host, "read_file", path="app.log")
+    assert body.splitlines()[1] == "2: \ufffd\ufffd bad byte" and rec["read_fallback"] is True
+    text, rec = raw_read(agent_host, path="app.log")
+    assert text == "start\n\ufffd\ufffd bad byte\nend\n" and rec["read_fallback"] is True
+    assert raw_read(agent_host, path="out.txt")[0] == "hello\r\nworld\r\n"
+    assert raw_read(agent_host, path="app.log", offset=3, limit=1)[0] == "end\n"
+
+    body, _ = call(agent_host, "read_file", path="one.json")
+    assert "(line truncated to 2000 chars)" in body and "2: next" in body
+    text, _ = raw_read(agent_host, path="one.json")
+    assert text == "[" + "1," * 40_000 + "1]\nnext\n"
+
+    text, rec = raw_read(agent_host, path="blob.bin")
+    assert rec["status"] == "error" and "binary" in text
+    text, rec = call(agent_host, "read_file", path="blob.bin")
+    assert rec["status"] == "error" and "binary" in text
+
+
+def test_an_ssh_raw_read_of_a_line_past_the_read_window_comes_whole(ssh_host):
+    put(ssh_host, "one.json", "[" + "1," * 40_000 + "1]\nnext\n")
+    text, rec = raw_read(ssh_host, path="one.json")
+    assert text == "[" + "1," * 40_000 + "1]\nnext\n" and rec["read_fallback"] is True
+    body, _ = call(ssh_host, "read_file", path="one.json")
+    assert "(line truncated to 2000 chars)" in body and "2: next" in body
+
+
 def test_connector_write_creates_a_missing_parent_first(agent_host):
     body, rec = call(agent_host, "write_file", path="made/here/f.txt", content="ok\n")
 

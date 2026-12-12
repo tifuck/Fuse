@@ -588,13 +588,23 @@ class FakeConnector:
 
     async def op_read(self, args, _on_chunk):
         try:
-            text = self.fs.text(self._path(args["path"]))
+            data = self.fs.read(self._path(args["path"]))
         except (OSError, AssertionError) as exc:
             return {"ok": False, "exit": 1, "out": "", "err": "", "error": str(exc)}
+        # The connector's line read refuses what is not UTF-8 text, and a page over its 64 KiB frame.
+        refuse = lambda why: {"ok": False, "exit": 1, "out": "", "err": "", "error": why}  # noqa: E731
+        if b"\x00" in data:
+            return refuse("file is not UTF-8 text (contains NUL bytes)")
+        try:
+            text = data.decode()
+        except UnicodeDecodeError:
+            return refuse("file is not UTF-8 text")
         lines = text.splitlines(keepends=True)
         start = int(args.get("offset") or 1) - 1
-        page = lines[start:start + int(args.get("limit") or 2000)]
-        return {"ok": True, "exit": 0, "out": "".join(page), "err": "", "error": "", "truncated": False}
+        page = "".join(lines[start:start + int(args.get("limit") or 2000)])
+        if len(page.encode()) > 65536:
+            return refuse("read output exceeds 65536 bytes")
+        return {"ok": True, "exit": 0, "out": page, "err": "", "error": "", "truncated": False}
 
     async def op_list(self, args, _on_chunk):
         path = self._path(args["path"])
