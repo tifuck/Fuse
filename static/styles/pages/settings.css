@@ -282,6 +282,10 @@ body.is-settings .panel.set { padding: 0; }
 .set-control textarea { min-height: 6.5rem; }
 :where(html:not(.is-chat-root)) .set-control > label:has(> input:not([type="checkbox"])) { width: min(100%, 26rem); align-self: flex-start; }
 .set-control .code-chip { margin: 0; overflow-wrap: anywhere; }
+.set-proxy { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; width: min(100% - 1.6rem, 26rem); margin-left: 1.6rem; }
+.set-proxy[hidden] { display: none; }
+.set-proxy label, .set-proxy input { width: 100%; }
+.set-proxy .set-engines { margin: 0; }
 .set-engines { margin: -0.3rem 0 0.2rem 1.6rem; color: var(--mute); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .set-engine.is-weak,
 .set-engine.is-resting { color: var(--fault); }
