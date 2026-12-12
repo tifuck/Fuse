@@ -463,6 +463,25 @@ def test_the_posix_temp_dir_checks_each_folder_before_creating_its_child():
     loop = script.split("for d in ", 1)[1]
     assert "mkdir -p" not in script
     assert loop.index('mkdir -- "$d"') < loop.index('ls -ldn -- "$d"') < loop.index("exit 3") < loop.index("done")
+    # Below a folder only this account may enter (drwx------, no ACL), checks stop.
+    assert loop.index("exit 3") < loop.index("d???------|d???------.) p=1") < loop.index("done")
+
+
+def test_a_group_writable_folder_under_a_private_temp_dir_is_used(ssh_host):
+    # Telemetry 2026-11-30..12-12: unsafe_temp on worktrees and chat dirs a umask 002 git or mkdir made 775.
+    cwd = "/tmp/fuse/c-1/wt"
+    h = SimpleNamespace(**{**vars(ssh_host), "root": cwd})
+    h.shell.on("git status", out="clean\n")
+    h.fs.makedirs("/tmp/fuse", 0o700)
+    h.fs.makedirs("/tmp/fuse/c-1", 0o775)
+    h.fs.makedirs(cwd, 0o775)
+
+    _, rec = run_async(tool(h, "run_terminal_command", command="git status"))
+    assert rec["state"] == "completed" and h.shell.reached == ["git status"]
+
+    h.fs.chmod("/tmp/fuse", 0o755)  # others may enter: what is below is checked again
+    text, rec = run_async(tool(h, "run_terminal_command", command="git status"))
+    assert rec["status"] == "error" and "refusing to use the Fuse temp dir: /tmp/fuse/c-1 " in text
 
 
 def test_the_windows_temp_dir_script_makes_private_folders_and_checks_each_one():

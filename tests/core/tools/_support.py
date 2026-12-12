@@ -393,12 +393,16 @@ class FakeShell:
             return Reply(f"{self.fs.nlink(path)}\n" if self.fs.exists(path) else "", code=0 if self.fs.exists(path) else 1)
         dirs = re.search(r"^for d in (.+); do$", script, re.M)
         if dirs and 'mkdir -- "$d"' in script:
+            private = False
             for path in shlex.split(dirs.group(1)):
                 if path not in self.fs.nodes:
                     self.fs.makedirs(path, 0o700)
+                if private:
+                    continue
                 node = self.fs.nodes.get(path)
                 if node is None or node.kind != "dir" or node.mode & 0o022 or node.uid != 1000:
                     return Reply(f"fuse-temp-unsafe:{path}\n", code=3)
+                private = not node.mode & 0o077
             return Reply()
         match = re.fullmatch(r"mkdir -p -- (\S+)", script.strip())
         if match:

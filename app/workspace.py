@@ -1667,14 +1667,20 @@ def _fuse_temp_mkdir_cmd(path: str, windows: bool) -> str:
                 .replace("__UNSAFE__", _TEMP_UNSAFE))
     parts = posixpath.normpath(path).split("/")[2:]  # "/tmp/fuse/a" -> fuse, a
     dirs = " ".join(shlex.quote("/tmp/" + "/".join(parts[:i + 1])) for i in range(len(parts)))
+    # Past a folder of this account's with no group or other bits (no ACL "+"),
+    # no one else can reach what is below it: folders that git or a umask 002
+    # shell made group-writable there are no risk, so they are not checked.
     return (
         "umask 077\n"
         "u=$(id -u)\n"
+        "p=0\n"
         f"for d in {dirs}; do\n"
         '  mkdir -- "$d" 2>/dev/null || :\n'
+        '  [ "$p" = 1 ] && continue\n'
         '  set -- $(ls -ldn -- "$d" 2>/dev/null)\n'
         '  case "$1" in d????w*|d???????w*) ok=0 ;; d*) ok=1 ;; *) ok=0 ;; esac\n'
         f'  [ "$ok" = 1 ] && [ "$3" = "$u" ] || {{ echo "{_TEMP_UNSAFE}$d"; exit 3; }}\n'
+        '  case "$1" in d???------|d???------.) p=1 ;; esac\n'
         "done\n"
     )
 
