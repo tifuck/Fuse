@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import json
 
 from app import code_mode, code_worker
-from tests.core.tools.test_code_mode import Runner
+from tests.core.tools.test_code_mode import Runner, value_of
 from tests.core.tools.test_code_mode_repl import Moves, command_answer, runs
 
 
@@ -153,3 +153,40 @@ def test_absolute_glob_pattern_error_names_path():
             _confine_glob(pattern, "/root/app", windows=win)
         msg = str(exc.value)
         assert "outside the project root" in msg and "pass the directory in `path`" in msg
+
+
+def test_code_an_ended_run_left_going_cannot_call_as_the_next_run():
+    # Audit D17: an unawaited loop of an ended run caught its Stopped error and kept calling; once the next
+    # run started, its calls went through as that run's (its gate, taint scope, call cap and rows).
+    first, second = Runner(), Runner()
+
+    async def go():
+        await code_mode.run(json.dumps({
+            "code": "globalThis.errs = []; const go = new Promise((r) => { globalThis.open = r; });\n"
+                    "(async () => { await go; for (let i = 0; i < 3; i++) { try { await read_file('left') } "
+                    "catch (e) { errs.push(e.message) } } globalThis.over = true; })();\n'a'",
+            "description": "Leave"}), call=first, kernel=("u", 1, ""))
+        text, _ = await code_mode.run(json.dumps({
+            "code": "open();\nwhile (!globalThis.over) await sleep(10);\nerrs.join('|')", "description": "Next"}),
+            call=second, kernel=("u", 1, ""))
+        return text
+
+    errs = value_of(asyncio.run(go())).split("|")
+    assert first.calls == [] and second.calls == []
+    assert len(errs) == 3 and all(e.startswith("Stopped: the run_code call that made it has ended") for e in errs), errs
+
+
+def test_a_function_an_earlier_run_defined_calls_as_the_run_that_calls_it():
+    first, second = Runner(), Runner(command_answer(0, "listed"))
+
+    async def go():
+        await code_mode.run(json.dumps({
+            "code": "async function ls() { return (await $`ls`).stdout }\n"
+                    "function rd() { return read_file('x').then(() => grep('y')) }\n1",
+            "description": "Define"}), call=first, kernel=("u", 1, ""))
+        text, _ = await code_mode.run(json.dumps({"code": "const out = await ls();\nawait rd();\nout",
+                                                  "description": "Use"}), call=second, kernel=("u", 1, ""))
+        return text
+
+    assert value_of(asyncio.run(go())) == "listed"
+    assert first.calls == [] and [name for name, _ in second.calls] == ["run_terminal_command", "read_file", "grep"]

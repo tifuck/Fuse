@@ -1028,14 +1028,12 @@ class _Kernel:
                     break
                 run = self.runs.get(msg.get("run"))
                 if run is None or run.outcome.done():
-                    # A function an earlier run defined, called by a later one:
-                    # the newest run still going made the call.
-                    run = max((r for r in self.runs.values() if not r.outcome.done()), key=lambda r: r.n, default=None)
-                if run is None:
+                    # The worker names the live run a call belongs to (code_worker owner): one
+                    # from a run that has ended stops with it, never goes as a later run's.
                     n = msg.get("call")
                     if isinstance(n, int):
-                        self.send({"reply": n, "body": json.dumps({"ok": False, "error": "no run_code call is "
-                                                                   "running to make this call."})})
+                        self.send({"reply": n, "body": json.dumps({"ok": False, "error": "Stopped: the run_code "
+                                                                   "call that made it has ended."})})
                     continue
                 run.on_call(msg)
             else:
