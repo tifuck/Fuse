@@ -368,3 +368,12 @@ def test_a_mid_stream_failure_keeps_its_code_and_the_billed_prompt(pool, monkeyp
     assert collected["stream_status"] == "failed" and collected.get("prompt_tokens") == prompt
     if prompt:
         assert collected["usage_status"] == "partial"
+
+
+def test_the_window_is_the_catalog_ceiling_not_the_default():
+    chatgpt_catalog.parse_catalog_payload({"models": [
+        {"slug": "gpt-test-a", "context_window": 272000, "max_context_window": 872000},
+        {"slug": "gpt-test-b", "context_window": 500000},
+    ]})
+    assert chatgpt_catalog.model_window("gpt-test-a-fast") == 872000
+    assert chatgpt_catalog.model_window("gpt-test-b") == 500000
