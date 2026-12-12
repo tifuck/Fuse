@@ -357,3 +357,33 @@ def test_a_state_write_that_loses_a_deadlock_is_written_again(fresh_db):
 
     assert lost
     assert json.loads(run_row(run["id"], "message")["message"])["content"] == "kept"
+
+
+def test_progress_of_a_worker_leg_that_lost_its_run_is_not_published(fresh_db):
+    """A Stop and Continue requeue the same run id: the run is active again,
+    but the old leg's progress still waiting to commit belongs to no leg."""
+    import asyncio
+
+    from app import chat_pub, chat_runs
+    from tests.core.helpers import run_async
+
+    uid = quick_user()
+    run = _turn(uid)
+    cursor = chat_store.cursor(uid)
+
+    async def body():
+        chat_pub.start_publisher()
+        task = asyncio.current_task()
+        chat_runs._leg.set((run["id"], task))
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        with patch.dict(chat_runs._tasks, {run["id"]: task}):
+            chat_checkpoint.checkpoint(run["id"], {"content": "old leg"}, [], future=future)
+            chat_runs.disown(run["id"])  # before the committer takes the event
+            result = await future
+        await chat_pub.stop_publisher()
+        return result
+
+    assert run_async(body()) is None
+    assert run_row(run["id"])["status"] in chat_store.ACTIVE
+    assert [e["type"] for e in events(uid, cursor) if e["type"].endswith(".progress")] == []

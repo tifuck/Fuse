@@ -178,6 +178,7 @@ export function createJobs(ctx) {
       (Array.isArray(data.recent) ? data.recent : []).forEach((job) => S.completedJobs.set(String(job.id), job));
       traces.reconcileBgTraces([...S.jobsRows, ...S.completedJobs.values()]);
       traces.settleOrphanTraces(["run_terminal_command", "monitor", "run_code"], [...S.jobsRows, ...S.completedJobs.values()]);
+      live.leaveFinishedAgent(true);
     } catch {} finally {
       if (jobsRequest === read) {
         jobsRequest = null;

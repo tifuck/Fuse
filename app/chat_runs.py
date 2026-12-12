@@ -101,6 +101,17 @@ def leg_disowned(run_id) -> bool:
     return ident == run_id and getattr(task, "_fuse_disowned", False)
 
 
+def leg_disown_check(run_id):
+    """For the calling worker leg of run_id, a thread-safe test of whether it
+    has lost its row since (disown); None outside such a leg. Its events are
+    published later, when a Stop and Continue may have requeued the same id
+    for a new leg."""
+    ident, task = _leg.get()
+    if ident != run_id or task is None:
+        return None
+    return lambda: getattr(task, "_fuse_disowned", False)
+
+
 def _flush_seconds() -> float:
     return FLUSH_SECONDS * min(5.0, max(1.0, len(_tasks) / FLUSH_BUSY_RUNS))
 
@@ -115,6 +126,29 @@ def _signal_cancel(ident: str):
         loop.call_soon_threadsafe(event.set)
     except RuntimeError:
         pass  # loop closed during shutdown
+
+
+def _shared_prefix(old, new):
+    """Length of the common prefix of old and new. Each flush compares a
+    whole reply: slice compares run at C speed (bisected), where a Python
+    loop over every character made a long reply's flushes quadratic."""
+    if new.startswith(old):
+        return len(old)
+    low, high = 0, min(len(old), len(new))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if old[:middle] == new[:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def _text_patch(old, new):
+    """The suffix replacing old's from the first change. Offsets are UTF-16
+    code units, matching browser String.slice."""
+    offset = _shared_prefix(old, new)
+    return {"from": len(old[:offset].encode("utf-16-le")) // 2, "text": new[offset:]}
 
 
 def _segments_patch(old, new):
@@ -152,14 +186,7 @@ def _segments_patch(old, new):
         timed = after.get("type") == "reasoning" and "ms" in after and before.get("ms") != after.get("ms")
         if prior == current and not timed:
             continue
-        offset = 0
-        while offset < min(len(prior), len(current)) and prior[offset] == current[offset]:
-            offset += 1
-        entry = {
-            "index": index,
-            "from": len(prior[:offset].encode("utf-16-le")) // 2,
-            "text": current[offset:],
-        }
+        entry = {"index": index, **_text_patch(prior, current)}
         if timed:
             entry["ms"] = after["ms"]
         texts.append(entry)
@@ -1040,14 +1067,7 @@ async def _run(request, user, run):
             batch_count, batch_bytes = len(pending), pending_bytes
             patch = {"event": "message.patch", "elapsedMs": stored["elapsedMs"], "endedAt": stored.get("endedAt")}
             for field in ("content", "reasoning"):
-                old, new = previous_text[field], stored.get(field, "")
-                offset = len(old)
-                if not new.startswith(old):
-                    offset = 0
-                    while offset < min(len(old), len(new)) and old[offset] == new[offset]:
-                        offset += 1
-                # Offsets are UTF-16 code units, matching browser String.slice.
-                patch[field] = {"from": len(old[:offset].encode("utf-16-le")) // 2, "text": new[offset:]}
+                patch[field] = _text_patch(previous_text[field], stored.get(field, ""))
             patch["usage"] = stored.get("usage")
             patch["error"] = stored.get("error", "")
             if output._stream_out:

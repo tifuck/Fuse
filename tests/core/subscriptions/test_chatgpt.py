@@ -377,3 +377,23 @@ def test_the_window_is_the_catalog_ceiling_not_the_default():
     ]})
     assert chatgpt_catalog.model_window("gpt-test-a-fast") == 872000
     assert chatgpt_catalog.model_window("gpt-test-b") == 500000
+
+
+def test_a_mid_stream_error_cools_the_account_even_when_the_reader_stops_at_it(pool, monkeypatch):
+    owner, source = pool
+    cred = account("chatgpt", owner, linked())
+    failed = {"type": "response.failed", "response": {"error": {"message": "The server had an error"}}}
+
+    async def go():
+        result = await source.chat({"model": "gpt-6.1-sol", "stream": True, "messages": HISTORY[:2]},
+                                   user_id=owner, session_id="sess")
+        async for chunk in result.stream:
+            if b'"error"' in chunk:
+                break
+        await result.stream.aclose()
+        return result
+
+    with http(lambda request: ok_stream({"type": "response.output_text.delta", "delta": "part"}, failed), monkeypatch):
+        result = run(go())
+    assert result.stream.usage["stream_status"] == "failed"
+    assert pool_pick.cooling_down(cred) and pool_session.lookup("chatgpt", "sess") is None

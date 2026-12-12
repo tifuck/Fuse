@@ -446,3 +446,20 @@ def test_the_request_goes_out_as_the_same_bytes_and_headers_json_would_send(upst
     (sent,) = seen
     assert sent.content == expected.content
     assert sent.headers.raw == expected.headers.raw
+
+
+def test_a_tap_closed_right_after_an_error_frame_stays_failed(owner):
+    uid, sid = owner
+
+    async def held():
+        yield sse({"error": {"message": "overloaded"}}, done=False)
+        await asyncio.Event().wait()
+
+    async def go():
+        tap = api._tap(held(), uid, sid, None, "m-up", provider="openai")
+        await tap.__anext__()
+        await tap.aclose()
+
+    asyncio.run(go())
+    (row,) = events()
+    assert row["request_status"] == "failed"

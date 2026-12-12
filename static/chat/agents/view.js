@@ -213,6 +213,7 @@ export function createView(ctx) {
       else if (el._thinking?.follow) ui.followThinking(el, !saved?.initialized);
     });
     restoreAgentScroll(wasAtBottom, savedTop);
+    agentLiveUi.leaveFinishedAgent(false);
     agentLiveUi.syncAgentLiveDock();
     context.syncContextMeter();
     if (transcript.agentClockLive()) transcript.startLiveClock();
@@ -230,6 +231,7 @@ export function createView(ctx) {
     S.agentMsgState = null;
     S.agentPendingEvents = [];
     S.agentViewFailCount = 0;
+    S.agentWatchedBusy = "";
     S.agentStick = true;
     S.agentTailInitialized = false;
     if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);

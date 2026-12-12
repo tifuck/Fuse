@@ -18,6 +18,7 @@ const { createNet } = require('../../static/chat/net.js');
 const { createSnapshotCache } = require('../../static/chat/snapshots.js');
 const { createView } = require('../../static/chat/agents/view.js');
 const { createJobs } = require('../../static/chat/agents/jobs.js');
+const { createLive } = require('../../static/chat/agents/live.js');
 const { createStatus } = require('../../static/chat/sync/status.js');
 const { createQueue: createPermQueue } = require('../../static/chat/perms/queue.js');
 
@@ -766,6 +767,35 @@ test('agent and command reads share one request, and timer polls wait while agen
   } finally {
     Date.now = realNow;
   }
+});
+
+test('a subagent the user watched work sends the view back to main once it reported and its commands ended', (t) => {
+  const root = S.root;
+  t.after(() => { S.root = root; });
+  Object.assign(S, { root: { classList: { toggle: noop } }, thread: null, agentsListEl: null, agentViewEl: null, agentLiveDock: null, agentsTimer: 0,
+    agentsRows: [], jobsRows: [{ id: 'j', agent_run_id: 'c' }], agentsOpen: true, agentViewId: 'c', agentRun: { id: 'c', status: 'running' }, agentWatchedBusy: '' });
+  const live = createLive({ composer: stub(), context: stub(), net: stub(), overlays: stub(), perms: stub(), picker: stub({ heldHints: () => [] }),
+    sidebar: stub(), traces: stub(), transcript: stub(), ui: stub(), view: stub(),
+    jobs: { jobsFor: (id) => S.jobsRows.filter((job) => job.agent_run_id === id), renderJobsList: noop } });
+  live.leaveFinishedAgent(true);
+  assert.equal(S.agentsOpen, true, 'still working');
+  S.agentRun.status = 'completed';
+  live.leaveFinishedAgent(true);
+  assert.equal(S.agentsOpen, true, 'reported, but its command still runs');
+  S.jobsRows = [];
+  live.leaveFinishedAgent(false);
+  assert.equal(S.agentsOpen, true, 'only a fresh read of the commands decides');
+  live.leaveFinishedAgent(true);
+  assert.deepEqual([S.agentsOpen, S.agentViewId], [false, '']);
+
+  Object.assign(S, { agentsOpen: true, agentViewId: 'd', agentRun: { id: 'd', status: 'completed' }, agentWatchedBusy: '' });
+  live.leaveFinishedAgent(true);
+  assert.equal(S.agentsOpen, true, 'one opened after it finished stays on screen');
+  Object.assign(S, { agentRun: { id: 'd', status: 'running' } });
+  live.leaveFinishedAgent(true);
+  S.agentRun.status = 'cancelled';
+  live.leaveFinishedAgent(true);
+  assert.equal(S.agentsOpen, true, 'so does one the user stopped');
 });
 
 test('the archive list loads when first needed, once, and again with every resync after that', async () => {

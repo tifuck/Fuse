@@ -213,7 +213,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
     projected = chat_views.display_messages(request, message, row["message_id"], live=True)
     materialize_thread = False
     if (request.get("agent") or {}).get("display_parts"):
-        from .chat_runs import _segments_patch
+        from .chat_runs import _segments_patch, _text_patch
 
         cached = _display_previous.get(run_id)
         published = cached is not None and "message_digest" in row.keys() and cached[:2] == (guard, row["message_digest"])
@@ -232,11 +232,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
             if source_patch and type(source_patch.get(key)) is int:
                 patch[key] = source_patch[key]
         for field in ("content", "reasoning"):
-            before, after = old.get(field) or "", current.get(field) or ""
-            offset = 0
-            while offset < min(len(before), len(after)) and before[offset] == after[offset]:
-                offset += 1
-            patch[field] = {"from": len(before[:offset].encode("utf-16-le")) // 2, "text": after[offset:]}
+            patch[field] = _text_patch(old.get(field) or "", current.get(field) or "")
         segments = _segments_patch(old.get("segments") or [], current.get("segments") or [])
         if segments:
             patch["segments"] = segments
@@ -378,7 +374,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
     # 2) Publication through the group committer (tiny batched transaction).
     # The guard drops progress for a run that finalized while this checkpoint
     # was in flight, so a terminal event can never be followed by stale patches.
-    chat_pub.publish(row["user_id"], kind, row["thread_id"], payload, guard_run=run_id, future=future)
+    chat_pub.publish(row["user_id"], kind, row["thread_id"], payload, guard_run=run_id, future=future,
+                     stale=_leg_disown_check(run_id))
     if force_state:
         # Without a live group committer publish() already committed, so the
         # cursor read now includes this checkpoint's own event; refine the
@@ -627,6 +624,12 @@ def _leg_disowned(run_id) -> bool:
     from .chat_runs import leg_disowned
 
     return leg_disowned(run_id)
+
+
+def _leg_disown_check(run_id):
+    from .chat_runs import leg_disown_check
+
+    return leg_disown_check(run_id)
 
 
 def _request_guard_sql(guard) -> str:

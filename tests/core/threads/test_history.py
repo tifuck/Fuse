@@ -121,3 +121,19 @@ def test_a_duplicate_call_id_with_one_result_answers_the_other_call_before_the_n
     assert first == "dup" and second.startswith("fuse_")
     assert [(m["role"], m.get("tool_call_id"), m["content"]) for m in out[2:]] == [
         ("tool", "dup", "only one"), ("tool", second, chat_history.NO_RESULT), ("user", None, "next")]
+
+
+def test_the_text_only_fallback_alternates_roles_and_writes_listed_tool_output_as_text():
+    calls = [{"id": f"c{i}", "type": "function", "function": {"name": "grep", "arguments": "{}"}} for i in (1, 2)]
+    rows = chat_history.text_only([
+        {"role": "system", "content": "be terse"},
+        {"role": "user", "content": "look"},
+        {"role": "assistant", "content": "checking", "tool_calls": calls},
+        {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "one"}]},
+        {"role": "tool", "tool_call_id": "c2", "content": "two"},
+        {"role": "assistant", "content": "done"},
+    ])
+
+    assert [r["role"] for r in rows] == ["system", "user", "assistant", "user", "assistant"]
+    folded = rows[3]["content"]
+    assert folded.startswith("[Historical tool calls") and "]\none\n\n[" in folded and folded.endswith("]\ntwo")

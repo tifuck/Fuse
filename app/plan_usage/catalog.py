@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 
 from .. import db
+from .windows import same_plan
 
 # Monthly list prices in USD, checked against the providers' pricing pages
 # on 2026-12-12. Cursor's Pro/Pro+/Ultra and SuperGrok Lite/SuperGrok/Heavy
@@ -142,7 +143,7 @@ def note_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> Non
         if plan_id is not None:
             conn.execute("UPDATE credential_plans SET plan_id=? WHERE id=?", (plan_id, current["id"]))
         return
-    if current is not None and current["detected"] and detected.startswith(current["detected"]):
+    if current is not None and current["detected"] and same_plan(current["detected"], detected):
         # A finer name for the same plan ("max" -> "max_20x" once Claude's
         # tier is read): the period goes on, its tier follows unless picked.
         plan_id = current["plan_id"] if current["confirmed"] else match(conn, provider, detected)

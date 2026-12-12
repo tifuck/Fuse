@@ -85,3 +85,14 @@ def test_grok_tier_display_names_match_seeded_catalog(fresh_db):
     period = db.fetchone("SELECT * FROM credential_plans WHERE credential_id=?", (cred,))
     plan = db.fetchone("SELECT tier, price_micros FROM sub_plans WHERE id=?", (period["plan_id"],))
     assert period["detected"] == "supergrok plus" and plan["tier"] == "super" and plan["price_micros"] == 100_000_000
+
+
+def test_a_name_that_only_starts_like_the_old_plan_is_an_upgrade(fresh_db):
+    catalog.ensure_seed()
+    _, cred = account("chatgpt")
+    read(cred, WEEK | {"plan_type": "pro"})
+    read(cred, WEEK | {"plan_type": "promax"})
+    periods = db.fetchall("SELECT p.detected, p.ended_at, s.tier FROM credential_plans p JOIN sub_plans s ON s.id=p.plan_id "
+                          "WHERE p.credential_id=? ORDER BY p.id", (cred,))
+    assert [(p["detected"], p["tier"], p["ended_at"] is None) for p in periods] == [
+        ("pro", "pro_200", False), ("promax", "pro_500", True)]
