@@ -342,8 +342,93 @@ static int wait_job(int fd, int events, int64_t deadline, struct job *job) {
     }
 }
 
+/* Plain socket I/O for the SOCKS5 exchange, before TLS starts. */
+static int sock_write_job(int fd, const unsigned char *p, size_t n, int64_t deadline, struct job *job) {
+    while (n) {
+        ssize_t k = send(fd, p, n, MSG_NOSIGNAL);
+        if (k > 0) {
+            p += k;
+            n -= (size_t)k;
+            continue;
+        }
+        if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return TLS_PROXY;
+        int w = wait_job(fd, POLLOUT, deadline, job);
+        if (w < 0) return w;
+    }
+    return 0;
+}
+
+static int sock_read_job(int fd, unsigned char *p, size_t n, int64_t deadline, struct job *job) {
+    while (n) {
+        ssize_t k = recv(fd, p, n, 0);
+        if (k > 0) {
+            p += k;
+            n -= (size_t)k;
+            continue;
+        }
+        if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) return TLS_PROXY;
+        int w = wait_job(fd, POLLIN, deadline, job);
+        if (w < 0) return w;
+    }
+    return 0;
+}
+
+static int socks_connect(int fd, const struct sockaddr *sa, const struct socks *px, int64_t deadline,
+                         struct job *job) {
+    size_t ulen = px->user ? strlen(px->user) : 0, plen = px->pass ? strlen(px->pass) : 0;
+    if (ulen > 255 || plen > 255) return TLS_PROXY;
+    unsigned char b[3 + 255 + 255];
+    unsigned char method = ulen ? 2 : 0;
+    int rc;
+    b[0] = 5, b[1] = 1, b[2] = method;
+    if ((rc = sock_write_job(fd, b, 3, deadline, job)) != 0 || (rc = sock_read_job(fd, b, 2, deadline, job)) != 0)
+        return rc;
+    if (b[0] != 5 || b[1] != method) return TLS_PROXY;
+    if (method == 2) {
+        size_t n = 0;
+        b[n++] = 1;
+        b[n++] = (unsigned char)ulen;
+        memcpy(b + n, px->user, ulen);
+        n += ulen;
+        b[n++] = (unsigned char)plen;
+        memcpy(b + n, px->pass, plen);
+        n += plen;
+        rc = sock_write_job(fd, b, n, deadline, job);
+        OPENSSL_cleanse(b, n);
+        if (rc != 0 || (rc = sock_read_job(fd, b, 2, deadline, job)) != 0) return rc;
+        if (b[1] != 0) return TLS_PROXY;
+    }
+    size_t n = 0;
+    b[n++] = 5, b[n++] = 1, b[n++] = 0;
+    if (sa->sa_family == AF_INET) {
+        const struct sockaddr_in *v4 = (const struct sockaddr_in *)sa;
+        b[n++] = 1;
+        memcpy(b + n, &v4->sin_addr, 4);
+        n += 4;
+        memcpy(b + n, &v4->sin_port, 2);
+    } else {
+        const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)sa;
+        b[n++] = 4;
+        memcpy(b + n, &v6->sin6_addr, 16);
+        n += 16;
+        memcpy(b + n, &v6->sin6_port, 2);
+    }
+    n += 2;
+    if ((rc = sock_write_job(fd, b, n, deadline, job)) != 0 || (rc = sock_read_job(fd, b, 4, deadline, job)) != 0)
+        return rc;
+    if (b[0] != 5 || b[1] != 0) return TLS_PROXY;
+    /* The bound address that follows is of no use here: read past it. */
+    size_t skip = b[3] == 1 ? 6 : b[3] == 4 ? 18 : 0;
+    if (b[3] == 3) {
+        if ((rc = sock_read_job(fd, b, 1, deadline, job)) != 0) return rc;
+        skip = (size_t)b[0] + 2;
+    }
+    if (!skip) return TLS_PROXY;
+    return sock_read_job(fd, b, skip, deadline, job);
+}
+
 int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, socklen_t len,
-                   int64_t deadline, struct job *job) {
+                   const struct socks *proxy, int64_t deadline, struct job *job) {
     memset(t, 0, sizeof(*t));
     t->fd = -1;
     t->pinned = 1;
@@ -356,18 +441,21 @@ int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, s
     }
     pthread_once(&s_ctx_once, ctx_init);
     if (!s_ctx) return TLS_HANDSHAKE;
-    int fd = socket(sa->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    const struct sockaddr *to = proxy ? proxy->sa : sa;
+    int fd = socket(to->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return TLS_FAIL;
     set_nonblock(fd, 1);
     tune_sock(fd);
     int rc = 0;
-    if (connect(fd, sa, len) != 0) {
+    if (connect(fd, to, proxy ? proxy->len : len) != 0) {
         int err = 0;
         socklen_t elen = sizeof(err);
         if (errno != EINPROGRESS) rc = TLS_FAIL;
         else if ((rc = wait_job(fd, POLLOUT, deadline, job)) == 1)
             rc = (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0) ? TLS_FAIL : 0;
     }
+    if (proxy && rc == TLS_FAIL) rc = TLS_PROXY;
+    if (proxy && rc == 0) rc = socks_connect(fd, sa, proxy, deadline, job);
     if (rc != 0) {
         close(fd);
         return rc;

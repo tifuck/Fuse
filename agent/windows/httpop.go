@@ -48,8 +48,9 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 	maxBytes := min(max(jsonInt(msg, "max_bytes", 1048576), 1), httpMaxBytes)
 	timeout := min(max(jsonInt(msg, "timeout_ms", 15000), 1000), 60000)
 	req, err := base64.StdEncoding.DecodeString(enc)
+	px, pxOK := socksArgs(msg["proxy"])
 	if len(host) < 1 || len(host) > 253 || net.ParseIP(ip) == nil || port < 1 || port > 65535 ||
-		err != nil || len(req) < 1 || len(req) > httpReqMax {
+		err != nil || len(req) < 1 || len(req) > httpReqMax || !pxOK {
 		s.sendRes(id, false, 1, "", "", "invalid args")
 		return
 	}
@@ -73,13 +74,24 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 		}
 		s.sendRes(id, false, 1, "", "", what)
 	}
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+	target := net.JoinHostPort(ip, strconv.Itoa(port))
+	dialTo, dialFail := target, "connect failed"
+	if px != nil {
+		dialTo, dialFail = px.addr, "proxy failed"
+	}
+	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", dialTo)
 	if err != nil {
-		fail("connect failed")
+		fail(dialFail)
 		return
 	}
 	defer raw.Close()
 	defer context.AfterFunc(ctx, func() { raw.Close() })()
+	if px != nil {
+		if err := socksConnect(raw, net.ParseIP(ip), port, px); err != nil {
+			fail("proxy failed")
+			return
+		}
+	}
 	// The hello offers ALPN http/1.1, as a browser's does: Yahoo search
 	// answers Go's default hello (no ALPN) with HTTP 500.
 	conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: httpOpRoots,
@@ -116,6 +128,98 @@ func (s *session) httpOp(id string, msg map[string]any, cancel <-chan struct{}) 
 			return
 		}
 	}
+}
+
+// socksProxy is a SOCKS5 proxy (RFC 1928) the http op reaches its pinned
+// address through, logging in with RFC 1929 user/password when user is set.
+type socksProxy struct {
+	addr, user, pass string
+}
+
+var errSocks = errors.New("socks5 refused")
+
+// socksArgs reads the op's optional proxy: {ip, port, user, pass}, the
+// address a literal like the op's own. ok is false for a malformed one.
+func socksArgs(v any) (px *socksProxy, ok bool) {
+	if v == nil {
+		return nil, true
+	}
+	m, isMap := v.(map[string]any)
+	if !isMap {
+		return nil, false
+	}
+	ip, _ := m["ip"].(string)
+	port := jsonInt(m, "port", 0)
+	user, _ := m["user"].(string)
+	pass, _ := m["pass"].(string)
+	if net.ParseIP(ip) == nil || port < 1 || port > 65535 || len(user) > 255 || len(pass) > 255 {
+		return nil, false
+	}
+	return &socksProxy{addr: net.JoinHostPort(ip, strconv.Itoa(port)), user: user, pass: pass}, true
+}
+
+// socksConnect asks the proxy on c for a tunnel to ip:port, never a name.
+// The op's deadline and cancel close c, which ends any wait here.
+func socksConnect(c net.Conn, ip net.IP, port int, px *socksProxy) error {
+	method := byte(0)
+	if px.user != "" {
+		method = 2
+	}
+	b := make([]byte, 262)
+	if _, err := c.Write([]byte{5, 1, method}); err != nil {
+		return err
+	}
+	if _, err := io.ReadFull(c, b[:2]); err != nil {
+		return err
+	}
+	if b[0] != 5 || b[1] != method {
+		return errSocks
+	}
+	if method == 2 {
+		auth := append([]byte{1, byte(len(px.user))}, px.user...)
+		auth = append(append(auth, byte(len(px.pass))), px.pass...)
+		if _, err := c.Write(auth); err != nil {
+			return err
+		}
+		if _, err := io.ReadFull(c, b[:2]); err != nil {
+			return err
+		}
+		if b[1] != 0 {
+			return errSocks
+		}
+	}
+	req := []byte{5, 1, 0}
+	if v4 := ip.To4(); v4 != nil {
+		req = append(append(req, 1), v4...)
+	} else {
+		req = append(append(req, 4), ip.To16()...)
+	}
+	if _, err := c.Write(append(req, byte(port>>8), byte(port))); err != nil {
+		return err
+	}
+	if _, err := io.ReadFull(c, b[:4]); err != nil {
+		return err
+	}
+	if b[0] != 5 || b[1] != 0 {
+		return errSocks
+	}
+	// The bound address that follows is of no use here: read past it.
+	skip := 0
+	switch b[3] {
+	case 1:
+		skip = 6
+	case 4:
+		skip = 18
+	case 3:
+		if _, err := io.ReadFull(c, b[:1]); err != nil {
+			return err
+		}
+		skip = int(b[0]) + 2
+	default:
+		return errSocks
+	}
+	_, err := io.ReadFull(c, b[:skip])
+	return err
 }
 
 // httpFill reads into b until it is full, an error (EOF, a cancel or the

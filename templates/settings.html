@@ -277,7 +277,7 @@
   <header class="set-head">
     <h2 id="set-web-title">Web search</h2>
     <p>Web searches and page reads in your chats go out through the <a href="/hosts">machines</a> you pick here, not from this server.</p>
-    <details class="set-more"><summary>How it works</summary><p>Sites see that machine's public IP, and a model can have it request any public web page. Nothing goes out from this server: with none picked, web search is off.</p></details>
+    <details class="set-more"><summary>How it works</summary><p>Sites see that machine's public IP, and a model can have it request any public web page. Nothing goes out from this server: with none picked, web search is off. A picked machine can send its requests on through a SOCKS5 proxy; sites then see the proxy's IP.</p></details>
   </header>
   {% for group in web.groups %}
   <div class="set-row" data-search="machines proxy ip network">
@@ -285,6 +285,13 @@
     <div class="set-control">
       {% for m in group.machines %}
       <label class="check"><input type="checkbox" name="web_machine" value="{{ m.id }}"{% if m.selected %} checked{% endif %}{% if not m.supported and not m.selected %} disabled{% endif %}> {{ m.alias }}{% if not m.supported %} (needs connector {{ web.min_version }}){% elif not m.online %} (offline){% endif %}</label>
+      <div class="set-proxy" data-web-proxy-row="{{ m.id }}"{% if not m.selected %} hidden{% endif %}>
+        <label><span class="visually-hidden">SOCKS5 proxy for {{ m.alias }}</span>
+          <input type="text" name="web_proxy" data-host="{{ m.id }}" maxlength="1024" autocomplete="off" spellcheck="false" placeholder="{{ m.proxy or 'Optional proxy: socks5://user:pass@host:port' }}">
+        </label>
+        {% if m.proxy %}<button type="button" class="btn ghost sm" data-web-proxy-clear="{{ m.id }}">Remove proxy</button>{% endif %}
+        {% if m.proxy and not m.proxy_supported %}<p class="set-engines">Needs connector {{ web.proxy_version }}: this machine is not used until it updates.</p>{% endif %}
+      </div>
       {% if m.engines %}<p class="set-engines">Last 7 days: {% for e in m.engines %}<span class="set-engine{% if e.resting_until %} is-resting{% elif e.success is not none and e.success < 50 %} is-weak{% endif %}" title="{{ e.requests }} requests{% if e.last %}, last: {{ e.last }}{% endif %}">{{ e.engine }} {% if e.success is not none %}{{ e.success }}%{% endif %}{% if e.avg_ms %} · {{ e.avg_ms }} ms{% endif %}{% if e.resting_until %} · resting{% endif %}</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
       {% endfor %}
     </div>

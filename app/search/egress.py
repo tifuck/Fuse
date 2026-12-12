@@ -3,7 +3,8 @@
 A user picks connectors under Settings › Web search. Every search, page read
 and skill download of theirs then goes out through one of them, in turn over
 the distinct public IPs they give. Nothing ever leaves from this server: with
-none picked the user has no web access.
+none picked the user has no web access. A picked connector may have a SOCKS5
+proxy: the connector, not this server, then reaches the site through it.
 
 The server still resolves every name and hands the connector one vetted public
 IP (the connector's `http` op is a pinned TLS pipe that does no DNS), so a
@@ -20,13 +21,17 @@ import contextlib
 import contextvars
 import ipaddress
 import time
+from urllib.parse import unquote, urlsplit
 
 import h11
 import httpx
 
-from .ssrf import is_blocked_host, public_ips
+from .. import crypto
+from .ssrf import ascii_host, is_blocked_host, public_ips
 
 MIN_VERSION = (1, 11, 0)  # first connector with the `http` op
+PROXY_VERSION = (1, 17, 0)  # first connector whose `http` op takes a `proxy`
+PROXY_MAX = 1024
 MACHINE_CONCURRENCY = 8  # of the connector's 128 job slots, shared with coding work
 REQUEST_MAX = 65_536  # the connector refuses a larger request
 HEAD_ROOM = 65_536  # status line and headers, on top of the body cap
@@ -45,6 +50,7 @@ _SELECTED_TTL = 10.0
 
 _via: contextvars.ContextVar[tuple[int, int] | None] = contextvars.ContextVar("fuse_web_egress", default=None)
 _selected_cache: dict[int, tuple[float, list[tuple[int, str]]]] = {}
+_proxies: dict[int, dict[int, str]] = {}
 _turn: dict[int, int] = {}
 
 
@@ -52,11 +58,41 @@ class NoEgress(Exception):
     """The user has no way out to the web right now; str() is for the model."""
 
 
-def supports(version: str) -> bool:
+def supports(version: str, minimum: tuple[int, int, int] = MIN_VERSION) -> bool:
     try:
-        return tuple(int(part) for part in str(version).split(".")[:3]) >= MIN_VERSION
+        return tuple(int(part) for part in str(version).split(".")[:3]) >= minimum
     except ValueError:
         return False
+
+
+def parse_proxy(raw: str) -> dict:
+    """A SOCKS5 proxy URL as {host, port, user, pass}; ValueError says what is wrong.
+    socks5h:// is taken too: the connector always hands the proxy an address."""
+    text = str(raw or "").strip()
+    try:
+        url = urlsplit(text)
+        port = url.port
+    except ValueError:
+        raise ValueError("Not a proxy URL: use socks5://user:pass@host:port") from None
+    if len(text) > PROXY_MAX or url.scheme.lower() not in ("socks5", "socks5h"):
+        raise ValueError("Only SOCKS5 proxies work: socks5://user:pass@host:port")
+    host = ascii_host(url.hostname or "")
+    if not host or not port or url.path not in ("", "/") or url.query or url.fragment:
+        raise ValueError("A proxy URL needs a host and a port: socks5://user:pass@host:port")
+    user, password = unquote(url.username or ""), unquote(url.password or "")
+    if len(user.encode()) > 255 or len(password.encode()) > 255 or (password and not user):
+        raise ValueError("A proxy user and password are at most 255 bytes each")
+    return {"host": host, "port": port, "user": user, "pass": password}
+
+
+def _shown_proxy(stored: str) -> str:
+    """A saved proxy for the settings page, its password left out."""
+    try:
+        p = parse_proxy(crypto.decrypt(stored))
+    except (crypto.DecryptionError, ValueError):
+        return "unreadable: set it again"
+    auth = f"{p['user']}:•••@" if p["pass"] else f"{p['user']}@" if p["user"] else ""
+    return f"socks5://{auth}{p['host']}:{p['port']}"
 
 
 def network(ip: str) -> str:
@@ -77,15 +113,30 @@ def _selected(user_id: int) -> list[tuple[int, str]]:
     from .. import db
 
     rows = db.fetchall(
-        "SELECT id, web_ip FROM user_hosts WHERE user_id=? AND auth_type='agent' AND disabled=0 AND web_egress=1 "
-        "ORDER BY id",
+        "SELECT id, web_ip, web_proxy FROM user_hosts WHERE user_id=? AND auth_type='agent' AND disabled=0 "
+        "AND web_egress=1 ORDER BY id",
         (user_id,),
     )
     picked = [(int(row["id"]), row["web_ip"] or "") for row in rows]
+    proxies = {}
+    for row in rows:
+        if row["web_proxy"]:
+            try:
+                proxies[int(row["id"])] = crypto.decrypt(row["web_proxy"])
+            except crypto.DecryptionError:
+                proxies[int(row["id"])] = "!"  # unusable, so the machine is never used without it
     if len(_selected_cache) > 4096:
         _selected_cache.clear()
+        _proxies.clear()
     _selected_cache[user_id] = (time.monotonic() + _SELECTED_TTL, picked)
+    _proxies[user_id] = proxies
     return picked
+
+
+def proxy(user_id: int, host_id: int) -> str:
+    """The proxy URL a picked connector sends its requests through, '' for none."""
+    _selected(user_id)
+    return _proxies.get(int(user_id), {}).get(int(host_id), "")
 
 
 def available(user_id: int) -> bool:
@@ -102,7 +153,11 @@ def scope(user_id: int) -> str:
 def _ready(user_id: int, host_id: int) -> bool:
     from .. import agent_hub
 
-    return agent_hub.is_online(user_id, host_id) and supports(agent_hub.connector_version(user_id, host_id))
+    version = agent_hub.connector_version(user_id, host_id)
+    return (
+        agent_hub.is_online(user_id, host_id) and supports(version)
+        and (not proxy(user_id, host_id) or supports(version, PROXY_VERSION))
+    )
 
 
 def pick(user_id: int) -> int:
@@ -156,6 +211,7 @@ _ERRORS = {
     "timed out": httpx.ReadTimeout,
     "agent timed out": httpx.ReadTimeout,
     "connect failed": httpx.ConnectError,
+    "proxy failed": httpx.ConnectError,
     "tls failed": httpx.ConnectError,
     "invalid args": httpx.LocalProtocolError,
 }
@@ -212,12 +268,37 @@ class ConnectorTransport(httpx.AsyncBaseTransport):
             "host": name, "ip": ip, "port": port, "req": base64.b64encode(wire).decode("ascii"),
             "max_bytes": self._max, "timeout_ms": int(budget * 1000),
         }
+        via = proxy(self._user, self._host)
+        if via:
+            args["proxy"] = await self._proxy_args(via, request)
         async with self._slots:
             head, content = await self._exchange(conn, args, budget, request)
         return httpx.Response(
             head.status_code, headers=list(head.headers), stream=httpx.ByteStream(content),
             extensions={"http_version": b"HTTP/1.1"}, request=request,
         )
+
+    async def _proxy_args(self, url: str, request: httpx.Request) -> dict:
+        """The proxy as the connector takes it: an address, never a name to look up."""
+        from .. import agent_hub
+
+        # An older connector would ignore the proxy and go out directly.
+        if not supports(agent_hub.connector_version(self._user, self._host), PROXY_VERSION):
+            raise httpx.ConnectError("the connector is too old for a proxy", request=request)
+        try:
+            p = parse_proxy(url)
+        except ValueError:
+            raise httpx.ConnectError("the saved proxy is not usable", request=request) from None
+        try:
+            ip = str(ipaddress.ip_address(p["host"].strip("[]")))
+        except ValueError:
+            # A name is looked up here, like a site's, and must be public; an
+            # address may be a proxy on the machine's own network.
+            addrs = await asyncio.to_thread(public_ips, p["host"], p["port"])
+            if not addrs:
+                raise httpx.ConnectError("the proxy has no public address", request=request) from None
+            ip = addrs[0]
+        return {"ip": ip, "port": p["port"], "user": p["user"], "pass": p["pass"]}
 
     async def _exchange(self, conn: h11.Connection, args: dict, budget: float, request: httpx.Request):
         from .. import agent_hub
@@ -293,7 +374,7 @@ def machines(user_id: int) -> list[dict]:
     from .. import agent_hub, db
 
     rows = db.fetchall(
-        "SELECT id, alias, agent_version, web_egress, web_ip FROM user_hosts "
+        "SELECT id, alias, agent_version, web_egress, web_ip, web_proxy FROM user_hosts "
         "WHERE user_id=? AND auth_type='agent' AND disabled=0 ORDER BY alias",
         (int(user_id),),
     )
@@ -306,6 +387,8 @@ def machines(user_id: int) -> list[dict]:
             "id": host_id, "alias": row["alias"], "selected": bool(row["web_egress"]), "online": online,
             "version": version, "supported": supports(version), "ip": row["web_ip"] or "",
             "network": network(row["web_ip"] or ""),
+            "proxy": _shown_proxy(row["web_proxy"]) if row["web_proxy"] else "",
+            "proxy_supported": supports(version, PROXY_VERSION),
         })
     return out
 
@@ -323,22 +406,35 @@ def overview(user_id: int) -> dict:
     return {
         "available": available(user_id),
         "min_version": ".".join(map(str, MIN_VERSION)),
+        "proxy_version": ".".join(map(str, PROXY_VERSION)),
         # Networks with a known IP first; the not-yet-read ones last.
         "groups": [{"network": net, "machines": groups[net]} for net in sorted(groups, key=lambda n: (not n, n))],
     }
 
 
-def save(user_id: int, host_ids: list[int]) -> None:
+def save(user_id: int, host_ids: list[int], proxies: dict[int, str] | None = None) -> None:
+    """The picked connectors, and for any of them a proxy URL to set ('' removes
+    it). ValueError, with nothing saved, for a bad URL or an unpicked machine."""
     from .. import db
 
     wanted = {int(h) for h in host_ids}
+    proxies = {int(h): str(url or "").strip() for h, url in (proxies or {}).items()}
+    if set(proxies) - wanted:
+        raise ValueError("A proxy works only on a machine picked for web search")
+    for url in proxies.values():
+        if url:
+            parse_proxy(url)
     with db.tx() as conn:
         for row in conn.execute(
             "SELECT id, web_egress FROM user_hosts WHERE user_id=? AND auth_type='agent'", (int(user_id),)
         ).fetchall():
-            on = 1 if int(row["id"]) in wanted else 0
+            host_id = int(row["id"])
+            on = 1 if host_id in wanted else 0
             if on != int(row["web_egress"] or 0):
-                conn.execute("UPDATE user_hosts SET web_egress=? WHERE id=?", (on, int(row["id"])))
+                conn.execute("UPDATE user_hosts SET web_egress=? WHERE id=?", (on, host_id))
+            if host_id in proxies:
+                url = proxies[host_id]
+                conn.execute("UPDATE user_hosts SET web_proxy=? WHERE id=?", (crypto.encrypt(url) if url else "", host_id))
     _selected_cache.pop(int(user_id), None)
 
 

@@ -3,7 +3,9 @@
  * the result, max_bytes and cancel end the read, a certificate for
  * another name is refused even though the address is pinned, and the hello
  * offers ALPN http/1.1 and no session ticket. The next op to the same
- * host, address and port resumes the session the server offered. */
+ * host, address and port resumes the session the server offered. With a
+ * proxy the op logs in to a local SOCKS5 server and asks it for the pinned
+ * address; a wrong password or a dead proxy is "proxy failed". */
 #include "../src/agent.h"
 #include "../src/httpop.h"
 #include "../src/jobs.h"
@@ -16,6 +18,7 @@
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -86,6 +89,62 @@ static void *server(void *unused) {
     }
 }
 
+/* A one-connection-at-a-time SOCKS5 server for user "u", password "p": it
+ * records the CONNECT target, connects there and relays both ways. */
+static int g_socks, g_socks_port;
+static char g_socks_target[64];
+
+static int read_n(int fd, unsigned char *b, size_t n) {
+    for (size_t got = 0; got < n;) {
+        ssize_t k = read(fd, b + got, n - got);
+        if (k <= 0) return -1;
+        got += (size_t)k;
+    }
+    return 0;
+}
+
+static void *socks_server(void *unused) {
+    (void)unused;
+    for (;;) {
+        int fd = accept(g_socks, NULL, NULL);
+        if (fd < 0) return NULL;
+        unsigned char b[600];
+        int up = -1;
+        if (read_n(fd, b, 2) || b[0] != 5 || read_n(fd, b + 2, b[1]) || !memchr(b + 2, 2, b[1])) goto done;
+        if (write(fd, "\x05\x02", 2) != 2) goto done;
+        if (read_n(fd, b, 2) || read_n(fd, b + 2, (size_t)b[1] + 1)) goto done;
+        size_t ulen = b[1], plen = b[2 + ulen];
+        char user[256], pass[256];
+        memcpy(user, b + 2, ulen);
+        user[ulen] = 0;
+        if (read_n(fd, (unsigned char *)pass, plen)) goto done;
+        pass[plen] = 0;
+        int good = !strcmp(user, "u") && !strcmp(pass, "p");
+        if (write(fd, good ? "\x01\x00" : "\x01\x01", 2) != 2 || !good || read_n(fd, b, 4) || b[3] != 1 || read_n(fd, b + 4, 6)) goto done;
+        struct sockaddr_in to = {.sin_family = AF_INET};
+        memcpy(&to.sin_addr, b + 4, 4);
+        memcpy(&to.sin_port, b + 8, 2);
+        char ip[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &to.sin_addr, ip, sizeof(ip));
+        snprintf(g_socks_target, sizeof(g_socks_target), "%s:%d", ip, ntohs(to.sin_port));
+        up = socket(AF_INET, SOCK_STREAM, 0);
+        if (connect(up, (struct sockaddr *)&to, sizeof(to)) != 0) goto done;
+        /* The reply's bound address as a name, which the client must skip. */
+        if (write(fd, "\x05\x00\x00\x03\x04host\x00\x00", 11) != 11) goto done;
+        struct pollfd p[2] = {{fd, POLLIN, 0}, {up, POLLIN, 0}};
+        while (poll(p, 2, 5000) > 0) {
+            int from = (p[0].revents & (POLLIN | POLLHUP)) ? 0 : 1;
+            ssize_t k = read(p[from].fd, b, sizeof(b));
+            if (k <= 0 || write(p[1 - from].fd, b, (size_t)k) != k) break;
+        }
+    done:
+        if (up >= 0) close(up);
+        close(fd);
+    }
+}
+
+static cJSON *g_proxy;
+
 struct reply {
     unsigned char *data; /* every chunk, decoded, in queue order */
     size_t n;
@@ -104,6 +163,7 @@ static struct reply run(const char *id, const char *ip, const char *host, int po
     cJSON_AddNumberToObject(msg, "port", port);
     if (req_b64) cJSON_AddStringToObject(msg, "req", req_b64);
     if (max_bytes) cJSON_AddNumberToObject(msg, "max_bytes", max_bytes);
+    if (g_proxy) cJSON_AddItemToObject(msg, "proxy", cJSON_Duplicate(g_proxy, 1));
     cJSON_AddNumberToObject(msg, "timeout_ms", g_timeout_ms);
     http_op(NULL, id, msg, job);
     cJSON_Delete(msg);
@@ -291,6 +351,56 @@ int main(void) {
     assert(r.ok && !strcmp(r.out, "eof") && g_ticket == 0 && !strcmp(g_alpn, "http/1.1"));
     body_matches(&r, BODY);
     free(r.data);
+
+    /* Through a SOCKS5 proxy: it is asked for the pinned address, and the
+     * certificate is still checked for the host end to end. */
+    g_socks = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in ps = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t pslen = sizeof(ps);
+    assert(bind(g_socks, (struct sockaddr *)&ps, sizeof(ps)) == 0 && listen(g_socks, 4) == 0);
+    assert(getsockname(g_socks, (struct sockaddr *)&ps, &pslen) == 0);
+    g_socks_port = ntohs(ps.sin_port);
+    pthread_t socks_th;
+    assert(pthread_create(&socks_th, NULL, socks_server, NULL) == 0);
+    g_proxy = cJSON_CreateObject();
+    cJSON_AddStringToObject(g_proxy, "ip", "127.0.0.1");
+    cJSON_AddNumberToObject(g_proxy, "port", g_socks_port);
+    cJSON_AddStringToObject(g_proxy, "user", "u");
+    cJSON_AddStringToObject(g_proxy, "pass", "p");
+    char want[64];
+    snprintf(want, sizeof(want), "127.0.0.1:%d", g_port);
+    r = run("proxy", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
+    assert(r.ok && !strcmp(r.out, "eof") && !strcmp(g_socks_target, want));
+    body_matches(&r, BODY);
+    free(r.data);
+    r = run("proxyname", "127.0.0.1", "other.test", g_port, get, 0, NULL);
+    assert(!r.ok && !strcmp(r.error, "tls failed"));
+    free(r.data);
+    cJSON_ReplaceItemInObject(g_proxy, "pass", cJSON_CreateString("wrong"));
+    r = run("proxypass", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
+    assert(!r.ok && r.chunks == 0 && !strcmp(r.error, "proxy failed"));
+    free(r.data);
+    /* A proxy given by name, or with no address, is refused before any connection. */
+    cJSON_ReplaceItemInObject(g_proxy, "ip", cJSON_CreateString("localhost"));
+    refused("127.0.0.1", "fuse.test", g_port, get);
+    cJSON_DeleteItemFromObject(g_proxy, "ip");
+    refused("127.0.0.1", "fuse.test", g_port, get);
+    cJSON_Delete(g_proxy);
+    g_proxy = cJSON_CreateString("socks5://127.0.0.1:1");
+    refused("127.0.0.1", "fuse.test", g_port, get);
+    cJSON_Delete(g_proxy);
+    /* A proxy that is not there. */
+    shutdown(g_socks, SHUT_RDWR);
+    close(g_socks);
+    pthread_join(socks_th, NULL);
+    g_proxy = cJSON_CreateObject();
+    cJSON_AddStringToObject(g_proxy, "ip", "127.0.0.1");
+    cJSON_AddNumberToObject(g_proxy, "port", g_socks_port);
+    r = run("proxygone", "127.0.0.1", "fuse.test", g_port, get, 0, NULL);
+    assert(!r.ok && r.chunks == 0 && !strcmp(r.error, "proxy failed"));
+    free(r.data);
+    cJSON_Delete(g_proxy);
+    g_proxy = NULL;
 
     shutdown(g_listen, SHUT_RDWR);
     close(g_listen);

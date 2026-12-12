@@ -1372,6 +1372,7 @@ CREATE TABLE `user_hosts` (
   `web_egress` bigint(20) NOT NULL DEFAULT 0,
   `web_ip` varchar(64) NOT NULL DEFAULT '',
   `sort_order` bigint(20) NOT NULL DEFAULT 0,
+  `web_proxy` varchar(2048) NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_user_hosts_1` (`user_id`,`alias`) USING HASH,
   KEY `user_hosts_user` (`user_id`),
