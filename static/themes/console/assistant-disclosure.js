@@ -172,8 +172,10 @@ function renderAssistant(msg, live) {
           li.classList.toggle("is-console-expanded", open);
         }, () => { if (!open) hang.classList.remove("is-expanded"); }, (size) => {
           hang.classList.remove("is-expanded");
+          li.classList.remove("is-console-expanded");
           const folded = size();
           hang.classList.add("is-expanded");
+          li.classList.add("is-console-expanded");
           return folded;
         });
       } else if (isConsoleGroup) {
