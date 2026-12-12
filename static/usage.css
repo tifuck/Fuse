@@ -75,18 +75,35 @@ html[data-chat-theme="ivory"] .uz {
 .uz-reveal .code-chip { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 
 /* —— Controls —— */
+/* Sized and rounded like the page's cards, with a chevron filled from the
+   theme's text colour, so it matches on light themes too. */
 .uz-select select {
   height: 2.25rem;
-  padding: 0 2rem 0 0.75rem;
+  min-width: 0;
+  padding: 0 2.1rem 0 0.75rem;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238F978F' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 0.75rem center;
+  border-radius: var(--radius-md);
+  background: var(--panel);
   appearance: none;
   color: var(--mist);
   font-size: var(--fs-md);
   cursor: pointer;
 }
 .uz-select select:hover { border-color: color-mix(in srgb, var(--mist) 24%, transparent); }
+.uz-select { position: relative; }
+.uz-select::after {
+  content: "";
+  position: absolute;
+  right: 0.8rem;
+  top: 50%;
+  translate: 0 -50%;
+  width: 0.65rem;
+  height: 0.4rem;
+  pointer-events: none;
+  background: var(--mute);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.uz-select:hover::after { background: var(--mist); }
 .uz-seg {
   display: inline-flex;
   align-items: center;
@@ -135,7 +152,8 @@ html[data-chat-theme="ivory"] .uz {
 .uz-caption b { color: var(--mist); font-weight: 600; }
 .uz-controls { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 /* A fixed width: a select sized by its longest option grows when the options arrive. */
-.uz-controls .uz-select select { width: 11rem; text-overflow: ellipsis; }
+.uz-controls .uz-select { flex: 1 1 11rem; max-width: 16rem; }
+.uz-controls .uz-select select { width: 100%; text-overflow: ellipsis; }
 
 /* —— Summary: four numbers in one strip —— */
 .uz-stats {
@@ -305,6 +323,9 @@ html[data-chat-theme="ivory"] .uz {
 .uz-rows .uz-name strong { max-width: 100%; }
 .uz-row:hover { background: var(--uz-hover); }
 .uz-row.is-open td { border-bottom-color: transparent; }
+/* The open row is a header: tinted like a hovered row, so the card below it
+   reads as attached to this row and not to the table. */
+.uz-row.is-open { background: color-mix(in srgb, var(--mist) 5%, transparent); }
 .uz-row-toggle {
   display: flex;
   align-items: center;
@@ -316,8 +337,10 @@ html[data-chat-theme="ivory"] .uz {
   text-align: left;
   cursor: pointer;
 }
-.uz-chev { flex: none; width: 0.75rem; height: 0.75rem; color: var(--mute); transition: transform var(--dur-1) var(--ease-snap); }
-.uz-row.is-open .uz-chev { transform: rotate(90deg); }
+.uz-chev { flex: none; width: 0.75rem; height: 0.75rem; color: var(--mute); }
+/* Open: filled, upright triangle — the page's language for "open". */
+.uz-row-toggle .uz-chev path { transition: fill var(--dur-1) var(--ease-snap); }
+.uz-row.is-open .uz-chev path { fill: currentColor; }
 .uz-share { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.6rem; }
 .uz-share > i { display: flex; width: 4.5rem; height: 4px; border-radius: var(--radius-xs); background: var(--uz-track); overflow: hidden; }
 .uz-share > i b { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--mist); }
@@ -331,10 +354,14 @@ html[data-chat-theme="ivory"] .uz {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem 1.5rem;
-  margin-left: 1.35rem;
-  padding: 0.75rem 0.9rem;
+  /* Aligned with the table's first text column, not with the row's toggle:
+     the toggle owns the margin, the card starts where the numbers do. */
+  margin-left: 0;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--mist) 14%, var(--line));
   border-radius: var(--radius-md);
-  background: var(--uz-track);
+  background: var(--raise);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 55%, transparent);
   white-space: normal;
 }
 .uz-detail-body dl { display: flex; flex-wrap: wrap; gap: 0.6rem 1.75rem; flex: 1 1 24rem; }

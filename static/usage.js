@@ -647,7 +647,7 @@
         const bar = tab.bar ? `<i class="uz-stack">${tab.bar(r)}</i>` : `<i><b style="width:${Math.max(share, 0.5).toFixed(1)}%${color ? ";background:" + color : ""}"></b></i>`;
         return `<tr class="uz-row${isOpen ? " is-open" : ""}">
           <td class="uz-cell-name"><button type="button" class="uz-row-toggle" data-row="${esc(id)}" aria-expanded="${isOpen}" aria-controls="uz-detail-${i}">
-            <svg class="uz-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="uz-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             ${color ? `<i class="uz-dot" style="background:${color}"></i>` : ""}
             <span class="uz-name"><strong title="${esc(name)}">${esc(name)}</strong><small>${esc(tab.meta(r))}</small></span>
           </button></td>
