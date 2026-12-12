@@ -75,8 +75,11 @@
     if (n > 0 && n < 0.01) return "<$0.01";
     return (n < 0 ? "-$" : "$") + moneyFmt.format(Math.abs(n));
   }
+  // A whole price drops its cents: "$100/mo", "$19.99/mo".
   function perMonth(v) {
-    return num(v) === null ? "—" : money(v) + "/mo";
+    const n = num(v);
+    if (n === null) return "—";
+    return (Number.isInteger(Math.round(n * 100) / 100) ? (n < 0 ? "-$" : "$") + intFmt.format(Math.abs(n)) : money(n)) + "/mo";
   }
   function compact(v) {
     const n = num(v);
@@ -484,7 +487,7 @@
   }
   function tableRow(t, keys, top, picked) {
     const name = `<span class="pl-plan-name"><i class="uz-dot" style="background:${providerColor(t.provider)}"></i>${esc(state.group === "provider" ? t.label : planName(t))}</span>`;
-    const price = `<td class="num pl-col-price" data-label="Price">${num(t.monthly_usd) === null ? '<span class="uz-quiet">—</span>' : dollars(t.monthly_usd) + (t.confirmed ? "" : "*")}</td>`;
+    const price = `<td class="num pl-col-price" data-label="Price">${num(t.monthly_usd) === null ? '<span class="uz-quiet">—</span>' : perMonth(t.monthly_usd).replace("/mo", "") + (t.confirmed ? "" : "*")}</td>`;
     if (t.waiting) {
       return `<tr class="pl-plan is-waiting"><th scope="row">${name}</th>${price}<td class="pl-col-wait" colspan="${keys.length + 3}">Measuring: a weekly figure needs about a week of use through Fuse</td></tr>`;
     }
@@ -503,7 +506,7 @@
       <td class="pl-col-month" data-label="A month at full use"${mRough ? ` title="${ROUGH}"` : ""}><span class="pl-month-cell${mRough ? " is-rough" : ""}">${barHtml(t, m, top, "month")}<b>${m === null ? '<span class="uz-quiet">—</span>' : (mRough ? "≈" : "") + measureText(m, "month", true)}</b></span></td>
       ${cell("per1", "Per $1")}
       ${keys.map((k) => cell(k, windowLabel(k))).join("")}
-      <td class="pl-col-pick"><button type="button" class="pl-pick-btn" data-pl-pick="${t.plan_id}" aria-pressed="${on}"${full ? ` disabled title="Side by side holds up to ${COMPARE_MAX} plans"` : ""}>${on ? "Comparing" : "Compare"}<span class="visually-hidden"> ${esc(planName(t))}</span></button></td>
+      <td class="pl-col-pick"><button type="button" class="pl-pick-btn" data-pl-pick="${t.plan_id}" aria-pressed="${on}"${full ? ` disabled title="Side by side holds up to ${COMPARE_MAX} plans"` : ""}>${on ? '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.5l2.25 2.25L9.5 3.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Comparing' : "Compare"}<span class="visually-hidden"> ${esc(planName(t))}</span></button></td>
     </tr>`;
   }
   function renderTable() {
@@ -543,7 +546,7 @@
         <th scope="col" class="pl-col-pick"><span class="visually-hidden">Side by side</span></th>
       </tr></thead>
       ${groups
-        .map((g) => `<tbody><tr class="pl-group"><th scope="colgroup" colspan="${cols}">${g.provider ? `<i class="uz-dot" style="background:${providerColor(g.provider)}"></i>` : ""}${esc(g.label)}</th></tr>${g.rows.map((t) => tableRow(t, keys, top, picked)).join("")}</tbody>`)
+        .map((g) => `<tbody><tr class="pl-group"><th scope="colgroup" colspan="${cols}"><span class="pl-group-name">${g.provider ? `<i class="uz-dot" style="background:${providerColor(g.provider)}"></i>` : ""}${esc(g.label)}</span></th></tr>${g.rows.map((t) => tableRow(t, keys, top, picked)).join("")}</tbody>`)
         .join("")}
     </table></div>
     ${rows.some((t) => !t.confirmed) ? '<p class="uz-note pl-foot">* List price not checked by an admin yet. Windows show what 100% of one window holds.</p>' : '<p class="uz-note pl-foot">Windows show what 100% of one window holds.</p>'}`;
