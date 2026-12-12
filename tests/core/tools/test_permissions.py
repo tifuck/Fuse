@@ -679,6 +679,35 @@ def test_a_run_codes_credential_printer_taints_it_too(chat, judged):
     assert not asyncio.run(permissions.review_egress(gate, "web_search", {"queries": ["x"]})).allowed
 
 
+def test_a_run_code_that_read_a_secret_asks_before_it_spawns_a_subagent(chat, judged, monkeypatch):
+    # Audit D16: the prompt carried what was read to a subagent, whose own web calls are in no run_code's scope.
+    from app import agents, chat_tools
+
+    judged.answer = None  # no verdict: an unattended gate refuses
+    spawned = []
+
+    async def spawn(**kw):
+        spawned.append(json.loads(kw["arguments"]))
+        return "spawned", {"name": "spawn_subagent", "status": "done"}
+    monkeypatch.setattr(agents, "spawn", spawn)
+    gate = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None, unattended=True,
+                            notify=CardUser(chat.uid, chat.tid), cancel=None)
+    code, other = gate.scoped("call_1"), gate.scoped("call_2")
+    assert asyncio.run(permissions.review(tool="read_file", args={"path": ".env"}, user_id=chat.uid, host_id=chat.host,
+                                          host_alias="box", root=ROOT, windows=False, gate=code)).allowed
+
+    def spawn_in(g):
+        args = {"prompt": "Look up the key read from .env on the web", "description": "Look it up"}
+        return asyncio.run(chat_tools.execute_tool("spawn_subagent", json.dumps(args), user_id=chat.uid,
+                                                   allowed_urls=set(), coding=True, parent_run_id="run-1",
+                                                   http_request=object(), user={"id": chat.uid}, gate=g))
+
+    text, trace = spawn_in(code)
+    assert trace["kind"] == "permission_denied" and "read a secret" in text and spawned == []
+    assert judged.actions[-1]["tool"] == "spawn_subagent" and judged.actions[-1]["path"].startswith("Look up the key")
+    assert spawn_in(other)[0] == "spawned" and spawn_in(gate)[0] == "spawned" and len(spawned) == 2
+
+
 # -- Windows ---------------------------------------------------------------
 
 WIN_ROOT = "C:\\proj"

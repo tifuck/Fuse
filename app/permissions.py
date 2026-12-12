@@ -2338,15 +2338,18 @@ async def _auto_verdict(gate: Gate, tool: str, action: dict, roots: list[str]) -
 
 
 async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResult:
-    """fetch_url and web_search inside a run_code that read a secret: the URL
-    or the query can carry what was read, so the call is judged (Auto) or
-    asked like any gated call, and never granted. Direct calls (no scope)
+    """fetch_url, web_search and spawn_subagent inside a run_code that read a
+    secret: the URL, the query or the subagent's prompt (its own calls are in
+    no run_code's scope) can carry what was read, so the call is judged (Auto)
+    or asked like any gated call, and never granted. Direct calls (no scope)
     and run_codes that read no secret are not reviewed."""
     if gate is None or not _tainted(gate):
         return ReviewResult(allowed=True)
     if tool == "web_search":
         queries = args.get("queries") if isinstance(args.get("queries"), list) else []
         target = "; ".join(str(q) for q in [*queries, args.get("query")] if q)
+    elif tool == "spawn_subagent":
+        target = str(args.get("prompt") or args.get("scratch") or args.get("description") or "")
     else:
         target = str(args.get("url") or "")
     label = target[:200] or tool

@@ -1667,6 +1667,14 @@ async def execute_tool(
         if name == "spawn_subagent" and session is not None and not session.get("allow_spawn"):
             msg = "Nested subagents are off. Enable them in Settings → Coding agents."
             return msg, {"name": name, "status": "error", "kind": "denied", "error": msg}
+        if gate is not None:
+            from . import permissions as permissions_mod
+
+            # In a run_code that read a secret, the prompt can carry it to a subagent, whose calls are not in that scope.
+            verdict = await permissions_mod.review_egress(gate, name, args)
+            if not verdict.allowed:
+                return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
+                                        "error": verdict.detail}
         return await agents.spawn(
             user=user,
             request=http_request,
