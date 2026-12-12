@@ -141,3 +141,10 @@ def detected_plan(reading: dict) -> str:
     if multiple:
         plan = f"max_{multiple.group(1)}x"
     return plan[:64]
+
+
+def same_plan(a: str, b: str) -> bool:
+    """Two reported plan names for one plan: equal, either unknown, or one a
+    finer name of the other ("max" then "max_5x"). "pro" then "promax" is an
+    upgrade."""
+    return not a or not b or a == b or a.startswith(b + "_") or b.startswith(a + "_")

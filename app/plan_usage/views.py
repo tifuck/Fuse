@@ -18,6 +18,7 @@ import time
 from .. import accounts, db
 from . import catalog, fetch, reports
 from .cycles import iso, ts
+from .windows import same_plan
 
 MIN_CLEAN_PCT = 5.0
 MONTH = 30.44 * 86400
@@ -120,7 +121,7 @@ def _account_name(row, extra: dict) -> str:
     return (email or str(row["label"] or "") or f"Account {row['id']}")[:120]
 
 
-_CYCLE_COLUMNS = ("credential_id, provider, plan_id, k, reset_at, span, start_at, end_at, closed, rolling, clean, "
+_CYCLE_COLUMNS = ("credential_id, provider, plan_id, plan, start_kind, k, reset_at, span, start_at, end_at, closed, rolling, clean, "
                   "pct_total, pct_clean, used_clean, cost_total, cost_clean, tok_in, tok_cache_read, tok_cache_write, "
                   "tok_out, events, unmetered, offsite_pct, peak_share, model_mix")
 
@@ -180,12 +181,15 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
                 # A window past its reset has started over (as the pool badge shows it).
                 win.update(pct=0.0, reset=None)
         own_cycles = by_account.get(cid, [])
+        account_plan = account_plans.get(cid)
+        # Capacity is the current plan's: cycles from before an upgrade belong to the old tier.
+        detected = account_plan["detected"] if account_plan is not None else ""
         keys = list(dict.fromkeys([*current, *(c["k"] for c in own_cycles)]))
         caps = {}
         windows = []
         for k in keys:
             mine = [c for c in own_cycles if c["k"] == k]
-            cap = capacity(mine)
+            cap = capacity([c for c in mine if same_plan(c["plan"], detected)])
             rolling = any(c["rolling"] for c in mine)
             if cap is not None:
                 caps[k] = {**cap, "rolling": rolling}
@@ -195,7 +199,6 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             windows.append({"k": k, "label": window_label(k), "span": now_w.get("span") or spans.get(k),
                             "pct": now_w.get("pct"), "reset_at": now_w.get("reset"), "rolling": rolling,
                             "capacity": cap})
-        account_plan = account_plans.get(cid)
         plan = plans.get(int(account_plan["plan_id"])) if account_plan is not None and account_plan["plan_id"] else None
         cost = catalog.monthly_cost(account_plan, plan)
         possible, _ = _possible(caps, spans)
@@ -329,7 +332,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
             "pct": c["pct_total"], "cost_usd": _usd(c["cost_total"]),
             "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] else None,
             "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
-            "peak_share": c["peak_share"],
+            "peak_share": c["peak_share"], "plan": c["plan"], "start": c["start_kind"],
         } for c in cycles],
         "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
                     for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],

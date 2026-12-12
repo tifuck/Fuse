@@ -102,3 +102,19 @@ def test_a_plans_month_counts_the_tokens_of_the_window_that_sets_its_value():
                                   {"7d": week, "30d": 30 * 86400, "5h": 5 * 3600, "gemini:7d": week})
     assert usd == 73_925_714 and tokens["input"] == 33_484 and tokens["output"] == 3_348
     assert views._possible({"5h": cap(9.0, 5_000)}, {"5h": 5 * 3600}) == (None, None)
+
+
+def test_an_upgraded_account_shows_the_capacity_of_its_current_plan(fresh_db):
+    uid, cred = account()
+    week = lambda pct: [{"k": "7d", "span": 7 * 86400, "pct": pct, "reset": epoch(7 * 24 * 60)}]
+    reading(cred, -60, [{"k": "7d", "span": 7 * 86400, "pct": 50.0, "reset": epoch(0)}], plan="pro")
+    event(uid, cred, 30, 1_000_000)
+    reading(cred, 60, week(10.0), plan="pro", invokes=1)
+    reading(cred, 120, week(5.0), plan="max", invokes=1)
+    event(uid, cred, 150, 3_000_000)
+    reading(cred, 180, week(15.0), plan="max", invokes=2)
+    cycles.build(cred)
+    db.execute("INSERT INTO credential_plans (credential_id, detected, started_at) VALUES (?,?,?)", (cred, "max", at(120)))
+    (acct,) = views.page(uid, False, 30)["accounts"]
+    (win,) = acct["windows"]
+    assert win["capacity"]["usd"] == 30.0

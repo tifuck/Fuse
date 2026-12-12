@@ -87,7 +87,7 @@ def test_a_first_cycle_older_than_the_rebuild_range_is_replaced_not_duplicated(f
     cycles.build(cred, full=True)
     cycles.build(cred)
     (cycle,) = _cycles(cred)
-    assert cycle["pct_total"] == 10.0 and cycle["cost_total"] == 1_000_000
+    assert cycle["pct_total"] == 30.0 and cycle["cost_total"] == 2_000_000
 
 
 def test_a_rolling_window_counts_one_span_from_a_cold_start(fresh_db):
@@ -115,3 +115,50 @@ def test_usage_after_a_window_is_full_is_left_out(fresh_db):
     cycles.build(cred)
     cycle = _cycles(cred)[-1]
     assert cycle["pct_clean"] == 100.0 and cycle["cost_clean"] == 5_000_000
+
+
+def test_use_that_falls_before_its_reset_starts_a_new_cycle_and_both_count(fresh_db):
+    uid, cred = account()
+    reading(cred, -1 * H, _week(90.0, reset_minutes=0), invokes=0)
+    event(uid, cred, 0.5 * H, 1_000_000)
+    reading(cred, 1 * H, _week(10.0), invokes=1)
+    event(uid, cred, 2 * H, 2_000_000)
+    reading(cred, 3 * H, _week(30.0), invokes=2)
+    event(uid, cred, 3.5 * H, 5_000_000)
+    reading(cred, 4 * H, _week(0.0), invokes=3)
+    event(uid, cred, 5 * H, 4_000_000)
+    reading(cred, 6 * H, _week(20.0), invokes=4)
+    cycles.build(cred)
+    before, after = _cycles(cred)[-2:]
+    assert (before["start_kind"], before["clean"], before["pct_clean"], before["cost_clean"]) == ("window", 1, 30.0, 3_000_000)
+    assert (after["start_kind"], after["clean"], after["pct_clean"], after["cost_clean"]) == ("reset", 1, 20.0, 4_000_000)
+
+
+def test_an_upgrade_in_the_same_window_splits_the_cycle_by_plan(fresh_db):
+    uid, cred = account("chatgpt")
+    reading(cred, 0.1 * H, _week(0.0), plan="pro")
+    event(uid, cred, 0.5 * H, 1_000_000)
+    reading(cred, 1 * H, _week(20.0), plan="pro", invokes=1)
+    reading(cred, 2 * H, _week(20.0), plan="promax", invokes=1)
+    event(uid, cred, 2.5 * H, 1_000_000)
+    reading(cred, 3 * H, _week(25.0), plan="promax", invokes=2)
+    cycles.build(cred)
+    got = [(c["plan"], c["start_kind"], c["clean"], c["pct_clean"]) for c in _cycles(cred)]
+    assert got == [("pro", "window", 1, 20.0), ("promax", "plan", 1, 5.0)]
+
+
+def test_a_rebuild_that_starts_between_a_reset_and_its_window_keeps_both_cycles(fresh_db):
+    uid, cred = account()
+    day = 24 * H
+    week = lambda pct: _week(pct, reset_minutes=-0.5 * day)
+    reading(cred, -6.5 * day, week(10.0))
+    event(uid, cred, -6.2 * day, 1_000_000)
+    reading(cred, -6 * day, week(20.0), invokes=1)
+    reading(cred, -5.5 * day, week(0.0), invokes=1)
+    event(uid, cred, -5 * day, 2_000_000)
+    reading(cred, -4.5 * day, week(10.0), invokes=2)
+    cycles.build(cred, full=True)
+    full = [(c["start_kind"], c["reset_at"], c["pct_total"], c["cost_total"]) for c in _cycles(cred)]
+    cycles.build(cred)
+    assert [(c["start_kind"], c["reset_at"], c["pct_total"], c["cost_total"]) for c in _cycles(cred)] == full
+    assert [k for k, *_ in full] == ["window", "reset"]

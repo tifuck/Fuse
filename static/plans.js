@@ -944,6 +944,7 @@
     const rows = shown
       .map((c) => {
         const notes = [
+          c.start === "reset" ? "began on an early reset" : c.start === "plan" ? "began on a plan change" : "",
           c.closed ? "" : "open",
           c.rolling ? "rolling" : "",
           c.clean ? "" : "not counted",
@@ -971,9 +972,20 @@
       <tbody>${rows}</tbody>
     </table></div>${more}`;
   }
+  /* The account's plans over time, once it has had more than one. */
+  function planHistory() {
+    const periods = detail.periods || [];
+    if (periods.length < 2) return "";
+    const names = periods.map((p) => {
+      const tier = (data?.catalog || []).find((c) => c.id === p.plan_id);
+      const name = tier ? tier.label : p.detected ? capitalize(p.detected) : "Unknown plan";
+      return p.ended_at ? `${name} until ${when(p.ended_at, SHORT)}` : `${name} since ${when(p.started_at, SHORT)}`;
+    });
+    return `<p class="uz-sub">Plans: ${esc(names.join(", then "))}. Capacity on the account counts the current plan only.</p>`;
+  }
   function cyclesBlock() {
     return `<section class="pl-block" aria-labelledby="pl-cycles-title">
-      <div class="pl-block-head"><div><h3 id="pl-cycles-title">Cycles</h3><p class="uz-sub">One row per window cycle. Only clean cycles count toward capacity.</p></div></div>
+      <div class="pl-block-head"><div><h3 id="pl-cycles-title">Cycles</h3><p class="uz-sub">One row per window cycle. Only clean cycles count toward capacity.</p>${planHistory()}</div></div>
       <div data-pl-cycles>${cyclesTable()}</div>
     </section>`;
   }
