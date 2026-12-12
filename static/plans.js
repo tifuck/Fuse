@@ -252,6 +252,8 @@
   function measuredTiers() {
     return (data.tiers || []).filter((t) => Object.keys(t.by_window || {}).length);
   }
+  // Reported names that mean no subscription: nothing to compare.
+  const NO_PLAN = new Set(["free", "pay as you go"]);
   function waitingPlans() {
     const measured = new Set(measuredTiers().map((t) => t.plan_id));
     const out = [];
@@ -259,6 +261,7 @@
       const id = a.plan.plan_id;
       if (!id) {
         // Its provider named no plan Fuse knows: the owner picks it under Accounts.
+        if (NO_PLAN.has(a.plan.detected) || !(data.catalog || []).some((c) => c.provider === a.provider)) return;
         out.push({ plan_id: `account-${a.id}`, provider: a.provider, provider_label: a.provider_label, label: "plan not set", monthly_usd: a.plan.monthly_usd, confirmed: true, waiting: true, unset: true });
         return;
       }
