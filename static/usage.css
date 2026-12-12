@@ -492,8 +492,27 @@ html[data-chat-theme="ivory"] .uz {
 }
 .uz-pricing-table td.num { font-family: var(--mono); font-size: var(--fs-sm); }
 
+/* —— Shared restrained motion for /usage and /plans —— */
+@keyframes uz-bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes uz-col-rise {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes uz-fade-rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes uz-drawer-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 /* —— Usage dashboard (.uz-dash) —— */
-.uz-dash { max-width: 72rem; }
+html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
+.uz-dash { max-width: 80rem; }
 .uz-dash [hidden] { display: none !important; }
 .uz-dash-bar { gap: 0.5rem 0.65rem; }
 .uz-bar-left { display: flex; align-items: center; gap: 0.75rem; min-width: 0; flex: none; }
@@ -506,6 +525,7 @@ html[data-chat-theme="ivory"] .uz {
 .uz-tab-num { margin-left: 0.25rem; color: var(--mute); font-size: var(--fs-xs); font-weight: 500; }
 .uz-view-tabs .on .uz-tab-num { color: var(--uz-sub); }
 .uz-view { display: flex; flex-direction: column; gap: var(--uz-gap); }
+.uz-view:not([hidden]) { animation: uz-fade-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 .uz-context {
   display: flex;
@@ -542,7 +562,9 @@ html[data-chat-theme="ivory"] .uz {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--uz-radius);
+  transition: border-color 180ms ease;
 }
+.uz-kpi:hover { border-color: color-mix(in srgb, var(--mist) 22%, var(--line)); }
 .uz-kpi-top {
   display: flex;
   align-items: center;
@@ -590,6 +612,8 @@ html[data-chat-theme="ivory"] .uz {
 /* Inline token mix + collapsible rates inside chart card */
 .uz-dash .uz-plot-wrap { height: 15.5rem; }
 .uz-dash .uz-plot .grid { stroke-opacity: 0.65; }
+.uz-dash .uz-plot .col .bar { transform-box: fill-box; transform-origin: center bottom; animation: uz-col-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.uz-dash .uz-tip { transition: opacity 140ms ease, left 120ms ease-out, top 120ms ease-out; }
 .uz-mix-strip {
   margin-top: 0.95rem;
   padding-top: 0.85rem;
@@ -599,6 +623,7 @@ html[data-chat-theme="ivory"] .uz {
   gap: 0.5rem;
 }
 .uz-mix-strip .uz-mixbar { margin: 0; height: 0.4rem; }
+.uz-mix-strip .uz-mixbar span { transform-origin: left center; animation: uz-bar-grow 360ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .uz-mix-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
 .uz-mix-inline { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; color: var(--uz-sub); font-size: var(--fs-xs); }
 .uz-mix-inline > span { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
@@ -621,6 +646,7 @@ html[data-chat-theme="ivory"] .uz {
   padding: 0.7rem 0.85rem;
   border-radius: var(--radius-md);
   background: var(--uz-track);
+  animation: uz-drawer-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .uz-rates-drawer > div { display: flex; flex-direction: column; gap: 0.08rem; }
 .uz-rates-drawer dt { color: var(--mute); font-size: var(--fs-xs); }
@@ -673,11 +699,15 @@ html[data-chat-theme="ivory"] .uz {
   grid-template-columns: minmax(11rem, 15rem) minmax(4rem, 1fr) 5.5rem 4.5rem 3.8rem 5rem 1rem;
   align-items: center;
   gap: 0.4rem 0.8rem;
-  width: 100%;
-  padding: 0.8rem 0;
+  width: calc(100% + 1rem);
+  margin: 0 -0.5rem;
+  padding: 0.8rem 0.5rem;
   color: inherit;
   text-align: left;
+  border-radius: var(--radius-sm);
+  transition: background 160ms ease;
 }
+.uz-bd-btn:hover { background: var(--uz-hover); }
 .uz-bd-btn:hover .uz-bd-chev { color: var(--mist); }
 .uz-bd-id { display: flex; flex-direction: column; gap: 0.18rem; min-width: 0; }
 .uz-bd-title { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
@@ -687,7 +717,19 @@ html[data-chat-theme="ivory"] .uz {
 .uz-bd-fail { margin-left: 0.3rem; color: var(--uz-bad); }
 .uz-bd-bar { min-width: 0; }
 .uz-bd-track { display: flex; width: 100%; height: 0.55rem; border-radius: var(--radius-xs); background: var(--uz-track); overflow: hidden; }
-.uz-bd-fill { display: block; height: 100%; border-radius: inherit; background: var(--mist); transition: width var(--dur-hover) var(--ease-snap); }
+.uz-bd-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mist);
+  transform-origin: left center;
+  animation: uz-bar-grow 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.uz-bd-item:nth-child(2) .uz-bd-fill { animation-delay: 25ms; }
+.uz-bd-item:nth-child(3) .uz-bd-fill { animation-delay: 50ms; }
+.uz-bd-item:nth-child(4) .uz-bd-fill { animation-delay: 75ms; }
+.uz-bd-item:nth-child(5) .uz-bd-fill { animation-delay: 100ms; }
 .uz-bd-stack { gap: 1px; }
 .uz-bd-stack span { min-width: 2px; height: 100%; }
 .uz-bd-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: var(--fs-md); color: var(--mist); }
@@ -703,7 +745,7 @@ html[data-chat-theme="ivory"] .uz {
   font-size: var(--fs-xs);
   font-weight: 600;
 }
-.uz-bd-chev { width: 0.75rem; height: 0.75rem; color: var(--mute); justify-self: end; transition: transform var(--dur-hover) var(--ease-snap); }
+.uz-bd-chev { width: 0.75rem; height: 0.75rem; color: var(--mute); justify-self: end; transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease; }
 .uz-bd-item.is-open .uz-bd-chev { transform: rotate(90deg); color: var(--mist); }
 
 .uz-bd-exp {
@@ -711,10 +753,11 @@ html[data-chat-theme="ivory"] .uz {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.7rem 1.5rem;
-  margin: 0 0 0.85rem 1.05rem;
+  margin: 0.1rem 0 0.85rem 1.05rem;
   padding: 0.75rem 0.9rem;
   border-radius: var(--radius-md);
   background: var(--uz-track);
+  animation: uz-drawer-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .uz-bd-exp dl { display: flex; flex-wrap: wrap; gap: 0.55rem 1.6rem; flex: 1 1 20rem; }
 .uz-bd-exp dt { color: var(--mute); font-size: var(--fs-xs); }
@@ -724,7 +767,9 @@ html[data-chat-theme="ivory"] .uz {
 /* Side-by-side lower row stays 2-up at standard desktop widths */
 .uz-dash .uz-pair { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
 .uz-dash .uz-heat-grid { gap: 2px; }
-.uz-dash .uz-heat-grid .c { min-height: 8px; }
+.uz-dash .uz-heat-grid .c { min-height: 8px; transition: transform 120ms ease, outline-color 120ms ease; }
+.uz-dash .uz-heat-grid .c:hover { transform: scale(1.18); position: relative; z-index: 1; }
+.uz-dash .uz-rel-bar span { transform-origin: left center; animation: uz-bar-grow 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .uz-req-model { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .uz-dash.is-loading .uz-kpi-grid { opacity: 0.55; }
 
@@ -765,7 +810,8 @@ html[data-chat-theme="ivory"] .uz {
   .uz-dash-controls .uz-select { flex: 1 1 7.5rem; max-width: none; }
   .uz-dash-controls .uz-seg { flex: 0 1 auto; }
   .uz-dash-controls .uz-range { flex: 1 1 100%; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .uz-dash-controls .uz-range button { padding: 0; font-size: 0.72rem; letter-spacing: -0.02em; text-overflow: clip; }
+  .uz-dash-controls .uz-range button { padding-inline: 0 !important; font-size: 0.72rem !important; letter-spacing: -0.02em; text-overflow: clip; }
+  .uz-dash .uz-panel-head > .btn { align-self: flex-start; }
   .uz-dash .uz-kpi { padding: 0.8rem 0.95rem; }
   .uz-dash .uz-kpi-val { font-size: 1.35rem; }
   .uz-breakdown-v2 { padding: 0.35rem 0.95rem 0.5rem; }
@@ -857,6 +903,14 @@ html[data-chat-theme="ivory"] .uz {
   .uz-pricing-table td.uz-empty { grid-column: 1 / -1; text-align: center; }
 }
 
+@container page (max-width: 24rem) {
+  .uz-dash .uz-kpi { padding: 0.7rem 0.75rem; }
+  .uz-dash .uz-kpi-top { font-size: 0.68rem; gap: 0.25rem; }
+  .uz-dash .uz-pill { padding: 0.06rem 0.32rem; font-size: 0.66rem; }
+  .uz-dash .uz-kpi-val { font-size: 1.25rem; }
+  .uz-dash .uz-kpi-sub { font-size: 0.68rem; }
+  .uz-dash-controls .uz-range button { font-size: 0.68rem !important; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .uz * { transition: none !important; }
+  .uz *, .uz *::before, .uz *::after { animation: none !important; transition: none !important; }
 }

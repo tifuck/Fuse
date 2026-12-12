@@ -517,7 +517,7 @@
         svg += `<line class="grid${i ? "" : " base"}" x1="${left}" x2="${width - right}" y1="${gy}" y2="${gy}"/>`;
         svg += `<text class="axis" x="${left - 8}" y="${gy + 3.5}" text-anchor="end" aria-hidden="true">${esc(label)}</text>`;
       });
-      const want = narrow ? 4 : Math.max(4, Math.min(8, Math.floor(plotW / 110)));
+      const want = Math.max(2, Math.min(8, Math.floor(plotW / (narrow ? 78 : 110))));
       const every = Math.max(1, Math.ceil(points.length / want));
       points.forEach((p, i) => {
         const x = left + i * step + (step - barW) / 2;
