@@ -415,3 +415,22 @@ def test_a_403_usage_cap_fails_over_but_a_generic_403_does_not(pool, monkeypatch
     with http([limited, ok()], monkeypatch) as calls:
         result, _ = chat(pool, body)
     assert result.status == 200 and len(calls.requests) == 2
+
+
+def test_a_mid_stream_error_cools_the_account_even_when_the_reader_stops_at_it(pool, monkeypatch):
+    owner, cred, source = pool
+    events = message("partial")[:3] + [{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}]
+
+    async def go():
+        result = await source.chat({"model": "claude/claude-sonnet-5-5", "stream": True,
+                                    "messages": [{"role": "user", "content": "go"}]}, user_id=owner, session_id="sess")
+        async for chunk in result.stream:
+            if b'"error"' in chunk:
+                break
+        await result.stream.aclose()
+        return result
+
+    with http(lambda request: ok(*events), monkeypatch):
+        result = run(go())
+    assert result.stream.usage["stream_status"] == "failed"
+    assert pool_pick.cooling_down(cred) and pool_session.lookup("claude", "sess") is None
