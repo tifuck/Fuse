@@ -348,6 +348,17 @@ export function createLive(ctx) {
     }
   }
 
+    // A subagent the user watched work sends them back to the main agent once
+  // it has reported (completed or failed) and its background commands ended.
+  // Any sight of it busy arms this; only a fresh jobs read (`settled`) may
+  // decide it is done.
+  function leaveFinishedAgent(settled) {
+    const run = S.agentRun;
+    if (!S.agentsOpen || !run || String(run.id) !== S.agentViewId) return;
+    if (agentBusy(run)) S.agentWatchedBusy = S.agentViewId;
+    else if (settled && S.agentWatchedBusy === S.agentViewId && (run.status === "completed" || run.status === "failed")) setAgentsOpen(false);
+  }
+
     function syncAgentsUi() {
     transcript.scheduleTodoSync();
     sidebar.syncCurrentThreadBusy();
@@ -489,6 +500,7 @@ export function createLive(ctx) {
   return {
     agentResumeAvailable,
     agentStatusText,
+    leaveFinishedAgent,
     renderAgentHead,
     renderAgentsList,
     resetAgents,

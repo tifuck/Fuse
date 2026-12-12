@@ -10,7 +10,7 @@ from app import chat_runtime, chats
 from app.chat_output import Output
 from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames, tool_call_frames
 
-from ._support import fake_tools, tool_thread
+from ._support import fake_tools, provider_messages, split_frames, status_provider, tool_thread
 
 
 def _raw_call_frames(call_id, name, arguments):
@@ -163,6 +163,52 @@ def test_empty_replies_after_tools_are_retried_a_bounded_number_of_times(fresh_d
     # The retries are spent: the turn ends on its tool round, without another call.
     assert run["status"] == "completed"
     assert chats.get_thread(uid, thread_id)["messages"][-1]["content"] == ""
+
+
+def _explode(name, args):
+    raise RuntimeError("down")
+
+
+def test_text_beside_calls_the_wrap_up_round_ignored_is_saved(fresh_db):
+    uid = quick_user()
+    ignored = split_frames({"content": "Nothing worked."}, {"tool_calls": [
+        {"index": 0, "id": "c1", "type": "function", "function": {"name": "web_search", "arguments": "{}"}}]},
+        finish="tool_calls")
+    with patch.object(chat_runtime, "STALL_FAIL_CALLS", 1), fake_tools(_explode), fake_provider(
+        tool_call_frames([("c0", "web_search", {"query": "q"})]), ignored,
+    ) as provider:
+        _, run = run_async(run_turn(uid, "research", thread=tool_thread(uid)))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 2
+    last = provider_messages(run["id"])[-1]
+    assert (last["role"], last["content"]) == ("assistant", "Nothing worked.")
+
+
+def test_a_rejected_tool_choice_after_a_halt_retries_without_it(fresh_db):
+    uid = quick_user()
+    with patch.object(chat_runtime, "STALL_FAIL_CALLS", 1), fake_tools(_explode), status_provider(
+        tool_call_frames([("c0", "web_search", {"query": "q"})]),
+        (400, {"error": {"message": "tool_choice is not supported"}}),
+        text_frames("Nothing worked."),
+    ) as provider:
+        thread_id, run = run_async(run_turn(uid, "research", thread=tool_thread(uid)))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 3
+    assert provider.bodies[1].get("tool_choice") == "none"
+    assert "tool_choice" not in provider.bodies[2]
+    assert chats.get_thread(uid, thread_id)["messages"][-1]["content"] == "Nothing worked."
+
+
+def test_a_last_round_cut_off_by_the_length_limit_is_saved_once(fresh_db):
+    uid = quick_user()
+    with patch.object(chat_runtime, "MAX_COMPLETIONS", 1), \
+            fake_provider(split_frames({"content": "The answer is"}, finish="length")) as provider:
+        _, run = run_async(run_turn(uid, "explain"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 1
+    saved = provider_messages(run["id"])
+    assert [m["content"] for m in saved if m.get("role") == "assistant"] == ["The answer is"]
+    assert all(m.get("content") != chat_runtime._LENGTH_CONTINUE for m in saved)
 
 
 def test_round_signature_ignores_argument_whitespace_and_key_order():

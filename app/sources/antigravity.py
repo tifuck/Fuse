@@ -348,6 +348,7 @@ def store_tokens(
         "billing": {
             "plan_type": plan_type or "Antigravity",
             "tier_id": tier_id,
+            "tier_checked_at": db.now() if tier_id else "",
             "project_id": project_id,
             "windows": [],
             "checked_at": db.now(),
@@ -815,21 +816,16 @@ async def _refresh_quota(cred, *, force: bool) -> dict | None:
         token = _bearer(row, extra)
         if not token:
             return None
-        project_id = str(extra.get("project_id") or billing.get("project_id") or "").strip()
-        plan_type = str(extra.get("plan_type") or billing.get("plan_type") or "Antigravity").strip()
-        tier_id = str(extra.get("tier_id") or billing.get("tier_id") or "").strip()
+        tier = {"project_id": str(extra.get("project_id") or billing.get("project_id") or "").strip(),
+                "plan_type": str(extra.get("plan_type") or billing.get("plan_type") or "Antigravity").strip(),
+                "tier_id": str(extra.get("tier_id") or billing.get("tier_id") or "").strip(),
+                "tier_checked_at": str(billing.get("tier_checked_at") or "")}
         # Consumer accounts have no per-user project: loadCodeAssist names the one
         # they share, so it is read once at link time and falls back to that.
-        if not tier_id or not plan_type:
-            try:
-                lstatus, ldata = await load_code_assist(token)
-                info, _ = _extract_load_info(ldata) if lstatus == 200 else ({}, "")
-                project_id = info.get("project_id") or project_id
-                plan_type = info.get("plan_type") or plan_type
-                tier_id = info.get("tier_id") or tier_id
-            except httpx.HTTPError:
-                pass
-        project_id = project_id or CONSUMER_PROJECT
+        read_tier = not tier["tier_id"]
+        if read_tier:
+            await _read_tier(token, tier)
+        project_id = tier["project_id"] = tier["project_id"] or CONSUMER_PROJECT
 
         windows: list[dict] = []
         last_error = ""
@@ -844,7 +840,36 @@ async def _refresh_quota(cred, *, force: bool) -> dict | None:
                     last_error = f"HTTP {resp.status_code}"
         except Exception as exc:
             last_error = type(exc).__name__
-        return _save_quota(row, windows, last_error, plan_type=plan_type, project_id=project_id, tier_id=tier_id)
+        if not read_tier and windows and (_tier_due(tier["tier_checked_at"]) or _use_fell(billing.get("windows"), windows)):
+            await _read_tier(token, tier)
+        return _save_quota(row, windows, last_error, **tier)
+
+
+# Google's tier is read again this often, and as soon as a window's use falls
+# before its reset (an upgrade's larger limit), so a plan change reaches /plans.
+TIER_TTL = 6 * 3600
+
+
+async def _read_tier(token: str, tier: dict) -> None:
+    try:
+        status, data = await load_code_assist(token)
+    except httpx.HTTPError:
+        return
+    info, _ = _extract_load_info(data) if status == 200 else ({}, "")
+    if info:
+        tier.update(project_id=info.get("project_id") or tier["project_id"], plan_type=info.get("plan_type") or tier["plan_type"],
+                    tier_id=info.get("tier_id") or tier["tier_id"], tier_checked_at=db.now())
+
+
+def _tier_due(checked_at: str) -> bool:
+    when = _parse_ts(checked_at)
+    return not when or when <= datetime.now(timezone.utc) - timedelta(seconds=TIER_TTL)
+
+
+def _use_fell(old, new: list[dict]) -> bool:
+    """A window whose use fell while its reset time stayed: a reset card or an upgrade."""
+    before = {(w.get("id"), w.get("resets_at")): w.get("percent") for w in old or [] if isinstance(w, dict)}
+    return any(w["percent"] is not None and (before.get((w["id"], w["resets_at"])) or 0) - w["percent"] >= 1 for w in new)
 
 
 # Quota is read only around a turn, so an idle account keeps its last read.
@@ -881,7 +906,8 @@ async def refresh_stale_quotas() -> None:
     await pool_refresh.sweep("antigravity", rows, refresh_quota, "Antigravity quota refresh", ttl=STALE_QUOTA_TTL)
 
 
-def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "", project_id: str = "", tier_id: str = "") -> dict:
+def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "", project_id: str = "", tier_id: str = "",
+                tier_checked_at: str = "") -> dict:
     """Store one quota read on the account; a failed read keeps the last windows."""
     extra = accounts.cred_extra(row)
     billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
@@ -895,6 +921,7 @@ def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "
         **billing,
         "plan_type": plan_type,
         "tier_id": tier_id,
+        "tier_checked_at": tier_checked_at or billing.get("tier_checked_at") or "",
         "project_id": project_id,
         "windows": effective_windows,
         # A read that returned no buckets repeats the last ones: not a new reading (plan_usage).

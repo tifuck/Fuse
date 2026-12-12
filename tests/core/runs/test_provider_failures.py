@@ -234,3 +234,24 @@ def test_a_stream_cut_before_its_terminal_frame_is_retried(fresh_db):
     assert len(provider.bodies) == 2
     assert run["status"] == "completed"
     assert _reply(uid, thread_id)["content"] == "complete"
+
+
+def test_a_last_frame_without_its_newline_is_kept_and_the_cut_reply_resumed(fresh_db):
+    uid = quick_user()
+    # The upstream closes cleanly right after a frame it never terminated.
+    cut = [frame({"choices": [{"index": 0, "delta": {"content": "The answer is "}}]}).rstrip(b"\n")]
+    with no_backoff(), fake_provider(cut, text_frames("42.")) as provider:
+        thread_id, run = run_async(run_turn(uid, "what is it?"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 2
+    assert _reply(uid, thread_id)["content"] == "The answer is 42."
+
+
+def test_an_oversized_frame_fails_the_turn_without_a_paid_retry(fresh_db):
+    uid = quick_user()
+    huge = b'data: {"choices":[{"index":0,"delta":{"content":"' + b"x" * 2_600_000
+    with no_backoff(), fake_provider([huge], text_frames("never")) as provider:
+        thread_id, run = run_async(run_turn(uid, "hi"))
+
+    assert len(provider.bodies) == 1 and run["status"] == "failed"
+    assert _reply(uid, thread_id)["error"]

@@ -405,6 +405,7 @@ async def _tap(
     saw_done = False
     saw_error = False
     skip_line = False
+    open_line = False
     request_status = "success"
 
     def inspect(line: bytes) -> bytes:
@@ -447,6 +448,7 @@ async def _tap(
             parts = []
             if b"\n" in chunk:
                 *lines, buf = buf.split(b"\n")
+                open_line = False
                 for line in lines:
                     if skip_line:
                         skip_line = False
@@ -458,19 +460,21 @@ async def _tap(
                     if not skip_line:
                         request_status, saw_error = "failed", True
                         error = {"error": {"message": "upstream error frame too large", "type": "api_error", "code": 502}}
-                        out += f"data: {json.dumps(error, separators=(',', ':'))}\n".encode()
+                        out += f"data: {json.dumps(error, separators=(',', ':'))}\n\n".encode()
                     skip_line, buf = True, b""
                 else:
-                    out, buf = out + buf, b""
+                    out, buf, open_line = out + buf, b"", True
             if out:
                 yield out
-        if buf and not skip_line:
-            yield inspect(buf)
+        if (buf or open_line) and not skip_line:
+            # Terminated, so a frame added below never joins this line.
+            yield inspect(buf) + b"\n\n"
         buf = b""
         if not saw_done:
             # Upstream closed cleanly but early: without a terminal frame the
             # client would read a cut-off answer as a normal end.
             if not saw_error:
+                saw_error = True
                 error = {
                     "error": {
                         "message": "upstream stream ended before completion",
@@ -487,9 +491,9 @@ async def _tap(
         request_status = "failed" if exc.args[:1] == (STREAM_STALLED,) else "cancelled"
         raise
     except GeneratorExit:
-        # Closed by its consumer: after [DONE] that is a normal end, before
-        # it a client gone between chunks.
-        if not saw_done:
+        # Closed by its consumer: after [DONE] that is a normal end, after an
+        # error frame a failure, otherwise a client gone between chunks.
+        if not saw_done and not saw_error:
             request_status = "cancelled"
         raise
     except UPSTREAM_STREAM_ERRORS as exc:
