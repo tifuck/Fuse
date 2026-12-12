@@ -160,6 +160,56 @@
   :where(html:not(.is-chat-root)) .settings-shell :is(.chat-history-resize, .chat-history-collapse, .settings-bar .chat-history-toggle) { display: none; }
 }
 
+/* The bar's title opens the page list on phones; the group's pages sit
+   under the bar, so a sibling page is one tap away. Wider, the rail does both. */
+:where(html:not(.is-chat-root)) .settings-bar-pages { display: none; }
+:where(html:not(.is-chat-root)) .settings-pages { display: none; }
+@media (max-width: 800px) {
+  :where(html:not(.is-chat-root)) .settings-bar-name { display: none; }
+  :where(html:not(.is-chat-root)) .settings-bar-pages {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+    min-height: 44px;
+    margin: 0 0 0 -0.5rem;
+    padding: 0 0.5rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  :where(html:not(.is-chat-root)) .settings-bar-pages svg { flex: none; color: var(--mute); }
+  :where(html:not(.is-chat-root)) .settings-bar-pages:active { background: var(--raise); }
+  :where(html:not(.is-chat-root)) .settings-bar-pages:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+  :where(html:not(.is-chat-root)) .settings-pages {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.25rem;
+    overflow-x: auto;
+    padding: 0 0.85rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+    scroll-padding-inline: 0.85rem;
+  }
+  :where(html:not(.is-chat-root)) .settings-pages::-webkit-scrollbar { display: none; }
+  :where(html:not(.is-chat-root)) .settings-pages a {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.5rem;
+    padding: 0 0.85rem;
+    border-radius: var(--radius-pill);
+    color: var(--mute);
+    font-size: var(--fs-md);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  :where(html:not(.is-chat-root)) .settings-pages a.on { color: var(--mist); background: var(--raise); }
+}
+
 /* Settings: one page under a search box that stays in view, with the
    sections' links beside it. Search hides what does not match. */
 :where(html:not(.is-chat-root)) .set-find {

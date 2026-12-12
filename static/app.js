@@ -684,7 +684,10 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     const was = shell.classList.contains("is-history");
     shell.classList.toggle("is-history", next);
     document.body.classList.toggle("is-nav", next && mobile.matches);
-    if (next && !was && mobile.matches) FuseBack.open("settings-rail", () => setDrawer(false));
+    if (next && !was && mobile.matches) {
+      FuseBack.open("settings-rail", () => setDrawer(false));
+      rail.querySelector(".app-rail-nav a.on")?.scrollIntoView({ block: "center" });
+    }
     else if (!next && was) FuseBack.drop("settings-rail");
     sync();
   }
@@ -699,6 +702,12 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       }
     });
   });
+  shell.querySelectorAll("[data-rail-open]").forEach((btn) => btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (mobile.matches) setDrawer(true);
+  }));
+  // A phone's strip of the group's pages starts at the page that is open.
+  shell.querySelector("[data-settings-pages] .on")?.scrollIntoView({ block: "nearest", inline: "center" });
   if (scrim) scrim.addEventListener("click", () => setDrawer(false));
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
