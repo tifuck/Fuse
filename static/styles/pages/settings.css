@@ -210,7 +210,10 @@
     border-radius: var(--radius-sm);
     background: none;
     color: var(--mute);
-    font: 500 0.6875rem/1.15 inherit;
+    font-family: inherit;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.15;
     text-decoration: none;
     cursor: pointer;
     touch-action: manipulation;
