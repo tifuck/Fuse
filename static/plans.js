@@ -299,7 +299,7 @@
   function measureText(v, what, short = false) {
     if (v === null) return "—";
     if (state.unit === "tokens") return compact(v) + (short ? "" : " tokens");
-    return what === "per1" ? times(v, 1) : dollars(v);
+    return what === "per1" ? ratioText(v) : dollars(v);
   }
   // The other unit, under the figure: tokens under dollars and the reverse.
   function altText(t, what) {
@@ -337,7 +337,8 @@
   function presets() {
     const tiers = measuredTiers();
     const out = [];
-    [...new Set(tiers.map((t) => t.provider))].forEach((p) => {
+    const count = (p) => tiers.filter((t) => t.provider === p).length;
+    [...new Set(tiers.map((t) => t.provider))].sort((a, b) => count(b) - count(a)).forEach((p) => {
       const mine = tiers.filter((t) => t.provider === p).sort(byPrice);
       if (mine.length >= 2) out.push({ label: `${mine[0].provider_label} tiers`, ids: mine.slice(0, COMPARE_MAX).map((t) => t.plan_id) });
     });
@@ -381,7 +382,7 @@
     const m = measure(t, "month");
     if (m === null) return `<strong>${esc(planName(t))}</strong> is not measured over a month yet. Its windows are below.`;
     const back = num(t.value_per_dollar);
-    return `<strong>${esc(planName(t))}</strong> gives <b>${measureText(m, "month")}</b> a month at full use${back !== null && num(t.monthly_usd) ? ` for ${perMonth(t.monthly_usd)}: <b>${times(back, 1)}</b> what it costs` : ""}.`;
+    return `<strong>${esc(planName(t))}</strong> gives <b>${measureText(m, "month")}</b> a month at full use${back !== null && num(t.monthly_usd) ? ` for ${perMonth(t.monthly_usd)}: <b>${ratioText(back)}</b> what it costs` : ""}.`;
   }
   function metricGroup(plans, what, title, sub) {
     const values = plans.map((t) => measure(t, what));
@@ -573,7 +574,7 @@
     ];
     if (measured.length) {
       const who = measured.length === accounts.length ? (accounts.length === 1 ? "it" : "they") : "the measured ones";
-      parts.push(`Used fully, ${who} would give <b>${perMonth(possible)}</b> of API use${num(t.value_per_dollar) !== null ? `, ${times(t.value_per_dollar, 1)} what they cost` : ""}.`);
+      parts.push(`Used fully, ${who} would give <b>${perMonth(possible)}</b> of API use${num(t.value_per_dollar) !== null ? `, ${ratioText(t.value_per_dollar)} what they cost` : ""}.`);
     }
     parts.push(`In the last ${data.days} days you used <b>${money(t.realized_usd)}</b>${util !== null ? `, ${share(util)} of what they allow` : " at API prices"}.`);
     el.innerHTML = parts.join(" ");
