@@ -179,6 +179,7 @@
   }
   :where(html:not(.is-chat-root)) .settings-shell .app-rail > * { width: 100%; min-width: 0; }
   :where(html:not(.is-chat-root)) .settings-shell .app-rail > .app-rail-nav { flex-shrink: 1; overflow-x: hidden; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav > * { flex: none; }
   :where(html:not(.is-chat-root)) .settings-shell .app-rail-label { white-space: nowrap; overflow: hidden; }
   :where(html:not(.is-chat-root)) .settings-shell .app-rail:not(:hover, :focus-within) :is(.app-rail-label, .app-rail-chat > span, .chat-history-collapse, .user-dock-copy, .user-dock-caret, .app-rail-nav a > span) { opacity: 0; }
   :where(html:not(.is-chat-root)) .settings-shell :is(.chat-history-resize, .chat-history-collapse, .settings-bar .chat-history-toggle) { display: none; }
