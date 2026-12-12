@@ -441,7 +441,7 @@
         plans.length > 1 ? `<button type="button" class="pl-chip-x" data-pl-drop="${t.plan_id}" aria-label="Take ${esc(planName(t))} out"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>` : ""
       }</li>`)
       .join("");
-    const verdicts = plans.length > 1 ? plans.slice(1).map((t) => `<p>${verdict(plans[0], t)}</p>`).join("") : `<p>${single(plans[0])}</p>`;
+    const verdicts = plans.length > 1 ? plans.slice(1).map((t, i) => `<p>${verdict(plans[i], t)}</p>`).join("") : `<p>${single(plans[0])}</p>`;
     const keys = windowKeys(plans);
     const metrics = [
       ["month", "A month at full use", tokens ? "Tokens a month if you use every window to the limit" : "API value a month if you use every window to the limit"],
