@@ -3,7 +3,7 @@
     attributes wherever they are. Set appearance_recaps=false where recaps
     and Choose a model first already have their own controls (Settings ›
     Chat defaults). -#}
-<section class="ap-section" aria-labelledby="ap-h-layout">
+<section class="ap-section" aria-labelledby="ap-h-layout" data-search="view">
   <div class="ap-intro">
     <h2 id="ap-h-layout">Layout</h2>
     <p>How chats are drawn. Switching reloads the page.</p>
@@ -18,7 +18,7 @@
     <p class="ap-note">{{ chat_themes() | map(attribute='description') | join(' ') }}</p>
   </div>
 </section>
-<section class="ap-section" aria-label="Thinking">
+<section class="ap-section" aria-label="Thinking" data-search="thinking reasoning">
   <div class="ap-body ap-switches">
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-thinking-toggle>
@@ -30,7 +30,7 @@
     </label>
   </div>
 </section>
-<section class="ap-section" aria-labelledby="ap-h-theme">
+<section class="ap-section" aria-labelledby="ap-h-theme" data-search="color colour palette dark light accent">
   <div class="ap-intro">
     <h2 id="ap-h-theme">Theme</h2>
     <p>Every surface follows it, this window included. <span data-appearance-scope>Saved for this layout.</span></p>
@@ -50,7 +50,7 @@
     </div>
   </div>
 </section>
-<section class="ap-section" aria-labelledby="ap-h-backdrop">
+<section class="ap-section" aria-labelledby="ap-h-backdrop" data-search="wallpaper background animation intensity">
   <div class="ap-intro">
     <h2 id="ap-h-backdrop">Backdrop</h2>
     <p>A moving field behind the transcript. <span data-appearance-scope>Saved for this layout.</span></p>
@@ -64,7 +64,7 @@
     </div>
   </div>
 </section>
-<section class="ap-section" aria-labelledby="ap-h-type">
+<section class="ap-section" aria-labelledby="ap-h-type" data-search="font text size zoom typeface">
   <div class="ap-intro">
     <h2 id="ap-h-type">Type</h2>
     <p>Choose your reading font and text size.</p>
@@ -96,7 +96,7 @@
     <div class="ap-fonts" data-chat-font-grid role="radiogroup" aria-label="Font"></div>
   </div>
 </section>
-<section class="ap-section" aria-labelledby="ap-h-sounds">
+<section class="ap-section" aria-labelledby="ap-h-sounds" data-search="audio volume mute sound">
   <div class="ap-intro">
     <h2 id="ap-h-sounds">Sounds</h2>
     <p>Short cues for sends, stops, finished replies, subagents and permission asks. This device only.</p>
@@ -114,7 +114,7 @@
     </div>
   </div>
 </section>
-<section class="ap-section" aria-labelledby="ap-h-time">
+<section class="ap-section" aria-labelledby="ap-h-time" data-search="timezone clock date">
   <div class="ap-intro">
     <h2 id="ap-h-time">Time zone</h2>
     <p>Every time and date is shown in it. Automatic follows this device. Saved in this browser; changing it reloads the page.</p>
@@ -124,7 +124,7 @@
     <select data-time-zone aria-label="Time zone"></select>
   </div>
 </section>
-<section class="ap-section" aria-labelledby="ap-h-composer">
+<section class="ap-section" aria-labelledby="ap-h-composer" data-search="input prompt box">
   <div class="ap-intro">
     <h2 id="ap-h-composer">Composer</h2>
     <p>Slash commands always stay on.</p>

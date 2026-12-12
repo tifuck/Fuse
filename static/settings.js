@@ -32,15 +32,39 @@
 
   async function run(form, out, work) {
     const btn = form.querySelector('button[type="submit"]');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     status(out, "Saving…");
     try {
-      status(out, await work(), "ok");
+      const done = await work();
+      status(out, done, "ok");
+      setTimeout(() => { if (out.textContent === done) status(out, ""); }, 4000);
     } catch (err) {
       status(out, err.message, "fault");
     } finally {
-      btn.disabled = false;
+      if (btn) btn.disabled = false;
     }
+  }
+
+  // Forms without a Save button save on every change, one save at a time,
+  // and the row that changed says how it went.
+  function autosave(form, work) {
+    let queue = Promise.resolve();
+    const save = (target) => {
+      const row = target.closest?.(".set-row") || form;
+      let out = row.querySelector(".set-status");
+      if (!out) {
+        out = document.createElement("span");
+        out.className = "set-status";
+        out.setAttribute("role", "status");
+        (row.querySelector(".set-control") || row).append(out);
+      }
+      queue = queue.then(() => run(form, out, work));
+    };
+    form.addEventListener("change", (event) => save(event.target));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      save(form.contains(document.activeElement) ? document.activeElement : form);
+    });
   }
 
   const pw = root.querySelector("[data-password-form]");
@@ -70,30 +94,27 @@
   // overwrite an edit made in the chat Context sheet meanwhile.
   let revision = Number(root.dataset.contextRevision) || 0;
   const ctx = root.querySelector("[data-context-form]");
-  ctx?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    run(ctx, ctx.querySelector("[data-context-status]"), async () => {
-      try {
-        const data = await api("/chat/context", "PUT", {
-          instructions: ctx.elements.instructions.value,
-          profile: ctx.elements.profile.value,
-          recaps: ctx.elements.recaps.checked,
-          ...(ctx.elements.artifacts ? { artifacts: ctx.elements.artifacts.checked } : {}),
-          ...(ctx.elements.memory ? { memory: ctx.elements.memory.checked } : {}),
-          ...(ctx.elements.pick_model ? { pick_model: ctx.elements.pick_model.checked } : {}),
-          ...(ctx.elements.suggestions ? { suggestions: ctx.elements.suggestions.checked } : {}),
-          expected_revision: revision,
-          command_id: `settings-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        });
-        revision = data.revision;
-        ctx.elements.instructions.value = data.instructions;
-        ctx.elements.profile.value = data.profile;
-        return "Saved.";
-      } catch (err) {
-        if (err.status === 409) throw new Error("Changed in another window. Reload to see the latest before saving.");
-        throw err;
-      }
-    });
+  if (ctx) autosave(ctx, async () => {
+    try {
+      const data = await api("/chat/context", "PUT", {
+        instructions: ctx.elements.instructions.value,
+        profile: ctx.elements.profile.value,
+        recaps: ctx.elements.recaps.checked,
+        ...(ctx.elements.artifacts ? { artifacts: ctx.elements.artifacts.checked } : {}),
+        ...(ctx.elements.memory ? { memory: ctx.elements.memory.checked } : {}),
+        ...(ctx.elements.pick_model ? { pick_model: ctx.elements.pick_model.checked } : {}),
+        ...(ctx.elements.suggestions ? { suggestions: ctx.elements.suggestions.checked } : {}),
+        expected_revision: revision,
+        command_id: `settings-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      });
+      revision = data.revision;
+      ctx.elements.instructions.value = data.instructions;
+      ctx.elements.profile.value = data.profile;
+      return "Saved.";
+    } catch (err) {
+      if (err.status === 409) throw new Error("Changed in another window. Reload to see the latest before saving.");
+      throw err;
+    }
   });
 
   root.querySelectorAll("[data-memory-form]").forEach((form) => {
@@ -189,17 +210,14 @@
   }
 
   const agent = root.querySelector("[data-agent-form]");
-  agent?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    run(agent, agent.querySelector("[data-agent-status]"), async () => {
-      await api("/hosts/settings", "POST", {
-        agent_coding: agent.elements.agent_coding.checked,
-        allow_nested_spawn: agent.elements.allow_nested_spawn.checked,
-        default_chat_permissions: agent.elements.default_chat_permissions.value,
-        default_project_permissions: agent.elements.default_project_permissions.value,
-      });
-      return "Saved.";
+  if (agent) autosave(agent, async () => {
+    await api("/hosts/settings", "POST", {
+      agent_coding: agent.elements.agent_coding.checked,
+      allow_nested_spawn: agent.elements.allow_nested_spawn.checked,
+      default_chat_permissions: agent.elements.default_chat_permissions.value,
+      default_project_permissions: agent.elements.default_project_permissions.value,
     });
+    return "Saved.";
   });
 
   const web = root.querySelector("[data-web-form]");
@@ -207,15 +225,36 @@
     const out = web.querySelector("[data-web-status]");
     // The page groups machines by network, so it is drawn again from the server.
     const reload = () => { window.location.hash = "web"; window.location.reload(); };
-    web.addEventListener("submit", (event) => {
-      event.preventDefault();
-      run(web, out, async () => {
-        const machines = [...web.querySelectorAll('input[name="web_machine"]:checked')].map((el) => Number(el.value));
-        await api("/settings/web", "POST", { machines });
-        await api("/settings/web/detect", "POST", {}).catch(() => {});
-        reload();
-        return "Saved.";
+    // A proxy row shows under a picked machine; only a typed or removed proxy is sent.
+    const proxies = {};
+    const removed = new Set();
+    web.querySelectorAll('input[name="web_machine"]').forEach((box) => {
+      box.addEventListener("change", () => {
+        const row = web.querySelector(`[data-web-proxy-row="${box.value}"]`);
+        if (row) row.hidden = !box.checked;
       });
+    });
+    web.querySelectorAll('input[name="web_proxy"]').forEach((input) => {
+      input.addEventListener("input", () => {
+        const url = input.value.trim();
+        if (url || removed.has(input.dataset.host)) proxies[input.dataset.host] = url;
+        else delete proxies[input.dataset.host];
+      });
+    });
+    web.querySelectorAll("[data-web-proxy-clear]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        proxies[btn.dataset.webProxyClear] = "";
+        removed.add(btn.dataset.webProxyClear);
+        web.requestSubmit();
+      });
+    });
+    autosave(web, async () => {
+      const machines = [...web.querySelectorAll('input[name="web_machine"]:checked')].map((el) => Number(el.value));
+      const picked = Object.fromEntries(Object.entries(proxies).filter(([id]) => machines.includes(Number(id))));
+      await api("/settings/web", "POST", { machines, proxies: picked });
+      await api("/settings/web/detect", "POST", {}).catch(() => {});
+      reload();
+      return "Saved.";
     });
     const detect = web.querySelector("[data-web-detect]");
     detect.addEventListener("click", async () => {
@@ -243,22 +282,19 @@
     };
     cleanup.querySelectorAll("[data-cleanup-toggle]").forEach((el) => el.addEventListener("change", sync));
     sync();
-    cleanup.addEventListener("submit", (event) => {
-      event.preventDefault();
-      run(cleanup, cleanup.querySelector("[data-cleanup-status]"), async () => {
-        const value = Math.max(1, Math.round(Number(f.archive_value.value) || 0));
-        const hours = f.archive_on.checked ? value * (f.archive_unit.value === "days" ? 24 : 1) : 0;
-        const days = f.delete_on.checked ? Math.max(1, Math.round(Number(f.delete_days.value) || 0)) : 0;
-        if (hours > 8760) throw new Error("Auto-archive can wait at most a year.");
-        if (days > 3650) throw new Error("Auto-delete can wait at most ten years.");
-        await api("/settings/cleanup", "POST", {
-          archive_hours: hours,
-          archive_chats: f.archive_chats.checked,
-          archive_projects: f.archive_projects.checked,
-          delete_days: days,
-        });
-        return hours || days ? "Saved. Cleanup runs every few minutes." : "Saved. Nothing is archived or deleted automatically.";
+    autosave(cleanup, async () => {
+      const value = Math.max(1, Math.round(Number(f.archive_value.value) || 0));
+      const hours = f.archive_on.checked ? value * (f.archive_unit.value === "days" ? 24 : 1) : 0;
+      const days = f.delete_on.checked ? Math.max(1, Math.round(Number(f.delete_days.value) || 0)) : 0;
+      if (hours > 8760) throw new Error("Auto-archive can wait at most a year.");
+      if (days > 3650) throw new Error("Auto-delete can wait at most ten years.");
+      await api("/settings/cleanup", "POST", {
+        archive_hours: hours,
+        archive_chats: f.archive_chats.checked,
+        archive_projects: f.archive_projects.checked,
+        delete_days: days,
       });
+      return hours || days ? "Saved. Cleanup runs every few minutes." : "Saved. Nothing is archived or deleted automatically.";
     });
   }
 

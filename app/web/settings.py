@@ -51,13 +51,23 @@ async def web_set(request: Request):
         return err
     raw = await _json_object(request)
     ids = raw.get("machines")
-    if set(raw) != {"machines"} or not isinstance(ids, list) or len(ids) > 500 or any(type(i) is not int for i in ids):
+    if not {"machines"} <= set(raw) <= {"machines", "proxies"} or not isinstance(ids, list) or len(ids) > 500 \
+            or any(type(i) is not int for i in ids):
         raise HTTPException(422, "machines must be a list of machine ids")
-    return JSONResponse(await asyncio.to_thread(_save_web, user["id"], ids), headers={"Cache-Control": "no-store"})
+    proxies = raw.get("proxies", {})
+    if not isinstance(proxies, dict) or len(proxies) > 500 or any(
+        not (k.isascii() and k.isdigit()) or len(k) > 18 or not isinstance(v, str) or len(v) > egress.PROXY_MAX for k, v in proxies.items()
+    ):
+        raise HTTPException(422, "proxies must map machine ids to proxy URLs")
+    try:
+        saved = await asyncio.to_thread(_save_web, user["id"], ids, {int(k): v for k, v in proxies.items()})
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
 
 
-def _save_web(user_id: int, ids: list[int]) -> dict:
-    egress.save(user_id, ids)
+def _save_web(user_id: int, ids: list[int], proxies: dict[int, str]) -> dict:
+    egress.save(user_id, ids, proxies)
     return egress.overview(user_id)
 
 

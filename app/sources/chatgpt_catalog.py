@@ -13,6 +13,7 @@ from .. import model_caps
 from .base import EFFORTS
 
 CHATGPT_MODELS = [
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-6-astra",
@@ -40,10 +41,10 @@ _models_cache: tuple[float, list[str]] | None = None
 # slug -> (supported_reasoning_levels, default_reasoning_level) in Fuse's level
 # names. Codex-only levels (ultra) are left out.
 _levels: dict[str, tuple[tuple[str, ...], str]] = {}
-# slug -> context window Codex uses (context_window, else max_context_window;
-# the larger max_context_window is only an opt-in ceiling). Seeded from Codex's
-# models.json until the live catalog is read.
-_windows: dict[str, int] = {**{slug: 272_000 for slug in CHATGPT_MODELS}, "gpt-6.1-terra": 500_000, "gpt-6.2-sol": 500_000}
+# slug -> context window: the catalog's max_context_window (the ceiling Codex
+# opts into with model_context_window), else its default context_window.
+# Seeded from Codex's models.json until the live catalog is read.
+_windows: dict[str, int] = {slug: 872_000 for slug in CHATGPT_MODELS}
 # Responses Lite rows: Codex sends reasoning.context=all_turns so replayed
 # reasoning of earlier turns is rendered, not only the current turn's.
 _all_turns: set[str] = set()
@@ -103,7 +104,7 @@ def parse_catalog_payload(data) -> list[str]:
         inputs = row.get("input_modalities")
         if isinstance(inputs, list):
             model_caps.remember("chatgpt", slug, "image" in inputs)
-        window = row.get("context_window") or row.get("max_context_window")
+        window = row.get("max_context_window") or row.get("context_window")
         if isinstance(window, int) and window > 0:
             _windows[slug] = window
         _all_turns.discard(slug)

@@ -45,10 +45,19 @@ void tls_close(struct tls *t);
  * job's cancel flag is noticed within 250 ms. Resumes a session the server
  * offered on an earlier op to the same host, address and port, never the
  * session loop's. Negative results: */
-enum { TLS_EOF = 0, TLS_FAIL = -1, TLS_TIMEOUT = -2, TLS_CANCELLED = -3, TLS_HANDSHAKE = -4 };
+enum { TLS_EOF = 0, TLS_FAIL = -1, TLS_TIMEOUT = -2, TLS_CANCELLED = -3, TLS_HANDSHAKE = -4, TLS_PROXY = -5 };
+/* A SOCKS5 proxy (RFC 1928) the pinned connection goes through: connect to
+ * sa, then CONNECT to the pinned address, never a name. A non-empty user
+ * logs in with RFC 1929 user/password (each at most 255 bytes). Any failure
+ * reaching or talking to it is TLS_PROXY. */
+struct socks {
+    const struct sockaddr *sa;
+    socklen_t len;
+    const char *user, *pass;
+};
 struct job;
 int tls_connect_ip(struct tls *t, const char *host, const struct sockaddr *sa, socklen_t len,
-                   int64_t deadline, struct job *job);
+                   const struct socks *proxy, int64_t deadline, struct job *job);
 int tls_write_job(struct tls *t, const void *buf, size_t n, int64_t deadline, struct job *job);
 /* Bytes read (> 0), TLS_EOF, or a negative result above. */
 int tls_read_job(struct tls *t, void *buf, size_t n, int64_t deadline, struct job *job);
