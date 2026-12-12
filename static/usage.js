@@ -208,10 +208,12 @@
   $("[data-rates-toggle]")?.addEventListener("click", () => {
     state.ratesOpen = !state.ratesOpen;
     const btn = $("[data-rates-toggle]");
-    const drawer = $("[data-facts]");
+    const wrap = $("[data-rates-wrap]");
     btn.setAttribute("aria-expanded", state.ratesOpen ? "true" : "false");
     btn.classList.toggle("on", state.ratesOpen);
-    drawer.hidden = !state.ratesOpen;
+    wrap.classList.toggle("is-open", state.ratesOpen);
+    wrap.toggleAttribute("inert", !state.ratesOpen);
+    wrap.setAttribute("aria-hidden", state.ratesOpen ? "false" : "true");
   });
   $("[data-sort-bar]")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-sort]");
@@ -585,9 +587,12 @@
       .join("");
     const toggle = $("[data-rates-toggle]");
     toggle.hidden = !facts.length;
-    const drawer = $("[data-facts]");
-    drawer.innerHTML = facts.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls || ""}">${esc(v)}</dd></div>`).join("");
-    drawer.hidden = !state.ratesOpen || !facts.length;
+    const wrap = $("[data-rates-wrap]");
+    $("[data-facts]").innerHTML = facts.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls || ""}">${esc(v)}</dd></div>`).join("");
+    const openRates = state.ratesOpen && facts.length > 0;
+    wrap.classList.toggle("is-open", openRates);
+    wrap.toggleAttribute("inert", !openRates);
+    wrap.setAttribute("aria-hidden", openRates ? "false" : "true");
   }
 
   /* —— Breakdown rows (proportional bars + inline drawers) —— */
@@ -736,10 +741,10 @@
             <span class="uz-bd-num uz-bd-cost">${costCell(r)}</span>
             <svg class="uz-bd-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          <div class="uz-bd-exp" id="uz-detail-${i}"${isOpen ? "" : " hidden"}>
+          <div class="uz-bd-exp-wrap" id="uz-detail-${i}"${isOpen ? "" : ' aria-hidden="true" inert'}><div class="uz-bd-exp-inner"><div class="uz-bd-exp">
             <dl>${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd${Array.isArray(v) ? ` title="${esc(v[1])}"` : ""}>${esc(Array.isArray(v) ? v[0] : v)}</dd></div>`).join("")}</dl>
             ${d.extra || ""}${d.action ? `<div class="uz-bd-actions">${d.action}</div>` : ""}
-          </div>
+          </div></div></div>
         </li>`;
       })
       .join("");
@@ -754,8 +759,10 @@
     isOpen ? open.add(t.dataset.row) : open.delete(t.dataset.row);
     t.setAttribute("aria-expanded", isOpen ? "true" : "false");
     const li = t.closest(".uz-bd-item");
+    const wrap = li.querySelector(".uz-bd-exp-wrap");
     li.classList.toggle("is-open", isOpen);
-    li.querySelector(".uz-bd-exp").hidden = !isOpen;
+    wrap.toggleAttribute("inert", !isOpen);
+    wrap.setAttribute("aria-hidden", isOpen ? "false" : "true");
   });
   $("[data-rows-more]").addEventListener("click", () => {
     state.all = !state.all;

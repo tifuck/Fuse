@@ -131,6 +131,110 @@
 
 :where(html:not(.is-chat-root)) .settings-shell .app-rail { position: relative; }
 :where(html:not(.is-chat-root)) .settings-shell .chat-history-backdrop { display: none; }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a { display: flex; align-items: center; gap: 0.65rem; white-space: nowrap; }
+.app-rail-icon { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a > span { overflow: hidden; text-overflow: ellipsis; }
+
+/* Between a phone and a wide window the rail is a strip of icons, so pages
+   keep their width. Pointing at it or tabbing into it opens it over the page. */
+@media (min-width: 801px) and (max-width: 1279px) {
+  :where(html:not(.is-chat-root)) .settings-shell,
+  :where(html:not(.is-chat-root)) .settings-shell.history-collapsed { grid-template-columns: 3.5rem minmax(0, 1fr); }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail,
+  :where(html:not(.is-chat-root)) .settings-shell.history-collapsed .app-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    width: 3.5rem;
+    overflow: hidden;
+    transition: width var(--dur-2, 160ms) ease, box-shadow var(--dur-2, 160ms) ease;
+  }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail:is(:hover, :focus-within) {
+    width: min(17rem, 100vw - 4rem);
+    box-shadow: var(--shadow-pop);
+    transition-delay: 120ms;
+  }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail > * { width: min(17rem, 100vw - 4rem); flex-shrink: 0; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail > .app-rail-nav { flex-shrink: 1; overflow-x: hidden; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail:not(:hover, :focus-within) :is(.app-rail-label, .chat-brand, .chat-history-collapse, .user-dock-copy, .user-dock-caret, .app-rail-nav a > span) { opacity: 0; }
+  :where(html:not(.is-chat-root)) .settings-shell :is(.chat-history-resize, .chat-history-collapse, .settings-bar .chat-history-toggle) { display: none; }
+}
+
+/* Settings: one page under a search box that stays in view, with the
+   sections' links beside it. Search hides what does not match. */
+:where(html:not(.is-chat-root)) .set-find {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin: 0 0 0.1rem;
+  padding: 0.5rem 0 0.6rem;
+  background: var(--ink);
+}
+:where(html:not(.is-chat-root)) .set-search {
+  position: relative;
+  flex: 1 1 22rem;
+  display: flex;
+  align-items: center;
+  max-width: 40rem;
+}
+:where(html:not(.is-chat-root)) .set-search svg {
+  position: absolute;
+  left: 0.75rem;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: var(--mute);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+html body.is-settings .settings-shell .set-search input[type="search"] { width: 100%; max-width: none; min-height: 2.6rem; padding-left: 2.3rem; padding-right: 2.5rem; font-size: var(--fs-base); }
+:where(html:not(.is-chat-root)) .set-search kbd {
+  position: absolute;
+  right: 0.6rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--mute);
+  font: 0.72rem/1.5 var(--mono);
+  pointer-events: none;
+}
+:where(html:not(.is-chat-root)) .set-search:focus-within kbd { display: none; }
+:where(html:not(.is-chat-root)) .set-jump { display: flex; flex-wrap: wrap; gap: 0.15rem 0.35rem; }
+:where(html:not(.is-chat-root)) .set-jump a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.85rem;
+  padding: 0 0.55rem;
+  border-radius: var(--radius-sm);
+  color: var(--mute);
+  text-decoration: none;
+  font-size: var(--fs-sm);
+}
+:where(html:not(.is-chat-root)) .set-jump a:hover { color: var(--mist); background: var(--raise); }
+:where(html:not(.is-chat-root)) .set-jump a[hidden] { display: none; }
+:where(html:not(.is-chat-root)) .set-page :is(.set, .is-hit) { scroll-margin-top: 7rem; }
+.set-empty { margin: 1rem 0; color: var(--mute); font-size: var(--fs-md); }
+.set-empty[hidden] { display: none; }
+::highlight(set-hit) { background: color-mix(in srgb, var(--brass) 35%, transparent); color: var(--mist); }
+.set-hit-note { display: block; margin-top: 0.3rem; color: var(--brass); font-size: var(--fs-sm); }
+:where(html:not(.is-chat-root)) .set.is-unmatched { display: none; }
+:where(html:not(.is-chat-root)) .set.is-filtering :is(.set-row, .set-secret, .ap-switch, .ap-section, .set-foot, .set-note, .set-secrets-head, .set-head .set-more):not(.is-hit) { display: none; }
+:where(html:not(.is-chat-root)) .set.is-filtering .ap-section.is-hit:not(:has(.ap-switch)) .ap-body > *,
+:where(html:not(.is-chat-root)) .set.is-filtering .ap-section.is-hit .ap-switch.is-hit { display: revert-layer; }
+.set-more { margin-top: 0.3rem; color: var(--mute); font-size: var(--fs-md); }
+.set-more > summary { width: fit-content; cursor: pointer; color: var(--mist); font-size: var(--fs-sm); }
+.set-more > p { margin: 0.4rem 0 0; }
+/* Switches read as one control: the switch, then what it does. */
+:where(html:not(.is-chat-root)) .set-switch { display: inline-flex; align-items: center; gap: 0.6rem; }
+:where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(12rem, 19rem) minmax(0, 46rem); column-gap: 2rem; }
+@container page (max-width: 40rem) {
+  :where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(0, 1fr); }
+}
 
 :where(html:not(.is-chat-root)) .settings-jump {
   display: flex;

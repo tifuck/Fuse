@@ -254,7 +254,7 @@ textarea { min-height: 8rem; resize: vertical; }
 :where(html:not(.is-chat-root)) :is(.interval, .or-seg) button:hover { color: var(--mist); }
 :where(html:not(.is-chat-root)) :is(.interval, .or-seg) button.on { background: var(--raise); color: var(--mist); }
 /* Switches: a pill over a real checkbox. */
-:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]) {
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"]) {
   position: relative;
   flex: 0 0 auto;
   width: 2.1rem;
@@ -268,7 +268,7 @@ textarea { min-height: 8rem; resize: vertical; }
   cursor: pointer;
   transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease;
 }
-:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"])::after {
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"])::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -280,10 +280,10 @@ textarea { min-height: 8rem; resize: vertical; }
   transform: translateY(-50%);
   transition: transform var(--dur-1) var(--ease-snap);
 }
-:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):checked { border-color: var(--brass); background: var(--brass); }
-:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):checked::after { background: var(--on-brass, var(--ink)); transform: translate(0.88rem, -50%); }
-:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; box-shadow: none; }
-:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"]):disabled { opacity: 0.5; cursor: default; }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"]):checked { border-color: var(--brass); background: var(--brass); }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"]):checked::after { background: var(--on-brass, var(--ink)); transform: translate(0.88rem, -50%); }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; box-shadow: none; }
+:where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"]):disabled { opacity: 0.5; cursor: default; }
 /* Icon buttons: one square, quiet until pointed at. */
 .modal-x,
 :where(html:not(.is-chat-root)) :is(.fp-back, .fp-close, .fuse-toast-x, .skills-lib-x, .skills-lib-back, .hosts-ibtn, .proj-more) {
@@ -338,6 +338,6 @@ textarea { min-height: 8rem; resize: vertical; }
 }
 :where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log)[open] > summary::before { transform: rotate(45deg); }
 @media (prefers-reduced-motion: reduce) {
-  :where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"])::after,
+  :where(html:not(.is-chat-root)) :is(.or-switch input, .or-toggle input, .ap-switch input[type="checkbox"], .set-switch input[type="checkbox"])::after,
   :where(html:not(.is-chat-root)) :is(.sources-how, .provider-models, .uz-facts-box, .uz-log) > summary::before { transition: none; }
 }

@@ -620,11 +620,10 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
 }
 .uz-mix-strip .uz-mixbar { margin: 0; height: 0.4rem; }
 .uz-mix-strip .uz-mixbar span { transform-origin: left center; animation: uz-bar-grow 360ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.uz-mix-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
+.uz-mix-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin-top: 0.5rem; }
 .uz-mix-inline { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; color: var(--uz-sub); font-size: var(--fs-xs); }
 .uz-mix-inline > span { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
 .uz-mix-inline b { color: var(--mist); font-weight: 500; }
@@ -639,14 +638,23 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   font-weight: 500;
 }
 .uz-rates-toggle:hover, .uz-rates-toggle.on { border-color: color-mix(in srgb, var(--mist) 35%, var(--line)); color: var(--mist); background: var(--raise); }
+.uz-rates-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms ease;
+}
+.uz-rates-inner { overflow: hidden; min-height: 0; }
+.uz-rates-wrap.is-open { grid-template-rows: 1fr; opacity: 1; }
 .uz-rates-drawer {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
-  gap: 0.45rem 1.25rem;
-  padding: 0.7rem 0.85rem;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 0.55rem 1.15rem;
+  margin-top: 0.4rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   border-radius: var(--radius-md);
   background: var(--uz-track);
-  animation: uz-drawer-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .uz-rates-drawer > div { display: flex; flex-direction: column; gap: 0.08rem; }
 .uz-rates-drawer dt { color: var(--mute); font-size: var(--fs-xs); }
@@ -748,18 +756,27 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 .uz-bd-chev { width: 0.75rem; height: 0.75rem; color: var(--mute); justify-self: end; transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease; }
 .uz-bd-item.is-open .uz-bd-chev { transform: rotate(90deg); color: var(--mist); }
 
+.uz-bd-exp-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms ease;
+}
+.uz-bd-exp-inner { overflow: hidden; min-height: 0; }
+.uz-bd-item.is-open > .uz-bd-exp-wrap { grid-template-rows: 1fr; opacity: 1; }
 .uz-bd-exp {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.7rem 1.5rem;
-  margin: 0.1rem 0 0.85rem 1.05rem;
-  padding: 0.75rem 0.9rem;
+  gap: 0.65rem 1.25rem;
+  margin: 0.15rem 0 0.85rem;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   border-radius: var(--radius-md);
   background: var(--uz-track);
-  animation: uz-drawer-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.uz-bd-exp dl { display: flex; flex-wrap: wrap; gap: 0.55rem 1.6rem; flex: 1 1 20rem; }
+.uz-bd-item:has(> .uz-bd-btn .uz-dot) .uz-bd-exp { margin-left: 1.05rem; }
+.uz-bd-exp dl { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; flex: 1 1 26rem; }
 .uz-bd-exp dt { color: var(--mute); font-size: var(--fs-xs); }
 .uz-bd-exp dd { color: var(--mist); font-size: var(--fs-sm); font-weight: 500; }
 .uz-bd-actions { margin-left: auto; }
@@ -794,7 +811,7 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   .uz-bd-req b { font-weight: 500; color: var(--uz-sub); }
   .uz-m-lbl { display: inline !important; }
   .uz-bd-cache { grid-column: 2 / 5; grid-row: 3; }
-  .uz-bd-exp { margin-left: 0; }
+  .uz-bd-item:has(> .uz-bd-btn .uz-dot) .uz-bd-exp { margin-left: 0; }
 }
 @container page (max-width: 48rem) {
   .uz-dash .uz-pair { grid-template-columns: minmax(0, 1fr); }

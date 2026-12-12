@@ -356,7 +356,7 @@
     return `${ratioText(vRatio)} ${base.label} for ${ratioText(pRatio)} price`;
   }
 
-  function rowDrawer(t, base) {
+  function rowDrawer(t, base, open) {
     const keys = windowKeys(t);
     const wins = Object.entries(t.windows || {});
     const winItems = keys.map((k) => {
@@ -405,10 +405,10 @@
       if (adminBits.length) extra.push(`<span class="pl-exp-admin">${esc(adminBits.join(" · "))}</span>`);
     }
 
-    return `<div class="pl-exp" id="pl-exp-${t.plan_id}">
+    return `<div class="pl-exp-wrap" id="pl-exp-${t.plan_id}"${open ? "" : ' aria-hidden="true" inert'}><div class="pl-exp-inner"><div class="pl-exp">
       ${winItems ? `<div class="pl-exp-wins">${winItems}</div>` : ""}
       ${extra.length ? `<div class="pl-exp-meta">${extra.join("")}</div>` : ""}
-    </div>`;
+    </div></div></div>`;
   }
 
   function planRow(t, top, { showProvider, isLeader, base }) {
@@ -472,7 +472,7 @@
         <div class="pl-item-mult">${badge}</div>
         <svg class="pl-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-      ${open ? rowDrawer(t, base) : ""}
+      ${rowDrawer(t, base, open)}
     </li>`;
   }
 
@@ -612,7 +612,7 @@
     const picked = p.confirmed ? p.plan_id : null;
     const auto = p.detected ? `Automatic (detected “${p.detected}”)` : "Automatic";
     const price = p.price_source === "own" && num(p.price_usd) !== null ? String(p.price_usd) : "";
-    return `<form class="pl-edit" id="pl-edit-${a.id}" data-pl-form="${a.id}"${state.editing === a.id ? "" : " hidden"}>
+    return `<div class="pl-edit-wrap${state.editing === a.id ? " is-open" : ""}" id="pl-edit-${a.id}"${state.editing === a.id ? "" : ' aria-hidden="true" inert'}><div class="pl-edit-inner"><form class="pl-edit" data-pl-form="${a.id}">
       <label>Plan<select name="plan_id"><option value="">${esc(auto)}</option>${plans
         .map((c) => `<option value="${c.id}"${c.id === picked ? " selected" : ""}>${esc(c.label)} · ${perMonth(c.monthly_usd)}</option>`)
         .join("")}</select></label>
@@ -624,7 +624,7 @@
       <label class="check"><input type="checkbox" name="fuse_only"${a.fuse_only ? " checked" : ""}>Used only through Fuse</label>
       <p class="pl-msg" role="alert" data-pl-msg></p>
       <div class="pl-actions"><button type="submit" class="btn sm">Save</button><button type="button" class="btn ghost sm" data-pl-cancel="${a.id}">Cancel</button></div>
-    </form>`;
+    </form></div></div>`;
   }
   function accountRow(a) {
     const m = a.month;
@@ -680,11 +680,14 @@
     });
   }
   function toggleEdit(id, show) {
-    const form = root.querySelector(`[data-pl-form="${id}"]`);
+    const wrap = root.querySelector(`#pl-edit-${id}`);
+    const form = wrap?.querySelector(`[data-pl-form="${id}"]`);
     const btn = root.querySelector(`.pl-acct-actions [data-pl-edit="${id}"]`);
-    if (!form) return;
-    show = show ?? form.hidden;
-    form.hidden = !show;
+    if (!wrap || !form) return;
+    show = show ?? !wrap.classList.contains("is-open");
+    wrap.classList.toggle("is-open", show);
+    wrap.toggleAttribute("inert", !show);
+    wrap.setAttribute("aria-hidden", show ? "false" : "true");
     btn?.setAttribute("aria-expanded", show ? "true" : "false");
     state.editing = show ? id : 0;
     if (show) form.querySelector("select").focus();
@@ -1373,9 +1376,16 @@
       renderCompare();
     } else if (ds.plExpand) {
       const id = Number(ds.plExpand);
-      state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id);
-      renderCompare();
-      $(`[data-pl-expand="${id}"]`)?.focus({ preventScroll: true });
+      const isOpen = !state.expanded.has(id);
+      isOpen ? state.expanded.add(id) : state.expanded.delete(id);
+      const li = b.closest(".pl-item");
+      const wrap = li?.querySelector(".pl-exp-wrap");
+      b.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      li?.classList.toggle("is-open", isOpen);
+      if (wrap) {
+        wrap.toggleAttribute("inert", !isOpen);
+        wrap.setAttribute("aria-hidden", isOpen ? "false" : "true");
+      }
     } else if (ds.plOpen) {
       const id = Number(ds.plOpen);
       id === state.account ? closeDetail() : openDetail(id);
