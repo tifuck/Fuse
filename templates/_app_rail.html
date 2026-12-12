@@ -10,6 +10,10 @@
     </button>
   </div>
   <nav class="app-rail-nav" aria-label="Pages">
+    <a class="app-rail-chat" href="/chat" title="Back to chat">
+      <svg class="app-rail-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav.nav_icons['/chat'] }}"/></svg>
+      <span>Back to chat</span>
+    </a>
     {{ nav.nav_links(path, user, "app-rail-label", icons=true) }}
   </nav>
   <div class="chat-history-footer">

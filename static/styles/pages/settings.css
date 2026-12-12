@@ -134,6 +134,18 @@
 :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a { display: flex; align-items: center; gap: 0.65rem; white-space: nowrap; }
 .app-rail-icon { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a > span { overflow: hidden; text-overflow: ellipsis; }
+/* Direct escape hatch back to Chat, pinned at the top of the rail at every desktop width. */
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a.app-rail-chat {
+  margin-bottom: 0.4rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--line);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  color: var(--mist);
+  font-weight: 500;
+}
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a.app-rail-chat .app-rail-icon { color: var(--brass); }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-chat + .app-rail-label { margin-top: 0.45rem; }
 
 /* Between a phone and a wide window the rail is a strip of icons, so pages
    keep their width. Pointing at it or tabbing into it opens it over the page. */
@@ -158,6 +170,255 @@
   :where(html:not(.is-chat-root)) .settings-shell .app-rail > .app-rail-nav { flex-shrink: 1; overflow-x: hidden; }
   :where(html:not(.is-chat-root)) .settings-shell .app-rail:not(:hover, :focus-within) :is(.app-rail-label, .chat-brand, .chat-history-collapse, .user-dock-copy, .user-dock-caret, .app-rail-nav a > span) { opacity: 0; }
   :where(html:not(.is-chat-root)) .settings-shell :is(.chat-history-resize, .chat-history-collapse, .settings-bar .chat-history-toggle) { display: none; }
+}
+
+/* Phones: five-slot bottom bar + searchable sheet of every page.
+   Wider than 800px the side rail handles navigation instead. */
+:where(html:not(.is-chat-root)) .app-dock,
+:where(html:not(.is-chat-root)) .nav-sheet,
+:where(html:not(.is-chat-root)) .nav-sheet-scrim { display: none; }
+
+@keyframes nav-sheet-rise {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (max-width: 800px) {
+  :where(html:not(.is-chat-root)) .settings-bar .chat-history-toggle { display: none; }
+  :where(html:not(.is-chat-root)) .settings-bar.chat-bar { padding-inline: 1rem; }
+  :where(html:not(.is-chat-root)) .settings-scroll { padding-bottom: 1.5rem; }
+
+  :where(html:not(.is-chat-root)) .app-dock {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    flex-shrink: 0;
+    z-index: 8;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    padding: 0.25rem 0.25rem calc(0.25rem + var(--safe-bottom));
+  }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    min-width: 0;
+    min-height: 3.1rem;
+    padding: 0.3rem 0.15rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--mute);
+    font-family: inherit;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.15;
+    text-decoration: none;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button) svg {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.55;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button) span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button).on { color: var(--brass); }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button):active { background: var(--raise); }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+  :where(html:not(.is-chat-root)) .nav-sheet-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: rgba(0, 0, 0, 0.58);
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-scrim[hidden] { display: none; }
+
+  :where(html:not(.is-chat-root)) .nav-sheet {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 21;
+    max-height: 82dvh;
+    border-top: 1px solid var(--line);
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: var(--panel);
+    box-shadow: var(--shadow-pop);
+    padding-bottom: var(--safe-bottom);
+    animation: nav-sheet-rise var(--dur-2, 180ms) var(--ease-glide, ease-out);
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet[hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    :where(html:not(.is-chat-root)) .nav-sheet { animation: none; }
+  }
+
+  :where(html:not(.is-chat-root)) .nav-sheet-handle {
+    display: flex;
+    justify-content: center;
+    padding: 0.55rem 0 0.25rem;
+    flex-shrink: 0;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-handle span {
+    width: 2.25rem;
+    height: 0.22rem;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--mute) 45%, transparent);
+  }
+
+  :where(html:not(.is-chat-root)) .nav-sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.9rem 0.7rem;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-search {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-search svg {
+    position: absolute;
+    left: 0.75rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: var(--mute);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    pointer-events: none;
+  }
+  html body.is-settings .settings-shell .nav-sheet-search input[type="search"] {
+    width: 100%;
+    max-width: none;
+    min-height: 2.65rem;
+    padding-left: 2.3rem;
+    padding-right: 0.75rem;
+    font-size: var(--fs-base);
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-close {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--mute);
+    cursor: pointer;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-close:active { background: var(--raise); color: var(--mist); }
+
+  :where(html:not(.is-chat-root)) .nav-sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.75rem 0.9rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.95rem;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-group[hidden] { display: none; }
+  :where(html:not(.is-chat-root)) .nav-sheet-label {
+    margin: 0 0 0.45rem;
+    color: var(--mute);
+    font-size: var(--fs-xs, 0.72rem);
+    font-weight: 500;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--ink);
+    color: var(--mist);
+    font-size: var(--fs-sm);
+    text-decoration: none;
+    touch-action: manipulation;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile[hidden] { display: none; }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile svg {
+    flex: none;
+    width: 1.05rem;
+    height: 1.05rem;
+    fill: none;
+    stroke: var(--mute);
+    stroke-width: 1.55;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile.on {
+    border-color: color-mix(in srgb, var(--brass) 55%, var(--line));
+    background: color-mix(in srgb, var(--brass) 12%, var(--ink));
+    color: var(--mist);
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile.on svg { stroke: var(--brass); }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile:active { background: var(--raise); }
+  :where(html:not(.is-chat-root)) .nav-sheet-tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+  :where(html:not(.is-chat-root)) .nav-sheet-empty { margin: 0.5rem 0; color: var(--mute); font-size: var(--fs-md); }
+  :where(html:not(.is-chat-root)) .nav-sheet-empty[hidden] { display: none; }
+
+  :where(html:not(.is-chat-root)) .nav-sheet-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-shrink: 0;
+    padding: 0.65rem 0.9rem;
+    border-top: 1px solid var(--line);
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-who {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-email {
+    color: var(--mute);
+    font-size: var(--fs-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :where(html:not(.is-chat-root)) .nav-sheet-foot form { margin: 0; flex-shrink: 0; }
 }
 
 /* Settings: one page under a search box that stays in view, with the

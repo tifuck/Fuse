@@ -182,12 +182,7 @@
     gap: 0.4rem;
     flex-wrap: nowrap;
   }
-  :where(html:not(.is-chat-root)) .settings-bar .chat-history-toggle {
-    display: inline-flex !important;
-    flex: 0 0 auto;
-    min-width: 44px;
-    min-height: 44px;
-  }
+  :where(html:not(.is-chat-root)) .settings-bar .chat-history-toggle { display: none; }
   /* The chat bar's mobile line-break pseudo would push the title off-screen here. */
   :where(html:not(.is-chat-root)) .settings-bar.chat-bar::after { content: none; }
   :where(html:not(.is-chat-root)) .settings-bar .chat-bar-title {

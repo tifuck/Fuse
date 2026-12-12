@@ -99,6 +99,15 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .app-rail-nav a:hover { background: var(--dk-hover); }
   & .settings-shell .app-rail-nav a.on { background: var(--dk-sel); }
   & .settings-shell .app-rail-nav a:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
+  & .settings-shell .app-rail-nav a.app-rail-chat { border-bottom-color: var(--dk-card-line); }
+  & .settings-shell .app-rail-nav a.app-rail-chat .app-rail-icon { color: var(--dk-link); }
+  & .app-dock { background: var(--dk-side); border-top-color: var(--dk-card-line); }
+  & .app-dock :is(a, button).on { color: var(--dk-link); }
+  & .nav-sheet { background: var(--dk-card); border-top-color: var(--dk-card-line); border-radius: 14px 14px 0 0; }
+  & .nav-sheet-head, & .nav-sheet-foot { border-color: var(--dk-card-line); }
+  & .nav-sheet-tile { background: var(--dk-side); border-color: var(--dk-card-line); border-radius: var(--dk-ctl-r); }
+  & .nav-sheet-tile.on { background: var(--dk-sel); border-color: color-mix(in srgb, var(--dk-link) 55%, var(--dk-card-line)); }
+  & .nav-sheet-tile.on svg { stroke: var(--dk-link); }
   & .user-dock-menu { border: 1px solid var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); box-shadow: var(--dk-pop-shadow); }
   & .user-dock-menu :is(a, button) { border-radius: var(--dk-ctl-r); }
 

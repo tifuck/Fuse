@@ -684,7 +684,10 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     const was = shell.classList.contains("is-history");
     shell.classList.toggle("is-history", next);
     document.body.classList.toggle("is-nav", next && mobile.matches);
-    if (next && !was && mobile.matches) FuseBack.open("settings-rail", () => setDrawer(false));
+    if (next && !was && mobile.matches) {
+      FuseBack.open("settings-rail", () => setDrawer(false));
+      rail.querySelector(".app-rail-nav a.on")?.scrollIntoView({ block: "center" });
+    }
     else if (!next && was) FuseBack.drop("settings-rail");
     sync();
   }
@@ -699,9 +702,81 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       }
     });
   });
+  const sheet = shell.querySelector("[data-nav-sheet]");
+  const sheetScrim = shell.querySelector("[data-nav-sheet-scrim]");
+  const sheetToggle = shell.querySelector("[data-nav-sheet-toggle]");
+  const sheetFilter = shell.querySelector("[data-nav-sheet-filter]");
+  const sheetEmpty = shell.querySelector("[data-nav-sheet-empty]");
+  const sheetGroups = sheet ? Array.from(sheet.querySelectorAll("[data-nav-group]")) : [];
+  const sheetTiles = sheet ? Array.from(sheet.querySelectorAll("[data-nav-tile]")) : [];
+  const sheetBg = shell.querySelectorAll(".settings-bar, .settings-scroll");
+
+  function filterSheet() {
+    if (!sheetFilter) return;
+    const words = sheetFilter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let any = false;
+    sheetGroups.forEach((group) => {
+      let groupHas = false;
+      group.querySelectorAll("[data-nav-tile]").forEach((tile) => {
+        const hay = tile.dataset.navHay || "";
+        const hit = words.every((w) => hay.includes(w));
+        tile.hidden = !hit;
+        if (hit) groupHas = true;
+      });
+      group.hidden = !groupHas;
+      if (groupHas) any = true;
+    });
+    if (sheetEmpty) sheetEmpty.hidden = any;
+  }
+
+  function setSheet(open) {
+    if (!sheet) return;
+    const next = Boolean(open) && mobile.matches;
+    const was = !sheet.hidden;
+    if (next === was) return;
+    sheet.hidden = !next;
+    if (sheetScrim) sheetScrim.hidden = !next;
+    if (sheetToggle) sheetToggle.setAttribute("aria-expanded", next ? "true" : "false");
+    sheetBg.forEach((el) => { el.inert = next; });
+    if (next) {
+      FuseBack.open("nav-sheet", () => setSheet(false));
+      sheet.querySelector(".nav-sheet-tile.on")?.scrollIntoView({ block: "nearest" });
+    } else {
+      FuseBack.drop("nav-sheet");
+      if (sheetFilter && sheetFilter.value) {
+        sheetFilter.value = "";
+        filterSheet();
+      }
+      if (was && mobile.matches) sheetToggle?.focus();
+    }
+  }
+
+  sheetToggle?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setSheet(sheet?.hidden);
+  });
+  sheetScrim?.addEventListener("click", () => setSheet(false));
+  shell.querySelector("[data-nav-sheet-close]")?.addEventListener("click", () => setSheet(false));
+  sheetFilter?.addEventListener("input", filterSheet);
+  sheetFilter?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (sheetFilter.value) { sheetFilter.value = ""; filterSheet(); }
+      else setSheet(false);
+    } else if (event.key === "Enter") {
+      const first = sheetTiles.find((t) => !t.hidden);
+      if (first) { event.preventDefault(); first.click(); }
+    }
+  });
   if (scrim) scrim.addEventListener("click", () => setDrawer(false));
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (sheet && !sheet.hidden) {
+      event.stopPropagation();
+      setSheet(false);
+      return;
+    }
     if (mobile.matches && shell.classList.contains("is-history")) {
       event.stopPropagation();
       setDrawer(false);
@@ -709,6 +784,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   });
   mobile.addEventListener("change", () => {
     setDrawer(false);
+    setSheet(false);
     shell.classList.remove("history-collapsed");
     sync();
   });
