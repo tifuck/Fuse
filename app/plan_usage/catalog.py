@@ -65,6 +65,13 @@ SEED = (
     ("antigravity", "pro", "Google AI Pro", ["google ai pro"], 19.99, {}),
     ("antigravity", "ultra_5x", "Google AI Ultra 5x", [], 99.99, {}),
     ("antigravity", "ultra_20x", "Google AI Ultra 20x", [], 199.99, {}),
+    # x.ai reports its CLI tier display name (subscription_tier_display): both
+    # current (Super/Ultra) and legacy SuperGrok names are aliased.
+    ("grok", "lite", "SuperGrok Lite", ["supergrok lite", "lite"], 10, {}),
+    ("grok", "supergrok", "SuperGrok", ["supergrok", "premium"], 30, {}),
+    ("grok", "super", "Super", ["super", "supergrok plus"], 100, {}),
+    ("grok", "ultra", "Ultra", ["ultra", "supergrok ultra"], 200, {}),
+    ("grok", "heavy", "SuperGrok Heavy", ["supergrok heavy", "heavy"], 300, {}),
 )
 
 

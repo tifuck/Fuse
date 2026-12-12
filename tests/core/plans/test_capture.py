@@ -75,3 +75,12 @@ def test_an_open_period_maps_to_a_plan_once_the_catalog_knows_its_name(fresh_db)
     period = db.fetchone("SELECT * FROM credential_plans WHERE credential_id=?", (cred,))
     plan = db.fetchone("SELECT tier FROM sub_plans WHERE id=?", (period["plan_id"],))
     assert period["detected"] == "max_5x" and plan["tier"] == "max"
+
+
+def test_grok_tier_display_names_match_seeded_catalog(fresh_db):
+    catalog.ensure_seed()
+    _, cred = account("grok")
+    read(cred, {"credit_usage_percent": 20.0, "period_type": "WEEK", "tier": "SuperGrok Plus"})
+    period = db.fetchone("SELECT * FROM credential_plans WHERE credential_id=?", (cred,))
+    plan = db.fetchone("SELECT tier, price_micros FROM sub_plans WHERE id=?", (period["plan_id"],))
+    assert period["detected"] == "supergrok plus" and plan["tier"] == "super" and plan["price_micros"] == 100_000_000
