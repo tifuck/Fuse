@@ -644,6 +644,14 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   const scrim = document.querySelector("[data-nav-scrim]");
   if (!shell || !rail || !toggles.length) return;
 
+  // Back to chat returns to the chat this tab last left (chat/boot.js saves
+  // it as the page hides); a tab that never showed one starts a new chat.
+  try {
+    const left = new URL(JSON.parse(sessionStorage.getItem("fuse.chat.resume.v1") || "null")?.url || "/chat", location.origin);
+    const thread = left.pathname === "/chat" && left.searchParams.get("t");
+    if (thread) document.querySelectorAll('a[href="/chat"]').forEach((a) => { a.href = "/chat?t=" + encodeURIComponent(thread); });
+  } catch (_) {}
+
   const mobile = window.matchMedia("(max-width: 800px)");
   const STORE_WIDTH = "fuse.settings.railWidth";
   const WIDTH = { min: 14 * 16, max: 30 * 16, default: 19 * 16 };

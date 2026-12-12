@@ -134,18 +134,29 @@
 :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a { display: flex; align-items: center; gap: 0.65rem; white-space: nowrap; }
 .app-rail-icon { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a > span { overflow: hidden; text-overflow: ellipsis; }
-/* Direct escape hatch back to Chat, pinned at the top of the rail at every desktop width. */
-:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a.app-rail-chat {
-  margin-bottom: 0.4rem;
-  padding-bottom: 0.35rem;
+/* Direct escape hatch back to Chat, sitting in the rail's top row so it aligns with the page bar. */
+:where(html:not(.is-chat-root)) .settings-shell .app-rail .chat-history-head {
+  gap: 0.25rem;
+  padding: 0 0.55rem;
   border-bottom: 1px solid var(--line);
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+}
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-chat {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0.6rem;
+  border-radius: var(--radius-sm);
   color: var(--mist);
   font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
 }
-:where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a.app-rail-chat .app-rail-icon { color: var(--brass); }
-:where(html:not(.is-chat-root)) .settings-shell .app-rail-chat + .app-rail-label { margin-top: 0.45rem; }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-chat > span { overflow: hidden; text-overflow: ellipsis; }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-chat .app-rail-icon { color: var(--brass); }
+:where(html:not(.is-chat-root)) .settings-shell .app-rail-chat:hover { background: var(--raise); }
 
 /* Between a phone and a wide window the rail is a strip of icons, so pages
    keep their width. Pointing at it or tabbing into it opens it over the page. */
@@ -166,9 +177,11 @@
     box-shadow: var(--shadow-pop);
     transition-delay: 120ms;
   }
-  :where(html:not(.is-chat-root)) .settings-shell .app-rail > * { width: min(17rem, 100vw - 4rem); flex-shrink: 0; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail > * { width: 100%; min-width: 0; }
   :where(html:not(.is-chat-root)) .settings-shell .app-rail > .app-rail-nav { flex-shrink: 1; overflow-x: hidden; }
-  :where(html:not(.is-chat-root)) .settings-shell .app-rail:not(:hover, :focus-within) :is(.app-rail-label, .chat-brand, .chat-history-collapse, .user-dock-copy, .user-dock-caret, .app-rail-nav a > span) { opacity: 0; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav > * { flex: none; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail-label { white-space: nowrap; overflow: hidden; }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail:not(:hover, :focus-within) :is(.app-rail-label, .app-rail-chat > span, .chat-history-collapse, .user-dock-copy, .user-dock-caret, .app-rail-nav a > span) { opacity: 0; }
   :where(html:not(.is-chat-root)) .settings-shell :is(.chat-history-resize, .chat-history-collapse, .settings-bar .chat-history-toggle) { display: none; }
 }
 

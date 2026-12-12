@@ -1958,19 +1958,12 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     sidebar.syncHistory();
 
-    const savedHistoryCollapsed = sidebar.historyCollapsedPrefs()["console"];
-
-    S.root.classList.toggle("history-collapsed", typeof savedHistoryCollapsed === "boolean" ? savedHistoryCollapsed : true);
-
-    sidebar.syncHistory();
-
     S.historyToggles.forEach((btn) => {
     btn.addEventListener("click", (event) => {
       event.stopPropagation();
       if (S.historyMobile.matches) sidebar.setHistoryOpen(!S.root.classList.contains("is-history"));
       else {
         S.root.classList.toggle("history-collapsed");
-        sidebar.saveHistoryCollapsed();
         sidebar.syncHistory();
       }
     });
