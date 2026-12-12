@@ -1002,7 +1002,9 @@ def code_thread() -> list[dict]:
     ]
     return [
         user("Lower the retry count on any service whose worst-case wait is over a minute, then run the checks."),
-        reply("Scanning the service configs in one pass.\n\n", run, *calls,
+        reply("Scanning the service configs in one pass.\n\n",
+              ("think", "**Picking the threshold**\nA minute of worst-case wait is timeout × (retries + 1); only configs over that need a change.", 1300),
+              run, *calls,
               "One service was over a minute (`services/a.json`, 30 s × 4 tries); its retries are now 1 and the checks pass.\n\n",
               failed, sh_failed, *sh_calls, read_failed, *read_failed_calls, threw, *threw_calls, caught, *caught_calls, bulk, *bulk_calls, tally, "There are 17 TODOs across the 40 modules.\n\n", bare, *bare_calls,
               "Two files are uncommitted.\n\n", shot, *shot_calls, "The login page renders.", minutes_ago=5, elapsed_s=41),
