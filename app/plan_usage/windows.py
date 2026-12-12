@@ -128,8 +128,8 @@ def normalize(reading: dict) -> list[dict]:
             add(win, "m:" + _slug(win.get("id") or win.get("name") or win.get("label")), _span(win, short))
     if not out and num(reading.get("credit_usage_percent")) is not None:
         start, end = epoch(reading.get("period_start")), epoch(reading.get("period_end"))
-        add({"percent": reading["credit_usage_percent"], "resets_at": reading.get("period_end")}, "plan",
-            end - start if start and end and end > start else None)
+        span = end - start if start and end and end > start else _span({}, _span_key({"label": reading.get("period_type")}))
+        add({"percent": reading["credit_usage_percent"], "resets_at": reading.get("period_end")}, "plan", span)
     return out
 
 

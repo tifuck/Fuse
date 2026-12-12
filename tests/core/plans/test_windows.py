@@ -47,6 +47,13 @@ def test_a_plan_without_windows_reads_as_one_plan_window():
     assert got == [{"k": "plan", "span": 30 * 86400, "pct": 33.3, "reset": _unix(2026, 12, 31)}]
 
 
+def test_plan_window_falls_back_to_period_type_when_bounds_are_missing():
+    week = normalize({"credit_usage_percent": 25.0, "period_type": "WEEK", "period_start": "", "period_end": ""})
+    month = normalize({"credit_usage_percent": 10.0, "period_type": "MONTH"})
+    assert week == [{"k": "plan", "span": 7 * 86400, "pct": 25.0, "reset": None}]
+    assert month == [{"k": "plan", "span": 30 * 86400, "pct": 10.0, "reset": None}]
+
+
 def test_claude_rate_limit_tier_names_max_20x():
     assert detected_plan({"plan_type": "max", "rate_limit_tier": "default_claude_max_20x"}) == "max_20x"
     assert detected_plan({"plan_type": "Pro"}) == "pro"
