@@ -87,10 +87,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-history-f
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-history-head :is(.chat-new, .chat-history-iconbtn) { width: 1.75rem; height: 1.75rem; }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-history-search { height: 1.75rem; }
 
-  /* The account menu fits a laptop screen without hiding Settings. */
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .user-dock-menu { bottom: 100%; max-height: calc(100dvh - 4.5rem); }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.75rem; }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .user-dock-label { margin: 0.5rem 0.625rem 0.15rem; }
+  /* The account menu caps to ~12 rows and scrolls from the top. */
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .user-dock-menu { bottom: 100%; max-height: min(23.5rem, calc(100dvh - 6rem)); }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.user-dock-nav a, .user-dock-out button) { min-height: 1.45rem; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .user-dock-label { margin: 0.4rem 0.625rem 0.1rem; }
 }
 
 /* Footer: one row as tall as a one-line composer (same rule, padding and
