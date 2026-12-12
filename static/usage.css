@@ -833,6 +833,7 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   .uz-dash .uz-kpi-val { font-size: 1.35rem; }
   .uz-breakdown-v2 { padding: 0.35rem 0.95rem 0.5rem; }
   .uz-bd-head { margin: 0 -0.95rem 0.25rem; padding: 0 0.95rem; }
+  .uz-bd-head .uz-tabs { gap: 0.9rem; }
   .uz-controls:not(.uz-dash-controls) { display: grid; grid-template-columns: minmax(0, 1fr); }
   .uz-controls:not(.uz-dash-controls):has([data-usage-user]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .uz-controls:not(.uz-dash-controls) .uz-range { grid-column: 1 / -1; grid-row: 1; }
