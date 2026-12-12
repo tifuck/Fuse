@@ -3,8 +3,8 @@
 `sub_plans` is the catalog: one row per provider tier with its monthly list
 price (in its currency, with a USD rate), the plan names providers report
 for it (aliases) and its published limits, whose ratios the Plans page sets
-beside the measured ones. Seeded rows start unconfirmed: an admin checks
-the price on /admin/pricing.
+beside the measured ones. Seeded prices were checked against the providers'
+pricing pages on 2026-12-12; an admin edits them on /admin/pricing.
 
 `credential_plans` is each account's plan over time: a row per plan period,
 opened when a reading reports a new plan name (capture), closed when the
@@ -19,8 +19,9 @@ import json
 
 from .. import db
 
-# Monthly list prices in USD from the providers' pricing pages as of
-# 2026-12 (third-party summaries), unconfirmed until an admin checks them.
+# Monthly list prices in USD, checked against the providers' pricing pages
+# on 2026-12-12. Cursor's Pro/Pro+/Ultra and SuperGrok Lite/SuperGrok/Heavy
+# are legacy plans that keep their price.
 # published: each tier's stated allowance per window, in any one unit per
 # provider; only ratios between tiers are used.
 SEED = (
@@ -81,18 +82,19 @@ def ensure_seed() -> None:
     now = db.now()
     with db.tx() as conn:
         have = {(r["provider"], r["tier"]): r for r in conn.execute(
-            "SELECT id, provider, tier, label, aliases, price_micros, published, origin FROM sub_plans").fetchall()}
+            "SELECT id, provider, tier, label, aliases, price_micros, published, confirmed, origin FROM sub_plans").fetchall()}
         for provider, tier, label, aliases, usd, published in SEED:
-            values = (label, json.dumps(aliases), round(usd * 1_000_000), json.dumps(published))
+            values = (label, json.dumps(aliases), round(usd * 1_000_000), json.dumps(published), 1)
             row = have.get((provider, tier))
             if row is None:
                 conn.execute(
-                    """INSERT INTO sub_plans (provider, tier, label, aliases, price_micros, published, origin, updated_at)
-                       VALUES (?,?,?,?,?,?,?,?)""",
+                    """INSERT INTO sub_plans (provider, tier, label, aliases, price_micros, published, confirmed, origin,
+                       updated_at) VALUES (?,?,?,?,?,?,?,?,?)""",
                     (provider, tier, *values, "seed", now),
                 )
-            elif row["origin"] == "seed" and (row["label"], row["aliases"], int(row["price_micros"]), row["published"]) != values:
-                conn.execute("UPDATE sub_plans SET label=?, aliases=?, price_micros=?, published=?, updated_at=? WHERE id=?",
+            elif row["origin"] == "seed" and (row["label"], row["aliases"], int(row["price_micros"]), row["published"],
+                                              int(row["confirmed"])) != values:
+                conn.execute("UPDATE sub_plans SET label=?, aliases=?, price_micros=?, published=?, confirmed=?, updated_at=? WHERE id=?",
                              (*values, now, row["id"]))
 
 

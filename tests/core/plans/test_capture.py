@@ -28,13 +28,14 @@ def test_a_read_is_kept_and_an_unchanged_one_is_not(fresh_db):
 def test_seeding_again_updates_seeded_tiers_and_keeps_admin_edits(fresh_db):
     catalog.ensure_seed()
     # As an older release seeded them; then an admin saves one.
-    db.execute("UPDATE sub_plans SET aliases='[]', price_micros=1 WHERE provider='chatgpt'")
+    db.execute("UPDATE sub_plans SET aliases='[]', price_micros=1, confirmed=0 WHERE provider='chatgpt'")
     edited = db.fetchone("SELECT id FROM sub_plans WHERE provider='chatgpt' AND tier='pro_200'")["id"]
     catalog.save_plan(plan_id=edited, provider="chatgpt", tier="pro_200", label="Pro 200", alias_list=[], price_micros=1,
                       currency="USD", usd_rate=1.0, published_json={}, confirmed=True)
     catalog.ensure_seed()
     rows = {r["tier"]: r for r in db.fetchall("SELECT * FROM sub_plans WHERE provider='chatgpt'")}
     assert catalog.aliases(rows["pro_100"]) == ["prolite"] and rows["pro_100"]["price_micros"] == 100_000_000
+    assert rows["pro_100"]["confirmed"] == 1
     assert catalog.aliases(rows["pro_200"]) == [] and rows["pro_200"]["price_micros"] == 1
     assert len(rows) == 4
 
