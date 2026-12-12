@@ -76,7 +76,7 @@
   {% if user %}
   {#- Prefetch a settings page's HTML on hover (pointerdown on touch), so the
       click renders from memory; every asset it needs is already cached. -#}
-  <script type="speculationrules">{"prefetch": [{"where": {"selector_matches": ".app-rail-nav a[href], .user-dock-nav a[href], a.chat-brand[href]"}, "eagerness": "moderate"}]}</script>
+  <script type="speculationrules">{"prefetch": [{"where": {"selector_matches": ".app-rail-nav a[href], .user-dock-nav a[href], a.chat-brand[href], .app-dock a[href], .nav-sheet a[href]"}, "eagerness": "moderate"}]}</script>
   {% endif %}
 </head>
 <body class="{% if is_artifact %}is-artifact-page{% elif user %}is-app{% else %}is-auth{% endif %}{% if is_chat %} is-chat{% endif %}{% if is_settings %} is-settings{% endif %}{% if is_assistant %} is-assistant{% endif %}">
@@ -103,10 +103,8 @@
             <button type="button" class="btn ghost sm chat-history-toggle" data-rail-toggle aria-label="Toggle sidebar" aria-controls="app-rail" aria-expanded="true" title="Toggle sidebar">
               <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.5 4v12" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
             </button>
-            <h1 class="chat-bar-title"><button type="button" class="settings-bar-pages" data-rail-open aria-controls="app-rail" aria-label="All pages">{{ self.page_title() }}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="settings-bar-name">{% block page_title %}{% endblock %}</span></h1>
+            <h1 class="chat-bar-title">{% block page_title %}{% endblock %}</h1>
           </header>
-          {% import "_nav.html" as page_nav %}
-          {{ page_nav.group_links(path, user) }}
           <div class="settings-scroll">
             <div class="settings-lead">{% block page_lead %}{% endblock %}</div>
             <div class="settings-tools">{% block page_actions %}{% endblock %}</div>
@@ -116,6 +114,8 @@
             </main>
       {% if is_settings %}
           </div>
+          {% import "_nav.html" as page_nav %}
+          {{ page_nav.mobile_nav(path, user, csrf_token) }}
         </div>
       </div>
       {% endif %}

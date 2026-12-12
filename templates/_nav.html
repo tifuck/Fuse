@@ -26,6 +26,7 @@
 ] %}
 {#- Icons for the side rail, drawn alone when the rail is narrow (settings.css). -#}
 {% set nav_icons = {
+  "/chat": "M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7.5A1.5 1.5 0 0 1 16 15H8.5L4.5 17.5V15H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5z",
   "/tasks": "M10 3.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM10 6.5V10l2.5 1.5",
   "/artifacts": "M5.5 2.5h6l3 3v12h-9zM11.5 2.5v3h3",
   "/skills": "M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5z",
@@ -60,25 +61,82 @@
   {% for label, href, prefixes in items %}
   {% set ns = namespace(on=false) %}
   {% for p in prefixes %}{% if path == p or path.startswith(p ~ '/') %}{% set ns.on = true %}{% endif %}{% endfor %}
-  <a href="{{ href }}"{{ item_attrs|safe }}{% if ns.on %} class="on" aria-current="page"{% endif %}>{% if icons %}<svg class="app-rail-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons[href] }}"/></svg><span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
+  <a href="{{ href }}"{{ item_attrs|safe }}{% if icons %} title="{{ label }}"{% endif %}{% if ns.on %} class="on" aria-current="page"{% endif %}>{% if icons %}<svg class="app-rail-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons[href] }}"/></svg><span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
   {% endfor %}
   {% endfor %}
 {% endmacro %}
 
-{#- Phones: the other pages of the current page's group, one tap away. -#}
-{% macro group_links(path, user) %}
+{#- Phones: five-slot bottom bar + searchable sheet of every page. -#}
+{% macro mobile_nav(path, user, csrf_token) %}
   {% set groups = nav_groups + ([("Admin", admin_items + ([("Telemetry", "/admin/telemetry", ["/admin/telemetry"])] if tool_telemetry_enabled() else []))] if user['is_admin'] else []) %}
-  {% for group, items in groups %}
-  {% set ns = namespace(here=false) %}
-  {% for label, href, prefixes in items %}{% for p in prefixes %}{% if path == p or path.startswith(p ~ '/') %}{% set ns.here = true %}{% endif %}{% endfor %}{% endfor %}
-  {% if ns.here and items|length > 1 %}
-  <nav class="settings-pages" aria-label="{{ group }}" data-settings-pages>
-    {% for label, href, prefixes in items %}
-    {% set on = namespace(v=false) %}
-    {% for p in prefixes %}{% if path == p or path.startswith(p ~ '/') %}{% set on.v = true %}{% endif %}{% endfor %}
-    <a href="{{ href }}"{% if on.v %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
-    {% endfor %}
+  {% set on_projects = path == '/projects' or path.startswith('/projects/') %}
+  {% set on_usage = path == '/usage' or path.startswith('/usage/') %}
+  {% set on_settings = path == '/settings' or path.startswith('/settings/') %}
+  {% set on_more = not on_projects and not on_usage and not on_settings %}
+  {% set email = user['email'] %}
+  {% set initial = (email[:1] or '?')|upper %}
+  <nav class="app-dock" aria-label="Navigation" data-mobile-dock>
+    <a href="/chat">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons['/chat'] }}"/></svg>
+      <span>Chat</span>
+    </a>
+    <a href="/projects"{% if on_projects %} class="on" aria-current="page"{% endif %}>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons['/projects'] }}"/></svg>
+      <span>Projects</span>
+    </a>
+    <a href="/usage"{% if on_usage %} class="on" aria-current="page"{% endif %}>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons['/usage'] }}"/></svg>
+      <span>Usage</span>
+    </a>
+    <a href="/settings"{% if on_settings %} class="on" aria-current="page"{% endif %}>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons['/settings'] }}"/></svg>
+      <span>Settings</span>
+    </a>
+    <button type="button" data-nav-sheet-toggle aria-expanded="false" aria-controls="nav-sheet"{% if on_more %} class="on"{% endif %}>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
+      <span>More</span>
+    </button>
   </nav>
-  {% endif %}
-  {% endfor %}
+  <div class="nav-sheet-scrim" data-nav-sheet-scrim hidden></div>
+  <div class="nav-sheet" id="nav-sheet" data-nav-sheet role="dialog" aria-modal="true" aria-label="All pages" hidden>
+    <div class="nav-sheet-handle" aria-hidden="true"><span></span></div>
+    <div class="nav-sheet-head">
+      <label class="nav-sheet-search">
+        <span class="visually-hidden">Jump to page</span>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
+        <input type="search" data-nav-sheet-filter placeholder="Jump to page…" autocomplete="off" spellcheck="false" enterkeyhint="go">
+      </label>
+      <button type="button" class="nav-sheet-close" data-nav-sheet-close aria-label="Close">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="nav-sheet-body">
+      {% for group, items in groups %}
+      <section class="nav-sheet-group" data-nav-group>
+        <p class="nav-sheet-label">{{ group }}</p>
+        <div class="nav-sheet-grid">
+          {% for label, href, prefixes in items %}
+          {% set on = namespace(v=false) %}
+          {% for p in prefixes %}{% if path == p or path.startswith(p ~ '/') %}{% set on.v = true %}{% endif %}{% endfor %}
+          <a href="{{ href }}" class="nav-sheet-tile{% if on.v %} on{% endif %}" data-nav-tile data-nav-hay="{{ (label ~ ' ' ~ group)|lower }}"{% if on.v %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons[href] }}"/></svg>
+            <span>{{ label }}</span>
+          </a>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+      <p class="nav-sheet-empty" data-nav-sheet-empty hidden>No page matches that.</p>
+    </div>
+    <div class="nav-sheet-foot">
+      <div class="nav-sheet-who">
+        <span class="user-dock-avatar" aria-hidden="true">{{ initial }}</span>
+        <span class="nav-sheet-email" title="{{ email }}">{{ email }}</span>
+      </div>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn ghost sm">Sign out</button>
+      </form>
+    </div>
+  </div>
 {% endmacro %}
