@@ -56,7 +56,7 @@ def _keyed(p) -> ProviderSpec:
         scan=False, personal=True, access=lambda user_id: _m("keyed").access_states(user_id)[p.id],
         connect_copy=f"Add a {p.label} API key to use its models", keyed=p, key=p,
         user_catalog=lambda user_id: _m("keyed").user_catalog(p, user_id), public_id=lambda upstream: p.public_prefix + upstream,
-        group=p.group, vendor=p.vendor, site=True, admin_anchor="/admin/sources#keyed",
+        group=p.group, vendor=p.vendor, site=True, admin_anchor="/admin/sources#keyed", usage_walk=bool(p.usage),
     )
 
 
@@ -64,6 +64,7 @@ def _keyed(p) -> ProviderSpec:
 OLLAMA_KEY = KeyedPreset(
     "ollama", "Ollama Cloud", base_url="https://ollama.com/api", catalog="/tags",
     key_url="https://ollama.com/settings/keys", validate=lambda key: _m("ollama").validate_key(key),
+    usage="https://ollama.com/api/balance",
 )
 
 
@@ -120,7 +121,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         key=OLLAMA_KEY, user_catalog=_fn("ollama", "user_catalog"), group="api_key", site=True,
         # Ollama Cloud meters usage at per-token rates and draws it from a
         # plan's monthly usage credits first (ollama.com/pricing).
-        billing="subscription",
+        billing="subscription", usage_walk=True,
         catalog_state=True,
         title="Ollama Cloud", context_window=128_000, aliases=("ollama",),
     ),
