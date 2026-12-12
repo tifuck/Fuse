@@ -22,7 +22,6 @@ from .cycles import iso, ts
 MIN_CLEAN_PCT = 5.0
 MONTH = 30.44 * 86400
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
-_LADDER_KEYS = ("7d", "5h", "30d", "plan")
 _CONFIDENCE = ("low", "medium", "high")
 # Tier capacity fields that sum the donors' own cycles: admins only.
 _DONOR_FIELDS = ("mix", "spread", "pct_measured", "cycles")
@@ -93,24 +92,27 @@ def by_window(caps: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
-def _possible(windows: dict[str, dict], spans: dict[str, int]) -> int | None:
-    """Monthly API-equivalent value at full use: per metered group, the
-    tightest long window (a week or more), summed over groups."""
-    groups: dict[str, int] = {}
+def _possible(windows: dict[str, dict], spans: dict[str, int]) -> tuple[int | None, dict | None]:
+    """Monthly API-equivalent value (USD micros) and tokens at full use: per
+    metered group, the tightest long window (a week or more), summed over
+    groups."""
+    groups: dict[str, tuple[int, dict]] = {}
     for k, cap in windows.items():
         span = spans.get(k) or 0
         if cap is None or k.startswith("m:") or span < 7 * 86400 or cap.get("rolling"):
             continue
         group = k.rpartition(":")[0]
-        value = round(cap["usd"] * 1e6 * MONTH / span)
-        groups[group] = min(value, groups.get(group, value))
-    return sum(groups.values()) if groups else None
-
-
-def _cosine(a: dict, b: dict) -> float | None:
-    dot = sum(v * b.get(k, 0) for k, v in a.items())
-    na, nb = math.sqrt(sum(v * v for v in a.values())), math.sqrt(sum(v * v for v in b.values()))
-    return round(dot / (na * nb), 3) if na and nb else None
+        resets = MONTH / span
+        value = round(cap["usd"] * 1e6 * resets)
+        if group not in groups or value < groups[group][0]:
+            groups[group] = (value, {name: round(n * resets) for name, n in cap["tokens"].items()})
+    if not groups:
+        return None, None
+    tokens: dict[str, int] = {}
+    for _, counts in groups.values():
+        for name, n in counts.items():
+            tokens[name] = tokens.get(name, 0) + n
+    return sum(value for value, _ in groups.values()), tokens
 
 
 def _account_name(row, extra: dict) -> str:
@@ -196,14 +198,13 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         account_plan = account_plans.get(cid)
         plan = plans.get(int(account_plan["plan_id"])) if account_plan is not None and account_plan["plan_id"] else None
         cost = catalog.monthly_cost(account_plan, plan)
-        possible = _possible(caps, spans)
+        possible, _ = _possible(caps, spans)
         use = realized.get(cid)
         used = int(use["cost"] or 0) if use else 0
         # Use over the range as a monthly rate; an account added (or first used) since counts from then, a day at least.
         start = min(ts(row["created_at"]), ts(use["first"]) if use else math.inf)
         used_month = round(used * MONTH / max(86400, min(days * 86400, time.time() - start)))
         moved = sum(c["pct_total"] for c in own_cycles)
-        history_key = next((k for k in _LADDER_KEYS if k in caps), next(iter(caps), None))
         out_accounts.append({
             "id": cid,
             "name": _account_name(row, extra),
@@ -234,9 +235,6 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             },
             "offsite_share": _ratio(sum(c["offsite_pct"] for c in own_cycles), moved),
             "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
-            "history": [{"end": c["end_at"], "usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"]))}
-                        for c in sorted(own_cycles, key=lambda c: c["end_at"])
-                        if c["k"] == history_key and c["pct_clean"] >= MIN_CLEAN_PCT],
         })
 
     tiers = []
@@ -251,7 +249,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             if cap is not None:
                 caps[k] = {**cap, "rolling": any(c["rolling"] for c in mine)}
         cost = catalog.monthly_cost(None, plan)
-        possible = _possible(caps, spans)
+        possible, possible_tokens = _possible(caps, spans)
         tiers.append({
             "plan_id": plan_id, "provider": plan["provider"], "provider_label": PROVIDER_LABELS.get(plan["provider"], plan["provider"]),
             "tier": plan["tier"], "label": plan["label"],
@@ -259,26 +257,9 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "accounts": len({c["credential_id"] for c in tier_cycles if c["credential_id"] is not None}),
             "windows": {k: {**cap, "label": window_label(k)} for k, cap in caps.items()},
             "by_window": by_window(caps),
-            "possible_usd": _usd(possible), "value_per_dollar": _ratio(possible, cost),
+            "possible_usd": _usd(possible), "possible_tokens": possible_tokens, "value_per_dollar": _ratio(possible, cost),
             "published": catalog.published(plan),
         })
-
-    ladders = []
-    for provider in sorted({t["provider"] for t in tiers}):
-        mine = [t for t in tiers if t["provider"] == provider]
-        key = next((k for k in _LADDER_KEYS if sum(1 for t in mine if k in t["windows"]) >= 2), None)
-        rungs = sorted((t for t in mine if key in t["windows"] and t["monthly_usd"]), key=lambda t: t["monthly_usd"])
-        if key is None or len(rungs) < 2:
-            continue
-        base = rungs[0]
-        ladders.append({"provider": provider, "k": key, "label": window_label(key), "steps": [{
-            "plan_id": t["plan_id"], "label": t["label"], "monthly_usd": t["monthly_usd"],
-            "capacity_usd": t["windows"][key]["usd"], "confidence": t["windows"][key]["confidence"],
-            "price_x": _ratio(t["monthly_usd"], base["monthly_usd"]),
-            "capacity_x": _ratio(t["windows"][key]["usd"], base["windows"][key]["usd"]),
-            "published_x": _ratio(t["published"].get(key), base["published"].get(key)),
-            "mix_similarity": _cosine(t["windows"][key]["mix"], base["windows"][key]["mix"]),
-        } for t in rungs]})
 
     if not is_admin:
         # Tier figures are per 100% of a window; what the donors behind them sent stays theirs.
@@ -296,7 +277,6 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         "admin": is_admin,
         "accounts": out_accounts,
         "tiers": sorted(tiers, key=lambda t: (t["provider"], t["monthly_usd"] or 0)),
-        "ladders": ladders,
         "totals": {
             "cost_usd": round(cost_all, 2),
             "realized_usd": round(sum(a["month"]["realized_usd"] or 0 for a in out_accounts), 2),

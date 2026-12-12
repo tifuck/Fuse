@@ -94,3 +94,11 @@ def test_plans_compare_on_each_window_length_summed_over_metered_groups():
                            "m:flash": cap(1.0, "high")})
     assert set(got) == {"7d", "5h"} and got["7d"]["usd"] == 15.0 and got["7d"]["confidence"] == "low"
     assert got["7d"]["tokens"]["input"] == 20 and got["7d"]["label"] == "Weekly"
+
+def test_a_plans_month_counts_the_tokens_of_the_window_that_sets_its_value():
+    cap = lambda usd, n: {"usd": usd, "rolling": False, "tokens": {"input": n, "cache_read": 0, "cache_write": 0, "output": n // 10}}
+    week = 7 * 86400
+    usd, tokens = views._possible({"7d": cap(10.0, 7_000), "30d": cap(60.0, 99_000), "5h": cap(9.0, 5_000), "gemini:7d": cap(7.0, 700)},
+                                  {"7d": week, "30d": 30 * 86400, "5h": 5 * 3600, "gemini:7d": week})
+    assert usd == 73_925_714 and tokens["input"] == 33_484 and tokens["output"] == 3_348
+    assert views._possible({"5h": cap(9.0, 5_000)}, {"5h": 5 * 3600}) == (None, None)

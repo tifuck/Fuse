@@ -4,7 +4,7 @@
     ./venv/bin/python -m scripts.qa.plans_seed [--reset]
 
 Run from the dev tree after scripts.qa.dev_qa_account. Gives the QA login
-four disabled pool accounts ("QA plans · …", emails on .invalid) with three
+six disabled pool accounts ("QA plans · …", emails on .invalid) with three
 weeks of quota readings, the Fuse usage behind them (recorded through
 db.record_usage, so every rollup stays consistent), their plan periods and
 one provider report, then builds their cycles. Each account uses its quota at
@@ -42,6 +42,10 @@ ACCOUNTS = (
      {"5h": (5 * 3600, 2.5, True), "7d": (7 * 86400, 8.0, False)}, (50_000, 44_000, 2_000)),
     ("QA plans · ChatGPT Plus", "chatgpt", "plus", "gpt-6-sol",
      {"5h": (5 * 3600, 3.0, False), "7d": (7 * 86400, 9.0, False)}, (30_000, 24_000, 1_800)),
+    ("QA plans · ChatGPT Pro 100", "chatgpt", "prolite", "gpt-6-sol",
+     {"5h": (5 * 3600, 16.0, False), "7d": (7 * 86400, 66.0, False)}, (210_000, 168_000, 12_600)),
+    ("QA plans · Claude Ultra", "claude", "max_20x", "claude-opus-5",
+     {"5h": (5 * 3600, 64.0, False), "7d": (7 * 86400, 255.0, False)}, (480_000, 416_000, 19_200)),
 )
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 
