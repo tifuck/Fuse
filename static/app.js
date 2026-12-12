@@ -801,6 +801,28 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     sync();
   });
 
+  // Keep the hover-expanded narrow rail open across page switches until the pointer leaves it.
+  const narrowRail = window.matchMedia("(min-width: 801px) and (max-width: 1279px)");
+  rail.querySelector(".app-rail-nav")?.addEventListener("click", (event) => {
+    if (!narrowRail.matches || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!event.target.closest("a[href]")) return;
+    if (document.documentElement.classList.contains("is-rail-open") || rail.offsetWidth > 80) {
+      try { sessionStorage.setItem("fuse.rail.stayOpen", String(Date.now())); } catch (_) {}
+    }
+  });
+  if (document.documentElement.classList.contains("is-rail-open")) {
+    const drop = () => {
+      document.documentElement.classList.remove("is-rail-open");
+      document.removeEventListener("pointermove", outside);
+      document.removeEventListener("pointerdown", outside);
+      rail.removeEventListener("pointerleave", drop);
+    };
+    const outside = (event) => { if (!rail.contains(event.target)) drop(); };
+    rail.addEventListener("pointerleave", drop);
+    document.addEventListener("pointermove", outside, { passive: true });
+    document.addEventListener("pointerdown", outside);
+  }
+
   const resizeHandle = shell.querySelector("[data-rail-resize]");
   if (resizeHandle) {
     let savedWidth = 0;

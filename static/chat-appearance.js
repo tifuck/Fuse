@@ -2,6 +2,11 @@
    The Appearance controls are chat-appearance-ui.js, loaded deferred: this
    file keeps what the first paint and the API need. */
 (() => {
+  try {
+    const at = Number(sessionStorage.getItem("fuse.rail.stayOpen"));
+    sessionStorage.removeItem("fuse.rail.stayOpen");
+    if (at && Date.now() - at < 5000) document.documentElement.classList.add("is-rail-open");
+  } catch (_) {}
   const themes = {
     fuse: { label: "Fuse", scheme: "dark", ink: "#000000", panel: "#0e0e0e", raise: "#181818", mist: "#ececec", mute: "#9a9a9a", line: "#262626", brass: "#a5d8ff", steel: "#a6c0d0", reason: "#aebcc5", fault: "#f29d8e", ok: "#aed397", onBrass: "#000000", code: "#070707" },
     paper: { label: "Paper", scheme: "light", ink: "#ffffff", panel: "#f3f1ec", raise: "#e7e3da", mist: "#1c1b18", mute: "#6a655c", line: "#d5cfc4", brass: "#b45c2e", steel: "#2f6a4a", reason: "#4e5a66", fault: "#c24b40", ok: "#2f7a48", onBrass: "#ffffff", code: "#f4f1ea" },

@@ -384,6 +384,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   margin: 0 0 0 2.06ch;
   padding: 0 0 0 2ch;
 }
+/* A line of thoughts alone has no row head: its text hangs from the line's
+   own └, placed like a summary's hang. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-thought > .chat-step-main:not(:has(> .chat-step-head)) > .chat-step-reveal > .chat-step-reveal-inner { margin-left: 0; padding-left: 1.25rem; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-out { display: block; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codepart + .chat-console-codepart { margin-top: 0; }
 /* Everything in the tree sits on its line grid (one row per line, no extra

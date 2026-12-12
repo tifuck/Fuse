@@ -166,7 +166,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & li.chat-step.is-console-thought > .chat-step-main > .chat-step-head { display: none !important; }
   & li.chat-step.is-console-thought + li.chat-step.is-console-thought { margin-top: 0.4rem !important; }
   & .chat-console-thought {
-    display: block !important; max-width: 92ch; margin: 0 !important; padding: 0.1rem 0.5rem 0.4rem calc(var(--tl-g) + var(--tl-verb) + 1ch) !important; border: 0 !important; background: none !important;
+    display: block !important; max-width: 92ch; margin: 0 !important; padding: 0.1rem 0.5rem 0.4rem var(--tl-g) !important; border: 0 !important; background: none !important;
     color: var(--mute) !important; font: inherit !important; font-size: var(--tl-fs) !important; font-style: normal !important; cursor: pointer;
   }
   & .chat-console-thought > :is(p, ul, ol, pre) { margin: 0 0 0.3rem !important; color: inherit !important; font-style: normal !important; }

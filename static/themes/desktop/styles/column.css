@@ -227,6 +227,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-con
   color: var(--dk-mute, var(--mute));
 }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-console-thought p { margin: 0; }
+/* An opened thought's text starts under its "Thought" label, not indented like a call's output. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-dk-thought .chat-console-hang.is-expanded .chat-console-hang-body > .chat-console-thought { margin-left: 0; }
 
 /* The turn line: small and quiet, no glyph. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-console-turn-mark { display: none; }
