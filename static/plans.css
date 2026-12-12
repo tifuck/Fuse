@@ -195,6 +195,8 @@
   .pl-dates label { flex: 1 1 8rem; width: auto; }
   .pl-acct { grid-template-columns: minmax(0, 1fr) auto; }
   .pl-acct-quota, .pl-acct-use { grid-column: 1 / -1; }
+}
+@container page (max-width: 54rem) {
   /* Every plan: each row a small block, the month bar across it. */
   .pl-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .pl-table, .pl-table tbody, .pl-table tr { display: block; }
