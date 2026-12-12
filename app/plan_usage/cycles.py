@@ -14,7 +14,7 @@ a little low. Use that falls back before its window's reset (a reset card, or an
 larger limit) ends the cycle at the last reading before the fall, and a new
 one starts at the first reading after it, keyed by when it began; a new plan
 name does the same. Both stay measurable; only the stretch between those two
-readings is lost. A cycle is clean, and counts toward capacity, when its percent
+readings is lost; a fall of NOISE_PCT or less is noise. A cycle is clean, and counts toward capacity, when its percent
 never fell without a reset, its plan did not change (a finer name for the
 same plan, "max" then "max_5x", is no change), at most MAX_UNMETERED of its
 requests lack token counts (failed or cancelled requests still spend quota)
@@ -38,8 +38,16 @@ from .windows import same_plan
 logger = logging.getLogger(__name__)
 
 OFFSITE_PCT = 2.0
-# A fall of at least this many points before the window's reset starts a new cycle; a smaller one is noise.
-DROP_PCT = 1.0
+# A fall of more than this many points before the window's reset starts a new
+# cycle; a smaller one is noise (Google's percent wobbles down by up to ~1.7
+# points between reads with no reset, seen on prod 2026-12-12).
+NOISE_PCT = 2.0
+# Antigravity meters Gemini and the partner models (Claude, GPT) in separate
+# groups: each group's cycles count only its own models' usage.
+GROUP_MODELS = {
+    ("antigravity", "gemini"): lambda model: "gemini" in model,
+    ("antigravity", "claude_gpt"): lambda model: "gemini" not in model,
+}
 CAPPED = 99.5
 MAX_UNMETERED = 0.05
 MIN_PRICED = 0.98
@@ -108,7 +116,7 @@ def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[
             groups.append(("window", [p]))
         elif not same_plan(group[-1].plan, p.plan):
             groups.append(("plan", [p]))
-        elif p.pct < group[-1].pct - DROP_PCT:
+        elif p.pct < group[-1].pct - NOISE_PCT:
             groups.append(("reset", [p]))
         else:
             group.append(p)
@@ -177,7 +185,7 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
                 when = datetime.fromtimestamp(times[i], timezone.utc)
                 peak += micros if when.weekday() < 5 and when.hour in peak_hours else 0
         rise = b.pct - a.pct
-        anomaly = anomaly or (rise < -0.5 and not cycle["rolling"])
+        anomaly = anomaly or (rise < -NOISE_PCT and not cycle["rolling"])
         traffic = hi > lo or a.busy or b.busy or (a.invokes is not None and b.invokes > a.invokes)
         if rise >= OFFSITE_PCT and not traffic:
             offsite += rise
@@ -256,7 +264,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
         for cycle in _rolling(points, span) if rolling else _fixed(points, span, watched_since):
             if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
                 cycles.append({**cycle, "k": k, "span": span})
-    events, times = [], []
+    events = []
     if cycles:
         lo = min(c["points"][0].t for c in cycles)
         hi = max(c["points"][-1].t for c in cycles)
@@ -266,7 +274,6 @@ def build(cred_id: int, *, full: bool = False) -> int:
                FROM usage_events WHERE credential_id=? AND created_at>? AND created_at<=? ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
         )
-        times = [ts(ev["created_at"]) for ev in events]
     periods = db.fetchall("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id",
                           (cred_id,))
     stamp = iso(now)
@@ -274,8 +281,14 @@ def build(cred_id: int, *, full: bool = False) -> int:
     # A reset seen again after another (a provider's early reset) keys the same cycle: the longer one stays.
     cycles.sort(key=lambda c: len(c["points"]))
     cycles = list({(c["k"], c["reset_at"]): c for c in cycles}.values())
+    by_group: dict[str, tuple[list, list[float]]] = {}
     for cycle in cycles:
-        measured = _measure(cycle, events, times, provider)
+        group = cycle["k"].rpartition(":")[0]
+        if group not in by_group:
+            owns = GROUP_MODELS.get((provider, group))
+            mine = events if owns is None else [ev for ev in events if owns(str(ev["model"] or ""))]
+            by_group[group] = (mine, [ts(ev["created_at"]) for ev in mine])
+        measured = _measure(cycle, *by_group[group], provider)
         values.append({**measured, "credential_id": cred_id, "provider": provider, "k": cycle["k"][:64],
                        "reset_at": cycle["reset_at"], "span": cycle["span"], "rolling": cycle["rolling"],
                        "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0, "start_kind": cycle["start"],

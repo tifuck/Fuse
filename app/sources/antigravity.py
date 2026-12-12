@@ -869,7 +869,7 @@ def _tier_due(checked_at: str) -> bool:
 def _use_fell(old, new: list[dict]) -> bool:
     """A window whose use fell while its reset time stayed: a reset card or an upgrade."""
     before = {(w.get("id"), w.get("resets_at")): w.get("percent") for w in old or [] if isinstance(w, dict)}
-    return any(w["percent"] is not None and (before.get((w["id"], w["resets_at"])) or 0) - w["percent"] >= 1 for w in new)
+    return any(w["percent"] is not None and (before.get((w["id"], w["resets_at"])) or 0) - w["percent"] > 2 for w in new)
 
 
 # Quota is read only around a turn, so an idle account keeps its last read.

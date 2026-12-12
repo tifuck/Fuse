@@ -162,3 +162,28 @@ def test_a_rebuild_that_starts_between_a_reset_and_its_window_keeps_both_cycles(
     cycles.build(cred)
     assert [(c["start_kind"], c["reset_at"], c["pct_total"], c["cost_total"]) for c in _cycles(cred)] == full
     assert [k for k, *_ in full] == ["window", "reset"]
+
+
+def test_a_small_fall_is_noise_and_the_cycle_stays_whole_and_clean(fresh_db):
+    uid, cred = account("antigravity")
+    reading(cred, 0.1 * H, _week(0.0))
+    event(uid, cred, 0.5 * H, 1_000_000)
+    reading(cred, 1 * H, _week(20.0), invokes=1)
+    reading(cred, 1.5 * H, _week(18.3), invokes=1)
+    event(uid, cred, 2 * H, 1_000_000)
+    reading(cred, 3 * H, _week(30.0), invokes=2)
+    cycles.build(cred)
+    (cycle,) = _cycles(cred)
+    assert cycle["clean"] == 1 and cycle["pct_clean"] == 30.0 and cycle["cost_clean"] == 2_000_000
+
+
+def test_each_antigravity_group_counts_only_its_own_models(fresh_db):
+    uid, cred = account("antigravity")
+    both = lambda gemini, partner: [{**_week(gemini)[0], "k": "gemini:7d"}, {**_week(partner)[0], "k": "claude_gpt:7d"}]
+    reading(cred, 0.1 * H, both(0.0, 0.0))
+    event(uid, cred, 0.5 * H, 1_000_000, model="gemini-4-neon")
+    event(uid, cred, 0.6 * H, 4_000_000, model="claude-opus-5-5")
+    reading(cred, 1 * H, both(10.0, 20.0), invokes=2)
+    cycles.build(cred)
+    cost = {c["k"]: c["cost_clean"] for c in _cycles(cred)}
+    assert cost == {"gemini:7d": 1_000_000, "claude_gpt:7d": 4_000_000}

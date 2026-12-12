@@ -74,8 +74,10 @@ complete and pins routing with a golden table.
   from a cold start for one span. Use that falls before its reset (a reset
   card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
   parts still count; an account's own capacity counts its current plan only,
-  older cycles stay with their tier. Antigravity rereads its tier every 6 h
-  and when use falls. `sub_plans` is the tier catalog
+  older cycles stay with their tier. A fall of 2 points or less is noise.
+  Antigravity is matched on its tier id (both Ultra tiers share one name),
+  rereads it every 6 h and when use falls, and each of its metered groups
+  counts only its own models' usage. `sub_plans` is the tier catalog
   (/admin/pricing#plans, seeded unconfirmed), `credential_plans` each
   account's plan periods and owner price, `provider_reports` a provider's
   own usage figures compared with Fuse's (`reports.compare`): typed in, or read

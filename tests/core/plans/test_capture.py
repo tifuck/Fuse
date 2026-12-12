@@ -96,3 +96,17 @@ def test_a_name_that_only_starts_like_the_old_plan_is_an_upgrade(fresh_db):
                           "WHERE p.credential_id=? ORDER BY p.id", (cred,))
     assert [(p["detected"], p["tier"], p["ended_at"] is None) for p in periods] == [
         ("pro", "pro_200", False), ("promax", "pro_500", True)]
+
+
+def test_antigravity_plans_are_named_by_tier_id_and_the_old_name_keeps_its_period(fresh_db):
+    catalog.ensure_seed()
+    _, cred = account("antigravity")
+    gemini = {"windows": [{"id": "gemini-weekly", "group": "Gemini", "window": "weekly", "percent": 10.0,
+                           "resets_at": "2030-01-01T00:00:00Z"}]}
+    read(cred, gemini | {"plan_type": "Google AI Pro"})
+    read(cred, gemini | {"plan_type": "Google AI Pro", "tier_id": "g1-pro-tier", "windows": [{**gemini["windows"][0], "percent": 11.0}]})
+    read(cred, gemini | {"plan_type": "Google AI Ultra", "tier_id": "g1-ultra-lite-tier"})
+    periods = db.fetchall("SELECT p.detected, p.ended_at, s.tier FROM credential_plans p JOIN sub_plans s ON s.id=p.plan_id "
+                          "WHERE p.credential_id=? ORDER BY p.id", (cred,))
+    assert [(p["detected"], p["tier"], p["ended_at"] is None) for p in periods] == [
+        ("g1-pro-tier", "pro", False), ("g1-ultra-lite-tier", "ultra_5x", True)]
