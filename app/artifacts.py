@@ -953,7 +953,7 @@ def create(
         conn.execute(
             "INSERT INTO artifacts (public_id, user_id, thread_id, title, visibility, created_at, updated_at, current_version, icon, share_token, display) "
             "VALUES (?,?,?,?,?,?,?,1,?,?,?)",
-            (public_id, user_id, thread_id, title, visibility, ts, ts, _icon(icon), public_id if visibility == "public" else None, display),
+            (public_id, user_id, thread_id, title, visibility, ts, ts, _icon(icon), secrets.token_urlsafe(18) if visibility == "public" else None, display),
         )
         artifact_id = db.last_id(conn)
         conn.execute(

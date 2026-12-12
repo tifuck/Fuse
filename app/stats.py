@@ -904,6 +904,9 @@ def usage_analytics(
                SELECT type AS provider FROM sources
                UNION SELECT provider FROM provider_usage
            ) AS available_providers WHERE provider<>'' ORDER BY provider"""
+    ) if all_users else db.fetchall(
+        "SELECT provider FROM provider_usage WHERE user_id=? AND provider<>'' ORDER BY provider",
+        (subject_id if subject_id is not None else user_id,),
     )
     top_keys = sorted(key_totals.items(), key=lambda kv: kv[1]["tokens"], reverse=True)[:10]
     key_ids = [kid for kid, _ in top_keys if kid is not None]

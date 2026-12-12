@@ -795,8 +795,8 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
                 (
                     status,
                     exit_code,
-                    error[:400],
-                    rec["out"],
+                    error[:400].encode("utf-8", "replace").decode("utf-8"),
+                    rec["out"].encode("utf-8", "replace").decode("utf-8"),
                     int(rec.get("out_bytes") or 0),
                     duration,
                     db.now(),

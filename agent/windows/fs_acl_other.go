@@ -49,14 +49,19 @@ func (p *pinnedDir) lstat(name string) (os.FileInfo, error) { return p.root.Lsta
 
 func (p *pinnedDir) remove(name string) error { return p.root.Remove(name) }
 
-// copyFileSecurity is a no-op off Windows: the mode bits copied by the
-// atomic write already carry the original file's access.
-func copyFileSecurity(src string, dst *os.File) error { return nil }
-
-// keepOwner gives f the owner of the file it replaces where permitted
-// (root); an unprivileged connector cannot, and that is not an error.
-func keepOwner(f *os.File, old os.FileInfo) {
-	if st, ok := old.Sys().(*syscall.Stat_t); ok && (int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid()) {
-		_ = f.Chown(int(st.Uid), int(st.Gid))
+// preserveFileSecurity gives f, the replacement of old, old's owner and
+// group where permitted (root); an unprivileged connector cannot, and that
+// is not an error. The mode bits the caller copies carry its access.
+func preserveFileSecurity(_ string, f *os.File, old os.FileInfo) error {
+	want, ok := old.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
 	}
+	if cur, err := f.Stat(); err == nil {
+		if have, ok := cur.Sys().(*syscall.Stat_t); ok && have.Uid == want.Uid && have.Gid == want.Gid {
+			return nil
+		}
+	}
+	_ = f.Chown(int(want.Uid), int(want.Gid))
+	return nil
 }

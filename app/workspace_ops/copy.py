@@ -5,7 +5,7 @@ read_binary, or SFTP), and each block goes to every destination (a connector's
 write_binary, or SFTP) before the next one is read: written, or on a connector
 from CONNECTOR_PIPELINE_VERSION sent with up to WRITE_AHEAD awaiting a reply.
 Each destination writes a part file beside its target that is renamed into
-place only once its size (and on a connector its sha256) matches what was
+place only once its size and sha256 match what was
 read. A failed, cancelled or timed-out copy removes its part files; connectors
 also drop ones left idle.
 """
@@ -21,6 +21,7 @@ import json
 import logging
 import ntpath
 import posixpath
+import shlex
 import stat
 import time
 import traceback
@@ -350,7 +351,7 @@ class _SshDest:
             raise WorkspaceError(f"{path} is {what}; pass a file path")
         self.existed = self.attrs is not None
         self.old_size = getattr(self.attrs, "size", None) if self.attrs is not None else None
-        paths = ntpath if "\\" in path else posixpath
+        paths = ntpath if self.leg.windows else posixpath
         parent = paths.dirname(path)
         self.tmp = paths.join(parent, f".fuse-copy-{uuid4().hex[:16]}.part")
         mode = (self.attrs.permissions & 0o777) if self.attrs is not None else 0o666
@@ -391,6 +392,14 @@ class _SshDest:
         await handle.close()
         if (getattr(await self.sftp.lstat(self.tmp), "size", None)) != size:
             raise WorkspaceError("the written file does not match the source size; it was not kept")
+        part = shlex.quote(self.tmp)
+        command = f"if command -v sha256sum >/dev/null 2>&1; then sha256sum < {part}; else shasum -a 256 < {part}; fi"
+        result = await ws._run_remote(self.user_id, self.leg.host_id, command, "", 120, rate=False, login=False)
+        words = result.stdout.split()
+        if result.exit_status != 0 or not words:
+            raise WorkspaceError("could not verify the written file SHA-256; it was not kept")
+        if words[0].lower() != digest:
+            raise WorkspaceError("the written file does not match the source SHA-256; it was not kept")
         if self.attrs is not None:
             with contextlib.suppress(Exception):
                 await self.sftp.chmod(self.tmp, self.attrs.permissions & 0o777)

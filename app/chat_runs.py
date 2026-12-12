@@ -1569,7 +1569,11 @@ async def _run(request, user, run):
                 # Once this leg's terminal row is durable (or was finalized
                 # without it), an active row is a newer leg (continuation or
                 # resume) and is not ours to end.
-                await durable_call(chat_store.abort_active, ident, status if status in chat_store.TERMINAL else "interrupted")
+                terminal = status if status in chat_store.TERMINAL else "interrupted"
+                stored = output.stored()
+                _unsettled.setdefault(ident, (stored, terminal, 0))
+                await durable_call(chat_store.abort_active, ident, terminal, message=stored, folded=output.folded)
+                _unsettled.pop(ident, None)
             if isinstance(exc, asyncio.CancelledError):
                 raise
         finally:

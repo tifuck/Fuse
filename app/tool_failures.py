@@ -158,6 +158,12 @@ def _hours_ago(hours: int) -> str:
     return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def prune(*, now: datetime | None = None) -> int:
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=RETENTION_DAYS)
+    return int(db.execute("DELETE FROM tool_failures WHERE created_at < ?",
+                          (cutoff.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),)).rowcount or 0)
+
+
 def classify(error: str, kind: str = "", name: str = "") -> str:
     kind = (kind or "").strip()
     low = (error or "").lower()

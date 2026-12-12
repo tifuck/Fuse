@@ -844,7 +844,13 @@ _RUN_SOURCE = re.compile(rf"\brun-\d+/(?={re.escape(SOURCE)})")
 
 
 def _write(obj) -> None:
-    sys.stdout.buffer.write(json.dumps(obj, ensure_ascii=False).encode() + b"\n")
+    text = json.dumps(obj, ensure_ascii=False)
+    try:
+        data = text.encode()
+    except UnicodeEncodeError:
+        # A lone surrogate (a JavaScript string cut inside a pair) has no UTF-8 form: U+FFFD stands in.
+        data = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode()
+    sys.stdout.buffer.write(data + b"\n")
     sys.stdout.buffer.flush()
 
 
@@ -882,9 +888,12 @@ def _confine() -> bool:
     if not root:
         # No uid to drop to: the code would run as the server, on its network.
         return os.environ.get("FUSE_CODE_UNCONFINED") == "1"
-    os.setgroups([])
-    os.setgid(65534)
-    os.setuid(65534)
+    try:
+        os.setgroups([])
+        os.setgid(65534)
+        os.setuid(65534)
+    except OSError:
+        return False
     return os.getuid() == 65534 and os.geteuid() == 65534
 
 
@@ -896,7 +905,8 @@ def _clip(outcome: dict) -> dict:
             if key == "full":
                 # The parent's note must not call what read_result keeps the whole value.
                 outcome["full_cut"] = True
-    logs = _RUN_SOURCE.sub("", "\n".join(str(item) for item in outcome.get("logs") or []))
+    logs = outcome.get("logs")
+    logs = _RUN_SOURCE.sub("", "\n".join(str(item) for item in logs) if isinstance(logs, list) else "")
     if len(logs) > LOG_CHARS:
         logs = logs[:LOG_CHARS] + f"\n[console output cut; {len(logs)} characters total]"
     outcome["logs"] = logs
@@ -1070,7 +1080,13 @@ async def _main() -> None:
                 call_started.pop(run, None)
                 parsed_sent.discard(run)
                 active.discard(run)
-                _write({"done": _clip(outcome), "run": run})
+                try:
+                    _write({"done": _clip(outcome), "run": run})
+                except Exception as exc:  # noqa: BLE001 - the run must end with an outcome, not hang
+                    try:
+                        _write({"done": {"ok": False, "error": f"the code runner failed: {exc}", "logs": ""}, "run": run})
+                    except OSError:
+                        os._exit(1)  # The parent settles pending runs on EOF.
                 if outcome.get("kind") == "memory":
                     # The isolate is spent: every run in it ends with this one.
                     for other in sorted(active):

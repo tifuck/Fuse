@@ -28,12 +28,30 @@ services:
       timeout: 5s
       retries: 30
 
+  # The server runs as uid 10001; volumes from root-run releases are handed over.
+  volumes-owner:
+    build: .
+    user: "0:0"
+    entrypoint: ["find", "/app/data", "/app/certs", "!", "-user", "10001", "-exec", "chown", "-h", "10001:10001", "{}", "+"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - data:/app/data
+      - certs:/app/certs
+
   fuse:
     build: .
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      volumes-owner:
+        condition: service_completed_successfully
     # Settings in config.env (optional), secrets in .env; later files win.
     env_file:
       - path: config.env

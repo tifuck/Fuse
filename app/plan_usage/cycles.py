@@ -263,6 +263,10 @@ def build(cred_id: int, *, full: bool = False) -> int:
                        "plan_id": _plan_at(periods, measured["end_at"]), "computed_at": stamp})
     with db.tx() as conn:
         conn.execute("DELETE FROM quota_cycles WHERE credential_id=? AND start_at>=?", (cred_id, iso(since)))
+        # A cycle that began before since with no 0% start is rebuilt from its
+        # first reading in range: it replaces the row an earlier pass made of it.
+        conn.executemany("DELETE FROM quota_cycles WHERE credential_id=? AND k=? AND reset_at BETWEEN ? AND ?",
+                         [(cred_id, v["k"], v["reset_at"] - SAME_RESET, v["reset_at"] + SAME_RESET) for v in values])
         if values:
             conn.executemany(
                 f"INSERT INTO quota_cycles ({', '.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})",

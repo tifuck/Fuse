@@ -1479,7 +1479,7 @@ def _unique_alias(conn, user_id: int, hint: str) -> str:
 
 
 def _agent_username(raw) -> str:
-    text = (raw or "user").strip()
+    text = (raw or "user").strip() if isinstance(raw, str) else "user"
     if not _USER_RE.match(text):
         text = re.sub(r"[^A-Za-z0-9._-]+", "", text)[:64] or "user"
     return text[:64]
@@ -1657,6 +1657,13 @@ def host_by_device_token(raw: str):
         "SELECT * FROM user_hosts WHERE device_token_hash=? AND auth_type='agent' AND disabled=0",
         (token_hash(token),),
     )
+
+
+def agent_token_current(user_id: int, host_id: int, digest: str) -> bool:
+    return db.fetchone(
+        "SELECT 1 FROM user_hosts WHERE id=? AND user_id=? AND device_token_hash=? AND auth_type='agent' AND disabled=0",
+        (host_id, user_id, digest),
+    ) is not None
 
 
 def touch_agent(

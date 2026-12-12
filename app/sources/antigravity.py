@@ -357,7 +357,8 @@ def store_tokens(
 
     existing_id = None
     if account_id or email:
-        for row in db.fetchall("SELECT * FROM credentials WHERE source_id=?", (source_id,)):
+        for row in db.fetchall("SELECT id, extra FROM credentials WHERE source_id=? AND donated_by IS ?",
+                               (source_id, donated_by)):
             prev = accounts.cred_extra(row)
             prev_aid = str(prev.get("account_id") or "").strip()
             prev_email = str(prev.get("email") or "").strip()
@@ -372,8 +373,8 @@ def store_tokens(
     if existing_id is not None:
         with db.tx() as conn:
             conn.execute(
-                "UPDATE credentials SET label=?, secret=?, extra=?, disabled=0, donated_by=? WHERE id=?",
-                (chosen_label, encrypt(access), encrypt(json.dumps(extra)), donated_by, existing_id),
+                "UPDATE credentials SET label=?, secret=?, extra=?, disabled=0 WHERE id=? AND donated_by IS ?",
+                (chosen_label, encrypt(access), encrypt(json.dumps(extra)), existing_id, donated_by),
             )
         return existing_id
 
@@ -790,6 +791,10 @@ def _parse_quota_summary(data: dict) -> list[dict]:
 
 
 async def refresh_quota(cred, *, force: bool = False) -> dict | None:
+    return await shield_refresh(_refresh_quota(cred, force=force))
+
+
+async def _refresh_quota(cred, *, force: bool) -> dict | None:
     async with _refresh_lock(int(cred["id"])):
         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
         if not row or row["disabled"]:
@@ -1200,7 +1205,7 @@ class AntigravitySource:
                     ok = await refresh_one(cred)
                     if ok:
                         attempts.append({"credential_id": cid, "status": 401, "usage": {}})
-                        row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cid,))
+                        row = await asyncio.to_thread(db.fetchone, "SELECT * FROM credentials WHERE id=?", (cid,))
                         if row is None:
                             continue
                         extra = accounts.cred_extra(row)

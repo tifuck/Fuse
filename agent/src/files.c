@@ -290,13 +290,20 @@ int list_dir(const char *path, char *out, size_t cap) {
     /* Sorted before the cap so the server's page is the alphabetical start
      * (as the Windows connector), not an arbitrary readdir subset. */
     char **names = malloc(sizeof(*names) * LIST_SCAN_MAX);
-    int n = 0;
-    while (names && (ent = readdir(d)) && n < LIST_SCAN_MAX) {
+    int n = 0, clipped = !names;
+    while (names && (ent = readdir(d))) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        if (n == LIST_SCAN_MAX) {
+            clipped = 1;
+            break;
+        }
         size_t ln = strlen(ent->d_name);
         int dir = entry_is_dir(path, ent->d_name, ent->d_type);
         char *copy = malloc(ln + 2);
-        if (!copy) continue;
+        if (!copy) {
+            clipped = 1;
+            break;
+        }
         memcpy(copy, ent->d_name, ln);
         if (dir) {
             copy[ln] = '/';
@@ -310,7 +317,10 @@ int list_dir(const char *path, char *out, size_t cap) {
     if (n) qsort(names, (size_t)n, sizeof(*names), name_cmp);
     for (int i = 0; i < n; i++) {
         size_t ln = strlen(names[i]);
-        if (used + ln + 2 >= cap) break;
+        if (used + ln + 2 > cap) {
+            clipped = 1;
+            break;
+        }
         memcpy(out + used, names[i], ln);
         used += ln;
         out[used++] = '\n';
@@ -318,5 +328,5 @@ int list_dir(const char *path, char *out, size_t cap) {
     }
     for (int i = 0; i < n; i++) free(names[i]);
     free(names);
-    return 0;
+    return clipped;
 }

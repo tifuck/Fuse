@@ -28,6 +28,7 @@ struct xfer {
     pthread_mutex_t mu;
     pthread_cond_t moved; /* written advanced, or the transfer was dropped */
     int used;
+    uint64_t gen;
     char id[65];
     int fd, dfd;
     char tmp[64];
@@ -66,19 +67,27 @@ static int valid_transfer(const char *t) {
 }
 
 /* The open transfer named id with its mu held, or NULL. */
+static void xfer_drop(struct xfer *x, int unlink_tmp);
+
 static struct xfer *xfer_lock(const char *id) {
     for (int i = 0; i < XFER_MAX; i++) {
         struct xfer *x = &g_xfers[i];
         pthread_mutex_lock(&g_xfer_mu);
-        int hit = x->used && strcmp(x->id, id) == 0;
+        uint64_t gen = g_xfer_gen;
+        int hit = x->used && x->gen == gen && strcmp(x->id, id) == 0;
         pthread_mutex_unlock(&g_xfer_mu);
         if (!hit) continue;
         pthread_mutex_lock(&x->mu);
         pthread_mutex_lock(&g_xfer_mu);
-        hit = x->used && strcmp(x->id, id) == 0; /* dropped while we waited */
+        hit = x->used && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, id) == 0;
+        int ended = x->used && x->gen != g_xfer_gen;
+        if (!hit && !ended) pthread_mutex_unlock(&x->mu);
         pthread_mutex_unlock(&g_xfer_mu);
         if (hit) return x;
-        pthread_mutex_unlock(&x->mu);
+        if (ended) {
+            xfer_drop(x, 1);
+            pthread_mutex_unlock(&x->mu);
+        }
     }
     return NULL;
 }
@@ -104,10 +113,17 @@ static int xfer_count_locked(const char *id) {
     int n = 0;
     for (int i = 0; i < XFER_MAX; i++) {
         if (!g_xfers[i].used) continue;
-        if (strcmp(g_xfers[i].id, id) == 0) return -1;
+        if (id && strcmp(g_xfers[i].id, id) == 0) return -1;
         n++;
     }
     return n;
+}
+
+int xfer_busy(void) {
+    pthread_mutex_lock(&g_xfer_mu);
+    int busy = xfer_count_locked(NULL) != 0;
+    pthread_mutex_unlock(&g_xfer_mu);
+    return busy;
 }
 
 static int target_error(const struct stat *st, char *why, size_t cap) {
@@ -178,6 +194,7 @@ static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t 
             if (g_xfers[i].used) continue;
             x = &g_xfers[i];
             x->used = 1;
+            x->gen = gen;
             snprintf(x->id, sizeof(x->id), "%s", tid);
             x->fd = fd;
             x->dfd = dfd;
@@ -246,6 +263,7 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
         return fail(why, cap, "transfer not found");
     }
     int rc = 0;
+    uint64_t gen = x->gen;
     /* Each chunk runs on its own worker and the server keeps several in
      * flight: one a little ahead waits (mu released) for those before it. */
     if (offset > x->written && offset - x->written < XFER_WINDOW) {
@@ -261,7 +279,7 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
         while (!rc && !timed_out && offset > x->written) {
             timed_out = pthread_cond_timedwait(&x->moved, &x->mu, &until) == ETIMEDOUT;
             pthread_mutex_lock(&g_xfer_mu);
-            int ours = x->used && strcmp(x->id, tid) == 0; /* aborted, reaped or the session ended */
+            int ours = x->used && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, tid) == 0; /* aborted, reaped or the session ended */
             pthread_mutex_unlock(&g_xfer_mu);
             if (!ours) rc = fail(why, cap, "transfer not found");
         }
@@ -287,7 +305,17 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
         pthread_cond_broadcast(&x->moved);
         cJSON_AddNumberToObject(res, "written", (double)x->written);
     }
-    pthread_mutex_unlock(&x->mu);
+    /* Hand off under the generation lock: either the sweep can take mu,
+     * or this worker owns cleanup after an in-flight write. */
+    pthread_mutex_lock(&g_xfer_mu);
+    int ended = x->used && x->gen == gen && gen != g_xfer_gen && strcmp(x->id, tid) == 0;
+    if (!ended) pthread_mutex_unlock(&x->mu);
+    pthread_mutex_unlock(&g_xfer_mu);
+    if (ended) {
+        xfer_drop(x, 1);
+        pthread_mutex_unlock(&x->mu);
+        rc = fail(why, cap, "transfer not found");
+    }
     free(buf);
     return rc;
 }
@@ -338,6 +366,13 @@ static int xfer_commit(cJSON *msg, const char *tid, cJSON *res, char *why, size_
         if (target_error(&st, why, cap) != 0) goto out;
     } else if (errno != ENOENT) {
         fail(why, cap, strerror(errno));
+        goto out;
+    }
+    pthread_mutex_lock(&g_xfer_mu);
+    int ended = x->gen != g_xfer_gen;
+    pthread_mutex_unlock(&g_xfer_mu);
+    if (ended) {
+        fail(why, cap, "transfer not found");
         goto out;
     }
     if (renameat(x->dfd, x->tmp, x->dfd, x->base) != 0) {
@@ -392,10 +427,9 @@ static void xfer_sweep(int64_t now_ms, int all) {
     }
     for (int i = 0; i < XFER_MAX; i++) {
         struct xfer *x = &g_xfers[i];
-        if (all) pthread_mutex_lock(&x->mu);
-        else if (pthread_mutex_trylock(&x->mu) != 0) continue; /* a chunk is being written: not idle */
+        if (pthread_mutex_trylock(&x->mu) != 0) continue; /* the holder handles an ended transfer */
         pthread_mutex_lock(&g_xfer_mu);
-        int drop = x->used && (all || now_ms - x->last_ms > g_xfer_idle_ms);
+        int drop = x->used && (x->gen != g_xfer_gen || (!all && now_ms - x->last_ms > g_xfer_idle_ms));
         pthread_mutex_unlock(&g_xfer_mu);
         if (drop) xfer_drop(x, 1);
         pthread_mutex_unlock(&x->mu);

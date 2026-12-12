@@ -568,8 +568,11 @@ class GrokSource:
                     ok = await refresh_one(cred)
                     if ok:
                         attempts.append({"credential_id": cred["id"], "status": status, "usage": usage or {}})
-                        extra = accounts.cred_extra(db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],)))
-                        token = extra.get("access_token") or accounts.cred_secret(cred)
+                        row = await asyncio.to_thread(db.fetchone, "SELECT * FROM credentials WHERE id=?", (cred["id"],))
+                        if row is None:
+                            continue
+                        extra = accounts.cred_extra(row)
+                        token = extra.get("access_token") or accounts.cred_secret(row)
                         status, obj, stream, usage, response_headers = await openai_chat(
                             client,
                             settings.grok_proxy + "/chat/completions",
@@ -864,6 +867,10 @@ async def _fetch_tier(client: httpx.AsyncClient, token: str) -> str:
 
 
 async def refresh_billing(cred, *, force: bool = False) -> dict | None:
+    return await shield_refresh(_refresh_billing(cred, force=force))
+
+
+async def _refresh_billing(cred, *, force: bool) -> dict | None:
     async with _refresh_lock(int(cred["id"])):
         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
         if not row or row["disabled"]:
@@ -932,6 +939,8 @@ def _due_accounts(rows) -> tuple[list, list, list[float]]:
     due, urgent, due_at = [], [], []
     for cred in rows:
         extra = accounts.cred_extra(cred)
+        if not extra.get("refresh_token"):
+            continue
         exp = extra.get("expires_at")
         try:
             when = datetime.strptime(exp.replace("Z", ""), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) if exp else None

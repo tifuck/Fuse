@@ -87,27 +87,43 @@ static int write_unit(int system_wide, const char *bin, const char *cfg) {
     return 0;
 }
 
+#define SLEEP_DIR "/usr/lib/systemd/system-sleep/"
+#define SLEEP_HOOK SLEEP_DIR "fuse-agent"
+
 static int write_sleep_hook(void) {
-    const char *path = "/usr/lib/systemd/system-sleep/fuse-agent";
-    FILE *f = fopen(path, "w");
-    if (!f) return -1;
+    char tmp[] = SLEEP_DIR ".fuse-agent.XXXXXX";
+    int fd = mkostemp(tmp, O_CLOEXEC);
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(tmp);
+        return -1;
+    }
     fputs("#!/bin/sh\n"
           "# Poke fuse-agent after resume so half-open sockets are dropped.\n"
           "# In-process reconnect (logind / default route / ping) is the real fix;\n"
           "# this hook is belt-and-suspenders. SIGUSR1 keeps the same PID.\n"
           "[ \"$1\" = post ] || exit 0\n"
-          "systemctl kill -s USR1 fuse-agent.service >/dev/null 2>&1 || true\n"
+          "poke() {\n"
+          "  systemctl \"$@\" kill --kill-whom=main -s USR1 fuse-agent.service ||\n"
+          "    systemctl \"$@\" kill --kill-who=main -s USR1 fuse-agent.service\n"
+          "} >/dev/null 2>&1\n"
+          "poke || true\n"
           "if command -v loginctl >/dev/null 2>&1; then\n"
           "  loginctl list-users --no-legend 2>/dev/null | while read -r uid user rest; do\n"
           "    [ -n \"$uid\" ] || continue\n"
           "    [ -S \"/run/user/$uid/systemd/private\" ] || continue\n"
-          "    systemctl --user -M \"${user}@\" kill -s USR1 fuse-agent.service >/dev/null 2>&1 || true\n"
+          "    poke --user -M \"${user}@\" || true\n"
           "  done\n"
           "fi\n"
           "exit 0\n",
           f);
-    int wrote = !ferror(f);
-    if (fclose(f) != 0 || !wrote || chmod(path, 0755) != 0) return -1;
+    int wrote = !ferror(f) && fflush(f) == 0 && fchmod(fd, 0755) == 0;
+    if (fclose(f) != 0 || !wrote || rename(tmp, SLEEP_HOOK) != 0) {
+        unlink(tmp);
+        return -1;
+    }
     return 0;
 }
 
@@ -302,8 +318,8 @@ static int supervise(char **argv, const struct profiles *ps) {
             if (p[0].revents & POLLIN) record_main_stop();
             if (p[1].revents & POLLIN) consume_wake();
         }
-        /* systemd signals the main process only (KillMode=process); the
-         * sleep hook's SIGUSR1 means drop half-open sockets. */
+        /* The sleep hook signals only the main process; forward SIGUSR1
+         * to the account workers so they drop half-open sockets. */
         if (wake_take() == WAKE_RESUME)
             for (int i = 0; i < n; i++)
                 if (w[i].pid > 0) kill(w[i].pid, SIGUSR1);
@@ -402,6 +418,10 @@ int main(int argc, char **argv) {
     /* --code/--token on the command line: one session, as before profiles. */
     const char *profile = cli_cred ? NULL : getenv(PROFILE_ENV);
     if (profile && !profile[0]) profile = NULL;
+    /* Auto-update replaces only the binary. Refresh an existing root hook
+     * on startup, including after a profile worker updates itself. */
+    if (geteuid() == 0 && access(SLEEP_HOOK, F_OK) == 0 && write_sleep_hook() != 0)
+        fprintf(stderr, "fuse-agent: could not refresh " SLEEP_HOOK "\n");
     if (profile) {
         /* Its profile left the config (revoked, reinstalled): nothing to serve. */
         if (config_pick(g_config, profile) != 0) return EXIT_REVOKED;

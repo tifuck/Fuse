@@ -1041,7 +1041,7 @@ class _Kernel:
             else:
                 # Its output ended: the process is ending on its own.
                 bad = False
-        except (ValueError, RecursionError, KeyError):
+        except (ValueError, RecursionError, KeyError, TypeError):
             pass
         if bad and self.proc.returncode is None and not self.killed:
             # A line the worker should never send (or one past the pipe's limit):
@@ -1842,7 +1842,8 @@ def _run_notes(outcome: dict, done: list[dict], cap_refused: int = 0) -> list[st
             out.append(f"- and {len(refused) - REFUSED_ROWS} more")
     unhandled = outcome.get("unhandled")
     unhandled = [" ".join(m.split()) for m in unhandled if isinstance(m, str)] if isinstance(unhandled, list) else []
-    unhandled_total = max(len(unhandled), int(outcome.get("unhandled_total") or 0))
+    total = outcome.get("unhandled_total")
+    unhandled_total = max(len(unhandled), total if isinstance(total, int) else 0)
     if unhandled:
         out.append(f"Calls that failed while nothing awaited them ({unhandled_total}):")
         out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unhandled[:REFUSED_ROWS])
@@ -1850,7 +1851,8 @@ def _run_notes(outcome: dict, done: list[dict], cap_refused: int = 0) -> list[st
             out.append(f"- and {unhandled_total - REFUSED_ROWS} more")
     unstarted = outcome.get("unstarted_shells")
     unstarted = [" ".join(m.split()) for m in unstarted if isinstance(m, str)] if isinstance(unstarted, list) else []
-    unstarted_total = max(len(unstarted), int(outcome.get("unstarted_total") or 0))
+    total = outcome.get("unstarted_total")
+    unstarted_total = max(len(unstarted), total if isinstance(total, int) else 0)
     if unstarted:
         out.append(f"Shell commands built with $ that were never awaited and did not run ({unstarted_total}):")
         out.extend(f"- {m[:REFUSED_CHARS]}" + ("…" if len(m) > REFUSED_CHARS else "") for m in unstarted[:REFUSED_ROWS])
@@ -1959,12 +1961,14 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                      "code": code, "outcome": kind or "code_error", **stats})
 
 
-_PATHISH = re.compile(r"(?:[\w.~-]*/){3,}[\w.-]*")
+# Runs of path characters; long_literal keeps those with three slashes or more. A
+# pattern of segments, (?:[\w.~-]*/){3,}, backtracked quadratically over a long word.
+_PATHISH = re.compile(r"[\w.~/-]+")
 
 
 def long_literal(code: str) -> bool:
     """A folder of 20 characters or more written out three times or more: a path the code could have named once."""
-    dirs = collections.Counter(m.rsplit("/", 1)[0] for m in _PATHISH.findall(code))
+    dirs = collections.Counter(m.rsplit("/", 1)[0] for m in _PATHISH.findall(code) if m.count("/") >= 3)
     return any(len(d) >= 20 and n >= 3 for d, n in dirs.items())
 
 

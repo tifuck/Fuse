@@ -1,6 +1,8 @@
 /* Fuse connector: self-update (manifest fetch, sha256 verify, flock, staging). */
 #include <fcntl.h>
 #include <pthread.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -150,7 +152,7 @@ static int http_get_file(const char *base, const char *path, int fd, size_t max_
 }
 
 static int sha256_file(const char *path, char *hex, size_t cap) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = fopen(path, "re");
     if (!f) return -1;
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
     unsigned char md[EVP_MAX_MD_SIZE];
@@ -252,11 +254,16 @@ int format_update_staging(char *dst, size_t cap, const char *self) {
         rc = 1;                                                       \
         goto out;                                                     \
     } while (0)
-#if defined(__aarch64__)
-#define FUSE_ARCH_LABEL "linux-arm64"
-#else
-#define FUSE_ARCH_LABEL "linux-amd64"
-#endif
+static int staged_runs(const char *path) {
+    pid_t pid;
+    char *argv[] = {(char *)path, "--help", NULL};
+    extern char **environ;
+    if (posix_spawn(&pid, path, NULL, NULL, argv, environ) != 0) return 0;
+    int status;
+    pid_t waited;
+    do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+    return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
 
 /* Set by the session: non-zero when work is waiting (frames unread on the
  * socket, jobs queued). execv would drop that work, so the restart waits
@@ -297,10 +304,16 @@ int maybe_update(int mode) {
         if (!(update_exec_veto && update_exec_veto())) {
             fprintf(stderr, "fuse-agent: restarting into the staged update\n");
             exec_self(s_staged_self);
-            _exit(0);
+            fprintf(stderr, "fuse-agent: could not restart into update: %s\n", strerror(errno));
+            __atomic_store_n(&s_exec_pending, 0, __ATOMIC_RELEASE);
         }
         close(lockfd);
         return 0;
+    }
+    const char *sku = arch_sku();
+    if (!sku[0]) {
+        if (mode == UPDATE_MANUAL) fprintf(stderr, "fuse-agent: updates are not available for this architecture\n");
+        return mode == UPDATE_MANUAL;
     }
     if (!g_url[0]) {
         fprintf(stderr, "fuse-agent: update failed: no server url configured\n");
@@ -367,12 +380,12 @@ int maybe_update(int mode) {
         goto out;
     }
     cJSON *bins = cJSON_GetObjectItemCaseSensitive(root, "binaries");
-    cJSON *bin = bins ? cJSON_GetObjectItemCaseSensitive(bins, arch_sku()) : NULL;
+    cJSON *bin = bins ? cJSON_GetObjectItemCaseSensitive(bins, sku) : NULL;
     const char *path = json_cstr(bin, "path", "");
     const char *expect = json_cstr(bin, "sha256", "");
     /* The path goes into a raw HTTP request line: spaces or CR/LF in a
      * crafted manifest would inject extra headers. Require a clean path. */
-    if (path[0] != '/' || !expect[0] || strpbrk(path, " \t\r\n\"?#")) UPDATE_FAIL("manifest has no usable binary for " FUSE_ARCH_LABEL);
+    if (path[0] != '/' || !expect[0] || strpbrk(path, " \t\r\n\"?#")) UPDATE_FAIL("manifest has no usable binary for this architecture");
     if (update_is_self("/proc/self/exe", expect)) goto out;
     /* Another profile worker of this install already put it in place. */
     if (update_is_self(self, expect)) goto installed;
@@ -393,6 +406,10 @@ int maybe_update(int mode) {
     if (chmod(neu, 0755) != 0) {
         unlink(neu);
         UPDATE_FAIL("could not make the new binary executable");
+    }
+    if (!staged_runs(neu)) {
+        unlink(neu);
+        UPDATE_FAIL("new binary did not run successfully");
     }
     if (rename(neu, self) != 0) {
         unlink(neu);

@@ -540,8 +540,10 @@ class OllamaSource:
         fmt = body.get("response_format") if isinstance(body.get("response_format"), dict) else {}
         if fmt.get("type") == "json_object":
             payload["format"] = "json"
-        elif fmt.get("type") == "json_schema" and isinstance((fmt.get("json_schema") or {}).get("schema"), dict):
-            payload["format"] = fmt["json_schema"]["schema"]
+        elif fmt.get("type") == "json_schema":
+            schema = fmt.get("json_schema")
+            if isinstance(schema, dict) and isinstance(schema.get("schema"), dict):
+                payload["format"] = schema["schema"]
         if "think" in body:
             payload["think"] = body["think"]
         else:

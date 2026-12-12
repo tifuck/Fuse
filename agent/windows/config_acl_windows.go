@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -93,43 +95,89 @@ func secretSIDs(previous string) []*windows.SID {
 // inherited by what it holds.
 // ProgramData lets any local user create a folder, which they then own, and
 // write into subfolders; a folder squatted before the install could later
-// swap agent.conf for one naming the squatter's server, run as SYSTEM. A
-// folder someone else owns is refused rather than taken over: they may still
+// swap agent.conf for one naming the squatter's server, run as SYSTEM. A new
+// folder is created with its DACL, so it is never open to others. An
+// existing one is opened without following a junction (whose target would
+// be re-secured and used instead) and kept only if SYSTEM or Administrators
+// own it: one owned by anyone else, the installing user's unelevated
+// processes included, is refused rather than taken over, as they may still
 // hold an open handle to it.
 func secureSystemDir(dir string) error {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return err
-	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		return err
-	}
-	sids := secretSIDs("")
-	trusted := false
-	for _, sid := range sids {
-		trusted = trusted || owner.Equals(sid)
-	}
-	if !trusted {
-		return fmt.Errorf("%s is owned by %s, not SYSTEM, Administrators or you: delete the folder and install again", dir, owner.String())
-	}
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
 		return err
 	}
-	dacl, buf, err := buildSecretACL(sids, true, windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE)
+	dacl, buf, err := buildSecretACL(secretSIDs(""), true, windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE)
 	if err != nil {
 		return err
 	}
-	err = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+	defer runtime.KeepAlive(buf)
+	sd, err := windows.NewSecurityDescriptor()
+	if err != nil {
+		return err
+	}
+	if err := sd.SetOwner(admins, false); err != nil {
+		return err
+	}
+	if err := sd.SetDACL(dacl, true, false); err != nil {
+		return err
+	}
+	if err := sd.SetControl(windows.SE_DACL_PROTECTED, windows.SE_DACL_PROTECTED); err != nil {
+		return err
+	}
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	sa := windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	if err := windows.CreateDirectory(name, &sa); err != windows.ERROR_ALREADY_EXISTS {
+		return err
+	}
+	h, err := windows.CreateFile(name, windows.READ_CONTROL|windows.WRITE_DAC|windows.WRITE_OWNER|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	var attrs windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &attrs); err != nil {
+		return err
+	}
+	if attrs.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || attrs.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return fmt.Errorf("%s is not a plain folder: delete it and install again", dir)
+	}
+	cur, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := cur.Owner()
+	if err != nil {
+		return err
+	}
+	if !owner.IsWellKnown(windows.WinLocalSystemSid) && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return fmt.Errorf("%s is owned by %s, not SYSTEM or Administrators: delete the folder and install again", dir, owner.String())
+	}
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		admins, nil, dacl, nil)
-	_ = buf // keep the ACL bytes alive across the call
-	return err
 }
+
+// knownFolder is a system folder from the shell's known folders, never from
+// the environment: an elevated install inherits the user's own variables,
+// and PROGRAMDATA or PROGRAMFILES set there would put the SYSTEM service's
+// config and binary in a folder that user can write.
+func knownFolder(id *windows.KNOWNFOLDERID, fallback string) string {
+	if dir, err := windows.KnownFolderPath(id, 0); err == nil && filepath.IsAbs(dir) {
+		return dir
+	}
+	return fallback
+}
+
+func programDataDir() string { return knownFolder(windows.FOLDERID_ProgramData, `C:\ProgramData`) }
+
+func programFilesDir() string { return knownFolder(windows.FOLDERID_ProgramFiles, `C:\Program Files`) }
 
 // secretAccess is one SID's access to the config and its folder. Written by
 // an elevated process (installer, SYSTEM service), the config steers the

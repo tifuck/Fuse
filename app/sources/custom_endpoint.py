@@ -51,6 +51,7 @@ CHAT_TIMEOUT = httpx.Timeout(300.0, connect=15.0)
 
 # (source id, version) -> (fresh until, public ids, public id -> upstream id)
 _catalogs: dict[tuple[int, str], tuple[float, list[str], dict[str, str]]] = {}
+_catalog_tasks: dict[tuple[int, str], asyncio.Task] = {}
 _gates: dict[tuple[int, int], asyncio.Semaphore] = {}
 
 
@@ -65,6 +66,8 @@ def split(model: str) -> tuple[str, str]:
 def forget(source_id: int | None = None) -> None:
     for key in [k for k in _catalogs if source_id is None or k[0] == source_id]:
         _catalogs.pop(key, None)
+    for key in [k for k in _catalog_tasks if source_id is None or k[0] == source_id]:
+        _catalog_tasks.pop(key)
 
 
 def catalog_facts(row: dict) -> tuple[bool | None, int | None]:
@@ -215,15 +218,30 @@ class EndpointSource:
         key = (self.source_id, which)
         hit = _catalogs.get(key)
         if hit and time.time() < hit[0]:
-            return list(hit[1])
-        names, aliases = await self.fetch_catalog(which)
-        if names is None:
-            names, aliases = (hit[1], hit[2]) if hit else ([], {})
-            ttl = FAILED_TTL
-        else:
-            ttl = MODELS_TTL
-        _catalogs[key] = (time.time() + ttl, names, aliases)
+            return self._lent(list(hit[1]), user_id)
+        task = _catalog_tasks.get(key)
+        if task is None:
+            task = _catalog_tasks[key] = asyncio.create_task(self._refresh_catalog(key, hit))
+        names = await asyncio.shield(task)
         return self._lent(list(names), user_id)
+
+    async def _refresh_catalog(self, key, hit) -> list[str]:
+        try:
+            try:
+                names, aliases = await asyncio.wait_for(self.fetch_catalog(key[1]), 20)
+            except asyncio.TimeoutError:
+                names, aliases = None, {}
+            if names is None:
+                names, aliases = (hit[1], hit[2]) if hit else ([], {})
+                ttl = FAILED_TTL
+            else:
+                ttl = MODELS_TTL
+            if _catalog_tasks.get(key) is asyncio.current_task():
+                _catalogs[key] = (time.time() + ttl, names, aliases)
+            return names
+        finally:
+            if _catalog_tasks.get(key) is asyncio.current_task():
+                _catalog_tasks.pop(key, None)
 
     def _lent(self, names: list[str], user_id: int | None) -> list[str]:
         only = lent_models(self.cfg) if self.borrowed(user_id) else []
@@ -316,4 +334,4 @@ class EndpointSource:
                 release()
                 await stream.aclose()
 
-        return ChatResult(status=200, stream=UsageStream(bounded(), usage, cleanup=(stream.aclose,)), model=public)
+        return ChatResult(status=200, stream=UsageStream(bounded(), usage, on_close=release, cleanup=(stream.aclose,)), model=public)

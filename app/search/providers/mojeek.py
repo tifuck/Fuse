@@ -12,6 +12,7 @@ import httpx
 from selectolax.lexbor import LexborHTMLParser
 
 from .. import egress
+from ..cache import TtlLru
 from ..client import read_limited
 from ..extract import html_too_complex
 from ..ssrf import host_of, public_http_url
@@ -35,12 +36,16 @@ _HEADERS = {"User-Agent": _UA, "Accept": "text/html", "Accept-Language": "en-US,
 # challenge (from a user's own connector) can cost.
 MAX_COUNTER = 2_000
 MAX_COST = 20_000
+MAX_SOLVE_SECONDS = 1.0
+FAILURE_TTL = 180.0
 _HASHES = {"SHA-1": "sha1", "SHA-256": "sha256", "SHA-512": "sha512"}
 # shortcut: a fixed lifetime instead of the cookie's Max-Age; a wall page
 # drops the token early anyway.
 TOKEN_TTL = 86_400.0
 # Keyed by egress.key(): the token belongs to the IP that solved it.
 _tokens: dict[str, tuple[str, float]] = {}
+_failures = TtlLru(512)
+_solves: dict[str, asyncio.Task[str]] = {}
 
 
 def _mojeek_host_ok(url: str) -> bool:
@@ -49,6 +54,7 @@ def _mojeek_host_ok(url: str) -> bool:
 
 def reset_tokens() -> None:
     _tokens.clear()
+    _failures.clear()
 
 
 def solve_altcha(parameters: dict) -> tuple[int, str] | None:
@@ -67,7 +73,10 @@ def solve_altcha(parameters: dict) -> tuple[int, str] | None:
     hash_name = _HASHES.get(digest)
     if kind != "PBKDF2" or not hash_name or not 0 < cost <= MAX_COST or not 0 < length <= 64 or not prefix:
         return None
+    deadline = time.thread_time() + MAX_SOLVE_SECONDS
     for counter in range(MAX_COUNTER):
+        if time.thread_time() >= deadline:
+            break
         key = hashlib.pbkdf2_hmac(hash_name, nonce + counter.to_bytes(4, "big"), salt, cost, length)
         if key.startswith(prefix):
             return counter, key.hex()
@@ -106,16 +115,36 @@ async def _solve_token(client: httpx.AsyncClient, timeout: httpx.Timeout) -> str
     return token
 
 
-async def _token(client: httpx.AsyncClient, timeout: httpx.Timeout, *, fresh: bool = False) -> str:
+async def _remember_solve(key: str, client: httpx.AsyncClient, timeout: httpx.Timeout) -> str:
+    try:
+        token = await _solve_token(client, timeout)
+        _tokens[key] = (token, time.monotonic() + TOKEN_TTL)
+        return token
+    except (ValueError, httpx.HTTPError):
+        _failures.set(key, True, FAILURE_TTL)
+        raise
+    finally:
+        _solves.pop(key, None)
+
+
+def _observe_solve(task: asyncio.Task[str]) -> None:
+    if not task.cancelled():
+        task.exception()  # the search may already have stopped waiting
+
+
+async def _token(client: httpx.AsyncClient, timeout: httpx.Timeout) -> str:
     key = egress.key()
     cached = _tokens.get(key)
-    if cached and not fresh and cached[1] > time.monotonic():
+    if cached and cached[1] > time.monotonic():
         return cached[0]
-    # Shielded: a search cancelled at its deadline still keeps the solved
-    # token for the next one.
-    token = await asyncio.shield(_solve_token(client, timeout))
-    _tokens[key] = (token, time.monotonic() + TOKEN_TTL)
-    return token
+    if _failures.get(key):
+        raise ValueError("recent challenge failed")
+    task = _solves.get(key)
+    if task is None:
+        task = _solves[key] = asyncio.create_task(_remember_solve(key, client, timeout))
+        task.add_done_callback(_observe_solve)
+    # A cancelled search must not cancel the shared solve.
+    return await asyncio.shield(task)
 
 
 def _is_wall(body: str) -> bool:
@@ -164,9 +193,9 @@ class MojeekProvider:
             since = datetime.now(timezone.utc) - timedelta(days=recency_days)
             params["since"] = since.strftime("%Y%m%d")
         try:
-            for attempt in range(2):
+            for _ in range(2):
                 try:
-                    token = await _token(client, timeout, fresh=bool(attempt))
+                    token = await _token(client, timeout)
                 except ValueError as exc:
                     logger.warning("fuse.search provider=mojeek error=blocked challenge=%s", exc)
                     return ProviderResponse(hits=[], status=0, error="blocked", last_timeout=timeout)
@@ -183,7 +212,10 @@ class MojeekProvider:
                 # A wall despite the token: it expired or was revoked.
                 if not _is_wall(body):
                     break
-                _tokens.pop(egress.key(), None)
+                key = egress.key()
+                cached = _tokens.get(key)
+                if cached and cached[0] == token:
+                    _tokens.pop(key, None)
             if _is_wall(body) or status == 403:
                 logger.warning("fuse.search provider=mojeek status=%s error=blocked", status)
                 return ProviderResponse(hits=[], status=status, error="blocked", last_timeout=timeout)

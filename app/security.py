@@ -1,3 +1,4 @@
+import asyncio
 import heapq
 import hmac
 import logging
@@ -103,6 +104,11 @@ limiter = RateLimiter()
 
 
 class MaxBodyMiddleware:
+    # The whole body must arrive within READ_TIMEOUT plus a second per MIN_RATE
+    # bytes the route allows, so a trickling client cannot hold its buffer open.
+    READ_TIMEOUT = 30
+    MIN_RATE = 65_536
+
     def __init__(self, app) -> None:
         self.app = app
 
@@ -133,24 +139,32 @@ class MaxBodyMiddleware:
                 await Response("Payload too large", status_code=413)(scope, receive, send)
                 return
 
-        messages = []
-        size = 0
-        while True:
-            message = await receive()
-            messages.append(message)
-            if message.get("type") == "http.request":
-                size += len(message.get("body", b""))
-                if size > limit:
-                    await Response("Payload too large", status_code=413)(scope, receive, send)
-                    return
-                if not message.get("more_body", False):
-                    break
-            elif message.get("type") == "http.disconnect":
-                break
+        body = bytearray()
+        try:
+            async with asyncio.timeout(self.READ_TIMEOUT + limit / self.MIN_RATE):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    chunk = message.get("body", b"")
+                    if len(body) + len(chunk) > limit:
+                        await Response("Payload too large", status_code=413)(scope, receive, send)
+                        return
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            await Response("Request body timed out", status_code=408)(scope, receive, send)
+            return
+
+        replay = {"type": "http.request", "body": bytes(body), "more_body": False}
+        del body, chunk, message
 
         async def replay_receive():
-            if messages:
-                return messages.pop(0)
+            nonlocal replay
+            if replay is not None:
+                message, replay = replay, None
+                return message
             return await receive()
 
         await self.app(scope, replay_receive, send)

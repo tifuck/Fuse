@@ -32,7 +32,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import db, tool_stats
+from . import db, tool_failures, tool_stats
 from .config import settings
 
 logger = logging.getLogger(__name__)
@@ -412,6 +412,10 @@ def prune_history(*, now: datetime | None = None) -> dict:
         counts["tool_stats_pruned"] = rolled["deleted_hourly"] + rolled["deleted_daily"]
     except Exception:
         logger.exception("tool stats rollup failed")
+    try:
+        counts["tool_failures"] = tool_failures.prune(now=now)
+    except Exception:
+        logger.exception("tool failure log prune failed")
     # chat_runs has no foreign key to its thread: runs some old path left
     # behind when it deleted the thread. Their threads come from a loose
     # scan of the thread index; a plain read, so nothing is locked.
@@ -692,10 +696,7 @@ def purge_idle_media(*, now: datetime | None = None) -> dict:
 
 def sweep(*, now: datetime | None = None) -> dict:
     limits = _limits()
-    pruned = prune_history(now=now)
-    if any(pruned.values()):
-        logger.info("retention pruned history %s", pruned)
-    for name, step in (("transcripts", prune_transcripts), ("media", purge_idle_media)):
+    for name, step in (("history", prune_history), ("transcripts", prune_transcripts), ("media", purge_idle_media)):
         try:
             done = step(now=now)
         except Exception:

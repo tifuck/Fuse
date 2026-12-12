@@ -779,7 +779,7 @@ export function createArtifacts(ctx) {
       showAlert("Links to other pages do not resolve inside an artifact; it is one page (use #anchors).");
       return;
     }
-    window.fuseConfirm(`Open this link from the artifact in a new tab?\n\n${url.href}`, { confirmLabel: "Open" })
+    window.fuseConfirm(`Open this link from the artifact in a new tab?\n\n${url.href}`, { confirmLabel: "Open", focusYes: false })
       .then((ok) => ok && window.open(url.href, "_blank", "noopener,noreferrer"));
   }
 
@@ -813,7 +813,7 @@ export function createArtifacts(ctx) {
     if (!data || data.fuseArtifact !== 1 || typeof data.type !== "string") return;
     const frame = inlineFrame(event.source);
     if (!frame) return;
-    const clicked = !navigator.userActivation || navigator.userActivation.isActive;
+    const clicked = window.fuseFrameGesture?.(frame) === true;
     if (data.type === "choices-hello" || data.type === "choose") {
       choices.onMessage(event.source, frame.dataset.id, frame.dataset.version, data, clicked);
     } else if (data.type === "size") {
@@ -828,7 +828,7 @@ export function createArtifacts(ctx) {
         note.title = String(data.message || "Error").slice(0, 600);
         note.hidden = false;
       }
-    } else if (data.type === "open") {
+    } else if (data.type === "open" && clicked) {
       openExternal(String(data.url || ""));
     } else if (data.type === "copy" && clicked) {
       copyText(String(data.text || "").slice(0, 200000), "Copied from the artifact.");
@@ -855,14 +855,14 @@ export function createArtifacts(ctx) {
     if (!data || data.fuseArtifact !== 1 || typeof data.type !== "string") return;
     const cur = S.currentArtifact;
     const key = cur ? `${cur.identifier}:${cur.version || ""}` : "";
-    // Only a click in the page may reach the clipboard or the message box (a
-    // click there activates this page too); a page acting by itself may not.
-    const clicked = !navigator.userActivation || navigator.userActivation.isActive;
+    // Only a click in the page may reach the clipboard, the message box or a
+    // confirm (app.js fuseFrameGesture); a page acting by itself may not.
+    const clicked = window.fuseFrameGesture?.(S.artifactFrame) === true;
     if (data.type === "error") {
       const message = String(data.message || "Error").slice(0, 600);
       const where = String(data.where || "").slice(0, 200);
       showAlert(`Page error: ${message.slice(0, 240)}${where ? ` (${where.slice(0, 60)})` : ""}`, { message, where });
-    } else if (data.type === "open") {
+    } else if (data.type === "open" && clicked) {
       openExternal(String(data.url || ""));
     } else if (data.type === "copy" && clicked) {
       copyText(String(data.text || "").slice(0, 200000), "Copied from the artifact.");
@@ -902,7 +902,7 @@ export function createArtifacts(ctx) {
     if (appearance?.customCount >= appearance?.customMax) {
       replace = await appearance.chooseReplacement(name);
       if (!replace) return;
-    } else if (!(await window.fuseConfirm(`Use “${name}” as your backdrop?`, { confirmLabel: "Use backdrop" }))) {
+    } else if (!(await window.fuseConfirm(`Use “${name}” as your backdrop?`, { confirmLabel: "Use backdrop", focusYes: false }))) {
       return;
     }
     try {

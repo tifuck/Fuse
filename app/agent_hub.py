@@ -684,9 +684,11 @@ async def watch_stats(user_id: int, host_id: int):
 def _clip(text) -> str:
     if not isinstance(text, str):
         text = "" if text is None else str(text)
-    if len(text) > RESULT_CHARS:
-        return text[:RESULT_CHARS]
-    return text
+    return _utf8(text[:RESULT_CHARS])
+
+
+def _utf8(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
@@ -726,27 +728,29 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
         hello_ok["token"] = minted
     if paired.get("dead"):
         hello_ok["dead"] = paired["dead"]
-    try:
-        await ws.send_json(hello_ok)
-    except Exception:
-        code = str(msg.get("code") or "")
-        if paired.get("reused"):
-            # The machine existed before this pairing: keep it, reopen the code.
-            try:
-                await asyncio.to_thread(hosts.reopen_pairing, user_id, code)
-            except Exception:
-                logger.exception("Could not reopen pairing for host %s", host_id)
-        elif minted:
-            # hello_ok carried the only copy of the device token: undo the
-            # pairing so the connector can retry with the same install code.
-            try:
-                await asyncio.to_thread(hosts.undo_pairing, user_id, host_id, code)
-            except Exception:
-                logger.exception("Could not undo pairing for host %s", host_id)
-        raise
+    async def send_hello() -> None:
+        try:
+            await ws.send_json(hello_ok)
+        except Exception:
+            code = str(msg.get("code") or "")
+            if paired.get("reused"):
+                # The machine existed before this pairing: keep it, reopen the code.
+                try:
+                    await asyncio.to_thread(hosts.reopen_pairing, user_id, code)
+                except Exception:
+                    logger.exception("Could not reopen pairing for host %s", host_id)
+            elif minted:
+                # hello_ok carried the only copy of the device token: undo the
+                # pairing so the connector can retry with the same install code.
+                try:
+                    await asyncio.to_thread(hosts.undo_pairing, user_id, host_id, code)
+                except Exception:
+                    logger.exception("Could not undo pairing for host %s", host_id)
+            raise
+
     if paired.get("reused"):
-        # This account already had the machine and its connector is likely
-        # online: the installer's one-shot socket must not replace that one.
+        # This installer socket must not replace the machine's live connector.
+        await send_hello()
         await ws.close()
         return
     key = (int(user_id), int(host_id))
@@ -755,14 +759,22 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
     rec = {"ws": ws, "pending": {}, "user_id": int(user_id), "host_id": int(host_id), "inst": inst, "ver": version[:32],
            "caps": frozenset(_names(msg.get("caps")) or ()), "shells": _names(msg.get("shells"))}
     orphaned: dict = {}
+    token = minted or str(msg.get("token") or "").strip()
     async with _lock:
-        old = _conns.pop(key, None)
-        held = _held.get(key)
-        if held:
-            rec.setdefault("chunks", {}).update(held.get("chunks") or {})
-        (rec["pending"] if _same_process(held, inst) else orphaned).update(_take_held(key))
-        _conns[key] = rec
-        _dropped_at.pop(key, None)
+        if await asyncio.to_thread(hosts.agent_token_current, user_id, host_id, hosts.token_hash(token)):
+            await send_hello()
+            old = _conns.pop(key, None)
+            held = _held.get(key)
+            if held:
+                rec.setdefault("chunks", {}).update(held.get("chunks") or {})
+            (rec["pending"] if _same_process(held, inst) else orphaned).update(_take_held(key))
+            _conns[key] = rec
+            _dropped_at.pop(key, None)
+        else:
+            rec = None
+    if rec is None:
+        await _close_ws(ws, "disabled")
+        return
     _mark_online(key)
     if old is not None:
         (rec["pending"] if _same_process(old, inst) else orphaned).update(old.get("pending") or {})
@@ -822,7 +834,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
                 cb = rec.get("chunks", {}).get(job_id)
                 if cb is not None:
                     try:
-                        cb(str(data.get("stream") or "out"), str(data.get("data") or ""))
+                        cb(_utf8(str(data.get("stream") or "out")), _utf8(str(data.get("data") or "")))
                     except Exception:
                         logger.debug("agent chunk callback failed", exc_info=True)
                 elif _is_orphan(rec, job_id):

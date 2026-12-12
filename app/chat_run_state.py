@@ -1372,7 +1372,6 @@ def request_cancel(user_id, run_id):
             return False
         if row["parent_run_id"] and row["status"] not in chat_tx.ACTIVE:
             return False
-        root = row["root_run_id"] if "root_run_id" in row.keys() and row["root_run_id"] else row["id"]
         ts = db.now()
         if not row["parent_run_id"]:
             # A root Stop is durable thread intent and must outlive the run it
@@ -1395,17 +1394,7 @@ def request_cancel(user_id, run_id):
             # Only the turn stops: chat_runs.cancel_wait flags the foreground
             # subagents it waits on, and background subagents keep running.
             return True
-        targets = conn.execute(
-            f"SELECT {_CANCEL_COLUMNS} FROM chat_runs WHERE user_id=? AND status IN ('queued','running') AND (id=? OR root_run_id=?)",
-            (user_id, run_id, root),
-        ).fetchall()
-        for item in targets:
-            if item["cancel_requested"]:
-                continue
-            conn.execute("UPDATE chat_runs SET cancel_requested=1,cancel_requested_at=?,updated_at=? WHERE id=?", (ts, ts, item["id"]))
-            kind = "agent.cancel_requested" if item["parent_run_id"] else "run.cancel_requested"
-            chat_tx.event(conn, user_id, kind, item["thread_id"], _cancel_event_payload(item))
-        return True
+    return bool(request_cancel_self(user_id, run_id))
 
 
 def request_interrupt(user_id, run_id):

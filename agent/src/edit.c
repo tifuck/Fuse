@@ -14,7 +14,7 @@ static pthread_once_t g_umask_once = PTHREAD_ONCE_INIT;
 
 static void read_umask(void) {
     unsigned int um = 022;
-    FILE *f = fopen("/proc/self/status", "r");
+    FILE *f = fopen("/proc/self/status", "re");
     if (f) {
         char line[256];
         while (fgets(line, sizeof(line), f)) {
@@ -279,10 +279,11 @@ int load_whole(const char *path, char **buf, size_t *len) {
         return -1;
     }
     p[sz] = 0;
-    if (memchr(p, 0, (size_t)sz) || fgetc(f) != EOF || ferror(f)) {
+    int error = fgetc(f) != EOF ? EAGAIN : ferror(f) ? EIO : memchr(p, 0, (size_t)sz) ? EINVAL : 0;
+    if (error) {
         free(p);
         fclose(f);
-        errno = EINVAL;
+        errno = error;
         return -1;
     }
     fclose(f);

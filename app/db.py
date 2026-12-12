@@ -427,7 +427,7 @@ def record_usage(
                   {", ".join(f"{col}={col} + MIN(excluded.{col}, 9223372036854775807 - MAX({col}, 0))" for col in ROLLUP_SUMS)},
                   first_at=MIN(first_at, excluded.first_at), last_at=MAX(last_at, excluded.last_at)""",
             (
-                user_id, hour, key_id or 0, provider, model or "Unknown",
+                user_id, hour, key_id or 0, provider, (model or "Unknown")[:512],
                 total, request_inc, pt, ct, output, rt, cached, cache_write,
                 1 if ok else 0, 1 if request_inc and request_status == "failed" else 0,
                 1 if request_inc and request_status == "cancelled" else 0,
@@ -928,7 +928,7 @@ def _reprice_batch(conn, provider, model, rows, price) -> None:
 
 def _rollup_key(row, provider: str, model: str) -> tuple:
     return (row["user_id"], str(row["created_at"])[:13] + ":00:00Z", int(row["api_key_id"] or 0), provider,
-            model or "Unknown")
+            (model or "Unknown")[:512])
 
 
 def _apply_cost_deltas(conn, provider, key_deltas, user_deltas, cred_deltas, rollup_deltas) -> None:

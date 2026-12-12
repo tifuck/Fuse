@@ -14,6 +14,7 @@ import logging
 import math
 import re
 import time
+import weakref
 from dataclasses import dataclass
 
 from . import secret_fakes
@@ -193,6 +194,10 @@ def find(path: str, text: str) -> list[Found]:
     return out
 
 
+def _find_all(files: list[tuple[str, str]]) -> list[Found]:
+    return [hit for path, text in files for hit in find(path, text)]
+
+
 def pick_files(names: list[str]) -> list[str]:
     files = [n for n in names if not n.endswith("/") and is_env_name(n)
              and not any(part in _SKIP_DIRS for part in n.replace("\\", "/").split("/")[:-1])]
@@ -205,7 +210,18 @@ def pick_files(names: list[str]) -> list[str]:
 _last: dict[tuple[int, int, str], float] = {}
 _files: dict[tuple[int, int, str], list[str]] = {}
 _dirty: set[tuple[int, int]] = set()
-_locks: dict[tuple[int, int, str], asyncio.Lock] = {}
+# Weak: a folder's lock lives while a scan holds or waits for it, then goes.
+_locks: weakref.WeakValueDictionary[tuple[int, int, str], asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _forget_stale() -> None:
+    """A folder listed _RESCAN_AFTER_S ago is listed again anyway: drop what
+    is kept for it, so folders scanned once do not pile up."""
+    now = time.monotonic()
+    for key in [k for k, at in _last.items() if now - at >= _RESCAN_AFTER_S]:
+        del _last[key]
+    for key in [k for k in _files if k not in _last]:
+        del _files[key]
 
 
 def mark_dirty(user_id: int, host_id: int) -> None:
@@ -236,6 +252,7 @@ async def ensure(user_id: int, host_id: int, root: str, *, force: bool = False) 
     async with lock:
         _dirty.discard(key[:2])
         if known is None:
+            _forget_stale()
             _last[key] = time.monotonic()
         try:
             alias, files = await workspace.read_env_files(
@@ -245,9 +262,7 @@ async def ensure(user_id: int, host_id: int, root: str, *, force: bool = False) 
             logger.info("Secret scan skipped for host %s: %s", host_id, str(exc)[:200])
             _last.pop(key, None)
             return 0
-        found: list[Found] = []
-        for path, text in files:
-            found += find(path, text)
+        found = await asyncio.to_thread(_find_all, files)
         try:
             new = await asyncio.to_thread(secret_guard.offer, user_id, host_id, alias, found[:MAX_PER_SCAN], key[2])
         except Exception:

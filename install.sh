@@ -73,7 +73,11 @@ gen_unit() {
     sandbox="NoNewPrivileges=true"
   else
     wantedby="multi-user.target"
+    # Root stays for run_code's worker (app/code_worker.py: network namespace,
+    # empty root, uid drop) and the signals to it; no other root powers.
     sandbox="NoNewPrivileges=true
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SETUID CAP_SETGID CAP_KILL CAP_DAC_READ_SEARCH CAP_NET_BIND_SERVICE
+RestrictNamespaces=net
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=false

@@ -29,13 +29,13 @@ func writeFileAtomicLimit(path, content string, max int) error {
 	// os.CreateTemp creates 0600: keep an existing file's mode, and give a
 	// new file the conventional 0644 instead.
 	mode := os.FileMode(0644)
-	exists := false
+	var original os.FileInfo
 	if st, err := os.Lstat(path); err == nil {
 		if !st.Mode().IsRegular() {
 			return fmt.Errorf("write target must be a regular file")
 		}
 		mode = st.Mode().Perm()
-		exists = true
+		original = st
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -57,7 +57,7 @@ func writeFileAtomicLimit(path, content string, max int) error {
 	}
 	if err != nil {
 		// Directory not writable but the file is: rewrite the file itself.
-		if exists && os.IsPermission(err) {
+		if original != nil && os.IsPermission(err) {
 			return writeInPlace(path, content, max)
 		}
 		return err
@@ -73,10 +73,10 @@ func writeFileAtomicLimit(path, content string, max int) error {
 		os.Remove(tmpName)
 		return err
 	}
-	if exists {
+	if original != nil {
 		// Before any content lands: the temp file starts with the
 		// directory's inherited ACL, not the original file's.
-		if err := copyFileSecurity(path, tmp); err != nil {
+		if err := preserveFileSecurity(path, tmp, original); err != nil {
 			tmp.Close()
 			os.Remove(tmpName)
 			// Cannot carry the original's access over: rewrite the file
@@ -240,8 +240,14 @@ func applyEditEOL(text string, e fileEdit) (string, int, error) {
 			if j < 0 {
 				break
 			}
-			if n := eolMatch(text, i+j, e.Old); n > 0 {
-				return i + j, n
+			at := i + j
+			// A CRLF's LF belongs to the match starting at its CR.
+			if k == 0 && at > 0 && text[at] == '\n' && text[at-1] == '\r' {
+				i = at + 1
+				continue
+			}
+			if n := eolMatch(text, at, e.Old); n > 0 {
+				return at, n
 			}
 			i += j + 1
 		}

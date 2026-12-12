@@ -403,7 +403,8 @@ def rollup_and_prune(*, now: datetime | None = None, _flush: bool = True) -> dic
             rows = conn.execute(
                 f"""SELECT {_DIMS}, SUM(calls), SUM(total_ms), MAX(max_ms), SUM(in_chars), SUM(out_chars), SUM(truncated),
                            SUM(repeats), SUM(ms_lt100), SUM(ms_lt1s), SUM(ms_lt10s), SUM(ms_ge10s)
-                    FROM {TABLE} WHERE hour >= ? AND hour < ? GROUP BY {_DIMS}""", (start, end)).fetchall()
+                    FROM {TABLE} WHERE hour >= ? AND hour < ? GROUP BY {_DIMS}""" + db.for_update(conn),
+                (start, end)).fetchall()
             if rows:
                 conn.executemany(
                     f"""INSERT INTO {DAILY} (day, {_DIMS}, {_SUMS}) VALUES ({','.join('?' * 21)})

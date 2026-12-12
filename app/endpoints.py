@@ -28,6 +28,7 @@ import asyncio
 import json
 import logging
 import re
+from uuid import uuid4
 
 import httpx
 
@@ -342,13 +343,13 @@ def create(user, settings_: dict, secrets: dict, checks: list[dict]) -> int:
             raise EndpointError(f"You can add up to {settings.user_endpoints_max_per_user} endpoints.")
         cfg = {"owner": uid, "owner_email": str(user["email"] or ""), "slug": _slug(conn, settings_["name"]),
                "share": "private", "mode": "normal", "latest": settings_, "approved": None,
-               "review": {"status": "pending", "reason": "", "checks": checks, "submitted_at": db.now()}}
+               "review": {"status": "pending", "reason": "", "checks": checks, "submitted_at": db.now(), "version": uuid4().hex}}
         conn.execute("INSERT INTO sources (type, name, enabled, config, created_at) VALUES (?,?,?,?,?)",
                      (TYPE, settings_["name"], 1, json.dumps(cfg), db.now()))
         sid = db.last_id(conn)
         _put_secret(conn, sid, "latest", uid, secrets)
     if not settings.user_endpoints_require_approval and checks_pass(checks):
-        approve(None, sid, "normal")
+        approve(None, sid, "normal", cfg["review"]["version"])
     else:
         _tell_admins(sid, "Endpoint waiting for approval",
                      f"{cfg['owner_email']} added {settings_['name']} ({_host(settings_['url'])}). Review it on Admin › Sources.")
@@ -368,15 +369,15 @@ def update(user, source_id: int, settings_: dict, secrets: dict, checks: list[di
         approved = cfg.get("approved")
         if isinstance(approved, dict) and approved == settings_:
             _put_secret(conn, source_id, "approved", uid, secrets)
-            cfg["review"] = {**(cfg.get("review") or {}), "status": "approved", "reason": ""}
+            cfg["review"] = {**(cfg.get("review") or {}), "status": "approved", "reason": "", "version": uuid4().hex}
             outcome = "live"
         else:
-            cfg["review"] = {"status": "pending", "reason": "", "checks": checks, "submitted_at": db.now()}
+            cfg["review"] = {"status": "pending", "reason": "", "checks": checks, "submitted_at": db.now(), "version": uuid4().hex}
             outcome = "review"
         conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(cfg), source_id))
     if outcome == "review":
         if not settings.user_endpoints_require_approval and checks_pass(checks):
-            approve(None, source_id, cfg.get("mode") or "normal")
+            approve(None, source_id, cfg.get("mode") or "normal", cfg["review"]["version"])
             outcome = "live"
         else:
             _tell_admins(source_id, "Endpoint change waiting for approval",
@@ -470,7 +471,15 @@ def forget_owner(conn, user_id: int) -> None:
 
 # --- Admin -------------------------------------------------------------------
 
-def approve(admin_id: int | None, source_id: int, mode: str) -> None:
+class StaleReview(EndpointError):
+    pass
+
+
+def _review_version(cfg: dict) -> str:
+    return (cfg.get("review") or {}).get("version") or "legacy"
+
+
+def approve(admin_id: int | None, source_id: int, mode: str, version: str | None = None) -> None:
     """Make the endpoint's latest settings the ones everyone else gets. A new
     host turns it off for everyone who had turned it on: they see the warning
     again before using the new server."""
@@ -482,6 +491,8 @@ def approve(admin_id: int | None, source_id: int, mode: str) -> None:
             raise LookupError("not found")
         cfg = _cfg(row)
         latest = cfg.get("latest") or {}
+        if version is not None and version != _review_version(cfg):
+            raise StaleReview("Endpoint settings changed. Reload before approving.")
         old = cfg.get("approved") if isinstance(cfg.get("approved"), dict) else None
         if old is not None and _host(old.get("url", "")) != _host(latest.get("url", "")):
             conn.execute("UPDATE endpoint_access SET enabled=0, updated_at=? WHERE source_id=?", (db.now(), source_id))
@@ -632,6 +643,7 @@ def _view(row, cfg: dict) -> dict:
             "approved": _public_settings(cfg.get("approved")), "status": review.get("status") or "pending",
             "reason": review.get("reason") or "", "checks": review.get("checks") or [],
             "submitted_at": review.get("submitted_at") or "", "changes": _changes(cfg),
+            "review_version": _review_version(cfg),
             "terms": {"cap_person": pool_policy.tokens_text(caps["person"]), "cap_total": pool_policy.tokens_text(caps["total"]),
                       "models": custom_endpoint.lent_models(cfg)}}
 

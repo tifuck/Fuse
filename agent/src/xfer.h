@@ -28,5 +28,7 @@ void write_binary_op(struct tls *t, const char *id, cJSON *msg);
 void xfer_reap(int64_t now_ms);
 /* The server session ended: abort every transfer. */
 void xfer_abort_all(void);
+/* Open or still cleaning up a part file. */
+int xfer_busy(void);
 
 #endif

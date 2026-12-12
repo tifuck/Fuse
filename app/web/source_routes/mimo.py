@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import time
+from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 from ... import db
@@ -111,8 +112,12 @@ async def mimo_complete(request: Request, code: str = Form("")):
         _pool_flash[user["id"]] = ("err", "Xiaomi sign-in expired. Start again.", "mimo")
         return RedirectResponse("/sources", status_code=303)
     blob = (code or "").strip()
-    if "u=" in blob:
-        blob = blob.split("u=", 1)[1].split("&", 1)[0]
+    if blob.startswith(("https://", "http://", "u=")):
+        try:
+            query = blob if blob.startswith("u=") else urlsplit(blob).query
+            blob = (parse_qs(query).get("u") or [""])[0]
+        except ValueError:
+            blob = ""
     cred_id, err = await _mimo_finish(user, pending, blob)
     if err or not cred_id:
         _pool_flash[user["id"]] = ("err", err or "Could not link this Xiaomi account.", "mimo")

@@ -49,7 +49,9 @@ def _day(raw: str | None, default: date) -> date:
     if not raw:
         return default
     try:
-        return date.fromisoformat(str(raw)[:10])
+        if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw):
+            raise ValueError
+        return date.fromisoformat(raw)
     except ValueError:
         raise HTTPException(400, "Dates are YYYY-MM-DD") from None
 
@@ -58,8 +60,10 @@ def _period(start_raw, end_raw) -> tuple[str, str]:
     """[start, end) as stored timestamps from inclusive YYYY-MM-DD days."""
     today = date.today()
     end = _day(end_raw, today)
-    start = _day(start_raw, end - timedelta(days=13))
-    if start > end or (end - start).days > _MAX_RANGE_DAYS:
+    if not date(1000, 1, 1) <= end < date.max:
+        raise HTTPException(400, "Invalid date range")
+    start = _day(start_raw, max(date(1000, 1, 1), end - timedelta(days=13)))
+    if start < date(1000, 1, 1) or start > end or (end - start).days > _MAX_RANGE_DAYS:
         raise HTTPException(400, "Invalid date range")
     return f"{start.isoformat()}T00:00:00Z", f"{(end + timedelta(days=1)).isoformat()}T00:00:00Z"
 

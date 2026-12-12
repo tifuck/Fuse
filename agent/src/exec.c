@@ -198,7 +198,7 @@ int run_exec_env(const char *cwd, const char *cmd, int timeout_ms, char *out, si
          * timeout and cancel above still apply. */
         int held = stream && !out_has_room();
         if (held) {
-            out_wait_room(wait_ms < 100 ? (int)wait_ms : 100);
+            out_wait_room(exec_queue_wait_ms(done, wait_ms));
             held = !out_has_room();
         } else {
             struct pollfd pfd[3];

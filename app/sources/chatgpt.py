@@ -198,13 +198,14 @@ disable_credential = creds.disable_credential
 
 
 def _oauth_revoked(status: int, data) -> bool:
-    if status not in (400, 401) or not isinstance(data, dict):
+    if status not in (400, 401, 403) or not isinstance(data, dict):
         return False
     err = data.get("error")
     code = str(err.get("code") or err.get("type") or "") if isinstance(err, dict) else str(err or "")
     message = str((err.get("message") if isinstance(err, dict) else "") or data.get("error_description") or "")
     text = f"{code} {message}".lower()
-    return "invalid_grant" in text or "revoked" in text or "refresh token is invalid" in text
+    return (code.lower() in ("refresh_token_reused", "refresh_token_invalidated", "refresh_token_expired")
+            or "invalid_grant" in text or "revoked" in text or "refresh token is invalid" in text)
 
 
 def _refresh_lock(cred_id: int) -> asyncio.Lock:
@@ -647,8 +648,11 @@ def _window_name(seconds) -> str:
 
 
 def _unix_iso(value) -> str:
+    value = creds.as_int(value)
+    if value is None or value <= 0:
+        return ""
     try:
-        return datetime.fromtimestamp(int(value), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError, OSError, OverflowError):
         return ""
 
@@ -751,6 +755,10 @@ def _store_usage(cred_id: int, parsed: dict, *, error: str = "") -> dict:
 
 
 async def refresh_usage(cred, *, force: bool = False) -> dict | None:
+    return await shield_refresh(_refresh_usage(cred, force=force))
+
+
+async def _refresh_usage(cred, *, force: bool = False) -> dict | None:
     async with _refresh_lock(int(cred["id"])):
         row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
         if not row or row["disabled"]:
@@ -760,6 +768,8 @@ async def refresh_usage(cred, *, force: bool = False) -> dict | None:
         if not force and _usage_fresh(billing) and billing.get("windows") is not None:
             return billing
         token = extra.get("access_token") or accounts.cred_secret(row)
+        if not token:
+            return _store_usage(row["id"], {}, error="missing key")
         account_id = extra.get("account_id") or None
         status = 0
         payload: dict | None = None
@@ -770,8 +780,12 @@ async def refresh_usage(cred, *, force: bool = False) -> dict | None:
             if status == 401:
                 if await _refresh_one_unlocked(row):
                     row = db.fetchone("SELECT * FROM credentials WHERE id=?", (cred["id"],))
+                    if not row or row["disabled"]:
+                        return None
                     extra = accounts.cred_extra(row)
                     token = extra.get("access_token") or accounts.cred_secret(row)
+                    if not token:
+                        return _store_usage(row["id"], {}, error="missing key")
                     account_id = extra.get("account_id") or None
                     r = await client.get(_usage_url(), headers=_chat_headers(token, account_id))
                     status = r.status_code
