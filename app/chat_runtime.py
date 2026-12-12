@@ -71,6 +71,7 @@ from .chat_generation.policy import (
     _RESUME_TOOLS_NOTE,
     _TOOLS_UNSUPPORTED,
     _apply_resume_state,
+    _cap_get,
     _cap_set,
     _error_code_and_message,
     _error_obj,
@@ -985,6 +986,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         allowed_urls: set[str] = set(agent.get("allowed_urls") or []) | _user_public_urls(messages)
         total_usage: dict = _add_usage({}, agent.get("usage_before"))
         dropped_tools = False
+        # The model refused tools: every round of this turn stays text-only.
+        tools_off = False
         tools_ran = any(m.get("role") == "tool" and not _is_preload_tool(m) for m in work)
         current = dict(payload)
         current_messages = list(work)
@@ -1062,6 +1065,37 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         raise CheckpointFailed("Generation stopped: Fuse could not save its progress.") from exc
                     logger.warning("Chat transcript checkpoint failed for %s; retrying in %ss", run_id, delay, exc_info=True)
                     await asyncio.sleep(delay)
+
+        async def drop_unsupported_tools():
+            # Compatibility path for a model that takes no tools. The text-only
+            # copy (skills folded, web results injected) becomes the transcript,
+            # so later rounds and the replay send what this request sent.
+            nonlocal current, current_messages, transcript, dropped_tools, tools_off
+            dropped_tools = tools_off = True
+            current_messages = fold_preload_skill(current_messages)
+            current, current_messages = _drop_tools(current, current_messages)
+            if "web_search" in tools:
+                packed = ""
+                async with contextlib.aclosing(_retrieval_first(request, user["id"], current_messages, budgets)) as retrieval:
+                    async for item in retrieval:
+                        if isinstance(item, tuple) and item and item[0] == "packed":
+                            packed = item[1] or ""
+                        elif isinstance(item, dict):
+                            yield _sse({"fuse": item})
+                if packed:
+                    current_messages = inject_web_context(current_messages, packed)
+            else:
+                yield _sse(
+                    {
+                        "fuse": {
+                            "event": "notice",
+                            "message": "This model does not accept tools. Artifacts are unavailable for this reply.",
+                        }
+                    }
+                )
+            transcript = current_messages
+            prompt_snapshot["tools"] = []
+            await persist_jobs()
 
         # One replayable transcript, extended only by new exchanges or replaced
         # wholesale by an explicit compaction checkpoint.
@@ -1339,6 +1373,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 yield _sse(context_meter.context_event(boot, phase="update"))
             _persist_meter(boot)
         await persist_jobs()
+        if (
+            schemas
+            and start_i == 0
+            and not any(m.get("role") == "tool" and not _is_preload_tool(m) for m in transcript)
+            and _cap_get(f"user:{user['id']}", model.strip()) == "no_tools"
+        ):
+            # This model refused tools lately: skip the request that would fail.
+            async for frame in drop_unsupported_tools():
+                yield frame
         completion_i = start_i
         # Trace ids are ts_<round>_<call> within one message. A same-message
         # continuation (late steer) restarts the round counter, so it offsets
@@ -1402,9 +1445,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         transcript.append(store.steer_message(item))
                     await persist_jobs()
                     # A new user instruction gets a real response budget, not
-                    # the exhausted turn's text-only wrap-up round.
+                    # the exhausted turn's text-only wrap-up round: tools come
+                    # back unless the model takes none.
                     completion_limit = max(completion_limit, completion_i + MAX_COMPLETIONS)
                     extra_wrap = False
+                    dropped_tools = tools_off
                     pending_ask = None
                     stall_fails = same_calls = length_salvages = empty_retries = 0
                     last_call_sig = None
@@ -1473,9 +1518,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             upstream = ""
             requested = ""
             while True:
-                if force and (not transcript or transcript[-1] != {"role": "user", "content": _NUDGE}):
+                if force and not tools_off and (not transcript or transcript[-1] != {"role": "user", "content": _NUDGE}):
                     # Durable nudge row: the sent request and the retained
                     # history stay the same bytes; retries dedupe the tail.
+                    # A model without tools had no tool budget to exhaust.
                     transcript.append({"role": "user", "content": _NUDGE})
                     current_messages = transcript
                     await persist_jobs()
@@ -1626,7 +1672,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     continue
                 if (
                     (force or pending_ask is not None)
-                    and not dropped_tools
                     and not retried_none
                     and "tool_choice" in send
                     and re.search(r"tool_choice", msg or "", re.I)
@@ -1647,8 +1692,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     and schemas
                 )
                 if first_tools_request and _TOOLS_UNSUPPORTED.search(msg or ""):
-                    # One-shot compatibility path. Folding tools into text changes
-                    # the prefix, so it stays on this request's copy only.
                     await asyncio.to_thread(
                         api._safe_record_usage,
                         _user["id"], src.source_id, result.credential_id, upstream,
@@ -1656,32 +1699,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         requested_model=requested, request_status="failed", count_request=False,
                     )
                     if src.type_id not in POOL_TYPES:
-                        _cap_set(src.type_id, upstream, "no_tools")
-                    dropped_tools = True
-                    current_messages = fold_preload_skill(current_messages)
-                    current, current_messages = _drop_tools(current, current_messages)
-                    if "web_search" in tools:
-                        packed = ""
-                        async with contextlib.aclosing(_retrieval_first(request, user["id"], current_messages, budgets)) as retrieval:
-                            async for item in retrieval:
-                                if isinstance(item, tuple) and item and item[0] == "packed":
-                                    packed = item[1] or ""
-                                elif isinstance(item, dict):
-                                    yield _sse({"fuse": item})
-                        if packed:
-                            current_messages = inject_web_context(current_messages, packed)
-                    else:
-                        yield _sse(
-                            {
-                                "fuse": {
-                                    "event": "notice",
-                                    "message": "This model does not accept tools. Artifacts are unavailable for this reply.",
-                                }
-                            }
-                        )
-                    transcript = current_messages
-                    prompt_snapshot["tools"] = []
-                    await persist_jobs()
+                        # Keyed by what the next turn knows before routing.
+                        _cap_set(f"user:{user['id']}", model.strip(), "no_tools")
+                    async for frame in drop_unsupported_tools():
+                        yield frame
                     force = True
                     continue
                 if force:
@@ -2008,9 +2029,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     extra_wrap = True
                     completion_i += 1
                     continue
+                # The calls never ran: the final save keeps this round's text.
+                summary["calls"] = []
                 break
             if (
-                (incomplete_calls or length_cut)
+                # A search chat's last round has none left to continue in:
+                # its cut-off text is the answer.
+                (incomplete_calls or (length_cut and (is_child or coding or completion_i < completion_limit - 1)))
                 and length_salvages < MAX_LENGTH_SALVAGES
                 and not extra_wrap
                 and pending_ask is None
@@ -2107,10 +2132,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     if str(summary.get("content") or "").strip() and not summary.get("error"):
                         pending_ask.trace["ends_turn"] = True
                         yield _sse({"fuse": {"event": "tool", "id": pending_ask.event_id, **pending_ask.trace}})
-                        if summary.get("calls"):
-                            # Ignored tool_choice: none; calls never ran, so keep final_text in transcript.
-                            summary["calls"] = []
                     pending_ask = None
+                # Ignored tool_choice: none; calls never ran, so keep final_text in transcript.
+                summary["calls"] = []
                 extra_wrap = False
                 break
             if not schemas or dropped_tools:
@@ -2130,6 +2154,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     extra_wrap = True
                     completion_i += 1
                     continue
+                # The calls never ran: the final save keeps this round's text.
+                summary["calls"] = []
                 break
             jobs = None
             trace_next["round"] = max(trace_next["round"], completion_i + event_base + 1)

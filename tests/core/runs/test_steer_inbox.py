@@ -3,10 +3,11 @@ model once at the next tool boundary, is acknowledged in the same save, and
 is never stranded by a race with the end of the turn."""
 import asyncio
 import json
+from unittest.mock import patch
 
 import pytest
 
-from app import chat_run_state, chat_store, chats, db, run_inbox
+from app import chat_run_state, chat_runtime, chat_store, chats, db, run_inbox
 from app.chats import ChatValidationError
 from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, text_frames, tool_call_frames, wait_run
 
@@ -75,6 +76,37 @@ def test_steer_accepted_during_the_final_text_reply_gets_its_own_round(fresh_db)
     assert run_row(run["id"])["status"] == "completed"
     messages = chats.get_thread(uid, thread["id"])["messages"]
     assert messages[-1]["content"] == "about that one more thing"
+
+
+def test_steer_during_the_wrap_up_round_gets_the_tools_back(fresh_db):
+    uid = quick_user()
+    sent = {}
+
+    def explode(name, args):
+        raise RuntimeError("down")
+
+    def wrap_up(_body):
+        sent["steer"] = chat_store.steer_turn(uid, sent["thread"], "try the docs instead", "wrap-steer")
+        return text_frames("Searches kept failing.")
+
+    async def body():
+        thread, run, task = await start_run(uid, "research", thread=tool_thread(uid))
+        sent["thread"] = thread["id"]
+        await wait_run(task, 5)
+        await settle()
+        return thread, run
+
+    with patch.object(chat_runtime, "STALL_FAIL_CALLS", 1), fake_tools(explode), fake_provider(
+        tool_call_frames([("c0", "web_search", {"query": "q"})]), wrap_up, text_frames("Checked the docs."),
+    ) as provider:
+        thread, run = run_async(body())
+
+    assert run_row(run["id"])["status"] == "completed" and len(provider.bodies) == 3
+    after = provider.bodies[2]
+    assert after.get("tools") and after.get("tool_choice") != "none"
+    last_user = next(m for m in reversed(after["messages"]) if m.get("role") == "user")
+    assert "try the docs instead" in str(last_user["content"])
+    assert chats.get_thread(uid, thread["id"])["messages"][-1]["content"] == "Checked the docs."
 
 
 def test_a_steer_racing_the_terminal_write_requeues_the_run(fresh_db):
