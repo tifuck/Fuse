@@ -76,7 +76,7 @@
   {% if user %}
   {#- Prefetch a settings page's HTML on hover (pointerdown on touch), so the
       click renders from memory; every asset it needs is already cached. -#}
-  <script type="speculationrules">{"prefetch": [{"where": {"selector_matches": ".app-rail-nav a[href], .user-dock-nav a[href], a.chat-brand[href], .app-dock a[href], .nav-sheet a[href]"}, "eagerness": "moderate"}]}</script>
+  <script type="speculationrules">{"prefetch": [{"where": {"selector_matches": ".app-rail-nav a[href], a.app-rail-chat[href], .user-dock-nav a[href], a.chat-brand[href], .app-dock a[href], .nav-sheet a[href]"}, "eagerness": "moderate"}]}</script>
   {% endif %}
 </head>
 <body class="{% if is_artifact %}is-artifact-page{% elif user %}is-app{% else %}is-auth{% endif %}{% if is_chat %} is-chat{% endif %}{% if is_settings %} is-settings{% endif %}{% if is_assistant %} is-assistant{% endif %}">
