@@ -354,7 +354,9 @@ html[data-chat-theme="ivory"] .uz {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem 1.5rem;
-  margin-left: 1.35rem;
+  /* Aligned with the table's first text column, not with the row's toggle:
+     the toggle owns the margin, the card starts where the numbers do. */
+  margin-left: 0;
   padding: 0.8rem 0.9rem;
   border: 1px solid color-mix(in srgb, var(--mist) 14%, var(--line));
   border-radius: var(--radius-md);
