@@ -1048,3 +1048,39 @@ def test_relink_keeps_the_same_donors_row(pool):
     cid = antigravity.store_tokens(source.source_id, {"access_token": "first", "refresh_token": "saved"}, owner, profile=profile)
     assert antigravity.store_tokens(source.source_id, {"access_token": "second"}, owner, profile=profile) == cid
     assert extra_of(cid)["refresh_token"] == "saved"
+
+
+def test_quota_refresh_rereads_the_tier_when_use_falls_or_the_last_read_is_old(fresh_db, monkeypatch):
+    owner = user()
+    reset = "2030-01-01T00:00:00Z"
+    cred = account("antigravity", owner, {
+        "auth_kind": "oauth", "access_token": "at-1", "expires_at": iso(86400), "project_id": "aicode-consumers",
+        "tier_id": "g1-pro-tier", "plan_type": "Google AI Pro",
+        "billing": {"tier_checked_at": iso(0), "windows": [{"id": "gemini-weekly", "percent": 60.0, "resets_at": reset}]}})
+    used = [0.6]
+
+    def upstream(request):
+        name = _call_name(request)
+        if name == "loadCodeAssist":
+            return httpx.Response(200, json={"cloudaicompanionProject": "aicode-consumers",
+                                             "paidTier": {"id": "g1-ultra-tier", "name": "Google AI Ultra"}})
+        if name == "retrieveUserQuotaSummary":
+            return httpx.Response(200, json={"buckets": [{"bucketId": "gemini-weekly", "window": "weekly",
+                                                          "resetTime": reset, "remainingFraction": 1 - used[0]}]})
+        return httpx.Response(404)
+
+    def refresh():
+        with http(upstream, monkeypatch) as calls:
+            run(antigravity.refresh_quota(row(cred), force=True))
+        return sum(_call_name(r) == "loadCodeAssist" for r in calls.requests)
+
+    used[0] = 0.65
+    assert refresh() == 0
+    used[0] = 0.12
+    assert refresh() == 1 and extra_of(cred)["plan_type"] == "Google AI Ultra"
+    used[0] = 0.2
+    assert refresh() == 0
+    billing = extra_of(cred)["billing"]
+    from app import accounts
+    accounts.update_extra(cred, {**extra_of(cred), "billing": {**billing, "tier_checked_at": iso(-antigravity.TIER_TTL - 60)}})
+    assert refresh() == 1

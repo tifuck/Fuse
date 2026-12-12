@@ -414,6 +414,7 @@ function initState() {
   S.agentTraceRenderAt = 0;
   S.agentsFailCount = 0;
   S.agentViewFailCount = 0;
+  S.agentWatchedBusy = "";
   let agentFollowing = true;
   Object.defineProperty(S, "agentStick", { configurable: true, enumerable: true, get: () => agentFollowing,
     set: (value) => { agentFollowing = Boolean(value); S.agentLogEl?.classList.toggle("is-reading", !agentFollowing); } });

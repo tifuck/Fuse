@@ -10,7 +10,11 @@ nothing used inside that stretch can have expired yet.
 A rise with no Fuse traffic behind it is use elsewhere: it is left out of
 the cycle's clean percent and the rest still counts. A stretch with Fuse
 traffic is credited to Fuse whole, so an account used both ways at once reads
-a little low. A cycle is clean, and counts toward capacity, when its percent
+a little low. Use that falls back before its window's reset (a reset card, or an upgrade's
+larger limit) ends the cycle at the last reading before the fall, and a new
+one starts at the first reading after it, keyed by when it began; a new plan
+name does the same. Both stay measurable; only the stretch between those two
+readings is lost. A cycle is clean, and counts toward capacity, when its percent
 never fell without a reset, its plan did not change (a finer name for the
 same plan, "max" then "max_5x", is no change), at most MAX_UNMETERED of its
 requests lack token counts (failed or cancelled requests still spend quota)
@@ -29,10 +33,13 @@ from datetime import datetime, timezone
 from typing import NamedTuple
 
 from .. import db
+from .windows import same_plan
 
 logger = logging.getLogger(__name__)
 
 OFFSITE_PCT = 2.0
+# A fall of at least this many points before the window's reset starts a new cycle; a smaller one is noise.
+DROP_PCT = 1.0
 CAPPED = 99.5
 MAX_UNMETERED = 0.05
 MIN_PRICED = 0.98
@@ -93,24 +100,29 @@ def _drifts(points: list[Point]) -> bool:
 
 
 def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[dict]:
-    groups: list[list[Point]] = []
+    groups: list[tuple[str, list[Point]]] = []
     for p in points:
-        group = groups[-1] if groups else None
-        if group and (group[-1].reset is None) == (p.reset is None) and (
-                abs(p.reset - group[0].reset) <= SAME_RESET if p.reset is not None else p.pct >= group[-1].pct - 0.5):
-            group.append(p)
+        group = groups[-1][1] if groups else None
+        if not group or (group[-1].reset is None) != (p.reset is None) or (
+                abs(p.reset - group[0].reset) > SAME_RESET if p.reset is not None else p.pct < group[-1].pct - 0.5):
+            groups.append(("window", [p]))
+        elif not same_plan(group[-1].plan, p.plan):
+            groups.append(("plan", [p]))
+        elif p.pct < group[-1].pct - DROP_PCT:
+            groups.append(("reset", [p]))
         else:
-            groups.append([p])
+            group.append(p)
     out = []
-    for group in groups:
+    for start, group in groups:
         first, reset = group[0], group[0].reset
         # A window is at 0% where it started (reset minus span), but that start
         # counts only if Fuse was already reading the account then: before
         # that, usage elsewhere may fill the gap unseen.
-        if reset and span and watched_since < reset - span < first.t:
+        if start == "window" and reset and span and watched_since < reset - span < first.t:
             anchor = Point(reset - span, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan)
             group = [anchor, *group]
-        out.append({"reset_at": int(reset or first.t), "points": group, "rolling": 0, "ends": reset})
+        key = reset if start == "window" and reset else first.t
+        out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": reset, "start": start})
     return out
 
 
@@ -132,7 +144,8 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
             current, limit = [p], p.t + span
     if current is not None:
         out.append(current)
-    return [{"reset_at": int(c[0].t + span), "points": c, "rolling": 1, "ends": int(c[0].t + span)} for c in out]
+    return [{"reset_at": int(c[0].t + span), "points": c, "rolling": 1, "ends": int(c[0].t + span), "start": "window"}
+            for c in out]
 
 
 def _measure(cycle: dict, events: list, times: list[float], provider: str) -> dict:
@@ -172,7 +185,7 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
     pct_total = max(0.0, last.pct - points[0].pct)
     used_total = last.used - points[0].used if last.used is not None and points[0].used is not None else None
     names = {p.plan for p in points}
-    clean = (not anomaly and count > 0 and all(a.startswith(b) or b.startswith(a) for a in names for b in names)
+    clean = (not anomaly and count > 0 and all(same_plan(a, b) for a in names for b in names)
              and unmetered <= MAX_UNMETERED * count and priced >= MIN_PRICED * tokens)
     pct_clean = max(0.0, pct_total - offsite) if clean else 0.0
     used_clean = None
@@ -195,7 +208,7 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
 _COLUMNS = ("credential_id", "provider", "plan_id", "plan", "k", "reset_at", "span", "start_at", "end_at",
             "readings", "closed", "rolling", "clean", "pct_total", "pct_clean", "used_total", "used_clean",
             "cost_total", "cost_clean", "tok_in", "tok_cache_read", "tok_cache_write", "tok_out", "tok_reasoning",
-            "events", "unmetered", "offsite_pct", "peak_share", "model_mix", "computed_at")
+            "events", "unmetered", "offsite_pct", "peak_share", "model_mix", "start_kind", "computed_at")
 
 
 def _plan_at(periods, when: str) -> int | None:
@@ -210,7 +223,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
     current ones (a span back plus a day), or every one when full."""
     now = time.time()
     if full:
-        since = now - KEEP_DAYS * 86400
+        since = load = now - KEEP_DAYS * 86400
     else:
         last = db.fetchone("SELECT windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
                            (cred_id,))
@@ -218,10 +231,16 @@ def build(cred_id: int, *, full: bool = False) -> int:
             spans = [int(w.get("span") or 0) for w in json.loads(last["windows"] if last else "[]")]
         except (ValueError, TypeError, AttributeError):
             spans = []
-        since = now - max([7 * 86400, *spans]) - 86400
+        span = max([7 * 86400, *spans])
+        since = now - span - 86400
+        # A cycle that reaches into the range is read whole: a fixed window's
+        # readings go back at most one span before its reset, so a cycle split
+        # by a reset or a new plan keys and measures as a full build makes it.
+        # shortcut: a window with no reset time can run longer; it is cut here.
+        load = since - span
     rows = db.fetchall(
         "SELECT taken_at, provider, plan, invokes, busy, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? ORDER BY taken_at, id",
-        (cred_id, iso(since)),
+        (cred_id, iso(load)),
     )
     if not rows:
         return 0
@@ -235,7 +254,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
         if rolling and not span:
             continue
         for cycle in _rolling(points, span) if rolling else _fixed(points, span, watched_since):
-            if len(cycle["points"]) >= 2 and cycle["points"][0].t >= since:
+            if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
                 cycles.append({**cycle, "k": k, "span": span})
     events, times = [], []
     if cycles:
@@ -259,12 +278,12 @@ def build(cred_id: int, *, full: bool = False) -> int:
         measured = _measure(cycle, events, times, provider)
         values.append({**measured, "credential_id": cred_id, "provider": provider, "k": cycle["k"][:64],
                        "reset_at": cycle["reset_at"], "span": cycle["span"], "rolling": cycle["rolling"],
-                       "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0,
+                       "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0, "start_kind": cycle["start"],
                        "plan_id": _plan_at(periods, measured["end_at"]), "computed_at": stamp})
     with db.tx() as conn:
         conn.execute("DELETE FROM quota_cycles WHERE credential_id=? AND start_at>=?", (cred_id, iso(since)))
-        # A cycle that began before since with no 0% start is rebuilt from its
-        # first reading in range: it replaces the row an earlier pass made of it.
+        # A cycle that began before since is rebuilt whole: it replaces the row
+        # an earlier pass made of it.
         conn.executemany("DELETE FROM quota_cycles WHERE credential_id=? AND k=? AND reset_at BETWEEN ? AND ?",
                          [(cred_id, v["k"], v["reset_at"] - SAME_RESET, v["reset_at"] + SAME_RESET) for v in values])
         if values:

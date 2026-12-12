@@ -71,7 +71,11 @@ complete and pins routing with a golden table.
   toward capacity only when clean (no rise without Fuse traffic, no unmetered
   requests, priced, same plan, nothing after 100%); a fixed window starts at
   0% only if the account was already watched then, a rolling one is measured
-  from a cold start for one span. `sub_plans` is the tier catalog
+  from a cold start for one span. Use that falls before its reset (a reset
+  card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
+  parts still count; an account's own capacity counts its current plan only,
+  older cycles stay with their tier. Antigravity rereads its tier every 6 h
+  and when use falls. `sub_plans` is the tier catalog
   (/admin/pricing#plans, seeded unconfirmed), `credential_plans` each
   account's plan periods and owner price, `provider_reports` a provider's
   own usage figures compared with Fuse's (`reports.compare`): typed in, or read

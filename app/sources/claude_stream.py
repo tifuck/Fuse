@@ -331,9 +331,9 @@ async def _translated_stream(resp: httpx.Response, model: str, collected: dict |
                     stream_status = "complete"
                     break
                 if out == b"__ERROR__":
-                    yield translator._error_chunk(translator.error)
-                    yield b"data: [DONE]\n\n"
-                    return
+                    # Yielded below, outside the cancel handler: a consumer that
+                    # stops at the error frame leaves this stream failed.
+                    break
                 yield out
         except (UpstreamProtocolError, httpx.HTTPError) as exc:
             translator.error = f"upstream stream failed ({type(exc).__name__})"
