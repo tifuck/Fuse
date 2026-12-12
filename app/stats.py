@@ -809,9 +809,9 @@ def usage_analytics(
             key_item[metric] += item[metric]
         key_item["last_at"] = max(key_item["last_at"], item["last_at"] or "")
 
-    ranked_models = sorted(model_totals.values(), key=lambda item: item["tokens"], reverse=True)
+    ranked_models = sorted(model_totals.values(), key=lambda item: (item["tokens"], item["requests"]), reverse=True)
     top_model_keys = [item["id"] for item in ranked_models[:6]]
-    top_provider_ids = [pid for pid, _ in sorted(provider_totals.items(), key=lambda kv: kv[1]["tokens"], reverse=True)[:6]]
+    top_provider_ids = [pid for pid, _ in sorted(provider_totals.items(), key=lambda kv: (kv[1]["tokens"], kv[1]["requests"]), reverse=True)[:8]]
     table_models = ranked_models[:_MODEL_ROWS]
     spark_models = ranked_models[:15]
     first_bucket = _bucket_of(int(start_dt.timestamp()), bucket_seconds, utc_offset)
@@ -875,7 +875,7 @@ def usage_analytics(
         model["per_request"] = model["tokens"] // model["requests"] if model["requests"] else None
     for model in spark_models:
         model["spark"] = model_sparks[model["id"]]
-    providers = sorted(provider_totals.values(), key=lambda item: item["tokens"], reverse=True)
+    providers = sorted(provider_totals.values(), key=lambda item: (item["tokens"], item["requests"]), reverse=True)
     for row in providers:
         prev_tokens = prev_provider_tokens.get(row["id"], 0)
         row["models"] = len(row["models"])

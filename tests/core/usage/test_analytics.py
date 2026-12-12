@@ -372,3 +372,13 @@ def test_provider_options_follow_the_selected_account(fresh_db):
     _event(bob, _ago(hours=1), provider="openrouter")
     assert [p["id"] for p in stats.usage_analytics(ada)["provider_options"]] == ["zai"]
     assert [p["id"] for p in stats.usage_analytics(ada, subject_id=bob)["provider_options"]] == ["openrouter"]
+
+
+def test_zero_token_providers_rank_by_request_count(fresh_db):
+    uid = user()
+    _event(uid, _ago(hours=1), model="m-a", provider="zai", prompt=0, cached=0, output=0, status="failed")
+    for _ in range(3):
+        _event(uid, _ago(hours=1), model="m-b", provider="grok", prompt=0, cached=0, output=0, status="failed")
+    data = stats.usage_analytics(uid, range_id="24h")
+    assert [p["id"] for p in data["providers"]] == ["grok", "zai"]
+    assert [m["name"] for m in data["models"]] == ["m-b", "m-a"]
