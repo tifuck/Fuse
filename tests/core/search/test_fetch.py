@@ -557,6 +557,29 @@ def test_page_reads_are_rate_limited_per_user_with_a_separate_prefetch_budget(we
     assert not read("https://c.example/", user_id=2)[2], "another user has their own budget"
 
 
+def test_a_page_read_waits_out_a_short_limit_instead_of_failing(web, dns, monkeypatch):
+    class Busy:  # full for the next two looks, then a slot frees within 10 ms
+        looks = 0
+
+        def allow(self, key, limit, window):
+            self.looks += 1
+            return self.looks > 2
+
+        def retry_after(self, key, limit, window):
+            return 0.01
+
+    busy = Busy()
+    monkeypatch.setattr(engine, "limiter", busy)
+    public(dns, "a.example")
+    web.page("https://a.example/", page())
+
+    extract, _, err = read("https://a.example/", user_id=1)
+    assert extract is not None and not err and busy.looks == 3
+    # Search-time reads never wait: their excerpts are optional.
+    busy.looks = 0
+    assert read("https://a.example/x", user_id=1, rate_kind="prefetch")[2].startswith("Page-read rate limit")
+
+
 def test_only_public_https_links_of_a_page_become_readable(web, dns):
     public(dns, "example.com")
     web.page("https://example.com/index", ARTICLE.format(
