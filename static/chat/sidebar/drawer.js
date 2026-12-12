@@ -3,15 +3,10 @@ import { S } from '../state.js';
 
 let historyWasOpen = false;
 
-const STORE_HISTORY_COLLAPSED = "fuse.chat.historyCollapsed.v1";
 // Desktop peek: the pointer rests on the left edge this long before the
 // collapsed list slides in, and it stays this long after the pointer leaves.
 const PEEK_OPEN_MS = 60;
 const PEEK_CLOSE_MS = 250;
-
-function historyCollapsedPrefs() {
-  try { return JSON.parse(localStorage.getItem(STORE_HISTORY_COLLAPSED) || "{}") || {}; } catch (_) { return {}; }
-}
 
 export function createDrawer(ctx) {
   const { agents, artifacts, composer, overlays, panels } = ctx;
@@ -157,12 +152,6 @@ export function createDrawer(ctx) {
     if (next && !home && overlays.overlayIsMobile()) historyCollapse?.focus({ preventScroll: true });
   }
 
-    function saveHistoryCollapsed() {
-    const prefs = historyCollapsedPrefs();
-    prefs["console"] = S.root.classList.contains("history-collapsed");
-    try { localStorage.setItem(STORE_HISTORY_COLLAPSED, JSON.stringify(prefs)); } catch (_) {}
-  }
-
     function clampHistoryWidth(px) {
     const deskMax = Math.min(S.HISTORY_WIDTH.max, Math.max(S.HISTORY_WIDTH.min, window.innerWidth - 340));
     return Math.round(Math.min(deskMax, Math.max(S.HISTORY_WIDTH.min, px)));
@@ -187,12 +176,8 @@ export function createDrawer(ctx) {
     currentHistoryWidth,
     historyBackdrop,
     historyPanel,
-    saveHistoryCollapsed,
     setHistoryOpen,
     setHistoryPeek,
     syncHistory,
-    historyCollapsedPrefs,
   };
 }
-
-export { historyCollapsedPrefs };
