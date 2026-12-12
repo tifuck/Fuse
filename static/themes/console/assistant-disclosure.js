@@ -170,12 +170,7 @@ function renderAssistant(msg, live) {
         deps.foldInPlace(li, hang, open, () => {
           if (open) hang.classList.add("is-expanded");
           li.classList.toggle("is-console-expanded", open);
-        }, () => { if (!open) hang.classList.remove("is-expanded"); }, (size) => {
-          hang.classList.remove("is-expanded");
-          const folded = size();
-          hang.classList.add("is-expanded");
-          return folded;
-        });
+        }, () => { if (!open) hang.classList.remove("is-expanded"); }, null, "is-expanded");
       } else if (isConsoleGroup) {
         deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > .chat-console-bundle"), open,
           () => li.classList.toggle("is-console-expanded", open));

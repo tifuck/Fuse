@@ -20,18 +20,34 @@ function measure(part) {
     return { height: part.getBoundingClientRect().height, top: style.marginTop, bottom: style.marginBottom, opacity: style.opacity };
   }
 
+// The measure of `part` with its classes flipped (add/remove): what a folding
+// part settles into while it is still drawn at full size, so the collapse does
+// not start from an already-collapsed height and snap the text out.
+function measureSwapped(part, add, remove) {
+    if (add) part.classList.add(add);
+    if (remove) part.classList.remove(remove);
+    const size = measure(part);
+    if (remove) part.classList.remove(remove);
+    if (add) part.classList.add(add);
+    return size;
+  }
+
 // part: what grows and shrinks (a group's list, a call's box, a reveal).
 // apply: sets the open state at once; settle: what waits until a fold has
 // stopped moving (the part's own closed state, so its content does not jump
 // while it shrinks). closed: for a part still drawn once folded (a call's box
 // keeps its one-line summary), how it settles: given a measure of the part,
 // it returns that measure taken in the folded state.
-function foldInPlace(li, part, open, apply, settle, closed) {
+function foldInPlace(li, part, open, apply, settle, closed, openState, closedState) {
     const box = scrollerOf(li);
     const owner = li.closest(".chat-turn");
     const prev = li._ccFold;
     // A fold caught mid-motion starts from where it is drawn now.
     const from = measure(part);
+    // A folding part (one still drawn once folded) measures its collapsed
+    // height in the closed state before apply() empties it: animating from an
+    // already-collapsed height would snap the text out and jump the view.
+    const held = part && closedState ? measureSwapped(part, openState, closedState) : null;
     // Register first: the fold it interrupts must not flush a held repaint in between.
     if (owner) deps.toolMotions.set(owner, (deps.toolMotions.get(owner) || 0) + 1);
     prev?.cancel();
@@ -69,7 +85,7 @@ function foldInPlace(li, part, open, apply, settle, closed) {
       // Measured before the part clips: clipped, it holds its rows' margins
       // and would end taller than it settles.
       const to = open ? { ...measure(part), opacity: "1" }
-        : closed ? { ...closed(() => measure(part)), opacity: from.opacity }
+        : held ? { ...held, opacity: from.opacity }
         : { height: 0, top: "0px", bottom: "0px", opacity: "0" };
       if (open) run.full = to.height;
       else run.full ||= from.height;
