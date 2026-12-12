@@ -23,7 +23,7 @@ function renderAutoSteps(msg) {
         deps.foldInPlace(li, hang, open, () => {
           if (open) hang.classList.add("is-expanded");
           li.classList.toggle("is-console-expanded", open);
-        }, () => { if (!open) hang.classList.remove("is-expanded"); }, null, "is-expanded");
+        }, () => { if (!open) hang.classList.remove("is-expanded"); });
       } else {
         deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
           () => { if (!open) reveal.classList.remove("is-open"); });

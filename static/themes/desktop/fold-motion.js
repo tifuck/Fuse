@@ -29,17 +29,7 @@ function nextBelow(li, box) {
 // part: what appears and goes (a group's list, a call's box). apply: sets the
 // open state at once; settle: what waits until a fold has stopped moving (the
 // box's own open state, so its content does not jump while it shrinks).
-function measureSwapped(part, add, remove) {
-    if (add) part.classList.add(add);
-    if (remove) part.classList.remove(remove);
-    const size = part.getClientRects().length ? { height: part.getBoundingClientRect().height,
-      top: getComputedStyle(part).marginTop, bottom: getComputedStyle(part).marginBottom } : { height: 0, top: "0px", bottom: "0px" };
-    if (remove) part.classList.remove(remove);
-    if (add) part.classList.add(add);
-    return size;
-  }
-
-function foldInPlace(li, part, open, apply, settle, openState, closedState) {
+function foldInPlace(li, part, open, apply, settle) {
     const box = scrollerOf(li);
     const owner = li.closest(".chat-turn");
     const prev = li._dkFold;
@@ -47,10 +37,6 @@ function foldInPlace(li, part, open, apply, settle, openState, closedState) {
     const now = height ? getComputedStyle(part) : null;
     // A fold caught mid-motion starts from where it is drawn now.
     const from = { height, top: now?.marginTop || "0px", bottom: now?.marginBottom || "0px", opacity: now?.opacity ?? "0" };
-    // A folding part (one still drawn once folded) measures its collapsed
-    // height in the closed state before apply() empties it: animating from an
-    // already-collapsed height would snap the text out and jump the view.
-    const held = part && closedState ? measureSwapped(part, openState, closedState) : null;
     // Register first: the fold it interrupts must not flush a held repaint in between.
     if (owner) deps.toolMotions.set(owner, (deps.toolMotions.get(owner) || 0) + 1);
     prev?.cancel();
@@ -93,7 +79,6 @@ function foldInPlace(li, part, open, apply, settle, openState, closedState) {
       // and would end taller than it settles.
       const end = getComputedStyle(part);
       const to = open ? { height: part.getBoundingClientRect().height, top: end.marginTop, bottom: end.marginBottom, opacity: "1" }
-        : held ? { ...held, opacity: from.opacity }
         : { height: 0, top: "0px", bottom: "0px", opacity: "0" };
       part.style.setProperty("overflow", "hidden");
       // A folding part stays drawn until it has shrunk away.

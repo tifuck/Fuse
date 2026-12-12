@@ -166,7 +166,7 @@ function renderAssistant(msg, live) {
         deps.foldInPlace(li, hang, open, () => {
           if (open) hang.classList.add("is-expanded");
           li.classList.toggle("is-console-expanded", open);
-        }, () => { if (!open) hang.classList.remove("is-expanded"); }, null, "is-expanded");
+        }, () => { if (!open) hang.classList.remove("is-expanded"); });
       } else if (isConsoleGroup) {
         deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > :is(.chat-console-bundle, .chat-console-agent-tree)"), open,
           () => li.classList.toggle("is-console-expanded", open));
