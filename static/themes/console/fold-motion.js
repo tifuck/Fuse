@@ -62,6 +62,8 @@ function foldInPlace(li, part, open, apply, settle, closed) {
     // it has shrunk: folded at once, its text vanished and the folded line
     // rode the shrinking box.
     if (open) apply();
+    // Its open band goes with the motion (design-010-summaries.css).
+    li.classList.toggle("is-folding", !open);
     let motion = null;
     if (part && !deps.reduceMotion?.matches) {
       // Rows that were folded away are skipped by content-visibility and
@@ -93,6 +95,7 @@ function foldInPlace(li, part, open, apply, settle, closed) {
       part?.style.removeProperty("overflow");
       run.drawn?.forEach((row) => row.style.removeProperty("content-visibility"));
       if (finished) { if (!open) apply(); settle?.(); }
+      li.classList.remove("is-folding");
       if (li._ccFold === run) li._ccFold = null;
       pin();
       if (!owner) return;

@@ -192,11 +192,23 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tur
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose) {
+  padding-inline-end: 0.45rem;
+}
+
+/* The band grows around the row, not under its header: the header holds its
+   line. A folding row (fold-motion.js) lets the band go with its own motion;
+   margin and padding close together, so only the band moves. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded:not(.is-folding),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose):not(.is-folding) {
   background: var(--console-open);
-  /* The band grows around the row, not under its header: the header holds its line. */
   margin-block: -0.2rem;
   padding-block: 0.2rem;
-  padding-inline-end: 0.45rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step:is(.is-console-group, .is-console-call) {
+    transition: background-color 160ms cubic-bezier(0.2, 0, 0, 1), margin-block 160ms cubic-bezier(0.2, 0, 0, 1), padding-block 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
 }
 
 html body.is-chat .chat:is([data-view="console"]) .chat-run-spin[data-run-spin] {
