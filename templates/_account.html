@@ -16,7 +16,7 @@
       </button>
     </div>
     <nav class="user-dock-nav">
-      {{ nav.nav_links(path, user, "user-dock-label") }}
+      {{ nav.nav_links(path, user, "user-dock-label", icons=true) }}
     </nav>
     <form method="post" action="/logout" class="user-dock-out">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

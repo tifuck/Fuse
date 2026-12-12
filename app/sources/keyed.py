@@ -386,9 +386,34 @@ def parse_balance(data) -> dict | None:
     return {"amount": amount, "currency": "USD"} if amount is not None else None
 
 
+# Ollama Cloud names no plan: its monthly allowance (USD of usage credits) does.
+_OLLAMA_PLANS = {60: "pro", 300: "max", 1000: "team"}
+
+
+def _ollama_balance(included: dict) -> dict:
+    """Ollama Cloud's GET /api/balance: the monthly usage credits used, or a
+    legacy plan's session and weekly limits. Pay as you go has neither."""
+    allowance, left = creds.as_float(included.get("allowance_usd")), creds.as_float(included.get("balance_usd"))
+    if allowance and left is not None:
+        period = included.get("period") if isinstance(included.get("period"), dict) else {}
+        return {"plan_type": _OLLAMA_PLANS.get(round(allowance), ""),
+                "windows": [{"label": "Monthly", "percent": max(0.0, min(100.0, (1 - left / allowance) * 100)),
+                             "resets_at": period.get("until")}]}
+    windows = []
+    for name, label in (("session", "5-hour"), ("weekly", "Weekly")):
+        meter = included.get(name)
+        remaining = creds.as_float(meter.get("remaining_percent")) if isinstance(meter, dict) else None
+        if remaining is not None:
+            windows.append({"label": label, "percent": max(0.0, min(100.0, 100 - remaining)), "resets_at": meter.get("resets_at")})
+    return {"windows": windows}
+
+
 def parse_usage(data) -> dict | None:
     """OpenCode Go's usage reply as plan windows: its 5-hour (rolling), weekly
-    and monthly meters, each {label, percent, resets_at}."""
+    and monthly meters, each {label, percent, resets_at}; or Ollama Cloud's
+    balance reply."""
+    if isinstance(data, dict) and isinstance(data.get("included"), dict):
+        return _ollama_balance(data["included"])
     meters = data.get("usage") if isinstance(data, dict) else None
     if not isinstance(meters, dict):
         return None

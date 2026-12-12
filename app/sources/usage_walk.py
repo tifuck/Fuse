@@ -16,6 +16,7 @@ from . import chatgpt as chatgpt_mod
 from . import cursor as cursor_mod
 from . import devin as devin_mod
 from . import grok as grok_mod
+from . import keyed as keyed_mod
 from . import kimi as kimi_mod
 from . import mimo as mimo_mod
 from . import nanogpt as nanogpt_mod
@@ -67,11 +68,13 @@ def _parse_ts(ts: str) -> datetime | None:
 def _checked_at(extra: dict) -> str:
     billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
     info = extra.get("key_info") if isinstance(extra.get("key_info"), dict) else {}
+    plan = extra.get("plan_usage") if isinstance(extra.get("plan_usage"), dict) else {}
     return str(
         billing.get("checked_at")
         or billing.get("fetched_at")
         or info.get("checked_at")
         or info.get("fetched_at")
+        or plan.get("checked_at")
         or ""
     )
 
@@ -96,7 +99,14 @@ def _is_paid(kind: str, extra: dict) -> bool:
         return mimo_mod.billing_has_subscription(billing) or not billing.get("fetched_at")
     if kind in ("devin", "cursor", "nanogpt", "refuseless"):
         return True
-    return False
+    return _usage_preset(kind) is not None
+
+
+def _usage_preset(kind: str):
+    """The key preset whose plan usage route the walk reads (OpenCode Go,
+    Ollama Cloud), or None."""
+    p = keyed_mod.preset(kind)
+    return p if p is not None and p.usage else None
 
 
 def usage_targets() -> list[tuple[str, object]]:
@@ -173,6 +183,8 @@ async def refresh_one_usage(kind: str, cred):
         return await nanogpt_mod.refresh_usage(cred, force=True)
     elif kind == "refuseless":
         return await refuseless_mod.refresh_usage(cred, force=True)
+    elif (preset := _usage_preset(kind)) is not None:
+        return await keyed_mod.refresh_usage(preset, cred, force=True)
     else:
         # Counted as a failure, so an unhandled kind goes to the back of the
         # walk instead of staying its stalest account forever.

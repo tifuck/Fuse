@@ -257,7 +257,12 @@
     const out = [];
     (data.accounts || []).forEach((a) => {
       const id = a.plan.plan_id;
-      if (!id || measured.has(id) || out.some((t) => t.plan_id === id)) return;
+      if (!id) {
+        // Its provider named no plan Fuse knows: the owner picks it under Accounts.
+        out.push({ plan_id: `account-${a.id}`, provider: a.provider, provider_label: a.provider_label, label: "plan not set", monthly_usd: a.plan.monthly_usd, confirmed: true, waiting: true, unset: true });
+        return;
+      }
+      if (measured.has(id) || out.some((t) => t.plan_id === id)) return;
       const c = (data.catalog || []).find((x) => x.id === id);
       out.push({ plan_id: id, provider: a.provider, provider_label: a.provider_label, label: c ? c.label : a.plan.label, monthly_usd: c ? c.monthly_usd : null, confirmed: c ? c.confirmed : true, waiting: true });
     });
@@ -419,7 +424,7 @@
             <span class="pl-item-title"><i class="uz-dot" style="background:${providerColor(t.provider)}"></i><b>${esc(showProvider ? planName(t) : t.label)}</b></span>
             <span class="pl-item-price">${perMonth(t.monthly_usd)}</span>
           </div>
-          <p class="pl-item-wait">Measuring — needs about a week of Fuse usage</p>
+          <p class="pl-item-wait">${t.unset ? "Pick its plan under Accounts to compare it" : "Measuring — needs about a week of Fuse usage"}</p>
         </div>
       </li>`;
     }

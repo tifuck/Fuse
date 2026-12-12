@@ -48,15 +48,17 @@ SEED = (
     ("opencode_go", "go", "Go", [], 10, {}),
     ("opencode_go", "go_plus", "Go Plus", [], 40, {}),
     ("opencode_go", "go_teams", "Go Teams (per member)", [], 20, {}),
-    # Fuse reads no plan name from Ollama Cloud, and MiMo's catalog probe
-    # reports none.
-    ("ollama", "pro", "Pro", [], 20, {}),
-    ("ollama", "max", "Max", [], 100, {}),
-    ("ollama", "team", "Team", [], 500, {}),
+    # Ollama Cloud's names come from its monthly credit allowance
+    # (keyed._OLLAMA_PLANS); MiMo's catalog probe reports none.
+    ("ollama", "pro", "Pro", ["pro"], 20, {}),
+    ("ollama", "max", "Max", ["max"], 100, {}),
+    ("ollama", "team", "Team", ["team"], 500, {}),
     ("mimo", "lite", "Lite", [], 6, {}),
     ("mimo", "standard", "Standard", [], 16, {}),
     ("mimo", "pro", "Pro", [], 50, {}),
     ("mimo", "max", "Max", [], 100, {}),
+    # NanoGPT reports an active plan only as "subscription".
+    ("nanogpt", "pro", "Pro", ["subscription"], 12, {}),
     ("devin", "pro", "Pro", ["pro"], 20, {}),
     ("devin", "max", "Max", ["max"], 200, {}),
     ("devin", "teams", "Teams", ["teams"], 80, {}),
