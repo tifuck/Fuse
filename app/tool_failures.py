@@ -434,7 +434,7 @@ GUIDE = (
     "after a fix; notes = what run_code counted beside calls (promise_text = a "
     "call's result used without await, calls_stopped = calls not awaited, helper_shadowed, no_value, value_cut, "
     "calls_1 / calls_2_4 / calls_5p = tool calls a run made, reuse = it read a name an earlier run left, "
-    "long_literal = a long path written out three times, ref_plain / ref_template = an undefined name it took for "
+    "long_literal = a long path written out three times, read_fallback = a read a line read refused, answered from the file's bytes, ref_plain / ref_template = an undefined name it took for "
     "held, or a shell ${x} in a backtick string, "
     "kernel_restart, detached, ...) and tips.* = the harness tips models needed (wrap = run_code passing one "
     "call through, page = run_code steps with no call, ack = lone steps whose result was not needed, code = "

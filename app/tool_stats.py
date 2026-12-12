@@ -5,8 +5,9 @@ tool_failures keeps the detail of each failed call; this keeps the counts
 behind them: one row per UTC hour, tool, phase, mode, agent, os, source,
 model, status, kind and signature, with call counts, summed and longest
 latency, argument and output size, and repeats (calls that hit a failure
-their run had already hit: the model did not learn from the error). No user,
-thread, arguments or output are stored.
+their run had already hit with the same command, path, URL or pattern: the
+model did not learn from the error; before 2026-12-12 any call with the same
+signature counted). No user, thread, arguments or output are stored.
 
 mode: chat, coding or code_only (file and shell tools only inside run_code).
 agent: main, sub (a subagent), auto (scheduled or unattended) or assistant.
@@ -102,12 +103,19 @@ _SCRUB = (
 _helper_call: re.Pattern | None = None
 SIGNATURE_SCAN = 400
 # Commands around the one that failed: cd, set, a pipe's tail (PowerShell's too). The program is the last other one.
-_PLUMBING = frozenset({"cd", "set", "export", "source", ".", "echo", "true", "sleep", "tail", "head", "tee", "cat", "exit",
+_PLUMBING = frozenset({"cd", "set", "export", "source", ".", "echo", "true", "sleep", "tail", "head", "tee", "cat", "exit", "return",
                        "out-string", "out-null", "out-host", "select-object", "sort-object", "where-object",
                        "foreach-object", "format-table", "format-list", "measure-object", "write-output", "write-host",
                        "tee-object"})
 # "&" is PowerShell's call operator: & "C:\\…\\py.exe" runs py.
 _WRAPPERS = ("sudo", "env", "time", "nohup", "exec", "command", "&")
+# A shell started with a whole script to run (cmd /c "..."): the program is in the script.
+_RUNNER = re.compile(r"^\s*(?:&\s*)?[\"']?(?:[^\s\"']*[/\\])?(?:cmd|powershell|pwsh|bash|sh)(?:\.exe)?[\"']?\s+"
+                     r"(?:/c|/k|-c|-command)\s+([\"'])([\s\S]*)\1\s*$", re.I)
+_RUNNERS = ("cmd", "powershell", "pwsh", "bash", "sh")
+_RUN_FLAGS = ("/c", "/k", "-c", "-command")
+# Exit 1 of a process lookup is "none found", not a failure (2026-11-30..12-12: 164 pgrep exits counted).
+_NONE_FOUND = frozenset({"pgrep", "pidof"})
 # Shell words before a command (if, do, ...), or a whole part that only closes or opens a block (done, fi, for x in y).
 _KEYWORDS = ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "try", "catch", "finally")
 _CLOSERS = frozenset({"fi", "done", "esac", "}", "then", "do", "else"})
@@ -142,6 +150,8 @@ def signature(text) -> str:
 def program(command) -> str:
     """The program a failed command most likely failed in: the last of its commands that is not plumbing (cd,
     set, a pipe's tail), without variables, wrappers (sudo, env) or path; "<cmd>" when that is no plain name."""
+    if runner := _RUNNER.match(str(command or "")):
+        return program(runner.group(2))
     names = []
     text = _HEREDOC.sub(lambda m: f"<<{m.group(2)}{m.group(3)}", str(command or ""))
     # A quoted span (including multiline inline scripts like `node -e "a; return x"`) is one token,
@@ -153,7 +163,13 @@ def program(command) -> str:
             # PowerShell: $out = git push
             words = words[2:]
         while words and (words[0] in _WRAPPERS or words[0] in _KEYWORDS):
-            words.pop(0)
+            if words.pop(0) in _WRAPPERS[:-1]:
+                # sudo -n make, command -v node: the wrapper's options are not the program.
+                while words and words[0].startswith("-"):
+                    if words.pop(0) in ("-u", "-g") and words:
+                        words.pop(0)
+        if len(words) > 2 and words[0].lower().removesuffix(".exe") in _RUNNERS and words[1].lower() in _RUN_FLAGS:
+            words = words[2:]
         if not words or words[0] in _HEADERS or (len(words) == 1 and words[0].rstrip(")") in _CLOSERS):
             continue
         if name := re.sub(r"\.exe$", "", re.split(r"[/\\]", words[0].lstrip("({"))[-1], flags=re.I):
@@ -175,7 +191,7 @@ def exit_bucket(code: int, os: str = "") -> str:
 def _no_match(command, code, output: str = "") -> bool:
     from .code_mode import no_match
 
-    return no_match(command, code, output)
+    return no_match(command, code, output) or (code == 1 and program(command) in _NONE_FOUND)
 
 
 def context(diag: dict | None, session: dict | None, *, coding: bool = False) -> dict:
@@ -200,8 +216,9 @@ def os_name(agent_os) -> str:
 
 def count(name: str, status: str, *, kind: str = "", sig: str = "", phase: str = "", model: str = "", mode: str = "",
           agent: str = "", os: str = "", source: str = "", run: str = "", ms=0, in_chars=0, out_chars=0,
-          truncated: bool = False, n: int = 1) -> None:
-    """Add n calls (or notes) to one row. Never raises; never waits on the database."""
+          truncated: bool = False, n: int = 1, subject: str = "") -> None:
+    """Add n calls (or notes) to one row. Never raises; never waits on the database. subject: what the call
+    touched (a command, path, URL or pattern; never stored), so a repeat is the same failure on the same thing."""
     global _flushed, _task
     if not settings.tool_telemetry_enabled:
         return
@@ -219,8 +236,9 @@ def count(name: str, status: str, *, kind: str = "", sig: str = "", phase: str =
                 # The same failure again in one run: the model did not act on what the first one told it.
                 seen = _seen.setdefault(run, set())
                 _seen.move_to_end(run)
-                repeats = n if (tool, status, kind, sig) in seen else n - 1
-                seen.add((tool, status, kind, sig))
+                key = (tool, status, kind, sig, hash(subject) if subject else 0)
+                repeats = n if key in seen else n - 1
+                seen.add(key)
                 while len(_seen) > RUNS:
                     _seen.popitem(last=False)
             if sig and sig != "<other>":
@@ -277,9 +295,13 @@ def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | 
             status, kind, sig = "exit", exit_bucket(code, ctx.get("os", "")), program(trace.get("command"))
         else:
             status, kind = "ok", ""
+        subject = next((str(trace[k]) for k in ("command", "path", "url", "pattern", "query") if trace.get(k)), "")
         count(name, status, kind=kind, sig=sig, phase=phase, ms=latency_ms, in_chars=in_chars,
-              out_chars=trace.get("output_chars"),
+              out_chars=trace.get("output_chars"), subject=subject,
               truncated=bool(trace.get("truncated")) if truncated is None else bool(truncated), **ctx)
+        if trace.get("read_fallback"):
+            # A read a line read refused, answered from the file's bytes (app/workspace.py _bytes_text).
+            note(name, "read_fallback", phase=phase, **ctx)
     except Exception:
         logger.debug("tool stats skipped", exc_info=True)
 

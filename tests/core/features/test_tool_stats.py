@@ -105,6 +105,14 @@ def test_a_signature_keeps_the_message_not_the_users_text(text, sig):
     ("python3 -c 'import sys; sys.exit(1)'", "python3"),
     ("sed -n '1,5p' file.txt", "sed"),
     ("grep '.cx-use' file.txt; -n", "grep"),
+    # A shell given a whole script names the script's program; wrapper options and return are not programs.
+    ('cmd /c "npm test && echo done"', "npm"),
+    ("cmd /c npm test", "npm"),
+    ("powershell -Command \"Get-Item x; node build.js\"", "node"),
+    ("sudo -n systemctl restart app", "systemctl"),
+    ("sudo -u www git pull", "git"),
+    ("command -v node", "node"),
+    ("check() { make lint || return 1; }; check", "check"),
 ])
 def test_a_failed_commands_program_skips_plumbing_wrappers_and_paths(command, name):
     assert tool_stats.program(command) == name
@@ -184,6 +192,21 @@ def test_counts_carry_where_a_call_ran_and_repeats_of_one_runs_failure(fresh_db)
     moved = stats["by_tool"]["run_code"]
     assert (moved["moved"], moved["ok"], moved["failure_rate"]) == (1, 0, None)
     assert not [i for i in stats["issues"] if i["tool"] == "run_code"]
+
+
+def test_a_repeat_is_the_same_failure_on_the_same_thing_and_pgrep_finding_none_is_no_exit(fresh_db):
+    ctx = {"model": "stats-model-repeat", "run": "repeat-run"}
+    missing = {"status": "error", "error": "No such file or directory (exit 1)"}
+    # One Promise.all of reads of different missing files: no repeats; the same file again: one.
+    for path in ("a.py", "b.py", "c.py", "a.py"):
+        tool_stats.record("read_file", {**missing, "path": path}, phase="code", **ctx)
+    tool_stats.record("run_terminal_command", {"status": "done", "exit_code": 1, "command": "pgrep -f worker"}, **ctx)
+    tool_stats.record("read_file", {"status": "done", "path": "app.log", "read_fallback": True}, phase="code", **ctx)
+    stats = tool_stats.summary(hours=1)
+    [issue] = [i for i in stats["issues"] if "stats-model-repeat" in i["models"]]
+    assert (issue["tool"], issue["n"], issue["repeats"]) == ("read_file", 4, 1)
+    assert stats["by_model"]["stats-model-repeat"]["exit"] == 0
+    assert stats["notes"]["read_file.read_fallback"]["n"] == 1
 
 
 def test_context_names_mode_and_agent_from_the_session():
