@@ -24,7 +24,29 @@
     ("Settings", "/settings", ["/settings"]),
   ]),
 ] %}
-{% macro nav_links(path, user, label_class, item_attrs='') %}
+{#- Icons for the side rail, drawn alone when the rail is narrow (settings.css). -#}
+{% set nav_icons = {
+  "/tasks": "M10 3.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM10 6.5V10l2.5 1.5",
+  "/artifacts": "M5.5 2.5h6l3 3v12h-9zM11.5 2.5v3h3",
+  "/skills": "M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5z",
+  "/projects": "M2.5 5.5a1 1 0 0 1 1-1h4l1.5 1.5h7.5a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z",
+  "/hosts": "M3.5 3.5h13v5h-13zM3.5 11.5h13v5h-13zM6.5 6h.01M6.5 14h.01",
+  "/usage": "M4 16.5v-5M8 16.5v-9M12 16.5v-6M16 16.5v-12",
+  "/plans": "M2.5 5h15v10h-15zM2.5 8.5h15M5.5 12h3",
+  "/models": "M10 2.5 16.5 6v8L10 17.5 3.5 14V6zM3.5 6 10 9.5 16.5 6M10 9.5v8",
+  "/sources": "M7 2.5v4M13 2.5v4M5 6.5h10v3a5 5 0 0 1-10 0zM10 14.5v3",
+  "/keys": "M16.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM10.5 9.5 3 17M5 15l2 2M7 13l1.5 1.5",
+  "/docs": "M3.5 4.5c2-1 4.5-1 6.5.5 2-1.5 4.5-1.5 6.5-.5v11c-2-1-4.5-1-6.5.5-2-1.5-4.5-1.5-6.5-.5zM10 5v11",
+  "/download": "M10 3v9M6.5 8.5 10 12l3.5-3.5M4 15.5h12",
+  "/settings": "M3.5 6h13M3.5 14h13M7 4v4M13 12v4",
+  "/admin/users": "M7.5 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 17a5 5 0 0 1 10 0M13 3.5a3 3 0 0 1 0 5.5M17.5 17a5 5 0 0 0-3-4.6",
+  "/admin/sources": "M3.5 5c0-1.4 2.9-2.5 6.5-2.5s6.5 1.1 6.5 2.5-2.9 2.5-6.5 2.5S3.5 6.4 3.5 5zM3.5 5v10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5V5M3.5 10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5",
+  "/admin/pools": "M10 2.5 17.5 6.5 10 10.5 2.5 6.5zM2.5 10 10 14l7.5-4M2.5 13.5 10 17.5l7.5-4",
+  "/admin/pricing": "M2.5 10.5v-7h7l8 8-7 7zM6.5 7h.01",
+  "/admin/web": "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM2.5 10h15M10 2.5c2 2 3 4.5 3 7.5s-1 5.5-3 7.5c-2-2-3-4.5-3-7.5s1-5.5 3-7.5z",
+  "/admin/telemetry": "M2.5 10h3.5l2-5 4 10 2-5h3.5",
+} %}
+{% macro nav_links(path, user, label_class, item_attrs='', icons=false) %}
   {% set admin_group = ("Admin", [
     ("Users", "/admin/users", ["/admin/users"]),
     ("Sources", "/admin/sources", ["/admin/sources"]),
@@ -38,7 +60,7 @@
   {% for label, href, prefixes in items %}
   {% set ns = namespace(on=false) %}
   {% for p in prefixes %}{% if path == p or path.startswith(p ~ '/') %}{% set ns.on = true %}{% endif %}{% endfor %}
-  <a href="{{ href }}"{{ item_attrs|safe }}{% if ns.on %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+  <a href="{{ href }}"{{ item_attrs|safe }}{% if ns.on %} class="on" aria-current="page"{% endif %}>{% if icons %}<svg class="app-rail-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="{{ nav_icons[href] }}"/></svg><span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
   {% endfor %}
   {% endfor %}
 {% endmacro %}

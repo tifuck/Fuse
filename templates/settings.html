@@ -4,7 +4,13 @@
 {% block page_lead %}<p>Your account, chat defaults and how Fuse looks on this device.</p>{% endblock %}
 {% block body %}
 <div class="set-page" data-settings-page data-context-revision="{{ context.revision }}">
-<nav class="settings-jump" aria-label="Settings sections">
+<div class="set-find">
+  <label class="set-search"><span class="visually-hidden">Search settings</span>
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
+    <input type="search" data-set-search placeholder="Search settings and their options" autocomplete="off" spellcheck="false" enterkeyhint="go">
+    <kbd>/</kbd>
+  </label>
+<nav class="set-jump" aria-label="Settings sections">
   <a href="#account">Account</a>
   <a href="#chat">Chat defaults</a>
   <a href="#memory">Memory</a>
@@ -15,19 +21,21 @@
   <a href="#cleanup">Cleanup</a>
   <a href="#appearance">Appearance</a>
 </nav>
+</div>
+<p class="set-empty" data-set-empty hidden>No setting matches that. Try a word from its name or one of its options, like <em>bypass</em> or <em>notifications</em>.</p>
 
-<section class="panel set" id="account" aria-labelledby="set-account-title">
+<section class="panel set" id="account" data-search="profile user login" aria-labelledby="set-account-title">
   <header class="set-head">
     <h2 id="set-account-title">Account</h2>
     <p>Who you are signed in as.</p>
   </header>
-  <div class="set-row">
+  <div class="set-row" data-search="login address username">
     <div class="set-label"><strong>Email</strong><span>The address you sign in with.</span></div>
     <div class="set-control">
       <p class="set-value">{{ user['email'] }} {% if user['is_admin'] %}<span class="badge admin">Admin</span>{% else %}<span class="badge">User</span>{% endif %}</p>
     </div>
   </div>
-  <form class="set-row" data-password-form>
+  <form class="set-row" data-search="reset credentials" data-password-form>
     <div class="set-label"><strong>Password</strong><span>Also unlocks saved machine credentials; they move to the new password.</span></div>
     <div class="set-control">
       <label>Current password
@@ -43,7 +51,7 @@
       <p class="set-status" data-password-status role="status"></p>
     </div>
   </form>
-  <div class="set-row">
+  <div class="set-row" data-search="logout log out sign out">
     <div class="set-label"><strong>Session</strong><span>Locks saved machine credentials until you sign in again.</span></div>
     <div class="set-control">
       <form method="post" action="/logout">
@@ -54,12 +62,12 @@
   </div>
 </section>
 
-<form class="panel set" id="chat" aria-labelledby="set-chat-title" data-context-form>
+<form class="panel set" id="chat" data-search="defaults" aria-labelledby="set-chat-title" data-context-form>
   <header class="set-head">
     <h2 id="set-chat-title">Chat defaults</h2>
     <p>Sent with every chat and project. Context in chat edits the same text.</p>
   </header>
-  <div class="set-row">
+  <div class="set-row" data-search="system prompt style tone custom">
     <div class="set-label"><strong>Instructions</strong><span>How Fuse answers. Empty uses the default style.</span></div>
     <div class="set-control">
       <label><span class="visually-hidden">Instructions</span>
@@ -67,37 +75,37 @@
       </label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="summary summaries">
     <div class="set-label"><strong>Automatic recaps</strong><span>Summarize long work once it settles. One extra model request each.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="recaps"{% if context.recaps %} checked{% endif %}> Generate a recap when work settles</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="recaps"{% if context.recaps %} checked{% endif %}> Generate a recap when work settles</label>
     </div>
   </div>
   <div class="set-row">
     <div class="set-label"><strong>Artifacts</strong><span>Let models publish pages, dashboards and documents beside the chat. Off removes the tools; existing artifacts stay.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="artifacts"{% if context.artifacts %} checked{% endif %}> Models can create and edit artifacts</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="artifacts"{% if context.artifacts %} checked{% endif %}> Models can create and edit artifacts</label>
     </div>
   </div>
   <div class="set-row">
     <div class="set-label"><strong>Memory</strong><span>Let models save short notes about you and your projects, and recall them in later chats. Off removes the tools and hides saved memories from every chat; they stay in the Memory tab.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="memory"{% if context.memory %} checked{% endif %}> Models can save and recall memories</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="memory"{% if context.memory %} checked{% endif %}> Models can save and recall memories</label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="autocomplete next message">
     <div class="set-label"><strong>Suggested replies</strong><span>After each reply, the clear next step waits in the composer as gray text: Tab fills it, Enter sends. One extra model request each.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="suggestions"{% if context.suggestions %} checked{% endif %}> Suggest the next message</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="suggestions"{% if context.suggestions %} checked{% endif %}> Suggest the next message</label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="pick model picker">
     <div class="set-label"><strong>Choose a model first</strong><span>New chats and project sessions start with no model selected, and Send asks you to pick one. Off: a new chat starts on the model you used last.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="pick_model"{% if context.pick_model %} checked{% endif %}> Ask for a model in every new chat</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="pick_model"{% if context.pick_model %} checked{% endif %}> Ask for a model in every new chat</label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="profile bio timezone personal">
     <div class="set-label"><strong>About you</strong><span>For example: Berlin, CET. Solo dev on a Rails app.</span></div>
     <div class="set-control">
       <label><span class="visually-hidden">About you</span>
@@ -105,16 +113,13 @@
       </label>
     </div>
   </div>
-  <div class="set-foot">
-    <button type="submit" class="btn sm">Save chat defaults</button>
-    <span class="set-status" data-context-status role="status"></span>
-  </div>
 </form>
 
-<section class="panel set" id="memory" aria-labelledby="set-memory-title" data-memory-list>
+<section class="panel set" id="memory" data-search="memories remember notes" aria-labelledby="set-memory-title" data-memory-list>
   <header class="set-head">
     <h2 id="set-memory-title">Memory</h2>
-    <p>What chats have saved. Global memories reach every chat; project memories reach that project's chats. Open a memory to edit or delete it. A chat can turn memory off for itself in its Context sheet.</p>
+    <p>What chats have saved. Global memories reach every chat; project memories reach that project's chats.</p>
+    <details class="set-more"><summary>How it works</summary><p>Open a memory to edit or delete it. A chat can turn memory off for itself in its Context sheet.</p></details>
   </header>
   {% for m in memories %}
   <details class="set-row set-mem" data-memory-id="{{ m.id }}" data-memory-scope="{{ m.project or 'global' }}">
@@ -135,10 +140,11 @@
   <p class="set-row set-note"{% if memories %} hidden{% endif %} data-memory-empty>No memories saved yet.{% if not context.memory %} Turn on Memory in Chat defaults first.{% endif %}</p>
 </section>
 
-<section class="panel set" id="secrets" aria-labelledby="set-secrets-title" data-secrets>
+<section class="panel set" id="secrets" data-search="secret protection env redact mask" aria-labelledby="set-secrets-title" data-secrets>
   <header class="set-head">
     <h2 id="set-secrets-title">Secret protection</h2>
-    <p>Model providers get same-format stand-ins for the values you protect. Fuse puts the real value back when a tool runs on your machines and in the replies you read. Protected values are kept encrypted on this server and apply to all your chats. An environment secret is a protected value a command can ask for by name: Fuse sets it in that command's environment after you allow it, so it is never stored on the machine or written in the command. Not covered: values not listed here, values a command encodes or transforms, images, and the /v1 API.</p>
+    <p>Model providers get same-format stand-ins for the values you protect.</p>
+    <details class="set-more"><summary>How it works</summary><p>Fuse puts the real value back when a tool runs on your machines and in the replies you read. Protected values are kept encrypted on this server and apply to all your chats. An environment secret is a protected value a command can ask for by name: Fuse sets it in that command's environment after you allow it, so it is never stored on the machine or written in the command. Not covered: values not listed here, values a command encodes or transforms, images, and the /v1 API.</p></details>
   </header>
   {% if secrets.broken %}
   <div class="set-row">
@@ -146,19 +152,19 @@
     <div class="set-control"><button type="button" class="btn sm" data-secrets-reset>Reset secret protection</button></div>
   </div>
   {% endif %}
-  <div class="set-row">
+  <div class="set-row" data-search="stand-ins redact mask">
     <div class="set-label"><strong>Protect</strong><span>Off sends the real values again. Chats that already hold stand-ins keep working.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" data-secrets-switch="protect"{% if secrets.protect %} checked{% endif %}> Send stand-ins for protected values</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" data-secrets-switch="protect"{% if secrets.protect %} checked{% endif %}> Send stand-ins for protected values</label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="env files dotenv scan">
     <div class="set-label"><strong>Detect</strong><span>When a turn starts in a project, Fuse reads its env files (.env, .env.*, *.env, .envrc, .npmrc, .pypirc) and asks which values to protect. The turn waits for your answer.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" data-secrets-switch="offer"{% if secrets.offer %} checked{% endif %}> Offer to protect secrets found in env files</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" data-secrets-switch="offer"{% if secrets.offer %} checked{% endif %}> Offer to protect secrets found in env files</label>
     </div>
   </div>
-  <form class="set-row" data-secrets-add>
+  <form class="set-row" data-search="api key token password environment" data-secrets-add>
     <div class="set-label"><strong>Add a value</strong><span>Protect a value Fuse did not find. It is not shown again after you save it.</span></div>
     <div class="set-control">
       <label><span>Name</span> <input name="label" maxlength="120" placeholder="MY_API_KEY" autocomplete="off" spellcheck="false"></label>
@@ -215,7 +221,7 @@
   {% endif %}
 </section>
 
-<section class="panel set" id="alerts" aria-labelledby="set-alerts-title">
+<section class="panel set" id="alerts" data-search="notifications push" aria-labelledby="set-alerts-title">
   <header class="set-head">
     <h2 id="set-alerts-title">Alerts</h2>
     {% if 'FuseDesktop/' in request.headers.get('user-agent', '') %}
@@ -224,7 +230,7 @@
     <p>A notification when a chat finishes or needs approval, even with Fuse closed. None while a Fuse window is in front of you: it shows in the app instead. iPhone and iPad need Fuse on the Home Screen first.</p>
     {% endif %}
   </header>
-  <div class="set-row">
+  <div class="set-row" data-search="notifications push bell browser">
     <div class="set-label"><strong>This device</strong><span>Each browser turns alerts on for itself; the bell in chat is the same switch.</span></div>
     <div class="set-control">
       <p class="set-link">
@@ -235,25 +241,25 @@
   </div>
 </section>
 
-<form class="panel set" id="agents" aria-labelledby="set-agents-title" data-agent-form>
+<form class="panel set" id="agents" data-search="agent tools" aria-labelledby="set-agents-title" data-agent-form>
   <header class="set-head">
     <h2 id="set-agents-title">Coding agents</h2>
     <p>What chats may do on your <a href="/hosts">machines</a>. Read-only is set per <a href="/projects">project</a>.</p>
   </header>
-  <div class="set-row">
+  <div class="set-row" data-search="shell commands files machines run">
     <div class="set-label"><strong>Workspace tools</strong><span>Read files and run commands. On once you add a machine.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="agent_coding"{% if agent.agent_coding %} checked{% endif %}> Allow workspace tools in chats</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="agent_coding"{% if agent.agent_coding %} checked{% endif %}> Allow workspace tools in chats</label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="spawn children">
     <div class="set-label"><strong>Nested subagents</strong><span>Let subagents start subagents of their own.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="allow_nested_spawn"{% if agent.allow_nested_spawn %} checked{% endif %}> Allow subagents to start subagents</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="allow_nested_spawn"{% if agent.allow_nested_spawn %} checked{% endif %}> Allow subagents to start subagents</label>
     </div>
   </div>
   {% set perm_modes = [("ask", "Ask"), ("auto", "Auto"), ("bypass", "Bypass")] %}
-  <div class="set-row">
+  <div class="set-row" data-search="approval approve confirm yolo skip auto-approve">
     <div class="set-label"><strong>Default permissions</strong><span>The mode a new chat starts in. A project can set its own in its settings. Auto needs the local permission judge or an OpenRouter key.</span></div>
     <div class="set-control">
       {% for field, label in [("default_chat_permissions", "New chats"), ("default_project_permissions", "New project sessions")] %}
@@ -265,19 +271,16 @@
       {% endfor %}
     </div>
   </div>
-  <div class="set-foot">
-    <button type="submit" class="btn sm">Save coding agents</button>
-    <span class="set-status" data-agent-status role="status"></span>
-  </div>
 </form>
 
-<form class="panel set" id="web" aria-labelledby="set-web-title" data-web-form>
+<form class="panel set" id="web" data-search="internet browse" aria-labelledby="set-web-title" data-web-form>
   <header class="set-head">
     <h2 id="set-web-title">Web search</h2>
-    <p>Web searches and page reads in your chats go out through the <a href="/hosts">machines</a> you pick here, not from this server. Sites see that machine's public IP, and a model can have it request any public web page. Nothing goes out from this server: with none picked, web search is off.</p>
+    <p>Web searches and page reads in your chats go out through the <a href="/hosts">machines</a> you pick here, not from this server.</p>
+    <details class="set-more"><summary>How it works</summary><p>Sites see that machine's public IP, and a model can have it request any public web page. Nothing goes out from this server: with none picked, web search is off.</p></details>
   </header>
   {% for group in web.groups %}
-  <div class="set-row">
+  <div class="set-row" data-search="machines proxy ip network">
     <div class="set-label"><strong>{{ group.network or "Public IP not read yet" }}</strong><span>{% if group.network and group.machines|length > 1 %}These share one public IP: one is used at a time, the others take over when it is offline.{% elif not group.network %}Read the public IPs to see which machines share a network.{% endif %}</span></div>
     <div class="set-control">
       {% for m in group.machines %}
@@ -290,23 +293,22 @@
   <p class="set-row set-note"><span>No connected machines yet. <a href="/hosts">Connect a machine</a> with the connector to use it for web search.</span></p>
   {% endfor %}
   <div class="set-foot">
-    <button type="submit" class="btn sm">Save web search</button>
-    <button type="button" class="btn sm" data-web-detect>Read public IPs</button>
+    <button type="button" class="btn ghost sm" data-web-detect>Read public IPs</button>
     <span class="set-status" data-web-status role="status"></span>
   </div>
 </form>
 
-<form class="panel set" id="cleanup" aria-labelledby="set-cleanup-title" data-cleanup-form>
+<form class="panel set" id="cleanup" data-search="archive" aria-labelledby="set-cleanup-title" data-cleanup-form>
   <header class="set-head">
     <h2 id="set-cleanup-title">Cleanup</h2>
     <p>Keep the sidebar short. Running work and pinned chats are never archived.</p>
   </header>
   {% set hours = cleanup.archive_hours %}
   {% set in_days = hours and hours % 24 == 0 %}
-  <div class="set-row">
+  <div class="set-row" data-search="cleanup inactive old sidebar">
     <div class="set-label"><strong>Auto-archive</strong><span>Archive after this long without activity. Archived chats lose their images and attached files. Restore any time.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="archive_on" data-cleanup-toggle="archive"{% if hours %} checked{% endif %}> Archive inactive items</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="archive_on" data-cleanup-toggle="archive"{% if hours %} checked{% endif %}> Archive inactive items</label>
       <div class="set-inline" data-cleanup-group="archive">
         <label><span class="visually-hidden">Inactive for</span><input type="number" name="archive_value" min="1" max="8760" step="1" value="{{ (hours // 24) if in_days else (hours or 3) }}" inputmode="numeric"></label>
         <label><span class="visually-hidden">Unit</span><select name="archive_unit">
@@ -318,10 +320,10 @@
       <label class="check" data-cleanup-group="archive"><input type="checkbox" name="archive_projects"{% if cleanup.archive_projects %} checked{% endif %}> Projects (with their sessions)</label>
     </div>
   </div>
-  <div class="set-row">
+  <div class="set-row" data-search="cleanup remove old purge">
     <div class="set-label"><strong>Auto-delete</strong><span>Delete for good after this long archived. Project folders are never touched.</span></div>
     <div class="set-control">
-      <label class="check"><input type="checkbox" name="delete_on" data-cleanup-toggle="delete"{% if cleanup.delete_days %} checked{% endif %}> Delete old archived items</label>
+      <label class="check set-switch"><input type="checkbox" role="switch" name="delete_on" data-cleanup-toggle="delete"{% if cleanup.delete_days %} checked{% endif %}> Delete old archived items</label>
       <div class="set-inline" data-cleanup-group="delete">
         <label><span class="visually-hidden">Archived for</span><input type="number" name="delete_days" min="1" max="3650" step="1" value="{{ cleanup.delete_days or 30 }}" inputmode="numeric"></label>
         <span>days after archiving</span>
@@ -336,13 +338,9 @@
   <p class="set-row set-note">For everyone on this server, pinned chats included:
     {% if cleanup.limits.media_days %}images and attached files are deleted from chats inactive for {{ cleanup.limits.media_days }} day{{ "s" if cleanup.limits.media_days != 1 }}{% endif %}{% if cleanup.limits.idle_days and cleanup.limits.media_days %}, and {% endif %}{% if cleanup.limits.idle_days %}chats inactive for {{ cleanup.limits.idle_days }} days are deleted{% endif %}.</p>
   {% endif %}
-  <div class="set-foot">
-    <button type="submit" class="btn sm">Save cleanup</button>
-    <span class="set-status" data-cleanup-status role="status"></span>
-  </div>
 </form>
 
-<section class="panel set set-appearance" id="appearance" aria-labelledby="set-appearance-title" data-view-menu>
+<section class="panel set set-appearance" id="appearance" data-search="look display" aria-labelledby="set-appearance-title" data-view-menu>
   <header class="set-head">
     <h2 id="set-appearance-title">Appearance</h2>
     <p>Theme, backdrop, type and composer helpers. Saved in this browser; chat's Appearance button opens the same controls.</p>
@@ -354,4 +352,5 @@
 </div>
 {% endblock %}
 {% block scripts %}<script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
-<script src="{{ asset('settings.js') }}"></script>{% endblock %}
+<script src="{{ asset('settings.js') }}"></script>
+<script type="module" src="{{ asset('settings-search.js') }}"></script>{% endblock %}
