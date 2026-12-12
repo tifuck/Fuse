@@ -68,6 +68,10 @@ FETCH_PER_MIN = 30  # per user, shared by a run and all of its subagents
 # Search-time page reads (excerpts for the top results) have their own
 # budget so they never use up the reads the model asks for itself.
 PREFETCH_PER_MIN = 60
+# A model's page read waits this long for the per-minute limit before it is refused:
+# refused at once, models sent the read straight back (2026-11-30..12-12: 79 page-read
+# refusals, 93% repeated within their run, mostly a run_code burst of parallel reads).
+FETCH_WAIT_S = 20.0
 SEARCH_CONCURRENCY = 32
 MAX_QUERIES_PER_BULK = 8
 QUERY_DEADLINE = 6.0
@@ -584,6 +588,21 @@ def _allow(user_id: int, kind: str) -> bool:
     if not limiter.allow(f"chat-{kind}:{user_id}", per_min, 60):
         return False
     return kind != "search" or limiter.allow(f"chat-{kind}-h:{user_id}", SEARCH_PER_HOUR, 3600)
+
+
+async def _admit(user_id: int, kind: str, cancel: asyncio.Event | None) -> bool:
+    """_allow, but a model's page read (kind fetch) first waits out a short limit."""
+    deadline = time.monotonic() + FETCH_WAIT_S
+    while not _allow(user_id, kind):
+        wait = limiter.retry_after(f"chat-{kind}:{user_id}", FETCH_PER_MIN, 60) + 0.05
+        if kind != "fetch" or time.monotonic() + wait > deadline or (cancel is not None and cancel.is_set()):
+            return False
+        if cancel is None:
+            await asyncio.sleep(wait)
+        else:
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(cancel.wait(), wait)
+    return True
 
 
 def _limited(user_id: int, kind: str) -> str:
@@ -1279,7 +1298,7 @@ async def _fetch(
         allowed.update(links)
         extract.bytes_in = base_extract.bytes_in
         return extract, pack_page(final_url, extract), ""
-    if not _allow(user_id, rate_kind):
+    if not await _admit(user_id, rate_kind, cancel):
         msg = _limited(user_id, rate_kind)
         return None, msg, msg
     host = host_of(clean)
