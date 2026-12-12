@@ -636,7 +636,7 @@
          <p class="uz-sub">${share(util)} of ${perMonth(m.possible_usd)} possible</p>`;
     return `<li class="pl-acct${open ? " is-open" : ""}">
       <div class="pl-acct-id">
-        <h3 id="pl-acct-${a.id}" title="${esc(a.name)}"><i class="uz-dot" style="background:${providerColor(a.provider)}"></i><span>${esc(a.name)}</span></h3>
+        <h3 id="pl-acct-${a.id}" title="${esc(a.name)}"><i class="uz-dot" style="background:${providerColor(a.provider)}"></i><span>${esc(a.name).replace("@", "@<wbr>")}</span></h3>
         <p class="pl-acct-meta">${esc(meta)}</p>
         ${admin && !a.own && a.owner ? `<p class="pl-acct-meta">${esc(a.owner)}</p>` : ""}
         <div class="pl-acct-actions">
