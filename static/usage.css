@@ -495,10 +495,14 @@ html[data-chat-theme="ivory"] .uz {
 /* —— Usage dashboard (.uz-dash) —— */
 .uz-dash { max-width: 72rem; }
 .uz-dash [hidden] { display: none !important; }
-.uz-dash-bar { gap: 0.55rem 0.85rem; }
-.uz-bar-left { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
-.uz-dash-controls { margin-left: auto; }
-.uz-dash-controls .uz-select { flex: 0 1 9.5rem; max-width: 11.5rem; }
+.uz-dash-bar { gap: 0.5rem 0.65rem; }
+.uz-bar-left { display: flex; align-items: center; gap: 0.75rem; min-width: 0; flex: none; }
+.uz-dash-controls { margin-left: auto; gap: 0.4rem; flex-wrap: nowrap; }
+.uz-dash-controls .uz-select { flex: 0 1 8.5rem; max-width: 9.5rem; }
+.uz-dash-controls .uz-select select { padding: 0 1.65rem 0 0.6rem; font-size: var(--fs-sm); }
+.uz-dash-controls .uz-select::after { right: 0.6rem; }
+.uz-dash-controls .uz-seg button { padding: 0 0.55rem; }
+.uz-dash-controls .uz-range button { padding: 0 0.48rem; }
 .uz-tab-num { margin-left: 0.25rem; color: var(--mute); font-size: var(--fs-xs); font-weight: 500; }
 .uz-view-tabs .on .uz-tab-num { color: var(--uz-sub); }
 .uz-view { display: flex; flex-direction: column; gap: var(--uz-gap); }
@@ -508,7 +512,6 @@ html[data-chat-theme="ivory"] .uz {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem 0.75rem;
-  margin-top: -0.35rem;
   color: var(--mute);
   font-size: var(--fs-xs);
 }
@@ -751,15 +754,18 @@ html[data-chat-theme="ivory"] .uz {
 @container page (max-width: 48rem) {
   .uz-dash .uz-pair { grid-template-columns: minmax(0, 1fr); }
 }
+@container page (max-width: 56rem) {
+  .uz-dash-controls { flex-wrap: wrap; }
+}
 @container page (max-width: 46rem) {
   .uz-dash { --uz-pad: 0.95rem; --uz-gap: 0.7rem; }
   .uz-bar { flex-direction: column; align-items: stretch; }
   .uz-caption { flex: none; }
   .uz-dash-controls { margin-left: 0; width: 100%; display: flex; flex-wrap: wrap; gap: 0.45rem; }
-  .uz-dash-controls .uz-select { flex: 1 1 8.5rem; max-width: none; }
+  .uz-dash-controls .uz-select { flex: 1 1 7.5rem; max-width: none; }
   .uz-dash-controls .uz-seg { flex: 0 1 auto; }
   .uz-dash-controls .uz-range { flex: 1 1 100%; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .uz-dash-controls .uz-range button { padding: 0; font-size: var(--fs-xs); }
+  .uz-dash-controls .uz-range button { padding: 0; font-size: 0.72rem; letter-spacing: -0.02em; text-overflow: clip; }
   .uz-dash .uz-kpi { padding: 0.8rem 0.95rem; }
   .uz-dash .uz-kpi-val { font-size: 1.35rem; }
   .uz-breakdown-v2 { padding: 0.35rem 0.95rem 0.5rem; }
