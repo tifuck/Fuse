@@ -444,18 +444,19 @@
     const verdicts = plans.length > 1 ? plans.slice(1).map((t, i) => `<p>${verdict(plans[i], t)}</p>`).join("") : `<p>${single(plans[0])}</p>`;
     const keys = windowKeys(plans);
     const metrics = [
-      ["month", "A month at full use", tokens ? "Tokens a month if you use every window to the limit" : "API value a month if you use every window to the limit"],
-      ["per1", "For each $1 it costs", tokens ? "Tokens a month for each $1 of the monthly price" : "The month above divided by the price: over 1× the plan pays for itself"],
+      ["month", "A month at full use", tokens ? "Tokens if you use every window to the limit" : "API value if you use every window to the limit"],
+      ["per1", "For each $1 it costs", tokens ? "Tokens a month per $1 of price" : "Over 1× the plan pays for itself"],
       ...keys.map((k) => {
         const label = windowLabel(k);
         const rolling = plans.some((t) => t.by_window?.[k]?.rolling);
-        return [k, `${label} window`, `What one full ${label.toLowerCase()} window holds${rolling ? ", rolling: use comes back one window after it was spent" : ""}`];
+        return [k, `${label} window`, `What one full ${label.toLowerCase()} window holds${rolling ? " (rolling)" : ""}`];
       }),
     ];
     const notes = [];
     if (plans.length > 1) notes.push(`<span>× compares each plan with ${esc(planName(plans[0]))}.</span>`);
     if (!tokens) notes.push('<span class="pl-key"><i class="pl-key-tick"></i>Price</span>');
     if (plans.some((t) => metrics.some(([what]) => measure(t, what) !== null && rough(t, what)))) notes.push(`<span class="pl-key"><i class="pl-key-rough"></i>≈ ${ROUGH.toLowerCase()}</span>`);
+    if (plans.some((t) => keys.some((k) => t.by_window?.[k]?.rolling))) notes.push("<span>Rolling: use comes back one window after it was spent.</span>");
     if (plans.some((t) => !t.confirmed)) notes.push("<span>* List price not checked by an admin yet.</span>");
     notes.push("<span>Figures follow the models Fuse sent through each plan.</span>");
     el.innerHTML = `
@@ -587,7 +588,7 @@
       <span class="pl-q-name">${esc(w.label)}</span>
       <span class="pl-meter${p >= 90 ? " is-high" : ""}" role="meter" aria-label="${esc(w.label)} quota used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${fill}"><span style="width:${fill}%"></span></span>
       <b>${p === null ? "—" : pct(p)}</b>
-      ${bits.length ? `<small>${esc(bits.join(" · "))}</small>` : ""}
+      ${bits.length ? `<small>${bits.map((b) => `<span>${esc(b)}</span>`).join(" · ")}</small>` : ""}
     </div>`;
   }
   function planCell(a) {
@@ -635,17 +636,17 @@
          <p class="uz-sub">${share(util)} of ${perMonth(m.possible_usd)} possible</p>`;
     return `<li class="pl-acct${open ? " is-open" : ""}">
       <div class="pl-acct-id">
-        <h3 id="pl-acct-${a.id}" title="${esc(a.name)}"><i class="uz-dot" style="background:${providerColor(a.provider)}"></i><span>${esc(a.name)}</span></h3>
+        <h3 id="pl-acct-${a.id}" title="${esc(a.name)}"><i class="uz-dot" style="background:${providerColor(a.provider)}"></i><span>${esc(a.name).replace("@", "@<wbr>")}</span></h3>
         <p class="pl-acct-meta">${esc(meta)}</p>
         ${admin && !a.own && a.owner ? `<p class="pl-acct-meta">${esc(a.owner)}</p>` : ""}
+        <div class="pl-acct-actions">
+          ${editable(a) ? `<button type="button" class="btn ghost sm" data-pl-edit="${a.id}" aria-expanded="${state.editing === a.id}" aria-controls="pl-edit-${a.id}">Edit plan</button>
+          <button type="button" class="btn ghost sm" data-pl-open="${a.id}" aria-expanded="${open}" aria-controls="pl-detail">${open ? "Hide details" : "Details"}</button>` : ""}
+        </div>
       </div>
       ${planCell(a)}
       <div class="pl-acct-quota">${a.windows.length ? a.windows.map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
       <div class="pl-acct-use"><p><b>${money(m.realized_usd)}</b> <span class="uz-sub">in ${data.days}d</span></p>${use}</div>
-      <div class="pl-acct-actions">
-        ${editable(a) ? `<button type="button" class="btn ghost sm" data-pl-edit="${a.id}" aria-expanded="${state.editing === a.id}" aria-controls="pl-edit-${a.id}">Edit plan</button>
-        <button type="button" class="btn ghost sm" data-pl-open="${a.id}" aria-expanded="${open}" aria-controls="pl-detail">${open ? "Hide details" : "Details"}</button>` : ""}
-      </div>
       ${notes.join("")}
       ${editable(a) ? editForm(a) : ""}
     </li>`;
@@ -659,7 +660,7 @@
     }
     if (state.editing && !accountById(state.editing)) state.editing = 0;
     const unconfirmed = data.accounts.some((a) => a.plan.price_source === "list" && !a.plan.list_confirmed);
-    el.innerHTML = `<div class="pl-acct-head" aria-hidden="true"><span>Account</span><span>Plan</span><span>Quota now</span><span>Used</span><span></span></div>
+    el.innerHTML = `<div class="pl-acct-head" aria-hidden="true"><span>Account</span><span>Plan</span><span>Quota now</span><span>Used</span></div>
       <ul class="pl-accts" aria-labelledby="pl-accounts-title">${data.accounts.map(accountRow).join("")}</ul>
       ${unconfirmed ? '<p class="uz-note pl-foot">* List price not checked by an admin yet.</p>' : ""}`;
   }
