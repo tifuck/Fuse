@@ -381,22 +381,21 @@ hidden("__fuse_helpers", (run, shells) => {
   if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
   issued.add(run);
   live.add(run);
-  // A call from a run that has ended goes with the newest run still going (a function an
-  // earlier run defined, called now); with none, it fails here, without a round trip.
+  // A call from a run that has ended goes with the live run whose code is on its stack (a function an
+  // earlier run defined, called now); with none, it is code that run left going and it stops with it,
+  // here, without a round trip: never as whichever run is going now.
   const via = () => {
     const by = owner();
     if (by !== undefined) return by;
     if (live.has(run)) return run;
-    const newest = Math.max(-1, ...live);
-    if (newest < 0) throw new Error("no run_code call is running to make this call: code an earlier run left running cannot call tools (await every call).");
-    return newest;
+    throw new Error("Stopped: the run_code call that made it has ended: code it left running cannot call tools (await every call).");
   };
   const ownState = {logs: [], results: [], kept: 0, failed: [], unstarted: new Set(), shells: shells || {}};
   states.set(run, ownState);
   // Fast path: when only this run is live, skip stack inspection; otherwise route through the calling run.
   const activeState = () => {
     if (live.size === 1 && live.has(run)) return ownState;
-    const id = live.has(run) ? (owner() ?? run) : (owner() ?? Math.max(-1, ...live));
+    const id = live.has(run) ? (owner() ?? run) : owner();
     return states.get(id) || ownState;
   };
   const say = (...parts) => {

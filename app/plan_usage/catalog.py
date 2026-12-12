@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 
 from .. import db
+from .windows import same_plan
 
 # Monthly list prices in USD, checked against the providers' pricing pages
 # on 2026-12-12. Cursor's Pro/Pro+/Ultra and SuperGrok Lite/SuperGrok/Heavy
@@ -62,12 +63,15 @@ SEED = (
     ("devin", "pro", "Pro", ["pro"], 20, {}),
     ("devin", "max", "Max", ["max"], 200, {}),
     ("devin", "teams", "Teams", ["teams"], 80, {}),
-    # Antigravity reports Google's tier name (paidTier.name): only Pro's is
-    # confirmed, and nothing seen tells the two Ultra tiers apart.
-    ("antigravity", "plus", "Google AI Plus", [], 4.99, {}),
-    ("antigravity", "pro", "Google AI Pro", ["google ai pro"], 19.99, {}),
-    ("antigravity", "ultra_5x", "Google AI Ultra 5x", [], 99.99, {}),
-    ("antigravity", "ultra_20x", "Google AI Ultra 20x", [], 199.99, {}),
+    # Antigravity is matched on Google's tier id (paidTier.id; agy 1.5.21 knows
+    # G1_PLUS, G1_PRO, G1_ULTRA_LITE and G1_ULTRA): both Ultra tiers are named
+    # "Google AI Ultra". Ultra Lite is the 5x ($99.99) tier: an account upgraded
+    # from Pro to Ultra 5x reports g1-ultra-lite-tier (agy 1.5.27, 2026-12-09);
+    # g1-ultra-tier is then the 20x one.
+    ("antigravity", "plus", "Google AI Plus", ["g1-plus-tier"], 4.99, {}),
+    ("antigravity", "pro", "Google AI Pro", ["g1-pro-tier", "google ai pro"], 19.99, {}),
+    ("antigravity", "ultra_5x", "Google AI Ultra 5x", ["g1-ultra-lite-tier"], 99.99, {}),
+    ("antigravity", "ultra_20x", "Google AI Ultra 20x", ["g1-ultra-tier"], 199.99, {}),
     # x.ai reports its CLI tier display name (subscription_tier_display): both
     # current (Super/Ultra) and legacy SuperGrok names are aliased.
     ("grok", "lite", "SuperGrok Lite", ["supergrok lite", "lite"], 10, {}),
@@ -142,9 +146,12 @@ def note_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> Non
         if plan_id is not None:
             conn.execute("UPDATE credential_plans SET plan_id=? WHERE id=?", (plan_id, current["id"]))
         return
-    if current is not None and current["detected"] and detected.startswith(current["detected"]):
+    if current is not None and current["detected"] and (
+            same_plan(current["detected"], detected)
+            or (current["plan_id"] is not None and match(conn, provider, detected) == current["plan_id"])):
         # A finer name for the same plan ("max" -> "max_20x" once Claude's
-        # tier is read): the period goes on, its tier follows unless picked.
+        # tier is read), or another name of its tier ("google ai pro" ->
+        # "g1-pro-tier"): the period goes on, its tier follows unless picked.
         plan_id = current["plan_id"] if current["confirmed"] else match(conn, provider, detected)
         conn.execute("UPDATE credential_plans SET detected=?, plan_id=? WHERE id=?", (detected, plan_id, current["id"]))
         return

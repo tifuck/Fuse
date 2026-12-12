@@ -135,9 +135,18 @@ def normalize(reading: dict) -> list[dict]:
 
 def detected_plan(reading: dict) -> str:
     """The plan name the provider reports, lower case. Claude names Max 5x
-    and Max 20x (Ultra) only in its rate limit tier."""
-    plan = str(reading.get("plan_type") or reading.get("tier") or "").strip().lower()
+    and Max 20x (Ultra) only in its rate limit tier; Antigravity names both
+    Ultra tiers "Google AI Ultra", so its tier id (g1-ultra-lite-tier,
+    g1-ultra-tier) names the plan."""
+    plan = str(reading.get("tier_id") or reading.get("plan_type") or reading.get("tier") or "").strip().lower()
     multiple = re.search(r"max_(\d+)x", str(reading.get("rate_limit_tier") or "").lower())
     if multiple:
         plan = f"max_{multiple.group(1)}x"
     return plan[:64]
+
+
+def same_plan(a: str, b: str) -> bool:
+    """Two reported plan names for one plan: equal, either unknown, or one a
+    finer name of the other ("max" then "max_5x"). "pro" then "promax" is an
+    upgrade."""
+    return not a or not b or a == b or a.startswith(b + "_") or b.startswith(a + "_")
