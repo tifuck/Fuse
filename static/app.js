@@ -605,7 +605,11 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       else if (!next && was) FuseBack.drop(backId);
       // The menu sits above its button in the DOM: move focus in on open, and
       // back to the button when it closes around the focus.
-      if (next && !was) menu.querySelector("nav a, form button")?.focus();
+      if (next && !was) {
+        const nav = menu.querySelector(".user-dock-nav");
+        if (nav) nav.scrollTop = 0;
+        menu.querySelector("nav a, form button")?.focus({ preventScroll: true });
+      }
       else if (!next && was && focusInside) toggle.focus();
     }
 

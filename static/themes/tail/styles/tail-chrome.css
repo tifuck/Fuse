@@ -118,14 +118,14 @@ html[data-chat-view="tail"] body.is-chat {
   & .chat-pop-sep { height: 1px; margin: 4px 0 !important; background: var(--line) !important; border: 0 !important; }
 
   /* The account menu. */
-  & .user-dock-menu { padding: 0 !important; overflow: hidden auto; }
+  & .user-dock-menu { padding: 0 !important; overflow: hidden; max-height: min(23.5rem, calc(100dvh - 6rem)); }
   & .user-dock-who { padding: 0.6rem 0.75rem !important; border-bottom: 1px solid var(--line) !important; background: none !important; }
   & .user-dock-who .user-dock-copy :is(span, em) { color: var(--mute); font-size: var(--tl-fs-sm) !important; font-style: normal; text-transform: none !important; }
   & .user-dock-who .user-dock-copy em { color: var(--tl-ac); }
   & .user-dock-nav { padding: 4px !important; }
-  & .user-dock-nav > a { display: flex; align-items: center; padding: 0 0.6rem !important; }
-  & .user-dock-menu :is(.user-dock-nav > a, .user-dock-out > button) { min-height: 1.5rem !important; }
-  & .user-dock-label { margin: 0 !important; padding: 0.5rem 0.6rem 0.1rem !important; line-height: 1.25rem; }
+  & .user-dock-nav > a { display: flex; align-items: center; gap: 0.55rem; padding: 0 0.6rem !important; }
+  & .user-dock-menu :is(.user-dock-nav > a, .user-dock-out > button) { min-height: 1.45rem !important; }
+  & .user-dock-label { margin: 0 !important; padding: 0.38rem 0.6rem 0.08rem !important; line-height: 1.1rem; }
   & .user-dock-out { padding: 4px !important; border-top: 1px solid var(--line) !important; }
   & .user-dock-out > button { padding: 0 0.6rem !important; background: none !important; color: var(--mute); }
   & .user-dock-build { color: var(--tl-dim) !important; font-size: var(--tl-fs-xs) !important; }
@@ -482,6 +482,7 @@ html[data-chat-view="tail"] body.is-chat {
     & .chat-perms-modes { border-radius: var(--tl-r) !important; }
     & .chat-perms-menu.is-sheet .chat-perms-x { border-radius: var(--tl-r-in) !important; }
     /* The account menu fills the screen: larger text in the same rows. */
+    & .user-dock-menu { max-height: none; }
     & .user-dock-menu :is(.user-dock-nav > a, .user-dock-out > button) { min-height: 1.75rem !important; font-size: calc(1.125rem * var(--chat-text-scale, 1)) !important; line-height: 1.2; }
     & .user-dock-menu .user-dock-label { font-size: calc(0.875rem * var(--chat-text-scale, 1)) !important; }
   }
