@@ -267,7 +267,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-console-call .chat-step-label > .chat-console-took ~ .chat-console-result-text { margin-left: 10px; padding-left: 0; }
 
   & .chat-console-bundle .chat-step.is-console-call .chat-console-hang.is-expanded { margin: 2px 0 6px var(--dk-row-indent); width: auto; }
-  & .chat-console-bundle .chat-step.is-dk-thought .chat-console-hang.is-expanded { margin: 1px 0 6px calc(var(--dk-row-indent) - 12px); }
+  /* A thought's text starts under its label (25px in) at every width, its box's 12px padding outside. */
+  & .chat-console-bundle .chat-step.is-dk-thought .chat-console-hang.is-expanded { margin: 1px 0 6px 13px; }
 
   & .dk-call-head { padding: 2px 8px 2px 12px; }
   /* The "$" stays put beside the input; the gap after it is its own space. */
