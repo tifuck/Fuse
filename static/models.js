@@ -11,14 +11,19 @@
     if (more) more.hidden = on;
   }
 
+  function updateNone() {
+    const hit = root.querySelector("[data-tab-panel]:not(.hidden) [data-models-family]:not([hidden])");
+    if (none) none.hidden = !find?.value.trim() || Boolean(hit);
+  }
+
   root.addEventListener("click", (event) => {
+    if (event.target.closest("[data-tab]")) updateNone();
     const more = event.target.closest("[data-models-more]");
     if (more) expand(more.closest("[data-models-family]"), true);
   });
 
   find?.addEventListener("input", () => {
     const q = find.value.trim().toLowerCase();
-    let shown = 0;
     root.querySelectorAll("[data-models-family]").forEach((family) => {
       let hits = 0;
       family.querySelectorAll(".catalog-ids li").forEach((li) => {
@@ -30,9 +35,8 @@
       if (more) more.hidden = Boolean(q) || Boolean(family.dataset.expanded);
       family.hidden = Boolean(q) && !hits;
       if (q && hits) family.open = true;
-      if (!family.hidden && family.closest("[data-tab-panel]:not(.hidden)")) shown += hits;
     });
-    if (none) none.hidden = !q || shown > 0;
+    updateNone();
   });
 
   root.addEventListener("click", (event) => {
