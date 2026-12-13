@@ -273,9 +273,9 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: calc(100% - var(--sheet-top, 0px) - var(--sheet-height, 100%));
     z-index: 21;
-    max-height: 82dvh;
+    max-height: min(82dvh, var(--sheet-height, 100dvh));
     border-top: 1px solid var(--line);
     border-radius: var(--radius) var(--radius) 0 0;
     background: var(--panel);
@@ -335,7 +335,7 @@
     min-height: 2.65rem;
     padding-left: 2.3rem;
     padding-right: 0.75rem;
-    font-size: var(--fs-base);
+    font-size: max(16px, var(--fs-base));
   }
   :where(html:not(.is-chat-root)) .nav-sheet-close {
     display: grid;
@@ -655,7 +655,7 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
 .set-secret-eye svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .set-secret-eye .is-hide, .set-secret-eye[aria-pressed="true"] .is-show { display: none; }
 .set-secret-eye[aria-pressed="true"] .is-hide { display: block; }
-.set-secret-model { margin: 0.35rem 0 0; overflow: hidden; color: var(--mute); font-size: var(--fs-sm); line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
+.set-secret-model { margin: 0.35rem 0 0; overflow-wrap: anywhere; color: var(--mute); font-size: var(--fs-sm); line-height: 1.4; }
 .set-secret-name code, .set-secret-model code { padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: inherit; }
 .set-secret-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; min-width: 0; min-height: 2.25rem; }
 /* Three tracks need the page box, not the viewport: beside the rail it is
