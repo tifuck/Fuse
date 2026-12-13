@@ -3,7 +3,7 @@
 # docker-compose.caddy.yml adds automatic HTTPS for a domain.
 services:
   db:
-    image: mariadb:11.4
+    image: docker.io/library/mariadb:11.4
     restart: unless-stopped
     # README: Database tuning. Raise the buffer pool to about a quarter of the
     # host's RAM when it has more than 2 GB.
