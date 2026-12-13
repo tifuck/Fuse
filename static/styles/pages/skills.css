@@ -19,6 +19,7 @@
   background: none;
   padding: 0;
 }
+:where(html:not(.is-chat-root)) .skills-row .skills-slug { overflow-wrap: anywhere; }
 :where(html:not(.is-chat-root)) .skills-row.is-enabled .skills-slug { color: var(--brass); }
 :where(html:not(.is-chat-root)) .skills-origin {
   color: var(--mute);
