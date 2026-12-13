@@ -8,7 +8,11 @@
   const dial = document.querySelector("[data-fuse-dial]");
   const scrim = document.querySelector("[data-dial-scrim]");
   const actions = window.FuseChatActions;
-  if (!root || !dial || !scrim || !actions || !window.FuseBack) return;
+  if (!root || !dial || !scrim || !window.FuseBack) return;
+  if (!actions) {
+    window.addEventListener("fuse:chat-actions-ready", quickDial, { once: true });
+    return;
+  }
   const hub = dial.querySelector("[data-dial-hub]");
   const fan = dial.querySelector("[data-dial-fan]");
   const spokes = dial.querySelector("[data-dial-spokes]");

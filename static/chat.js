@@ -1911,6 +1911,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       picker.setHint(text);
     },
   };
+  window.dispatchEvent(new Event("fuse:chat-actions-ready"));
 
     S.newBtns.forEach((btn) =>
     btn.addEventListener("click", () => {
