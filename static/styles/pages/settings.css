@@ -273,9 +273,9 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: calc(100% - var(--sheet-top, 0px) - var(--sheet-height, 100%));
     z-index: 21;
-    max-height: 82dvh;
+    max-height: min(82dvh, var(--sheet-height, 100dvh));
     border-top: 1px solid var(--line);
     border-radius: var(--radius) var(--radius) 0 0;
     background: var(--panel);
@@ -335,7 +335,7 @@
     min-height: 2.65rem;
     padding-left: 2.3rem;
     padding-right: 0.75rem;
-    font-size: var(--fs-base);
+    font-size: max(16px, var(--fs-base));
   }
   :where(html:not(.is-chat-root)) .nav-sheet-close {
     display: grid;

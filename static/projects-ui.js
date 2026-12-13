@@ -594,6 +594,8 @@
         `</ul></div>` +
         `<footer class="fp-foot fp-actions"><span class="fp-chosen">${esc(b.path || "~")}</span>` +
         `<button type="button" class="btn sm" data-fp-use${b.loading || b.err ? " disabled" : ""}>Use this folder</button></footer>`;
+      const pathBar = body().querySelector(".fp-crumbs");
+      pathBar.scrollLeft = pathBar.scrollWidth;
       body().querySelectorAll("[data-fp-go]").forEach((el) => el.addEventListener("click", () => load(el.getAttribute("data-fp-go"))));
       body().querySelectorAll("[data-fp-into]").forEach((el) => el.addEventListener("click", () => load(child(el.getAttribute("data-fp-into")))));
       body().querySelector("[data-fp-newdir-open]")?.addEventListener("click", () => {

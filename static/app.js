@@ -648,6 +648,25 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   const scrim = document.querySelector("[data-nav-scrim]");
   if (!shell || !rail || !toggles.length) return;
 
+  // Safari pans the visual viewport for the keyboard without resizing dvh.
+  // Chat owns its own viewport; only settings sheets consume these insets.
+  const viewport = window.visualViewport;
+  if (viewport) {
+    const fitSheets = () => {
+      const style = document.documentElement.style;
+      if (viewport.scale !== 1) {
+        style.removeProperty("--sheet-top");
+        style.removeProperty("--sheet-height");
+        return;
+      }
+      style.setProperty("--sheet-top", Math.max(0, viewport.offsetTop) + "px");
+      style.setProperty("--sheet-height", viewport.height + "px");
+    };
+    viewport.addEventListener("resize", fitSheets);
+    viewport.addEventListener("scroll", fitSheets);
+    fitSheets();
+  }
+
   // Back to chat returns to the chat this tab last left (chat/boot.js saves
   // it as the page hides); a tab that never showed one starts a new chat.
   try {
@@ -1179,6 +1198,10 @@ if (artGallery) {
 
 const artifactPage = document.querySelector("[data-artifact-page]");
 if (artifactPage) {
+  const menus = artifactPage.querySelectorAll("details.artifact-menu");
+  menus.forEach((menu) => menu.addEventListener("toggle", () => {
+    if (menu.open) menus.forEach((other) => { if (other !== menu) other.open = false; });
+  }));
   const frame = artifactPage.querySelector("[data-artifact-frame]");
   const live = artifactPage.querySelector("[data-artifact-live]");
   const errorBox = artifactPage.querySelector("[data-artifact-error]");
