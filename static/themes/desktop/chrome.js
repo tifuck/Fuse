@@ -4,10 +4,10 @@
 // controls, and Activity: the agents table, background commands, the plan and
 // a command's output, drawn here from the runtime's live state. Activity
 // opens only when the user asks (the choice is kept in localStorage); the
-// button says what is running instead. Above a phone it docks beside the
-// chat and pushes it aside, beside an artifact it slides over it, and on
-// phones it is a bottom sheet that drags
-// and whose pages swipe sideways. Hovering the button docks it for a look
+// button says what is running instead. Activity docks beside the chat when
+// it fits, slides over a narrow chat or an artifact, and on phones is a
+// bottom sheet that drags and whose pages swipe sideways.
+// Hovering the button docks it for a look
 // (dk-insp-peek) until the pointer leaves; a click on it or in it pins it.
 import { holdInert, releaseInert } from '../../chat/overlays.js';
 
@@ -94,9 +94,10 @@ export function create(deps) {
 
   // dock: a column beside the chat that pushes it aside; over: a panel over
   // it (beside an artifact, or a narrow window); sheet: a phone's bottom sheet.
+  let dockFits = false;
   function mode() {
     if (matches(PHONE)) return "sheet";
-    return matches(WIDE) && !deps.root.classList.contains("is-artifact") ? "dock" : "over";
+    return matches(WIDE) && dockFits && !deps.root.classList.contains("is-artifact") ? "dock" : "over";
   }
 
   // Hovering the Activity button docks it for a look without pinning it;
@@ -370,6 +371,20 @@ export function create(deps) {
   function bind() {
     if (bound) return;
     bound = true;
+    // The stage starts after pinned history. Measure to the window edge,
+    // not the stage's changing width as Activity slides in and out.
+    const stage = q(".chat-stage");
+    const checkRoom = () => {
+      const room = deps.root.getBoundingClientRect().right - stage.getBoundingClientRect().left;
+      dockFits = room >= parseFloat(getComputedStyle(deps.root).getPropertyValue("--dk-dock-min"));
+    };
+    checkRoom();
+    const layout = new ResizeObserver(() => {
+      checkRoom();
+      if (mode() !== deps.root.dataset.themeInsp) scheduleChrome();
+    });
+    layout.observe(deps.root);
+    layout.observe(stage);
     // The side panels slide only once the page has settled (shell.css).
     requestAnimationFrame(() => requestAnimationFrame(() => deps.root.classList.add("dk-slide")));
     // Read back, the phone's machine stats strip steps aside (shell.css).

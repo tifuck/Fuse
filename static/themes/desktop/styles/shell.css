@@ -12,6 +12,7 @@
 @property --dk-under { syntax: "*"; inherits: false; }
 /* A length, so docking Activity can slide its column open (and push the chat). */
 @property --dk-insp-w { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --dk-dock-min { syntax: "<length>"; inherits: false; initial-value: 0px; }
 /* Follows --chat-history, which a sidebar drag writes every frame, so like it
    (tokens/root.css) it is not inherited: the chat root's own columns read it,
    and the one box under it that does asks with "inherit" (activity.css). */
@@ -58,9 +59,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* The reading column takes most of the window and keeps growing on wide
      displays; the sidebar and inspector still clip it (min(…, 100% - gutter)). */
   --chat-col: clamp(40rem, 70vw, 90rem);
-  --dk-side-w: clamp(12.5rem, var(--chat-history), 100% - 24rem);
+  --dk-chat-min: 24rem;
+  --dk-side-w: clamp(12.5rem, var(--chat-history), 100% - var(--dk-chat-min));
   --dk-insp-w: 0px;
   --dk-insp-open: min(28rem, 36vw);
+  --dk-dock-min: calc(var(--dk-chat-min) + var(--dk-insp-open));
   --dk-art-w: 0px;
 
   background: var(--dk-canvas);
@@ -119,7 +122,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     &.history-collapsed { --dk-side-w: 0px; }
     &[data-theme-insp="dock"][data-theme-rail-state="open"] { --dk-insp-w: var(--dk-insp-open); }
     &.dk-slide[data-theme-insp="dock"] { transition: --dk-insp-w var(--dk-slide) var(--ease-glide); }
-    & .chat-history { grid-row: 1; justify-self: end; width: clamp(12.5rem, var(--chat-history), 100vw - 24rem); }
+    & .chat-history { grid-row: 1; justify-self: end; width: clamp(12.5rem, var(--chat-history), 100vw - var(--dk-chat-min)); }
     & > .chat-stage { grid-column: 2; grid-row: 1; }
     /* chrome.js adds dk-slide once the page has settled: loading never slides. */
     &.dk-slide:not(.history-collapsed) .chat-history {

@@ -262,6 +262,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-box::before { content: "›" !important; position: absolute; left: 0; top: 0; width: 2.25rem; height: 2.5rem; display: grid !important; place-items: center; margin: 0 !important; color: var(--tl-ac); font: 700 1.15rem/1 var(--mono); pointer-events: none; }
   & .chat-box > .chat-attach-list { order: -1; padding: 0.4rem 0.75rem 0; }
   & .chat-box > .chat-compose { order: 0; flex: none; margin: 0 !important; padding: 0.5rem 2.75rem 0.5rem 2.25rem !important; min-height: 2.5rem; }
+  /* The mirror's static position shares the textarea's padded origin, also on touch. */
+  & .chat-compose > .chat-compose-mirror { inset: auto; }
   & .chat-box [data-chat-input] { padding: 0 !important; font: var(--tl-fs)/1.5rem var(--mono) !important; }
   & .chat-box > .chat-box-bar {
     order: 1; display: flex !important; align-items: stretch; min-height: calc(1.625rem + var(--safe-bottom)); margin: 0 !important; padding: 0 0 var(--safe-bottom) !important;
@@ -343,8 +345,15 @@ html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .c
 @keyframes tail-pane-out { to { transform: var(--tl-pane-from); } }
 @media (min-width: 801px) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-stage, .chat-latest) { transition: padding-right var(--tl-pane-ms) var(--ease-glide), left var(--tl-pane-ms) var(--ease-glide); }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane] .chat-stage { padding-right: var(--tl-pane); }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane] .chat-latest { left: calc((100% - var(--tl-pane)) / 2); }
+  /* A wide overlay can reach into history; keep its controls underneath. */
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane][data-tail-wide] .chat-history { isolation: isolate; }
+  /* Reserve one whole pane or none: the fixed pane overlays the chat when
+     the stage after history cannot keep the shell's 24rem for the thread. */
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane] .chat-stage {
+    --tl-push: round(down, clamp(0px, 100% - 24rem, var(--tl-pane)), var(--tl-pane));
+    padding-right: var(--tl-push);
+    & .chat-latest { left: calc((100% - var(--tl-push)) / 2); }
+  }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane="output"][data-tail-wide] { --tl-pane: min(60rem, 55vw); }
 }
 @media (prefers-reduced-motion: reduce) {
