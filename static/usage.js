@@ -403,6 +403,7 @@
     const tip = $("[data-tip]");
     let touched = false;
     let drawnW = 0;
+    let drawnH = 0;
     el.addEventListener("touchstart", () => (touched = true), { passive: true });
 
     function hide() {
@@ -479,8 +480,9 @@
       const w = Math.floor(el.clientWidth);
       const h = Math.floor(el.clientHeight);
       if (w < 80 || h < 80) return;
-      if (!force && Math.abs(w - drawnW) < 4) return;
+      if (!force && w === drawnW && h === drawnH) return;
       drawnW = w;
+      drawnH = h;
       hide();
       const m = MODE[state.mode];
       $("[data-chart-title]").textContent = `${m.title} by ${state.group}`;
@@ -499,15 +501,19 @@
         el.innerHTML = `<p class="uz-empty">${state.mode === "cost" && s.tokens ? "No rates configured for these models yet." : "No recorded requests in this range."}</p>`;
         return;
       }
-      const narrow = w < 560;
-      const minStep = narrow ? 3 : 5;
-      const top = 8;
-      const bottom = 24;
+      const minStep = w < 560 ? 3 : 5;
       const top_ = niceMax(max);
       const labels = [0, 1, 2, 3, 4].map((i) => m.axis((top_ * i) / 4));
-      const left = Math.max(...labels.map((l) => l.length)) * 6.4 + 12;
+      const ticks = points.map((p) => tickLabel(p.at));
+      // Stack each axis's labels at the origin to measure the widest in the actual SVG font.
+      const sample = (values) => `<g>${values.map((v) => `<text class="axis">${esc(v)}</text>`).join("")}</g>`;
+      el.innerHTML = `<svg aria-hidden="true">${sample(labels)}${sample(ticks)}</svg>`;
+      const [vertical, horizontal] = [...el.querySelectorAll("g")].map((g) => g.getBBox());
+      const top = Math.ceil(vertical.height / 2) + 2;
+      const bottom = Math.ceil(horizontal.height) + 8;
+      const left = Math.ceil(vertical.width) + 12;
       const right = 4;
-      const width = Math.max(w, Math.ceil(points.length * minStep + left + right));
+      const width = Math.max(w, Math.ceil(Math.max(points.length * minStep, horizontal.width) + left + right));
       const plotW = width - left - right;
       const plotH = h - top - bottom;
       const step = plotW / points.length;
@@ -517,10 +523,11 @@
       labels.forEach((label, i) => {
         const gy = Math.round(top + plotH - (plotH * i) / 4) + 0.5;
         svg += `<line class="grid${i ? "" : " base"}" x1="${left}" x2="${width - right}" y1="${gy}" y2="${gy}"/>`;
-        svg += `<text class="axis" x="${left - 8}" y="${gy + 3.5}" text-anchor="end" aria-hidden="true">${esc(label)}</text>`;
+        svg += `<text class="axis" x="${left - 8}" y="${gy - vertical.y - vertical.height / 2}" text-anchor="end" aria-hidden="true">${esc(label)}</text>`;
       });
-      const want = Math.max(2, Math.min(8, Math.floor(plotW / (narrow ? 78 : 110))));
-      const every = Math.max(1, Math.ceil(points.length / want));
+      const half = horizontal.width / 2;
+      const spacing = Math.max(plotW / 8, horizontal.width + horizontal.height);
+      let nextTick = left + half;
       points.forEach((p, i) => {
         const x = left + i * step + (step - barW) / 2;
         let yy = top + plotH;
@@ -538,8 +545,10 @@
           svg += `<path class="bar" d="${d}" fill="${colors[id]}"/>`;
         });
         svg += `</g>`;
-        if (i % every === 0 && points.length - i > every * 0.4) {
-          svg += `<text class="axis" x="${x + barW / 2}" y="${h - 6}" text-anchor="${i === 0 ? "start" : "middle"}" aria-hidden="true">${esc(tickLabel(p.at))}</text>`;
+        const tx = Math.min(width - right - half, Math.max(left + half, x + barW / 2));
+        if (tx >= nextTick) {
+          svg += `<text class="axis" x="${tx}" y="${h - bottom + 4 - horizontal.y}" text-anchor="middle" aria-hidden="true">${esc(ticks[i])}</text>`;
+          nextTick = tx + spacing;
         }
       });
       svg += "</svg>";
@@ -966,6 +975,9 @@
     root.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
 
+  document.fonts?.addEventListener("loadingdone", () => {
+    if (data && state.view === "overview") plot.render(true);
+  });
   if (typeof ResizeObserver !== "undefined") {
     let t = 0;
     new ResizeObserver(() => {
