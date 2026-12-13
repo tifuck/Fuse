@@ -14,9 +14,7 @@
   const spokes = dial.querySelector("[data-dial-spokes]");
   const mobile = window.matchMedia("(max-width: 800px)");
   const STORE = "fuse.chat.dial.v1";
-  const HUB = 48;
   const INSET = 16;
-  const RADIUS = 112;
   const HOLD_MS = 260;
   const SVGNS = "http://www.w3.org/2000/svg";
   const ICONS = {
@@ -66,7 +64,7 @@
     fan.appendChild(btn);
     const line = document.createElementNS(SVGNS, "line");
     spokes.appendChild(line);
-    return { slot, btn, line, off: false, offText: "" };
+    return { slot, btn, line, label: btn.querySelector(".fuse-dial-label"), off: false, offText: "" };
   });
 
   let open = false;
@@ -95,20 +93,25 @@
   // The band the hub may sit in: below the chat bar, above the composer.
   function band() {
     const vv = window.visualViewport;
-    const viewH = vv ? vv.height : window.innerHeight;
+    const style = getComputedStyle(dial);
+    const safe = (edge) => parseFloat(style.getPropertyValue("--safe-" + edge)) || 0;
+    const left = (vv?.offsetLeft || 0) + safe("left");
+    const right = (vv?.offsetLeft || 0) + (vv?.width || window.innerWidth) - safe("right");
+    const minY = (vv?.offsetTop || 0) + safe("top");
+    const maxY = (vv?.offsetTop || 0) + (vv?.height || window.innerHeight) - safe("bottom");
     const bar = root.querySelector(".chat-bar");
     const dock = root.querySelector(".chat-box") || root.querySelector("[data-chat-form]");
-    const top = (bar ? bar.getBoundingClientRect().bottom : 0) + 12;
-    const bottom = Math.min(viewH, dock ? dock.getBoundingClientRect().top : viewH) - 12 - HUB;
-    return { top, bottom: Math.max(top, bottom) };
+    const top = Math.max(minY, bar?.getBoundingClientRect().bottom || 0) + 12;
+    const bottom = Math.min(maxY, dock ? dock.getBoundingClientRect().top : maxY) - 12 - dial.offsetHeight;
+    return { top, bottom: Math.max(top, bottom), left, right, minY, maxY };
   }
   function place() {
     const b = band();
     const y = Math.round(b.top + (b.bottom - b.top) * yFrac);
     dial.style.top = y + "px";
-    dial.style.left = side === "left" ? INSET + "px" : "";
-    dial.style.right = side === "right" ? INSET + "px" : "";
+    dial.style.left = (side === "left" ? b.left + INSET : b.right - INSET - dial.offsetWidth) + "px";
     dial.dataset.side = side;
+    if (open) layout(b);
   }
 
   function visible() {
@@ -122,24 +125,63 @@
     if (show) place();
   }
 
-  // Spread the arc to fit the band: a hub near the top or bottom rotates the
-  // fan away from the edge and tightens the spacing only if it must.
-  function layout() {
-    const b = band();
-    const hubY = parseFloat(dial.style.top) || b.top;
-    const cy = hubY + HUB / 2;
-    const vv = window.visualViewport;
-    const viewH = vv ? vv.height : window.innerHeight;
-    const room = (px) => (px >= RADIUS ? 90 : (Math.asin(Math.max(0, px) / RADIUS) * 180) / Math.PI);
-    const upLim = room(cy - (b.top - 4) - 26);
-    const downLim = room(Math.min(viewH, b.bottom + HUB + 12) - cy - 26);
-    const span = Math.min(160, upLim + downLim);
-    const center = Math.min(Math.max(0, span / 2 - upLim), downLim - span / 2);
-    const step = span / (SLOTS.length - 1);
+  function layout(b) {
     const dir = side === "left" ? 1 : -1;
-    geometry = SLOTS.map((_, i) => {
-      const a = ((center - span / 2 + i * step) * Math.PI) / 180;
-      return { x: dir * Math.cos(a) * RADIUS, y: Math.sin(a) * RADIUS, cos: dir * Math.cos(a), sin: Math.sin(a) };
+    const cy = dial.getBoundingClientRect().top + dial.offsetHeight / 2;
+    const size = Math.max(...sats.map(({ btn }) => Math.max(btn.offsetWidth, btn.offsetHeight)));
+    const labelW = Math.max(...sats.map(({ label }) => label.offsetWidth));
+    const labelH = Math.max(...sats.map(({ label }) => label.offsetHeight));
+    const offset = size / 2 + 6;
+    const width = b.right - b.left - INSET - dial.offsetWidth / 2;
+    const up = cy - b.top;
+    const down = b.bottom + dial.offsetHeight - cy;
+    // Keep the chord longer than a button diagonal, even on the quarter
+    // circle at either end of the band.
+    const radiusFor = (step) => (size * Math.SQRT2 + 2) / (2 * Math.sin(step / 2));
+    const gaps = sats.length - 1;
+    const fullStep = (160 * Math.PI / 180) / gaps;
+    const edge = Math.min(up, down) < radiusFor(fullStep) + offset + labelH;
+    const step = edge ? Math.PI / 2 / gaps : fullStep;
+    const radius = radiusFor(step);
+    const fits = radius + offset + labelW <= width && radius + offset + labelH <= Math.max(up, down);
+    spokes.style.display = fits ? "" : "none";
+    if (fits) {
+      const start = edge ? (up > down ? -Math.PI / 2 : 0) : -step * gaps / 2;
+      geometry = sats.map((_, i) => {
+        const a = start + i * step;
+        const cos = dir * Math.cos(a);
+        const sin = Math.sin(a);
+        return { x: cos * radius, y: sin * radius, cos, sin };
+      });
+    } else {
+      // In a short band, wrap beside the hub rather than squeezing the arc.
+      const cellW = Math.max(size, labelW) + 8;
+      const cellH = size / 2 + offset + labelH + 8;
+      const capacity = Math.max(1, Math.floor((width - dial.offsetWidth / 2) / cellW));
+      const rows = Math.ceil(sats.length / capacity);
+      const cols = Math.ceil(sats.length / rows);
+      const height = rows * cellH;
+      const top = height <= up + down
+        ? Math.max(b.top, Math.min(cy - height / 2, cy + down - height))
+        : Math.max(b.minY, Math.min(cy - height / 2, b.maxY - height));
+      geometry = sats.map((_, i) => ({
+        x: dir * (dial.offsetWidth / 2 + (i % cols + 0.5) * cellW),
+        y: top - cy + Math.floor(i / cols) * cellH + size / 2 + 4,
+        cos: 0, sin: 1,
+      }));
+    }
+    sats.forEach((sat, i) => {
+      const g = geometry[i];
+      const { label } = sat;
+      label.dataset.ax = g.cos > 0.35 ? "start" : g.cos < -0.35 ? "end" : "mid";
+      label.dataset.ay = g.sin > 0.5 ? "below" : g.sin < -0.5 ? "above" : "mid";
+      const distance = offset / Math.max(Math.abs(g.cos), Math.abs(g.sin));
+      label.style.setProperty("--lx", (g.cos * distance).toFixed(1) + "px");
+      label.style.setProperty("--ly", (g.sin * distance).toFixed(1) + "px");
+      sat.btn.style.setProperty("--x", g.x.toFixed(1) + "px");
+      sat.btn.style.setProperty("--y", g.y.toFixed(1) + "px");
+      sat.line.setAttribute("x2", g.x.toFixed(1));
+      sat.line.setAttribute("y2", g.y.toFixed(1));
     });
   }
 
@@ -150,30 +192,17 @@
     const count = ((countEl && countEl.textContent.trim()) || "").split(" ")[0];
     sats.forEach((sat, i) => {
       const d = describe(sat.slot.id, state);
-      const g = geometry[i];
       sat.off = Boolean(d.off);
       sat.offText = d.off || "";
       sat.btn.querySelector("svg").innerHTML = ICONS[d.icon];
-      const label = sat.btn.querySelector(".fuse-dial-label");
-      label.textContent = d.label;
-      label.dataset.ax = g.cos > 0.35 ? "start" : g.cos < -0.35 ? "end" : "mid";
-      label.dataset.ay = g.sin > 0.5 ? "below" : g.sin < -0.5 ? "above" : "mid";
-      // Anchor each label just outside its circle, along the spoke.
-      label.style.setProperty("--lx", (g.cos * 27).toFixed(1) + "px");
-      label.style.setProperty("--ly", (g.sin * 27).toFixed(1) + "px");
+      sat.label.textContent = d.label;
       sat.btn.setAttribute("aria-label", d.label);
       sat.btn.classList.toggle("is-off", sat.off);
       sat.btn.setAttribute("aria-disabled", sat.off ? "true" : "false");
       const badge = sat.btn.querySelector(".fuse-dial-badge");
       badge.hidden = !(sat.slot.id === "agents" && count);
       badge.textContent = count;
-      sat.btn.style.setProperty("--x", g.x.toFixed(1) + "px");
-      sat.btn.style.setProperty("--y", g.y.toFixed(1) + "px");
       sat.btn.style.setProperty("--i", String(i));
-      sat.line.setAttribute("x1", "0");
-      sat.line.setAttribute("y1", "0");
-      sat.line.setAttribute("x2", g.x.toFixed(1));
-      sat.line.setAttribute("y2", g.y.toFixed(1));
     });
   }
 
@@ -189,8 +218,8 @@
     if (next === open) return;
     open = next;
     if (open) {
-      layout();
       paint();
+      place();
       FuseBack.open("dial", () => setOpen(false));
     } else {
       FuseBack.drop("dial");
@@ -251,10 +280,9 @@
     if (press.mode === "drag") {
       const b = band();
       const top = Math.min(b.bottom, Math.max(b.top, press.top + dy));
-      const left = Math.min(window.innerWidth - HUB - 4, Math.max(4, press.left + dx));
+      const left = Math.min(b.right - dial.offsetWidth - 4, Math.max(b.left + 4, press.left + dx));
       dial.style.top = top + "px";
       dial.style.left = left + "px";
-      dial.style.right = "";
     } else if (press.mode === "slide") {
       setHot(nearest(event.clientX, event.clientY));
     }
@@ -274,8 +302,8 @@
     } else if (p.mode === "drag") {
       dial.classList.remove("is-dragging");
       const r = dial.getBoundingClientRect();
-      side = r.left + r.width / 2 < window.innerWidth / 2 ? "left" : "right";
       const b = band();
+      side = r.left + r.width / 2 < (b.left + b.right) / 2 ? "left" : "right";
       yFrac = b.bottom > b.top ? (r.top - b.top) / (b.bottom - b.top) : 0.5;
       yFrac = Math.min(1, Math.max(0, yFrac));
       savePosition();
