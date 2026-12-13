@@ -923,6 +923,8 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 }
 
 @container page (max-width: 24rem) {
+  /* Stacked filters would cover the plot at large text sizes. */
+  .uz-dash-bar { position: static; box-shadow: none; }
   .uz-dash .uz-kpi { padding: 0.7rem 0.75rem; }
   .uz-dash .uz-kpi-top { font-size: 0.68rem; gap: 0.25rem; }
   .uz-dash .uz-pill { padding: 0.06rem 0.32rem; font-size: 0.66rem; }
