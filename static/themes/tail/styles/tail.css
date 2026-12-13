@@ -347,12 +347,9 @@ html[data-chat-view="tail"] body.is-chat.is-streaming .chat[data-view="tail"] .c
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-stage, .chat-latest) { transition: padding-right var(--tl-pane-ms) var(--ease-glide), left var(--tl-pane-ms) var(--ease-glide); }
   /* A wide overlay can reach into history; keep its controls underneath. */
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane][data-tail-wide] .chat-history { isolation: isolate; }
-  /* Reserve one whole pane or none: the fixed pane overlays the chat when
-     the stage after history cannot keep the shell's 24rem for the thread. */
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane] .chat-stage {
-    --tl-push: round(down, clamp(0px, 100% - 24rem, var(--tl-pane)), var(--tl-pane));
-    padding-right: var(--tl-push);
-    & .chat-latest { left: calc((100% - var(--tl-push)) / 2); }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane][data-tail-dock] .chat-stage {
+    padding-right: var(--tl-pane);
+    & .chat-latest { left: calc((100% - var(--tl-pane)) / 2); }
   }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"][data-tail-pane="output"][data-tail-wide] { --tl-pane: min(60rem, 55vw); }
 }

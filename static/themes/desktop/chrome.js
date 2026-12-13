@@ -376,7 +376,10 @@ export function create(deps) {
     const stage = q(".chat-stage");
     const checkRoom = () => {
       const room = deps.root.getBoundingClientRect().right - stage.getBoundingClientRect().left;
-      dockFits = room >= parseFloat(getComputedStyle(deps.root).getPropertyValue("--dk-dock-min"));
+      // Mirror --dk-chat-min and --dk-insp-open, including engines that
+      // return uncomputed calc() expressions for custom properties.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      dockFits = room >= 24 * rem + Math.min(28 * rem, window.innerWidth * 0.36);
     };
     checkRoom();
     const layout = new ResizeObserver(() => {

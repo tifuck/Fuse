@@ -17,6 +17,15 @@ export function create(deps) {
   const changesEl = pane.querySelector("[data-tail-changes]");
   const countEl = (name) => pane.querySelector(`[data-tail-count="${name}"]`);
   const shown = () => root.dataset.tailPane || "";
+  // Reserve the shell's 24rem for chat after pinned history. Border boxes
+  // stay stable when a docked pane adds padding inside the stage.
+  const stage = root.querySelector(".chat-stage");
+  const layout = new ResizeObserver(() => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    root.toggleAttribute("data-tail-dock", stage.clientWidth - pane.offsetWidth >= 24 * rem);
+  });
+  layout.observe(stage, { box: "border-box" });
+  layout.observe(pane);
   const phone = window.matchMedia("(max-width: 800px)");
   // ↔ beside the close button widens the pane for a wide diff (the terminal has its own).
   pane.querySelector("[data-tail-pane-close]")?.insertAdjacentHTML("beforebegin",
