@@ -131,6 +131,9 @@ test('proposal card: only a complete, signed proposal; settled ones leave the li
   assert.equal(proposalOf({ output: 'not json' }), null);
   const msgs = [{ id: 'm', role: 'assistant', tools: [{ id: 't', name: 'send_to_chat', output: JSON.stringify({ proposal: p }) }] }];
   assert.deepEqual(threadNeeds(msgs, {}).map((i) => [i.kind, i.title]), [['proposal', 'Tell minecraft to keep it.']]);
+  assert.deepEqual(threadNeeds(msgs, { p1: { state: 'busy' } }).map((i) => i.ref), ['p1']);
+  assert.deepEqual(threadNeeds(msgs, { p1: { state: 'failed', text: 'err' } }).map((i) => i.ref), ['p1']);
+  assert.deepEqual(threadNeeds(msgs, { p1: { state: 'done', text: 'Done' } }), []);
   assert.deepEqual(threadNeeds(msgs, { p1: { state: 'dismissed' } }), []);
 });
 
@@ -141,6 +144,9 @@ test('reducer: own run streams, ends with a flash and a re-read; other chats rea
   let out = reduce(model, { type: 'run.started', thread_id: 'Me123456', payload: { run_id: 'r', message_id: 'a1' } });
   assert.deepEqual(out.effects, ['thread']);
   assert.equal(out.model.thread.run.id, 'r');
+  out = reduce(out.model, { type: 'run.started', thread_id: 'Me123456', payload: { run_id: 'r', message_id: 'a1' } });
+  assert.deepEqual(out.effects, []);
+  assert.equal(out.model.thread.run.status, 'running');
   out = reduce(out.model, { type: 'run.progress', thread_id: 'Me123456', payload: { message_id: 'a1', events: [{ fuse: { event: 'message.patch', content: { from: 0, text: 'Hel' } } }] } });
   assert.deepEqual(out.effects, []);
   assert.equal(out.model.thread.messages[0].content, 'Hel');

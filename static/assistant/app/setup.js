@@ -12,7 +12,8 @@ export function runSetup(ctx) {
   if (document.querySelector(".as-setup")) return;
   let flow = startFlow(ctx.profile());
   let chain = Promise.resolve();
-  const failed = [];
+  const failed = new Set();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   const box = document.createElement("div");
   box.className = "as-setup";
@@ -30,7 +31,46 @@ export function runSetup(ctx) {
   const body = box.querySelector("[data-body]");
   const next = box.querySelector("[data-next]");
   const back = box.querySelector("[data-back]");
+  const skip = box.querySelector("[data-skip]");
   const name = () => esc(flow.draft.name.trim() || ctx.profile().name);
+
+  function noteFailed(patch) {
+    if (patch.avatar) failed.add("avatar");
+    const pr = patch.profile;
+    if (!pr) return;
+    if ("name" in pr) failed.add("name");
+    if (pr.setup_done) failed.add("setup_done");
+    const s = pr.settings;
+    if (!s) return;
+    if ("level" in s) failed.add("level");
+    if ("involvement" in s) failed.add("involvement");
+    if ("quiet" in s) failed.add("quiet");
+    if (s.features) failed.add("features");
+  }
+
+  function buildRetryPatch(fields) {
+    const committed = startFlow(ctx.profile()).saved;
+    const out = {};
+    if (fields.has("avatar") && !same(flow.draft.avatar, committed.avatar)) out.avatar = flow.draft.avatar;
+    const profile = {};
+    const draftName = flow.draft.name.trim();
+    if (fields.has("name") && draftName && draftName !== committed.name) profile.name = draftName;
+    if (fields.has("setup_done") && !ctx.profile().setup_done) profile.setup_done = true;
+    const settings = {};
+    if (fields.has("level") && flow.draft.settings.level !== committed.settings.level) settings.level = flow.draft.settings.level;
+    if (fields.has("involvement") && flow.draft.settings.involvement !== committed.settings.involvement) settings.involvement = flow.draft.settings.involvement;
+    if (fields.has("quiet") && !same(flow.draft.settings.quiet, committed.settings.quiet)) settings.quiet = flow.draft.settings.quiet;
+    if (fields.has("features")) {
+      const features = {};
+      for (const [k, v] of Object.entries(flow.draft.settings.features)) {
+        if (committed.settings.features[k] !== v) features[k] = v;
+      }
+      if (Object.keys(features).length) settings.features = features;
+    }
+    if (Object.keys(settings).length) profile.settings = settings;
+    if (Object.keys(profile).length) out.profile = profile;
+    return Object.keys(out).length ? out : null;
+  }
 
   function save(patch) {
     if (!patch) return;
@@ -40,7 +80,7 @@ export function runSetup(ctx) {
         if (patch.avatar) ctx.setProfile((await ctx.api("/assistant/avatar", { method: "PUT", body: patch.avatar })).profile);
         if (patch.profile) ctx.setProfile((await ctx.api("/assistant/profile", { method: "PATCH", body: patch.profile })).profile);
       } catch (error) {
-        failed.push(patch);
+        noteFailed(patch);
       }
     });
   }
@@ -77,7 +117,7 @@ export function runSetup(ctx) {
     bar.setAttribute("aria-valuenow", String(flow.step + 1));
     bar.setAttribute("aria-valuetext", "Step " + (flow.step + 1) + " of " + STEPS.length + ": " + STEPS[flow.step].title);
     back.hidden = flow.step === 0;
-    box.querySelector("[data-skip]").hidden = isLast(flow);
+    skip.hidden = isLast(flow);
     next.textContent = id === "meet" ? "Keep " + (flow.draft.name.trim() || ctx.profile().name) : isLast(flow) ? "Open my brief" : "Next";
     if (id === "look") mountPicker(body.querySelector("[data-picker]"), { spec: flow.draft.avatar, onChange: (look) => { flow.draft.avatar = look; } });
     body.scrollTop = 0;
@@ -117,22 +157,32 @@ export function runSetup(ctx) {
     }
   });
 
+  let finishing = false;
+
   async function finish(patch) {
+    if (finishing) return;
+    finishing = true;
     next.disabled = true;
+    back.disabled = true;
+    skip.disabled = true;
     save(patch);
     await chain;
-    if (failed.length) {
-      // One more try for what did not save on the way.
-      const again = failed.splice(0);
-      for (const p of again) save(p);
-      await chain;
+    if (failed.size) {
+      // One more try for what did not save on the way, using the current draft.
+      const again = buildRetryPatch(new Set(failed));
+      failed.clear();
+      if (again) {
+        save(again);
+        await chain;
+      }
     }
-    if (failed.length) ctx.toast("Could not save your setup. It will ask again next time.");
+    if (failed.size) ctx.toast("Could not save your setup. It will ask again next time.");
     box.classList.add("is-leaving");
     setTimeout(() => box.remove(), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
   }
 
   next.addEventListener("click", () => {
+    if (finishing) return;
     const id = stepId(flow);
     if (id === "meet" && !flow.draft.name.trim()) flow.draft.name = ctx.profile().name;
     if (isLast(flow)) return finish(stepPatch("done", flow.draft, flow.saved));
@@ -141,10 +191,11 @@ export function runSetup(ctx) {
     draw();
   });
   back.addEventListener("click", () => {
+    if (finishing) return;
     flow = go(flow, -1);
     draw();
   });
-  box.querySelector("[data-skip]").addEventListener("click", () => finish({ profile: { setup_done: true } }));
+  skip.addEventListener("click", () => finish({ profile: { setup_done: true } }));
 
   draw();
 }

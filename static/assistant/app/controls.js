@@ -14,6 +14,10 @@ export function buzz(ms = 10) {
 export function holdable(btn, { ms = 900, onDone, onTap }) {
   let t0 = 0, raf = 0, done = false, active = false;
   const step = () => {
+    if (!btn.isConnected) {
+      stop();
+      return;
+    }
     const p = Math.min(1, (performance.now() - t0) / ms);
     btn.style.setProperty("--p", String(p));
     if (p >= 1) {
@@ -21,7 +25,7 @@ export function holdable(btn, { ms = 900, onDone, onTap }) {
       active = false;
       btn.classList.remove("is-holding");
       buzz(18);
-      onDone();
+      if (btn.isConnected) onDone();
       return;
     }
     raf = requestAnimationFrame(step);
@@ -50,6 +54,7 @@ export function holdable(btn, { ms = 900, onDone, onTap }) {
   btn.addEventListener("pointerup", stop);
   btn.addEventListener("pointerleave", stop);
   btn.addEventListener("pointercancel", stop);
+  btn.addEventListener("blur", stop);
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
   btn.addEventListener("keydown", (e) => {
     if ((e.key === " " || e.key === "Enter") && !e.repeat) {

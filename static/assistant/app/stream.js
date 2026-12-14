@@ -11,7 +11,7 @@ export function createStream({ thread, onEvents, onResync, onStatus }) {
   let attempt = 0;
   let timer = 0;
   let beat = 0;
-  let stopped = false;
+  let stopped = true;
   let sentActive = null;
 
   const active = () => document.visibilityState === "visible" && document.hasFocus();
@@ -67,6 +67,8 @@ export function createStream({ thread, onEvents, onResync, onStatus }) {
         const data = JSON.parse(message.data);
         if (data.type === "ping") sock.send("pong");
         else if (data.type === "resync_required") {
+          clearTimeout(beat);
+          stopped = true;
           sock.onclose = null;
           sock.close();
           ws = null;
@@ -91,6 +93,9 @@ export function createStream({ thread, onEvents, onResync, onStatus }) {
       if (sock !== ws) return;
       clearTimeout(beat);
       if (event.code === 4401) {
+        stopped = true;
+        clearTimeout(timer);
+        ws = null;
         status("session");
         return;
       }
@@ -102,7 +107,7 @@ export function createStream({ thread, onEvents, onResync, onStatus }) {
   window.addEventListener("focus", presence);
   window.addEventListener("blur", () => setTimeout(presence, 0));
   document.addEventListener("visibilitychange", presence);
-  window.addEventListener("online", () => { if (!ws || ws.readyState > 1) { attempt = 0; open(); } });
+  window.addEventListener("online", () => { if (!stopped && (!ws || ws.readyState > 1)) { attempt = 0; open(); } });
 
   return {
     // (Re)open from a cursor: a snapshot's event_cursor, so nothing after it is missed.

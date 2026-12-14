@@ -87,8 +87,13 @@ export function openSheet(ctx, start = "root") {
   let nameTimer = 0;
   let lookTimer = 0;
   let savedTimer = 0;
+  let patchChain = Promise.resolve();
+  let pending = 0;
+  let pendingName = null;
+  let pendingLook = null;
 
   const p = () => ctx.profile();
+  let desiredName = p().name;
 
   function status(text, err) {
     clearTimeout(savedTimer);
@@ -97,16 +102,62 @@ export function openSheet(ctx, start = "root") {
     if (text === "Saved") savedTimer = setTimeout(() => (saved.textContent = ""), 1600);
   }
 
-  async function patch(url, method, body) {
+  function redrawRoot() {
+    if (current !== "root" || !dlg.isConnected || dlg.classList.contains("is-leaving")) return;
+    const activeGo = document.activeElement?.closest?.("[data-go]")?.dataset.go;
+    const activeSetup = Boolean(document.activeElement?.closest?.("[data-setup]"));
+    page.innerHTML = pages.root();
+    if (activeGo) page.querySelector('[data-go="' + CSS.escape(activeGo) + '"]')?.focus({ preventScroll: true });
+    else if (activeSetup) page.querySelector("[data-setup]")?.focus({ preventScroll: true });
+  }
+
+  function patch(url, method, body, onFail) {
+    pending += 1;
     status("Saving\u2026");
-    try {
-      const res = await ctx.api(url, { method, body });
-      ctx.setProfile(res.profile);
-      if (typeof res.model === "string") ctx.setModel(res.model);
-      status("Saved");
-    } catch (error) {
-      status(error.message || "Not saved", true);
+    patchChain = patchChain.then(async () => {
+      try {
+        const res = await ctx.api(url, { method, body });
+        ctx.setProfile(res.profile);
+        if (typeof res.model === "string") ctx.setModel(res.model);
+        redrawRoot();
+        pending -= 1;
+        if (pending === 0) status("Saved");
+      } catch (error) {
+        onFail && onFail();
+        pending -= 1;
+        status(error.message || "Not saved", true);
+      }
+    });
+    return patchChain;
+  }
+
+  function flushName() {
+    clearTimeout(nameTimer);
+    nameTimer = 0;
+    if (!pendingName || pendingName === desiredName) {
+      pendingName = null;
+      return;
     }
+    const value = pendingName;
+    pendingName = null;
+    desiredName = value;
+    patch("/assistant/profile", "PATCH", { name: value }, () => {
+      if (desiredName === value && !pendingName) desiredName = p().name;
+    });
+  }
+
+  function flushLook() {
+    clearTimeout(lookTimer);
+    lookTimer = 0;
+    if (!pendingLook) return;
+    const look = pendingLook;
+    pendingLook = null;
+    patch("/assistant/avatar", "PUT", look);
+  }
+
+  function flushPending() {
+    flushName();
+    flushLook();
   }
 
   const pages = {
@@ -125,7 +176,7 @@ export function openSheet(ctx, start = "root") {
         "</nav>" +
         '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>';
     },
-    look: () => '<label class="as-namefield"><span>Name</span><input data-name maxlength="40" autocomplete="off" spellcheck="false" value="' + esc(p().name) + '"></label><div data-picker></div>',
+    look: () => '<label class="as-namefield"><span>Name</span><input data-name maxlength="40" autocomplete="off" spellcheck="false" value="' + esc(desiredName) + '"></label><div data-picker></div>',
     model: () => '<p class="as-lede">The model ' + esc(p().name) + " thinks and writes its brief with.</p>" + modelField(ctx.models, ctx.model()),
     reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level),
     involve: () => '<p class="as-lede">When ' + esc(p().name) + " brings things to you.</p>" + involvementField(p().settings.involvement) + quietField(p().settings.quiet),
@@ -135,6 +186,8 @@ export function openSheet(ctx, start = "root") {
   const TITLES = { root: "Settings", look: "Name and look", model: "Model", reach: "Reach", involve: "Involvement", features: "Features", start: "Open Fuse on" };
 
   function show(id) {
+    flushPending();
+    if (id === "look" && pending === 0 && !pendingName) desiredName = p().name;
     current = id;
     title.textContent = TITLES[id];
     backBtn.hidden = id === "root";
@@ -145,7 +198,8 @@ export function openSheet(ctx, start = "root") {
         spec: p().avatar,
         onChange: (look) => {
           clearTimeout(lookTimer);
-          lookTimer = setTimeout(() => patch("/assistant/avatar", "PUT", look), 350);
+          pendingLook = look;
+          lookTimer = setTimeout(flushLook, 350);
         },
       });
     }
@@ -165,15 +219,19 @@ export function openSheet(ctx, start = "root") {
     if (e.target.matches("[data-filter]")) return filterModels(page, e.target.value);
     if (!e.target.matches("[data-name]")) return;
     clearTimeout(nameTimer);
+    nameTimer = 0;
     const value = e.target.value.trim();
-    if (!value || value === p().name) return;
-    nameTimer = setTimeout(() => patch("/assistant/profile", "PATCH", { name: value }), 600);
+    pendingName = value && value !== desiredName ? value : null;
+    if (!pendingName) return;
+    nameTimer = setTimeout(flushName, 600);
   });
   page.addEventListener("change", (e) => {
     if (!e.target.matches("input[type=radio], input[type=checkbox], input[type=time]")) return;
     if (e.target.name === "model") return patch("/assistant/profile", "PATCH", { model: e.target.value });
     if (e.target.name === "open_on") return patch("/assistant/profile", "PATCH", { settings: { open_on: e.target.value } });
-    patch("/assistant/profile", "PATCH", { settings: readSettings(page) });
+    const settings = readSettings(page);
+    if ((e.target.name === "quiet" || e.target.name === "quiet-from" || e.target.name === "quiet-to") && !("quiet" in settings)) return;
+    if (Object.keys(settings).length) patch("/assistant/profile", "PATCH", { settings });
   });
   backBtn.addEventListener("click", () => show("root"));
   dlg.querySelector("[data-close]").addEventListener("click", () => close());
@@ -216,6 +274,7 @@ export function openSheet(ctx, start = "root") {
 
   function close() {
     if (dlg.classList.contains("is-leaving")) return;
+    flushPending();
     dlg.classList.add("is-leaving");
     const done = () => {
       dlg.close();

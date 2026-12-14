@@ -303,7 +303,9 @@ export function openProposals(messages, settled) {
     if (m.role !== "assistant") continue;
     for (const t of m.tools || []) {
       const p = proposalOf(t);
-      if (p && !(settled && settled[p.id])) out.unshift(p);
+      if (!p) continue;
+      const st = settled && settled[p.id]?.state;
+      if (st !== "done" && st !== "dismissed") out.unshift(p);
     }
   }
   return out;
@@ -351,8 +353,9 @@ export function reduce(model, event) {
   else if (event.thread_id && event.thread_id === model.threadId) {
     const thread = model.thread;
     if (type === "run.started") {
+      const sameRun = Boolean(p.run_id && thread?.run?.id === p.run_id);
       next = { ...model, thread: thread && { ...thread, run: { id: p.run_id, message_id: p.message_id, status: "running" } } };
-      effects.push("thread");
+      if (!sameRun) effects.push("thread");
     } else if (type === "run.progress") {
       const msg = thread && (thread.messages || []).find((m) => m.id === p.message_id);
       if (!msg || !applyProgress(msg, p)) effects.push("thread");
