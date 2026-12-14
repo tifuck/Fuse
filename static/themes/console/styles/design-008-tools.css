@@ -311,6 +311,15 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   white-space: nowrap;
 }
 
+/* A cut argument's box can end part-way into a character, which leaves a
+   blank between its "…" and the ")": the ")" steps back over it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label > .chat-console-call:has(> .chat-console-val) > .chat-console-val + .chat-console-paren,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-call:has(> .chat-console-val) > .chat-console-val + .chat-console-paren,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described):has(> .chat-console-val) > .chat-console-val + .chat-console-paren {
+  position: relative;
+  left: calc(0.05px - mod(100% + 0.05px, 1ch));
+}
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang {
   display: grid;
   grid-template-columns: 0.9rem minmax(0, 1fr);
