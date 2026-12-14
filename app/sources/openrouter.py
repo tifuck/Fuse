@@ -251,17 +251,20 @@ def cached_at() -> float:
     return _catalog[0] if _catalog else 0.0
 
 
-CATALOG_REFRESH_MIN = CATALOG_TTL
+CATALOG_REFRESH_MIN = 3600.0
 
 
 async def refresh_due() -> None:
     """Background job: force a catalog fetch when the cached one ages past
     CATALOG_REFRESH_MIN, so newly added or delisted OpenRouter models show up
-    without waiting for traffic. Runs from the app refresh loop; no-op while
-    the cache is fresh."""
+    within the hour without waiting for traffic. Runs from the app refresh
+    loop; no-op while the cache is fresh. A failed fetch raises so the loop
+    backs off instead of retrying every cycle."""
     if _catalog and time.time() - _catalog[0] < CATALOG_REFRESH_MIN:
         return
     await fetch_catalog(force=True)
+    if not _catalog_available:
+        raise RuntimeError("OpenRouter catalog fetch failed")
 
 
 def model_is_free(model: str, catalog: dict | None = None) -> bool:

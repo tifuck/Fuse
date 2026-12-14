@@ -392,3 +392,22 @@ def test_a_refused_credit_hold_is_resent_with_a_smaller_cap_down_to_the_floor(se
     assert _chat(sid, alice, {"model": CLAUDE, "max_tokens": 50000}).status == 402
     assert upstream.sent("/chat/completions")[-1]["max_tokens"] == 50000
     assert len(upstream.sent("/chat/completions")) == 4
+
+
+def test_the_catalog_refreshes_hourly_and_a_failed_fetch_backs_off(monkeypatch):
+    forced = []
+
+    async def fake_fetch(*, force=False):
+        forced.append(force)
+
+    monkeypatch.setattr(openrouter, "fetch_catalog", fake_fetch)
+    monkeypatch.setattr(openrouter, "_catalog_available", True)
+    monkeypatch.setattr(openrouter, "_catalog", (time.time() - 3500, {}))
+    asyncio.run(openrouter.refresh_due())
+    assert forced == []
+    monkeypatch.setattr(openrouter, "_catalog", (time.time() - 3700, {}))
+    asyncio.run(openrouter.refresh_due())
+    assert forced == [True]
+    monkeypatch.setattr(openrouter, "_catalog_available", False)
+    with pytest.raises(RuntimeError):
+        asyncio.run(openrouter.refresh_due())
