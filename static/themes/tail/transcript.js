@@ -581,7 +581,7 @@ function updateAssistant(article, msg, live) {
         node._blockSig = next;
         node._blockKey = blockKey(block, blockIndex, next);
       });
-    } else if (flow._sig !== sig) {
+    } else {
       reasoningPositions = new Map([...flow.querySelectorAll("[data-reason-preview]")].map(el =>
         [el.dataset.reasonPreview, deps.thinkingPosition(el)]));
       const focused = flow.contains(document.activeElement) ? document.activeElement : null;

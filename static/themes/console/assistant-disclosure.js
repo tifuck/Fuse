@@ -88,8 +88,10 @@ function renderAssistant(msg, live) {
       const thinkingSize = event.target.closest("[data-think-size]");
       if (thinkingSize) {
         const li = thinkingSize.closest("[data-step]");
+        const open = li._ccFold ? !li._ccFold.open : li.dataset.thinkMode !== "expanded";
+        if (open && li._ccFold && !li._ccFold.open) li._ccFold.cancel();
         msg.stepOpen ||= {};
-        msg.stepOpen[li.dataset.step] = li.dataset.thinkMode !== "expanded";
+        msg.stepOpen[li.dataset.step] = open;
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         peek._thinking.follow = true;
@@ -196,6 +198,7 @@ function renderAssistant(msg, live) {
         consoleGroupOpenKeys(li, msg).forEach((key) => { msg.stepOpen[key] = open; });
       }
       if (isThink) {
+        if (open && li._ccFold && !li._ccFold.open) li._ccFold.cancel();
         // A live thought opens in place so a pinned transcript stays on its last line.
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
