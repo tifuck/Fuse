@@ -353,9 +353,10 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
 
   list.addEventListener("change", async (event) => {
     const box = event.target.closest("[data-or-model]");
-    if (!box) return;
+    if (!box || box.disabled) return;
     const row = box.closest("[data-or-row]");
     const want = box.checked;
+    box.disabled = true;
     row.classList.toggle("is-on", want);
     refresh();
     try {
@@ -365,6 +366,8 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     } catch (err) {
       setRow(row, !want);
       say(err.message, true);
+    } finally {
+      box.disabled = false;
     }
     refresh();
   });
@@ -587,6 +590,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
 });
 
 (function accountMenu() {
+  const closers = new Map();
   document.querySelectorAll("[data-account]").forEach((root) => {
     const toggle = root.querySelector("[data-account-toggle]");
     const menu = root.querySelector("[data-account-menu]");
@@ -612,18 +616,13 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
       }
       else if (!next && was && focusInside) toggle.focus();
     }
+    closers.set(root, () => setOpen(false));
 
     toggle.addEventListener("click", (event) => {
       event.stopPropagation();
       const next = menu.hidden;
-      document.querySelectorAll("[data-account]").forEach((other) => {
-        if (other !== root) {
-          other.classList.remove("is-open");
-          const otherMenu = other.querySelector("[data-account-menu]");
-          const otherToggle = other.querySelector("[data-account-toggle]");
-          if (otherMenu) otherMenu.hidden = true;
-          if (otherToggle) otherToggle.setAttribute("aria-expanded", "false");
-        }
+      closers.forEach((close, other) => {
+        if (other !== root) close();
       });
       setOpen(next);
     });
@@ -891,29 +890,43 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
 })();
 
 document.querySelectorAll(".copy").forEach((el) => {
+  let timer = 0;
+  let savedTitle = null;
   el.addEventListener("click", async () => {
+    clearTimeout(timer);
+    el.querySelector(":scope > span.err")?.remove();
     // data-copy-from names the element whose text is copied, read at the click.
     const from = el.getAttribute("data-copy-from");
     const t = el.getAttribute("data-copy") || (from && document.querySelector(from)?.textContent) || el.textContent;
-    const originalTitle = el.getAttribute("title") || "";
+    if (savedTitle === null) savedTitle = el.getAttribute("title") || "";
+    const label = el.querySelector(".catalog-copy");
     try {
       await navigator.clipboard.writeText(t.trim());
+      el.classList.remove("err");
+      if (savedTitle) el.setAttribute("title", savedTitle);
+      else el.removeAttribute("title");
+      el.removeAttribute("aria-label");
+      if (label) label.textContent = "Copy";
       el.classList.add("ok");
-      setTimeout(() => el.classList.remove("ok"), 800);
+      timer = setTimeout(() => {
+        el.classList.remove("ok");
+        savedTitle = null;
+      }, 800);
     } catch (_) {
+      el.classList.remove("ok");
       el.classList.add("err");
       el.setAttribute("title", "Clipboard copy failed. Select and copy the text manually.");
       el.setAttribute("aria-label", "Clipboard copy failed");
-      const label = el.querySelector(".catalog-copy");
       if (label) label.textContent = "Copy failed";
       const failure = document.createElement("span");
       failure.className = "err";
       failure.textContent = " Copy failed";
       if (!label) el.appendChild(failure);
-      setTimeout(() => {
+      timer = setTimeout(() => {
         el.classList.remove("err");
-        if (originalTitle) el.setAttribute("title", originalTitle);
+        if (savedTitle) el.setAttribute("title", savedTitle);
         else el.removeAttribute("title");
+        savedTitle = null;
         el.removeAttribute("aria-label");
         if (label) label.textContent = "Copy";
         failure.remove();
@@ -1264,25 +1277,34 @@ if (artifactPage) {
   });
 }
 
-document.querySelectorAll("form[data-confirm]").forEach((form) => {
-  form.addEventListener("submit", (event) => {
-    if (form.dataset.confirmed === "1") {
-      delete form.dataset.confirmed;
-      return;
-    }
-    event.preventDefault();
-    const submitter = form.querySelector('button[type="submit"], button:not([type]), input[type="submit"]');
-    const confirmLabel = ((submitter && (submitter.textContent || submitter.value)) || "Confirm").replace(/\s+/g, " ").trim() || "Confirm";
-    const danger = Boolean(form.querySelector("button.danger, .btn.danger"));
-    fuseConfirm(form.getAttribute("data-confirm") || "Are you sure?", {
-      confirmLabel,
-      danger,
-    }).then((ok) => {
-      if (!ok) return;
-      form.dataset.confirmed = "1";
-      if (typeof form.requestSubmit === "function") form.requestSubmit();
-      else form.submit();
-    });
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  const submitter = event.submitter || null;
+  const hasSubmitterConfirm = Boolean(submitter && submitter.hasAttribute("data-confirm"));
+  const hasFormConfirm = form.hasAttribute("data-confirm");
+  if (!hasSubmitterConfirm && !hasFormConfirm) return;
+  if (form.dataset.confirmed === "1") {
+    delete form.dataset.confirmed;
+    return;
+  }
+  event.preventDefault();
+  const btn = submitter || form.querySelector('button[type="submit"], button:not([type]), input[type="submit"]');
+  const confirmLabel = ((btn && (btn.textContent || btn.value)) || "Confirm").replace(/\s+/g, " ").trim() || "Confirm";
+  const danger = submitter
+    ? submitter.classList.contains("danger")
+    : Boolean(form.querySelector("button.danger, .btn.danger"));
+  const msg = (hasSubmitterConfirm ? submitter.getAttribute("data-confirm") : form.getAttribute("data-confirm")) || "Are you sure?";
+  fuseConfirm(msg, {
+    confirmLabel,
+    danger,
+  }).then((ok) => {
+    if (!ok) return;
+    form.dataset.confirmed = "1";
+    if (typeof form.requestSubmit === "function") {
+      if (submitter && submitter.isConnected) form.requestSubmit(submitter);
+      else form.requestSubmit();
+    } else form.submit();
   });
 });
 
@@ -1376,6 +1398,8 @@ document.querySelectorAll("[data-device-poll]").forEach((device) => {
 document.querySelectorAll("a[data-post-link]").forEach((link) => {
   link.addEventListener("click", async (event) => {
     event.preventDefault();
+    if (link.dataset.busy === "1") return;
+    link.dataset.busy = "1";
     let url = "";
     try {
       const r = await fetch(link.getAttribute("href"), {
@@ -1955,10 +1979,10 @@ document.querySelectorAll(".probe").forEach((btn) => {
   async function vaultGate(opts) {
     opts = opts || {};
     vaultUid = opts.uid != null ? Number(opts.uid) : vaultUid;
+    if (opts.vault === "unlocked" || opts.hasSsh === false) return;
     if (typeof opts.onUnlocked === "function" && !vaultHandlers.includes(opts.onUnlocked)) {
       vaultHandlers.push(opts.onUnlocked);
     }
-    if (opts.vault === "unlocked" || opts.hasSsh === false) return;
     if (!autoTried) {
       autoTried = true;
       if (await tryStoredPassword()) {

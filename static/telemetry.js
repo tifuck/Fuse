@@ -875,16 +875,22 @@
   async function loadSamples(id) {
     const r = issueById(id);
     if (!r || (samples.has(id) && !samples.get(id).error)) return;
+    const keyAtStart = sampleKey;
+    const signal = controller?.signal;
     const q = new URLSearchParams({ limit: "10", hours: String(data.range.hours || 168), tool: r.tool, kind: r.kind });
     if (state.filters.model) q.set("model", state.filters.model);
     try {
-      const res = await fetch("/admin/tool-failures?" + q);
+      const res = await fetch("/admin/tool-failures?" + q, { signal });
       if (res.status === 401) return location.assign("/login");
       if (!res.ok) throw new Error("failures");
-      samples.set(id, { rows: (await res.json()).recent || [] });
+      const body = await res.json();
+      if (keyAtStart !== sampleKey || !data) return;
+      samples.set(id, { rows: body.recent || [] });
     } catch (err) {
+      if (err.name === "AbortError" || keyAtStart !== sampleKey || !data) return;
       samples.set(id, { error: true });
     }
+    if (keyAtStart !== sampleKey || !data) return;
     const row = [...root.querySelectorAll("[data-drill]")].find((x) => x.dataset.drill === id);
     if (row && !row.hidden && issueById(id)) row.querySelector(".tm-drill-body").innerHTML = drillHtml(issueById(id), id);
   }
@@ -955,6 +961,7 @@
     if (state.tab === "issues") openIssues.forEach((id) => issueById(id) && loadSamples(id));
   }
   $("[data-panel]").addEventListener("click", (e) => {
+    if (!data) return;
     const sort = e.target.closest("[data-sort]");
     const s = sorts[state.tab];
     if (sort && s) {
@@ -1076,9 +1083,14 @@
     el.hidden = !text;
   }
   function fail(disabled) {
+    pop.hide();
     setError(disabled ? "Tool telemetry is turned off on this server." : "Telemetry could not be loaded. Try again shortly.");
     $("[data-tm-caption]").textContent = "No data";
     $("[data-plot]").innerHTML = emptyState("Telemetry could not be loaded");
+    ["[data-panel]", "[data-phases]", "[data-causes]", "[data-dim-body]", "[data-strip]", "[data-legend]"].forEach((s) => {
+      const el = $(s);
+      if (el) el.innerHTML = "";
+    });
     root.querySelectorAll("[data-kpi-value]").forEach((el) => (el.textContent = "—"));
     root.querySelectorAll("[data-kpi-sub]").forEach((el) => (el.textContent = "\u00a0"));
     root.querySelectorAll("[data-kpi-spark]").forEach((el) => (el.innerHTML = ""));
@@ -1127,7 +1139,10 @@
     new ResizeObserver(() => {
       if (!data) return;
       clearTimeout(t);
-      t = setTimeout(() => plot.render(false), 100);
+      t = setTimeout(() => {
+        if (!data) return;
+        plot.render(false);
+      }, 100);
     }).observe($("[data-plot]"));
   }
   load();

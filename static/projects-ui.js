@@ -154,56 +154,6 @@
   function renderChooser() {
     const s = state;
     setHead("Projects", s.title || "Open a project", false);
-    const q = (s.query || "").trim().toLowerCase();
-    // Most used first: more sessions, then the latest activity, then by name.
-    const items = s.hosts
-      .flatMap((host) => (host.projects || []).map((p) => ({ host, p })))
-      .filter(({ host, p }) => {
-        if (Boolean(p.archived) !== Boolean(s.showArchived)) return false;
-        if (!q) return true;
-        return [p.name, p.remote_path, host.alias].some((v) => String(v || "").toLowerCase().includes(q));
-      })
-      .sort((a, b) =>
-        (b.p.sessions || 0) - (a.p.sessions || 0) ||
-        String(b.p.last_active_at || "").localeCompare(String(a.p.last_active_at || "")) ||
-        String(a.p.name || "").localeCompare(String(b.p.name || ""))
-      );
-    const archivedCount = s.hosts.reduce((n, h) => n + (h.projects || []).filter((p) => p.archived).length, 0);
-    const current = s.current ? `${s.current.host_id}:${s.current.project_id}` : "";
-    let list = "";
-    if (!s.hosts.length) {
-      list =
-        `<div class="fp-empty"><p>Projects live on a machine. Connect one first; it takes one command.</p>` +
-        `<a class="btn sm" href="/hosts">Connect a machine</a></div>`;
-    } else if (!items.length) {
-      list = `<div class="fp-empty"><p>${
-        q ? "No projects match." : s.showArchived ? "No archived projects." : "No projects yet. Add a folder on one of your machines."
-      }</p></div>`;
-    } else {
-      list =
-        `<ul class="fp-cards">` +
-        items
-          .map(({ host, p }) => {
-            const key = `${host.id}:${p.id}`;
-            const on = key === current;
-            const offline = host.online === false;
-            const count = Number(p.sessions || 0);
-            const go = s.showArchived ? "Restore" : on ? "Current" : s.pickLabel || "Open";
-            return (
-              `<li><button type="button" class="fp-card${on ? " is-current" : ""}" data-fp-pick="${esc(key)}"${on ? ' aria-current="true"' : ""} title="${esc(`${p.name} on ${host.alias || "machine"}: ${p.remote_path}`)}">` +
-              icon(p, { size: 18 }) +
-              `<span class="fp-card-name"><span class="fp-card-title">${esc(p.name)}</span>${p.permission_mode === "read_only" ? '<span class="fp-badge">Read-only</span>' : ""}</span>` +
-              `<span class="fp-card-count">${count ? `${count} ${count === 1 ? "chat" : "chats"}` : "No chats"}</span>` +
-              `<span class="fp-card-host${offline ? " is-off" : ""}"><span class="fp-card-dot" aria-hidden="true"></span>` +
-              `<span class="fp-card-alias">${esc(host.alias || "machine")}${offline ? '<span class="visually-hidden"> (offline)</span>' : ""}</span>` +
-              `<span class="fp-card-path">${esc(p.remote_path)}</span></span>` +
-              `<span class="fp-card-go">${go}</span>` +
-              `</button></li>`
-            );
-          })
-          .join("") +
-        `</ul>`;
-    }
     body().innerHTML =
       `<div class="fp-toolbar">` +
       `<label class="fp-search"><span class="visually-hidden">Search projects</span>` +
@@ -211,48 +161,110 @@
       `<input type="search" data-fp-search placeholder="Search projects" autocomplete="off" value="${esc(s.query || "")}"></label>` +
       (s.hosts.length ? `<button type="button" class="btn sm" data-fp-new>New project</button>` : "") +
       `</div>` +
-      `<div class="fp-scroll">${list}</div>` +
-      (archivedCount || s.showArchived
-        ? `<footer class="fp-foot"><button type="button" class="btn ghost sm" data-fp-archived>${
-            s.showArchived ? "Back to projects" : `Archived (${archivedCount})`
-          }</button></footer>`
-        : "");
+      `<div class="fp-scroll"></div>`;
+    const scrollEl = body().querySelector(".fp-scroll");
+    const paintList = () => {
+      const q = (s.query || "").trim().toLowerCase();
+      // Most used first: more sessions, then the latest activity, then by name.
+      const items = s.hosts
+        .flatMap((host) => (host.projects || []).map((p) => ({ host, p })))
+        .filter(({ host, p }) => {
+          if (Boolean(p.archived) !== Boolean(s.showArchived)) return false;
+          if (!q) return true;
+          return [p.name, p.remote_path, host.alias].some((v) => String(v || "").toLowerCase().includes(q));
+        })
+        .sort((a, b) =>
+          (b.p.sessions || 0) - (a.p.sessions || 0) ||
+          String(b.p.last_active_at || "").localeCompare(String(a.p.last_active_at || "")) ||
+          String(a.p.name || "").localeCompare(String(b.p.name || ""))
+        );
+      const archivedCount = s.hosts.reduce((n, h) => n + (h.projects || []).filter((p) => p.archived).length, 0);
+      const current = s.current ? `${s.current.host_id}:${s.current.project_id}` : "";
+      let list = "";
+      if (!s.hosts.length) {
+        list =
+          `<div class="fp-empty"><p>Projects live on a machine. Connect one first; it takes one command.</p>` +
+          `<a class="btn sm" href="/hosts">Connect a machine</a></div>`;
+      } else if (!items.length) {
+        list = `<div class="fp-empty"><p>${
+          q ? "No projects match." : s.showArchived ? "No archived projects." : "No projects yet. Add a folder on one of your machines."
+        }</p></div>`;
+      } else {
+        list =
+          `<ul class="fp-cards">` +
+          items
+            .map(({ host, p }) => {
+              const key = `${host.id}:${p.id}`;
+              const on = key === current;
+              const offline = host.online === false;
+              const count = Number(p.sessions || 0);
+              const go = s.showArchived ? "Restore" : on ? "Current" : s.pickLabel || "Open";
+              return (
+                `<li><button type="button" class="fp-card${on ? " is-current" : ""}" data-fp-pick="${esc(key)}"${on ? ' aria-current="true"' : ""} title="${esc(`${p.name} on ${host.alias || "machine"}: ${p.remote_path}`)}">` +
+                icon(p, { size: 18 }) +
+                `<span class="fp-card-name"><span class="fp-card-title">${esc(p.name)}</span>${p.permission_mode === "read_only" ? '<span class="fp-badge">Read-only</span>' : ""}</span>` +
+                `<span class="fp-card-count">${count ? `${count} ${count === 1 ? "chat" : "chats"}` : "No chats"}</span>` +
+                `<span class="fp-card-host${offline ? " is-off" : ""}"><span class="fp-card-dot" aria-hidden="true"></span>` +
+                `<span class="fp-card-alias">${esc(host.alias || "machine")}${offline ? '<span class="visually-hidden"> (offline)</span>' : ""}</span>` +
+                `<span class="fp-card-path">${esc(p.remote_path)}</span></span>` +
+                `<span class="fp-card-go">${go}</span>` +
+                `</button></li>`
+              );
+            })
+            .join("") +
+          `</ul>`;
+      }
+      scrollEl.innerHTML = list;
+      let foot = body().querySelector(".fp-foot");
+      if (archivedCount || s.showArchived) {
+        if (!foot) {
+          foot = document.createElement("footer");
+          foot.className = "fp-foot";
+          body().appendChild(foot);
+        }
+        foot.innerHTML = `<button type="button" class="btn ghost sm" data-fp-archived>${
+          s.showArchived ? "Back to projects" : `Archived (${archivedCount})`
+        }</button>`;
+        foot.querySelector("[data-fp-archived]")?.addEventListener("click", () => {
+          s.showArchived = !s.showArchived;
+          paintList();
+        });
+      } else if (foot) {
+        foot.remove();
+      }
+      scrollEl.querySelectorAll("[data-fp-pick]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          const [hid, pid] = btn.getAttribute("data-fp-pick").split(":");
+          const host = s.hosts.find((h) => String(h.id) === hid);
+          let project = host && (host.projects || []).find((p) => String(p.id) === pid);
+          if (!project) return;
+          const restored = Boolean(project.archived);
+          if (restored) {
+            btn.disabled = true;
+            try {
+              project = await api(`/hosts/${hid}/projects/${pid}`, { method: "PATCH", body: JSON.stringify({ archived: false }) });
+              if (state !== s) return;
+            } catch (err) {
+              if (state !== s) return;
+              btn.disabled = false;
+              return toastError(err);
+            }
+          }
+          if (state !== s) return;
+          close({ ...project, host_id: Number(hid), host_alias: host.alias || "", restored });
+        })
+      );
+    };
+    paintList();
     const search = body().querySelector("[data-fp-search]");
     search.addEventListener("input", () => {
       s.query = search.value;
-      const pos = search.selectionStart;
-      renderChooser();
-      const again = body().querySelector("[data-fp-search]");
-      again.focus();
-      try { again.setSelectionRange(pos, pos); } catch (_) {}
+      paintList();
     });
     body().querySelector("[data-fp-new]")?.addEventListener("click", () => {
       s.view = "editor";
       openEditorView({ hosts: s.hosts, hostId: s.hostId, onBack: () => { s.view = "chooser"; renderChooser(); } });
     });
-    body().querySelector("[data-fp-archived]")?.addEventListener("click", () => {
-      s.showArchived = !s.showArchived;
-      renderChooser();
-    });
-    body().querySelectorAll("[data-fp-pick]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const [hid, pid] = btn.getAttribute("data-fp-pick").split(":");
-        const host = s.hosts.find((h) => String(h.id) === hid);
-        let project = host && (host.projects || []).find((p) => String(p.id) === pid);
-        if (!project) return;
-        const restored = Boolean(project.archived);
-        if (restored) {
-          btn.disabled = true;
-          try {
-            project = await api(`/hosts/${hid}/projects/${pid}`, { method: "PATCH", body: JSON.stringify({ archived: false }) });
-          } catch (err) {
-            btn.disabled = false;
-            return toastError(err);
-          }
-        }
-        close({ ...project, host_id: Number(hid), host_alias: host.alias || "", restored });
-      })
-    );
     if (!matchMedia("(max-width: 800px)").matches) search.focus();
   }
 
@@ -434,11 +446,14 @@
         if (!file) return;
         capture();
         try {
-          draft.logoData = await rasterLogo(file);
+          const data = await rasterLogo(file);
+          if (state !== s) return;
+          draft.logoData = data;
           draft.logoCleared = false;
-          render();
+          if (s.view === "editor") render();
         } catch (err) {
-          showError(err.message || "Could not read that image");
+          if (state !== s) return;
+          if (s.view === "editor") showError(err.message || "Could not read that image");
         }
       });
       f.querySelector("[data-fp-logo-clear]")?.addEventListener("click", () => {
@@ -463,12 +478,13 @@
       });
       f.addEventListener("submit", async (event) => {
         event.preventDefault();
+        const submit = f.querySelector("[data-fp-submit]");
+        if (submit.disabled) return;
         capture();
         showError("");
         if (!draft.name.trim() || !draft.path.trim() || !draft.hostId) {
           return showError("Name, machine and folder are required.");
         }
-        const submit = f.querySelector("[data-fp-submit]");
         submit.disabled = true;
         const body = {
           name: draft.name.trim(),
@@ -483,18 +499,22 @@
           let saved = existing
             ? await api(`/hosts/${savedHostId}/projects/${existing.id}`, { method: "PATCH", body: JSON.stringify(body) })
             : await api(`/hosts/${draft.hostId}/projects`, { method: "POST", body: JSON.stringify(body) });
+          if (state !== s) return;
           savedHostId = draft.hostId;
           if (!project) createdProject = saved;
           if (draft.logoData) {
             saved = await api(`/hosts/${draft.hostId}/projects/${saved.id}/logo`, { method: "PUT", body: JSON.stringify({ data: draft.logoData }) });
-          } else if (draft.logoCleared && project && project.logo_url) {
+            if (state !== s) return;
+          } else if (draft.logoCleared && draft.logoUrl) {
             saved = await api(`/hosts/${draft.hostId}/projects/${saved.id}/logo`, { method: "DELETE" });
+            if (state !== s) return;
           }
           const host = hostById(draft.hostId);
           close({ ...saved, host_id: Number(draft.hostId), host_alias: (host && host.alias) || (project && project.host_alias) || "", created: !project });
         } catch (err) {
+          if (state !== s) return;
           submit.disabled = false;
-          showError(err.message || "Could not save the project");
+          if (s.view === "editor") showError(err.message || "Could not save the project");
         }
       });
       if (!matchMedia("(max-width: 800px)").matches) f.elements.name.focus({ preventScroll: true });
@@ -640,21 +660,25 @@
       const base = String(b.path || "").replace(/\/+$/, "");
       return (base && base !== "/" ? base : "") + "/" + name;
     };
+    let browseSeq = 0;
     const load = async (path) => {
+      const seq = ++browseSeq;
       b.loading = true;
       b.err = "";
       render();
       try {
         const data = await api(`/hosts/${hostId}/browse`, { method: "POST", body: JSON.stringify({ path: path || "" }) });
-        if (state !== s || s.view !== "browse") return;
+        if (seq !== browseSeq || state !== s || s.view !== "browse") return;
         b.path = data.path || path || "";
         b.parent = data.parent || "";
         b.home = data.home || "";
         b.entries = data.entries || [];
       } catch (err) {
+        if (seq !== browseSeq || state !== s || s.view !== "browse") return;
         if (vaultRetry(err, () => load(path))) b.err = "Unlock your machines to browse.";
         else b.err = err.message || "Could not list that folder";
       }
+      if (seq !== browseSeq) return;
       b.loading = false;
       if (state === s && s.view === "browse") render();
     };

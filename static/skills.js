@@ -81,20 +81,26 @@
       method: "PATCH",
       body: JSON.stringify({ enabled }),
     });
-    Object.assign(skill, updated);
-    if (skill.origin === "bundled" && skill.enabled) pinned.add(skill.slug);
+    const current = (bundle.skills || []).find((s) => s.slug === skill.slug) || skill;
+    Object.assign(current, updated);
+    if (current.origin === "bundled" && current.enabled) pinned.add(current.slug);
   }
 
   // A third-party skill with scripts turns on only from a review of its
   // files: every file in full, then Turn on approves exactly that version.
   let reviewing = null;
+  let reviewGen = 0;
+  const busySlugs = new Set();
 
   async function openReview(skill) {
+    const gen = ++reviewGen;
     showErr(pageError, "");
     try {
-      reviewing = { slug: skill.slug, data: await api("/skills/" + encodeURIComponent(skill.slug) + "/review") };
+      const data = await api("/skills/" + encodeURIComponent(skill.slug) + "/review");
+      if (gen !== reviewGen) return;
+      reviewing = { slug: skill.slug, data };
     } catch (err) {
-      showErr(pageError, err.message);
+      if (gen === reviewGen) showErr(pageError, err.message);
       return;
     }
     renderList();
@@ -134,6 +140,7 @@
     cancel.className = "btn sm ghost";
     cancel.textContent = "Cancel";
     cancel.addEventListener("click", () => {
+      reviewGen += 1;
       reviewing = null;
       renderList();
     });
@@ -145,10 +152,13 @@
       showErr(pageError, "");
       ok.disabled = true;
       try {
-        Object.assign(skill, await api("/skills/" + encodeURIComponent(skill.slug) + "/approve", {
+        const updated = await api("/skills/" + encodeURIComponent(skill.slug) + "/approve", {
           method: "POST",
           body: JSON.stringify({ hash: data.hash }),
-        }));
+        });
+        const current = (bundle.skills || []).find((s) => s.slug === skill.slug) || skill;
+        Object.assign(current, updated);
+        reviewGen += 1;
         reviewing = null;
         renderList();
       } catch (err) {
@@ -214,19 +224,26 @@
       box.type = "checkbox";
       box.setAttribute("role", "switch");
       box.checked = Boolean(skill.enabled);
+      box.disabled = busySlugs.has(skill.slug);
       box.addEventListener("change", async () => {
+        if (busySlugs.has(skill.slug)) return;
         showErr(pageError, "");
         if (box.checked && skill.review) {
           box.checked = false;
           openReview(skill);
           return;
         }
+        busySlugs.add(skill.slug);
+        box.disabled = true;
         try {
           await setEnabled(skill, box.checked);
-          renderList();
         } catch (err) {
           box.checked = Boolean(skill.enabled);
           showErr(pageError, err.message);
+        } finally {
+          busySlugs.delete(skill.slug);
+          renderList();
+          renderLibrary();
         }
       });
       const track = document.createElement("span");
@@ -243,14 +260,21 @@
         del.type = "button";
         del.className = "btn sm ghost";
         del.textContent = "Remove";
+        del.disabled = busySlugs.has(skill.slug);
         del.addEventListener("click", async () => {
+          if (busySlugs.has(skill.slug)) return;
           showErr(pageError, "");
+          busySlugs.add(skill.slug);
+          del.disabled = true;
           try {
             await api("/skills/" + encodeURIComponent(skill.slug), { method: "DELETE" });
             bundle = await api("/skills/api");
-            renderList();
+            syncSearchButtons();
           } catch (err) {
             showErr(pageError, err.message);
+          } finally {
+            busySlugs.delete(skill.slug);
+            renderList();
           }
         });
         actions.append(del);
@@ -365,17 +389,22 @@
       btn.textContent = skill.enabled ? "Added" : "Add";
       btn.setAttribute("aria-pressed", String(Boolean(skill.enabled)));
       btn.setAttribute("aria-label", (skill.enabled ? "Remove " : "Add ") + skill.slug);
+      btn.disabled = busySlugs.has(skill.slug);
       btn.addEventListener("click", async () => {
+        if (busySlugs.has(skill.slug)) return;
         showErr(pageError, "");
+        busySlugs.add(skill.slug);
         btn.disabled = true;
         try {
           await setEnabled(skill, !skill.enabled);
         } catch (err) {
           showErr(pageError, err.message);
+        } finally {
+          busySlugs.delete(skill.slug);
+          renderList();
+          renderLibrary();
+          libList.querySelector(`[aria-label$=" ${CSS.escape(skill.slug)}"]`)?.focus();
         }
-        renderList();
-        renderLibrary();
-        libList.querySelector(`[aria-label$=" ${CSS.escape(skill.slug)}"]`)?.focus();
       });
       row.append(copy, btn);
       libList.append(row);
@@ -450,6 +479,15 @@
     btn.textContent = "Install";
   }
 
+  function syncSearchButtons() {
+    if (!searchResults) return;
+    const installed = installedKeys();
+    searchResults.querySelectorAll("button[data-hit-key]").forEach((btn) => {
+      if (btn.classList.contains("is-busy")) return;
+      setBtnState(btn, installed.has(btn.dataset.hitKey) ? "done" : "idle");
+    });
+  }
+
   function renderHits(hits) {
     searchResults.innerHTML = "";
     const installed = installedKeys();
@@ -473,6 +511,7 @@
       btn.type = "button";
       btn.className = "btn sm";
       const key = hitKey(hit);
+      btn.dataset.hitKey = key;
       if (installed.has(key)) setBtnState(btn, "done");
       else btn.textContent = "Install";
       btn.addEventListener("click", async () => {
@@ -543,6 +582,8 @@
 
   uploadForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const submit = uploadForm.querySelector('[type="submit"]');
+    if (submit?.disabled) return;
     showErr(uploadError, "");
     const file = uploadFile && uploadFile.files && uploadFile.files[0];
     if (!file) {
@@ -551,13 +592,19 @@
     }
     const body = new FormData();
     body.append("file", file);
+    if (submit) submit.disabled = true;
+    if (uploadFile) uploadFile.disabled = true;
     try {
       await api("/skills/upload", { method: "POST", body });
       uploadFile.value = "";
       bundle = await api("/skills/api");
       renderList();
+      syncSearchButtons();
     } catch (err) {
       showErr(uploadError, err.message);
+    } finally {
+      if (submit) submit.disabled = false;
+      if (uploadFile) uploadFile.disabled = false;
     }
   });
 

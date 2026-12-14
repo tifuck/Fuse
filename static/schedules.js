@@ -20,6 +20,12 @@
   let editing = null;
   let openId = null;
   let openData = null;
+  let listGen = 0;
+  let detailGen = 0;
+  let detailController = null;
+  let polling = false;
+  let modalBusy = false;
+  const busyIds = new Set();
   // Results of Check now, shown on the row for a minute: id -> {hit, at}.
   const checks = {};
 
@@ -225,9 +231,11 @@
     const error = item.last_error && !(watchErr && item.last_error.includes(watchErr))
       ? `<p class="sched-row-err" title="${escapeAttr(item.last_error)}">${escapeHtml(item.last_error)}</p>` : "";
     const pauseTitle = !item.enabled ? "Ended" : (item.paused ? "Paused: turn on to resume" : "On: turn off to pause");
+    const isBusy = busyIds.has(item.id);
+    const dis = isBusy ? " disabled" : "";
     return `<article class="sched-row${fault ? " is-fault" : ""}${openId === item.id ? " is-open" : ""}${isActive(item) ? "" : " is-off"}" data-id="${escapeAttr(item.id)}">
       <label class="skills-toggle sched-toggle" title="${escapeAttr(pauseTitle)}">
-        <input type="checkbox" role="switch" data-pause aria-label="${escapeAttr(`${item.name}: on`)}"${isActive(item) ? " checked" : ""}${item.enabled ? "" : " disabled"}>
+        <input type="checkbox" role="switch" data-pause aria-label="${escapeAttr(`${item.name}: on`)}"${isActive(item) ? " checked" : ""}${item.enabled && !isBusy ? "" : " disabled"}>
         <span class="skills-switch" aria-hidden="true"></span>
       </label>
       <div class="sched-row-main">
@@ -241,11 +249,11 @@
         ${error}
       </div>
       <div class="sched-row-actions">
-        <button type="button" class="btn sm ghost" data-act="run">Run now</button>
-        ${watch ? `<button type="button" class="btn sm ghost" data-act="check">Check now</button>` : ""}
+        <button type="button" class="btn sm ghost" data-act="run"${dis}>Run now</button>
+        ${watch ? `<button type="button" class="btn sm ghost" data-act="check"${dis}>Check now</button>` : ""}
         ${href ? `<a class="btn sm ghost" href="${href}">Chat</a>` : ""}
-        <button type="button" class="btn sm ghost" data-act="edit">Edit</button>
-        <button type="button" class="btn sm ghost sched-del" data-act="delete" aria-label="${escapeAttr(`Delete ${item.name}`)}">Delete</button>
+        <button type="button" class="btn sm ghost" data-act="edit"${dis}>Edit</button>
+        <button type="button" class="btn sm ghost sched-del" data-act="delete" aria-label="${escapeAttr(`Delete ${item.name}`)}"${dis}>Delete</button>
       </div>
     </article>`;
   }
@@ -385,25 +393,36 @@
   }
 
   async function refreshDetail(item, first = false) {
+    if (detailController) detailController.abort();
+    const own = (detailController = new AbortController());
+    const gen = ++detailGen;
+    const targetId = item.id;
     try {
-      const data = await api("/schedules/" + encodeURIComponent(item.id));
-      const fresh = items.find((s) => s.id === item.id);
+      const data = await api("/schedules/" + encodeURIComponent(targetId), { signal: own.signal });
+      if (gen !== detailGen || openId !== targetId) return;
+      const fresh = items.find((s) => s.id === targetId);
       if (fresh) Object.assign(fresh, data);
-      if (openId === item.id) {
-        openData = data;
-        renderDetail(fresh || item, data);
-        render();
-      }
-    } catch (_) {
+      openData = data;
+      renderDetail(fresh || item, data);
+      render();
+    } catch (error) {
+      if (error?.name === "AbortError" || gen !== detailGen || openId !== targetId) return;
       // A background refresh keeps what is shown and retries on the next
       // poll; a first load must not sit at "Loading…".
-      if (first && openId === item.id && detailBody) {
+      if (first && openId === targetId && detailBody) {
         detailBody.innerHTML = `<p class="sched-none">Could not load this task. It loads again on the next refresh.</p>`;
       }
+    } finally {
+      if (detailController === own) detailController = null;
     }
   }
 
   function closeDetail() {
+    detailGen += 1;
+    if (detailController) {
+      detailController.abort();
+      detailController = null;
+    }
     openId = null;
     openData = null;
     if (detail) detail.hidden = true;
@@ -655,6 +674,7 @@
 
   async function runNow(item, errNode) {
     const saved = await api("/schedules/" + encodeURIComponent(item.id) + "/run", { method: "POST", body: {} });
+    listGen += 1;
     replaceItem(saved);
     render();
     showError(errNode, "");
@@ -663,6 +683,7 @@
 
   async function checkNow(item) {
     const data = await api("/schedules/" + encodeURIComponent(item.id) + "/check", { method: "POST", body: {} });
+    listGen += 1;
     const fresh = items.find((s) => s.id === item.id);
     if (fresh && data.watch) fresh.watch = { ...(fresh.watch || {}), ...data.watch };
     checks[item.id] = { hit: Boolean(data.hit), at: Date.now() };
@@ -673,6 +694,7 @@
   async function removeTask(item) {
     if (!(await window.fuseConfirm(`Delete "${item.name}"? Existing chats stay.`, { confirmLabel: "Delete", danger: true }))) return false;
     await api("/schedules/" + encodeURIComponent(item.id), { method: "DELETE" });
+    listGen += 1;
     items = items.filter((s) => s.id !== item.id);
     if (openId === item.id) closeDetail();
     else render();
@@ -681,20 +703,39 @@
 
   async function setPaused(item, paused) {
     const saved = await api("/schedules/" + encodeURIComponent(item.id), { method: "PATCH", body: { paused } });
+    listGen += 1;
     replaceItem(saved);
     render();
     const fresh = items.find((s) => s.id === item.id);
     if (openId === item.id && fresh) renderDetail(fresh, openData);
   }
 
-  async function busy(btn, work) {
-    if (btn) btn.disabled = true;
+  async function busy(btn, work, itemId = null) {
+    if (itemId && busyIds.has(itemId)) return;
+    if (itemId) {
+      busyIds.add(itemId);
+      render();
+    } else if (btn) {
+      btn.disabled = true;
+    }
     try {
       await work();
     } catch (error) {
       showError(err, error);
     } finally {
-      if (btn?.isConnected) btn.disabled = false;
+      if (itemId) {
+        busyIds.delete(itemId);
+        render();
+      } else if (btn?.isConnected) {
+        btn.disabled = false;
+      }
+    }
+  }
+
+  function setModalBusy(on) {
+    modalBusy = on;
+    for (const b of [form.querySelector('[type="submit"]'), root.querySelector("[data-sched-run]"), root.querySelector("[data-sched-delete]")]) {
+      if (b) b.disabled = on;
     }
   }
 
@@ -733,15 +774,18 @@
     const input = event.target.closest("[data-pause]");
     if (!input) return;
     const item = items.find((s) => s.id === input.closest("[data-id]")?.getAttribute("data-id"));
-    if (!item) return;
+    if (!item || busyIds.has(item.id)) return;
+    const nextPaused = !input.checked;
     showError(err, "");
+    busyIds.add(item.id);
     input.disabled = true;
     try {
-      await setPaused(item, !input.checked);
+      await setPaused(item, nextPaused);
     } catch (error) {
-      input.checked = !input.checked;
-      input.disabled = false;
       showError(err, error);
+    } finally {
+      busyIds.delete(item.id);
+      render();
     }
   });
 
@@ -754,10 +798,11 @@
     const btn = event.target.closest("[data-act]");
     const act = btn?.getAttribute("data-act") || "open";
     showError(err, "");
-    if (act === "edit") openModal(item);
-    else if (act === "run") await busy(btn, () => runNow(item, err));
-    else if (act === "check") await busy(btn, () => checkNow(item));
-    else if (act === "delete") await busy(btn, () => removeTask(item));
+    if (act === "edit") {
+      if (!busyIds.has(item.id)) openModal(item);
+    } else if (act === "run") await busy(btn, () => runNow(item, err), item.id);
+    else if (act === "check") await busy(btn, () => checkNow(item), item.id);
+    else if (act === "delete") await busy(btn, () => removeTask(item), item.id);
     else if (act === "open" && (btn || !event.target.closest("button"))) await toggleDetail(item);
   });
 
@@ -769,38 +814,64 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (modalBusy) return;
     showError(formErr, "");
+    const target = editing;
+    setModalBusy(true);
+    if (target) busyIds.add(target.id);
     try {
       const data = payload();
-      const saved = editing
-        ? await api("/schedules/" + encodeURIComponent(editing.id), { method: "PATCH", body: data })
+      const saved = target
+        ? await api("/schedules/" + encodeURIComponent(target.id), { method: "PATCH", body: data })
         : await api("/schedules", { method: "POST", body: data });
+      listGen += 1;
       replaceItem(saved);
+      if (target) busyIds.delete(target.id);
       render();
       modal.close();
       const open = items.find((s) => s.id === openId);
       if (open) await refreshDetail(open);
     } catch (error) {
       showError(formErr, error);
+    } finally {
+      if (target) busyIds.delete(target.id);
+      setModalBusy(false);
+      render();
     }
   });
 
   root.querySelector("[data-sched-run]")?.addEventListener("click", async () => {
-    if (!editing) return;
+    if (!editing || modalBusy || busyIds.has(editing.id)) return;
+    const target = editing;
     showError(formErr, "");
+    setModalBusy(true);
+    busyIds.add(target.id);
+    render();
     try {
-      await runNow(editing, formErr);
+      await runNow(target, formErr);
     } catch (error) {
       showError(formErr, error);
+    } finally {
+      busyIds.delete(target.id);
+      setModalBusy(false);
+      render();
     }
   });
 
   root.querySelector("[data-sched-delete]")?.addEventListener("click", async () => {
-    if (!editing) return;
+    if (!editing || modalBusy || busyIds.has(editing.id)) return;
+    const target = editing;
+    setModalBusy(true);
+    busyIds.add(target.id);
+    render();
     try {
-      if (await removeTask(editing)) modal.close();
+      if (await removeTask(target)) modal.close();
     } catch (error) {
       showError(formErr, error);
+    } finally {
+      busyIds.delete(target.id);
+      setModalBusy(false);
+      render();
     }
   });
 
@@ -808,15 +879,21 @@
   render();
 
   async function poll() {
-    if (document.hidden) return;
+    if (document.hidden || polling) return;
+    polling = true;
+    const gen = ++listGen;
     try {
       const data = await api("/schedules");
+      if (gen !== listGen) return;
       if (Array.isArray(data.schedules)) items = data.schedules;
       render();
       const open = items.find((s) => s.id === openId);
       if (open) await refreshDetail(open);
       else if (openId) closeDetail();
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      polling = false;
+    }
   }
   setInterval(poll, 15000);
   document.addEventListener("visibilitychange", () => {
