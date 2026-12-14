@@ -439,7 +439,9 @@ export function createPaint(ctx) {
   function syncSuggestion() {
     if (!S.input) return;
     const first = currentSuggestions()[0] || "";
-    S.suggestion = first && first !== S.suggestionHidden ? first : "";
+    const lastId = S.messages[S.messages.length - 1]?.id || "";
+    const key = first ? `${lastId}\0${first}` : "";
+    S.suggestion = first && key !== S.suggestionHidden ? first : "";
     if (!S.suggestion) S.basePlaceholder = S.basePlaceholder || S.input.dataset.placeholder || S.input.placeholder;
     const wanted = S.suggestion || S.basePlaceholder || "";
     if (S.input.dataset.placeholder !== wanted) {
@@ -467,7 +469,8 @@ export function createPaint(ctx) {
   }
 
     function hideSuggestion() {
-    S.suggestionHidden = S.suggestion;
+    const lastId = S.messages[S.messages.length - 1]?.id || "";
+    S.suggestionHidden = S.suggestion ? `${lastId}\0${S.suggestion}` : "";
     syncSuggestion();
   }
 

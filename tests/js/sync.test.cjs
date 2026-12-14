@@ -890,3 +890,116 @@ test('an answered ask stays answered when an older read still lists it as waitin
   perms.seedPendingPermCards({ pending: [ask] });
   assert.equal(S.permCards.has('pa_1'), false);
 });
+
+test('acceptThread fast path records S.log._threadId and runTitleRegen pins its thread id', async () => {
+  baseState({ currentId: 't1', messages: [{ id: 'u', role: 'user', content: 'Hi' }] });
+  const hints = [];
+  let release;
+  const apply = createApply(deps({
+    net: stub({
+      requireLive: () => true,
+      api: (url) => new Promise((r) => { release = () => r({ started: true, url }); }),
+    }),
+    picker: stub({ holdHint: (k) => hints.push(k) }),
+    transcript: stub({ captureThreadViewport: () => ({}), visibleRecaps: () => [], viewMessages: () => S.messages }),
+  }));
+  apply.acceptThread({ id: 't1', revision: 4, event_cursor: 10, run: null, messages: [{ id: 'u', role: 'user', content: 'Hi' }] });
+  assert.equal(S.log._threadId, 't1');
+  const pending = apply.runTitleRegen();
+  S.currentId = 't2';
+  release();
+  await pending;
+  assert.deepEqual(hints, ['title:t1']);
+});
+
+test('persist retries a 409 settings-only save once, clears pendingCreate on 4xx, clears settingsDirty on 404, and saves history stacks', async () => {
+  baseState({
+    currentId: 't', serverRevision: 3, historyRevision: 3, revision: 1,
+    saveChain: Promise.resolve(), undoStack: [[{ id: 'u' }]], redoStack: [],
+  });
+  let patches = 0;
+  let savedStacks = 0;
+  const persist = createPersist(deps({
+    net: stub({
+      isLive: () => true,
+      api: async (url, opts) => {
+        if (opts.method === 'PATCH') {
+          patches += 1;
+          if (patches === 1) throw Object.assign(new Error('Conflict'), { status: 409 });
+          return { id: 't', revision: 5 };
+        }
+        if (opts.method === 'POST') throw Object.assign(new Error('Bad request'), { status: 400 });
+        return {};
+      },
+    }),
+    apply: stub({ reconcileThread: async () => { S.serverRevision = 4; S.historyRevision = 4; } }),
+    panels: stub({ enabledTools: () => [] }),
+    sidebar: stub({
+      bindCreatePayload: (p) => p,
+      saveHistoryStacks: () => { savedStacks += 1; },
+      threadGone: noop,
+    }),
+  }));
+  S.dirty = true;
+  S.settingsDirty = true;
+  await persist.flushSave();
+  assert.equal(patches, 2);
+  assert.equal(S.dirty, false);
+  assert.equal(S.settingsDirty, false);
+  assert.equal(S.historyRevision, 5);
+  assert.equal(savedStacks, 1);
+
+  baseState({ currentId: null, messages: [{ id: 'u', role: 'user', content: 'Hi' }], saveChain: Promise.resolve(), dirty: true, settingsDirty: true, pendingCreate: null });
+  await assert.rejects(() => persist.flushSave(), { status: 400 });
+  assert.equal(S.pendingCreate, null);
+
+  baseState({ currentId: 'gone', serverRevision: 1, saveChain: Promise.resolve() });
+  const persist404 = createPersist(deps({
+    net: stub({ isLive: () => true, api: async () => { throw Object.assign(new Error('Gone'), { status: 404 }); } }),
+    panels: stub({ enabledTools: () => [] }),
+  }));
+  S.dirty = true;
+  S.settingsDirty = true;
+  S.transcriptDirty = true;
+  await persist404.flushSave();
+  assert.equal(S.dirty, false);
+  assert.equal(S.settingsDirty, false);
+});
+
+test('setRunning releases a stop hint when the run is active but no longer stopping', () => {
+  baseState({ activeRun: { id: 'r1', status: 'running', cancel_requested: false }, stoppingRunId: '' });
+  const released = [];
+  global.document = { body: { classList: { toggle: noop } } };
+  try {
+    const status = createStatus(deps({
+      picker: stub({ heldHints: () => ['stop:r1'], releaseHint: (k) => released.push(k) }),
+      sidebar: stub({ threadById: () => null }),
+    }));
+    status.setRunning(false);
+    assert.deepEqual(released, ['stop:r1']);
+  } finally {
+    delete global.document;
+  }
+});
+
+test('dismissing a suggestion hides it only for that reply id', () => {
+  baseState({
+    messages: [{ id: 'a1', role: 'assistant', content: 'Done' }],
+    threadRecaps: [{ anchor_id: 'a1', next: ['Yes'] }],
+    suggestionsEnabled: true,
+    suggestionHidden: '',
+    pendingAttachments: [],
+    input: { value: '', placeholder: 'Ask', dataset: {} },
+    form: null,
+  });
+  S.log.querySelectorAll = () => [];
+  const paint = createPaint(deps({}));
+  paint.syncSuggestion();
+  assert.equal(S.suggestion, 'Yes');
+  paint.hideSuggestion();
+  assert.equal(S.suggestion, '');
+  S.messages.push({ id: 'a2', role: 'assistant', content: 'Next' });
+  S.threadRecaps = [{ anchor_id: 'a2', next: ['Yes'] }];
+  paint.syncSuggestion();
+  assert.equal(S.suggestion, 'Yes');
+});

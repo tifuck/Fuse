@@ -123,7 +123,7 @@ export function createBoot(ctx) {
       history.replaceState(history.state, "", url.pathname + url.search + url.hash);
     }
     const fillDraft = () => {
-      if (!draft || !S.input) return;
+      if (!draft || !S.input || S.navigation !== initialNavigation || S.composerVersion > 0) return;
       S.input.value = draft;
       S.input.dispatchEvent(new Event("input", { bubbles: true }));
       S.input.focus();
