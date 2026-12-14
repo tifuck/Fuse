@@ -39,7 +39,7 @@ def test_seeding_again_updates_seeded_tiers_and_keeps_admin_edits(fresh_db):
     assert catalog.aliases(rows["pro_100"]) == ["prolite"] and rows["pro_100"]["price_micros"] == 100_000_000
     assert rows["pro_100"]["confirmed"] == 1
     assert catalog.aliases(rows["pro_200"]) == [] and rows["pro_200"]["price_micros"] == 1
-    assert len(rows) == 4
+    assert len(rows) == 6
 
 
 def test_a_failed_read_or_a_metadata_write_records_nothing(fresh_db):
@@ -138,6 +138,19 @@ def test_grok_tier_display_names_match_seeded_catalog(fresh_db):
     period = db.fetchone("SELECT * FROM credential_plans WHERE credential_id=?", (cred,))
     plan = db.fetchone("SELECT tier, price_micros FROM sub_plans WHERE id=?", (period["plan_id"],))
     assert period["detected"] == "supergrok plus" and plan["tier"] == "super" and plan["price_micros"] == 100_000_000
+
+
+def test_an_account_whose_reads_name_no_tier_starts_on_the_base_tier(fresh_db):
+    catalog.ensure_seed()
+    _, go = account("opencode_go")
+    _, mimo = account("mimo")
+    _, nano = account("nanogpt")
+    read(go, {"windows": [{"label": "5-hour", "percent": 10.0, "resets_at": "2030-01-01T00:00:00Z"}]})
+    read(mimo, {"plan_type": "token plan"})
+    read(nano, {"plan_type": "pay as you go"})
+    tiers = {cred: db.fetchone("SELECT s.tier FROM credential_plans p LEFT JOIN sub_plans s ON s.id=p.plan_id "
+                               "WHERE p.credential_id=?", (cred,))["tier"] for cred in (go, mimo, nano)}
+    assert tiers == {go: "go", mimo: "lite", nano: None}
 
 
 def test_a_name_that_only_starts_like_the_old_plan_is_an_upgrade(fresh_db):

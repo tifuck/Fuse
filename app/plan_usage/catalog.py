@@ -38,6 +38,10 @@ SEED = (
     ("chatgpt", "pro_100", "Pro 100", ["prolite"], 100, {}),
     ("chatgpt", "pro_200", "Pro 200", ["pro"], 200, {}),
     ("chatgpt", "pro_500", "Pro 500", ["promax"], 500, {}),
+    # Business seats billed monthly; Codex reports both seat types as "team",
+    # so a Premium seat is the owner's pick.
+    ("chatgpt", "business", "Business", ["team", "business"], 25, {}),
+    ("chatgpt", "business_premium", "Business Premium seat", [], 125, {}),
     ("kimi", "plus", "Plus", ["plus"], 19, {}),
     ("kimi", "pro", "Pro", ["pro"], 39, {}),
     ("kimi", "max", "Max", ["max"], 99, {}),
@@ -45,12 +49,13 @@ SEED = (
     ("cursor", "pro", "Pro", ["pro"], 20, {}),
     ("cursor", "pro_plus", "Pro+", ["pro+", "pro_plus", "pro plus"], 60, {}),
     ("cursor", "ultra", "Ultra", ["ultra"], 200, {}),
-    # OpenCode Go's usage reply names no plan, so these match no reading.
+    # OpenCode Go's usage reply names no plan: its accounts start on Go (BASE_TIER).
     ("opencode_go", "go", "Go", [], 10, {}),
     ("opencode_go", "go_plus", "Go Plus", [], 40, {}),
     ("opencode_go", "go_teams", "Go Teams (per member)", [], 20, {}),
     # Ollama Cloud's names come from its monthly credit allowance
-    # (keyed._OLLAMA_PLANS); MiMo's catalog probe reports none.
+    # (keyed._OLLAMA_PLANS); MiMo's catalog probe reports only "token plan",
+    # so its accounts start on Lite (BASE_TIER).
     ("ollama", "pro", "Pro", ["pro"], 20, {}),
     ("ollama", "max", "Max", ["max"], 100, {}),
     ("ollama", "team", "Team", ["team"], 500, {}),
@@ -74,12 +79,18 @@ SEED = (
     ("antigravity", "ultra_20x", "Google AI Ultra 20x", ["g1-ultra-tier"], 199.99, {}),
     # x.ai reports its CLI tier display name (subscription_tier_display): both
     # current (Super/Ultra) and legacy SuperGrok names are aliased.
+    ("grok", "plus", "Plus", ["plus"], 8, {}),
     ("grok", "lite", "SuperGrok Lite", ["supergrok lite", "lite"], 10, {}),
     ("grok", "supergrok", "SuperGrok", ["supergrok", "premium"], 30, {}),
     ("grok", "super", "Super", ["super", "supergrok plus"], 100, {}),
     ("grok", "ultra", "Ultra", ["ultra", "supergrok ultra"], 200, {}),
     ("grok", "heavy", "SuperGrok Heavy", ["supergrok heavy", "heavy"], 300, {}),
 )
+
+
+# Providers whose readings never name a tier: an account the catalog cannot
+# match is priced at the base tier until its owner picks another.
+BASE_TIER = {"opencode_go": "go", "mimo": "lite"}
 
 
 def ensure_seed() -> None:
@@ -123,17 +134,20 @@ def published(row) -> dict:
 
 
 def match(conn, provider: str, detected: str) -> int | None:
-    """The catalog tier a reported plan name maps to, or None."""
-    if not detected:
-        return None
-    matches = []
-    for row in conn.execute("SELECT id, tier, aliases FROM sub_plans WHERE provider=?", (provider,)).fetchall():
-        if detected == row["tier"]:
-            return int(row["id"])
-        if detected in aliases(row):
-            matches.append(int(row["id"]))
-    # An alias shared by two tiers needs an owner choice, not the first row.
-    return matches[0] if len(matches) == 1 else None
+    """The catalog tier a reported plan name maps to (else the provider's
+    BASE_TIER), or None."""
+    rows = conn.execute("SELECT id, tier, aliases FROM sub_plans WHERE provider=?", (provider,)).fetchall()
+    if detected:
+        matches = []
+        for row in rows:
+            if detected == row["tier"]:
+                return int(row["id"])
+            if detected in aliases(row):
+                matches.append(int(row["id"]))
+        # An alias shared by two tiers needs an owner choice, not the first row.
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return next((int(row["id"]) for row in rows if row["tier"] == BASE_TIER.get(provider)), None)
 
 
 def _open(conn, cred_id: int):
