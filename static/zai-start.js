@@ -29,10 +29,13 @@
   let state = initial();
   const focusPlan = state.focus || null;
   const results = {}; // plan_id -> {kind, text}: this page's last claim answer
+  const clearResults = () => { for (const k of Object.keys(results)) delete results[k]; };
   let busy = ""; // the plan being claimed
   let sending = false; // its claim request is in flight
   let link = null; // a sign-in waiting for approval: {tab, attempt, url, interval, deadline, timer}
   let refreshing = false;
+  let signingOut = false;
+  let loadSeq = 0;
   let loader = null;
 
   // replaceChildren() writes a null child as the text "null": skip empty ones.
@@ -90,11 +93,13 @@
   const signedIn = () => Boolean(state.linked && !state.linked.expired);
 
   async function reload() {
+    const seq = ++loadSeq;
     try {
       const res = await request("/zai/start/state");
+      if (seq !== loadSeq) return;
       if (res.ok) state = res.data;
     } catch (_) {}
-    render();
+    if (seq === loadSeq) render();
   }
 
   // —— Step 1: the Z.ai account ——
@@ -113,7 +118,7 @@
     if (linked && !linked.expired) {
       fill(box, h("div", { class: "zs-row" },
         h("p", null, "Signed in as ", h("span", { class: "zs-email" }, linked.email || "your Z.ai account")),
-        h("div", { class: "zs-act" }, button("Sign out", signOut, { cls: "btn ghost sm", key: "signout" }))));
+        h("div", { class: "zs-act" }, button("Sign out", signOut, { cls: "btn ghost sm", key: "signout", disabled: signingOut }))));
       return;
     }
     fill(box, 
@@ -177,6 +182,7 @@
     // A network blip is not an answer: ask again.
     if (!res || res.data.pending) return nextPoll(res?.data?.retry_after);
     if (res.data.ok) {
+      clearResults();
       endLink("", "ok");
       await reload();
       return;
@@ -200,13 +206,23 @@
   }
 
   async function signOut() {
+    if (signingOut) return;
+    signingOut = true;
+    loadSeq += 1;
+    render();
     try {
       await request("/zai/start/unlink", {});
+      clearResults();
       setStatus("account-status", "Signed out.");
     } catch (_) {
       setStatus("account-status", NETWORK, "err");
     }
-    await reload();
+    try {
+      await reload();
+    } finally {
+      signingOut = false;
+      render();
+    }
   }
 
   // —— Step 2: claim ——
@@ -401,13 +417,18 @@
   async function refreshBalance() {
     if (refreshing) return;
     refreshing = true;
+    const seq = ++loadSeq;
     setStatus("balance-status", "");
     render();
     let res = null;
     try { res = await request("/zai/start/balance", {}); } catch (_) {}
     refreshing = false;
-    if (res?.ok && res.data.balance) state.balance = res.data.balance;
-    else setStatus("balance-status", res?.data?.error || NETWORK, "err");
+    if (seq === loadSeq && res?.ok && res.data.balance) {
+      loadSeq += 1;
+      state.balance = res.data.balance;
+    } else if (seq === loadSeq) {
+      setStatus("balance-status", res?.data?.error || NETWORK, "err");
+    }
     render();
   }
 

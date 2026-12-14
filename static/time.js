@@ -52,6 +52,7 @@
       if (value) localStorage.setItem(STORE, value);
       else localStorage.removeItem(STORE);
     } catch (_) {}
+    document.cookie = `fuse_tz=${value || detected()}; path=/; max-age=31536000; samesite=lax`;
   };
 
   // Every <select data-time-zone> (chat's Appearance sheet in each view and

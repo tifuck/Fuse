@@ -717,13 +717,16 @@
     const btn = root.querySelector(`.pl-acct-actions [data-pl-edit="${id}"]`);
     if (!wrap || !form) return;
     show = show ?? !wrap.classList.contains("is-open");
+    if (show && state.editing && state.editing !== id) toggleEdit(state.editing, false);
     wrap.classList.toggle("is-open", show);
     wrap.toggleAttribute("inert", !show);
     wrap.setAttribute("aria-hidden", show ? "false" : "true");
     btn?.setAttribute("aria-expanded", show ? "true" : "false");
-    state.editing = show ? id : 0;
-    if (show) form.querySelector("select").focus();
-    else {
+    if (show) {
+      state.editing = id;
+      form.querySelector("select").focus();
+    } else {
+      if (state.editing === id) state.editing = 0;
       form.reset();
       form.querySelector("[data-pl-msg]").textContent = "";
       btn?.focus();
@@ -748,6 +751,10 @@
       await post(`/plans/account/${id}`, planBody(form));
       state.editing = 0;
       await load();
+      if (state.account === id && !$("[data-pl-detail]").hidden) {
+        renderDetailShell();
+        loadDetail();
+      }
       root.querySelector(`.pl-acct-actions [data-pl-edit="${id}"]`)?.focus();
     } catch (err) {
       msg.textContent = err.message;
@@ -803,12 +810,13 @@
   }
   async function loadDetail() {
     const id = state.account;
+    const body = $("[data-pl-detail-body]");
+    if (!id || !body) return;
     if (detailController) detailController.abort();
     const own = (detailController = new AbortController());
     const q = new URLSearchParams();
     if (state.start) q.set("start", state.start);
     if (state.end) q.set("end", state.end);
-    const body = $("[data-pl-detail-body]");
     body.setAttribute("aria-busy", "true");
     try {
       const r = await fetch(`/plans/account/${id}${q.toString() ? "?" + q : ""}`, { signal: own.signal });
@@ -1262,6 +1270,7 @@
     </section>`;
   }
   async function fetchReport(btn) {
+    const id = state.account;
     const msg = $("[data-pl-fetch-msg]");
     const dates = $("[data-pl-dates]");
     const start = dates.elements.namedItem("start").value || detail.start.slice(0, 10);
@@ -1274,11 +1283,13 @@
     btn.disabled = true;
     btn.textContent = "Reading…";
     try {
-      await post(`/plans/account/${state.account}/reports/fetch`, { start, end }, "Could not read the provider. Try again.");
+      await post(`/plans/account/${id}/reports/fetch`, { start, end }, "Could not read the provider. Try again.");
+      if (state.account !== id) return;
       state.fetched = `Read provider figures for ${dayLabel(start)} to ${dayLabel(end)}.`;
       await loadDetail();
-      $("[data-pl-fetch]")?.focus({ preventScroll: true });
+      if (state.account === id) $("[data-pl-fetch]")?.focus({ preventScroll: true });
     } catch (err) {
+      if (state.account !== id) return;
       msg.textContent = err.message;
       btn.disabled = false;
       btn.textContent = "Fetch from provider";
@@ -1302,6 +1313,7 @@
     };
   }
   async function saveReport(form) {
+    const id = state.account;
     const msg = form.querySelector("[data-pl-msg]");
     const btn = form.querySelector('[type="submit"]');
     const body = reportBody(form);
@@ -1316,24 +1328,29 @@
     }
     btn.disabled = true;
     try {
-      await post(`/plans/account/${state.account}/reports`, body);
+      await post(`/plans/account/${id}/reports`, body);
+      if (state.account !== id) return;
       await loadDetail();
-      $("#pl-compare-title")?.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+      if (state.account === id) $("#pl-compare-title")?.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
     } catch (err) {
+      if (state.account !== id) return;
       msg.textContent = err.message;
       btn.disabled = false;
     }
   }
   async function deleteReport(btn) {
+    const id = state.account;
     const ok = await window.fuseConfirm("Delete these provider figures?", { confirmLabel: "Delete", danger: true });
-    if (!ok) return;
+    if (!ok || state.account !== id) return;
     const msg = btn.closest(".pl-report").querySelector("[data-pl-msg]");
     msg.textContent = "";
     btn.disabled = true;
     try {
-      await post(`/plans/account/${state.account}/reports/${btn.dataset.plDeleteReport}/delete`, {});
+      await post(`/plans/account/${id}/reports/${btn.dataset.plDeleteReport}/delete`, {});
+      if (state.account !== id) return;
       await loadDetail();
     } catch (err) {
+      if (state.account !== id) return;
       msg.textContent = err.message;
       btn.disabled = false;
     }
@@ -1409,7 +1426,7 @@
       state.tab = ds.plTab;
       syncTabs();
       syncUrl();
-      if (state.tab === "accounts" && state.account && $("[data-pl-detail]").hidden) openDetail(state.account, false);
+      if (state.tab === "accounts" && data && state.account && editable(accountById(state.account)) && $("[data-pl-detail]").hidden) openDetail(state.account, false);
       if (state.tab === "accounts" && detail) {
         drawQuota();
         drawDaily();

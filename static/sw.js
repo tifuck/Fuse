@@ -84,8 +84,10 @@ self.addEventListener("notificationclick", (event) => {
         await win.focus();
         // /assistant is one page: a window on it is already there.
         if (want === "/assistant" && pathOf(win.url) === want) return;
+        const dest = new URL(target, self.location.origin).href;
+        if (new URL(win.url).href === dest) return;
         try {
-          await win.navigate(new URL(target, self.location.origin).href);
+          await win.navigate(dest);
         } catch {}
         return;
       }

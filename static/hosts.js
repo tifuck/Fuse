@@ -62,9 +62,11 @@
   let hostsSocket = null;
   let hostsEpoch = 0;
   let hostsRetry = 0;
-  let testingId = null;
+  const testingIds = new Set();
   let rowDrag = null;
   let rowDragClickBlock = 0;
+  let browseSeq = 0;
+  let startingConnector = false;
   const browseState = {
     open: false,
     hostId: null,
@@ -283,7 +285,7 @@
     const agent = isAgent(host);
     const projects = host.projects || [];
     const st = hostStatus(host);
-    const testing = Number(testingId) === Number(host.id);
+    const testing = testingIds.has(Number(host.id));
     const parts = [];
 
     parts.push(
@@ -450,6 +452,7 @@
   }
 
   function closeBrowse() {
+    browseSeq += 1;
     browseState.open = false;
     browseState.entries = [];
     if (browseModal && browseModal.open) browseModal.close();
@@ -458,6 +461,7 @@
 
   async function loadBrowse(path) {
     if (!browseState.hostId) return;
+    const seq = ++browseSeq;
     browseState.loading = true;
     if (path) browseState.path = path;
     renderBrowseModal();
@@ -466,16 +470,19 @@
         method: "POST",
         body: JSON.stringify({ path: path || browseState.path || "" }),
       });
+      if (seq !== browseSeq || !browseState.open) return;
       browseState.path = data.path || path || "";
       browseState.parent = data.parent || "";
       browseState.home = data.home || "";
       browseState.entries = data.entries || [];
       browseState.err = "";
     } catch (err) {
+      if (seq !== browseSeq || !browseState.open) return;
       browseState.err = err.message || "Could not list that folder";
     } finally {
+      if (seq !== browseSeq) return;
       browseState.loading = false;
-      renderBrowseModal();
+      if (browseState.open) renderBrowseModal();
     }
   }
 
@@ -491,7 +498,7 @@
 
   function paint() {
     // A repaint would rebuild the rows under an active drag; the drop paints.
-    if (rowDrag && rowDrag.dragging) return;
+    if (rowDrag) return;
     setVault(bundle.vault);
     const hosts = bundle.hosts || [];
     const pending = bundle.pending || [];
@@ -617,6 +624,7 @@
     if (busy) return;
     showErr(wizardError, "");
     flagFields([]);
+    let hid = wizardHostId;
     try {
       if (wizardStep === 1) {
         const alias = wizard.querySelector("[data-w-alias]").value.trim();
@@ -636,7 +644,7 @@
           auth === "key"
             ? wizard.querySelector("[data-w-secret]").value
             : wizard.querySelector("[data-w-password]").value;
-        if (wizardHostId) {
+        if (hid) {
           // Back from step 3 and edited: save the corrections to the machine
           // already created, or probe/trust/test would target the old one.
           setBusy(true);
@@ -651,11 +659,13 @@
           if (secret && secret.trim()) patch.secret = secret;
           const pass = wizard.querySelector("[data-w-passphrase]").value;
           if (auth === "key" && pass) patch.passphrase = pass;
-          await api(`/hosts/${wizardHostId}`, { method: "PATCH", body: JSON.stringify(patch) });
+          await api(`/hosts/${hid}`, { method: "PATCH", body: JSON.stringify(patch) });
+          if (wizard.hidden || wizardHostId !== hid) return;
           wizardProbe = null;
           const fp = wizard.querySelector("[data-w-fingerprint]");
           if (fp) fp.hidden = true;
           await reload();
+          if (wizard.hidden || wizardHostId !== hid) return;
           setStep(3);
           return;
         }
@@ -678,20 +688,25 @@
         if (auth === "key" && pass) payload.passphrase = pass;
         if (cwd) payload.default_cwd = cwd;
         const host = await api("/hosts", { method: "POST", body: JSON.stringify(payload) });
+        if (wizard.hidden || wizardHostId !== hid) return;
         wizardHostId = host.id;
+        hid = wizardHostId;
         await reload();
+        if (wizard.hidden || wizardHostId !== hid) return;
         setStep(3);
         return;
       }
       if (wizardStep === 3) {
-        if (!wizardHostId) {
+        if (!hid) {
           showErr(wizardError, "Add the machine first.");
           return;
         }
         setBusy(true);
         if (!wizardProbe) {
           wizard.querySelector("[data-w-trust-status]").textContent = "Probing…";
-          wizardProbe = await api(`/hosts/${wizardHostId}/probe`, { method: "POST", body: "{}" });
+          const probe = await api(`/hosts/${hid}/probe`, { method: "POST", body: "{}" });
+          if (wizard.hidden || wizardHostId !== hid) return;
+          wizardProbe = probe;
           const fp = wizard.querySelector("[data-w-fingerprint]");
           fp.hidden = false;
           fp.textContent = `${wizardProbe.algorithm || ""} ${wizardProbe.fingerprint || ""}`.trim();
@@ -701,16 +716,20 @@
           return;
         }
         wizard.querySelector("[data-w-trust-status]").textContent = "Trusting and testing…";
-        await api(`/hosts/${wizardHostId}/trust`, {
+        await api(`/hosts/${hid}/trust`, {
           method: "POST",
           body: JSON.stringify({
             algorithm: wizardProbe.algorithm || "",
             fingerprint: wizardProbe.fingerprint || "",
           }),
         });
-        await api(`/hosts/${wizardHostId}/test`, { method: "POST", body: "{}" });
+        if (wizard.hidden || wizardHostId !== hid) return;
+        await api(`/hosts/${hid}/test`, { method: "POST", body: "{}" });
+        if (wizard.hidden || wizardHostId !== hid) return;
         await enableCodingIfOff();
+        if (wizard.hidden || wizardHostId !== hid) return;
         await reload();
+        if (wizard.hidden || wizardHostId !== hid) return;
         const cwd = wizard.querySelector("[data-w-cwd]").value.trim();
         if (cwd) wizard.querySelector("[data-w-proj-path]").value = cwd;
         wizard.querySelector("[data-w-trust-status]").textContent = "Trusted and reachable.";
@@ -732,12 +751,14 @@
         setBusy(true);
         const body = { name, remote_path: path };
         if (wizard.querySelector("[data-w-proj-ro]").checked) body.permission_mode = "read_only";
-        await api(`/hosts/${wizardHostId}/projects`, { method: "POST", body: JSON.stringify(body) });
+        await api(`/hosts/${hid}/projects`, { method: "POST", body: JSON.stringify(body) });
+        if (wizard.hidden || wizardHostId !== hid) return;
         await reload();
+        if (wizard.hidden || wizardHostId !== hid) return;
         closeWizard();
       }
     } catch (err) {
-      showErr(wizardError, err.message || "Something went wrong.");
+      if (!wizard.hidden && wizardHostId === hid) showErr(wizardError, err.message || "Something went wrong.");
     } finally {
       setBusy(false);
     }
@@ -805,6 +826,10 @@
   }
 
   async function startConnector() {
+    if (startingConnector) return;
+    startingConnector = true;
+    const btns = [...document.querySelectorAll("[data-wizard-start]")];
+    btns.forEach((b) => { b.disabled = true; });
     showErr(pageError, "");
     showErr(connectorError, "");
     try {
@@ -814,6 +839,9 @@
       showConnector(pairing);
     } catch (err) {
       showErr(pageError, err.message || "Could not create install code");
+    } finally {
+      startingConnector = false;
+      btns.forEach((b) => { b.disabled = false; });
     }
   }
 
@@ -993,8 +1021,10 @@
 
   if (hostModal) {
     const form = hostModal.querySelector("[data-edit-host-form]");
+    const submitBtn = form.querySelector('[type="submit"]');
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (form.dataset.busy === "1") return;
       showErr(hostModalErr, "");
       const hostId = hostModal.dataset.hostId;
       const data = Object.fromEntries(new FormData(form).entries());
@@ -1004,18 +1034,24 @@
       } else {
         data.port = Number(data.port || 22);
       }
+      form.dataset.busy = "1";
+      if (submitBtn) submitBtn.disabled = true;
       try {
         await api(`/hosts/${hostId}`, { method: "PATCH", body: JSON.stringify(data) });
         hostModal.close();
         await reload();
       } catch (err) {
         showErr(hostModalErr, err.message || "Could not save machine");
+      } finally {
+        delete form.dataset.busy;
+        if (submitBtn) submitBtn.disabled = false;
       }
     });
   }
 
   if (browseModal) {
     browseModal.addEventListener("close", () => {
+      browseSeq += 1;
       browseState.open = false;
       browseState.entries = [];
       renderBrowseModal();
@@ -1029,7 +1065,7 @@
 
   function saveOrder(ids) {
     const byId = new Map((bundle.hosts || []).map((h) => [String(h.id), h]));
-    bundle.hosts = ids.map((id) => byId.get(String(id))).filter(Boolean);
+    bundle.hosts = [...new Set(ids.map(String))].map((id) => byId.get(id)).filter(Boolean);
     bundle.hosts.forEach((h, i) => { h.sort_order = i + 1; });
     paint();
     api("/hosts/order", { method: "POST", body: JSON.stringify({ ids: bundle.hosts.map((h) => h.id) }) }).catch((err) => {
@@ -1067,6 +1103,7 @@
   });
   window.addEventListener("pointermove", (event) => {
     if (!rowDrag || event.pointerId !== rowDrag.id) return;
+    if (!rowDrag.row.isConnected) return endRowDrag(false);
     if (!rowDrag.dragging) {
       const dist = Math.hypot(event.clientX - rowDrag.x, event.clientY - rowDrag.y);
       if (!rowDrag.armed) {
@@ -1134,6 +1171,7 @@
       if (toggle) {
         selectedId = Number(toggle.getAttribute("data-toggle-card"));
         if (wizard && !wizard.hidden) closeWizard();
+        if (connector && !connector.hidden) closeConnector();
         paint();
         // Stacked layout: bring the detail into view under the list.
         if (detail && window.matchMedia("(max-width: 900px)").matches) detail.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -1222,20 +1260,31 @@
         await api(`/hosts/${hid}/projects/${pid}?sessions=delete`, { method: "DELETE" });
         await reload();
       } else if (open) {
+        if (open.disabled) return;
         const [hid, pid] = open.getAttribute("data-open-project").split(":");
         const host = findHost(hid);
         const p = host && (host.projects || []).find((x) => String(x.id) === String(pid));
-        const thread = await api("/chat/threads", {
-          method: "POST",
-          body: JSON.stringify({
-            kind: "project",
-            host_id: Number(hid),
-            project_id: Number(pid),
-            title: (p && p.name) || "",
-            command_id: newCommandId(),
-          }),
-        });
-        if (thread && thread.id) window.location.href = "/chat?t=" + thread.id;
+        open.disabled = true;
+        try {
+          const thread = await api("/chat/threads", {
+            method: "POST",
+            body: JSON.stringify({
+              kind: "project",
+              host_id: Number(hid),
+              project_id: Number(pid),
+              title: (p && p.name) || "",
+              command_id: newCommandId(),
+            }),
+          });
+          if (thread && thread.id) {
+            window.location.href = "/chat?t=" + thread.id;
+            return;
+          }
+          open.disabled = false;
+        } catch (err) {
+          open.disabled = false;
+          throw err;
+        }
       }
     } catch (err) {
       if (err.type === "vault_locked") {
@@ -1257,43 +1306,46 @@
   });
 
   async function runTest(id) {
-    const host = findHost(id);
+    const numId = Number(id);
+    if (testingIds.has(numId)) return;
+    const host = findHost(numId);
     if (!host || !window.fuseUI) return;
     const alias = host.alias || "machine";
-    testingId = id;
+    testingIds.add(numId);
     paint();
     window.fuseUI.toast({
-      key: "host-test-" + id,
+      key: "host-test-" + numId,
       kind: "idle",
       title: alias,
       msg: "Testing connection…",
     });
     try {
-      const data = await api(`/hosts/${id}/test`, { method: "POST", body: "{}" });
+      const data = await api(`/hosts/${numId}/test`, { method: "POST", body: "{}" });
       await enableCodingIfOff();
       if (data && data.host) upsertHost(data.host);
       window.fuseUI.toast({
-        key: "host-test-" + id,
+        key: "host-test-" + numId,
         kind: "ok",
         title: alias,
         msg: "Reachable",
         actionLabel: "Test",
-        onAction: () => runTest(id),
+        onAction: () => runTest(numId),
         ttl: 6000,
       });
     } catch (err) {
       window.fuseUI.toast({
-        key: "host-test-" + id,
+        key: "host-test-" + numId,
         kind: "err",
         title: alias,
         msg: err.message || "Test failed",
         actionLabel: "Test",
-        onAction: () => runTest(id),
+        onAction: () => runTest(numId),
         ttl: 15000,
       });
+    } finally {
+      testingIds.delete(numId);
+      paint();
     }
-    testingId = null;
-    paint();
   }
 
   const firstUsable = (bundle.pending || []).find(usablePairing);

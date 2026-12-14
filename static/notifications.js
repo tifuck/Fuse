@@ -233,6 +233,7 @@
       mode = "local";
     }
     if (signingOut) return;
+    if (mode === "push") serverCount += 1;
     save();
     paint();
     hint("ok", mode === "push" ? "On for this device." : "On for this device while a Fuse chat is open.");
@@ -257,6 +258,7 @@
         hint("err", "Could not turn alerts off. Try again.");
         return;
       }
+      if (server) serverCount = Math.max(0, serverCount - 1);
     }
     mode = null;
     localSub = null;
@@ -314,16 +316,20 @@
     } catch {}
   }
 
+  let ready = null;
   btn.addEventListener("click", async () => {
     if (busy || signingOut) return;
     busy = true;
     try {
+      await ready;
+      if (signingOut) return;
       if (mode) await disable();
       else await enable();
     } catch {
       hint("err", "Could not change alerts. Try again.");
+    } finally {
+      busy = false;
     }
-    busy = false;
   });
 
   let stored = null;
@@ -331,5 +337,5 @@
     stored = localStorage.getItem(STORE_KEY);
   } catch {}
   if (stored === "local") mode = "local";
-  refresh();
+  ready = refresh();
 })();

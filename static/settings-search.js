@@ -41,6 +41,15 @@ function bind(root) {
   const sections = Array.from(root.querySelectorAll(".set"));
   const keywords = (el) => [el.dataset.search || "", ...Array.from(el.querySelectorAll("[data-search]"), (e) => e.dataset.search)].join(" ");
   let index = null;
+  const memList = root.querySelector("[data-memory-list]");
+  let memObserver = null;
+  if (memList && typeof MutationObserver !== "undefined") {
+    memObserver = new MutationObserver(() => {
+      index = null;
+      if (input.value) apply();
+    });
+    memObserver.observe(memList, { childList: true, subtree: true, characterData: true });
+  }
   // Text node by text node: a label and its help, or a select's options, sit
   // side by side in the markup with nothing between them.
   const text = (el) => {
@@ -127,11 +136,12 @@ function bind(root) {
     }
     if (empty) empty.hidden = any;
     if (window.CSS?.highlights) CSS.highlights.set("set-hit", new Highlight(...ranges));
+    memObserver?.takeRecords();
   }
 
   function first() {
     const s = (index || []).find((x) => !x.section.classList.contains("is-unmatched"));
-    return s && (s.section.querySelector(".is-filtering .is-hit") || s.section);
+    return s && (s.section.classList.contains("is-filtering") ? s.section.querySelector(".is-hit") || s.section : s.section);
   }
 
   input.addEventListener("input", apply);

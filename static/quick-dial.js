@@ -124,6 +124,11 @@
   }
   function sync() {
     const show = visible();
+    if (!show && press) {
+      window.clearTimeout(press.timer);
+      dial.classList.remove("is-dragging");
+      press = null;
+    }
     if (!show && open) setOpen(false);
     dial.hidden = !show;
     if (show) place();
@@ -266,7 +271,7 @@
     press = { id: event.pointerId, x: event.clientX, y: event.clientY, mode: "pending", wasOpen: open, top: r.top, left: r.left };
     try { hub.setPointerCapture(event.pointerId); } catch (_) {}
     press.timer = window.setTimeout(() => {
-      if (!press || press.mode !== "pending") return;
+      if (!press || press.mode !== "pending" || dial.hidden) return;
       press.mode = "slide";
       if (!open) setOpen(true);
       navigator.vibrate?.(10);
@@ -299,7 +304,7 @@
     if (p.mode === "pending") {
       setOpen(!p.wasOpen);
     } else if (p.mode === "slide") {
-      const index = event.type === "pointercancel" ? -1 : nearest(event.clientX, event.clientY);
+      const index = event.type === "pointercancel" || event.type === "lostpointercapture" ? -1 : nearest(event.clientX, event.clientY);
       if (index >= 0) fire(index);
       else if (!p.wasOpen) setOpen(false);
       else setHot(-1);
@@ -316,6 +321,7 @@
   }
   hub.addEventListener("pointerup", endPress);
   hub.addEventListener("pointercancel", endPress);
+  hub.addEventListener("lostpointercapture", endPress);
   // A pointer gesture on the hub ends in a synthesized click. Swallow it
   // before document-level "click outside closes it" handlers see it, or a
   // hold-and-slide onto Rewind would open the picker and shut it at once.

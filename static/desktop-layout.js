@@ -17,10 +17,11 @@
       }
       let never = false;
       const parts = text.split(/\s+and\s+/).filter((part) => {
-        const width = /^\((max|min)-width:\s*([\d.]+)px\)$/.exec(part);
+        const width = /^\((max|min)-width:\s*([\d.]+)(px|rem|em)\)$/.exec(part);
         if (!width) return true;
-        if (width[1] === "min") return Number(width[2]) > DESKTOP_MIN;
-        if (Number(width[2]) < DESKTOP_MIN) never = true;
+        const px = Number(width[2]) * (width[3] === "px" ? 1 : 16);
+        if (width[1] === "min") return px > DESKTOP_MIN;
+        if (px < DESKTOP_MIN) never = true;
         return true;
       });
       if (!never) kept.push(parts.join(" and ") || "all");
