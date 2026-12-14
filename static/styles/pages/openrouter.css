@@ -229,6 +229,12 @@
   :where(html:not(.is-chat-root)) .or-row-name { white-space: normal; overflow-wrap: anywhere; }
   .or-row-id { white-space: normal; overflow-wrap: anywhere; }
 }
+@media (pointer: coarse), (max-width: 800px) {
+  html[data-chat-view] body.is-settings .settings-shell .or-toolbar input[type="search"],
+  .or-toggle, .or-prov-btn { min-height: 44px; }
+  .or-toggle { min-width: 44px; justify-content: center; }
+  .or-row-main { padding-block: 0.25rem; }
+}
 @media (prefers-reduced-motion: reduce) {
   .or-drawer { animation: none; }
 }
