@@ -196,7 +196,7 @@
     <header class="uz-bar pl-bar">
       <div class="pl-bar-left">
         <div class="uz-seg pl-tabs" role="tablist" aria-label="Plans sections" data-pl-tabs>
-          <button type="button" role="tab" data-pl-tab="compare" aria-selected="true" class="on">Compare</button>
+          <button type="button" role="tab" data-pl-tab="compare" aria-selected="true" class="on">Compare <span class="pl-tab-count" data-pl-count hidden></span></button>
           <button type="button" role="tab" data-pl-tab="accounts" aria-selected="false">Accounts <span class="pl-tab-count" data-pl-acct-count hidden></span></button>
         </div>
         <p class="pl-status" data-plans-status aria-live="polite">Loading plans…</p>
@@ -218,8 +218,8 @@
     <div class="pl-view" data-pl-view="compare"></div>
     <div class="pl-view" data-pl-view="accounts" hidden>
       <section class="uz-panel pl-accounts" aria-labelledby="pl-accounts-title">
-        <header class="uz-panel-head"><div><h2 id="pl-accounts-title">Your accounts</h2><p class="uz-sub">Live quota readings and realized usage over the selected range</p></div></header>
-        <p class="pl-sum" data-pl-sum></p>
+        <h2 id="pl-accounts-title">Your accounts</h2>
+        <dl class="pl-sum" data-pl-sum></dl>
         <div data-pl-accounts></div>
       </section>
       <section class="uz-panel pl-detail" id="pl-detail" data-pl-detail aria-labelledby="pl-detail-title" hidden></section>
@@ -229,7 +229,9 @@
     root.querySelectorAll(`${group} [${attr}]`).forEach((b) => {
       const on = b.getAttribute(attr) === String(value);
       b.classList.toggle("on", on);
-      b.setAttribute(b.getAttribute("role") === "tab" ? "aria-selected" : "aria-pressed", on ? "true" : "false");
+      const tab = b.getAttribute("role") === "tab";
+      if (tab) b.tabIndex = on ? 0 : -1;
+      b.setAttribute(tab ? "aria-selected" : "aria-pressed", on ? "true" : "false");
     });
   }
   function syncUrl() {
@@ -331,7 +333,7 @@
 
   /* —— Compare view —— */
   function syncTabs() {
-    const hasAccounts = (data?.accounts || []).length > 0 || admin;
+    const hasAccounts = !data || data.accounts.length > 0 || admin;
     const tabsEl = $("[data-pl-tabs]");
     const countEl = $("[data-pl-acct-count]");
     if (!hasAccounts && state.tab === "accounts") state.tab = "compare";
@@ -351,7 +353,9 @@
 
   function renderCaption() {
     const nPlans = measuredTiers().length;
-    $("[data-plans-status]").textContent = `Last ${data.days}d · ${plural(nPlans, "plan")}`;
+    $("[data-pl-count]").textContent = String(nPlans);
+    $("[data-pl-count]").hidden = !nPlans;
+    $("[data-plans-status]").textContent = `Last ${data.days}d`;
   }
 
   function stepUpNote(base, t) {
@@ -580,17 +584,11 @@
     const possible = measured.reduce((s, a) => s + a.month.possible_usd, 0);
     const util = num(t.utilization);
     const utilText = util === null ? "" : util > 1 ? "100%+ of average capacity" : `${share(util)} of full capacity`;
-    const parts = [
-      priced
-        ? `You pay <b>${perMonth(t.cost_usd)}</b> across ${priced === accounts.length ? plural(accounts.length, "account") : `${priced} of ${plural(accounts.length, "account")}`}.`
-        : "No account has a price yet.",
-    ];
-    if (measured.length) {
-      const who = measured.length === accounts.length ? (accounts.length === 1 ? "It" : "They") : "Measured accounts";
-      parts.push(`${who} deliver up to <b>${perMonth(possible)}</b> at API prices${num(t.value_per_dollar) !== null ? ` (${ratioText(t.value_per_dollar)})` : ""}.`);
-    }
-    parts.push(`Last ${data.days}d realized: <b>${money(t.realized_usd)}</b>${utilText ? ` (${utilText})` : ""}.`);
-    el.innerHTML = parts.join(" ");
+    const coverage = priced === accounts.length ? plural(priced, "account") : `${priced} of ${plural(accounts.length, "account")} priced`;
+    el.innerHTML = `
+      <div><dt>Monthly cost</dt><dd>${priced ? perMonth(t.cost_usd) : "No prices yet"}<small>${coverage}</small></dd></div>
+      ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${plural(measured.length, "account")} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)}` : ""}</small></dd></div>` : ""}
+      <div><dt>API value used · ${data.days}d</dt><dd>${money(t.realized_usd)}<small>${utilText}</small></dd></div>`;
   }
   function quotaLine(w) {
     const p = num(w.pct);
@@ -610,8 +608,7 @@
     if (!p.label && p.detected) source = "detected, not in catalog";
     else if (p.price_source === "own") source = p.period_months > 1 ? `custom, every ${p.period_months} mo` : "custom price";
     else if (p.price_source === "list") source = p.list_confirmed ? "list price" : "list price (unconfirmed)";
-    let head = `<b>${esc(name)}</b>`;
-    if (!name) head = editable(a) ? `<button type="button" class="pl-pick" data-pl-edit="${a.id}">Pick a plan</button>` : "<b>No plan</b>";
+    const head = `<b>${esc(name || "No plan")}</b>`;
     return `<div class="pl-acct-plan">${head}${num(p.monthly_usd) !== null ? `<span>${perMonth(p.monthly_usd)}</span>` : ""}<small>${esc(source)}</small></div>`;
   }
   function editForm(a) {
@@ -656,16 +653,15 @@
         <h3 id="pl-acct-${a.id}" title="${esc(a.name)}"><i class="uz-dot" style="background:${providerColor(a.provider)}"></i><span>${esc(a.name).replace("@", "@<wbr>")}</span></h3>
         <p class="pl-acct-meta">${esc(meta)}</p>
         ${admin && !a.own && a.owner ? `<p class="pl-acct-meta">${esc(a.owner)}</p>` : ""}
-        <div class="pl-acct-actions">
-          ${editable(a) ? `<button type="button" class="btn ghost sm" data-pl-edit="${a.id}" aria-expanded="${state.editing === a.id}" aria-controls="pl-edit-${a.id}">Edit plan</button>
-          <button type="button" class="btn ghost sm" data-pl-open="${a.id}" aria-expanded="${open}" aria-controls="pl-detail">${open ? "Hide details" : "Details"}</button>` : ""}
-        </div>
       </div>
       ${planCell(a)}
-      <div class="pl-acct-quota">${a.windows.length ? a.windows.map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
-      <div class="pl-acct-use"><p><b>${money(m.realized_usd)}</b> <span class="uz-sub">in ${data.days}d</span></p>${use}</div>
+      <div class="pl-acct-quota"><strong>Quota now</strong>${a.windows.length ? a.windows.map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
+      <div class="pl-acct-use"><p><span class="uz-sub">API value used · ${data.days}d</span> <b>${money(m.realized_usd)}</b></p>${use}</div>
       ${notes.join("")}
-      ${editable(a) ? editForm(a) : ""}
+      ${editable(a) ? `<div class="pl-acct-actions">
+        <button type="button" class="btn ghost sm" data-pl-open="${a.id}" aria-expanded="${open}" aria-controls="pl-detail">${open ? "Hide details" : "Details"}</button>
+        <button type="button" class="btn ghost sm" data-pl-edit="${a.id}" aria-expanded="${state.editing === a.id}" aria-controls="pl-edit-${a.id}">${a.plan.label || a.plan.detected ? "Edit plan" : "Pick a plan"}</button>
+      </div>${editForm(a)}` : ""}
     </li>`;
   }
   function renderAccounts() {
@@ -676,7 +672,7 @@
       return;
     }
     if (state.editing && !accountById(state.editing)) state.editing = 0;
-    el.innerHTML = `<div class="pl-acct-head" aria-hidden="true"><span>Account</span><span>Plan</span><span>Quota now</span><span>Used</span></div>
+    el.innerHTML = `<div class="pl-acct-head" aria-hidden="true"><span>Account</span><span>Plan</span><span>Quota now</span><span>API value used · ${data.days}d</span></div>
       <ul class="pl-accts" aria-labelledby="pl-accounts-title">${data.accounts.map(accountRow).join("")}</ul>`;
   }
   function syncOpenButtons() {
@@ -1365,6 +1361,16 @@
       if (own === controller) root.classList.remove("is-loading");
     }
   }
+
+  $("[data-pl-tabs]").addEventListener("keydown", (e) => {
+    const tabs = Array.from(e.currentTarget.querySelectorAll('[role="tab"]'));
+    const i = tabs.indexOf(e.target);
+    const next = { ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+    if (!tabs[next]) return;
+    e.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
+  });
 
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button");

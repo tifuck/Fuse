@@ -674,7 +674,7 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   border-bottom: 1px solid var(--line);
 }
 .uz-bd-head .uz-tabs { margin: 0; padding: 0; border-bottom: 0; }
-.uz-sort-bar { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0.35rem 0; }
+.uz-sort-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.2rem; padding: 0.35rem 0; }
 .uz-sort-bar button {
   padding: 0.22rem 0.55rem;
   border-radius: var(--radius-pill);
@@ -821,11 +821,16 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 }
 @container page (max-width: 46rem) {
   .uz-dash { --uz-pad: 0.95rem; --uz-gap: 0.7rem; }
-  .uz-bar { flex-direction: column; align-items: stretch; }
+  .uz-bar { flex-direction: column; align-items: stretch; position: static; box-shadow: none; }
+  .uz-bar [role="tablist"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  body.is-settings .settings-shell .uz-bar [role="tablist"] button { font-weight: 600; }
+  .uz-dash-controls:has([data-usage-user]) [data-usage-billing] { display: grid; grid-template-columns: 1fr 1fr; flex: 1 1 100%; }
+  .uz-dash-controls:has([data-usage-user]) .uz-select { flex: 1 1 0; min-width: 0; }
   .uz-caption { flex: none; }
   .uz-dash-controls { margin-left: 0; width: 100%; display: flex; flex-wrap: wrap; gap: 0.45rem; }
   .uz-dash-controls .uz-select { flex: 1 1 7.5rem; max-width: none; }
   .uz-dash-controls .uz-seg { flex: 0 1 auto; }
+  .uz-dash-controls .uz-select select { min-height: 44px; }
   .uz-dash-controls .uz-range { flex: 1 1 100%; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .uz-dash-controls .uz-range button { padding-inline: 0 !important; font-size: 0.72rem !important; letter-spacing: -0.02em; text-overflow: clip; }
   .uz-dash .uz-panel-head > .btn { align-self: flex-start; }
@@ -923,8 +928,8 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 }
 
 @container page (max-width: 24rem) {
-  /* Stacked filters would cover the plot at large text sizes. */
-  .uz-dash-bar { position: static; box-shadow: none; }
+  .uz-dash-controls:has([data-usage-user]) .uz-select { flex-basis: 100%; }
+  .uz-req-panel [data-req-filter] { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
   .uz-dash .uz-kpi { padding: 0.7rem 0.75rem; }
   .uz-dash .uz-kpi-top { font-size: 0.68rem; gap: 0.25rem; }
   .uz-dash .uz-pill { padding: 0.06rem 0.32rem; font-size: 0.66rem; }

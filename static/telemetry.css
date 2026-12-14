@@ -408,6 +408,8 @@ button.tm-cell.is-on { box-shadow: inset 0 0 0 1.5px var(--brass); }
 .tm-dash.is-loading .tm-kpis { opacity: 0.55; }
 
 /* —— By available width —— */
+.tm-dash .uz-panel-head:has([data-dims]) { flex-wrap: wrap; }
+.tm-dash .uz-panel-head [data-dims] { flex-wrap: wrap; height: auto; }
 @container page (max-width: 52rem) {
   .tm-pair { grid-template-columns: minmax(0, 1fr); }
   .tm-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }

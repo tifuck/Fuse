@@ -24,9 +24,9 @@
     <tr>
       <th scope="row">{{ pool_labels[kind] }}</th>
       <td class="num">{{ pool_counts[kind] }}</td>
-      <td><label class="check"><input type="checkbox" name="{{ kind }}_pool_shared" value="1"{% if policy.pool_shared %} checked{% endif %}><span class="visually-hidden">Share {{ pool_labels[kind] }} linked accounts across users</span></label></td>
-      <td><label class="check"><input type="checkbox" name="{{ kind }}_open_access" value="1"{% if policy.open_access %} checked{% endif %}><span class="visually-hidden">Open {{ pool_labels[kind] }} to everyone</span></label></td>
-      <td><label class="check"><input type="checkbox" name="{{ kind }}_allow_platform" value="1"{% if policy.allow_platform %} checked{% endif %}><span class="visually-hidden">Let {{ pool_labels[kind] }} owners share with everyone on Fuse</span></label></td>
+      <td><label class="check"><input type="checkbox" name="{{ kind }}_pool_shared" value="1"{% if policy.pool_shared %} checked{% endif %}><span class="visually-hidden">Share {{ pool_labels[kind] }} linked accounts across users</span><span aria-hidden="true">Shared</span></label></td>
+      <td><label class="check"><input type="checkbox" name="{{ kind }}_open_access" value="1"{% if policy.open_access %} checked{% endif %}><span class="visually-hidden">Open {{ pool_labels[kind] }} to everyone</span><span aria-hidden="true">Open</span></label></td>
+      <td><label class="check"><input type="checkbox" name="{{ kind }}_allow_platform" value="1"{% if policy.allow_platform %} checked{% endif %}><span class="visually-hidden">Let {{ pool_labels[kind] }} owners share with everyone on Fuse</span><span aria-hidden="true">Everyone</span></label></td>
     </tr>
     {% endfor %}
     </tbody>
