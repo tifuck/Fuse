@@ -84,12 +84,17 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-history-item .more { width: 1.5rem !important; height: 1.5rem !important; margin-right: 0.15rem; border: 0 !important; border-radius: var(--tl-r-in) !important; background: none !important; color: var(--mute); }
   & .chat-history-item .more:focus-visible, & .user-dock-btn:focus-visible { outline: 2px solid var(--tl-ac) !important; outline-offset: -2px !important; }
   & .chat-history-item .more:is(:hover, [aria-expanded="true"]) { background: var(--tl-on) !important; color: var(--mist); }
-  & .chat-history-footer { padding: 0.35rem 0.5rem !important; border-top: 1px solid var(--line) !important; }
+  & .chat-history-footer { padding: 0.35rem 0.5rem !important; border-top: 0 !important; }
   & .chat-history-foot { min-height: var(--tl-row) !important; border: 0 !important; border-radius: var(--tl-r) !important; background: none !important; color: var(--mute); font-size: var(--tl-fs) !important; }
   & .chat-history-foot:hover, & .chat-history-foot[aria-pressed="true"] { background: var(--tl-soft) !important; color: var(--mist); }
   & .user-dock-btn { height: var(--tl-row) !important; padding: 0 0.5rem !important; border: 0 !important; border-radius: var(--tl-r) !important; background: none !important; font-size: var(--tl-fs) !important; }
   & .user-dock-btn:hover, & .user-dock-btn[aria-expanded="true"] { background: var(--tl-soft) !important; }
   & .user-dock-avatar { border-radius: var(--tl-r-in) !important; }
+}
+/* No rule above the account row beside the prompt: the prompt grows as it
+   wraps, and two rules would miss. A phone's full-screen list keeps it. */
+@media (max-width: 800px) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-history-footer { border-top: 1px solid var(--line) !important; }
 }
 
 /* ---- menus and popovers: one style, in .chat or over it ---- */
