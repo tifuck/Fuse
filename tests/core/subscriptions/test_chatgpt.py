@@ -84,8 +84,9 @@ def test_a_chat_body_becomes_a_codex_responses_request(pool, monkeypatch):
     payload = json.loads(request.content)
     assert (payload["model"], payload["service_tier"], payload["store"]) == ("gpt-6.1-sol", "priority", False)
     assert payload["prompt_cache_key"] == "scoped-session"
-    assert payload["instructions"] == "be terse"
+    assert "instructions" not in payload
     assert payload["input"] == [
+        {"role": "developer", "content": [{"type": "input_text", "text": "be terse"}]},
         {"role": "user", "content": [{"type": "input_text", "text": "look"},
                                      {"type": "input_image", "image_url": "data:image/png;base64,AAA", "detail": "low"}]},
         {"type": "function_call", "call_id": "call_1", "name": "grep", "arguments": '{"pattern": "x"}'},
