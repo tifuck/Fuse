@@ -148,6 +148,7 @@ export function createJobs(ctx) {
     }
     if (jobsThread !== tid) {
       jobsThread = tid;
+      jobsRefreshAgain = false;
       S.completedJobs.clear();
       S.jobsRows = [];
       renderJobsList();
@@ -182,7 +183,10 @@ export function createJobs(ctx) {
     } catch {} finally {
       if (jobsRequest === read) {
         jobsRequest = null;
-        if (jobsRefreshAgain) { jobsRefreshAgain = false; refreshJobs({ force: true }); }
+        if (jobsRefreshAgain) {
+          jobsRefreshAgain = false;
+          if (read.tid === S.currentId && read.gen === S.generation) refreshJobs({ force: true });
+        }
       }
     }
   }

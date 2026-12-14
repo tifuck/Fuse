@@ -330,13 +330,13 @@ export function createHostStats() {
   function fit() {
     // The open details card would count toward the card's width.
     if (el.pop && !el.pop.hidden) return;
-    const key = `${card.parentElement.clientWidth}|${[el.cpu, el.ram, el.disk, el.rx, el.tx, el.alias].map((n) => n?.textContent.length).join(",")}`;
+    const space = room();
+    const key = `${card.parentElement.clientWidth}|${Math.round(space)}|${[el.cpu, el.ram, el.disk, el.rx, el.tx, el.alias].map((n) => n?.textContent.length).join(",")}`;
     if (key === fitKey) return;
     fitKey = key;
     const steps = [el.hostSlice, el.netSlice, el.diskSlice].filter(Boolean);
     card.classList.remove("is-squeezed");
     steps.forEach((node) => node.classList.remove("is-dropped"));
-    const space = room();
     for (const node of steps) {
       if (card.scrollWidth <= space) return;
       node.classList.add("is-dropped");
@@ -349,7 +349,10 @@ export function createHostStats() {
   const rowObserver = card && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => { if (!card.hidden) fit(); }) : null;
   function watchRow() {
     rowObserver?.disconnect();
-    if (card.parentElement) rowObserver?.observe(card.parentElement);
+    const row = card.parentElement;
+    if (!row || !rowObserver) return;
+    rowObserver.observe(row);
+    row.querySelectorAll(":scope > [data-box-group]").forEach((group) => rowObserver.observe(group));
   }
 
   function place() {

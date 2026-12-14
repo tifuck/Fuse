@@ -224,6 +224,7 @@ export function createView(ctx) {
     // Clicking the open child again re-reads it.
     if (S.agentsOpen && S.agentViewId === id) { pollAgentView(); return; }
     const gen = ++S.agentsViewGen;
+    S.agentPollAgain = false;
     S.agentLastEventAt = 0;
     S.agentViewId = id;
     net.sendSyncView(id);
@@ -240,7 +241,7 @@ export function createView(ctx) {
     if (S.agentLogEl) S.agentLogEl.scrollTop = 0;
     const errorBox = S.root.querySelector("[data-agent-error]");
     if (errorBox) errorBox.hidden = true;
-    agentLiveUi.setAgentsOpen(true);
+    agentLiveUi.setAgentsOpen(true, { syncView: false });
     agentLiveUi.syncAgentLiveDock();
     try {
       const run = await net.api("/chat/runs/" + encodeURIComponent(id));

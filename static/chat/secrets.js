@@ -91,7 +91,7 @@ export function createSecrets(ctx) {
     close();
     await turns.requestStop().catch((error) => sync.showFailure("Could not stop", error));
     // Stop was called off (it asks first while subagents run): the turn still waits.
-    if (S.activeRun) check(id);
+    if (id === S.currentId && S.activeRun) check(id);
   }
 
   function onClick(event) {
@@ -156,7 +156,7 @@ export function createSecrets(ctx) {
   // Reads what this chat's turn waits on and shows or drops the window to
   // match. An open window keeps its ticks; a turn being stopped gets none.
   async function check(id = S.currentId) {
-    if (!id) return;
+    if (!id || id !== S.currentId) return;
     const ticket = ++asked;
     let items;
     try { items = await offered(id); }

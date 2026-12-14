@@ -419,7 +419,7 @@ export function createLive(ctx) {
     // Open: the selected subagent's transcript takes the main one's place (the
   // caller sets agentViewId first). Closed: back to the main agent. Without a
   // subagent to show, opening just unfolds the tree.
-  function setAgentsOpen(open) {
+  function setAgentsOpen(open, { refresh = true, syncView = true } = {}) {
     if (open && !S.agentViewId) {
       setAgentsFold(true);
       if (!S.agentsRows.length) picker.setHint("No subagents in this chat yet.");
@@ -427,7 +427,7 @@ export function createLive(ctx) {
     }
     const next = Boolean(open);
     if (next === S.agentsOpen) {
-      if (next) { syncAgentsUi(); picker.renderPickerButton(); }
+      if (next) { syncAgentsUi(); picker.renderPickerButton(); context.syncContextMeter(); }
       return;
     }
     S.agentsOpen = next;
@@ -436,19 +436,20 @@ export function createLive(ctx) {
       perms.setPermsOpen(false);
       S.mainScroll = S.thread ? { top: S.thread.scrollTop, stick: S.stickToBottom } : null;
       overlays.overlayPush("agent");
-      view.refreshAgents();
-      net.sendSyncView(S.agentViewId);
+      if (refresh) view.refreshAgents();
+      if (syncView) net.sendSyncView(S.agentViewId);
       if (S.agentRun) view.pollAgentView();
     } else {
       S.agentsViewGen += 1;
+      S.agentPollAgain = false;
       // Progress for a hidden view is discarded; stop the server streaming it.
-      net.sendSyncView("");
+      if (syncView) net.sendSyncView("");
       S.agentViewId = "";
       S.agentRun = null;
       S.agentMsgState = null;
       S.agentViewFailCount = 0;
       overlays.overlayDrop("agent");
-      view.refreshAgents();
+      if (refresh) view.refreshAgents();
     }
     syncAgentsUi();
     syncAgentLiveDock();
@@ -476,22 +477,25 @@ export function createLive(ctx) {
   function resetAgents(load = true) {
     // A new thread keeps its own scroll, not the one saved for the old thread.
     S.mainScroll = null;
-    if (S.agentsOpen) setAgentsOpen(false);
     S.agentsViewGen += 1;
     S.agentLifecycle.clear();
     S.agentLifecycleEpoch += 1;
     S.agentsRefreshAgain = false;
+    S.agentPollAgain = false;
     S.agentsRows = [];
     S.agentsLoadedFor = "";
     S.agentsFold = null;
     S.jobsRows = [];
     S.completedJobs.clear();
+    if (S.agentsOpen) setAgentsOpen(false, { refresh: false });
+    else {
+      net.sendSyncView("");
+      S.agentViewId = "";
+      S.agentRun = null;
+      S.agentMsgState = null;
+      S.agentViewFailCount = 0;
+    }
     jobs.renderJobsList();
-    net.sendSyncView("");
-    S.agentViewId = "";
-    S.agentRun = null;
-    S.agentMsgState = null;
-    S.agentViewFailCount = 0;
     S.agentsFailCount = 0;
     syncAgentsUi();
     if (load) view.refreshAgents();

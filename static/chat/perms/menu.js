@@ -185,6 +185,8 @@ export function createMenu(ctx) {
       '<div class="chat-perms-foot"><div class="chat-perms-mode"><p class="chat-perms-mode-label" aria-hidden="true">Mode</p><div class="chat-perms-modes" data-perms-modes role="radiogroup" aria-label="Permission mode" aria-describedby="chat-perms-hint">' +
       PERMS_MODES.map((m) => `<button type="button" role="radio" aria-checked="false" data-perms-mode="${m.id}">${m.label}</button>`).join("") +
       '</div></div><p class="chat-perms-hint" id="chat-perms-hint" data-perms-hint></p></div>';
+    const search = menu.querySelector("[data-perms-search]");
+    if (search) search.value = permsFilter;
     bindPermsMenu(menu);
     // Phones get the model picker's full-screen sheet, portaled to the chat
     // root for the same reason (composer ancestors would contain it).
@@ -293,14 +295,14 @@ export function createMenu(ctx) {
     if (!permsMenuEl) renderPermsMenu();
     const read = ++permsRead;
     // A mode pick saving now or made meanwhile: the answer's mode may predate it.
-    const mode = modeSaving ? -1 : modeSeq;
+    const mode = modeSavingFor(id) ? -1 : modeSeq;
     try {
       const data = await net.api(`/chat/threads/${encodeURIComponent(id)}/permissions`);
       // Another chat opened meanwhile: its mode and pending asks are its own.
       if (id !== S.currentId || read !== permsRead) return;
       threadPermData = data;
       threadPermFor = id;
-      if (mode === modeSeq && !modeSaving) {
+      if (mode === modeSeq && !modeSavingFor(id)) {
         S.threadBypass = Boolean(threadPermData.bypass);
         S.threadAuto = Boolean(threadPermData.auto);
       }
@@ -319,8 +321,9 @@ export function createMenu(ctx) {
 
     // Picks made while an earlier one is still saving; only the newest shows.
     let modeSeq = 0;
-    // Mode writes not answered yet.
-    let modeSaving = 0;
+    // Mode writes not answered yet, per thread id.
+    const modeSaving = new Map();
+    const modeSavingFor = (id) => modeSaving.get(id) || 0;
 
   // The owner of the server the chat's model runs on, when another user
   // shares it (chat_config families[].shared_by); "" otherwise.
@@ -402,9 +405,13 @@ export function createMenu(ctx) {
       return data;
     });
     S.saveChain = task.catch(() => {});
-    modeSaving += 1;
+    modeSaving.set(id, modeSavingFor(id) + 1);
     try {
-      const data = await task.finally(() => { modeSaving -= 1; });
+      const data = await task.finally(() => {
+        const left = modeSavingFor(id) - 1;
+        if (left > 0) modeSaving.set(id, left);
+        else modeSaving.delete(id);
+      });
       // Another chat opened meanwhile, or a newer pick is still saving: this
       // answer's mode is not the one to show.
       if (id !== S.currentId || seq !== modeSeq) return;
@@ -417,10 +424,12 @@ export function createMenu(ctx) {
     } catch (error) {
       // Show what the server kept: the mode before this pick may never have
       // been saved either.
-      if (id === S.currentId && seq === modeSeq) refreshPerms();
-      sync.showFailure("Could not change permission mode", error);
+      if (id === S.currentId) {
+        if (seq === modeSeq) refreshPerms();
+        sync.showFailure("Could not change permission mode", error);
+      }
     }
-    queue.syncPermChip();
+    if (id === S.currentId) queue.syncPermChip();
   }
 
   return {
