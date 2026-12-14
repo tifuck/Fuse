@@ -29,7 +29,7 @@ function foldInPlace(li, part, open, apply, settle) {
     // Register first: the fold it interrupts must not flush a held repaint in between.
     if (owner) deps.toolMotions.set(owner, (deps.toolMotions.get(owner) || 0) + 1);
     prev?.cancel();
-    const run = { y: prev ? prev.y : li.getBoundingClientRect().top, full: prev?.full || 0, sizes: null, held: true };
+    const run = { y: prev ? prev.y : li.getBoundingClientRect().top, full: prev?.full || 0, open, sizes: null, held: true };
     li._tlFold = run;
     // Following the bottom keeps the end in view already; a turn gone from
     // the page (another chat opened mid-fold) holds no place.

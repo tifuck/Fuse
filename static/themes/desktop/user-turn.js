@@ -18,7 +18,8 @@ function renderAutoSteps(msg) {
       event.preventDefault();
       // A one-line call opens its body under the line, as in a reply.
       const hang = li.classList.contains("is-console-call") && li.querySelector(":scope > .chat-step-main .chat-console-hang");
-      const open = hang ? !li.classList.contains("is-console-expanded") : !reveal.classList.contains("is-open");
+      const open = li._dkFold ? !li._dkFold.open
+        : hang ? !li.classList.contains("is-console-expanded") : !reveal.classList.contains("is-open");
       if (hang) {
         deps.foldInPlace(li, hang, open, () => {
           if (open) hang.classList.add("is-expanded");

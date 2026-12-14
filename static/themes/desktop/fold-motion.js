@@ -44,7 +44,7 @@ function foldInPlace(li, part, open, apply, settle) {
     // under it cannot creep however fast it is clicked.
     const anchor = prev?.anchor?.isConnected ? prev.anchor : box && nextBelow(li, box);
     const run = { anchor, y: prev?.anchor === anchor && anchor ? prev.y : anchor?.getBoundingClientRect().top,
-      gap: prev && !anchor ? prev.gap : box ? box.scrollHeight - box.scrollTop : 0, sizes: null, held: true };
+      gap: prev && !anchor ? prev.gap : box ? box.scrollHeight - box.scrollTop : 0, open, sizes: null, held: true };
     li._dkFold = run;
     const head = li.querySelector(":scope > .chat-step-main > .chat-step-head") || li;
     // Following the bottom already keeps the end where it is; pinning too

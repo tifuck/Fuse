@@ -10,7 +10,8 @@ function makeState(ctx, k) {
 }
 
 // —— Runner ——
-const run = { kind: "", canvas: null, ctx: null, raf: 0, timer: 0, last: 0, acc: 0, t: 0, state: null, listening: false, shown: true, w: 0, h: 0, dpr: 0, starting: 0, reveal: null };
+const run = { kind: "", engine: null, canvas: null, ctx: null, raf: 0, timer: 0, last: 0, acc: 0, t: 0, state: null, listening: false, shown: true, w: 0, h: 0, dpr: 0, starting: 0, reveal: null };
+let startSeq = 0;
 // The timer wakes this much before a scene frame is due, so the display
 // frame that follows it is the one that draws.
 const EARLY = 0.004;
@@ -98,8 +99,10 @@ function start() {
   stop();
   const engine = SCENES[run.kind];
   if (!engine || !run.canvas) return;
+  run.engine = engine;
   run.state = null;
-  const id = ++run.starting;
+  const id = ++startSeq;
+  run.starting = id;
   const { kind, canvas } = run;
   const s = makeState(run.ctx, 1);
   s.bake = [];
@@ -263,7 +266,7 @@ function paintPreview(el) {
 function hoverFrame(now) {
   hover.raf = 0;
   const entry = hover.el && previews.get(hover.el);
-  if (!entry) return;
+  if (!entry || document.hidden) return;
   if (hover.el.checkVisibility?.() === false) {
     hover.el = null;
     return;
@@ -285,19 +288,30 @@ function hoverFrame(now) {
   }, (budget - hover.acc - EARLY) * 1000);
 }
 
-function hoverPreview(el) {
-  if (hover.el === el) return;
+function stopHover() {
   cancelAnimationFrame(hover.raf);
   clearTimeout(hover.timer);
   hover.raf = 0;
   hover.timer = 0;
-  hover.el = el;
   hover.last = 0;
   hover.acc = 0;
-  if (el && previews.has(el) && !reduce.matches) hover.raf = requestAnimationFrame(hoverFrame);
+}
+
+function hoverPreview(el) {
+  if (hover.el === el) return;
+  stopHover();
+  hover.el = el;
+  if (el && previews.has(el) && !reduce.matches && !document.hidden) hover.raf = requestAnimationFrame(hoverFrame);
 }
 
 export function scanPreviews(root = document) {
+  for (const el of previews.keys()) {
+    if (!el.isConnected) {
+      if (hover.el === el) hoverPreview(null);
+      previews.delete(el);
+      observer?.unobserve(el);
+    }
+  }
   const els = root.querySelectorAll?.(".chat-backdrop-preview[data-kind]") || [];
   if (!observer && typeof ResizeObserver === "function" && typeof IntersectionObserver === "function") {
     // A card's scene loads when the card first comes into view; from then on
@@ -324,6 +338,12 @@ export function scanPreviews(root = document) {
     // Out of the window: no pointerover follows.
     document.addEventListener("pointerout", (event) => {
       if (!event.relatedTarget) hoverPreview(null);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stopHover();
+      else if (hover.el && hover.el.isConnected && previews.has(hover.el) && !reduce.matches && !hover.raf && !hover.timer) {
+        hover.raf = requestAnimationFrame(hoverFrame);
+      }
     });
   }
   for (const el of els) {
@@ -389,7 +409,7 @@ export function sync(scene, kind) {
   inkKey = key;
   const canvas = scene && scene.querySelector("canvas[data-chat-scene-fx]");
   const animated = Boolean(canvas && !scene.hidden && hasScene(kind));
-  const same = animated && (run.state || run.starting) && run.kind === kind && run.canvas === canvas;
+  const same = animated && (run.state || run.starting) && run.kind === kind && run.engine === SCENES[kind] && run.canvas === canvas;
   // A custom backdrop is a frame, not a canvas scene: one of the two runs.
   const custom = Boolean(scene && !scene.hidden && isCustom(kind));
   syncFrame(scene, custom ? kind : "");
@@ -401,6 +421,7 @@ export function sync(scene, kind) {
     dress();
     stop();
     run.kind = kind || "";
+    run.engine = null;
     run.state = null;
     run.starting = 0;
     if (canvas) canvas.hidden = true;
@@ -409,6 +430,7 @@ export function sync(scene, kind) {
   listen();
   if (same) return;
   stop();
+  run.engine = null;
   run.state = null;
   run.starting = 0;
   if (run.canvas !== canvas) {

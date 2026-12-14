@@ -523,13 +523,17 @@
     // first opened.
     const menu = document.querySelector("[data-view-menu]");
     if (menu) {
-      const loadOnOpen = new MutationObserver(() => {
-        if (menu.hidden) return;
+      if (!menu.hidden) {
         ensurePreviewFonts();
-        if (!galleries) syncUi();
-        loadOnOpen.disconnect();
-      });
-      loadOnOpen.observe(menu, { attributes: true, attributeFilter: ["hidden"] });
+      } else {
+        const loadOnOpen = new MutationObserver(() => {
+          if (menu.hidden) return;
+          ensurePreviewFonts();
+          if (!galleries) syncUi();
+          loadOnOpen.disconnect();
+        });
+        loadOnOpen.observe(menu, { attributes: true, attributeFilter: ["hidden"] });
+      }
     }
     document.querySelectorAll("[data-composer-pref]").forEach((el) => {
       el.addEventListener("change", () => {

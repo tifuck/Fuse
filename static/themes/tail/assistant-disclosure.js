@@ -41,7 +41,7 @@ function renderAssistant(msg, live) {
       if (!summaryBtn || summaryBtn.tagName !== "BUTTON") return;
       const activityEl = summaryBtn.closest("[data-activity]");
       if (activityEl.classList.contains("is-waiting") || activityEl.classList.contains("is-bare")) return;
-      const open = !activityEl.classList.contains("is-open");
+      const open = activityEl._tlFold ? !activityEl._tlFold.open : !activityEl.classList.contains("is-open");
       deps.disclosureFollow(activityEl, open);
       deps.foldInPlace(activityEl, activityEl.querySelector(":scope > .chat-activity-panel"), open, () => activityEl.classList.toggle("is-open", open));
       summaryBtn.setAttribute("aria-expanded", String(open));
@@ -96,8 +96,10 @@ function renderAssistant(msg, live) {
       const thinkingSize = event.target.closest("[data-think-size]");
       if (thinkingSize) {
         const li = thinkingSize.closest("[data-step]");
+        const open = li._tlFold ? !li._tlFold.open : li.dataset.thinkMode !== "expanded";
+        if (open && li._tlFold && !li._tlFold.open) li._tlFold.cancel();
         msg.stepOpen ||= {};
-        msg.stepOpen[li.dataset.step] = li.dataset.thinkMode !== "expanded";
+        msg.stepOpen[li.dataset.step] = open;
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         peek._thinking.follow = true;
@@ -167,7 +169,8 @@ function renderAssistant(msg, live) {
       if (!reveal && !isThink && !isConsoleCall && !isConsoleGroup) return;
       if (isThink && li.dataset.thinkMode !== "collapsed" && String(window.getSelection() || "").trim()) return;
       event.preventDefault();
-      const open = isThink
+      const open = li._tlFold ? !li._tlFold.open
+        : isThink
         ? ((li.dataset.thinkMode !== "expanded"))
         : isConsoleCall
           ? !hang?.classList.contains("is-expanded")
@@ -197,6 +200,7 @@ function renderAssistant(msg, live) {
         consoleGroupOpenKeys(li, msg).forEach((key) => { msg.stepOpen[key] = open; });
       }
       if (isThink) {
+        if (open && li._tlFold && !li._tlFold.open) li._tlFold.cancel();
         // A live thought opens in place so a pinned transcript stays on its last line.
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");

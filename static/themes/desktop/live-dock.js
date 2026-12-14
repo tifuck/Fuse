@@ -91,11 +91,11 @@ function swapLabel(el, verb, cmd, text, arg) {
     const landed = [verb, ...(cmd.hidden ? [] : [cmd])].map((node) =>
       node.animate([coming, shown], { duration: SWAP_IN_MS, delay: 40, easing: SWAP_EASE, fill: "backwards" }));
     run.anims.push(...landed);
-    landed[0].finished.then(() => {
+    landed[0].finished.catch(() => {}).finally(() => {
       if (verb._swap !== run) return;
       run.ghost.remove();
       verb._swap = null;
-    }, () => {});
+    });
   }
 
 // The live pane. Opened, the status line heads a card with what that line
@@ -623,6 +623,20 @@ function followLiveDockSlide(ms = liveDockMotionMs()) {
 
 function hideLiveDock() {
     if (!deps.liveDock) return;
+    const verb = deps.liveDockLabel?.querySelector(":scope > .chat-status-verb") || deps.liveDock.querySelector(".chat-status-verb");
+    const swap = verb?._swap;
+    if (swap) {
+      verb._swap = null;
+      swap.anims.forEach((a) => a.cancel());
+      swap.ghost.remove();
+    }
+    const pane = deps.liveDock._pane;
+    if (pane?.item) {
+      pane.item._fit?.disconnect();
+      pane.item.remove();
+      pane.item = null;
+      pane.key = "";
+    }
     deps.liveDock.hidden = true;
     deps.liveDock.setAttribute("aria-hidden", "true");
     deps.syncLatest();
