@@ -246,26 +246,27 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errline { background: color-mix(in srgb, var(--fault) 14%, transparent); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote .chat-console-nbody { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote.is-quiet .chat-console-nbody { color: var(--mute); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only):has(> .chat-console-codeend) {
   display: flex;
   align-items: baseline;
   min-width: 0;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codesum {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang .chat-console-codesum {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang .chat-console-codeend {
   flex: 0 0 auto;
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend > .chat-console-dim {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang .chat-console-codeend > .chat-console-dim {
   white-space: pre;
 }
 /* Phones: a script's own error takes the line under its source's "N lines of
@@ -297,7 +298,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-cmdline { padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--console-row, 1.25rem); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-cmdpr { display: inline-block; width: 2ch; text-indent: 0; }
 /* An opened call in the tree is not the row opening its own body: the └ line stays. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-codetree) > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only) { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-codetree) > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only):not(:has(> .chat-console-codeend)) { display: block; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main { display: block; min-width: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head { display: block; min-height: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle {
