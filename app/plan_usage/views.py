@@ -16,7 +16,7 @@ import math
 import time
 
 from .. import accounts, db
-from . import catalog, fetch, reports
+from . import catalog, changes, fetch, reports
 from .cycles import iso, ts
 from .windows import same_plan
 
@@ -29,6 +29,8 @@ _DONOR_FIELDS = ("mix", "spread", "pct_measured", "cycles")
 
 
 def window_label(k: str) -> str:
+    if k.startswith("m:seven_day_"):
+        return k.removeprefix("m:seven_day_").replace("_", " ").capitalize() + " weekly"
     if k.startswith("m:"):
         return k[2:].replace("_", " ").capitalize()
     head, _, tail = k.rpartition(":")
@@ -55,6 +57,8 @@ def capacity(cycles: list) -> dict | None:
     def per100(field: str) -> int:
         return round(sum(int(c[field] or 0) for c in good) * 100 / pct)
 
+    lows = [round(sum(c[k] for k in ("tok_in", "tok_cache_read", "tok_cache_write", "tok_out")) * 100 / c["pct_clean"])
+            for c in good if c["pct_clean"] >= 20 and not c["unmetered"] and not c["offsite_pct"]]
     each = sorted(c["cost_clean"] * 100 / c["pct_clean"] for c in good)
     metered = [c for c in good if c["used_clean"] is not None]
     metered_pct = sum(c["pct_clean"] for c in metered)
@@ -64,12 +68,13 @@ def capacity(cycles: list) -> dict | None:
             mix[model] = mix.get(model, 0) + int(micros)
     return {
         "usd": _usd(per100("cost_clean")),
+        "min_tokens": min(lows) if len(lows) >= 2 else None,
         "tokens": {"input": per100("tok_in"), "cache_read": per100("tok_cache_read"),
                    "cache_write": per100("tok_cache_write"), "output": per100("tok_out")},
         "units": round(sum(c["used_clean"] for c in metered) * 100 / metered_pct, 1) if metered_pct else None,
         "pct_measured": round(pct, 1),
         "cycles": len(good),
-        "confidence": "high" if pct >= 150 else "medium" if pct >= 20 else "low",
+        "confidence": "high" if pct >= 150 and each[-1] <= 1.5 * each[0] else "medium" if pct >= 20 else "low",
         "spread": [_usd(each[len(each) // 4]), _usd(each[(3 * len(each)) // 4])] if len(each) >= 4 else None,
         "mix": mix,
     }
@@ -93,20 +98,39 @@ def by_window(caps: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
-def _possible(windows: dict[str, dict], spans: dict[str, int]) -> tuple[int | None, dict | None]:
+def _spans(cycles: list) -> dict[str, float]:
+    """Normalize by the quota fraction observed in each cycle. Calendar
+    months differ in length, even on a single plan."""
+    seconds, moved = {}, {}
+    for c in cycles:
+        if not c["span"] or c["pct_clean"] < MIN_CLEAN_PCT:
+            continue
+        k = c["k"]
+        seconds[k] = seconds.get(k, 0) + c["span"] * c["pct_clean"]
+        moved[k] = moved.get(k, 0) + c["pct_clean"]
+    return {k: round(s / moved[k], 3) for k, s in seconds.items()}
+
+
+def _possible(windows: dict[str, dict], spans: dict[str, float]) -> tuple[int | None, dict | None]:
     """Monthly API-equivalent value (USD micros) and tokens at full use: per
-    metered group, the tightest long window (a week or more), summed over
-    groups."""
+    metered group with a weekly or longer limit, take the tightest
+    measured fixed window. Sum only independent groups."""
     groups: dict[str, tuple[int, dict]] = {}
+    anchored = set()
     for k, cap in windows.items():
         span = spans.get(k) or 0
-        if cap is None or k.startswith("m:") or span < 7 * 86400 or cap.get("rolling"):
+        if cap is None or k.startswith("m:") or not span or cap.get("rolling"):
             continue
         group = k.rpartition(":")[0]
+        if span >= 7 * 86400:
+            anchored.add(group)
         resets = MONTH / span
         value = round(cap["usd"] * 1e6 * resets)
         if group not in groups or value < groups[group][0]:
             groups[group] = (value, {name: round(n * resets) for name, n in cap["tokens"].items()})
+    # A short window alone cannot establish a monthly allowance, but it can
+    # put a lower ceiling on a measured long window in the same group.
+    groups = {k: v for k, v in groups.items() if k in anchored}
     if not groups:
         return None, None
     tokens: dict[str, int] = {}
@@ -146,7 +170,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     account_plans = {int(r["credential_id"]): r for r in db.fetchall(
         f"SELECT * FROM credential_plans WHERE ended_at IS NULL AND credential_id IN ({marks})", tuple(ids))}
     realized = {int(r["credential_id"]): r for r in db.fetchall(
-        f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost, MIN(created_at) AS first FROM usage_events
+        f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost, MIN(created_at) AS first,
+                   SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced FROM usage_events
             WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, since))}
     owners = {}
     if is_admin:
@@ -157,13 +182,10 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
 
     by_account: dict[int, list] = {}
     by_tier: dict[int, list] = {}
-    spans: dict[str, int] = {}
     for c in cycles:
-        if c["span"]:
-            spans[c["k"]] = int(c["span"])
         if c["credential_id"] is not None:
             by_account.setdefault(int(c["credential_id"]), []).append(c)
-        if c["plan_id"] is not None:
+        if c["plan_id"] in plans and plans[c["plan_id"]]["provider"] == c["provider"]:
             by_tier.setdefault(int(c["plan_id"]), []).append(c)
 
     out_accounts = []
@@ -184,12 +206,15 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         account_plan = account_plans.get(cid)
         # Capacity is the current plan's: cycles from before an upgrade belong to the old tier.
         detected = account_plan["detected"] if account_plan is not None else ""
+        own_cycles = [c for c in own_cycles if same_plan(c["plan"], detected)
+                      and (account_plan is None or c["plan_id"] == account_plan["plan_id"])]
+        spans = _spans(own_cycles)
         keys = list(dict.fromkeys([*current, *(c["k"] for c in own_cycles)]))
         caps = {}
         windows = []
         for k in keys:
             mine = [c for c in own_cycles if c["k"] == k]
-            cap = capacity([c for c in mine if same_plan(c["plan"], detected)])
+            cap = capacity(mine)
             rolling = any(c["rolling"] for c in mine)
             if cap is not None:
                 caps[k] = {**cap, "rolling": rolling}
@@ -217,6 +242,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "provider_label": PROVIDER_LABELS.get(row["type"], row["type"]),
             "disabled": bool(row["disabled"]),
             "read_at": latest["taken_at"] if latest else None,
+            "changes": [{**e, "label": window_label(e["k"])} for e in changes.history(cid)],
             "plan": {
                 "plan_id": int(plan["id"]) if plan else None,
                 "label": plan["label"] if plan else None,
@@ -232,6 +258,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "fuse_only": bool(account_plan["fuse_only"]) if account_plan is not None else False,
             "windows": windows,
             "month": {
+                "unpriced": int(use["unpriced"]) if use else 0,
                 "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
                 "value_per_dollar": _ratio(possible, cost), "realized_month_usd": _usd(used_month),
                 "realized_per_dollar": _ratio(used_month, cost), "utilization": _ratio(used_month, possible),
@@ -252,13 +279,15 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             if cap is not None:
                 caps[k] = {**cap, "rolling": any(c["rolling"] for c in mine)}
         cost = catalog.monthly_cost(None, plan)
+        spans = _spans(tier_cycles)
         possible, possible_tokens = _possible(caps, spans)
         tiers.append({
             "plan_id": plan_id, "provider": plan["provider"], "provider_label": PROVIDER_LABELS.get(plan["provider"], plan["provider"]),
             "tier": plan["tier"], "label": plan["label"],
+            "inferred": plan["origin"] == "seed" and plan["provider"] == "chatgpt" and plan["tier"].startswith("pro_"),
             "monthly_usd": _usd(cost), "confirmed": bool(plan["confirmed"]),
             "accounts": len({c["credential_id"] for c in tier_cycles if c["credential_id"] is not None}),
-            "windows": {k: {**cap, "label": window_label(k)} for k, cap in caps.items()},
+            "windows": {k: {**cap, "label": window_label(k), "span": spans.get(k)} for k, cap in caps.items()},
             "by_window": by_window(caps),
             "possible_usd": _usd(possible), "possible_tokens": possible_tokens, "value_per_dollar": _ratio(possible, cost),
             "published": catalog.published(plan),
@@ -283,7 +312,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         "totals": {
             "cost_usd": round(cost_all, 2),
             "realized_usd": round(sum(a["month"]["realized_usd"] or 0 for a in out_accounts), 2),
-            "possible_usd": round(sum(a["month"]["possible_usd"] for a in both), 2),
+            "possible_usd": round(sum(a["month"]["possible_usd"] for a in measured), 2),
             "value_per_dollar": _ratio(sum(a["month"]["possible_usd"] for a in both),
                                        sum(a["month"]["cost_usd"] for a in both)),
             "realized_per_dollar": _ratio(sum(a["month"]["realized_month_usd"] for a in priced), cost_all),
@@ -330,7 +359,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
             "k": c["k"], "label": window_label(c["k"]), "start": c["start_at"], "end": c["end_at"],
             "closed": bool(c["closed"]), "rolling": bool(c["rolling"]), "clean": bool(c["clean"]),
             "pct": c["pct_total"], "cost_usd": _usd(c["cost_total"]),
-            "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] else None,
+            "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] >= MIN_CLEAN_PCT else None,
             "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
             "peak_share": c["peak_share"], "plan": c["plan"], "start_kind": c["start_kind"],
         } for c in cycles],

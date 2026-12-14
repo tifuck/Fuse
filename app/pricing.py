@@ -1030,7 +1030,7 @@ def auto_price(catalog: dict | None = None, *, since_days: int | None = 30) -> l
     used = db.fetchall(
         f"""SELECT DISTINCT source_type, model FROM usage_events
             WHERE created_at >= ? AND source_type IN ({marks}) AND pricing_known=0
-              AND reported_cost_micros IS NULL AND model != ''""",
+              AND (reported_cost_micros IS NULL OR credential_id IS NOT NULL) AND model != ''""",
         (since, *_AUTO_PROVIDERS),
     )
     rows = db.fetchall("SELECT * FROM model_prices")

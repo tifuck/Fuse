@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 
 from .. import db
-from .windows import same_plan
+from .windows import num, same_plan
 
 # Monthly list prices in USD, checked against the providers' pricing pages
 # on 2026-12-12. Cursor's Pro/Pro+/Ultra and SuperGrok Lite/SuperGrok/Heavy
@@ -117,17 +117,23 @@ def published(row) -> dict:
         data = json.loads(row["published"] or "{}")
     except ValueError:
         return {}
-    return {str(k): float(v) for k, v in data.items() if isinstance(v, (int, float)) and v > 0} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: n for k, v in data.items() if isinstance(v, (int, float)) and (n := num(v)) is not None and n > 0}
 
 
 def match(conn, provider: str, detected: str) -> int | None:
     """The catalog tier a reported plan name maps to, or None."""
     if not detected:
         return None
-    for row in conn.execute("SELECT id, tier, aliases FROM sub_plans WHERE provider=? ORDER BY id", (provider,)).fetchall():
-        if detected == row["tier"] or detected in aliases(row):
+    matches = []
+    for row in conn.execute("SELECT id, tier, aliases FROM sub_plans WHERE provider=?", (provider,)).fetchall():
+        if detected == row["tier"]:
             return int(row["id"])
-    return None
+        if detected in aliases(row):
+            matches.append(int(row["id"]))
+    # An alias shared by two tiers needs an owner choice, not the first row.
+    return matches[0] if len(matches) == 1 else None
 
 
 def _open(conn, cred_id: int):
@@ -139,29 +145,36 @@ def _open(conn, cred_id: int):
 
 def note_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> None:
     """Keep the account's plan period current with a reading's plan name."""
+    reading_plan(conn, cred_id, provider, detected, now)
+
+
+def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> str:
+    """Update the period and return the most precise known name for this read."""
     current = _open(conn, cred_id)
-    if current is not None and (not detected or current["detected"] == detected):
-        # The catalog may have learnt the name since the period began.
-        plan_id = match(conn, provider, detected) if detected and current["plan_id"] is None else None
-        if plan_id is not None:
-            conn.execute("UPDATE credential_plans SET plan_id=? WHERE id=?", (plan_id, current["id"]))
-        return
-    if current is not None and current["detected"] and (
-            same_plan(current["detected"], detected)
-            or (current["plan_id"] is not None and match(conn, provider, detected) == current["plan_id"])):
-        # A finer name for the same plan ("max" -> "max_20x" once Claude's
-        # tier is read), or another name of its tier ("google ai pro" ->
-        # "g1-pro-tier"): the period goes on, its tier follows unless picked.
-        plan_id = current["plan_id"] if current["confirmed"] else match(conn, provider, detected)
-        conn.execute("UPDATE credential_plans SET detected=?, plan_id=? WHERE id=?", (detected, plan_id, current["id"]))
-        return
+    if current is not None:
+        previous = current["detected"]
+        # Missing profile details are not a downgrade from Max 20x to Max 5x.
+        if not detected or (previous and detected == "max" and same_plan(previous, detected)):
+            detected = previous
+        if previous == detected and (current["confirmed"] or current["plan_id"] is not None):
+            return detected
+    plan_id = match(conn, provider, detected)
+    if current is not None and (same_plan(previous, detected) or (plan_id is not None and plan_id == current["plan_id"])):
+        # First detection, a finer name, or another name of the same tier:
+        # keep owner settings and follow the catalog unless explicitly picked.
+        if current["confirmed"]:
+            plan_id = current["plan_id"]
+        if previous != detected or plan_id != current["plan_id"]:
+            conn.execute("UPDATE credential_plans SET detected=?, plan_id=? WHERE id=?", (detected, plan_id, current["id"]))
+        return detected
     if current is not None:
         conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (now, current["id"]))
     conn.execute(
         """INSERT INTO credential_plans (credential_id, plan_id, detected, fuse_only, started_at)
            VALUES (?,?,?,?,?)""",
-        (cred_id, match(conn, provider, detected), detected, int(current["fuse_only"]) if current is not None else 0, now),
+        (cred_id, plan_id, detected, int(current["fuse_only"]) if current is not None else 0, now),
     )
+    return detected
 
 
 def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, period_months: int | None,
@@ -187,6 +200,11 @@ def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, 
             (plan_id, confirmed, price_micros, period_months if price_micros is not None else None,
              1 if fuse_only else 0, current["id"]),
         )
+        if current["plan_id"] != plan_id:
+            # An owner correction applies to the current period immediately,
+            # including cycles older than the incremental rebuild horizon.
+            conn.execute("UPDATE quota_cycles SET plan_id=? WHERE credential_id=? AND end_at>=?",
+                         (plan_id, cred_id, current["started_at"]))
 
 
 def monthly_cost(account_plan, plan) -> int | None:

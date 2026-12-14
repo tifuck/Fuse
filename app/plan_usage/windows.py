@@ -25,9 +25,11 @@ _NAMED = {
 
 
 def num(value) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if math.isfinite(out) else None
 
@@ -36,7 +38,8 @@ def epoch(value) -> int | None:
     """A reset time as Unix seconds: epoch seconds or ms, or an ISO string."""
     n = num(value)
     if n is not None:
-        return int(n / 1000 if n > 1e12 else n) if n > 0 else None
+        seconds = int(n / 1000 if n >= 1e12 else n)
+        return seconds if 0 < seconds <= 253402300799 else None  # through year 9999
     if not isinstance(value, str) or not value.strip():
         return None
     try:
@@ -46,19 +49,19 @@ def epoch(value) -> int | None:
     return int((when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp())
 
 
-def _slug(text) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")[:40]
+def _slug(text, limit: int = 40) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")[:limit]
 
 
 def _short(seconds) -> str | None:
     s = num(seconds) or 0
-    if s <= 0:
+    if s < 1:
         return None
-    if s < 86400:
-        return f"{max(1, round(s / 3600))}h"
-    if s < 7 * 86400:
-        return f"{round(s / 86400)}d"
-    return "7d" if s < 28 * 86400 else "30d"
+    # Codex's display labels are approximate. A fortnight isn't a week.
+    for unit, suffix in ((86400, "d"), (3600, "h"), (60, "m"), (1, "s")):
+        if not s % unit:
+            return f"{int(s / unit)}{suffix}"
+    return None
 
 
 def _span_key(win: dict) -> str | None:
@@ -69,6 +72,8 @@ def _span_key(win: dict) -> str | None:
         raw = str(win.get(field) or "").strip().lower()
         if raw in _NAMED:
             return _NAMED[raw]
+        if field == "id" and raw.startswith("seven_day_"):
+            return "7d"
     label = str(win.get("label") or win.get("name") or "").lower()
     hours = re.search(r"(\d+)\s*-?\s*h", label)
     if hours:
@@ -125,8 +130,19 @@ def normalize(reading: dict) -> list[dict]:
     for win in reading.get("model_windows") or []:
         if isinstance(win, dict):
             short = _span_key(win)
-            add(win, "m:" + _slug(win.get("id") or win.get("name") or win.get("label")), _span(win, short))
-    if not out and num(reading.get("credit_usage_percent")) is not None:
+            # ChatGPT appends the window label to a name of up to 40 chars.
+            # Keep that suffix even if only one of the limits was returned.
+            name = win.get("id") or win.get("name") or win.get("label")
+            if not win.get("id") and short and win.get("seconds"):
+                model, _, label = str(name or "").rpartition(" ")
+                if model and label.lower() in _NAMED and _NAMED[label.lower()] != short:
+                    name = f"{model} {short}"
+            name = _slug(name, 62)
+            if name:
+                add(win, "m:" + name, _span(win, short))
+    # ChatGPT reports a synthetic 0% summary when it has no rate windows.
+    # Only providers without a window list have a separate plan-wide meter.
+    if not out and "windows" not in reading and num(reading.get("credit_usage_percent")) is not None:
         start, end = epoch(reading.get("period_start")), epoch(reading.get("period_end"))
         span = end - start if start and end and end > start else _span({}, _span_key({"label": reading.get("period_type")}))
         add({"percent": reading["credit_usage_percent"], "resets_at": reading.get("period_end")}, "plan", span)
@@ -139,14 +155,18 @@ def detected_plan(reading: dict) -> str:
     Ultra tiers "Google AI Ultra", so its tier id (g1-ultra-lite-tier,
     g1-ultra-tier) names the plan."""
     plan = str(reading.get("tier_id") or reading.get("plan_type") or reading.get("tier") or "").strip().lower()
-    multiple = re.search(r"max_(\d+)x", str(reading.get("rate_limit_tier") or "").lower())
+    multiple = re.search(r"(?:^|_)max_(\d+)x(?:_|$)", str(reading.get("rate_limit_tier") or "").lower())
     if multiple:
         plan = f"max_{multiple.group(1)}x"
-    return plan[:64]
+    # A provider display name is the profile parser's fallback, not a tier.
+    return "" if plan in ("claude", "antigravity") else plan[:64]
 
 
 def same_plan(a: str, b: str) -> bool:
     """Two reported plan names for one plan: equal, either unknown, or one a
     finer name of the other ("max" then "max_5x"). "pro" then "promax" is an
     upgrade."""
-    return not a or not b or a == b or a.startswith(b + "_") or b.startswith(a + "_")
+    if not a or not b or a == b:
+        return True
+    # An underscore isn't evidence of a refinement (Cursor Pro vs Pro+).
+    return "max" in (a, b) and bool(re.fullmatch(r"max_\d+x", b if a == "max" else a))

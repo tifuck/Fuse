@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timezone
 
 from . import catalog
-from .windows import detected_plan, normalize
+from .windows import detected_plan, epoch, normalize
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +24,22 @@ def _reading(before: dict, after: dict) -> dict | None:
     """The usage read `after` adds over `before`, or None: a new
     billing.fetched_at (stamped only on a successful read), or a new error-free
     plan_usage read (API-key plans)."""
-    new, old = after.get("billing"), before.get("billing")
-    if isinstance(new, dict) and new.get("fetched_at") and not new.get("last_error") and not new.get("windows_stale"):
-        if not isinstance(old, dict) or old.get("fetched_at") != new.get("fetched_at"):
-            return new
-    new, old = after.get("plan_usage"), before.get("plan_usage")
-    if isinstance(new, dict) and new.get("checked_at") and not new.get("last_error"):
-        if not isinstance(old, dict) or old.get("checked_at") != new.get("checked_at"):
-            return new
+    for slot, stamp in (("billing", "fetched_at"), ("plan_usage", "checked_at")):
+        new, old = after.get(slot), before.get(slot)
+        if not isinstance(new, dict) or not new.get(stamp) or new.get("last_error") or new.get("windows_stale"):
+            continue
+        if isinstance(old, dict):
+            if new == old:
+                continue
+            if new[stamp] == old.get(stamp):
+                # Stamps have second precision: Claude's initial profile and
+                # first usage read can share one. Ignore metadata-only writes.
+                if detected_plan(new) == detected_plan(old) and normalize(new) == normalize(old):
+                    continue
+            elif (epoch(new[stamp]) or 0) < (epoch(old.get(stamp)) or 0):
+                # A metadata writer can hand update_extra an older snapshot.
+                continue
+        return new
     return None
 
 
@@ -41,7 +49,7 @@ def _same(old: list, new: list) -> bool:
     by_key = {w.get("k"): w for w in old if isinstance(w, dict)}
     for win in new:
         prev = by_key.get(win["k"])
-        if prev is None or abs((prev.get("pct") or 0) - win["pct"]) > 0.001:
+        if prev is None or any(prev.get(k) != win.get(k) for k in ("pct", "span", "used", "cap")):
             return False
         if (prev.get("reset") is None) != (win["reset"] is None):
             return False
@@ -87,21 +95,25 @@ def _capture(conn, row, before: dict, after: dict) -> None:
     if not windows and not plan:
         return
     cred_id = int(row["id"])
+    provider = _provider(conn, int(row["source_id"]))
+    now = db.now()
+    plan = catalog.reading_plan(conn, cred_id, provider, plan, now)
+    if not windows:
+        return  # A profile alone must not replace the last successful meter read.
     busy = 1 if pool_pick.in_flight(cred_id) else 0
+    invokes = int(row["pool_invokes"] or 0)
     last = conn.execute(
-        "SELECT taken_at, plan, windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
+        "SELECT taken_at, plan, windows, busy, invokes FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
         (cred_id,),
     ).fetchone()
-    if last and not busy and last["plan"] == plan and _age(last["taken_at"]) < HEARTBEAT:
+    if (last and not busy and not last["busy"] and last["invokes"] == invokes
+            and last["plan"] == plan and _age(last["taken_at"]) < HEARTBEAT):
         try:
             if _same(json.loads(last["windows"] or "[]"), windows):
                 return
         except ValueError:
             pass
-    provider = _provider(conn, int(row["source_id"]))
-    now = db.now()
     conn.execute(
         "INSERT INTO quota_readings (credential_id, provider, taken_at, plan, invokes, busy, windows) VALUES (?,?,?,?,?,?,?)",
-        (cred_id, provider, now, plan, int(row["pool_invokes"] or 0), busy, json.dumps(windows, separators=(",", ":"))),
+        (cred_id, provider, now, plan, invokes, busy, json.dumps(windows, separators=(",", ":"))),
     )
-    catalog.note_plan(conn, cred_id, provider, plan, now)

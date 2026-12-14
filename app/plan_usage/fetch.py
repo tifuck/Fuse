@@ -46,24 +46,49 @@ def _cst_hour(label) -> datetime | None:
         return None
 
 
+def _count(value) -> int | None:
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 20:
+        value = int(value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if type(value) is int and 0 <= value <= 2**63 - 1 else None
+
+
 def parse_zai(chunks: list[tuple[datetime, datetime, dict]]) -> dict | None:
-    """Sum the hourly buckets inside each requested [start, end); None if a
-    reply is not hourly."""
+    """Sum hourly buckets in [start, end). A broken series is not zero usage."""
+    if not chunks:
+        return None
     calls, models = 0, {}
     for start, end, data in chunks:
-        labels = data.get("x_time") or []
+        if not isinstance(data, dict):
+            return None
+        labels, buckets = data.get("x_time"), data.get("modelDataList")
+        if not isinstance(labels, list) or not isinstance(buckets, list):
+            return None
         hours = [_cst_hour(label) for label in labels]
-        if labels and any(h is None for h in hours):
+        if any(h is None or h.minute for h in hours) or len(set(hours)) != len(hours):
             return None
         keep = [i for i, h in enumerate(hours) if start <= h < end]
-        counts = data.get("modelCallCount") or []
-        calls += sum(int(counts[i] or 0) for i in keep if i < len(counts))
-        for model in data.get("modelDataList") or []:
+        if not keep:
+            return None
+
+        def subtotal(series):
+            if not isinstance(series, list) or len(series) != len(hours):
+                return None
+            counts = [_count(series[i]) for i in keep]
+            return None if None in counts else sum(counts)
+
+        count = subtotal(data.get("modelCallCount"))
+        if count is None or (count and not buckets):
+            return None
+        calls += count
+        for model in buckets:
             if not isinstance(model, dict):
-                continue
-            series, name = model.get("tokensUsage") or [], str(model.get("modelName") or "")
-            if name:
-                models[name] = models.get(name, 0) + sum(int(series[i] or 0) for i in keep if i < len(series))
+                return None
+            name, tokens = model.get("modelName"), subtotal(model.get("tokensUsage"))
+            if not isinstance(name, str) or not name.strip() or tokens is None:
+                return None
+            models[name] = models.get(name, 0) + tokens
     return {"totals": {"requests": calls, "tokens": sum(models.values())},
             "models": [{"model": name, "tokens": tokens} for name, tokens in models.items() if tokens]}
 
@@ -86,22 +111,50 @@ async def _zai(row, extra: dict, start: datetime, end: datetime) -> tuple[dict |
                 return None, f"Z.AI answered HTTP {r.status_code}"
             body = r.json()
             data = body.get("data") if isinstance(body, dict) else None
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or not zai._envelope_ok(body) or body.get("error"):
                 return None, "Z.AI sent no usage data"
+            # Missing hours in a closed range would make a partial report permanent.
+            if stop <= datetime.now(timezone.utc):
+                labels = data.get("x_time")
+                if not isinstance(labels, list):
+                    return None, "Z.AI sent no hourly usage"
+                hours = {_cst_hour(label) for label in labels}
+                if any(cursor + timedelta(hours=i) not in hours for i in range((stop - cursor) // timedelta(hours=1))):
+                    return None, "Z.AI sent incomplete hourly usage"
             chunks.append((cursor, stop, data))
             cursor = stop
     parsed = parse_zai(chunks)
     return (parsed, "") if parsed is not None else (None, "Z.AI sent usage in an unexpected shape")
 
 
-def parse_nanogpt(data: dict) -> dict:
-    def figures(bucket) -> dict:
-        bucket = bucket if isinstance(bucket, dict) else {}
-        return {"requests": bucket.get("requests"), "prompt": bucket.get("inputTokens"), "output": bucket.get("outputTokens"),
-                "tokens": bucket.get("totalTokens"), "cost_usd": bucket.get("costUsd")}
+def parse_nanogpt(data: dict) -> dict | None:
+    if not isinstance(data, dict) or data.get("error") or data.get("success") is False:
+        return None
 
-    return {"totals": figures(data.get("totals")),
-            "models": [{"model": b.get("model"), **figures(b)} for b in data.get("byModel") or [] if isinstance(b, dict)]}
+    def figures(bucket):
+        if not isinstance(bucket, dict):
+            return None
+        values = {"requests": bucket.get("requests"), "prompt": bucket.get("inputTokens"), "output": bucket.get("outputTokens"),
+                  "tokens": bucket.get("totalTokens"), "cost_usd": bucket.get("costUsd")}
+        for key, value in values.items():
+            if key != "cost_usd" and value is not None:
+                values[key] = _count(value)
+                if values[key] is None:
+                    return None
+        return values if values["tokens"] is not None else None
+
+    totals, buckets = figures(data.get("totals")), data.get("byModel")
+    if totals is None or not isinstance(buckets, list):
+        return None
+    models = []
+    for bucket in buckets:
+        row = figures(bucket)
+        if row is None or not isinstance(bucket.get("model"), str) or not bucket["model"].strip():
+            return None
+        models.append({"model": bucket["model"], **row})
+    if sum(m["tokens"] for m in models) != totals["tokens"]:
+        return None
+    return {"totals": totals, "models": models}
 
 
 async def _nanogpt(row, extra: dict, start: datetime, end: datetime) -> tuple[dict | None, str]:
@@ -119,7 +172,8 @@ async def _nanogpt(row, extra: dict, start: datetime, end: datetime) -> tuple[di
         error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
         detail = str(error.get("message") or "")[:160]
         return None, f"NanoGPT answered HTTP {r.status_code}" + (f": {detail}" if detail else "")
-    return parse_nanogpt(body), ""
+    parsed = parse_nanogpt(body)
+    return (parsed, "") if parsed is not None else (None, "NanoGPT sent usage in an unexpected shape")
 
 
 ADAPTERS = {"zai": _zai, "nanogpt": _nanogpt}
@@ -144,6 +198,8 @@ async def fetch(cred_id: int, start: str, end: str, *, user_id: int | None = Non
         figures, error = None, "The provider could not be reached."
     if figures is None:
         return None, error
+    if len(figures["models"]) > 1000 or any(len(m["model"]) > 512 for m in figures["models"]):
+        return None, "The provider sent too many models or an oversized model name."
     return reports.save(cred_id, user_id, start, end, figures["totals"], figures["models"], source="api"), ""
 
 
@@ -162,8 +218,10 @@ async def fetch_due() -> None:
         if time.monotonic() < _failed.get(cred_id, 0.0):
             continue
         first = today - timedelta(days=BACKFILL_DAYS)
+        # An on-demand read of today is provisional until the UTC day closes.
         have = {(r["period_start"], r["period_end"]) for r in db.fetchall(
-            "SELECT period_start, period_end FROM provider_reports WHERE credential_id=? AND source='api' AND period_start>=?",
+            "SELECT period_start, period_end FROM provider_reports WHERE credential_id=? AND source='api' AND period_start>=? "
+            "AND created_at>=period_end",
             (cred_id, _day(first)))}
         for back in range(BACKFILL_DAYS, 0, -1):
             day = today - timedelta(days=back)
