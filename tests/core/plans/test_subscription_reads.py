@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 from app import accounts, db
 from app.plan_usage import catalog
-from app.sources import keyed, usage_walk
+from app.sources import chatgpt, keyed, usage_walk
+from tests.core.plans._support import account, read
 from tests.core.usage._support import user
 
 
@@ -25,6 +26,50 @@ def test_reported_names_match_their_tiers(fresh_db):
         tiers = {p: conn.execute("SELECT tier FROM sub_plans WHERE id=?", (catalog.match(conn, p, n),)).fetchone()["tier"]
                  for p, n in (("ollama", "max"), ("nanogpt", "subscription"))}
     assert tiers == {"ollama": "max", "nanogpt": "pro"}
+
+
+def test_api_key_usage_changed_twice_in_a_second_and_failed_read(fresh_db):
+    _, cred = account("opencode_go")
+    for pct, error in [(0, ""), (10, ""), (12, "http 500")]:
+        usage = keyed.parse_usage({"usage": {"rolling": {"percent": pct}}})
+        accounts.update_extra(cred, {"plan_usage": {**usage, "checked_at": "2030-01-01T00:00:00Z", "last_error": error}})
+    rows = db.fetchall("SELECT windows FROM quota_readings WHERE credential_id=? ORDER BY id", (cred,))
+    assert len(rows) == 2 and '"pct":10.0' in rows[-1]["windows"]
+
+
+def test_chatgpt_pro_tiers_remain_separate_across_missing_profile_details(fresh_db):
+    catalog.ensure_seed()
+    _, cred = account("chatgpt")
+    for pct, plan in enumerate(["prolite", "", "pro", "promax"]):
+        read(cred, chatgpt.parse_usage_payload({"plan_type": plan, "rate_limit": {
+            "primary_window": {"limit_window_seconds": 18000, "used_percent": pct}}}))
+    rows = db.fetchall("SELECT plan FROM quota_readings WHERE credential_id=? ORDER BY id", (cred,))
+    assert [r["plan"] for r in rows] == ["prolite", "prolite", "pro", "promax"]
+    tiers = db.fetchall("SELECT s.tier FROM credential_plans p JOIN sub_plans s ON s.id=p.plan_id "
+                        "WHERE p.credential_id=? ORDER BY p.id", (cred,))
+    assert [r["tier"] for r in tiers] == ["pro_100", "pro_200", "pro_500"]
+
+
+def test_pro_plus_is_not_just_a_more_precise_name_for_pro(fresh_db):
+    catalog.ensure_seed()
+    _, cred = account("cursor")
+    for plan in ("pro", "pro_plus"):
+        read(cred, {"plan_type": plan, "period_type": "MONTH", "credit_usage_percent": 10})
+    periods = db.fetchall("SELECT detected FROM credential_plans WHERE credential_id=? ORDER BY id", (cred,))
+    assert [p["detected"] for p in periods] == ["pro", "pro_plus"]
+
+
+def test_catalog_prefers_an_exact_tier_and_leaves_shared_aliases_unassigned(fresh_db):
+    catalog.ensure_seed()
+    db.execute("UPDATE sub_plans SET aliases=? WHERE provider='chatgpt' AND tier='plus'", ('["pro", "pro_200"]',))
+    with db.tx() as conn:
+        assert catalog.match(conn, "chatgpt", "pro") is None
+        tier_id = catalog.match(conn, "chatgpt", "pro_200")
+        assert conn.execute("SELECT tier FROM sub_plans WHERE id=?", (tier_id,)).fetchone()["tier"] == "pro_200"
+
+
+def test_nonfinite_published_limits_do_not_enter_comparisons():
+    assert catalog.published({"published": '{"5h": 1e400, "7d": 10}'}) == {"7d": 10}
 
 
 def test_the_walk_reads_an_opencode_go_key(fresh_db):
