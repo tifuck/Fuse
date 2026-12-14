@@ -590,6 +590,12 @@
       ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${plural(measured.length, "account")} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)}` : ""}</small></dd></div>` : ""}
       <div><dt>API value used · ${data.days}d</dt><dd>${money(t.realized_usd)}<small>${utilText}</small></dd></div>`;
   }
+  // "Claude Gpt · Weekly" -> "Claude Gpt": one row per metered group, shortest window first.
+  function quotaGroup(w) {
+    const label = String(w.label || "");
+    const cut = label.lastIndexOf(" · ");
+    return cut < 0 ? "" : label.slice(0, cut);
+  }
   function quotaLine(w) {
     const p = num(w.pct);
     const fill = Math.max(0, Math.min(100, p || 0));
@@ -661,7 +667,7 @@
         <div class="pl-item-mult">${badge}</div>
       </div>
       <div class="pl-acct-body">
-        <div class="pl-acct-quota">${a.windows.length ? a.windows.map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
+        <div class="pl-acct-quota">${a.windows.length ? [...a.windows].sort((x, y) => quotaGroup(x).localeCompare(quotaGroup(y)) || (num(x.span) || 0) - (num(y.span) || 0)).map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
         ${actions}
       </div>
       ${notes.join("")}

@@ -187,7 +187,7 @@
 .pl-acct-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.7rem; margin: 0; color: var(--mute); font-size: var(--fs-xs); }
 .pl-acct-meta > span { white-space: nowrap; }
 .pl-acct-meta b { color: var(--uz-sub); font-weight: 500; }
-.pl-acct-quota { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); gap: 0.75rem 1.6rem; }
+.pl-acct-quota { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(12.5rem, (100% - 1.6rem) / 2)), 1fr)); gap: 0.75rem 1.6rem; }
 .pl-q { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.3rem 0.6rem; min-width: 0; font-size: var(--fs-sm); }
 .pl-q-name { overflow: hidden; color: var(--uz-sub); text-overflow: ellipsis; white-space: nowrap; }
 .pl-q b { grid-row: 1; grid-column: 2; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
