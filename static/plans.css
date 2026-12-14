@@ -17,6 +17,22 @@
 .pl-bar { gap: 0.75rem 1rem; box-shadow: none; }
 .pl-bar-left { display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap; min-width: 0; }
 .pl-bar-right { margin-left: auto; }
+.pl .pl-changes { padding: 0.85rem 1.25rem; font-size: var(--fs-sm); line-height: 1.5; }
+.pl-changes summary { cursor: pointer; color: var(--mist); font-weight: 600; }
+.pl-changes summary span { margin-inline-start: 0.6rem; color: var(--uz-sub); font-weight: 400; }
+.pl-changes summary span:last-child { float: right; }
+.pl-changes .pl-note { margin: 0.8rem 0; }
+.pl-changes li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr) minmax(0, 1fr); gap: 0.3rem 1.2rem;
+  padding-top: 0.7rem; margin-top: 0.7rem; border-top: 1px solid var(--line);
+  color: var(--uz-sub); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.pl-changes li strong { color: var(--mist); }
+.pl-changes li b { margin-left: 0.4rem; }
+@media (max-width: 820px) {
+  .pl-changes summary span:last-child { display: block; float: none; margin: 0.2rem 0 0; }
+  .pl-changes li { grid-template-columns: minmax(0, 1fr); }
+}
 .pl-status { color: var(--mute); font-size: var(--fs-sm); white-space: nowrap; }
 .pl-tab-count { margin-left: 0.25rem; padding: 0.08rem 0.35rem; background: color-mix(in srgb, currentColor 12%, transparent); font-size: var(--fs-sm); font-weight: 500; }
 .pl-view { display: flex; flex-direction: column; gap: var(--uz-gap); }

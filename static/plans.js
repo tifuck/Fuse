@@ -21,7 +21,7 @@
   const SHORT_WINDOWS = ["5h", "1d"];
   const PRICE_POINTS = [5, 10, 20, 50, 100, 200, 300, 500];
   const TOKEN_KEYS = ["input", "cache_read", "cache_write", "output"];
-  const ROUGH = "Approximate: measured from limited quota data so far";
+  const ROUGH = "Approximate: limited or variable quota measurements";
   const METRICS = [["requests", "Requests"], ["input", "Input"], ["prompt", "Prompt"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"], ["tokens", "Tokens"], ["cost_usd", "Cost"]];
   const USAGE_COLUMNS = ["Requests", "Input", "Cache read", "Cache write", "Output", "Cost"];
   const PERIODS = [[1, "Monthly"], [3, "Every 3 months"], [6, "Every 6 months"], [12, "Yearly"]];
@@ -215,6 +215,7 @@
         </div>
       </div>
     </header>
+    <div data-pl-changes hidden></div>
     <div class="pl-view" data-pl-view="compare"></div>
     <div class="pl-view" data-pl-view="accounts" hidden>
       <section class="uz-panel pl-accounts" aria-labelledby="pl-accounts-title">
@@ -358,6 +359,27 @@
     $("[data-plans-status]").textContent = `Last ${data.days}d`;
   }
 
+  function renderChanges() {
+    const el = $("[data-pl-changes]");
+    const entries = data.accounts.flatMap((a) => (a.changes || []).map((e) => ({ a, e })))
+      .sort((x, y) => y.e.recorded - x.e.recorded);
+    el.hidden = !entries.length;
+    if (!entries.length) return;
+    const open = el.querySelector("details")?.open;
+    const date = (t) => esc(when(t, { year: "numeric", month: "short", day: "numeric" }));
+    const change = (e) => `<b class="${e.percent > 0 ? "pl-done" : "pl-flag"}">${e.percent > 0 ? "+" : "−"}${Math.abs(e.percent)}%</b>`;
+    const [{ a, e }] = entries;
+    el.innerHTML = `<details class="uz-panel pl-changes"${open ? " open" : ""}>
+      <summary>Capacity changes <span>${entries.length}</span><span>${esc(a.provider_label)} ${esc(e.plan)} · ${esc(e.label)} ${change(e)} · ${date(e.recorded)}</span></summary>
+      <p class="pl-note">All dates. Estimates for individual accounts, not announced plan changes. Both API value and tokens per full window shifted at least 15% for comparable usage over at least 24 hours.</p>
+      <ol>${entries.map(({ a, e }) => `<li>
+        <div><strong>${esc(a.provider_label)} ${esc(e.plan)} · ${esc(e.label)}</strong> ${change(e)}<br>${esc(a.name)}</div>
+        <div>${money(e.usd[0])} → ${money(e.usd[1])} per window<br>${compact(e.tokens[0])} → ${compact(e.tokens[1])} tokens</div>
+        <div>Logged ${date(e.recorded)}<br>${plural(e.baseline, "sample")} before · ${e.samples} after (${plural(e.requests, "request")})</div>
+      </li>`).join("")}</ol>
+    </details>`;
+  }
+
   function stepUpNote(base, t) {
     if (!base || base.plan_id === t.plan_id) return "";
     const pRatio = num(t.monthly_usd) && num(base.monthly_usd) ? t.monthly_usd / base.monthly_usd : null;
@@ -390,6 +412,10 @@
         .map((k) => `${shortWindowName(k, k)} ${ratioText(t.published[k] / base.published[k])}`);
       if (pubBits.length) extra.push(`<span>${esc(t.provider_label)} published ratio vs ${esc(base.label)}: <b>${esc(pubBits.join(", "))}</b></span>`);
     }
+    const lows = wins.filter(([, w]) => w.min_tokens != null).map(([, w]) => `${w.label}: ${compact(w.min_tokens)}`);
+    if (lows.length) extra.push(`<span>Lowest estimate per full window: <b>${esc(lows.join(" · "))}</b> (not guaranteed).</span>`);
+    if (t.provider === "nanogpt" || t.provider === "opencode_go") extra.push("<span>Paid and included traffic can overlap here. Estimates may include both; change detection is off.</span>");
+    if (t.inferred) extra.push("<span>Price tier inferred from the provider’s plan code.</span>");
     if (rough(t, "month")) extra.push(`<span>${ROUGH}.</span>`);
     if (!t.confirmed && num(t.monthly_usd) !== null) extra.push("<span>List price not checked by an admin yet.</span>");
 
@@ -397,7 +423,10 @@
     if (admin && wins.length) {
       const totalCycles = wins.reduce((s, [, w]) => s + (num(w.cycles) || 0), 0);
       const mix = {};
-      wins.forEach(([, w]) => {
+      // Short and model-specific meters can overlap a weekly meter.
+      const basis = wins.filter(([k]) => !k.startsWith("m:") && !k.includes("overage"));
+      const longest = basis.sort((a, b) => (b[1].span || 0) - (a[1].span || 0))[0];
+      basis.filter(([, w]) => w.span === longest?.[1].span).forEach(([, w]) => {
         Object.entries(w.mix || {}).forEach(([m, c]) => { mix[m] = (mix[m] || 0) + (num(c) || 0); });
       });
       const mixTotal = Object.values(mix).reduce((s, v) => s + v, 0);
@@ -406,12 +435,11 @@
         .slice(0, 3)
         .map(([m, c]) => `${m} (${share(c / mixTotal)})`)
         .join(", ");
-      const longWin = wins.find(([k]) => !SHORT_WINDOWS.includes(k.split(":").pop()));
-      const spread = longWin?.[1]?.spread;
+      const spread = longest?.[1]?.spread;
       const adminBits = [
         t.accounts ? plural(t.accounts, "account") : "",
         totalCycles ? plural(totalCycles, "clean cycle") : "",
-        spread ? `IQR ${dollars(spread[0])}–${dollars(spread[1])}` : "",
+        spread ? `${longest[1].label} IQR ${dollars(spread[0])}–${dollars(spread[1])}` : "",
         topModels ? `models: ${topModels}` : "",
       ].filter(Boolean);
       if (adminBits.length) extra.push(`<span class="pl-exp-admin">${esc(adminBits.join(" · "))}</span>`);
@@ -463,7 +491,7 @@
 
     const fallbackWin = m === null && keys.length ? `${shortWindowName(keys[0], t.by_window[keys[0]].label)} ${measureText(measure(t, keys[0]), keys[0])}` : "";
     const primaryVal = m === null
-      ? `<span class="pl-val-muted">${fallbackWin || "Measuring"}</span>`
+      ? `<span class="pl-val-muted">${esc(fallbackWin || "Measuring")}</span>`
       : `<b class="pl-val-num">${isRough ? "≈" : ""}${measureText(m, "month")}</b><small>/mo</small>`;
 
     return `<li class="pl-item${isRough ? " is-rough" : ""}${open ? " is-open" : ""}${isLeader ? " is-leader" : ""}">
@@ -472,7 +500,7 @@
           <span class="pl-item-title">
             ${showProvider ? `<i class="uz-dot" style="background:${providerColor(t.provider)}"></i>` : ""}
             <b>${esc(showProvider ? planName(t) : t.label)}</b>
-            <span class="pl-item-price">${priceShort(t.monthly_usd)}/mo</span>
+            <span class="pl-item-price">${t.inferred ? "≈" : ""}${perMonth(t.monthly_usd)}</span>
           </span>
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
@@ -535,7 +563,7 @@
       const measuredInGroup = g.rows.filter((t) => !t.waiting && measure(t, "month") !== null);
       const top = groupScaleTop(measuredInGroup);
       const bestVal = byPriceMode && measuredInGroup.length > 1
-        ? Math.max(...measuredInGroup.map((t) => measure(t, "month") || 0))
+        ? Math.max(...measuredInGroup.map((t) => measure(t, "per1") || 0))
         : null;
       const base = !byPriceMode ? measuredInGroup[0] || null : null;
       const head = idx === 0
@@ -553,7 +581,7 @@
         <ul class="pl-list">
           ${g.rows.map((t) => planRow(t, top, {
             showProvider: byPriceMode,
-            isLeader: bestVal !== null && measure(t, "month") === bestVal && (measure(t, "per1") || 0) >= 1,
+            isLeader: bestVal !== null && measure(t, "per1") === bestVal && bestVal >= 1 && !rough(t, "month") && !t.inferred,
             base,
           })).join("")}
         </ul>
@@ -562,8 +590,9 @@
 
     const notes = [];
     if (state.unit === "usd") notes.push('<span class="pl-key"><i class="pl-key-tick"></i>Break-even (1× plan price)</span>');
-    if (tiers.some((t) => rough(t, "month"))) notes.push('<span class="pl-key"><i class="pl-key-rough"></i>≈ Low sample</span>');
-    notes.push("<span>Bars scale within each group. Click a plan for window &amp; token details.</span>");
+    if (tiers.some((t) => rough(t, "month"))) notes.push('<span class="pl-key"><i class="pl-key-rough"></i>≈ Limited or variable data</span>');
+    notes.push("<span>Estimates use the observed model and cache mix, not guaranteed limits. Tokens include cache reads and writes. Bars scale within each group.</span>");
+    if (tiers.some((t) => t.inferred)) notes.push("<span>≈ before a price means the tier was inferred.</span>");
     if (rows.some((t) => !t.confirmed)) notes.push("<span>Some list prices are unconfirmed (editable in Admin › Pricing).</span>");
 
     el.innerHTML = `${sections}<footer class="pl-footer-notes">${notes.join("")}</footer>`;
@@ -581,13 +610,13 @@
     el.hidden = false;
     const priced = accounts.filter((a) => a.month.cost_usd).length;
     const measured = accounts.filter((a) => num(a.month.possible_usd) !== null);
-    const possible = measured.reduce((s, a) => s + a.month.possible_usd, 0);
+    const possible = num(t.possible_usd);
     const util = num(t.utilization);
     const utilText = util === null ? "" : util > 1 ? "100%+ of average capacity" : `${share(util)} of full capacity`;
     const coverage = priced === accounts.length ? plural(priced, "account") : `${priced} of ${plural(accounts.length, "account")} priced`;
     el.innerHTML = `
       <div><dt>Monthly cost</dt><dd>${priced ? perMonth(t.cost_usd) : "No prices yet"}<small>${coverage}</small></dd></div>
-      ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${plural(measured.length, "account")} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)}` : ""}</small></dd></div>` : ""}
+      ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${measured.length} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)} on priced plans` : ""}</small></dd></div>` : ""}
       <div><dt>API value used · ${data.days}d</dt><dd>${money(t.realized_usd)}<small>${utilText}</small></dd></div>`;
   }
   // "Claude Gpt · Weekly" -> "Claude Gpt": one row per metered group, shortest window first.
@@ -645,6 +674,7 @@
     const meta = [a.disabled ? "disabled" : "", a.read_at ? "read " + ago(a.read_at) : "not read yet"].filter(Boolean).map((b) => `<span>${esc(b)}</span>`).join("");
     const notes = [];
     if (num(a.offsite_share) > 0.05) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of quota use came from outside Fuse and is excluded from plan valuation.</p>`);
+    if (m.unpriced) notes.push(`<p class="pl-note warn">Partial API value: ${plural(m.unpriced, "usage record")} without a price.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests lacked token counts.</p>`);
     const utilCaption = util === null
       ? ""
@@ -979,7 +1009,7 @@
           c.start_kind === "reset" ? "began on an early reset" : c.start_kind === "plan" ? "began on a plan change" : "",
           c.closed ? "" : "open",
           c.rolling ? "rolling" : "",
-          c.clean ? "" : "not counted",
+          c.clean && c.capacity_usd == null ? "too little clean usage" : c.clean ? "" : "not counted",
           c.offsite_pct > 0 ? `${pct(c.offsite_pct)} outside Fuse` : "",
           c.unmetered ? `${intFmt.format(c.unmetered)} unmetered` : "",
           num(c.peak_share) ? `${share(c.peak_share)} peak` : "",
@@ -1359,6 +1389,7 @@
   /* —— Loading —— */
   function paint() {
     renderCaption();
+    renderChanges();
     syncTabs();
     renderCompare();
     renderAccounts();
@@ -1375,6 +1406,7 @@
   }
   function fail() {
     data = null;
+    $("[data-pl-changes]").hidden = true;
     const msg = '<section class="uz-panel"><p class="uz-empty">Plans could not be loaded. Try again shortly.</p></section>';
     $("[data-plans-status]").textContent = "Could not load plans";
     $('[data-pl-view="compare"]').innerHTML = msg;

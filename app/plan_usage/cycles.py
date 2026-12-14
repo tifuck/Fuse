@@ -18,7 +18,7 @@ readings is lost; a fall of NOISE_PCT or less is noise. A cycle is clean, and co
 never fell without a reset, its plan did not change (a finer name for the
 same plan, "max" then "max_5x", is no change), at most MAX_UNMETERED of its
 requests lack token counts (failed or cancelled requests still spend quota)
-and at least MIN_PRICED of its tokens have a price. Usage after a window hits
+and all its metered usage has a price. Usage after a window hits
 100% is left out: it is blocked or billed as overage.
 """
 
@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from typing import NamedTuple
 
 from .. import db
+from . import changes
 from .windows import same_plan
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,6 @@ GROUP_MODELS = {
 }
 CAPPED = 99.5
 MAX_UNMETERED = 0.05
-MIN_PRICED = 0.98
 SAME_RESET = 120
 ROLLING_HINT = {("zai", "5h"), ("kimi", "5h"), ("opencode_go", "5h")}
 # Z.AI charges half the credits outside weekday 14:00-18:00 UTC+8.
@@ -69,6 +69,7 @@ class Point(NamedTuple):
     invokes: int | None
     busy: int
     plan: str
+    span: int | None
 
 
 def iso(ts: float) -> str:
@@ -95,7 +96,7 @@ def _series(rows) -> tuple[dict[str, list[Point]], dict[str, int]]:
             if win.get("span"):
                 spans[k] = int(win["span"])
             series.setdefault(k, []).append(Point(t, float(win["pct"]), win.get("reset"), win.get("used"),
-                                                  int(row["invokes"] or 0), int(row["busy"] or 0), row["plan"] or ""))
+                                                  int(row["invokes"] or 0), int(row["busy"] or 0), row["plan"] or "", win.get("span")))
     return series, spans
 
 
@@ -123,11 +124,12 @@ def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[
     out = []
     for start, group in groups:
         first, reset = group[0], group[0].reset
+        duration = first.span or span
         # A window is at 0% where it started (reset minus span), but that start
         # counts only if Fuse was already reading the account then: before
         # that, usage elsewhere may fill the gap unseen.
-        if start == "window" and reset and span and watched_since < reset - span < first.t:
-            anchor = Point(reset - span, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan)
+        if start == "window" and reset and duration and watched_since < reset - duration < first.t:
+            anchor = Point(reset - duration, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan, duration)
             group = [anchor, *group]
         key = reset if start == "window" and reset else first.t
         out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": reset, "start": start})
@@ -156,11 +158,32 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
             for c in out]
 
 
+def _meter(provider: str, key: str) -> str:
+    if not key.startswith("m:"):
+        return key.rpartition(":")[0]
+    if provider == "claude" and key.startswith("m:seven_day_"):
+        family = key.removeprefix("m:seven_day_")
+        if family in ("fable", "opus", "sonnet", "haiku", "mythos"):
+            return "m:" + family
+    if provider == "chatgpt" and "spark" in key[2:].split("_"):
+        return "m:spark"
+    return "m:unknown"
+
+
+def _belongs(provider: str, group: str, model: str) -> bool:
+    name = model.lower().rsplit("/", 1)[-1]
+    if group.startswith("m:"):
+        return group != "m:unknown" and group[2:] in name.replace("_", "-").split("-")
+    owns = GROUP_MODELS.get((provider, group))
+    return owns(name) if owns else not group
+
+
 def _measure(cycle: dict, events: list, times: list[float], provider: str) -> dict:
     points = cycle["points"]
     peak_hours = PEAK_HOURS.get(provider)
     cost = tok_in = cache_read = cache_write = out = reasoning = count = unmetered = tokens = priced = peak = 0
     mix: dict[str, int] = {}
+    complete = True
     offsite, anomaly, last = 0.0, False, points[0]
     for a, b in zip(points, points[1:]):
         if a.pct >= CAPPED:
@@ -170,10 +193,14 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
             ev = events[i]
             micros, total = int(ev["estimated_cost_micros"] or 0), int(ev["total_tokens"] or 0)
             prompt, cached, written = int(ev["prompt_tokens"] or 0), int(ev["cached_tokens"] or 0), int(ev["cache_write_tokens"] or 0)
-            count += 1
-            unmetered += 0 if total else 1
+            counted = int(ev["count_request"])
+            count += counted
+            unmetered += counted if not total or ev["usage_status"] == "partial" else 0
             tokens += total
             priced += total if ev["pricing_known"] else 0
+            if (not counted or not total or not micros or not ev["model"] or ev["usage_status"] != "complete"
+                    or ev["request_status"] != "success" or prompt + int(ev["output_tokens"]) != total):
+                complete = False
             cost += micros
             tok_in += max(prompt - cached - written, 0)
             cache_read += cached
@@ -194,12 +221,13 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
     used_total = last.used - points[0].used if last.used is not None and points[0].used is not None else None
     names = {p.plan for p in points}
     clean = (not anomaly and count > 0 and all(same_plan(a, b) for a in names for b in names)
-             and unmetered <= MAX_UNMETERED * count and priced >= MIN_PRICED * tokens)
+             and unmetered <= MAX_UNMETERED * count and priced == tokens and tokens > 0)
     pct_clean = max(0.0, pct_total - offsite) if clean else 0.0
     used_clean = None
     if clean and used_total is not None:
         used_clean = used_total * pct_clean / pct_total if pct_total else used_total
     return {
+        "complete": complete,
         "start_at": iso(points[0].t), "end_at": iso(last.t), "readings": len(points),
         "plan": last.plan, "pct_total": round(pct_total, 3), "pct_clean": round(pct_clean, 3),
         "used_total": used_total, "used_clean": used_clean,
@@ -219,11 +247,39 @@ _COLUMNS = ("credential_id", "provider", "plan_id", "plan", "k", "reset_at", "sp
             "events", "unmetered", "offsite_pct", "peak_share", "model_mix", "start_kind", "computed_at")
 
 
+def _samples(cycle, events, times, provider, period_start):
+    """Partition a meter into disjoint observations. Weekly limits need not
+    reset several times to show a change. Never count a poll as a sample."""
+    points, span = cycle["points"], cycle["span"]
+    if not span or cycle["start"] != "window" or not cycle["ends"]:
+        return
+    first = 0
+    for i, p in enumerate(points):
+        if p.pct >= CAPPED or p.t > cycle["ends"] + SAME_RESET:
+            break
+        if (p.busy and i == first) or p.t < period_start:
+            first = i + 1
+            continue
+        if i == first:
+            continue
+        if p.pct < points[i - 1].pct - NOISE_PCT or p.plan != points[first].plan:
+            yield None
+            first = i
+            continue
+        if p.busy or p.pct - points[first].pct < changes.MIN_MOVE:
+            continue
+        if bisect_right(times, p.t) - bisect_right(times, points[first].t) < changes.MIN_REQUESTS:
+            continue
+        part = _measure({**cycle, "points": points[first:i + 1]}, events, times, provider)
+        yield changes.observation(part, int(points[first].t), int(p.t), span)
+        first = i
+
+
 def _plan_at(periods, when: str) -> int | None:
     for period in reversed(periods):
         if period["started_at"] <= when and (period["ended_at"] is None or when < period["ended_at"]):
             return period["plan_id"]
-    return periods[-1]["plan_id"] if periods else None
+    return None
 
 
 def build(cred_id: int, *, full: bool = False) -> int:
@@ -263,18 +319,18 @@ def build(cred_id: int, *, full: bool = False) -> int:
             continue
         for cycle in _rolling(points, span) if rolling else _fixed(points, span, watched_since):
             if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
-                cycles.append({**cycle, "k": k, "span": span})
+                cycles.append({**cycle, "k": k, "span": cycle["points"][0].span or span})
     events = []
     if cycles:
         lo = min(c["points"][0].t for c in cycles)
         hi = max(c["points"][-1].t for c in cycles)
         events = db.fetchall(
             """SELECT created_at, model, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
-                      total_tokens, estimated_cost_micros, pricing_known
+                      total_tokens, estimated_cost_micros, pricing_known, count_request, usage_status, request_status
                FROM usage_events WHERE credential_id=? AND created_at>? AND created_at<=? ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
         )
-    periods = db.fetchall("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id",
+    periods = db.fetchall("SELECT id, plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id",
                           (cred_id,))
     stamp = iso(now)
     values = []
@@ -282,18 +338,31 @@ def build(cred_id: int, *, full: bool = False) -> int:
     cycles.sort(key=lambda c: len(c["points"]))
     cycles = list({(c["k"], c["reset_at"]): c for c in cycles}.values())
     by_group: dict[str, tuple[list, list[float]]] = {}
-    for cycle in cycles:
-        group = cycle["k"].rpartition(":")[0]
+    series = {}
+    current = periods[-1] if periods and not periods[-1]["ended_at"] else None
+    for cycle in sorted(cycles, key=lambda c: c["points"][0].t):
+        group = _meter(provider, cycle["k"])
         if group not in by_group:
-            owns = GROUP_MODELS.get((provider, group))
-            mine = events if owns is None else [ev for ev in events if owns(str(ev["model"] or ""))]
+            mine = events if not group else [ev for ev in events if _belongs(provider, group, str(ev["model"] or ""))]
             by_group[group] = (mine, [ts(ev["created_at"]) for ev in mine])
         measured = _measure(cycle, *by_group[group], provider)
+        # These sources can bill paid traffic on the same credential. Without
+        # a per-request billing lane a change in paid share can mimic a cut.
+        if (current and current["plan_id"] and measured["end_at"] >= current["started_at"]
+                and provider not in ("nanogpt", "opencode_go")):
+            samples = series.setdefault(cycle["k"], [])
+            if (measured["offsite_pct"] or measured["unmetered"] or cycle["start"] != "window"
+                    or (measured["events"] and not measured["clean"])):
+                samples.append(None)
+            elif measured["pct_clean"] >= changes.MIN_MOVE:
+                samples.extend(_samples(cycle, *by_group[group], provider, ts(current["started_at"])))
         values.append({**measured, "credential_id": cred_id, "provider": provider, "k": cycle["k"][:64],
                        "reset_at": cycle["reset_at"], "span": cycle["span"], "rolling": cycle["rolling"],
                        "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0, "start_kind": cycle["start"],
                        "plan_id": _plan_at(periods, measured["end_at"]), "computed_at": stamp})
     with db.tx() as conn:
+        if current and any(series.values()):
+            changes.record(conn, cred_id, current, series, now)
         conn.execute("DELETE FROM quota_cycles WHERE credential_id=? AND start_at>=?", (cred_id, iso(since)))
         # A cycle that began before since is rebuilt whole: it replaces the row
         # an earlier pass made of it.
@@ -312,20 +381,26 @@ def build_due() -> int:
     them, over every kept reading, once model prices changed), and drop
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
-    prices = db.fetchone("SELECT MAX(updated_at) AS at FROM model_prices")
-    prices_at = str((prices["at"] if prices else "") or "")
+    if db.fetchone("SELECT 1 FROM schema_meta WHERE key LIKE 'reprice_pending:%' LIMIT 1"):
+        return 0
+    prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
+    prices_at = "v2:" + (prices["value"] if prices else "")
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
-    full = bool(prices_at) and (seen is None or seen["value"] != prices_at)
+    full = seen is None or seen["value"] != prices_at
     db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))
     rows = db.fetchall("SELECT credential_id, MAX(id) AS top FROM quota_readings WHERE id>? GROUP BY credential_id",
                        (0 if full else _last_id,))
     top = _last_id
+    failed = False
     for row in rows:
         try:
             build(int(row["credential_id"]), full=full)
         except Exception:
+            failed = True
             logger.warning("Plan cycles for credential %s not rebuilt", row["credential_id"], exc_info=True)
         top = max(top, int(row["top"]))
+    if failed:
+        return len(rows)
     _last_id = top
     if full:
         db.execute("INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

@@ -200,6 +200,11 @@ def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, 
             (plan_id, confirmed, price_micros, period_months if price_micros is not None else None,
              1 if fuse_only else 0, current["id"]),
         )
+        if current["plan_id"] != plan_id:
+            # An owner correction applies to the current period immediately,
+            # including cycles older than the incremental rebuild horizon.
+            conn.execute("UPDATE quota_cycles SET plan_id=? WHERE credential_id=? AND end_at>=?",
+                         (plan_id, cred_id, current["started_at"]))
 
 
 def monthly_cost(account_plan, plan) -> int | None:

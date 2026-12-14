@@ -5,6 +5,7 @@ admin's plan catalog (on /admin/pricing)."""
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -111,7 +112,9 @@ async def plans_account_save(request: Request, cred_id: int):
             plan_id = int(plan_id)
         except (TypeError, ValueError):
             raise HTTPException(400, "Unknown plan") from None
-        if not await asyncio.to_thread(db.fetchone, "SELECT id FROM sub_plans WHERE id=?", (plan_id,)):
+        if not await asyncio.to_thread(db.fetchone,
+                """SELECT p.id FROM sub_plans p JOIN sources s ON s.type=p.provider
+                   JOIN credentials c ON c.source_id=s.id WHERE c.id=? AND p.id=?""", (cred_id, plan_id)):
             raise HTTPException(400, "Unknown plan")
     else:
         plan_id = None
@@ -175,7 +178,7 @@ def _published(raw: str) -> dict:
             number = float(value)
         except ValueError:
             raise HTTPException(400, "Published limits are window=number pairs") from None
-        if not key or number <= 0:
+        if not key or not math.isfinite(number) or number <= 0:
             raise HTTPException(400, "Published limits are window=number pairs")
         out[key.strip()[:64]] = number
     return out

@@ -68,8 +68,9 @@ complete and pins routing with a golden table.
   for up to an hour. `cycles.build_due` (refresh loop) joins them with the
   account's `usage_events` into `quota_cycles`: per window cycle, the percent
   moved and the API-equivalent cost and tokens behind it. A cycle counts
-  toward capacity only when clean (no rise without Fuse traffic, no unmetered
-  requests, priced, same plan, nothing after 100%); a fixed window starts at
+  toward capacity only with at least 5 percentage points of clean movement
+  (unexplained rises of 2+ points removed, ≤5% missing/partial requests,
+  all tokens priced, same plan, nothing after 100%); a fixed window starts at
   0% only if the account was already watched then, a rolling one is measured
   from a cold start for one span. Use that falls before its reset (a reset
   card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
@@ -78,7 +79,7 @@ complete and pins routing with a golden table.
   Antigravity is matched on its tier id (both Ultra tiers share one name),
   rereads it every 6 h and when use falls, and each of its metered groups
   counts only its own models' usage. `sub_plans` is the tier catalog
-  (/admin/pricing#plans, seeded unconfirmed), `credential_plans` each
+  (/admin/pricing#plans, seeded list prices; ChatGPT Pro mappings inferred), `credential_plans` each
   account's plan periods and owner price, `provider_reports` a provider's
   own usage figures compared with Fuse's (`reports.compare`): typed in, or read
   by `fetch.py` where the provider publishes them (Z.AI's undocumented
@@ -86,6 +87,24 @@ complete and pins routing with a golden table.
   day per account (`fetch_due`, last 7 days) or any range on request. Readings are
   kept 180 days, cycles for good; a credential's removal keeps its cycles
   without the link. `scripts/qa/plans_seed.py` seeds made-up accounts on dev.
+  A completed reprice invalidates retained estimates, even on deletion. The
+  monthly estimate requires a weekly or longer fixed meter, uses the tightest
+  fixed constraint and its token mix per group, and scales to 30.44 days.
+  Model-only meters never add to account capacity. A window's low token
+  estimate needs two clean cycles of 20+ points and isn't a guaranteed floor.
+- Capacity changes (`app/plan_usage/changes.py`): the refresh job partitions
+  a meter into disjoint samples of at least 15 points and five complete priced
+  requests. Within the same account, tier period and meter, compare at least
+  five baseline samples over a day with five over two days (three over a day
+  for Fuse-only accounts). Require comparable models, token mix, unit prices,
+  request size and peak share, stable bands within 8% of their medians,
+  ≥10% separation and a ≥15% shift in both median API dollars and tokens per
+  100%. This deliberately misses sparse or variable work. Concurrent external
+  traffic can still distort the measurements. NanoGPT and OpenCode Go have
+  mixed billing and don't raise alerts. The private, dated log in
+  `schema_meta` (`plan-change:` keys) survives cycle rebuilds and range changes;
+  a new baseline starts at the observed shift. These are observed changes
+  for the account, not evidence of a provider-wide policy change.
 - Model on/off (`app/providers/model_prefs.py`): per user and provider,
   group defaults (`spec.model_groups`) plus per-model overrides in
   `user_model_prefs`; every listing and `pick` apply them.

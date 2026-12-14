@@ -360,6 +360,12 @@ def record_usage(
     def token(name: str) -> int:
         return bounded(usage.get(name))
 
+    # Some subscription adapters return OpenAI's nested usage directly for
+    # non-stream replies. Keep the same token accounting as their stream.
+    if "prompt_tokens_details" in usage or "completion_tokens_details" in usage:
+        from .proxy import usage_from_obj
+
+        usage = {**usage_from_obj({"usage": usage}), **usage}
     pt = token("prompt_tokens")
     ct = token("completion_tokens")
     rt = token("reasoning_tokens")
@@ -387,6 +393,14 @@ def record_usage(
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
+        if provider == "chatgpt" and credential_id and model.endswith("-fast"):
+            from .sources import chatgpt_catalog, pool_policy
+
+            # chatgpt_payload strips the priority service tier on borrowed keys.
+            owner = conn.execute("SELECT donated_by FROM credentials WHERE id=?", (credential_id,)).fetchone()
+            if owner and pool_policy.borrowed(owner, user_id):
+                requested_model = requested_model or model
+                model = chatgpt_catalog.base_slug(model)
         # Shared lock: a price save/delete for this model reprices only the
         # events its snapshot can see, so one priced at the old rate must not
         # commit after it starts. Each side now waits for the other.
@@ -784,7 +798,12 @@ def resume_reprices() -> None:
 
 def _reprice_history(provider: str, model: str, price) -> None:
     _walk_history(provider, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
-    execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
+    with tx() as conn:
+        conn.execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
+        # Invalidate plan estimates after the last batch, including deletions
+        # and same-second edits that MAX(model_prices.updated_at) misses.
+        conn.execute("""INSERT INTO schema_meta(key, value) VALUES ('reprice_completed', ?)
+                        ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (str(time.time_ns()),))
 
 
 def drop_reported_costs(provider: str, model: str) -> None:
