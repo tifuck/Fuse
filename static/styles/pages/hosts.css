@@ -481,7 +481,10 @@
   .hosts-projects { padding: 0.9rem 0.85rem 1rem; }
   .hosts-drawer-actions { width: 100%; }
   .hosts-drawer-actions .danger { margin-inline-start: auto; }
+}
+@media (max-width: 720px), (pointer: coarse) {
   .hosts-ibtn { width: 44px; height: 44px; }
+  .hosts-proj-open { min-height: 44px; }
 }
 
 .hosts-grid {

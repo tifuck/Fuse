@@ -77,11 +77,12 @@
   .dl-alt ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
-  .dl-hero { grid-template-columns: auto minmax(0, 1fr); padding: 1rem; }
+  .dl-hero { grid-template-columns: auto minmax(0, 1fr); gap: 0.75rem; padding: 0.85rem; }
+  .dl-mark { width: 2rem; height: 2rem; }
   .dl-hero-action { grid-column: 1 / -1; align-items: stretch; }
   :where(html:not(.is-chat-root)) .dl-hero-action .btn { width: 100%; }
   .dl-hero-file { text-align: center; }
-  .dl-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .dl-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.75rem; padding: 0.55rem 0.85rem; }
   .dl-row-note { grid-column: 1 / -1; grid-row: 2; }
   .dl-row-get { min-width: 0; }
   .dl-alt ol { grid-template-columns: minmax(0, 1fr); }
