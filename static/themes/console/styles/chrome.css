@@ -124,9 +124,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-his
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock-label { margin: 0.4rem 0.625rem 0.1rem; }
 }
 
-/* Footer: one row as tall as a one-line composer (same rule and 1.75rem
-   row; the composer's 0.2rem padding goes inside the buttons, so their
-   hover fills the row), so the two rules meet. The account fills it; Archived is
+/* Footer: one row as tall as a one-line composer (1.75rem row; the
+   composer's 0.2rem padding goes inside the buttons, so their hover fills
+   the row), so it sits on the composer's bottom row. No rule above it: a
+   wrapped composer is taller, and two rules would miss. The account fills it; Archived is
    an icon-and-count toggle beside it, and the menu spans the whole row.
    At every width: mobile keeps this same row instead of an extra
    padded Archived row of its own. */
@@ -136,7 +137,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-his
   align-items: center;
   gap: 0;
   padding: 0;
-  border-top: 1px solid var(--line);
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock { position: static; flex: 1; min-width: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .user-dock-btn { min-height: 2.15rem; height: 2.15rem; padding: 0 0.5rem 0 1.125rem; border-radius: 0; }
