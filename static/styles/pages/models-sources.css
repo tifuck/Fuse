@@ -568,6 +568,7 @@ dialog.source-picker { margin-top: min(12vh, 6rem); }
   .sources-page .pool-head { grid-template-columns: minmax(0, 1fr); }
   .sources-page .pool-head .pool-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; }
   .sources-page .pool-head .pool-meters { grid-row: auto; }
+  .pool-share { min-height: 44px; }
   /* Each account becomes a small card: name and Remove, then plan and
      usage, then Fuse traffic. */
   .source-table, .source-table tbody { display: block; }
@@ -807,6 +808,7 @@ details.catalog-family[hidden] { display: none !important; }
 .catalog-more[hidden] { display: none; }
 @media (max-width: 720px) {
   .catalog-find { flex: 1 1 100%; order: 2; }
+  .catalog-find, .catalog-family > summary, .catalog-ids button, .catalog-more { min-height: 44px; }
   .catalog-find input { font-size: 16px; }
   .catalog-sum { order: 3; margin-left: 0; }
   html[data-chat-view] body.is-settings .settings-shell .catalog-family .section-heading { flex-direction: row; align-items: center; }
