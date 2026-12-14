@@ -9,7 +9,7 @@ import pytest
 
 from app import api, model_caps
 from app.security import limiter
-from app.sources import (explabs, llama, nanogpt, ollama, ollama_access, openai_compat, openrouter, pool_pick,
+from app.sources import (explabs, llama, lyber, nanogpt, ollama, ollama_access, openai_compat, openrouter, pool_pick,
                          pool_policy, pool_session, refuseless)
 import app.sources as sources
 
@@ -44,6 +44,7 @@ def _clear():
     refuseless._catalog_ok = False
     refuseless._catalog_lock = None
     refuseless._refresh_locks.clear()
+    lyber._prices = None
     explabs._catalogs.clear()
     explabs._errors.clear()
     explabs._refreshing.clear()

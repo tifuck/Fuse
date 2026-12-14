@@ -77,6 +77,25 @@ def test_a_router_takes_the_users_provider_order_as_a_model_suffix(fresh_db, ups
     assert result.model == "org/model"
 
 
+def test_lyber_never_gets_parallel_tool_calls_and_gets_its_models_own_efforts(fresh_db, upstream):
+    uid = quick_user()
+    sid = keyed.ensure_source("lyber")
+    key(sid, "lyber_prepaid_personal", owner=uid)
+    upstream.on("POST", "api.lyber.ai/v1/chat/completions", httpx.Response(200, json=completion()))
+    _chat(sid, uid, {"model": "deepseek-v4.1-flash-1017-abliterated", "parallel_tool_calls": True, "reasoning_effort": "medium"})
+    sent = upstream.sent("api.lyber.ai")[0]
+    assert "parallel_tool_calls" not in sent and sent["reasoning_effort"] == "high"
+
+    upstream.on("GET", "/credits/serving-limits", httpx.Response(200, json={"requests_per_minute": 300}))
+    upstream.on("GET", "/credits/limits", httpx.Response(200, json={"month_start": "2026-12-01T00:00:00+00:00",
+                                                                     "account": {"committed_micro": 30_000_000}}))
+    upstream.on("GET", "/credits", httpx.Response(200, json={"available_micro_usdc": 90_000_000}))
+    row = db.fetchone("SELECT * FROM credentials WHERE source_id=?", (sid,))
+    stored = asyncio.run(keyed.refresh_usage(keyed.preset("lyber"), row))
+    assert (stored["plan_type"], stored["windows"][0]["percent"], stored["last_error"]) == ("pro", 25.0, "")
+    assert {h.get("authorization") for h in upstream.headers("/credits", method="GET")} == {"Bearer lyber_prepaid_personal"}
+
+
 def test_site_access_admins_opens_site_keys_to_admins_only(deepseek):
     sid, alice, _bob = deepseek
     admin = quick_user("admin@core.test", admin=True)

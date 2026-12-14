@@ -28,6 +28,21 @@ def test_reported_names_match_their_tiers(fresh_db):
     assert tiers == {"ollama": "max", "nanogpt": "pro"}
 
 
+def test_lyber_reads_its_monthly_credit_and_names_the_plan_by_its_rate_limit(fresh_db):
+    from app.sources import lyber
+
+    credits = {"available_micro_usdc": 45_000_000, "spent_micro_usdc": 900_000_000}
+    limits = {"month_start": "2026-12-01T00:00:00+00:00", "account": {"monthly_limit_micro": None, "committed_micro": 15_000_000}}
+    usage = lyber.parse_usage(credits, limits, {"account": {"requests_per_minute": 500, "concurrent": 32}})
+    assert usage == {"plan_type": "max", "windows": [{"label": "Monthly", "percent": 25.0, "resets_at": "2027-01-01T00:00:00Z"}]}
+    assert lyber.parse_usage(credits, limits, None)["plan_type"] == ""  # unread limits: the owner picks the tier
+    catalog.ensure_seed()
+    _, cred = account("lyber")
+    accounts.update_extra(cred, {"plan_usage": {**usage, "checked_at": "2030-01-01T00:00:00Z", "last_error": ""}})
+    tier = db.fetchone("SELECT s.tier FROM credential_plans p JOIN sub_plans s ON s.id=p.plan_id WHERE p.credential_id=?", (cred,))
+    assert tier["tier"] == "max"
+
+
 def test_api_key_usage_changed_twice_in_a_second_and_failed_read(fresh_db):
     _, cred = account("opencode_go")
     for pct, error in [(0, ""), (10, ""), (12, "http 500")]:

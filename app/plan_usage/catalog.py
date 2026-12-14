@@ -74,6 +74,12 @@ SEED = (
     ("mimo", "max", "Max", [], 100, {}),
     # NanoGPT reports an active plan only as "subscription".
     ("nanogpt", "pro", "Pro", ["subscription"], 12, {}),
+    # Lyber's plans are monthly usage credit, named by their requests per
+    # minute (lyber.PLANS); published is each plan's credit in USD.
+    ("lyber", "starter", "Starter", [], 15, {"30d": 20}),
+    ("lyber", "pro", "Pro", [], 45, {"30d": 60}),
+    ("lyber", "max", "Max", [], 180, {"30d": 250}),
+    ("lyber", "founder", "Founder", [], 1000, {"30d": 1500}),
     ("devin", "pro", "Pro", ["pro"], 20, {}),
     ("devin", "max", "Max", ["max"], 200, {}),
     ("devin", "teams", "Teams", ["teams"], 80, {}),

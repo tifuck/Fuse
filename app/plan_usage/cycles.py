@@ -349,7 +349,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
         # These sources can bill paid traffic on the same credential. Without
         # a per-request billing lane a change in paid share can mimic a cut.
         if (current and current["plan_id"] and measured["end_at"] >= current["started_at"]
-                and provider not in ("nanogpt", "opencode_go")):
+                and provider not in ("nanogpt", "opencode_go", "lyber")):
             samples = series.setdefault(cycle["k"], [])
             if (measured["offsite_pct"] or measured["unmetered"] or cycle["start"] != "window"
                     or (measured["events"] and not measured["clean"])):

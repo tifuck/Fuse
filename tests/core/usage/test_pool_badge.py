@@ -321,6 +321,7 @@ def test_keyed_balances_parse_and_show_only_on_the_callers_own_key(fresh_db, mon
     assert keyed.parse_balance({"is_available": True, "balance_infos": [
         {"currency": "CNY", "total_balance": "70.00"}, {"currency": "USD", "total_balance": "9.80"}]}) == {"amount": 9.8, "currency": "USD"}
     assert keyed.parse_balance({"code": 0, "data": {"available_balance": 49.58894}}) == {"amount": 49.58894, "currency": "USD"}
+    assert keyed.parse_balance({"currency": "USDC", "available_micro_usdc": 9_640_000}) == {"amount": 9.64, "currency": "USD"}
     assert keyed.parse_balance({"error": {"message": "nope"}}) is None
 
     me = user("me@core.test")

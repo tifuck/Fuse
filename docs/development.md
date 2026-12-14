@@ -100,7 +100,7 @@ complete and pins routing with a golden table.
   request size and peak share, stable bands within 8% of their medians,
   ≥10% separation and a ≥15% shift in both median API dollars and tokens per
   100%. This deliberately misses sparse or variable work. Concurrent external
-  traffic can still distort the measurements. NanoGPT and OpenCode Go have
+  traffic can still distort the measurements. NanoGPT, OpenCode Go and Lyber have
   mixed billing and don't raise alerts. The private, dated log in
   `schema_meta` (`plan-change:` keys) survives cycle rebuilds and range changes;
   a new baseline starts at the observed shift. These are observed changes

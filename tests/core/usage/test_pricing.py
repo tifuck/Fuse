@@ -304,6 +304,19 @@ def test_nanogpt_prices_a_paid_claude_cache_write_at_twice_input(fresh_db, no_li
     assert _cost("nanogpt", other) == (3750, 1)
 
 
+def test_lyber_models_are_priced_from_its_public_catalog(fresh_db, no_listed_models, monkeypatch):
+    from app.sources import lyber
+
+    monkeypatch.setattr(lyber, "_prices", (0, lyber.parse_catalog({"data": [{"id": "kimi-k31-pro-abliterated", "billing": {
+        "input_micro_usdc_per_million_tokens": 4_000_000, "cached_input_micro_usdc_per_million_tokens": 400_000,
+        "output_micro_usdc_per_million_tokens": 15_000_000}}]})))
+    _use(user(), "lyber", "kimi-k31-pro-abliterated", prompt_tokens=1000)
+
+    assert pricing.auto_price() == ["lyber/kimi-k31-pro-abliterated"]
+    assert _price("lyber", "kimi-k31-pro-abliterated")["cached_input_micros_per_million"] == 400_000
+    assert _cost("lyber", "kimi-k31-pro-abliterated") == (4000, 1)
+
+
 def test_refuseless_long_context_starts_one_token_past_its_threshold(fresh_db, no_listed_models, monkeypatch):
     from app.sources import refuseless
 

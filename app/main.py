@@ -35,6 +35,7 @@ from .sources.claude import refresh_due as claude_refresh_due
 from .sources.cursor import refresh_due as cursor_refresh_due
 from .sources.nanogpt import refresh_due as nanogpt_refresh_due
 from .sources.refuseless import refresh_due as refuseless_refresh_due
+from .sources.lyber import refresh_due as lyber_refresh_due
 from .sources.openrouter import refresh_due as openrouter_refresh_due
 from .pricing import auto_price_due
 from .plan_usage.cycles import build_due_job as plan_cycles_due
@@ -269,6 +270,7 @@ async def _refresh_loop(app: FastAPI):
         ("openrouter catalog", openrouter_refresh_due),
         ("nanogpt catalog", nanogpt_refresh_due),
         ("refuseless catalog", refuseless_refresh_due),
+        ("lyber prices", lyber_refresh_due),
         ("provider catalogs", refresh_due_catalogs),
         ("provider usage figures", provider_usage_due),
     )
