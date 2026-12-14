@@ -7,10 +7,8 @@ cache writes, output, total tokens and API-equivalent cost, per model and per
 day. A provider report is what the
 provider showed for a period: typed in from its dashboard by the account's
 owner or an admin (source "manual"), or read from its API (source "api",
-app/plan_usage/fetch.py). compare() lines the two up by model, matching on
-the name after the last "/" with spaces as hyphens, case aside, so
-"opencode_go/kimi-k3.1-pro" meets "kimi-k3.1-pro" and "GLM-5.4" meets
-"glm-5.4".
+app/plan_usage/fetch.py). compare() matches full model names first, allowing
+a bare name to match a qualified name only when unambiguous.
 """
 
 from __future__ import annotations
@@ -23,8 +21,9 @@ from .. import db
 METRICS = ("requests", "input", "prompt", "cache_read", "cache_write", "output", "tokens", "cost_usd")
 
 
-def _model_key(name) -> str:
-    return str(name or "").strip().lower().rsplit("/", 1)[-1].replace(" ", "-")
+def _usd(micros: int) -> float:
+    """Round half up to four decimal places, after summing integer micros."""
+    return (micros + 50) // 100 / 10_000
 
 
 def breakdown(cred_id: int, start: str, end: str) -> dict:
@@ -46,13 +45,13 @@ def breakdown(cred_id: int, start: str, end: str) -> dict:
             "model": r["model"] or "", "requests": int(r["requests"] or 0), "ok": int(r["ok"] or 0),
             "input": max(prompt - cached - written, 0), "prompt": prompt, "cache_read": cached, "cache_write": written,
             "output": int(r["output"] or 0), "reasoning": int(r["reasoning"] or 0), "tokens": int(r["total"] or 0),
-            "cost_usd": round(int(r["cost"] or 0) / 1e6, 4), "unpriced": int(r["unpriced"] or 0),
+            "cost_usd": _usd(int(r["cost"] or 0)), "unpriced": int(r["unpriced"] or 0),
         })
     models.sort(key=lambda m: -m["cost_usd"])
     totals = {key: sum(m[key] for m in models) for key in ("requests", "ok", "input", "prompt", "cache_read", "cache_write",
                                                            "output", "reasoning", "tokens", "unpriced")}
-    totals["cost_usd"] = round(sum(m["cost_usd"] for m in models), 4)
-    daily = [{"day": r["day"], "cost_usd": round(int(r["cost"] or 0) / 1e6, 4), "tokens": int(r["tokens"] or 0),
+    totals["cost_usd"] = _usd(sum(int(r["cost"] or 0) for r in rows))
+    daily = [{"day": r["day"], "cost_usd": _usd(int(r["cost"] or 0)), "tokens": int(r["tokens"] or 0),
               "requests": int(r["requests"] or 0)} for r in db.fetchall(
         """SELECT SUBSTR(created_at, 1, 10) AS day, SUM(estimated_cost_micros) AS cost, SUM(total_tokens) AS tokens,
                   SUM(count_request) AS requests
@@ -68,8 +67,8 @@ def _figures(raw) -> dict:
     for key in METRICS:
         value = raw.get(key)
         try:
-            number = float(value) if value not in (None, "") else None
-        except (TypeError, ValueError):
+            number = float(value) if value not in (None, "") and not isinstance(value, bool) else None
+        except (TypeError, ValueError, OverflowError):
             number = None
         if number is not None and not math.isfinite(number):
             number = None
@@ -80,7 +79,10 @@ def _figures(raw) -> dict:
 def save(cred_id: int, user_id: int | None, start: str, end: str, totals: dict, models: list, *,
          source: str = "manual") -> int:
     """Store a report. A fresh API read replaces the last one for the same period."""
-    rows = [{"model": str(m.get("model") or "").strip()[:200], **_figures(m)} for m in models[:100]
+    if source != "api":
+        models = models[:100]
+    name_limit = 512 if source == "api" else 200
+    rows = [{"model": str(m.get("model") or "").strip()[:name_limit], **_figures(m)} for m in models
             if isinstance(m, dict) and str(m.get("model") or "").strip()]
     with db.tx() as conn:
         if source == "api":
@@ -104,22 +106,41 @@ def _delta(fuse, reported) -> dict:
             "pct": None if not reported or fuse is None else round((fuse - reported) * 100 / reported, 1)}
 
 
+def _by_model(models: list) -> tuple[dict, dict]:
+    """Group duplicate full names. A partial sum is not a reported metric."""
+    grouped, unique = {}, {}
+    for m in models:
+        name = m["model"].strip().lower().replace(" ", "-")
+        if name not in grouped:
+            grouped[name] = dict(m)
+            slug = name.rsplit("/", 1)[-1]
+            unique[slug] = name if slug not in unique else None
+            continue
+        slot = grouped[name]
+        for key in METRICS:
+            a, b = slot.get(key), m.get(key)
+            slot[key] = a + b if a is not None and b is not None else None
+    return grouped, unique
+
+
 def compare(report, fuse: dict) -> dict:
     """The report's figures against Fuse's for its period, per metric."""
     totals = _figures(json.loads(report["totals"] or "{}"))
-    reported_models = json.loads(report["models"] or "[]")
-    ours: dict[str, dict] = {}
-    for m in fuse["models"]:
-        slot = ours.setdefault(_model_key(m["model"]), {key: 0 for key in METRICS})
-        for key in METRICS:
-            slot[key] += m[key]
+    reported, their_slugs = _by_model(json.loads(report["models"] or "[]"))
+    ours, our_slugs = _by_model(fuse["models"])
     rows = []
-    for m in reported_models:
-        mine = ours.pop(_model_key(m["model"]), None)
+    for name, m in reported.items():
+        mine = ours.pop(name, None)
+        slug = name.rsplit("/", 1)[-1]
+        candidate = our_slugs.get(slug)
+        if mine is None and candidate and their_slugs.get(slug) and slug in (name, candidate):
+            mine = ours.pop(candidate, None)
+        # An ambiguous match is unknown, not evidence that Fuse saw zero.
+        missing = None if slug in our_slugs and (not candidate or not their_slugs.get(slug)) else 0
         rows.append({"model": m["model"], "matched": mine is not None,
-                     **{key: _delta(mine[key] if mine else 0, m.get(key)) for key in METRICS}})
-    for key_name, mine in ours.items():
-        rows.append({"model": key_name, "matched": False, **{key: _delta(mine[key], None) for key in METRICS}})
+                     **{key: _delta(mine[key] if mine else missing, m.get(key)) for key in METRICS}})
+    for mine in ours.values():
+        rows.append({"model": mine["model"], "matched": False, **{key: _delta(mine[key], None) for key in METRICS}})
     return {
         "id": int(report["id"]), "start": report["period_start"], "end": report["period_end"],
         "created_at": report["created_at"], "source": report["source"],
