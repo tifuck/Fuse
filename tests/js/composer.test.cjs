@@ -397,4 +397,53 @@ test('code blocks: a message splits into prose and code and joins back; carets m
   assert.deepEqual(fenceTrigger('hi\n```', 6), { insert: '\n\n```', caret: 7 });
   assert.equal(fenceTrigger('a ```', 5), null, 'only a fence alone on its line');
   assert.equal(fenceTrigger('```x', 3), null, 'only with the caret at the end of the line');
+  // Code containing triple or quadruple backticks uses a longer fence so it round-trips.
+  const nested = 'Intro\n````md\n```js\nconst x = 1;\n```\n````\nOutro';
+  const nestedParts = splitBlocks(nested);
+  assert.deepEqual(nestedParts.map((p) => [p.kind, p.text, p.lang]), [
+    ['text', 'Intro', undefined],
+    ['code', '```js\nconst x = 1;\n```', 'md'],
+    ['text', 'Outro', undefined],
+  ]);
+  assert.equal(joinBlocks(nestedParts), nested);
+  assert.deepEqual(
+    joinBlocks(nestedParts, { index: 1, offset: 6 }),
+    { value: nested, caret: nested.indexOf('const x') }
+  );
+  const deeper = [{ kind: 'text', text: '' }, { kind: 'code', text: '````\nhi\n````', lang: '' }, { kind: 'text', text: '' }];
+  const deeperOut = joinBlocks(deeper);
+  assert.equal(deeperOut, '`````\n````\nhi\n````\n`````');
+  assert.deepEqual(splitBlocks(deeperOut).map((p) => [p.kind, p.text]), [['text', ''], ['code', '````\nhi\n````'], ['text', '']]);
+});
+
+test('stash saves and deletes stay protected against older sync snapshots and remote events', async () => {
+  const replies = [];
+  const net = { api: () => new Promise((resolve) => replies.push(resolve)) };
+  class Drafts extends Map { remote(key, text) { return text ? super.set(key, text) : super.delete(key); } }
+  Object.assign(S, { drafts: new Drafts(), currentId: 't1', input: { value: '' }, stash: new Map() });
+  const drafts = createDrafts({ net, input: { syncComposer: noop, resizeInput: noop, syncEmptyComposer: noop }, sidebar: { renderHistory: noop }, sync: {} });
+  // Stash save lands after a sync read began: that older snapshot must not drop it.
+  const since = performance.now();
+  const saving = S.stash.save('stash:a', 'keep me');
+  S.stash.set('stash:a', 'keep me');
+  drafts.acceptDrafts({}, since);
+  assert.equal(S.stash.get('stash:a'), 'keep me');
+  replies[0]({});
+  await saving;
+  drafts.acceptDrafts({}, since);
+  assert.equal(S.stash.get('stash:a'), 'keep me');
+  drafts.applyRemoteDraft('stash:a', '', 'other-tab');
+  assert.equal(S.stash.get('stash:a'), 'keep me');
+  // Own echo clears unechoed; then another device's delete applies.
+  drafts.applyRemoteDraft('stash:a', 'keep me', S.draftOrigin);
+  drafts.applyRemoteDraft('stash:a', '', 'other-tab');
+  assert.equal(S.stash.has('stash:a'), false);
+  // In-flight delete must not be resurrected by an older sync snapshot.
+  S.stash.set('stash:b', 'old');
+  S.stash.delete('stash:b');
+  const deleting = S.stash.save('stash:b', '');
+  drafts.acceptDrafts({ 'stash:b': 'old' }, performance.now());
+  assert.equal(S.stash.has('stash:b'), false);
+  replies[1]({});
+  await deleting;
 });

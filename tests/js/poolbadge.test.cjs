@@ -56,6 +56,7 @@ test('a chat just opened rereads its meter at once, unless a pick waits', async 
     assert.equal(refreshPool(true), null);
     acceptPool({ name: 'Claude plan 2', id: 2, model: 'claude/opus', windows: [{ label: '5-hour', percent: 10 }] });
     assert.equal(refreshPool(), null);
+    assert.equal(refreshPool({ type: 'visibilitychange' }), null);
     await refreshPool(true);
     assert.deepEqual(asked, ['/chat/pool?model=claude%2Fopus&thread=u&refresh=1']);
     assert.equal(S.pool.windows[0].percent, 60);

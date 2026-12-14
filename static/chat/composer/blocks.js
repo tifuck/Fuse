@@ -317,7 +317,19 @@ export function createBlocks(ctx) {
       setAll(true);
       return;
     }
-    if (all && /^(Arrow|Home|End|Page|Escape|Tab)/.test(event.key)) setAll(false);
+    if (all) {
+      if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+        replaceAll("");
+        return;
+      }
+      if (seg.kind === "code" && event.key === "Enter" && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        replaceAll("\n");
+        return;
+      }
+      if (/^(Arrow|Home|End|Page|Escape|Tab)/.test(event.key)) setAll(false);
+    }
     const text = el.value;
     const a = el.selectionStart;
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;

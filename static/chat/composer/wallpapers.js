@@ -76,9 +76,14 @@ export function createWallpapers(ctx) {
   function apply(closeAfter) {
     const pick = items[index];
     if (!pick || !appearance()) return;
+    if (closeAfter) {
+      close();
+      appearance().setBackdrop(pick.id);
+      return;
+    }
+    const prev = host()?.querySelector(`[data-wallpaper-card][aria-current="true"]`)?.dataset.wallpaperCard;
     appearance().setBackdrop(pick.id);
-    if (closeAfter) close();
-    else paint();
+    if (prev === (appearance().backdrop || "none")) paint();
   }
 
   // Keys while the strip is open; true when the key was the picker's.

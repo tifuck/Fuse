@@ -155,8 +155,8 @@ function fillContextCard(pop, card) {
     select.dataset.options = options;
   }
   // A control the user is working with keeps what they picked.
-  if (document.activeElement !== box) box.checked = Boolean(card.autoEnabled);
-  if (document.activeElement !== select) select.value = String(autoPct);
+  if (card.forceControls || document.activeElement !== box) box.checked = Boolean(card.autoEnabled);
+  if (card.forceControls || document.activeElement !== select) select.value = String(autoPct);
   select.disabled = !card.autoEnabled;
 }
 
@@ -554,7 +554,7 @@ export function createContext(ctx) {
     };
   }
 
-    function syncContextMeter() {
+    function syncContextMeter(forceControls = false) {
     const active = S.messages.length > 0;
     if (S.contextWrap) S.contextWrap.hidden = !active;
     if (!active) {
@@ -595,6 +595,7 @@ export function createContext(ctx) {
         used: snap.used, limit: snap.limit, ratio, rows: occupancyRows(snap), warn: snap.warn, auto: snap.auto,
         autoEnabled: snap.auto_enabled, autoRatio: snap.auto_ratio, compact: true,
         compacting: Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)),
+        forceControls,
       });
     }
     maybeContextWarn(snap);
@@ -672,10 +673,13 @@ export function createContext(ctx) {
     }
   }
 
+  let autoCompactSeq = 0;
+
     // The chat's own auto-compact choice, from the context card.
   async function saveAutoCompact(auto, pct) {
     const id = S.currentId;
     if (!id || !net.requireLive()) return;
+    const seq = ++autoCompactSeq;
     const before = S.threadAutoCompact;
     const at = Math.round(Number(pct)) / 100;
     S.threadAutoCompact = { auto: Boolean(auto), at };
@@ -685,12 +689,17 @@ export function createContext(ctx) {
         method: "POST",
         body: JSON.stringify({ auto: Boolean(auto), at }),
       });
-      if (id === S.currentId) S.threadAutoCompact = { auto: data.auto_compact, at: data.auto_compact_at };
+      if (id === S.currentId && seq === autoCompactSeq) {
+        S.threadAutoCompact = { auto: data.auto_compact, at: data.auto_compact_at };
+        syncContextMeter(true);
+      }
     } catch (error) {
-      if (id === S.currentId) S.threadAutoCompact = before;
+      if (id === S.currentId && seq === autoCompactSeq) {
+        S.threadAutoCompact = before;
+        syncContextMeter(true);
+      }
       sync.showFailure("Could not save the auto-compact setting", error);
     }
-    syncContextMeter();
   }
 
     // A thread snapshot's compaction block carries the chat's own choice.

@@ -65,6 +65,7 @@ export function createList(ctx) {
   }
 
     function effortLabel(effort, model = context.currentModel()) {
+    if (!effort) return "";
     // Older GLM only switches thinking on or off; GLM-5.3+ has real levels.
     if (model && model.type === "zai" && !(model.reasoning || []).includes("max")) return effort === "none" ? "Off" : "On";
     return EFFORT_LABELS[effort] || effort;
@@ -121,13 +122,25 @@ export function createList(ctx) {
     );
   }
 
-    function renderPickerList() {
+    function renderPickerList(opts) {
     const menu = (S.pickerMenuEl || S.pickerHost).querySelector(".chat-picker-list");
     if (!menu) return;
+    const search = (S.pickerMenuEl || S.pickerHost).querySelector(".chat-picker-search");
+    if (opts?.activeOnly) {
+      menu.querySelector(".is-active")?.classList.remove("is-active");
+      const active = S.pickerIndex >= 0 ? menu.querySelector("#chat-pm-" + S.pickerIndex) : null;
+      if (active) {
+        active.classList.add("is-active");
+        active.scrollIntoView?.({ block: "nearest" });
+        search?.setAttribute("aria-activedescendant", active.id);
+      } else {
+        search?.removeAttribute("aria-activedescendant");
+      }
+      return;
+    }
     renderPickerThinking();
     const items = filteredModels();
-    if (S.pickerIndex >= items.length) S.pickerIndex = Math.max(0, items.length - 1);
-    const search = (S.pickerMenuEl || S.pickerHost).querySelector(".chat-picker-search");
+    if (S.pickerIndex >= 0 && S.pickerIndex >= items.length) S.pickerIndex = Math.max(0, items.length - 1);
     if (!items.length) {
       menu.innerHTML = '<p class="chat-picker-empty">No models match.</p>';
       search?.removeAttribute("aria-activedescendant");
@@ -174,8 +187,10 @@ export function createList(ctx) {
       )
       .join("");
     // Arrow keys move a highlight while focus stays in the search box.
-    if (S.pickerIndex >= 0) search?.setAttribute("aria-activedescendant", "chat-pm-" + S.pickerIndex);
-    else search?.removeAttribute("aria-activedescendant");
+    if (S.pickerIndex >= 0) {
+      search?.setAttribute("aria-activedescendant", "chat-pm-" + S.pickerIndex);
+      menu.querySelector(".is-active")?.scrollIntoView?.({ block: "nearest" });
+    } else search?.removeAttribute("aria-activedescendant");
   }
 
     // Applies the account's favorites from the server, unless a toggle of
