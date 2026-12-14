@@ -106,7 +106,7 @@
     height: auto;
   }
 }
-@container page (max-width: 48rem) {
+@container page (max-width: 56rem) {
   .table-wrap { overflow: visible; margin: 0; }
   :where(html:not(.is-chat-root)) .log,
 :where(html:not(.is-chat-root)) .log tbody { display: block; width: 100%; }
@@ -163,6 +163,8 @@
   }
   :where(html:not(.is-chat-root)) .log td[data-label="Actions"]::before { content: none; }
   :where(html:not(.is-chat-root)) .log .nows { white-space: normal; overflow-wrap: anywhere; }
+}
+@container page (max-width: 48rem) {
   .key-model { display: inline; margin: 0; overflow-wrap: anywhere; }
 
   .agent-prompt { grid-template-columns: minmax(0, 1fr); }

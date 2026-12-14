@@ -773,6 +773,13 @@ html[data-chat-console="true"] body.is-settings .set-appearance .ap-range::-moz-
 }
 
 /* Admin › Pools: one row per pool, the two switches as columns. */
+#guards .set-control { flex-flow: row wrap; align-items: center; }
+#guards .set-control .check { flex: 1 1 16rem; }
+@media (pointer: coarse) {
+  .pool-matrix label.check, #guards .check { min-width: 44px; min-height: 44px; }
+  .pool-matrix tbody td:has(.check) { padding-block: 0; }
+}
+
 .pool-matrix { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .pool-matrix th, .pool-matrix td { padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
 .pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
