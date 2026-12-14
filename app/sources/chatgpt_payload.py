@@ -64,7 +64,6 @@ def _input_content(content) -> list:
 
 
 def build_responses_payload(body: dict, model: str, session_id: str | None = None) -> dict:
-    instructions: list[str] = []
     input_items: list[dict] = []
     tool_images: list[dict] = []
     for msg in body.get("messages") or []:
@@ -76,9 +75,12 @@ def build_responses_payload(body: dict, model: str, session_id: str | None = Non
             input_items.append({"role": "user", "content": tool_images})
             tool_images = []
         if role in ("system", "developer"):
+            # A developer input item, not `instructions`: GPT-6.2+ never
+            # caches `instructions`, so a system prompt there was resent
+            # uncached on every request (~12k tokens per Fuse chat round).
             text = _text_of(content)
             if text:
-                instructions.append(text)
+                input_items.append({"role": "developer", "content": [{"type": "input_text", "text": text}]})
             continue
         if role == "user":
             input_items.append({"role": "user", "content": _input_content(content)})
@@ -151,8 +153,6 @@ def build_responses_payload(body: dict, model: str, session_id: str | None = Non
     # not share an upstream routing group on a pooled account.
     if session_id:
         payload["prompt_cache_key"] = str(session_id)[:256]
-    if instructions:
-        payload["instructions"] = "\n\n".join(instructions)
     tools = body.get("tools")
     if isinstance(tools, list) and tools:
         mapped = []
