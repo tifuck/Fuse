@@ -12,15 +12,17 @@
       <h2>API key created</h2>
       <p class="uz-sub">Copy it now. It will not be shown again.</p>
     </div>
-    <p class="code-chip copy key" data-copy="{{ new_key }}">{{ new_key }}</p>
+    <p class="code-chip key" id="new-api-key">{{ new_key }}</p>
+    <button type="button" class="btn sm ghost copy" data-copy-from="#new-api-key">Copy key</button>
   </section>
   {% endif %}
 
   <section class="uz-card" aria-labelledby="keys-endpoint-title">
     <header class="uz-card-head">
       <div><h2 id="keys-endpoint-title">Endpoint</h2><p class="uz-sub">Base URL for every key. Send the key as <span class="mono">Authorization: Bearer sk-…</span></p></div>
+      <button type="button" class="btn sm ghost copy" data-copy-from="#keys-base-url">Copy base URL</button>
     </header>
-    <p class="code-chip copy" data-copy="{{ base_url }}" title="Copy">{{ base_url }}</p>
+    <p class="code-chip" id="keys-base-url">{{ base_url }}</p>
   </section>
 
   <section class="uz-card" id="keys" aria-labelledby="uz-keys-title">
