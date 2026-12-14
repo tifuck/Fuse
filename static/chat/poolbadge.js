@@ -140,7 +140,7 @@ function askPool(refresh = false) {
 export function refreshPool(force = false) {
   const pool = current();
   // A pending pick (next) is not in the preview: kept until a reply settles it.
-  if (!pool || pool.next || saving || document.hidden || S.streaming || S.sending || (!force && Date.now() - shownAt < REFRESH_MS)) return null;
+  if (!pool || pool.next || saving || document.hidden || S.streaming || S.sending || (force !== true && Date.now() - shownAt < REFRESH_MS)) return null;
   const key = previewKey();
   if (choice?.key === key) return null;
   shownAt = Date.now();
@@ -158,7 +158,7 @@ export function bindPool(next) {
   deps = { ...deps, ...next };
   window.addEventListener("resize", () => { if (menu && !menu.hidden) placeMenu(); });
   window.setInterval(refreshPool, REFRESH_MS / 2);
-  document.addEventListener("visibilitychange", refreshPool);
+  document.addEventListener("visibilitychange", () => refreshPool());
 }
 
 // Keeps an open card on the composer's top edge as the composer grows.
@@ -556,14 +556,18 @@ async function switchTo(id) {
 export async function claimPoolChoice() {
   const picked = choice;
   choice = null;
-  if (!picked || !S.currentId || picked.key !== `|${S.modelId || ""}`) return;
-  const fresh = await postSwitch(S.currentId, picked.id);
-  if (fresh?.name) acceptPool(fresh);
+  const threadId = S.currentId;
+  const modelId = S.modelId;
+  if (!picked || !threadId || picked.key !== `|${modelId || ""}`) return;
+  const fresh = await postSwitch(threadId, picked.id);
+  if (fresh?.name && S.currentId === threadId && S.modelId === modelId) acceptPool(fresh);
 }
 
 async function save(change) {
   const pool = current();
   if (!pool || saving) return;
+  const key = previewKey();
+  const provider = pool.provider;
   const prefs = { ...(pool.prefs || {}) };
   const share = change.share || prefs.saved_share || prefs.share || "everyone";
   const use = share === "private" ? "mine" : change.use || prefs.use || "pool";
@@ -586,7 +590,7 @@ async function save(change) {
   fillMenu(pool);
   let reply = null;
   try {
-    const res = await fetch(`/sources/pool/${encodeURIComponent(pool.provider)}/prefs`, {
+    const res = await fetch(`/sources/pool/${encodeURIComponent(provider)}/prefs`, {
       method: "POST",
       headers: { Accept: "application/json", "X-CSRF-Token": csrfToken() },
       body,
@@ -598,7 +602,7 @@ async function save(change) {
   saving = null;
   const now = current();
   if (!now) return;
-  if (reply && reply.prefs) {
+  if (reply && reply.prefs && now.provider === provider) {
     now.prefs = reply.prefs;
     const off = new Set(reply.prefs.skip || []);
     (now.accounts || []).forEach((a) => {
@@ -607,6 +611,7 @@ async function save(change) {
       else if (!off.has(a.id) && a.status === "off") a.status = "ready";
     });
   }
+  if (previewKey() !== key) return;
   notice = !reply ? "Could not save. Try again, or use Manage sources." : reply.ok ? "" : reply.message || "";
   if (menu && !menu.hidden) fillMenu(now);
 }

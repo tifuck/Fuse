@@ -41,14 +41,16 @@ export function createUndo(ctx) {
 
     function saveHistoryStacks() {
     if (!S.currentId) return;
-    const key = historyKey(S.currentId);
-    const revision = S.historyRevision;
+    const id = S.currentId;
+    const key = historyKey(id);
+    const fallbackRevision = S.historyRevision;
     clearTimeout(historyWrites.get(key));
     const undo = S.undoStack.slice(-12), redo = S.redoStack.slice(-12);
     // Persistence is best effort; never serialize twelve multi-megabyte
     // transcripts synchronously in a Send handler. Keep in-memory undo intact.
     historyWrites.set(key, setTimeout(() => {
       historyWrites.delete(key);
+      const revision = S.currentId === id ? S.historyRevision : fallbackRevision;
       try {
         let remaining = 1000000;
         const bounded = stack => {
@@ -405,6 +407,7 @@ export function createUndo(ctx) {
     rememberUndo,
     resetHistoryStacks,
     rewindTo,
+    saveHistoryStacks,
     snapshotMessages,
     undoConversation,
     askConfirm,

@@ -57,7 +57,11 @@ export function createSheet(ctx) {
   // times out normally.
     function holdHint(key, text, fault = false, duration = 0, title) {
     const held = live(key);
-    if (held && held.mode === "hold" && held.text === text) return;
+    if (held && held.mode === "hold" && held.text === text) {
+      window.clearTimeout(held.release);
+      held.release = 0;
+      return;
+    }
     show(key, "hold", text, { kind: toneOf(fault), title, ttl: duration ?? undefined });
   }
 
@@ -196,6 +200,7 @@ export function createSheet(ctx) {
     function renderPickerButton() {
     renderPool();
     const agent = agentModel();
+    if (S.pickerOpen && (agent || !S.allModels.length)) closePicker();
     const model = agent ? agent.model : context.currentModel();
     S.pickerHost.dataset.agentModel = agentPickerKey(agent);
     const focused = S.pickerMenuEl?.contains(document.activeElement) ? document.activeElement : null;
@@ -280,11 +285,11 @@ export function createSheet(ctx) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
         S.pickerIndex = Math.min(items.length - 1, S.pickerIndex + 1);
-        list.renderPickerList();
+        list.renderPickerList({ activeOnly: true });
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         S.pickerIndex = Math.max(0, S.pickerIndex - 1);
-        list.renderPickerList();
+        list.renderPickerList({ activeOnly: true });
       } else if (event.key === "Enter") {
         event.preventDefault();
         if (items[S.pickerIndex]) list.selectModel(items[S.pickerIndex].id, true);

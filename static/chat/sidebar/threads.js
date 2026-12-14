@@ -129,6 +129,8 @@ export function createThreads(ctx) {
     const next = at < 0 ? "" : (ids[at + 1] ?? ids[at - 1] ?? "");
     undo.dropHistoryStacks(id);
     composer.forgetDraft(id);
+    S.drafts.remote(id, "");
+    S.draftFiles.delete(id);
     // A deleted/inaccessible thread resolves its unconfirmed send and its
     // queued messages outright: neither can ever be retried.
     if (S.pendingTurns.delete(String(id))) sync.setPendingTurn(S.pendingTurn);
@@ -144,7 +146,7 @@ export function createThreads(ctx) {
     if (S.currentId !== id) { if (known) render.renderHistory(); return; }
     if (!known) return;
     if (next) openThread(next, { gone: true }).catch((error) => sync.showFailure("Could not open the chat", error));
-    else chatApi.clearChatState({ keepList: true });
+    else chatApi.clearChatState({ keepList: true, gone: true });
   }
 
     function sessionProject() {
@@ -306,7 +308,7 @@ export function createThreads(ctx) {
         if (opened || !current()) return;
         opened = true;
         workLeft = !snapshotWork(partial).agents;
-        showOpenedThread(partial);
+        showOpenedThread(partial, gone);
       }, abort.signal);
     } catch (error) {
       // A replaced navigation is not a chat that failed to open.
@@ -315,7 +317,7 @@ export function createThreads(ctx) {
     }
     if (!current()) return;
     if (opening === abort) opening = null;
-    if (!opened) showOpenedThread(data);
+    if (!opened) showOpenedThread(data, gone);
     else {
       if (S.partialTranscript) sync.acceptThread(data);
       if (workLeft) loadWork(data);
@@ -364,7 +366,7 @@ export function createThreads(ctx) {
     if (work.jobs) agents.refreshJobs();
   }
 
-    function showOpenedThread(data) {
+    function showOpenedThread(data, gone = false) {
     if (!Number.isSafeInteger(data.event_cursor)) throw new Error("Chat snapshot is missing event_cursor.");
     // Every article of another thread is about to be replaced. Hidden, it is
     // skipped by the layout reads below (queue, dock, composer) instead of
@@ -372,8 +374,10 @@ export function createThreads(ctx) {
     // setActive shows the log again in this same task, so nothing flashes.
     if (S.log._threadId !== data.id) S.log.hidden = true;
     transcript.setPartialTranscript(Boolean(data.partial));
-    S.drafts.set(draftKey(), S.input.value);
-    S.draftFiles.set(draftKey(), S.pendingAttachments);
+    if (!gone) {
+      S.drafts.set(draftKey(), S.input.value);
+      S.draftFiles.set(draftKey(), S.pendingAttachments);
+    }
     // acceptPermThread keeps subagent asks (a parent snapshot cannot settle
     // them); another chat's must not stay answerable here.
     const switched = S.currentId !== data.id;
@@ -422,6 +426,7 @@ export function createThreads(ctx) {
     turns.loadQueue();
     if (!S.streaming) turns.drainQueue();
     S.dirty = false;
+    S.settingsDirty = false;
     S.transcriptDirty = false;
     S.pendingCreate = null;
     S.pendingProject = null;
@@ -435,7 +440,7 @@ export function createThreads(ctx) {
     S.searchOn = Array.isArray(data.tools) ? data.tools.includes("web_search") : true;
     S.codeMode = panels.codeModeOf(data.tools);
     panels.syncMemoryUi();
-    if (data.kind === "project") panels.refreshProjectAgents();
+    if (data.kind === "project") panels.refreshProjectAgents(true);
     else panels.renderProjectAgents(null);
     undo.loadHistoryStacks();
     sync.setThreadUrl(S.currentId);

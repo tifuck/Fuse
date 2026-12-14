@@ -87,6 +87,28 @@ export function createDrafts(ctx) {
     });
   }
 
+  function saveStash(wire, text) {
+    const body = String(text ?? "");
+    const send = (sends.get(wire) || 0) + 1;
+    sends.set(wire, send);
+    inflight.set(wire, send);
+    unechoed.set(wire, body.trim() ? body : "");
+    return net.api("/chat/drafts", {
+      method: "PUT",
+      body: JSON.stringify({ key: wire, text: body, origin }),
+    }).then((data) => {
+      landed.set(wire, performance.now());
+      return data;
+    }, (error) => {
+      if (sends.get(wire) === send) unechoed.delete(wire);
+      throw error;
+    }).finally(() => {
+      if (inflight.get(wire) === send) inflight.delete(wire);
+    });
+  }
+
+  if (S.stash) S.stash.save = saveStash;
+
   if (S.drafts) {
     S.drafts.save = (key, text) => {
       const wire = key ?? "";
@@ -124,13 +146,13 @@ export function createDrafts(ctx) {
       if (unechoed.get(wire) === (text || "")) unechoed.delete(wire);
       return;
     }
+    if (saving(wire) || unechoed.has(wire)) return;
     if (wire.startsWith(STASH)) {
       if (text) S.stash.set(wire, text);
       else S.stash.delete(wire);
       input.syncComposer();
       return;
     }
-    if (saving(wire) || unechoed.has(wire)) return;
     const key = wire === "" ? null : wire;
     S.drafts.remote(key, text || "");
     showDraft(key);
@@ -142,7 +164,16 @@ export function createDrafts(ctx) {
   // server's set replaces every saved draft but those saved since.
   function acceptDrafts(map, since) {
     if (!map || typeof map !== "object") return;
-    S.stash = new Map(Object.entries(map).filter(([wire, text]) => wire.startsWith(STASH) && text));
+    const stashKeys = new Set(S.stash.keys());
+    Object.keys(map).forEach((wire) => { if (wire.startsWith(STASH)) stashKeys.add(wire); });
+    stashKeys.forEach((wire) => {
+      const text = String(map[wire] || "");
+      if (unechoed.get(wire) === text) unechoed.delete(wire);
+      if (saving(wire) || landed.get(wire) > since) return;
+      unechoed.delete(wire);
+      if (text) S.stash.set(wire, text);
+      else S.stash.delete(wire);
+    });
     input.syncComposer();
     // The new chat's is always among them: the box may show this browser's
     // copy (chat-empty-boot.js), which the server's replaces.
@@ -175,5 +206,6 @@ export function createDrafts(ctx) {
     applyRemoteDraft,
     forgetDraft,
     persist,
+    saveStash,
   };
 }

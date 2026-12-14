@@ -47,6 +47,8 @@ export function createAssistantEntry({ net, ui, state }) {
     });
   }
 
+  const sameNeed = (a, b) => a.kind === b.kind && a.public_id === b.public_id && a.ack === b.ack;
+
   async function dismiss(btn) {
     const item = openItem(btn.dataset.attnDismiss);
     if (!item) return;
@@ -54,10 +56,13 @@ export function createAssistantEntry({ net, ui, state }) {
     try {
       if (item.kind === "question") await net.api("/assistant/questions/" + encodeURIComponent(item.public_id) + "/dismiss", { method: "POST" });
       else await net.api("/assistant/acks", { method: "POST", body: JSON.stringify({ ack: item.ack }) });
-      board = { ...board, needs: board.needs.filter((i) => i !== item) };
+      if (board && Array.isArray(board.needs)) {
+        board = { ...board, needs: board.needs.filter((i) => !sameNeed(i, item)) };
+      }
       paint();
+      syncDismiss();
     } catch (_) {
-      btn.hidden = false;
+      syncDismiss();
     }
   }
 

@@ -342,6 +342,7 @@ export function createSlash(ctx) {
     // Stashed prompts are draft rows (app/chat_drafts.py), so every device
   // shows the same stash and draft.updated keeps it live.
   function putStash(key, text) {
+    if (typeof S.stash.save === "function") return S.stash.save(key, text);
     return net.api("/chat/drafts", { method: "PUT", body: JSON.stringify({ key, text, origin: S.draftOrigin }) });
   }
 
@@ -502,6 +503,7 @@ export function createSlash(ctx) {
     }
     input.resizeInput();
     input.syncComposer();
+    input.syncEmptyComposer();
     if (name === "retry") {
       turns.retryLastTurn();
       return;

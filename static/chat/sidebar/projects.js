@@ -37,7 +37,7 @@ function groupedProjectSessions(items) {
 }
 
 export function createProjects(ctx) {
-  const { artifacts, chatApi, composer, drawer, net, overlays, picker, render, spinners, sync, threads, undo } = ctx;
+  const { artifacts, chatApi, composer, drawer, net, overlays, panels, picker, render, spinners, sync, threads, undo } = ctx;
     // A project's folder in its own color, or its logo. Falls back to the
   // plain glyph if the shared helper failed to load.
   function projectIcon(project, size) {
@@ -270,17 +270,22 @@ export function createProjects(ctx) {
         : { id: Number(projectId), host_id: Number(hostId), name: "Project", remote_path: "" },
     });
     if (!saved) return;
-    if (S.pendingProject && boundTo(hostId, projectId)) {
+    const listed = sidebarProject(hostId, projectId);
+    if (listed) {
+      const patch = {
+        host_id: saved.host_id, host_alias: saved.host_alias, name: saved.name,
+        remote_path: saved.remote_path, permission_mode: saved.permission_mode,
+        default_permissions: saved.default_permissions, color: saved.color, logo_url: saved.logo_url,
+      };
+      acceptProjects(S.projects.map((p) => (p === listed ? { ...p, ...patch } : p)));
+    } else if (S.pendingProject && boundTo(hostId, projectId)) {
+      const before = S.pendingProject;
       S.pendingProject = { ...S.pendingProject, host_id: saved.host_id, host_alias: saved.host_alias,
         project_name: saved.name, remote_path: saved.remote_path,
         permission_mode: saved.permission_mode, color: saved.color, logo_url: saved.logo_url };
-    }
-    const listed = sidebarProject(hostId, projectId);
-    if (listed) {
-      Object.assign(listed, { host_id: saved.host_id, host_alias: saved.host_alias, name: saved.name,
-        remote_path: saved.remote_path, permission_mode: saved.permission_mode,
-        default_permissions: saved.default_permissions, color: saved.color, logo_url: saved.logo_url });
-      acceptProjects(S.projects);
+      if (String(before.host_id) !== String(S.pendingProject.host_id) || before.remote_path !== S.pendingProject.remote_path) {
+        composer.refreshProjectListing();
+      }
     }
     await render.refreshThreads();
   }
@@ -361,6 +366,8 @@ export function createProjects(ctx) {
     if (nav === S.navigation && id === S.currentId) {
       threads.syncTitle();
       composer.syncComposer();
+      composer.refreshProjectListing();
+      panels.refreshProjectAgents(true);
       sync.reconcileThread().catch(sync.syncFailure);
     }
   }
