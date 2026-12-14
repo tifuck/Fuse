@@ -192,7 +192,7 @@
     el.setAttribute("role", "menu");
     const items = [
       ["Edit project", () => edit(p)],
-      p.archived ? ["Unarchive", () => setArchived(p, false)] : ["Archive", () => setArchived(p, true)],
+      ...(!p.archived ? [["Archive", () => setArchived(p, true)]] : []),
       ["Delete project", () => remove(p), true],
     ];
     items.forEach(([label, run, danger]) => {

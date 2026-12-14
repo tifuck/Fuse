@@ -26,8 +26,9 @@
 }
 .hosts-term-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.5rem;
   padding: 0.3rem 0.35rem 0.3rem 0.85rem;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--mist) 3%, var(--panel));
@@ -90,6 +91,7 @@
 @media (prefers-reduced-motion: reduce) { .hosts-wait::before { animation: none; } }
 @media (max-width: 720px) {
   :where(html:not(.is-chat-root)) .hosts-connector:not([hidden]) { padding: 1rem 0.85rem; }
+  .hosts-term-head:has([data-download-windows]:not([hidden])) .hosts-os-label { flex-basis: 100%; }
   :where(html:not(.is-chat-root)) .hosts-connector-foot .btn { flex: 1 1 auto; }
 }
 
@@ -351,7 +353,8 @@
   font: 0.74rem/1.4 var(--mono);
 }
 .hosts-pane-status.is-err { color: var(--fault); }
-.hosts-drawer-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.hosts-drawer-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.hosts-drawer-actions .danger { margin-inline-start: 0.5rem; }
 :where(html:not(.is-chat-root)) .hosts-pane > .callout { margin: 0.85rem 1.15rem 0; }
 .hosts-warn {
   display: flex;
@@ -415,7 +418,7 @@
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--ink) 45%, var(--panel));
 }
-.hosts-proj { display: flex; align-items: center; gap: 0.1rem; padding-right: 0.35rem; }
+.hosts-proj { display: flex; align-items: center; gap: 0.5rem; padding-right: 0.35rem; }
 .hosts-proj + .hosts-proj { border-top: 1px solid var(--line); }
 .hosts-proj:hover { background: color-mix(in srgb, var(--mist) 4%, transparent); }
 .hosts-proj.is-archived .hosts-proj-open { opacity: 0.68; }
@@ -476,7 +479,9 @@
 :where(html:not(.is-chat-root)) .hosts-warn,
 :where(html:not(.is-chat-root)) .hosts-facts { margin-left: 0.85rem; margin-right: 0.85rem; }
   .hosts-projects { padding: 0.9rem 0.85rem 1rem; }
-  .hosts-ibtn { width: 2.5rem; height: 2.5rem; }
+  .hosts-drawer-actions { width: 100%; }
+  .hosts-drawer-actions .danger { margin-inline-start: auto; }
+  .hosts-ibtn { width: 44px; height: 44px; }
 }
 
 .hosts-grid {
