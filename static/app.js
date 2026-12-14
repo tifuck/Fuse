@@ -675,7 +675,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     if (thread) document.querySelectorAll('a[href="/chat"]').forEach((a) => { a.href = "/chat?t=" + encodeURIComponent(thread); });
   } catch (_) {}
 
-  const mobile = window.matchMedia("(max-width: 800px)");
+  const mobile = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
   const STORE_WIDTH = "fuse.settings.railWidth";
   const WIDTH = { min: 14 * 16, max: 30 * 16, default: 19 * 16 };
   const background = shell.querySelectorAll(".settings-bar > :not([data-rail-toggle]), .settings-scroll");
@@ -740,7 +740,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   const sheetEmpty = shell.querySelector("[data-nav-sheet-empty]");
   const sheetGroups = sheet ? Array.from(sheet.querySelectorAll("[data-nav-group]")) : [];
   const sheetTiles = sheet ? Array.from(sheet.querySelectorAll("[data-nav-tile]")) : [];
-  const sheetBg = shell.querySelectorAll(".settings-bar, .settings-scroll");
+  const sheetBg = shell.querySelectorAll(".settings-bar, .settings-scroll, .app-dock");
 
   function filterSheet() {
     if (!sheetFilter) return;
@@ -771,6 +771,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     sheetBg.forEach((el) => { el.inert = next; });
     if (next) {
       FuseBack.open("nav-sheet", () => setSheet(false));
+      sheet.querySelector("[data-nav-sheet-close]").focus({ preventScroll: true });
       sheet.querySelector(".nav-sheet-tile.on")?.scrollIntoView({ block: "nearest" });
     } else {
       FuseBack.drop("nav-sheet");
@@ -975,9 +976,12 @@ document.querySelectorAll("nav.settings-jump, nav[data-section-tabs]").forEach((
     });
     // A hidden tab (Sources: a provider opened from Add source) leaves the
     // first visible one as the way in by keyboard.
-    if (links[ids.indexOf(id)].hidden) {
+    const active = links[ids.indexOf(id)];
+    if (active.hidden) {
       const first = links.find((a) => !a.hidden);
       if (first) first.tabIndex = 0;
+    } else if (nav.matches(".settings-jump") && nav.scrollWidth > nav.clientWidth) {
+      nav.scrollLeft += active.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - active.offsetWidth) / 2;
     }
     ids.forEach((other) => members(other).forEach((el) => { el.hidden = other !== id; }));
     try { sessionStorage.setItem(key, id); } catch (_) {}

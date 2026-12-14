@@ -29,7 +29,7 @@
           {% endfor %}
         </div>
         <div class="or-toolbar">
-          <input type="search" data-or-filter placeholder="Search models, e.g. glm, deepseek, anthropic/" aria-label="Search NanoGPT models">
+          <input type="search" data-or-filter placeholder="Search models" aria-label="Search NanoGPT models">
           <div class="or-seg" role="group" aria-label="Show">
             <button type="button" class="on" data-or-view="all" aria-pressed="true">All</button>
             <button type="button" data-or-view="on" aria-pressed="false">On</button>
@@ -42,8 +42,9 @@
           </div>
           {% if nanogpt_owner %}
           <div class="or-bulk" role="group" aria-label="Every model">
-            <button type="button" class="btn sm ghost" data-ml-all="1">All on</button>
-            <button type="button" class="btn sm ghost" data-ml-all="0">All off</button>
+            <span>All models</span>
+            <button type="button" class="btn sm ghost" data-ml-all="1">Enable</button>
+            <button type="button" class="btn sm ghost" data-ml-all="0">Disable</button>
           </div>
           {% endif %}
         </div>

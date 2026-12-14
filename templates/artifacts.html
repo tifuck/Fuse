@@ -32,15 +32,9 @@
       <span class="art-access">{% if item.visibility == 'public' %}<span class="badge on">Shared</span>{% else %}<span class="badge off">Private</span>{% endif %}</span>
       <time class="art-when" datetime="{{ item.updated_at }}" data-art-when>{{ item.updated_at }}</time>
       <div class="row-actions art-actions">
-        <a class="btn ghost sm" href="{{ item.url }}">View</a>
+        <a class="btn sm" href="{{ item.url }}">View</a>
         {% if item.visibility == 'public' %}
         <button type="button" class="btn ghost sm copy" data-copy="{{ item.share_url }}" title="Copy the share link">Copy link</button>
-        <form method="post" action="{{ item.url }}/visibility">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="visibility" value="private">
-          <input type="hidden" name="next" value="/artifacts">
-          <button class="btn ghost sm" type="submit">Unshare</button>
-        </form>
         {% else %}
         <form method="post" action="{{ item.url }}/visibility">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -49,19 +43,32 @@
           <button class="btn ghost sm" type="submit">Share</button>
         </form>
         {% endif %}
-        <a class="btn ghost sm" href="{{ item.url }}/download">Download</a>
-        <form method="post" action="{{ item.url }}/continue">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="btn ghost sm" type="submit" title="A new chat attached to this artifact">New chat</button>
-        </form>
-        <form method="post" action="{{ item.url }}/archive">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="btn ghost sm" type="submit" title="Hide it from everyone until restored">Archive</button>
-        </form>
-        <form method="post" action="{{ item.url }}/delete" data-confirm="Delete “{{ item.title }}”? This cannot be undone.">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="btn danger sm" type="submit">Delete</button>
-        </form>
+        <details class="art-more">
+          <summary class="btn ghost sm">More</summary>
+          <div class="art-secondary">
+            <a class="btn ghost sm" href="{{ item.url }}/download">Download</a>
+            <form method="post" action="{{ item.url }}/continue">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn ghost sm" type="submit" title="A new chat attached to this artifact">New chat</button>
+            </form>
+            {% if item.visibility == 'public' %}
+            <form method="post" action="{{ item.url }}/visibility">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="visibility" value="private">
+              <input type="hidden" name="next" value="/artifacts">
+              <button class="btn ghost sm" type="submit">Unshare</button>
+            </form>
+            {% endif %}
+            <form method="post" action="{{ item.url }}/archive">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn ghost sm" type="submit" title="Hide it from everyone until restored">Archive</button>
+            </form>
+            <form method="post" action="{{ item.url }}/delete" data-confirm="Delete “{{ item.title }}”? This cannot be undone.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn danger sm" type="submit">Delete</button>
+            </form>
+          </div>
+        </details>
       </div>
     </li>
     {% endfor %}
@@ -89,7 +96,7 @@
         <div class="row-actions art-actions">
           <form method="post" action="{{ item.url }}/restore">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn ghost sm" type="submit">Restore</button>
+            <button class="btn sm" type="submit">Restore</button>
           </form>
           <form method="post" action="{{ item.url }}/delete" data-confirm="Delete “{{ item.title }}”? This cannot be undone.">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

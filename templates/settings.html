@@ -131,7 +131,7 @@
       <p class="set-inline">Updated {{ m.updated_at | when }}{% if m.thread %} · <a href="/chat?t={{ m.thread }}">saved in this chat</a>{% endif %}</p>
       <div class="set-inline">
         <button type="submit" class="btn sm">Save</button>
-        <button type="button" class="btn ghost sm" data-memory-delete>Delete</button>
+        <button type="button" class="btn danger sm" data-memory-delete>Delete</button>
         <span class="set-status" role="status"></span>
       </div>
     </form>
@@ -149,7 +149,7 @@
   {% if secrets.broken %}
   <div class="set-row">
     <div class="set-label"><strong>Saved values can't be read</strong><span>The server key changed, so chats are paused until you reset. Fuse will offer the values again when it next reads a project's env files.</span></div>
-    <div class="set-control"><button type="button" class="btn sm" data-secrets-reset>Reset secret protection</button></div>
+    <div class="set-control"><button type="button" class="btn danger sm" data-secrets-reset>Reset secret protection</button></div>
   </div>
   {% endif %}
   <div class="set-row" data-search="stand-ins redact mask">
@@ -210,7 +210,7 @@
         {% endif %}
       </div>
       <div class="set-secret-actions">
-        <button type="button" class="btn ghost sm" data-secret-delete="{{ 'ask' if s.status == 'ignored' else 'forget' }}">{{ "Ask again" if s.status == "ignored" else "Delete" }}</button>
+        <button type="button" class="btn {{ 'ghost' if s.status == 'ignored' else 'danger' }} sm" data-secret-delete="{{ 'ask' if s.status == 'ignored' else 'forget' }}">{{ "Ask again" if s.status == "ignored" else "Delete" }}</button>
         <span class="set-status" role="status"></span>
       </div>
     </div>

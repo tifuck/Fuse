@@ -75,7 +75,8 @@
 .or-seg button { font: inherit; font-size: var(--fs-md); padding: 0.3rem 0.7rem; }
 .or-count { margin-left: auto; color: var(--mute); font: 0.74rem/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .or-models-head .or-count { margin-left: 0; }
-.or-bulk { display: inline-flex; gap: 0.3rem; }
+.or-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.or-bulk > span { margin-right: auto; color: var(--mute); font-size: var(--fs-sm); }
 /* The model list under a provider: folded to one line until opened. */
 .provider-models > summary { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; margin: -0.5rem 0; cursor: pointer; }
 .provider-models > summary b { font-weight: 500; }
@@ -194,14 +195,16 @@
 }
 /* A phone: the name takes the first line; prices and Providers share the second. */
 @container pools (max-width: 34rem) {
+  .or-toolbar input[type="search"] { flex-basis: 100%; height: 44px; }
+  .or-bulk { flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 0.5rem; }
   .or-head { display: none; }
-  .or-models .or-row-main { grid-template-columns: 2.4rem max-content max-content minmax(0, 1fr) auto; row-gap: 0.4rem; }
-  .or-row-title { grid-column: 2 / -1; }
-  .or-row-in { grid-column: 2; grid-row: 2; text-align: left; }
-  .or-row-out { grid-column: 3; grid-row: 2; text-align: left; }
+  .or-row-main { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .or-toggle { align-items: center; width: 44px; min-height: 44px; }
+  .or-row-title { flex: 1 0 calc(100% - 44px - 0.5rem); }
+  .or-row-sub { flex-wrap: wrap; }
   .or-row-in:not(.or-free)::before { content: "in "; color: var(--mute); }
   .or-row-out:not(:empty)::before { content: "out "; color: var(--mute); }
-  .or-prov-btn { grid-column: 5; grid-row: 2; min-height: 2.25rem; }
+  .or-prov-btn { margin-left: auto; min-height: 44px; }
   .or-drawer { margin: 0 0.4rem 0.5rem; padding: 0.7rem; }
   /* Choices as a list: name on the left, what it does on the right. */
   .or-choices { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
@@ -225,6 +228,12 @@
   .or-count { margin-left: 0; }
   :where(html:not(.is-chat-root)) .or-row-name { white-space: normal; overflow-wrap: anywhere; }
   .or-row-id { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (pointer: coarse), (max-width: 800px) {
+  html[data-chat-view] body.is-settings .settings-shell .or-toolbar input[type="search"],
+  .or-toggle, .or-prov-btn { min-height: 44px; }
+  .or-toggle { min-width: 44px; justify-content: center; }
+  .or-row-main { padding-block: 0.25rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .or-drawer { animation: none; }

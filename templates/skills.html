@@ -19,14 +19,14 @@
         <input type="search" data-skill-find placeholder="Filter" autocomplete="off">
       </label>
     </header>
-    <div class="skills-installed" id="skills-panel">
-      <div data-skill-list></div>
-      <p class="skills-empty" data-empty hidden>No skills yet. Add one from the library.</p>
-    </div>
     <div class="skills-actions">
       <button type="button" class="btn sm" data-library-open="library">Add from library</button>
       <button type="button" class="btn sm ghost" data-library-open="import">Import</button>
       <p class="skills-foot">Off skills cost no tokens. Library skills you switch off go back to the library.</p>
+    </div>
+    <div class="skills-installed" id="skills-panel">
+      <div data-skill-list></div>
+      <p class="skills-empty" data-empty hidden>No skills yet. Add one from the library.</p>
     </div>
   </section>
   {% include "_skills_library.html" %}

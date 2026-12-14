@@ -193,7 +193,7 @@
 }
 
 /* Phones: five-slot bottom bar + searchable sheet of every page.
-   Wider than 800px the side rail handles navigation instead. */
+   Keep the dock on phones rotated past 800px (also settingsRail in app.js). */
 :where(html:not(.is-chat-root)) .app-dock,
 :where(html:not(.is-chat-root)) .nav-sheet,
 :where(html:not(.is-chat-root)) .nav-sheet-scrim { display: none; }
@@ -203,8 +203,14 @@
   to { transform: translateY(0); }
 }
 
-@media (max-width: 800px) {
-  :where(html:not(.is-chat-root)) .settings-bar .chat-history-toggle { display: none; }
+@media (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
+  html[data-desktop-app] .app-dock { display: none; }
+  html:not([data-desktop-app]) body.is-settings .settings-shell { grid-template-columns: minmax(0, 1fr); }
+  html:not([data-desktop-app]) body.is-settings .settings-shell .app-rail { display: none; }
+  html:not([data-desktop-app]) .settings-shell .settings-stage { grid-column: 1; }
+}
+@media (max-width: 800px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
+  :where(html:not(.is-chat-root)) .settings-shell .settings-bar .chat-history-toggle { display: none; }
   :where(html:not(.is-chat-root)) .settings-bar.chat-bar { padding-inline: 1rem; }
   :where(html:not(.is-chat-root)) .settings-scroll { padding-bottom: 1.5rem; }
 
@@ -214,8 +220,8 @@
     flex-shrink: 0;
     z-index: 8;
     border-top: 1px solid var(--line);
-    background: var(--panel);
-    padding: 0.25rem 0.25rem calc(0.25rem + var(--safe-bottom));
+    background: #000;
+    padding: 0.25rem max(0.25rem, env(safe-area-inset-right)) calc(0.25rem + var(--safe-bottom)) max(0.25rem, env(safe-area-inset-left));
   }
   :where(html:not(.is-chat-root)) .app-dock :is(a, button) {
     display: flex;
@@ -224,14 +230,14 @@
     justify-content: center;
     gap: 0.2rem;
     min-width: 0;
-    min-height: 3.1rem;
+    min-height: max(44px, 3rem);
     padding: 0.3rem 0.15rem;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--mute);
+    color: #b2b2b2;
     font-family: inherit;
-    font-size: 0.6875rem;
+    font-size: 0.72rem;
     font-weight: 500;
     line-height: 1.15;
     text-decoration: none;
@@ -254,8 +260,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  :where(html:not(.is-chat-root)) .app-dock :is(a, button).on { color: var(--brass); }
-  :where(html:not(.is-chat-root)) .app-dock :is(a, button):active { background: var(--raise); }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button).on {
+    color: color-mix(in srgb, var(--brass) 72%, white);
+    font-weight: 650;
+    box-shadow: 0 -2px currentColor;
+  }
+  :where(html:not(.is-chat-root)) .app-dock :is(a, button):active { background: #181818; }
   :where(html:not(.is-chat-root)) .app-dock :is(a, button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
   :where(html:not(.is-chat-root)) .nav-sheet-scrim {
@@ -275,7 +285,7 @@
     right: 0;
     bottom: calc(100% - var(--sheet-top, 0px) - var(--sheet-height, 100%));
     z-index: 21;
-    max-height: min(82dvh, var(--sheet-height, 100dvh));
+    max-height: min(max(82dvh, 30rem), var(--sheet-height, 100dvh));
     border-top: 1px solid var(--line);
     border-radius: var(--radius) var(--radius) 0 0;
     background: var(--panel);
@@ -360,7 +370,7 @@
     padding: 0.75rem 0.9rem 0.9rem;
     display: flex;
     flex-direction: column;
-    gap: 0.95rem;
+    gap: 0.75rem;
   }
   :where(html:not(.is-chat-root)) .nav-sheet-group[hidden] { display: none; }
   :where(html:not(.is-chat-root)) .nav-sheet-label {
@@ -371,8 +381,8 @@
   }
   :where(html:not(.is-chat-root)) .nav-sheet-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.45rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 48%), 1fr));
+    gap: 0.4rem;
   }
   :where(html:not(.is-chat-root)) .nav-sheet-tile {
     display: flex;
@@ -422,7 +432,7 @@
     justify-content: space-between;
     gap: 0.75rem;
     flex-shrink: 0;
-    padding: 0.65rem 0.9rem;
+    padding: 0.4rem 0.9rem;
     border-top: 1px solid var(--line);
   }
   :where(html:not(.is-chat-root)) .nav-sheet-who {
@@ -450,20 +460,19 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem 1rem;
-  margin: 0 0 0.1rem;
-  padding: 0.5rem 0 0.6rem;
+  gap: 0.25rem 0.75rem;
+  padding: 0.35rem 0 0.25rem;
   background: var(--ink);
 }
 /* No top padding in the scroll box, so rows cannot pass above the search box. */
 html:root body.is-settings .settings-scroll:has(.set-find) { padding-top: 0; }
-html:root body.is-settings .settings-scroll:has(.set-find) > .settings-lead { margin-top: 1.1rem; }
+html:root body.is-settings .settings-scroll:has(.set-find) > .settings-lead { margin-block: 0.75rem 0.35rem; }
 :where(html:not(.is-chat-root)) .set-search {
   position: relative;
-  flex: 1 1 22rem;
+  flex: 1 1 15rem;
   display: flex;
   align-items: center;
-  max-width: 40rem;
+  min-width: 0;
 }
 :where(html:not(.is-chat-root)) .set-search svg {
   position: absolute;
@@ -492,7 +501,7 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
   pointer-events: none;
 }
 :where(html:not(.is-chat-root)) .set-search:focus-within kbd { display: none; }
-:where(html:not(.is-chat-root)) .set-jump { display: flex; gap: 0.35rem; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+:where(html:not(.is-chat-root)) .set-jump { display: flex; gap: 0.35rem; min-width: 0; max-width: 100%; overflow-x: auto; }
 :where(html:not(.is-chat-root)) .set-jump a { flex: none; }
 :where(html:not(.is-chat-root)) .set-jump a {
   display: inline-flex;
@@ -500,13 +509,19 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
   min-height: 1.85rem;
   padding: 0 0.55rem;
   border-radius: var(--radius-sm);
-  color: var(--mute);
+  color: color-mix(in srgb, var(--mist) 70%, var(--mute));
   text-decoration: none;
   font-size: var(--fs-sm);
 }
 :where(html:not(.is-chat-root)) .set-jump a:hover { color: var(--mist); background: var(--raise); }
 :where(html:not(.is-chat-root)) .set-jump a[hidden] { display: none; }
-:where(html:not(.is-chat-root)) .set-page :is(.set, .is-hit) { scroll-margin-top: 7rem; }
+/* Only Settings has a sticky finder. Short screens scroll it away. */
+@media (min-height: 541px) {
+  [data-settings-page] :is(.set, .is-hit) { scroll-margin-top: 6.5rem; }
+  @container page (min-width: 64rem) {
+    [data-settings-page] :is(.set, .is-hit) { scroll-margin-top: 3.5rem; }
+  }
+}
 .set-empty { margin: 1rem 0; color: var(--mute); font-size: var(--fs-md); }
 .set-empty[hidden] { display: none; }
 ::highlight(set-hit) { background: color-mix(in srgb, var(--brass) 35%, transparent); color: var(--mist); }
@@ -521,17 +536,29 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
 /* Switches read as one control: the switch, then what it does. */
 :where(html:not(.is-chat-root)) .set-switch { display: inline-flex; align-items: center; gap: 0.6rem; }
 label.check.set-switch input[type="checkbox"] { width: 2.1rem; height: 1.2rem; }
-:where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(12rem, 19rem) minmax(0, 46rem); column-gap: 2rem; }
+:where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(12rem, 19rem) minmax(0, 46rem); column-gap: 2rem; align-items: start; padding-block: 0.8rem; }
 @container page (max-width: 40rem) {
-  :where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(0, 1fr); }
+  :where(html:not(.is-chat-root)) .set-appearance .ap-section { grid-template-columns: minmax(0, 1fr); row-gap: 0.5rem; }
 }
 
 :where(html:not(.is-chat-root)) .settings-jump {
   display: flex;
-  flex-wrap: wrap;
+  max-width: 100%;
+  overflow-x: auto;
   gap: 0.35rem;
 }
+:where(html:not(.is-chat-root)) :is(.set-jump, .settings-jump) { scrollbar-width: thin; border-bottom: 1px solid var(--line); }
+:where(html:not(.is-chat-root)) .set-jump a:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse), (max-width: 800px) {
+  body.is-settings :is(.btn, .set-switch),
+  body.is-settings :is(.set-jump, .settings-jump, .usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs, .uz-tabs, .uz-sort-bar) :is(button, a) { min-height: 44px; }
+}
+@media (max-height: 540px) {
+  :where(html:not(.is-chat-root)) .set-find { position: static; }
+}
 :where(html:not(.is-chat-root)) .settings-jump a {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   height: 1.85rem;
@@ -706,8 +733,9 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
 }
 :where(html:not(.is-chat-root)) [aria-pressed="true"] + .set-state { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
 @container page (max-width: 40rem) {
-  .set-row { grid-template-columns: minmax(0, 1fr); }
-  .set-head, .set-row, .set-foot { padding-left: 0.9rem; padding-right: 0.9rem; }
+  .set-page { gap: 0.65rem; }
+  .set-row { grid-template-columns: minmax(0, 1fr); row-gap: 0.35rem; }
+  .set-head, .set-row, .set-foot { padding: 0.7rem 0.9rem; }
   :where(html:not(.is-chat-root)) .set .table-wrap { margin: 0 0.9rem 0.9rem; }
 }
 
@@ -745,6 +773,13 @@ html[data-chat-console="true"] body.is-settings .set-appearance .ap-range::-moz-
 }
 
 /* Admin › Pools: one row per pool, the two switches as columns. */
+#guards .set-control { flex-flow: row wrap; align-items: center; }
+#guards .set-control .check { flex: 1 1 16rem; }
+@media (pointer: coarse) {
+  .pool-matrix label.check, #guards .check { min-width: 44px; min-height: 44px; }
+  .pool-matrix tbody td:has(.check) { padding-block: 0; }
+}
+
 .pool-matrix { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .pool-matrix th, .pool-matrix td { padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
 .pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
@@ -753,7 +788,16 @@ html[data-chat-console="true"] body.is-settings .set-appearance .ap-range::-moz-
 .pool-matrix :is(th, td):nth-child(n+2) { width: 8rem; }
 .pool-matrix tbody tr:hover { background: color-mix(in srgb, var(--mist) 3%, transparent); }
 :where(html:not(.is-chat-root)) .pool-matrix label.check { display: inline-flex; }
-@media (max-width: 720px) {
-  .pool-matrix th, .pool-matrix td { padding: 0.55rem 0.7rem; }
+.pool-matrix label span[aria-hidden] { display: none; }
+@container page (max-width: 42rem) {
+  .pool-matrix, .pool-matrix tbody { display: block; }
+  .pool-matrix thead { display: none; }
+  .pool-matrix tr { display: grid; grid-template-columns: repeat(3, 1fr); padding: 0.6rem; border-top: 1px solid var(--line); }
+  .pool-matrix th, .pool-matrix td { padding: 0; border: none; }
+  .pool-matrix th { grid-column: span 2; }
+  .pool-matrix td.num { text-align: right; }
+  .pool-matrix td.num::after { content: " linked"; }
   .pool-matrix :is(th, td):nth-child(n+2) { width: auto; }
+  .pool-matrix label.check { width: 100%; min-height: 44px; flex-direction: column; justify-content: center; gap: 0.35rem; margin-top: 0.5rem; }
+  .pool-matrix label span[aria-hidden] { display: inline; font-size: var(--fs-sm); }
 }
