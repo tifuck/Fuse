@@ -220,8 +220,8 @@
       <section class="uz-panel pl-accounts" aria-labelledby="pl-accounts-title">
         <h2 id="pl-accounts-title">Your accounts</h2>
         <dl class="pl-sum" data-pl-sum></dl>
-        <div data-pl-accounts></div>
       </section>
+      <div class="pl-acct-groups" data-pl-accounts></div>
       <section class="uz-panel pl-detail" id="pl-detail" data-pl-detail aria-labelledby="pl-detail-title" hidden></section>
     </div>`;
 
@@ -608,8 +608,8 @@
     if (!p.label && p.detected) source = "detected, not in catalog";
     else if (p.price_source === "own") source = p.period_months > 1 ? `custom, every ${p.period_months} mo` : "custom price";
     else if (p.price_source === "list") source = p.list_confirmed ? "list price" : "list price (unconfirmed)";
-    const head = `<b>${esc(name || "No plan")}</b>`;
-    return `<div class="pl-acct-plan">${head}${num(p.monthly_usd) !== null ? `<span>${perMonth(p.monthly_usd)}</span>` : ""}<small>${esc(source)}</small></div>`;
+    const price = num(p.monthly_usd) !== null ? ` ${perMonth(p.monthly_usd)}` : "";
+    return `<span><b>${esc(name || "No plan")}</b>${price}</span><span>${esc(source)}</span>`;
   }
   function editForm(a) {
     const p = a.plan;
@@ -635,7 +635,8 @@
     const m = a.month;
     const open = state.account === a.id;
     const util = num(m.utilization);
-    const meta = [a.provider_label, a.disabled ? "disabled" : "", a.read_at ? "read " + ago(a.read_at) : "not read yet"].filter(Boolean).join(" · ");
+    const owner = admin && !a.own && a.owner && a.owner !== a.name ? `<span>${esc(a.owner)}</span>` : "";
+    const meta = [a.disabled ? "disabled" : "", a.read_at ? "read " + ago(a.read_at) : "not read yet"].filter(Boolean).map((b) => `<span>${esc(b)}</span>`).join("");
     const notes = [];
     if (num(a.offsite_share) > 0.05) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of quota use came from outside Fuse and is excluded from plan valuation.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests lacked token counts.</p>`);
@@ -644,36 +645,57 @@
       : util > 1
         ? `100%+ (~${share(util)} of ${perMonth(m.possible_usd)} avg)`
         : `${share(util)} of ${perMonth(m.possible_usd)} possible`;
-    const use = util === null
-      ? `<p class="uz-sub">${num(m.possible_usd) === null ? "Full use not measured yet" : ""}</p>`
-      : `<span class="pl-meter is-use" role="meter" aria-label="Share of full use" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(1, util) * 100)}"><span style="width:${Math.min(100, util * 100).toFixed(1)}%"></span></span>
-         <p class="uz-sub">${esc(utilCaption)}</p>`;
-    return `<li class="pl-acct${open ? " is-open" : ""}">
-      <div class="pl-acct-id">
-        <h3 id="pl-acct-${a.id}" title="${esc(a.name)}"><i class="uz-dot" style="background:${providerColor(a.provider)}"></i><span>${esc(a.name).replace("@", "@<wbr>")}</span></h3>
-        <p class="pl-acct-meta">${esc(meta)}</p>
-        ${admin && !a.own && a.owner ? `<p class="pl-acct-meta">${esc(a.owner)}</p>` : ""}
-      </div>
-      ${planCell(a)}
-      <div class="pl-acct-quota"><strong>Quota now</strong>${a.windows.length ? a.windows.map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
-      <div class="pl-acct-use"><p><span class="uz-sub">API value used · ${data.days}d</span> <b>${money(m.realized_usd)}</b></p>${use}</div>
-      ${notes.join("")}
-      ${editable(a) ? `<div class="pl-acct-actions">
+    const badgeCls = util === null ? "is-none" : util >= 1 ? "is-best" : util >= 0.5 ? "is-good" : "is-low";
+    const badge = `<span class="pl-mult ${badgeCls}" title="${esc(utilCaption || (num(m.possible_usd) === null ? "Full use not measured yet" : ""))}">${util === null ? "—" : util > 1 ? "100%+" : share(util)}</span>`;
+    const actions = editable(a) ? `<div class="pl-acct-actions">
         <button type="button" class="btn ghost sm" data-pl-open="${a.id}" aria-expanded="${open}" aria-controls="pl-detail">${open ? "Hide details" : "Details"}</button>
         <button type="button" class="btn ghost sm" data-pl-edit="${a.id}" aria-expanded="${state.editing === a.id}" aria-controls="pl-edit-${a.id}">${a.plan.label || a.plan.detected ? "Edit plan" : "Pick a plan"}</button>
-      </div>${editForm(a)}` : ""}
+      </div>` : "";
+    return `<li class="pl-acct${open ? " is-open" : ""}">
+      <div class="pl-acct-top">
+        <div class="pl-acct-id">
+          <h3 id="pl-acct-${a.id}" title="${esc(a.name)}">${esc(a.name)}</h3>
+          <p class="pl-acct-meta">${planCell(a)}${owner}${meta}</p>
+        </div>
+        <div class="pl-item-val" title="API value used in the last ${data.days} days"><b class="pl-val-num">${dollars(m.realized_usd)}</b></div>
+        <div class="pl-item-mult">${badge}</div>
+      </div>
+      <div class="pl-acct-body">
+        <div class="pl-acct-quota">${a.windows.length ? a.windows.map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
+        ${actions}
+      </div>
+      ${notes.join("")}
+      ${editable(a) ? editForm(a) : ""}
     </li>`;
   }
   function renderAccounts() {
     renderSummary();
     const el = $("[data-pl-accounts]");
     if (!data.accounts.length) {
-      el.innerHTML = '<p class="uz-empty">Accounts appear here once Fuse reads a subscription account\'s quota.</p>';
+      el.innerHTML = '<section class="uz-panel"><p class="uz-empty">Accounts appear here once Fuse reads a subscription account\'s quota.</p></section>';
       return;
     }
     if (state.editing && !accountById(state.editing)) state.editing = 0;
-    el.innerHTML = `<div class="pl-acct-head" aria-hidden="true"><span>Account</span><span>Plan</span><span>Quota now</span><span>API value used · ${data.days}d</span></div>
-      <ul class="pl-accts" aria-labelledby="pl-accounts-title">${data.accounts.map(accountRow).join("")}</ul>`;
+    const providers = [...new Set(data.accounts.map((a) => a.provider))];
+    el.innerHTML = providers.map((p, idx) => {
+      const rows = data.accounts.filter((a) => a.provider === p);
+      const cost = rows.reduce((s, a) => s + (num(a.month.cost_usd) || 0), 0);
+      const sub = [rows.length > 1 ? plural(rows.length, "account") : "", cost ? perMonth(cost) : ""].filter(Boolean).join(" · ");
+      const head = idx === 0
+        ? `<div class="pl-col-labels pl-acct-cols" aria-hidden="true"><span>Used · ${data.days}d</span><span>Of full use</span></div>`
+        : "";
+      return `<section class="uz-panel pl-group-card" aria-labelledby="pl-prov-${esc(p)}">
+        <header class="pl-group-head">
+          <div class="pl-group-title">
+            <i class="uz-dot" style="background:${providerColor(p)}"></i>
+            <h2 id="pl-prov-${esc(p)}">${esc(rows[0].provider_label)}</h2>
+            ${sub ? `<span class="pl-group-sub">${esc(sub)}</span>` : ""}
+          </div>
+          ${head}
+        </header>
+        <ul class="pl-accts">${rows.map(accountRow).join("")}</ul>
+      </section>`;
+    }).join("");
   }
   function syncOpenButtons() {
     root.querySelectorAll("[data-pl-open]").forEach((b) => {
@@ -1333,7 +1355,7 @@
     const msg = '<section class="uz-panel"><p class="uz-empty">Plans could not be loaded. Try again shortly.</p></section>';
     $("[data-plans-status]").textContent = "Could not load plans";
     $('[data-pl-view="compare"]').innerHTML = msg;
-    $("[data-pl-accounts]").innerHTML = '<p class="uz-empty">Plans could not be loaded. Try again shortly.</p>';
+    $("[data-pl-accounts]").innerHTML = msg;
   }
   async function load() {
     syncPressed("[data-pl-range]", "data-days", state.days);
