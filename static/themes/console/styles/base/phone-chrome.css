@@ -96,13 +96,11 @@
   transition: opacity 160ms ease;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-dial.is-open .fuse-dial-spokes line { opacity: 0.55; }
-:where(html.is-chat-root[data-chat-view="console"]) .fuse-dial-fan { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+:where(html.is-chat-root[data-chat-view="console"]) .fuse-dial-fan { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .fuse-dial-sat {
   --x: 0px;
   --y: 0px;
   position: absolute;
-  left: 3px;
-  top: 3px;
   width: 2.625rem;
   height: 2.625rem;
   display: grid;

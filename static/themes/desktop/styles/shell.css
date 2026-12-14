@@ -58,7 +58,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* The reading column takes most of the window and keeps growing on wide
      displays; the sidebar and inspector still clip it (min(…, 100% - gutter)). */
   --chat-col: clamp(40rem, 70vw, 90rem);
-  --dk-side-w: clamp(12.5rem, var(--chat-history), 100% - 24rem);
+  --dk-chat-min: 24rem;
+  --dk-side-w: clamp(12.5rem, var(--chat-history), 100% - var(--dk-chat-min));
   --dk-insp-w: 0px;
   --dk-insp-open: min(28rem, 36vw);
   --dk-art-w: 0px;
@@ -119,7 +120,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     &.history-collapsed { --dk-side-w: 0px; }
     &[data-theme-insp="dock"][data-theme-rail-state="open"] { --dk-insp-w: var(--dk-insp-open); }
     &.dk-slide[data-theme-insp="dock"] { transition: --dk-insp-w var(--dk-slide) var(--ease-glide); }
-    & .chat-history { grid-row: 1; justify-self: end; width: clamp(12.5rem, var(--chat-history), 100vw - 24rem); }
+    & .chat-history { grid-row: 1; justify-self: end; width: clamp(12.5rem, var(--chat-history), 100vw - var(--dk-chat-min)); }
     & > .chat-stage { grid-column: 2; grid-row: 1; }
     /* chrome.js adds dk-slide once the page has settled: loading never slides. */
     &.dk-slide:not(.history-collapsed) .chat-history {

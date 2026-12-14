@@ -233,8 +233,10 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 :where(html:not(.is-chat-root)) .fp-upload { cursor: pointer; }
 
 :where(html:not(.is-chat-root)) .fp-browse-bar { flex-wrap: wrap; }
-:where(html:not(.is-chat-root)) .fp-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem; flex: 1 1 auto; min-width: 0; font: 0.8rem/1.3 var(--mono); }
+:where(html:not(.is-chat-root)) .fp-crumbs { display: flex; overflow-x: auto; align-items: center; gap: 0.1rem; flex: 1 1 100%; min-width: 0; font: 0.8rem/1.3 var(--mono); }
 :where(html:not(.is-chat-root)) .fp-crumbs button {
+  flex: none;
+  white-space: nowrap;
   padding: 0.2rem 0.3rem;
   border: 0;
   border-radius: var(--radius-sm);
@@ -269,7 +271,9 @@ html:where(:not(.is-chat-root))[data-chat-view="console"] body.is-chat .fp-dialo
 @media (max-width: 800px) {
   :where(html:not(.is-chat-root)) .fp-dialog {
     width: 100%;
-    height: var(--vv-height, 100dvh);
+    top: var(--sheet-top, 0px);
+    bottom: auto;
+    height: var(--sheet-height, 100dvh);
     max-width: 100%;
     max-height: 100%;
     margin: 0;
