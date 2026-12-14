@@ -664,7 +664,7 @@ function consoleResultLine(trace, presentation) {
       // The write receipt says whether the file was created and its size.
       const receipt = typeof trace.output === "string"
         ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote) \S+ \((\d+) bytes\)$/) : null;
-      if (receipt) return `${receipt[1] === "created" ? "Created" : "Wrote"} ${path} (${receipt[2]} bytes)`;
+      if (receipt) return `${receipt[1] === "created" ? "Created" : "Wrote"} ${path} (${receipt[2]}\u00a0bytes)`;
       return path ? `Wrote ${path}` : "Wrote file";
     }
     if (name === "search_replace") {

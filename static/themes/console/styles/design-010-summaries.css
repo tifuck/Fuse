@@ -48,12 +48,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-progress-tail { flex: none; white-space: nowrap; }
 
-/* Narrow screens: the deadline takes its own line before the line's progress is cut. */
-@media (max-width: 520px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-progress-line { display: grid; grid-template-columns: minmax(0, max-content) auto; justify-content: start; row-gap: 0; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-progress-line > .chat-console-timeout { grid-column: 1 / -1; }
-}
-
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-progress-line {
   display: block;
   white-space: pre-wrap;

@@ -268,12 +268,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend > .chat-console-dim {
   white-space: pre;
 }
-/* Phones: a script's error takes the line under its calls (and under its
-   source's "N lines of JavaScript"), so it is read, not cut to a word. */
+/* Phones: a script's own error takes the line under its source's "N lines of
+   JavaScript", so it is read, not cut to a word. */
 @media (max-width: 520px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) { flex-wrap: wrap; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend { flex: 1 0 100%; max-width: 100%; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-codeend > .chat-console-dim,
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-codemeta.chat-console-codeerr > .chat-console-dim { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline:has(> .chat-console-codemeta.chat-console-codeerr) { flex-wrap: wrap; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta.chat-console-codeerr { flex: 1 0 100%; max-width: 100%; }
@@ -338,7 +335,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall[data-tool="run_terminal_command"] > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-call:not(.is-described) wbr { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 3 auto; min-width: min(12ch, 30%); max-width: min(100%, 72ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A cut preview keeps its line count: the text gives way, the count does not. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-codemeta:has(> .chat-console-morecount) { display: flex; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-codemeta:has(> .chat-console-morecount) { display: flex; min-width: min(22ch, 50%); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-codemeta > .chat-console-lastline { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-codeline > .chat-console-codemeta > .chat-console-morecount { flex: none; margin-left: 1ch; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-codeline > .chat-console-call,

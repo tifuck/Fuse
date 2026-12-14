@@ -16,7 +16,7 @@ function ccTurnLineHtml(msg, latest) {
     const model = msg.model ? `, <span class="chat-console-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "";
     return `${head}<span>${outcome ? `${outcome}, ` : ""}${deps.escapeHtml(outcome ? deps.ccTurnVerb(msg).toLowerCase() : deps.ccTurnVerb(msg))} for ${deps.escapeHtml(deps.ccDuration(Math.max(0, Number(msg.elapsedMs) || 0)))}` +
       model +
-      `${done ? `, done ${deps.escapeHtml(done)}` : ""}${still ? `, ${deps.escapeHtml(still)} still running` : ""}</span>` +
+      `${done ? `, done&nbsp;${deps.escapeHtml(done).replaceAll(" ", "&nbsp;")}` : ""}${still ? `, ${deps.escapeHtml(still)} still running` : ""}</span>` +
       ccPeakHtml(msg._hostPeak);
   }
 
@@ -162,7 +162,6 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
     let readOps = 0;
     let list = 0;
     let bash = 0;
-    let todos = 0;
     let gitOpBash = 0;
     let thoughtMs = 0;
     let thought = false;
@@ -199,10 +198,6 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
       }
       const cls = item.cls;
       if (cls.kind === "silent") return;
-      if (cls.kind === "todo") {
-        todos += 1;
-        return;
-      }
       if (cls.kind === "bash") {
         bash += 1;
         hint = ccShellHint(trace) || hint;
@@ -242,7 +237,7 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
     const reads = readPaths.size + readOps;
     const images = imagePaths.size;
     const shells = Math.max(0, bash - gitOpBash);
-    if (!thought && !search && !reads && !images && !list && !shells && !gitOpBash && !todos) return "";
+    if (!thought && !search && !reads && !images && !list && !shells && !gitOpBash) return "";
 
     const parts = [];
     if (thought) {
@@ -254,7 +249,7 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
     }
     const add = (verb, rest) => {
       const word = parts.length ? verb : verb.charAt(0).toUpperCase() + verb.slice(1);
-      parts.push(rest ? `${deps.escapeHtml(word)} ${rest}` : deps.escapeHtml(word));
+      parts.push((rest ? `${deps.escapeHtml(word)} ${rest}` : deps.escapeHtml(word)).replaceAll(" ", "&nbsp;"));
     };
     const bold = (text) => `<b>${deps.escapeHtml(text)}</b>`;
     for (const [kind, verb] of [["committed", "committed"], ["amended", "amended commit"], ["cherry-picked", "cherry-picked"]]) {
@@ -269,7 +264,6 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
     if (images) add(active ? "viewing" : "viewed", `<b>${images}</b> ${images === 1 ? "image" : "images"}`);
     if (list) add(active ? "listing" : "listed", `<b>${list}</b> ${list === 1 ? "directory" : "directories"}`);
     if (shells) add(active ? "running" : "ran", `<b>${shells}</b> shell ${shells === 1 ? "command" : "commands"}`);
-    if (todos) add(active ? "updating" : "updated", todos === 1 ? "todos" : `todos <b>${todos}</b> times`);
 
     const headline = active ? ccHeadline(group.items, msg) : "";
     const elapsed = active && runningSince
