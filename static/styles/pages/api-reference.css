@@ -302,11 +302,12 @@ html[data-chat-scheme="light"] .syn-num { color: #a8433a; }
 /* Console: body copy at the scale of every other page; on phones the three
    overview facts read as one compact list instead of three tall cards. */
 .docs-panel .usage-note { font-size: var(--fs-sm); line-height: 1.6; }
+.api-docs .docs-content .catalog-metrics { grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); }
 @media (max-width: 720px) {
-  .api-docs .catalog-metrics { gap: 0; border: 1px solid var(--line); background: var(--panel); }
+  .api-docs .docs-content .catalog-metrics { grid-template-columns: minmax(0, 1fr); gap: 0; border: 1px solid var(--line); background: var(--panel); }
   .api-docs .catalog-metrics .metric-card {
     display: grid;
-    grid-template-columns: 6rem minmax(0, 1fr);
+    grid-template-columns: 4rem minmax(0, 1fr);
     align-items: baseline;
     gap: 0.1rem 0.75rem;
     padding: 0.6rem 0.8rem;
@@ -317,4 +318,9 @@ html[data-chat-scheme="light"] .syn-num { color: #a8433a; }
   .api-docs .catalog-metrics .metric-card > :not(.metric-label) { grid-column: 2; margin: 0; }
   .api-docs .catalog-metrics .metric-value,
   .api-docs .catalog-metrics .metric-value.is-text { font-size: var(--fs-base); overflow-wrap: anywhere; }
+}
+@media (max-width: 520px) {
+  .api-docs .param-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .api-docs .param-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .param-row p { grid-column: 1 / -1; }
 }
