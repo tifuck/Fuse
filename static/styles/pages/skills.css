@@ -244,11 +244,15 @@ dialog.skills-lib[open] { display: flex; }
   dialog.skills-lib { width: 100%; max-width: none; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
 }
 body.is-settings .settings-shell .skills-page .skills-row-actions .btn.ghost { color: var(--fault); }
-@media (max-width: 800px) {
+@media (max-width: 800px), (pointer: coarse) {
   :is(.skills-page, .sched-page) .skills-toggle { min-width: 44px; min-height: 44px; justify-content: center; margin: -0.65rem -0.35rem; }
   .skills-page .skills-find { height: 44px; min-width: 0; }
-  .skills-page .skills-foot { margin: 0; }
+}
+@media (max-width: 480px) {
   .skills-bar h2 { flex-basis: 100%; }
+}
+@media (max-width: 800px) {
+  .skills-page .skills-foot { margin: 0; }
   .skills-find { flex: 1 1 8rem; width: auto; }
   .skills-find input { font-size: 16px; }
   :where(html:not(.is-chat-root)) .skills-row { grid-template-columns: auto minmax(0, 1fr); }
