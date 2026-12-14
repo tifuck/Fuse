@@ -10,6 +10,7 @@ let viewMenuState = false;
 let agentsBodyFor = "";
 // The newest read of it (or save): an older answer is not drawn.
 let agentsRead = 0;
+let memoryToggleSeq = 0;
 
 export function createPanels(ctx) {
   const { agents, artifacts, composer, net, overlays, perms, picker, sidebar, sync, transcript } = ctx;
@@ -219,9 +220,13 @@ export function createPanels(ctx) {
   }
 
     function syncMemoryUi() {
-    if (S.memoryInstructions) S.memoryInstructions.value = S.instructions;
-    if (S.memoryProfile) S.memoryProfile.value = S.profile;
-    if (S.memoryThread) S.memoryThread.value = S.threadContext;
+    for (const [el, next] of [
+      [S.memoryInstructions, S.instructions || ""],
+      [S.memoryProfile, S.profile || ""],
+      [S.memoryThread, S.threadContext || ""],
+    ]) {
+      if (el && el.value !== next) el.value = next;
+    }
     if (S.chatMemoryToggle) {
       S.chatMemoryToggle.checked = S.memoryEnabled && !S.threadMemoryOff;
       S.chatMemoryToggle.disabled = !S.memoryEnabled;
@@ -330,14 +335,14 @@ export function createPanels(ctx) {
     syncMemoryUi();
   }
 
-    async function refreshProjectAgents() {
+    async function refreshProjectAgents(isProject) {
     const id = S.currentId;
     if (!id) {
       renderProjectAgents(null);
       return;
     }
-    const thread = sidebar.threadById(id);
-    if (!thread || thread.kind !== "project") {
+    const project = isProject ?? sidebar.threadById(id)?.kind === "project";
+    if (!project) {
       renderProjectAgents(null);
       return;
     }
@@ -417,6 +422,7 @@ export function createPanels(ctx) {
     // at a time behind any chat save. An unsent chat sends it on create.
     async function setThreadMemory(on) {
     const off = !on;
+    const seq = ++memoryToggleSeq;
     S.threadMemoryOff = off;
     syncMemoryUi();
     const id = S.currentId;
@@ -439,9 +445,9 @@ export function createPanels(ctx) {
     S.saveChain = task.catch(() => {});
     try {
       const data = await task;
-      if (id === S.currentId && data) S.threadMemoryOff = Boolean(data.memory_off);
+      if (id === S.currentId && seq === memoryToggleSeq && data) S.threadMemoryOff = Boolean(data.memory_off);
     } catch (error) {
-      if (id === S.currentId) S.threadMemoryOff = !off;
+      if (id === S.currentId && seq === memoryToggleSeq) S.threadMemoryOff = !off;
       sync.showFailure("Could not change memory for this chat", error);
     }
     syncMemoryUi();

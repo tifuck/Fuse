@@ -87,8 +87,10 @@ function renderAssistant(msg, live) {
       const thinkingSize = event.target.closest("[data-think-size]");
       if (thinkingSize) {
         const li = thinkingSize.closest("[data-step]");
+        const open = li._dkFold ? !li._dkFold.open : li.dataset.thinkMode !== "expanded";
+        if (open && li._dkFold && !li._dkFold.open) li._dkFold.cancel();
         msg.stepOpen ||= {};
-        msg.stepOpen[li.dataset.step] = li.dataset.thinkMode !== "expanded";
+        msg.stepOpen[li.dataset.step] = open;
         deps.syncThinkingMode(li, msg, true);
         const peek = li.querySelector("[data-reason-preview]");
         peek._thinking.follow = true;
@@ -151,7 +153,8 @@ function renderAssistant(msg, live) {
       if (isConsoleGroup && li.classList.contains("is-dk-single")) return;
       if (isThink && li.dataset.thinkMode !== "collapsed" && String(window.getSelection() || "").trim()) return;
       event.preventDefault();
-      const open = isThink
+      const open = li._dkFold ? !li._dkFold.open
+        : isThink
         ? ((li.dataset.thinkMode !== "expanded"))
         : isConsoleCall
           ? !li.classList.contains("is-console-expanded")
@@ -181,6 +184,7 @@ function renderAssistant(msg, live) {
         consoleGroupOpenKeys(li, msg).forEach((key) => { msg.stepOpen[key] = open; });
       }
       if (isThink) {
+        if (open && li._dkFold && !li._dkFold.open) li._dkFold.cancel();
         // A live thought opens in place so a pinned transcript stays on its last line.
         deps.syncThinkingMode(li, msg, !liveThink);
         const peek = li.querySelector("[data-reason-preview]");

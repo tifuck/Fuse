@@ -95,10 +95,12 @@
   let revision = Number(root.dataset.contextRevision) || 0;
   const ctx = root.querySelector("[data-context-form]");
   if (ctx) autosave(ctx, async () => {
+    const sentInstructions = ctx.elements.instructions.value;
+    const sentProfile = ctx.elements.profile.value;
     try {
       const data = await api("/chat/context", "PUT", {
-        instructions: ctx.elements.instructions.value,
-        profile: ctx.elements.profile.value,
+        instructions: sentInstructions,
+        profile: sentProfile,
         recaps: ctx.elements.recaps.checked,
         ...(ctx.elements.artifacts ? { artifacts: ctx.elements.artifacts.checked } : {}),
         ...(ctx.elements.memory ? { memory: ctx.elements.memory.checked } : {}),
@@ -108,8 +110,8 @@
         command_id: `settings-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       });
       revision = data.revision;
-      ctx.elements.instructions.value = data.instructions;
-      ctx.elements.profile.value = data.profile;
+      if (ctx.elements.instructions.value === sentInstructions) ctx.elements.instructions.value = data.instructions;
+      if (ctx.elements.profile.value === sentProfile) ctx.elements.profile.value = data.profile;
       return "Saved.";
     } catch (err) {
       if (err.status === 409) throw new Error("Changed in another window. Reload to see the latest before saving.");
@@ -166,10 +168,9 @@
         add.reset();
       });
     });
-    secrets.querySelector("[data-secrets-reset]")?.addEventListener("click", async (event) => {
-      const button = event.target;
+    secrets.querySelector("[data-secrets-reset]")?.addEventListener("click", async () => {
       if (!(await window.fuseConfirm("Reset secret protection? Every saved value is forgotten, and chats that hold a stand-in will no longer get the real value.", { confirmLabel: "Reset", danger: true }))) return;
-      act(button, () => api("/settings/secrets", "DELETE"));
+      act(secrets.querySelector("[data-secrets-status]"), () => api("/settings/secrets", "DELETE"));
     });
     secrets.querySelectorAll("[data-secret-id]").forEach((row) => {
       const id = Number(row.getAttribute("data-secret-id"));
@@ -252,8 +253,18 @@
       const machines = [...web.querySelectorAll('input[name="web_machine"]:checked')].map((el) => Number(el.value));
       const picked = Object.fromEntries(Object.entries(proxies).filter(([id]) => machines.includes(Number(id))));
       await api("/settings/web", "POST", { machines, proxies: picked });
-      await api("/settings/web/detect", "POST", {}).catch(() => {});
-      reload();
+      for (const [id, val] of Object.entries(picked)) {
+        if (proxies[id] === val) delete proxies[id];
+        removed.delete(id);
+        const input = web.querySelector(`input[name="web_proxy"][data-host="${id}"]`);
+        if (input) {
+          input.placeholder = val || "Optional proxy: socks5://user:pass@host:port";
+          if (input.value.trim() === val) input.value = "";
+        }
+        const clearBtn = web.querySelector(`[data-web-proxy-clear="${id}"]`);
+        if (clearBtn) clearBtn.hidden = !val;
+      }
+      api("/settings/web/detect", "POST", {}).catch(() => {});
       return "Saved.";
     });
     const detect = web.querySelector("[data-web-detect]");

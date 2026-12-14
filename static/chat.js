@@ -599,7 +599,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     S.root.querySelector("[data-sync-retry]").addEventListener("click", () => {
     if (!net.requireLive()) return;
-    if (S.pendingTurn && S.pendingTurn.id === S.currentId) turns.completeTurn(S.pendingTurn.body.text, S.pendingTurn.body.attachments || [], { truncatedTo: S.pendingTurn.body.replace_from, undoSnap: S.pendingTurn.undoSnap });
+    if (S.pendingTurn && S.pendingTurn.id === S.currentId) turns.completeTurn(S.pendingTurn.body.text, S.pendingTurn.body.attachments || [], { truncatedTo: S.pendingTurn.body.replace_from, undoSnap: S.pendingTurn.undoSnap, clearComposer: true });
     else picker.setHint("Open the chat with the unconfirmed send to retry it.", "warn");
   });
 
@@ -743,38 +743,48 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   });
 
     if (S.log) {
+    const proposalInFlight = new Set();
     S.log.addEventListener("click", async (event) => {
       const save = event.target.closest("[data-perm-save]");
       const reject = event.target.closest("[data-perm-reject]");
       const card = event.target.closest("[data-perm-id]");
       if (!card || (!save && !reject)) return;
       const id = card.getAttribute("data-perm-id");
-      if (card.getAttribute("data-perm-kind") === "task_save") {
+      if (!id || proposalInFlight.has(id)) return;
+      proposalInFlight.add(id);
+      const btns = [...card.querySelectorAll("[data-perm-save], [data-perm-reject]")];
+      btns.forEach((btn) => { btn.disabled = true; });
+      try {
+        if (card.getAttribute("data-perm-kind") === "task_save") {
+          try {
+            await net.api("/tasks/proposals/" + encodeURIComponent(id) + (reject ? "/reject" : "/confirm"), { method: "POST", body: "{}" });
+            await sync.reconcileThread();
+          } catch (error) {
+            sync.showFailure("Could not save the task", error);
+          }
+          return;
+        }
         try {
-          await net.api("/tasks/proposals/" + encodeURIComponent(id) + (reject ? "/reject" : "/confirm"), { method: "POST", body: "{}" });
+          if (reject) {
+            await net.api("/skills/proposals/" + encodeURIComponent(id) + "/reject", { method: "POST", body: "{}" });
+          } else {
+            const body = {
+              slug: card.querySelector("[data-perm-slug]")?.value,
+              description: card.querySelector("[data-perm-desc]")?.value,
+              body: card.querySelector("[data-perm-body]")?.value,
+              enable: Boolean(card.querySelector("[data-perm-enable]")?.checked),
+              replace: Boolean(card.querySelector("[data-perm-replace]")?.checked),
+            };
+            await net.api("/skills/proposals/" + encodeURIComponent(id) + "/confirm", { method: "POST", body: JSON.stringify(body) });
+          }
+          await composer.refreshSkills(true);
           await sync.reconcileThread();
         } catch (error) {
-          sync.showFailure("Could not save the task", error);
+          sync.showFailure("Could not save the skill", error);
         }
-        return;
-      }
-      try {
-        if (reject) {
-          await net.api("/skills/proposals/" + encodeURIComponent(id) + "/reject", { method: "POST", body: "{}" });
-        } else {
-          const body = {
-            slug: card.querySelector("[data-perm-slug]")?.value,
-            description: card.querySelector("[data-perm-desc]")?.value,
-            body: card.querySelector("[data-perm-body]")?.value,
-            enable: Boolean(card.querySelector("[data-perm-enable]")?.checked),
-            replace: Boolean(card.querySelector("[data-perm-replace]")?.checked),
-          };
-          await net.api("/skills/proposals/" + encodeURIComponent(id) + "/confirm", { method: "POST", body: JSON.stringify(body) });
-        }
-        await composer.refreshSkills(true);
-        await sync.reconcileThread();
-      } catch (error) {
-        sync.showFailure("Could not save the skill", error);
+      } finally {
+        proposalInFlight.delete(id);
+        btns.forEach((btn) => { btn.disabled = false; });
       }
     });
   }
@@ -1110,11 +1120,13 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     document.addEventListener("pointerdown", (event) => { if (!event.target.closest?.(".chat-queue-more-wrap")) closeQueueMenu(); });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape" && S.queueMenuId) { event.preventDefault(); closeQueueMenu(); } });
 
-    function clearChatState({ keepList = false } = {}) {
+    function clearChatState({ keepList = false, gone = false } = {}) {
     const stayOnList = keepList && S.historyMobile.matches && S.root.classList.contains("is-history");
     transcript.setPartialTranscript(false);
-    S.drafts.set(draftKey(), S.input.value);
-    S.draftFiles.set(draftKey(), S.pendingAttachments);
+    if (!gone) {
+      S.drafts.set(draftKey(), S.input.value);
+      S.draftFiles.set(draftKey(), S.pendingAttachments);
+    }
     S.stoppingRunId = "";
     S.activeRun = null;
     S.cacheProbe = null;
@@ -1131,6 +1143,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     window.clearTimeout(S.saveTimer);
     S.messages = [];
     S.threadRecaps = [];
+    S.suggestionHidden = "";
     sidebar.resetHistoryStacks();
     S.currentId = null;
     S.threadEffort = null;
@@ -1150,6 +1163,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.input.value = S.drafts.get(null) || "";
     composer.resizeInput();
     S.dirty = false;
+    S.settingsDirty = false;
     S.transcriptDirty = false;
     S.revision += 1;
     S.sessionId = newSession();
@@ -1993,6 +2007,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         });
       };
       const onUp = () => {
+        cancelAnimationFrame(resizeRaf);
+        resizeRaf = 0;
         resizeHandle.classList.remove("is-dragging");
         document.body.classList.remove("is-resizing-history");
         resizeHandle.removeEventListener("pointermove", onMove);

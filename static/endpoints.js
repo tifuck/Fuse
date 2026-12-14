@@ -241,6 +241,7 @@
     if (!st.rows.length) st.rows.push({ name: "", value: "", secret: true });
     const d = openDialog({ title: TITLES[0], kicker: "", wide: true, keepOnBackdrop: true });
     const error = h("div", { class: "ep-wizard-error" });
+    let testSeq = 0;
 
     const secretHeader = (name, value) => ({ name: stored.get(name.toLowerCase()) || name, value, secret: true });
     function headers() {
@@ -408,19 +409,23 @@
     }
 
     async function test(button, out) {
+      const target = testedAs();
+      const seq = ++testSeq;
       button.disabled = true;
       out.replaceChildren(h("p", { class: "ep-note pulse", text: "Testing the server. This can take up to a minute…" }));
       try {
         const res = await api("/sources/endpoints/check", payload());
+        if (seq !== testSeq || target !== testedAs()) return;
         st.checks = res;
-        st.checkedFor = testedAs();
+        st.checkedFor = target;
         out.replaceChildren(...testView(res.checks, res.ok));
         const saveButton = d.actions.querySelector(".btn:not(.ghost)");
         if (saveButton && st.step === 4) saveButton.disabled = !res.ok;
       } catch (err) {
+        if (seq !== testSeq || target !== testedAs()) return;
         out.replaceChildren(callout("fault", err.message));
       } finally {
-        button.disabled = false;
+        if (seq === testSeq) button.disabled = false;
       }
     }
 
@@ -442,6 +447,7 @@
     }
 
     async function save(button) {
+      if (!button || button.disabled) return;
       const why = problem(4);
       if (why) {
         error.replaceChildren(callout("fault", why));
@@ -477,7 +483,7 @@
       const back = h("button", { type: "button", class: "btn ghost", text: "Back", onclick: () => go(st.step - 1) });
       const next = st.step < 4
         ? h("button", { type: "button", class: "btn", text: "Next", onclick: () => go(st.step + 1) })
-        : h("button", { type: "button", class: "btn", text: "Save", onclick: (event) => save(event.currentTarget) });
+        : h("button", { type: "button", class: "btn", text: "Save", disabled: !(st.checks?.ok && st.checkedFor === testedAs()), onclick: (event) => save(event.currentTarget) });
       d.actions.replaceChildren(...(st.step > 1 ? [back] : []), next);
       const first = st.step === 1
         ? d.body.querySelector("input:checked") || d.body.querySelector("input")

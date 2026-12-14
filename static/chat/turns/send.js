@@ -105,6 +105,7 @@ export function createSend(ctx) {
       const data = await net.api("/chat/runs/" + encodeURIComponent(id) + "/cancel" + (scope ? "?scope=" + scope : ""), { method: "POST", body: JSON.stringify({ held_before: stoppedAt }) });
       sync.applyCancelResult(data, id);
     } catch (error) {
+      picker.releaseHint("stop:" + id);
       sync.showFailure("Could not stop", error);
       queue.releaseStopHold(hold);
       if (S.activeRun?.id === id) {
@@ -315,7 +316,7 @@ export function createSend(ctx) {
       const data = await net.api("/chat/threads/" + request.id + (queued ? "/queue?pack=1" + have : "/turns?pack=1&tail=1"), { method: "POST", body: JSON.stringify(request.body) });
       if (queued && !data.sent) {
         // Held there (a Stop elsewhere) or another item went first.
-        if (data.held) queue.holdQueued(opts.queueId);
+        if (data.held) queue.holdQueued(opts.queueId, origin);
         if (gen === S.generation) await sync.reconcileThread().catch(() => {});
         return false;
       }
@@ -324,13 +325,22 @@ export function createSend(ctx) {
       // meanwhile: cleared by its own thread id, not whichever chat is open.
       if (!queued) sync.setPendingTurn(null, request.id);
       if (gen !== S.generation) return;
-      if (usedPending) {
+      if (usedPending || (opts?.clearComposer && attachments.length)) {
         // Files pasted or dropped while this send was in flight stay queued.
         const sent = new Set(attachments);
-        S.pendingAttachments = S.pendingAttachments.filter((att) => !sent.has(att));
+        const remaining = opts?.clearComposer ? attachments.slice() : null;
+        const sameAtt = (a, b) => a === b || (a && b && ((a.id && a.id === b.id) ||
+          (a.name === b.name && a.mime === b.mime && a.kind === b.kind && a.data === b.data && a.size === b.size && a.content === b.content)));
+        S.pendingAttachments = S.pendingAttachments.filter((att) => {
+          if (!remaining) return !sent.has(att);
+          const idx = remaining.findIndex((item) => sameAtt(item, att));
+          if (idx < 0) return true;
+          remaining.splice(idx, 1);
+          return false;
+        });
         composer.renderAttachList();
       }
-      if (ownsComposer && S.input.value === text) {
+      if ((ownsComposer || opts?.clearComposer) && S.input.value === text) {
         if (window.FuseComposerSpell) FuseComposerSpell.learnFromSent(text);
         S.input.value = "";
         S.drafts.delete(originDraft);
@@ -358,7 +368,10 @@ export function createSend(ctx) {
       return true;
     } catch (error) {
       // Refused for good: no longer unconfirmed, even with another chat open now.
-      if (!error.local && error.status && error.status < 500 && !opts?.queueBody) sync.setPendingTurn(null, S.sendingThread || origin);
+      if (!error.local && error.status && error.status < 500) {
+        if (gen === S.generation && !S.currentId) S.pendingCreate = null;
+        if (!opts?.queueBody) sync.setPendingTurn(null, S.sendingThread || origin);
+      }
       if (gen !== S.generation) return false;
       window.fuseSound?.play("error");
       if (opts?.undoSnap && !S.input.value.trim() && !S.pendingAttachments.length) {

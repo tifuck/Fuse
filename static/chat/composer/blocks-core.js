@@ -43,6 +43,14 @@ export function splitBlocks(value) {
   return parts;
 }
 
+function fenceFor(text) {
+  let max = 0;
+  for (const m of String(text || "").matchAll(/`+/g)) {
+    if (m[0].length > max) max = m[0].length;
+  }
+  return "`".repeat(Math.max(3, max + 1));
+}
+
 // The message for parts ({kind, text, lang}); empty prose adds no line.
 // With `at` ({index, offset} in a part) also returns that caret's offset.
 export function joinBlocks(parts, at) {
@@ -52,8 +60,9 @@ export function joinBlocks(parts, at) {
     let head = "";
     let tail = "";
     if (part.kind === "code") {
-      head = (out ? "\n" : "") + "```" + (part.lang || "") + "\n";
-      tail = "\n```";
+      const fence = fenceFor(part.text);
+      head = (out ? "\n" : "") + fence + (part.lang || "") + "\n";
+      tail = "\n" + fence;
     } else if (part.text && index) {
       head = "\n";
     }

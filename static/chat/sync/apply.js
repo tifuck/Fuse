@@ -38,16 +38,17 @@ export function createApply(ctx) {
       return;
     }
     if (!net.requireLive()) return;
+    const id = S.currentId;
     S.titleRegenRequest = true;
     try {
-      const data = await net.api("/chat/threads/" + S.currentId + "/title", {
+      const data = await net.api("/chat/threads/" + id + "/title", {
         method: "POST",
         body: JSON.stringify({ command_id: newSession() }),
       });
       if (data && data.started) {
         // Held until the title lands (thread.updated) or fails (title.failed),
         // with a backstop for a regenerated title identical to the old one.
-        const key = "title:" + S.currentId;
+        const key = "title:" + id;
         picker.holdHint(key, "Regenerating title\u2026");
         window.setTimeout(() => picker.releaseHint(key), 30000);
       }
@@ -281,6 +282,7 @@ export function createApply(ctx) {
           ui.fillUserFiles(article, msg, i);
         }
       });
+      S.log._threadId = S.currentId;
       transcript.setActive(S.messages.length > 0);
       composer.syncComposer();
     } else transcript.paint();

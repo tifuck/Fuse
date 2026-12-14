@@ -142,18 +142,28 @@
     return bundle.projects.find((p) => String(p.host_id) === hid && String(p.id) === pid);
   }
 
-  async function startChat(p) {
-    const thread = await P.api("/chat/threads", {
-      method: "POST",
-      body: JSON.stringify({
-        kind: "project",
-        host_id: Number(p.host_id),
-        project_id: Number(p.id),
-        title: "",
-        command_id: crypto.randomUUID ? crypto.randomUUID() : "p" + Date.now() + Math.random().toString(36).slice(2),
-      }),
-    });
-    if (thread && thread.id) location.href = "/chat?t=" + encodeURIComponent(thread.id);
+  async function startChat(p, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const thread = await P.api("/chat/threads", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "project",
+          host_id: Number(p.host_id),
+          project_id: Number(p.id),
+          title: "",
+          command_id: crypto.randomUUID ? crypto.randomUUID() : "p" + Date.now() + Math.random().toString(36).slice(2),
+        }),
+      });
+      if (thread && thread.id) {
+        location.href = "/chat?t=" + encodeURIComponent(thread.id);
+        return;
+      }
+      if (btn) btn.disabled = false;
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      throw err;
+    }
   }
 
   async function edit(p) {
@@ -260,13 +270,15 @@
         const p = find(restore.getAttribute("data-proj-restore"));
         if (p) await setArchived(p, false);
       } else if (chat) {
+        if (chat.disabled) return;
         const p = find(chat.getAttribute("data-proj-chat"));
-        if (p) await startChat(p);
+        if (p) await startChat(p, chat);
       } else if (open) {
+        if (open.disabled) return;
         const p = find(open.getAttribute("data-proj-open"));
         if (!p) return;
         if (p.thread_id) location.href = "/chat?t=" + encodeURIComponent(p.thread_id);
-        else await startChat(p);
+        else await startChat(p, open);
       }
     } catch (err) {
       showError(err.message || "Request failed");

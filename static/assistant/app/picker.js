@@ -54,6 +54,7 @@ export function mountPicker(host, { spec, onChange }) {
       b.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
     });
+    const keepFocus = tiles.contains(document.activeElement);
     tiles.setAttribute("aria-labelledby", id + "-" + tab);
     tiles.dataset.kind = tab;
     tiles.innerHTML = options().map((o) => {
@@ -62,6 +63,10 @@ export function mountPicker(host, { spec, onChange }) {
       return '<button type="button" class="as-tile" role="radio" aria-checked="' + on + '" data-v="' + esc(o.id) + '">' +
         render(pickedSpec, tab === "motion" ? "working" : "idle", { uid: id + "-" + tab + "-" + o.id }) + "<span>" + esc(o.label) + "</span></button>";
     }).join("");
+    if (keepFocus) {
+      const selected = tiles.querySelector('[data-v="' + CSS.escape(String(look[tab] ?? "")) + '"]');
+      (selected || tiles.querySelector(".as-tile"))?.focus({ preventScroll: true });
+    }
     custom.hidden = !(tab === "palette" && look.palette === "custom");
     if (!custom.hidden) {
       const c = catalog.palettes.find((p) => p.id === "mint").colors;

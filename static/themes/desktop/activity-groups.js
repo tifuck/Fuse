@@ -43,11 +43,20 @@ function agoText(at) {
     if (s < 86400) return `${Math.round(s / 3600)}h ago`;
     return when.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
+function isChatPinned() {
+    const row = document.querySelector('[data-history-list] [data-row-open][aria-current="true"]')?.closest("[data-history-item]");
+    return Boolean(row?.hasAttribute("data-pinned"));
+  }
 function turnActionsHtml(msg, latest) {
     const shown = TURN_ACTIONS.filter(([kind]) => kind === "copy" || (kind === "speak" ? Boolean(window.FuseChatSpeak)
       : !msg.noActions && (kind !== "fork" || latest)));
-    const buttons = shown.map(([kind, label, icon]) =>
-      `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${label}" title="${label}"${kind === "speak" ? ` aria-pressed="${Boolean(window.FuseChatSpeak.playing?.(msg.id))}"` : ""}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${icon}</svg></button>`).join("");
+    const pinned = isChatPinned();
+    const buttons = shown.map(([kind, label, icon]) => {
+      const text = kind === "pin" ? (pinned ? "Unpin chat" : "Pin chat") : label;
+      const pressed = kind === "speak" ? ` aria-pressed="${Boolean(window.FuseChatSpeak.playing?.(msg.id))}"`
+        : kind === "pin" ? ` aria-pressed="${pinned}"` : "";
+      return `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${text}" title="${text}"${pressed}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${icon}</svg></button>`;
+    }).join("");
     return `<span class="dk-acts">${buttons}</span>`;
   }
 // When the reply ended ("just now", "5m ago"); the full time in its title.

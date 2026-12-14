@@ -37,6 +37,7 @@ export function create(deps) {
   const paneMs = () => still.matches ? 0 : phone.matches ? 280 : 220;
   let opening = 0;
   let closing = 0;
+  let closingCalls = [];
   // Opened by a call: the pane closes when that call does.
   let byCall = false;
 
@@ -156,7 +157,14 @@ export function create(deps) {
 
   function show(view, fromCall = false) {
     if (view === "terminal" && !terminalOpen()) { setTerminal(true); return; }
-    if (closing) { clearTimeout(closing); closing = 0; delete root.dataset.tailClosing; }
+    if (closing) {
+      clearTimeout(closing);
+      closing = 0;
+      delete root.dataset.tailClosing;
+      const stale = closingCalls;
+      closingCalls = [];
+      if (view !== "output") stale.forEach(closeCall);
+    }
     if (!shown() && paneMs()) {
       root.dataset.tailOpening = "";
       clearTimeout(opening);
@@ -184,7 +192,14 @@ export function create(deps) {
     if (!ms) { calls.forEach(closeCall); return; }
     root.dataset.tailClosing = view;
     clearTimeout(closing);
-    closing = setTimeout(() => { closing = 0; delete root.dataset.tailClosing; calls.forEach(closeCall); }, ms);
+    closingCalls = calls;
+    closing = setTimeout(() => {
+      closing = 0;
+      delete root.dataset.tailClosing;
+      const stale = closingCalls;
+      closingCalls = [];
+      stale.forEach(closeCall);
+    }, ms);
   }
 
   document.addEventListener("fuse-terminal", (event) => {
@@ -224,6 +239,9 @@ export function create(deps) {
     deps.pauseThreadFollow?.();
     row.scrollIntoView({ block: "center" });
     holdRow(row);
+    current = li.dataset.step;
+    keepOne();
+    if (shown() !== "output") show("output");
   }
 
   // Turns near a jump's row that were never on screen lay out at their real
@@ -231,7 +249,9 @@ export function create(deps) {
   // row away: it is held where it landed until they settle or the reader
   // scrolls.
   const READER_INPUT = ["wheel", "touchstart", "pointerdown", "keydown"];
+  let releaseHold = null;
   function holdRow(row) {
+    releaseHold?.();
     const thread = log?.closest("[data-chat-thread]");
     if (!thread || typeof ResizeObserver !== "function") return;
     const top = row.getBoundingClientRect().top;
@@ -242,10 +262,12 @@ export function create(deps) {
       else thread.scrollTop += moved;
     });
     const release = () => {
+      if (releaseHold === release) releaseHold = null;
       hold.disconnect();
       clearTimeout(timer);
       READER_INPUT.forEach((type) => thread.removeEventListener(type, release));
     };
+    releaseHold = release;
     const timer = setTimeout(release, 600);
     READER_INPUT.forEach((type) => thread.addEventListener(type, release, { passive: true }));
     hold.observe(log);
@@ -303,8 +325,12 @@ export function create(deps) {
     syncAgents();
   }
   const later = () => { if (!queued) { queued = true; requestAnimationFrame(sync); } };
-  const drawn = new MutationObserver(later);
-  [log, root.querySelector("[data-agent-log-body]")].forEach((el) => { if (el) drawn.observe(el, { childList: true, subtree: true }); });
+  const drawn = new MutationObserver((records) => {
+    if (records.some((r) => r.type === "childList" || r.target.matches?.("[data-activity], li.chat-step"))) later();
+  });
+  [log, root.querySelector("[data-agent-log-body]")].forEach((el) => {
+    if (el) drawn.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  });
   const strip = root.querySelector("[data-work-strip]");
   if (strip) new MutationObserver(later).observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
 

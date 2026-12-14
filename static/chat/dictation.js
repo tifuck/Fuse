@@ -226,6 +226,7 @@ export function createDictation({ picker }) {
       source.connect(capture);
       capture.connect(r.ctx.destination);
       if (r.ctx.state === "suspended") await r.ctx.resume();
+      if (run !== r) { release(r); return; }
       r.live = true;
     } catch (err) {
       if (run !== r) return;
@@ -247,6 +248,7 @@ export function createDictation({ picker }) {
     if (!r) return;
     r.abort.abort();
     release(r);
+    picker.releaseHint("dictation");
     showOverlay(false);
   }
 
@@ -296,13 +298,16 @@ export function createDictation({ picker }) {
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    try { button.setPointerCapture?.(event.pointerId); } catch (_) {}
     pressedAt = run ? 0 : performance.now();
     toggle();
   });
-  button.addEventListener("pointerup", () => {
+  const releasePress = () => {
     if (pressedAt && run && performance.now() - pressedAt > HOLD_MS) finish();
     pressedAt = 0;
-  });
+  };
+  button.addEventListener("pointerup", releasePress);
+  button.addEventListener("pointercancel", releasePress);
   button.addEventListener("click", (event) => { if (event.detail === 0) toggle(); });
   overlay.querySelector("[data-dictation-cancel]").addEventListener("click", cancel);
   overlay.querySelector("[data-dictation-done]").addEventListener("click", finish);

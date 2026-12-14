@@ -259,16 +259,6 @@
     const b = e.target.closest("[data-tab]");
     if (b && b.dataset.tab !== state.tab) selectTab(b.dataset.tab);
   });
-  $("[data-tabs]").addEventListener("keydown", (e) => {
-    const tabs = [...root.querySelectorAll("[data-tab]:not([hidden])")];
-    const i = tabs.indexOf(document.activeElement);
-    const to = { ArrowRight: i + 1, ArrowLeft: i - 1 }[e.key];
-    if (i < 0 || to === undefined) return;
-    const next = tabs[(to + tabs.length) % tabs.length];
-    e.preventDefault();
-    next.focus();
-    selectTab(next.dataset.tab);
-  });
 
   /* —— Context line & filter selects —— */
   function renderCaption() {
@@ -290,9 +280,12 @@
   }
   function renderProviderOptions() {
     const sel = $("[data-usage-provider]");
+    const options = data.provider_options || [];
+    const known = options.some((p) => p.id === state.provider);
     sel.innerHTML =
       '<option value="">All providers</option>' +
-      (data.provider_options || []).map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+      (state.provider && !known ? `<option value="${esc(state.provider)}">${esc(state.provider)}</option>` : "") +
+      options.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
     sel.value = state.provider;
   }
   function renderUserOptions() {
@@ -889,6 +882,7 @@
   }
 
   function paint() {
+    slots.clear();
     data.series_models.forEach((s) => modelColor(s.id));
     renderCaption();
     renderProviderOptions();
@@ -983,7 +977,10 @@
     new ResizeObserver(() => {
       if (!data || state.view !== "overview") return;
       clearTimeout(t);
-      t = setTimeout(() => plot.render(false), 100);
+      t = setTimeout(() => {
+        if (!data || state.view !== "overview") return;
+        plot.render(false);
+      }, 100);
     }).observe($("[data-plot]"));
   }
   if (state.tab !== "providers") selectTab(state.tab, false);

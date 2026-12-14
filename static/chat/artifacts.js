@@ -82,6 +82,8 @@ export function createArtifacts(ctx) {
     auto: q("[data-artifact-autoopen]"),
     toggleLabel: S.artifactToggle ? S.artifactToggle.querySelector("span") : null,
   };
+  const MUTATING_ACTS = new Set(["share", "pin", "rotate", "revert"]);
+  const busyActs = new Set();
   // The artifact write in flight: "writing" while its arguments stream,
   // "saving" once the call runs. Drives the toggle and pane status.
   let activity = null;
@@ -170,7 +172,7 @@ export function createArtifacts(ctx) {
     finishActivity(rec);
   }
 
-  function finishActivity(rec) {
+  function finishActivity(rec, { load = true } = {}) {
     const was = activity;
     activity = null;
     clearTimeout(activityTimer);
@@ -179,7 +181,7 @@ export function createArtifacts(ctx) {
     const done = rec && rec.status === "done" && normalizeId(rec.identifier);
     if (cur && cur.building) {
       S.currentArtifact = done ? seedFrom(rec) : cur.previous || null;
-      if (S.currentArtifact) loadFrame(true);
+      if (load && S.currentArtifact) loadFrame(true);
     }
     if (done) return;
     if (rec && rec.status === "error" && S.artifactOpen) {
@@ -201,7 +203,7 @@ export function createArtifacts(ctx) {
     if (S.artifactOpen) {
       // The chat they left takes its page with it at once.
       S.artifactMode = "preview";
-      S.artifactFrame?.removeAttribute("src");
+      unloadFrame();
       hideAlert();
     }
     rememberLatestArtifact();
@@ -440,7 +442,7 @@ export function createArtifacts(ctx) {
     } else {
       closeMenu();
       // A hidden page must not keep running; reopening asks for the latest.
-      S.artifactFrame?.removeAttribute("src");
+      unloadFrame();
       overlays.armOverlayGhost(S.root.querySelector("[data-artifact-close]"));
       overlays.overlayDrop("artifact");
       if (S.artifactMode === "list") S.artifactMode = "preview";
@@ -462,11 +464,15 @@ export function createArtifacts(ctx) {
     return version || cur.unresolved ? artifactContentUrl(cur.identifier, version) : "";
   }
 
+  function unloadFrame() {
+    if (S.artifactFrame && S.artifactFrame.getAttribute("src") !== "about:blank") S.artifactFrame.src = "about:blank";
+  }
+
   function loadFrame(force) {
     if (!S.artifactFrame || !S.artifactOpen) return;
     const url = frameUrl();
     if (!url) {
-      S.artifactFrame.removeAttribute("src");
+      unloadFrame();
       // Nothing to name yet: ask which version is the latest, then load it.
       const cur = S.currentArtifact;
       if (cur && cur.identifier && !cur.building && !cur.missing && resolving !== cur.identifier) refreshMeta(S.generation, false);
@@ -521,7 +527,7 @@ export function createArtifacts(ctx) {
     S.currentArtifact = { identifier: "", title: title || "New artifact", building: true, previous: previous && previous.identifier ? previous : null, visibility: "private" };
     S.artifactMode = "preview";
     S.artifactSourceLoaded = "";
-    if (S.artifactFrame) S.artifactFrame.removeAttribute("src");
+    unloadFrame();
     if (S.artifactSource) S.artifactSource.textContent = "";
   }
 
@@ -555,7 +561,10 @@ export function createArtifacts(ctx) {
       syncArtifactUi();
       return;
     }
-    finishActivity(rec);
+    const curBefore = S.currentArtifact;
+    const inlineSkip = isInline(rec) && !(S.artifactOpen && curBefore && curBefore.identifier === id);
+    const willShow = !inlineSkip && S.artifactOpen && (!curBefore || !curBefore.identifier || curBefore.building || curBefore.identifier === id);
+    finishActivity(rec, { load: !willShow });
     if (rec.name === "create_artifact" && S.syncState === "live") window.fuseSound?.play("artifact", { event: true });
     const cur = S.currentArtifact;
     const current = Number(rec.version) || null;
@@ -598,6 +607,7 @@ export function createArtifacts(ctx) {
       building: false,
       explicit: Boolean(opts.explicit || (prior.explicit && opts.keepMode)),
     };
+    const shown = S.currentArtifact;
     if (prior.identifier !== identifier) metaTag = "";
     if (!opts.keepMode || S.artifactMode === "list") S.artifactMode = "preview";
     S.artifactSourceLoaded = "";
@@ -607,7 +617,9 @@ export function createArtifacts(ctx) {
     loadFrame(false);
     syncArtifactUi();
     await meta;
-    if (S.artifactMode === "source") await loadArtifactSource().catch((error) => showFailure("Could not load source", error));
+    if (gen === S.generation && S.artifactMode === "source" && S.currentArtifact === shown && S.currentArtifact.identifier && !S.currentArtifact.missing) {
+      await loadArtifactSource().catch((error) => showFailure("Could not load source", error));
+    }
   }
 
   async function fetchMeta(id, tag) {
@@ -641,12 +653,12 @@ export function createArtifacts(ctx) {
     try {
       got = await fetchMeta(id, poll ? metaTag : "");
     } catch (error) {
-      if (!poll && resolving === id) resolving = "";
+      if (!poll && seq === metaSeq && resolving === id) resolving = "";
       if (stale()) return;
       if (error.status === 404) {
         S.currentArtifact.missing = true;
         showAlert(error.message);
-        if (S.artifactFrame) S.artifactFrame.removeAttribute("src");
+        unloadFrame();
         syncArtifactUi();
       } else if (!S.currentArtifact.current) {
         // Which version is the latest stays unknown: show whatever it is.
@@ -655,7 +667,7 @@ export function createArtifacts(ctx) {
       }
       return;
     }
-    if (!poll && resolving === id) resolving = "";
+    if (!poll && seq === metaSeq && resolving === id) resolving = "";
     if (!got || stale()) return;
     const meta = got.meta;
     const live = S.currentArtifact;
@@ -854,7 +866,10 @@ export function createArtifacts(ctx) {
     const data = event.data;
     if (!data || data.fuseArtifact !== 1 || typeof data.type !== "string") return;
     const cur = S.currentArtifact;
-    const key = cur ? `${cur.identifier}:${cur.version || ""}` : "";
+    const src = S.artifactFrame.getAttribute("src") || "";
+    const want = frameUrl();
+    if (!S.artifactOpen || S.artifactMode !== "preview" || !cur || !cur.identifier || cur.building || cur.missing || !want || src === "about:blank" || src !== want) return;
+    const key = `${cur.identifier}:${cur.version || ""}`;
     // Only a click in the page may reach the clipboard, the message box or a
     // confirm (app.js fuseFrameGesture); a page acting by itself may not.
     const clicked = window.fuseFrameGesture?.(S.artifactFrame) === true;
@@ -946,6 +961,13 @@ export function createArtifacts(ctx) {
       else loadFrame(true);
       return;
     }
+    const gen = S.generation;
+    const same = () => gen === S.generation && S.currentArtifact?.identifier === cur.identifier;
+    const lock = MUTATING_ACTS.has(name) ? `${cur.identifier}:${name}` : "";
+    if (lock) {
+      if (busyActs.has(lock)) return;
+      busyActs.add(lock);
+    }
     const base = "/a/" + encodeURIComponent(cur.identifier);
     const post = (path, body) => net.api(base + path, { method: "POST", body: JSON.stringify(body || {}) });
     try {
@@ -995,12 +1017,15 @@ export function createArtifacts(ctx) {
         cur.version = null;
         cur.current = data.version;
         hint(`Restored v${at} as v${data.version}.`);
-        showLatest();
+        if (same()) showLatest();
       }
+      if (!same()) return;
       metaTag = "";
-      await refreshMeta(S.generation, false);
+      await refreshMeta(gen, false);
     } catch (error) {
-      showFailure("Could not finish the artifact action", error);
+      if (same()) showFailure("Could not finish the artifact action", error);
+    } finally {
+      if (lock) busyActs.delete(lock);
     }
   }
 
@@ -1027,6 +1052,7 @@ export function createArtifacts(ctx) {
     S.artifactMode = "list";
     listItems = null;
     const seq = ++listSeq;
+    const gen = S.generation;
     if (!S.artifactOpen) setArtifactOpen(true);
     else syncArtifactUi();
     renderList();
@@ -1035,9 +1061,10 @@ export function createArtifacts(ctx) {
       const data = S.currentId ? await net.api(`/artifacts/list?thread=${encodeURIComponent(S.currentId)}`) : { items: [] };
       if (Array.isArray(data.items)) items = data.items;
     } catch (error) {
+      if (seq !== listSeq || gen !== S.generation || S.artifactMode !== "list") return;
       showFailure("Could not list artifacts", error);
     }
-    if (seq !== listSeq || S.artifactMode !== "list") return;
+    if (seq !== listSeq || gen !== S.generation || S.artifactMode !== "list") return;
     listItems = items;
     renderList();
     el.list?.querySelector("[data-artifact-pick]")?.focus({ preventScroll: true });
@@ -1108,6 +1135,9 @@ export function createArtifacts(ctx) {
         actionLabel: `Restore v${now.version}`,
         ttl: 20000,
         onAction: async () => {
+          const lock = `${id}:revert`;
+          if (busyActs.has(lock)) return;
+          busyActs.add(lock);
           try {
             const data = await net.api(`/a/${encodeURIComponent(id)}/revert`, { method: "POST", body: JSON.stringify({ version: now.version }) });
             toast.close();
@@ -1121,6 +1151,8 @@ export function createArtifacts(ctx) {
             }
           } catch (error) {
             showFailure("Could not restore the artifact", error);
+          } finally {
+            busyActs.delete(lock);
           }
         },
       });

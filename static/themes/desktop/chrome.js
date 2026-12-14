@@ -106,6 +106,7 @@ export function create(deps) {
     clearTimeout(peekOpenTimer);
     clearTimeout(peekCloseTimer);
     peekOpenTimer = 0;
+    peekCloseTimer = 0;
     const next = Boolean(on) && !store.open && mode() === "dock";
     if (next === peek) return;
     peek = next;
@@ -128,6 +129,10 @@ export function create(deps) {
   }
 
   function setOpen(open, from) {
+    clearTimeout(peekOpenTimer);
+    clearTimeout(peekCloseTimer);
+    peekOpenTimer = 0;
+    peekCloseTimer = 0;
     if (from) opener = from;
     peek = false;
     store.open = Boolean(open);
@@ -296,19 +301,39 @@ export function create(deps) {
 
   function bindDrag(el, handles, finish) {
     let drag = null;
+    const unbind = () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    const end = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const done = drag;
+      drag = null;
+      unbind();
+      if (!done.moved) return;
+      el.classList.remove("is-dragging");
+      el.style.removeProperty("--dk-drag");
+      finish.end(done.dy, done.v, done.h);
+      // The release's own click (on a tab or a button under the finger) is not a tap.
+      justDragged = true;
+      setTimeout(() => { justDragged = false; });
+    };
     el.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || !event.isPrimary || !finish.when()) return;
       const handle = event.target.closest?.(handles);
       if (!handle || !el.contains(handle)) return;
       drag = { id: event.pointerId, y: event.clientY, x: event.clientX, t: event.timeStamp, dy: 0, v: 0, moved: false, h: el.offsetHeight };
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
     });
     el.addEventListener("pointermove", (event) => {
       if (!drag || event.pointerId !== drag.id) return;
+      if (!(event.buttons & 1) && event.pointerType === "mouse") { end(event); return; }
       const dy = event.clientY - drag.y;
       if (!drag.moved) {
         // A sideways move is a swipe between pages, not a drag.
         if (Math.abs(dy) < 8 || Math.abs(event.clientX - drag.x) > Math.abs(dy)) {
-          if (Math.abs(event.clientX - drag.x) > 8) drag = null;
+          if (Math.abs(event.clientX - drag.x) > 8) { drag = null; unbind(); }
           return;
         }
         drag.moved = true;
@@ -321,18 +346,6 @@ export function create(deps) {
       drag.t = event.timeStamp;
       el.style.setProperty("--dk-drag", `${Math.round(finish.follow(dy))}px`);
     });
-    const end = (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const done = drag;
-      drag = null;
-      if (!done.moved) return;
-      el.classList.remove("is-dragging");
-      el.style.removeProperty("--dk-drag");
-      finish.end(done.dy, done.v, done.h);
-      // The release's own click (on a tab or a button under the finger) is not a tap.
-      justDragged = true;
-      setTimeout(() => { justDragged = false; });
-    };
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
   }

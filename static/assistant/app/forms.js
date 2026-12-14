@@ -42,7 +42,8 @@ export function readSettings(scope) {
     const from = scope.querySelector('input[name="quiet-from"]').value;
     const to = scope.querySelector('input[name="quiet-to"]').value;
     scope.querySelector(".as-quiet").hidden = !quiet.checked;
-    out.quiet = quiet.checked && /^\d\d:\d\d$/.test(from) && /^\d\d:\d\d$/.test(to) ? { from, to } : null;
+    if (!quiet.checked) out.quiet = null;
+    else if (/^\d\d:\d\d$/.test(from) && /^\d\d:\d\d$/.test(to)) out.quiet = { from, to };
   }
   const features = {};
   for (const f of FEATURES) {

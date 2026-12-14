@@ -31,6 +31,9 @@
 
   let englishSet = null;
   let dictState = "idle";
+  let dictAttempt = 0;
+  let dictFailedAt = 0;
+  const DICT_RETRY_MS = 30000;
   let env = null;
   let composing = false;
   let lastIssues = [];
@@ -45,6 +48,8 @@
   let popIndex = 0;
   let popIssue = null;
   let popSuggestions = [];
+  let prevEnterKeyHint = null;
+  let hintOverridden = false;
   let ignored = new Set();
   let sessionLearned = new Set();
   // Sent prompts that arrived before the dictionary did.
@@ -645,7 +650,6 @@
     if (text.length > 20000) {
       const head = text.slice(0, 1000);
       const tail = text.slice(-8000);
-      slice = head + "\n" + tail;
       // Full-text check on last 8k + first 1k: map issues from tail.
       const headIssues = check(head, {
         caret: caret <= 1000 ? caret : -1,
@@ -701,7 +705,13 @@
     popIssue = null;
     popSuggestions = [];
     popIndex = 0;
-    if (env && env.input) env.input.removeAttribute("aria-activedescendant");
+    if (env && env.input) {
+      env.input.removeAttribute("aria-activedescendant");
+      if (hintOverridden) {
+        env.input.setAttribute("enterkeyhint", prevEnterKeyHint || "send");
+        hintOverridden = false;
+      }
+    }
     if (env && env.popover) {
       env.popover.hidden = true;
       env.popover.innerHTML = "";
@@ -778,7 +788,13 @@
     popIssue = issue;
     popSuggestions = suggest(issue.word);
     popIndex = 0;
-    if (env.input) env.input.setAttribute("enterkeyhint", "enter");
+    if (env.input) {
+      if (!hintOverridden) {
+        prevEnterKeyHint = env.input.getAttribute("enterkeyhint");
+        hintOverridden = true;
+      }
+      env.input.setAttribute("enterkeyhint", "enter");
+    }
     renderPopover();
   }
 
@@ -832,13 +848,15 @@
   function learnFromSent(text) {
     if (!text) return;
     // Nothing can be learned without the dictionary: kept until it loads.
-    if (dictState === "idle" || dictState === "loading") unlearned.push(text);
-    if (dictState !== "ready") return;
+    if (dictState !== "ready") {
+      unlearned.push(text);
+      return;
+    }
     const issues = new Set(check(text, { ready: true, caret: -1, learned: sessionLearned }).map((i) => i.word.toLowerCase()));
     for (const tok of tokenize(text)) {
       if (tok.kind !== "word") continue;
       const low = tok.text.toLowerCase();
-      if (!issues.has(low) && sessionLearned.size < 500) sessionLearned.add(low);
+      if (issues.has(low) && sessionLearned.size < 500) sessionLearned.add(low);
     }
   }
 
@@ -914,12 +932,16 @@
     return decodeWords(buf);
   }
 
-  function startDictLoad() {
-    if (dictState !== "idle") return;
+  function startDictLoad(force = false) {
+    if (dictState === "ready" || dictState === "loading") return;
+    if (dictState === "failed" && !force && Date.now() - dictFailedAt < DICT_RETRY_MS) return;
     if (!prefs().spell) return;
     dictState = "loading";
+    const attempt = ++dictAttempt;
     const fail = () => {
+      if (attempt !== dictAttempt || dictState !== "loading") return;
       dictState = "failed";
+      dictFailedAt = Date.now();
       englishSet = null;
       lastIssues = [];
       schedulePaint();
@@ -927,13 +949,26 @@
     const timer = root.setTimeout(fail, 8000);
     loadEnglish().then((set) => {
       root.clearTimeout(timer);
+      if (attempt !== dictAttempt) return;
       if (set && set.size >= 1000) {
         englishSet = set;
         dictState = "ready";
         unlearned.splice(0).forEach((text) => learnFromSent(text));
         refresh();
       } else fail();
-    }).catch(fail);
+    }).catch(() => {
+      root.clearTimeout(timer);
+      fail();
+    });
+  }
+
+  if (typeof root.addEventListener === "function") {
+    root.addEventListener("online", () => {
+      if (dictState === "failed") {
+        dictState = "idle";
+        if (env && env.input && env.input.value) startDictLoad(true);
+      }
+    });
   }
 
   function bindInput() {

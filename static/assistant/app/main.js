@@ -142,7 +142,8 @@ function tagsHtml(needs, moving) {
   if (c.asked) out += '<span class="as-tag"><i class="as-dot is-info"></i>' + c.asked + (c.asked === 1 ? " question" : " questions") + "</span>";
   if (c.running) out += '<span class="as-tag"><i class="as-dot is-run"></i>' + c.running + " running</span>";
   if (c.ready && !c.waiting) out += '<span class="as-tag"><i class="as-dot is-ok"></i>' + c.ready + " ready</span>";
-  if (app.status === "offline" || app.status === "reconnecting") out += '<span class="as-tag is-off">' + (app.status === "offline" ? "Offline" : "Reconnecting") + "</span>";
+  if (app.status === "session") out += '<span class="as-tag is-off">Signed out</span>';
+  else if (app.status === "offline" || app.status === "reconnecting") out += '<span class="as-tag is-off">' + (app.status === "offline" ? "Offline" : "Reconnecting") + "</span>";
   if (!out) out = '<span class="as-tag is-quiet">All clear</span>';
   return out;
 }
@@ -199,7 +200,7 @@ function paintNow() {
 
   el.greet.textContent = S.greeting(now);
   const b = app.brief;
-  el.since.textContent = app.status === "offline" ? "Offline. This is what I knew last." : b.text && b.pending ? "Updating\u2026" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : briefWaiting() ? "Catching up\u2026" : "Live from your chats";
+  el.since.textContent = app.status === "session" ? "Session ended. Refresh to sign in." : app.status === "offline" ? "Offline. This is what I knew last." : b.text && b.pending ? "Updating\u2026" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : briefWaiting() ? "Catching up\u2026" : "Live from your chats";
   const skel = briefWaiting();
   if (setHtml(el.btext, skel
     ? '<p class="as-skel" aria-label="Writing your brief"><span></span><span></span><span></span></p>'
@@ -240,14 +241,33 @@ function flash(state, ms = 1800) {
 
 let threadLoad = null;
 let threadAgain = false;
+let threadRetryTimer = 0;
+let threadRetryAttempt = 0;
 function loadThread() {
+  clearTimeout(threadRetryTimer);
   if (threadLoad) {
     threadAgain = true;
     return threadLoad;
   }
   threadLoad = api("/chat/threads/" + encodeURIComponent(app.model.threadId))
-    .then(acceptThread)
-    .catch((error) => console.warn("assistant thread", error))
+    .then((t) => {
+      threadRetryAttempt = 0;
+      acceptThread(t);
+    })
+    .catch((error) => {
+      console.warn("assistant thread", error);
+      if (error && error.status === 401) {
+        app.status = "session";
+        paint();
+        return;
+      }
+      if (!streamStarted) {
+        app.status = navigator.onLine ? "reconnecting" : "offline";
+        paint();
+        const delay = Math.min(30000, 700 * 2 ** Math.min(threadRetryAttempt++, 6)) * (0.75 + Math.random() * 0.5);
+        threadRetryTimer = setTimeout(loadThread, delay);
+      }
+    })
     .finally(() => {
       threadLoad = null;
       if (threadAgain) {
@@ -261,11 +281,19 @@ function loadThread() {
 let streamStarted = false;
 function acceptThread(t) {
   if (!t || !Array.isArray(t.messages)) return;
-  app.model = { ...app.model, thread: t };
+  const prev = app.model.thread;
+  const live = Boolean(t.run && ["queued", "running"].includes(t.run.status));
+  const sameLive = streamStarted && live && prev && prev.run && ["queued", "running"].includes(prev.run.status) &&
+    prev.run.id === t.run.id && Number(t.event_cursor) < stream.cursor;
+  const keepLive = sameLive ? (prev.messages || []).find((m) => m.id === t.run.message_id) || null : null;
+  const nextThread = keepLive
+    ? { ...t, messages: t.messages.map((m) => (m.id === keepLive.id ? keepLive : m)), run: { ...t.run, status: prev.run.status } }
+    : t;
+  app.model = { ...app.model, thread: nextThread };
   if (!streamStarted) {
     streamStarted = true;
     stream.start(t.event_cursor);
-  } else if (t.run && ["queued", "running"].includes(t.run.status) && Number(t.event_cursor) < stream.cursor) {
+  } else if (live && Number(t.event_cursor) < stream.cursor && !keepLive) {
     // The live reply is durable only to its stamped cursor: replay from there.
     stream.start(t.event_cursor);
   }
@@ -273,11 +301,14 @@ function acceptThread(t) {
 }
 
 let boardTimer = 0;
+let boardEpoch = 0;
 function scheduleBoard(ms = 1200) {
   clearTimeout(boardTimer);
   boardTimer = setTimeout(async () => {
+    const epoch = ++boardEpoch;
     try {
       const data = await api("/assistant/state");
+      if (epoch !== boardEpoch) return;
       const f = S.boardFlash(app.model.board, data.board);
       app.model = { ...app.model, board: data.board, profile: data.profile };
       if (typeof data.model === "string") turnModel = data.model;
@@ -287,12 +318,16 @@ function scheduleBoard(ms = 1200) {
   }, ms);
 }
 
+let briefEpoch = 0;
 async function loadBrief() {
+  const epoch = ++briefEpoch;
   try {
     const data = await api("/assistant/brief");
+    if (epoch !== briefEpoch) return;
     app.brief = { ...data, loaded: true, since: Date.now() };
     if (data.pending && !data.text) setTimeout(paint, BRIEF_WAIT_MS + 50);
   } catch (_) {
+    if (epoch !== briefEpoch) return;
     // stub: until the brain serves GET /assistant/brief, the board writes it.
     app.brief = { text: null, pending: false, loaded: true, since: Date.now() };
   }
@@ -310,12 +345,14 @@ function markSeen() {
 
 async function handleEvents(events) {
   for (const event of events) {
+    const p = event.payload || {};
+    if ((event.type === "assistant.updated" && p.profile) || (event.type === "assistant.board" && p.board)) boardEpoch += 1;
     const out = S.reduce(app.model, event);
     app.model = out.model;
     for (const fx of out.effects) {
       if (fx === "thread") loadThread();
       else if (fx === "brief") {
-        const p = event.payload || {};
+        briefEpoch += 1;
         app.brief = { ...app.brief, text: p.text ?? null, fingerprint: p.fingerprint, generated_at: new Date().toISOString(), pending: false, loaded: true };
         markSeen();
       } else if (fx.startsWith("flash:")) flash(fx.slice(6));
@@ -343,14 +380,24 @@ const stream = createStream({
 // ---- answers ----------------------------------------------------------------
 
 // An option on the assistant's question card goes to its thread as the user's turn.
-function send(text) {
+let sending = false;
+function send(text, btn) {
+  if (sending) return;
   if (!turnModel) {
     toast("Pick a model for " + app.model.profile.name + " in Settings");
     openSheet("model");
     return;
   }
+  sending = true;
+  const scope = btn && (btn.closest(".as-card") || btn);
+  if (btn) btn.disabled = true;
+  if (scope) scope.classList.add("is-busy");
   buzz(8);
-  deliver({ cid: commandId(), text });
+  return deliver({ cid: commandId(), text }).finally(() => {
+    sending = false;
+    if (btn) btn.disabled = false;
+    if (scope) scope.classList.remove("is-busy");
+  });
 }
 
 async function deliver(entry) {
@@ -382,39 +429,68 @@ function rowsFor(key) {
   return [...root.querySelectorAll('.as-row[data-key="' + CSS.escape(key) + '"]')];
 }
 
+const collapseTimers = new Map();
+const inFlight = new Set();
+
+function cancelCollapse(key) {
+  const timer = collapseTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    collapseTimers.delete(key);
+  }
+  for (const row of rowsFor(key)) {
+    row.classList.remove("is-gone");
+    row.style.height = "";
+  }
+}
+
 function collapse(key) {
+  cancelCollapse(key);
   const rows = rowsFor(key);
   for (const row of rows) {
     row.style.height = row.offsetHeight + "px";
     void row.offsetHeight;
     row.classList.add("is-gone");
   }
-  setTimeout(() => {
+  const timer = setTimeout(() => {
+    collapseTimers.delete(key);
     app.removed.set(key, Date.now());
     paint();
   }, rows.length ? 300 : 0);
+  collapseTimers.set(key, timer);
 }
 
 async function act(action, key, btn) {
   const entry = key && app.items.get(key);
   if (action === "later" && entry && entry.item && entry.item.ack) {
+    const flightKey = "later:" + key;
+    if (inFlight.has(flightKey)) return;
+    inFlight.add(flightKey);
     const ack = entry.item.ack;
+    const scope = btn && (btn.closest(".as-card, .as-mv, .as-dr") || btn);
+    if (btn) btn.disabled = true;
+    if (scope) scope.classList.add("is-busy");
     try {
       await api("/assistant/acks", { method: "POST", body: { ack, later: true } });
     } catch (error) {
       return toast(error.message);
+    } finally {
+      inFlight.delete(flightKey);
+      if (btn) btn.disabled = false;
+      if (scope) scope.classList.remove("is-busy");
     }
     buzz(8);
     collapse(key);
     toast("Back in 2 hours", { label: "Undo", run: () => {
+      cancelCollapse(key);
       app.removed.delete(key);
       api("/assistant/acks", { method: "POST", body: { ack, undo: true } }).then(() => scheduleBoard(300), (error) => toast(error.message));
       paint();
     } });
     return;
   }
-  if (action === "answer") return send(btn.dataset.say);
-  if (action === "fill" && entry && entry.item.public_id) return fill(entry.item, btn.dataset.say);
+  if (action === "answer") return send(btn.dataset.say, btn);
+  if (action === "fill" && entry && entry.item.public_id) return fill(entry.item, btn.dataset.say, btn);
   if (action === "confirm" || action === "dismiss-proposal") {
     const p = entry && (entry.proposal || (entry.item && entry.item.proposal));
     if (p) return action === "confirm" ? confirmProposal(p) : settle(p.id, { state: "dismissed" });
@@ -442,13 +518,23 @@ async function act(action, key, btn) {
 
 // A chat question's answer goes into that chat's composer (a synced draft,
 // app/chat_drafts.py), never sent from here: the user reads it there and sends.
-async function fill(item, text) {
+async function fill(item, text, btn) {
+  const flightKey = "fill:" + item.public_id;
+  if (inFlight.has(flightKey)) return;
+  inFlight.add(flightKey);
+  const scope = btn && (btn.closest(".as-card") || btn);
+  if (btn) btn.disabled = true;
+  if (scope) scope.classList.add("is-busy");
   buzz(8);
   try {
     await api("/chat/drafts", { method: "PUT", body: { key: item.public_id, text, origin: "assistant" } });
     location.assign(chatUrl(item.public_id));
   } catch (error) {
     toast(error.message);
+  } finally {
+    inFlight.delete(flightKey);
+    if (btn) btn.disabled = false;
+    if (scope) scope.classList.remove("is-busy");
   }
 }
 
@@ -511,10 +597,12 @@ const ctx = {
   models: config.models || [],
   model: () => turnModel,
   setModel(id) {
+    boardEpoch += 1;
     turnModel = id || "";
   },
   setProfile(profile) {
     if (!profile) return;
+    boardEpoch += 1;
     app.model = { ...app.model, profile };
     paint();
   },
@@ -552,5 +640,11 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     paint();
     markSeen();
+  }
+});
+window.addEventListener("online", () => {
+  if (!streamStarted && app.status !== "session") {
+    threadRetryAttempt = 0;
+    loadThread();
   }
 });
