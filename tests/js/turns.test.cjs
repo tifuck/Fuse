@@ -156,3 +156,100 @@ test('the queue waits while a send in this chat is unconfirmed', async () => {
   await queue.drainQueue();
   assert.deepEqual(sent, ['later']);
 });
+
+test('failed Stop releases its stop hint, and mirror hold records under the item origin thread', async () => {
+  baseState({ currentId: 'a', activeRun: { id: 'r1', status: 'running' } });
+  const released = [];
+  const net = stub({
+    api: async (url) => {
+      if (url.includes('/cancel')) throw Object.assign(new Error('Fail'), { status: 500 });
+      return {};
+    },
+    requireLive: () => true,
+  });
+  const sync = stub({ reconcileThread: async () => {} });
+  const picker = stub({ releaseHint: (k) => released.push(k) });
+  const queue = createQueue(deps({ net, sync, picker, send: stub() }));
+  const send = createSend(deps({ net, sync, picker, queue }));
+  await send.stopActiveRun('', 'r1');
+  assert.equal(released.includes('stop:r1'), true);
+
+  baseState({ currentId: 'a' });
+  const reply = deferred();
+  let rendered = 0;
+  const net2 = stub({ api: () => reply.promise, requireLive: () => true });
+  const queue2 = createQueue(deps({
+    net: net2,
+    sync,
+    send: stub(),
+    transcript: stub({ captureThreadViewport: () => ({}), restoreThreadViewport: () => { rendered += 1; } }),
+  }));
+  assert.equal(queue2.enqueueTurn('queued in a', []), true);
+  const itemId = S.queuedTurns[0].id;
+  S.currentId = 'b';
+  rendered = 0;
+  reply.resolve({ held: true });
+  await tick();
+  assert.equal(queue2.queueHeld('a'), true);
+  assert.equal(queue2.queueHeld('b'), false);
+  assert.equal(localStorage.getItem('fuse.chat.queue.held.a.' + itemId), '1');
+  assert.equal(rendered, 0);
+});
+
+test('completeTurn clears pendingCreate on 4xx and clears composer/matching attachments on clearComposer retry', async () => {
+  const att1 = { id: 'att-1', name: 'a.txt', mime: 'text/plain', kind: 'text', data: 'abc' };
+  const att2 = { id: 'att-2', name: 'b.txt', mime: 'text/plain', kind: 'text', data: 'def' };
+  global.document = { createElement: () => ({ className: '', setAttribute: noop, append: noop, remove: noop, textContent: '', content: { firstElementChild: { remove: noop } } }) };
+  global.requestAnimationFrame = (fn) => { fn(); return 0; };
+  try {
+    baseState({
+      currentId: null,
+      messages: [],
+      pendingCreate: null,
+      pendingTurns: new Map(),
+      pendingAttachments: [],
+      drafts: new Map(),
+      draftFiles: new Map(),
+      input: { value: 'hello', readOnly: false },
+      log: { after: noop },
+      navigation: 0,
+    });
+    const send4xx = createSend(deps({
+      net: stub({ requireLive: () => true, api: async () => { throw Object.assign(new Error('Invalid'), { status: 422 }); } }),
+      panels: stub({ enabledTools: () => [] }),
+      sidebar: stub({ bindCreatePayload: (p) => p, snapshotMessages: () => [] }),
+      sync: stub({ flushPending: async () => {}, reconcileThread: async () => {} }),
+      queue: stub(),
+    }));
+    await send4xx.completeTurn('hello', null);
+    assert.equal(S.pendingCreate, null);
+
+    baseState({
+      currentId: 't',
+      messages: [],
+      serverRevision: 1,
+      pendingTurn: { id: 't', body: { text: 'retry me', attachments: [{ ...att1 }], command_id: 'c1' } },
+      pendingAttachments: [{ ...att1 }, att2],
+      drafts: new Map([['t', 'retry me']]),
+      draftFiles: new Map([['t', [{ ...att1 }, att2]]]),
+      input: { value: 'retry me', readOnly: false },
+      log: { after: noop },
+      navigation: 0,
+    });
+    const sendRetry = createSend(deps({
+      net: stub({ requireLive: () => true, unpackThread: (t) => t, api: async () => ({ thread: { id: 't', revision: 2, event_cursor: 1, messages: [] } }) }),
+      panels: stub({ enabledTools: () => [] }),
+      sidebar: stub({ snapshotMessages: () => [] }),
+      sync: stub({ flushPending: async () => {}, reconcileThread: async () => {}, setPendingTurn: (v) => { S.pendingTurn = v; } }),
+      queue: stub(),
+    }));
+    const ok = await sendRetry.completeTurn('retry me', [{ ...att1 }], { clearComposer: true });
+    assert.equal(ok, true);
+    assert.equal(S.input.value, '');
+    assert.equal(S.drafts.has('t'), false);
+    assert.deepEqual(S.pendingAttachments, [att2]);
+  } finally {
+    delete global.document;
+    delete global.requestAnimationFrame;
+  }
+});

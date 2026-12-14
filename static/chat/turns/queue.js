@@ -40,7 +40,7 @@ export function createQueue(ctx) {
       net.api("/chat/threads/" + encodeURIComponent(origin) + "/queue", { method: "POST", body }));
     const write = Promise.resolve(after).then(post)
       .then((data) => {
-        if (data.held && origin === S.currentId) holdQueued(item.id);
+        if (data.held) holdQueued(item.id, origin);
         if (!data.sent) return;
         acknowledgeQueuedTurn(origin, item.id);
         if (origin === S.currentId) sync.reconcileThread().catch(() => {});
@@ -84,12 +84,13 @@ export function createQueue(ctx) {
   }
 
     // The server refused to start a held item: show it as held, with Send now.
-    function holdQueued(id) {
-    const ids = heldIds();
+    function holdQueued(id, threadId = S.currentId) {
+    if (!threadId) return;
+    const ids = heldIds(threadId);
     ids.add(id);
-    heldMemory.set(String(S.currentId), [...ids]);
-    try { localStorage.setItem(queueHoldKey() + '.' + id, '1'); } catch (_) {}
-    renderQueue();
+    heldMemory.set(String(threadId), [...ids]);
+    try { localStorage.setItem(queueHoldKey(threadId) + '.' + id, '1'); } catch (_) {}
+    if (threadId === S.currentId) renderQueue();
   }
 
     function parseSlashCommand(text) {

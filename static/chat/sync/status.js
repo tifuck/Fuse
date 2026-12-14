@@ -79,9 +79,9 @@ export function createStatus(ctx) {
     composer.syncComposer();
     ui.syncLiveDock();
     turns.renderQueue();
-    // "Stopping…" leaves the moment its run is no longer active.
+    // "Stopping…" leaves the moment its run is no longer active or stopping.
     for (const held of picker.heldHints()) {
-      if (held.startsWith("stop:") && !(traces.runIsActive(S.activeRun) && S.activeRun.id === held.slice(5))) picker.releaseHint(held);
+      if (held.startsWith("stop:") && !(traces.runIsActive(S.activeRun) && runIsStopping(S.activeRun) && S.activeRun.id === held.slice(5))) picker.releaseHint(held);
     }
   }
 

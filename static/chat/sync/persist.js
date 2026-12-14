@@ -59,11 +59,12 @@ export function createPersist(ctx) {
     await flushSave();
   }
 
-    async function saveNow(expectedGeneration) {
+    async function saveNow(expectedGeneration, retried = false) {
     if (expectedGeneration !== S.generation) return;
     if (!S.dirty) return;
     if (!S.currentId && !S.messages.length) {
       S.dirty = false;
+      S.settingsDirty = false;
       S.pendingSave = null;
       return;
     }
@@ -105,7 +106,10 @@ export function createPersist(ctx) {
         // sent back (brief; packed, from a server that does not know brief).
         const updated = await net.api("/chat/threads/" + targetId + "?pack=1&brief=1", { method: "PATCH", body: JSON.stringify(payload) });
         if (expectedGeneration !== S.generation || S.currentId !== targetId) return;
-        if (S.historyRevision === S.serverRevision) S.historyRevision = updated.revision;
+        if (S.historyRevision === S.serverRevision) {
+          S.historyRevision = updated.revision;
+          if (S.undoStack?.length || S.redoStack?.length) sidebar.saveHistoryStacks?.();
+        }
         S.serverRevision = updated.revision;
         S.pendingSave = null;
         sidebar.upsertLocal(updated);
@@ -125,8 +129,10 @@ export function createPersist(ctx) {
       status.syncStatus();
     } catch (error) {
       if (expectedGeneration !== S.generation) throw error;
+      if (!targetId && error.status && error.status < 500) S.pendingCreate = null;
       if (error.status === 404) {
         S.dirty = false;
+        S.settingsDirty = false;
         S.transcriptDirty = false;
         S.pendingSave = null;
         sidebar.threadGone(targetId);
@@ -143,6 +149,10 @@ export function createPersist(ctx) {
         }
         S.transcriptDirty = false;
         await apply.reconcileThread();
+        if (!payload.messages && !retried && S.dirty && S.settingsDirty && expectedGeneration === S.generation) {
+          window.clearTimeout(S.saveTimer);
+          return saveNow(expectedGeneration, true);
+        }
         return;
       }
       S.dirty = true;
