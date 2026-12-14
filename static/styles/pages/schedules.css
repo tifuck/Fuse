@@ -285,6 +285,9 @@ body.is-settings .settings-shell .sched-page .sched-row-actions .btn.ghost.sched
   .sched-row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sched-row-actions .sched-del { margin: 0; grid-column: 2; }
 }
+@media (max-width: 800px), (pointer: coarse) {
+  .sched-empty, .sched-none { padding-block: 1rem; }
+}
 @media (max-width: 800px) {
   .sched-modal .modal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
