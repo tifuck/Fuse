@@ -39,7 +39,7 @@ def test_seeding_again_updates_seeded_tiers_and_keeps_admin_edits(fresh_db):
     assert catalog.aliases(rows["pro_100"]) == ["prolite"] and rows["pro_100"]["price_micros"] == 100_000_000
     assert rows["pro_100"]["confirmed"] == 1
     assert catalog.aliases(rows["pro_200"]) == [] and rows["pro_200"]["price_micros"] == 1
-    assert len(rows) == 6
+    assert len(rows) == 7
 
 
 def test_a_failed_read_or_a_metadata_write_records_nothing(fresh_db):

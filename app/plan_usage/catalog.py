@@ -21,8 +21,10 @@ from .. import db
 from .windows import num, same_plan
 
 # Monthly list prices in USD, checked against the providers' pricing pages
-# on 2026-12-12. Cursor's Pro/Pro+/Ultra and SuperGrok Lite/SuperGrok/Heavy
-# are legacy plans that keep their price.
+# on 2026-12-14 (US prices, billed monthly). Cursor's plans (now legacy Grok
+# Build plans) and SuperGrok Lite/SuperGrok/Heavy keep their price. Team
+# plans are per seat; a provider that reports one name for every seat type
+# matches the standard seat, and a premium seat is the owner's pick.
 # published: each tier's stated allowance per window, in any one unit per
 # provider; only ratios between tiers are used.
 SEED = (
@@ -32,14 +34,17 @@ SEED = (
     ("claude", "pro", "Pro", ["pro"], 20, {"5h": 1, "7d": 1}),
     ("claude", "max", "Max", ["max", "max_5x"], 100, {"5h": 5, "7d": 5}),
     ("claude", "ultra", "Ultra (Max 20x)", ["max_20x", "ultra"], 200, {"7d": 10}),
+    ("claude", "team", "Team", ["team"], 25, {}),
+    ("claude", "team_premium", "Team Premium seat", [], 125, {}),
+    # Go's price loads client-side on chatgpt.com: $8 is its US launch price.
+    ("chatgpt", "go", "Go", ["go"], 8, {}),
     ("chatgpt", "plus", "Plus", ["plus"], 20, {}),
     # Codex names the Pro tiers prolite, pro and promax ("Pro Standard", "Pro
     # Extra", "Pro Max" in its TUI); which price each is, is inferred.
     ("chatgpt", "pro_100", "Pro 100", ["prolite"], 100, {}),
     ("chatgpt", "pro_200", "Pro 200", ["pro"], 200, {}),
     ("chatgpt", "pro_500", "Pro 500", ["promax"], 500, {}),
-    # Business seats billed monthly; Codex reports both seat types as "team",
-    # so a Premium seat is the owner's pick.
+    # Codex reports both Business seat types as "team".
     ("chatgpt", "business", "Business", ["team", "business"], 25, {}),
     ("chatgpt", "business_premium", "Business Premium seat", [], 125, {}),
     ("kimi", "plus", "Plus", ["plus"], 19, {}),
@@ -49,6 +54,10 @@ SEED = (
     ("cursor", "pro", "Pro", ["pro"], 20, {}),
     ("cursor", "pro_plus", "Pro+", ["pro+", "pro_plus", "pro plus"], 60, {}),
     ("cursor", "ultra", "Ultra", ["ultra"], 200, {}),
+    # Start is India-only at INR 649 a month, here at about 90 INR per USD.
+    ("cursor", "start", "Start", ["start"], 7.2, {}),
+    ("cursor", "teams", "Teams", ["teams", "team"], 40, {}),
+    ("cursor", "teams_premium", "Teams Premium seat", [], 120, {}),
     # OpenCode Go's usage reply names no plan: its accounts start on Go (BASE_TIER).
     ("opencode_go", "go", "Go", [], 10, {}),
     ("opencode_go", "go_plus", "Go Plus", [], 40, {}),
