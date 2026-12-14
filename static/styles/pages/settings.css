@@ -212,6 +212,13 @@
 @media (max-width: 800px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
   :where(html:not(.is-chat-root)) .settings-shell .settings-bar .chat-history-toggle { display: none; }
   :where(html:not(.is-chat-root)) .settings-bar.chat-bar { padding-inline: 1rem; }
+  /* Browser controls can change the visible height before dvh catches up.
+     Keep the dock in flow and shrink only the scrolling pane above it. */
+  html:not([data-desktop-app]) .settings-stage {
+    position: fixed;
+    inset: var(--sheet-top, 0px) 0 auto;
+    height: var(--sheet-height, 100%);
+  }
   :where(html:not(.is-chat-root)) .settings-scroll { padding-bottom: 1.5rem; }
 
   :where(html:not(.is-chat-root)) .app-dock {

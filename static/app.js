@@ -648,13 +648,13 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   const scrim = document.querySelector("[data-nav-scrim]");
   if (!shell || !rail || !toggles.length) return;
 
-  // Safari pans the visual viewport for the keyboard without resizing dvh.
-  // Chat owns its own viewport; only settings sheets consume these insets.
+  // The mobile stage and its sheets share the visible area, including on
+  // history restores and toolbar changes that do not resize the layout.
   const viewport = window.visualViewport;
   if (viewport) {
     const fitSheets = () => {
       const style = document.documentElement.style;
-      if (viewport.scale !== 1) {
+      if (Math.abs(viewport.scale - 1) > 0.01 || viewport.height <= 0) {
         style.removeProperty("--sheet-top");
         style.removeProperty("--sheet-height");
         return;
@@ -664,6 +664,8 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     };
     viewport.addEventListener("resize", fitSheets);
     viewport.addEventListener("scroll", fitSheets);
+    window.addEventListener("pageshow", fitSheets);
+    window.addEventListener("resize", fitSheets);
     fitSheets();
   }
 
