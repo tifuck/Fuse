@@ -474,6 +474,10 @@ html[data-chat-theme="ivory"] .uz {
 .uz-card-head form { margin: 0; flex: none; }
 .uz-pricing-table { overflow-x: auto; }
 .uz-pricing-table form { margin: 0; }
+.uz-pricing-table td[data-label="Long-context"] { white-space: normal; overflow-wrap: anywhere; }
+@container page (min-width: 56rem) and (max-width: 70rem) {
+  .uz-pricing-table :is(td, th) { padding-inline: 0.35rem; }
+}
 .uz-pricing-table td[data-label="Model"] { min-width: 14ch; white-space: normal; overflow-wrap: anywhere; }
 .uz-price-form { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.6rem; align-items: end; }
 .uz-price-form .uz-wide { grid-column: span 2; }
@@ -913,7 +917,7 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 
 /* Pricing rows become labelled cards when the page box, not the viewport, is
    too narrow for the table: beside the rail that starts well above 720px. */
-@container page (max-width: 46rem) {
+@container page (max-width: 56rem) {
   .uz-pricing-table { margin: 0; padding: 0; overflow: visible; }
   .uz-pricing-table thead { display: none; }
   .uz-pricing-table table, .uz-pricing-table tbody { display: block; }
@@ -923,6 +927,9 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   .uz-pricing-table td[data-label="Model"] { min-width: 0; }
   .uz-pricing-table td.num { text-align: left; }
   .uz-pricing-table td[data-label]::before { content: attr(data-label); display: block; color: var(--mute); font-size: var(--fs-2xs); }
+  @container page (min-width: 40rem) {
+    .uz-pricing-table tbody tr { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  }
   .uz-pricing-table td.uz-empty { grid-column: 1 / -1; text-align: center; }
 }
 
