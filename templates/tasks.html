@@ -222,11 +222,13 @@
           <span><input type="checkbox" data-f-fresh> New chat every run</span>
         </label>
         <p class="usage-sub" data-f-preview></p>
-        <div class="modal-actions">
-          <button type="submit" class="btn sm">Save</button>
+        <div class="sched-existing">
           <button type="button" class="btn sm ghost" data-sched-run hidden>Run now</button>
-          <button type="button" class="btn sm ghost" data-sched-delete hidden>Delete</button>
+          <button type="button" class="btn sm danger" data-sched-delete hidden>Delete</button>
+        </div>
+        <div class="modal-actions">
           <button type="button" class="btn sm ghost" data-sched-close>Cancel</button>
+          <button type="submit" class="btn sm">Save</button>
         </div>
       </form>
     </div>
