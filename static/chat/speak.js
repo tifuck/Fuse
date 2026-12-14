@@ -24,7 +24,10 @@ export function createSpeak({ picker }) {
     current = null;
     if (!run) return;
     run.abort.abort();
-    if (run.audio) run.audio.pause();
+    if (run.audio) {
+      run.audio.onended = run.audio.onerror = null;
+      run.audio.pause();
+    }
     if (run.url) URL.revokeObjectURL(run.url);
     const btn = buttonOf(run);
     btn.setAttribute("aria-pressed", "false");
@@ -58,8 +61,13 @@ export function createSpeak({ picker }) {
       if (current !== run) return;
       run.url = URL.createObjectURL(blob);
       run.audio = new Audio(run.url);
-      run.audio.onended = run.audio.onerror = () => { if (current === run) stop(); };
-      btn.classList.remove("is-loading");
+      run.audio.onended = () => { if (current === run) stop(); };
+      run.audio.onerror = () => {
+        if (current !== run) return;
+        stop();
+        picker.setHint("Read aloud failed.", true);
+      };
+      buttonOf(run).classList.remove("is-loading");
       await run.audio.play();
     } catch (err) {
       if (run.abort.signal.aborted) return;

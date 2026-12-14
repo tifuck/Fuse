@@ -83,9 +83,13 @@ export function createTerminal(ctx) {
   dock.setAttribute("data-reload-safe", "");
 
   const sessions = new Map();
+  const restarting = new Set();
   let xt = null;
   let listed = false;
+  let readyPromise = null;
   let opened = false;
+  let backOpen = false;
+  let menuSeq = 0;
   let activeId = "";
   // The first shell's POST: a second open while it is out waits for it.
   let starting = null;
@@ -104,9 +108,14 @@ export function createTerminal(ctx) {
     else delete root.dataset.terminalOpen;
     dock.hidden = !open;
     root.querySelectorAll("[data-terminal-toggle]").forEach((btn) => btn.setAttribute("aria-expanded", String(open)));
-    if (window.FuseBack && mobile.matches) {
-      if (open) FuseBack.open("chat:terminal", () => setOpen(false, { fromBack: true }));
-      else if (!fromBack) FuseBack.drop("chat:terminal");
+    if (window.FuseBack) {
+      if (open && mobile.matches) {
+        backOpen = true;
+        FuseBack.open("chat:terminal", () => setOpen(false, { fromBack: true }));
+      } else if (!open && backOpen) {
+        backOpen = false;
+        if (!fromBack) FuseBack.drop("chat:terminal");
+      }
     }
     if (!open) {
       closeMenu();
@@ -139,18 +148,27 @@ export function createTerminal(ctx) {
   }
 
   // xterm, the font and the sessions the server still holds (first open only).
-  async function ready() {
-    if (!xt) {
-      const loaded = loadXterm();
-      font.family = codeFont();
-      await Promise.all([loaded, document.fonts?.load(`${font.size}px ${font.family}`).catch(() => {})]);
-      xt = await loaded;
-      palette = readPalette();
+  function ready() {
+    if (xt && listed) return Promise.resolve();
+    if (!readyPromise) {
+      readyPromise = (async () => {
+        if (!xt) {
+          const loaded = loadXterm();
+          font.family = codeFont();
+          await Promise.all([loaded, document.fonts?.load(`${font.size}px ${font.family}`).catch(() => {})]);
+          xt = await loaded;
+          palette = readPalette();
+        }
+        if (listed) return;
+        const data = await net.api("/terminal/sessions");
+        listed = true;
+        for (const info of data.sessions || []) if (info.alive !== false && !sessions.has(info.id)) add(info, { host_id: info.host_id, shell: info.shell });
+      })().catch((error) => {
+        readyPromise = null;
+        throw error;
+      });
     }
-    if (listed) return;
-    const data = await net.api("/terminal/sessions");
-    listed = true;
-    for (const info of data.sessions || []) if (info.alive !== false && !sessions.has(info.id)) add(info, { host_id: info.host_id, shell: info.shell });
+    return readyPromise;
   }
 
   // ---- sessions ------------------------------------------------------------
@@ -171,6 +189,12 @@ export function createTerminal(ctx) {
 
   async function start(params, focus = true, replace = null) {
     closeMenu();
+    if (replace) {
+      if (restarting.has(replace.id)) return null;
+      restarting.add(replace.id);
+      const btn = replace.pane.querySelector('[data-term-action="restart"]');
+      if (btn) btn.disabled = true;
+    }
     let info;
     try {
       info = await net.api("/terminal/sessions", { method: "POST", body: JSON.stringify({ ...params, ...guessSize() }) });
@@ -179,13 +203,24 @@ export function createTerminal(ctx) {
       if (sessions.size) picker.setHint(text);
       else showEmpty(text);
       return null;
+    } finally {
+      if (replace) {
+        restarting.delete(replace.id);
+        const btn = replace.pane.querySelector('[data-term-action="restart"]');
+        if (btn) btn.disabled = false;
+      }
     }
     const session = add(info, params, replace);
+    if (!session) return null;
     activate(session.id, focus);
     return session;
   }
 
   function add(info, params, replace = null) {
+    if (replace && !sessions.has(replace.id)) {
+      net.api(`/terminal/sessions/${encodeURIComponent(info.id)}`, { method: "DELETE" }).catch(() => {});
+      return null;
+    }
     const pane = el("div", "term-pane");
     pane.dataset.termPane = info.id;
     pane.hidden = true;
@@ -257,7 +292,7 @@ export function createTerminal(ctx) {
   async function closeSession(session) {
     if (["live", "connecting"].includes(session.state)) {
       const ok = await window.fuseConfirm("Close this terminal? The shell and anything running in it end.", { confirmLabel: "Close", danger: true });
-      if (!ok) return;
+      if (!ok || !sessions.has(session.id)) return;
     }
     session.kill();
     net.api(`/terminal/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" }).catch(() => {});
@@ -283,6 +318,7 @@ export function createTerminal(ctx) {
       const btn = el("button", "term-note-btn", text);
       btn.type = "button";
       btn.dataset.termAction = action;
+      if (action === "restart") btn.disabled = restarting.has(session.id);
       return btn;
     }));
     renderTabs();
@@ -369,15 +405,20 @@ export function createTerminal(ctx) {
 
   async function openMenu() {
     if (!menu) return;
+    const seq = ++menuSeq;
     menu.hidden = false;
     newBtn?.setAttribute("aria-expanded", "true");
     menu.replaceChildren(el("p", "term-choice-none", "Loading machines…"));
     try {
       const items = await choices();
-      if (!menu.hidden) menu.replaceChildren(choiceList(items));
-      menu.querySelector("button:not(:disabled)")?.focus();
+      if (!menu.hidden && seq === menuSeq) {
+        menu.replaceChildren(choiceList(items));
+        menu.querySelector("button:not(:disabled)")?.focus();
+      }
     } catch (error) {
-      menu.replaceChildren(el("p", "term-choice-none", error.message || "Could not list machines."));
+      if (!menu.hidden && seq === menuSeq) {
+        menu.replaceChildren(el("p", "term-choice-none", error.message || "Could not list machines."));
+      }
     }
   }
 
@@ -627,12 +668,14 @@ export function createTerminal(ctx) {
       const move = (e) => setHeight(bottom - e.clientY, false);
       const up = () => {
         resizer.removeEventListener("pointermove", move);
+        resizer.removeEventListener("pointerup", up);
+        resizer.removeEventListener("pointercancel", up);
         dock.classList.remove("is-resizing");
         setHeight(dock.getBoundingClientRect().height, true);
       };
       resizer.addEventListener("pointermove", move);
-      resizer.addEventListener("pointerup", up, { once: true });
-      resizer.addEventListener("pointercancel", up, { once: true });
+      resizer.addEventListener("pointerup", up);
+      resizer.addEventListener("pointercancel", up);
     });
     resizer.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;

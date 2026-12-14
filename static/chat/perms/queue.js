@@ -184,7 +184,18 @@ export function createQueue(ctx) {
       if (!id || !body) return;
       net.api("/skills/proposals/" + encodeURIComponent(id)).then((data) => {
         if (typeof data.body === "string" && !body.value) body.value = data.body;
-      }).catch(() => {});
+      }).catch(() => { card._hydrated = false; });
+    });
+  }
+
+    const permPending = new Set();
+
+    function setCardBusy(id, busy) {
+    const card = permQueueList && permQueueList.querySelector(`[data-perm-card="${CSS.escape(id)}"]`);
+    if (!card) return;
+    card.querySelectorAll("[data-perm-decide], [data-perm-extend], [data-perm-always]").forEach((btn) => {
+      if (btn.matches("[data-perm-always]") && !btn.parentElement?.querySelector("[data-perm-always-menu]")) return;
+      btn.disabled = busy;
     });
   }
 
@@ -314,7 +325,7 @@ export function createQueue(ctx) {
     // Theme variables are identical for every card; resolve them once per
     // theme instead of forcing computed style on each card per frame.
     const root = document.documentElement;
-    const key = `${root.getAttribute("data-chat-view") || ""}/${root.getAttribute("data-chat-theme") || ""}`;
+    const key = `${root.getAttribute("data-chat-view") || ""}/${root.getAttribute("data-chat-theme") || ""}/${root.getAttribute("data-chat-scheme") || ""}/${root.style.cssText || ""}`;
     if (_permThemeCache.key === key && _permThemeCache.brass) return _permThemeCache;
     const theme = getComputedStyle(el);
     _permThemeCache = {
@@ -369,6 +380,7 @@ export function createQueue(ctx) {
         else permQueueList.append(next);
         el = next;
       }
+      if (permPending.has(front.id)) setCardBusy(front.id, true);
       const step = el.querySelector("[data-perm-step]");
       if (step) {
         step.hidden = pending.length < 2;
@@ -452,7 +464,9 @@ export function createQueue(ctx) {
   // request may be held).
   async function extendPermCard(id) {
     const thread = S.currentId;
-    if (!thread) return;
+    if (!thread || permPending.has(id)) return;
+    permPending.add(id);
+    setCardBusy(id, true);
     const before = S.permCards.get(id)?.expires_at;
     try {
       const data = await net.api(`/chat/threads/${encodeURIComponent(thread)}/permissions/${encodeURIComponent(id)}`, {
@@ -465,20 +479,27 @@ export function createQueue(ctx) {
       upsertPermCard(data);
       globalThis.fuseAnnounce?.(data.expires_at === before ? "This request cannot be extended further." : "One more minute to answer.");
     } catch (error) {
-      sync.showFailure("Could not extend the request", error);
+      if (thread === S.currentId) sync.showFailure("Could not extend the request", error);
+    } finally {
+      permPending.delete(id);
+      if (thread === S.currentId) setCardBusy(id, false);
     }
   }
 
     async function postPermDecision(id, action) {
-    if (!S.currentId) return;
+    const thread = S.currentId;
+    if (!thread || permPending.has(id)) return;
+    permPending.add(id);
+    setCardBusy(id, true);
     try {
-      const data = await net.api(`/chat/threads/${encodeURIComponent(S.currentId)}/permissions/${encodeURIComponent(id)}`, {
+      const data = await net.api(`/chat/threads/${encodeURIComponent(thread)}/permissions/${encodeURIComponent(id)}`, {
         method: "POST",
         body: JSON.stringify({ action }),
       });
+      permSettled.add(id);
+      if (thread !== S.currentId) return;
       const rec = S.permCards.get(id);
       S.permCards.delete(id);
-      permSettled.add(id);
       if (rec && rec.group && (action === "allow_all" || action === "deny_all")) {
         for (const [other, card] of S.permCards) {
           if (card.group === rec.group && (action === "deny_all" || !card.user_only)) {
@@ -490,7 +511,10 @@ export function createQueue(ctx) {
       renderPermQueue();
       if (S.permsOpen && (action === "allow_session" || action === "allow_host")) menu.refreshPerms();
     } catch (error) {
-      sync.showFailure("Could not send the permission decision", error);
+      if (thread === S.currentId) sync.showFailure("Could not send the permission decision", error);
+    } finally {
+      permPending.delete(id);
+      if (thread === S.currentId) setCardBusy(id, false);
     }
   }
 
