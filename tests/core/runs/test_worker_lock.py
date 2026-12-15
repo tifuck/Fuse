@@ -2,7 +2,9 @@
 second process on the same database is refused whatever folder it runs from,
 and a process whose lock connection dropped takes the lock back or stops
 acting as the worker."""
+import asyncio
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -47,6 +49,19 @@ def test_lost_serving_lease_fences_inflight_writes_and_cannot_rejoin(fresh_db, m
     finally:
         first.close()
         second.close()
+
+
+def test_displaced_worker_does_not_reap_or_dispatch_from_an_open_tab(fresh_db, monkeypatch):
+    from app import chat_runs, chat_tools
+    from app.web.chat import _reap_and_resume
+
+    reap = Mock()
+    monkeypatch.setattr(chat_runs, "reap_orphans", reap)
+    monkeypatch.setattr(worker_lease, "owner", -1)
+    asyncio.run(_reap_and_resume(1))
+    reap.assert_not_called()
+    with pytest.raises(worker_lease.LostWorker):
+        asyncio.run(chat_tools.execute_tool("read_file", "{}", user_id=1, allowed_urls=set()))
 
 
 def test_readiness_requires_progress_and_live_schedulers():
