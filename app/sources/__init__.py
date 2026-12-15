@@ -705,6 +705,23 @@ def _claim(model: str, access: Access):
     return enabled, None
 
 
+def _scan_candidates(model: str, access: Access, enabled: list[Source]) -> tuple[list[Source], Source | None]:
+    """The first warm match bounds the scan, but earlier cold or private
+    catalogs can still win. Never settle a user-specific list from shared data."""
+    pending = []
+    now = time.time()
+    for s in enabled:
+        spec = registry.get(s.type_id)
+        if not spec.scan or not access.allows(s.type_id) or not access.row_allowed(s.type_id, s.source_id):
+            continue
+        hit = _cache.get(s.source_id)
+        if spec.user_catalog or not hit or _cache_key(s, None) not in _live or now - hit[0] >= spec.catalog_ttl:
+            pending.append(s)
+        elif model in hit[1]:
+            return pending, s
+    return pending, None
+
+
 async def _pick(model: str, *, user_id: int | None, access: Access) -> tuple[Source, str] | None:
     from . import openrouter as openrouter_mod
     from . import explabs as explabs_mod
@@ -740,31 +757,25 @@ async def _pick(model: str, *, user_id: int | None, access: Access) -> tuple[Sou
         resolved = await openrouter_mod.resolve(model, user_id)
         if resolved:
             return or_src, resolved[0]
-    await models_union(user_id=user_id, access=access, enabled=enabled)
-    for s in _sources(access, enabled):
-        # OpenRouter's _cache is whichever account refreshed last; only its
-        # per-account resolve() above may admit a model for this user.
-        # NanoGPT's lists every catalog id; its resolve() applies the user's list.
-        spec = registry.get(s.type_id)
-        if not spec.scan:
-            continue
-        if spec.user_catalog and spec.user_catalog(user_id):
-            names = await s.models(user_id=user_id)
-        else:
-            names = (_cache.get(s.source_id) or (0, []))[1]
-        if model in names:
-            return s, spec.upstream(model) if spec.upstream else model
-    no_gates = Access()
-    for s in _sources(no_gates, enabled):
+    # Routing needs raw catalogs, not the visibility-filtered picker list.
+    # Load misses concurrently, then decide in source order, not completion order.
+    pending, match = await asyncio.to_thread(_scan_candidates, model, access, enabled)
+    if pending:
+        catalogs = await asyncio.gather(*(_source_models(s, user_id) for s in pending))
+        match = next((s for s, names in zip(pending, catalogs) if model in names), match)
+    if match:
+        spec = registry.get(match.type_id)
+        return match, spec.upstream(model) if spec.upstream else model
+    ungated = _sources(Access(), enabled)
+    for s in ungated:
         if s.type_id != "llama":
             continue
         cfg = getattr(s, "cfg", None) or {}
         named = str(cfg.get("model") or "")
         if named and named not in ("local", "llama") and model == named:
             return s, named
-    others = [s for s in _sources(no_gates, enabled) if s.type_id == "llama"]
-    if len(others) == 1 and len(_sources(no_gates, enabled)) == 1:
-        return others[0], model
+    if len(ungated) == 1 and ungated[0].type_id == "llama":
+        return ungated[0], model
     return None
 
 
