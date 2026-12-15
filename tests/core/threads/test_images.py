@@ -19,8 +19,7 @@ def _drop_image_cache():
 
 @pytest.fixture(autouse=True)
 def _cold_image_cache():
-    # Rehydration caches per (user, sha) for the process; a warm entry would
-    # hide a row that is gone.
+    # Exercise the cold path first; rehydration caches per (user, sha).
     _drop_image_cache()
     yield
     _drop_image_cache()
@@ -79,8 +78,12 @@ def test_a_fork_keeps_its_images_after_the_source_is_deleted(fresh_db_fk):
     source = chats.get_thread(uid, thread["id"])
     source_pk = pk(uid, source["id"])
     fork = chats.fork_thread(uid, source["id"])
+    [row] = _image_rows(source_pk)
+    ref = chat_images.PREFIX + row["sha"]
+    assert chat_images.resolve(uid, ref) == image_url(1)
 
     assert chats.delete_thread(uid, source["id"]) is True
+    assert chat_images.resolve(uid, ref) == image_url(1)
     _drop_image_cache()
 
     # The source's rows went with it, so every lookup below reads the fork's copy.
@@ -104,12 +107,41 @@ def test_deleting_the_thread_deletes_its_images(fresh_db_fk):
     chat_store.finish_run(run["id"], {"content": "a cat"}, "completed")
     assert len(_image_rows(thread_pk)) == 1 and chat_images.resolve(uid, ref) == image_url(1)
 
+    messages = [{"content": [{"type": "input_image", "image_url": ref}]}]
+    plan = chat_images.plan_rehydrate(uid, messages)
     assert chats.delete_thread(uid, thread["id"]) is True
+    assert chat_images.attachment_image(uid, ref[len(chat_images.PREFIX):]) is None
+    assert chat_images.MISSING in json.dumps(chat_images.rehydrate(uid, messages, plan))
     _drop_image_cache()
 
     assert _image_rows(thread_pk) == []
     assert db.fetchone("SELECT COUNT(*) AS n FROM chat_images WHERE user_id=?", (uid,))["n"] == 0
     assert chat_images.resolve(uid, ref) is None
+
+
+def test_only_admitted_images_are_fetched_and_repeats_cost_each_time(fresh_db, monkeypatch):
+    uid = make_user()
+    tid = pk(uid, chats.create_thread(uid, model="offline")["id"])
+    urls = [image_url(i) for i in (1, 2, 3, 3)]
+    parts = [{"type": "input_image", "image_url": url} for url in urls]
+    with db.tx() as conn:
+        messages = chat_images.store(conn, tid, uid, [{"role": "user", "content": parts}])
+    limit = sum(map(len, urls[-2:]))
+    monkeypatch.setattr(chat_images, "REHYDRATE_CHARS", limit)
+    fetched = []
+    fetch = db.fetchall
+
+    def record(sql, args):
+        rows = fetch(sql, args)
+        fetched.extend(row["url"] for row in rows if "url" in row)
+        return rows
+
+    monkeypatch.setattr(db, "fetchall", record)
+    plan = chat_images.plan_rehydrate(uid, messages)
+    assert plan.chars == limit and not fetched
+    [restored] = chat_images.rehydrate(uid, messages, plan)
+    assert fetched == [urls[-1]]
+    assert restored["content"] == [{"type": "text", "text": chat_images.MISSING}] * 2 + parts[-2:]
 
 
 def test_requests_hold_their_rehydrated_image_data_within_one_budget_in_turn():
