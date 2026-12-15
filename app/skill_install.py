@@ -649,7 +649,7 @@ async def _github_get(url: str, *, accept: str = "application/vnd.github+json", 
     return resp
 
 
-async def _follow_github(resp) -> bytes:
+async def _follow_github(resp) -> bytes | None:
     if resp.status_code in (301, 302, 303, 307, 308):
         loc = resp.headers.get("location") or ""
         _take_github()
@@ -667,11 +667,114 @@ async def _follow_github(resp) -> bytes:
     if resp.status_code in (403, 429):
         raise SkillError("Install rate limit reached. Try again shortly.", 429)
     if resp.status_code != 200:
-        raise SkillError("Could not find SKILL.md")
+        return None
     data = resp.content
     if len(data) > MAX_ZIPBALL:
         raise SkillError("repository archive too large")
     return data
+
+
+def _github_json(resp):
+    if resp.status_code != 200 or resp.headers.get("link"):
+        raise SkillError("incomplete GitHub listing")
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise SkillError("invalid GitHub listing") from exc
+
+
+async def _fallback_contents(source: str, branch: str, skill_id: str) -> dict[str, bytes]:
+    """Find the skill, then require a complete listing of each of its folders.
+    The recursive repo tree can be truncated; it is only a hint for discovery."""
+    repo = f"https://api.github.com/repos/{quote(source)}"
+    contents = f"{repo}/contents"
+    ref = f"?ref={quote(branch, safe='')}"
+    tree = await _github_get(f"{repo}/git/trees/{quote(branch, safe='')}?recursive=1")
+    paths = [layout.format(id=skill_id) for layout in (*LAYOUTS, "SKILL.md")]
+    if tree.status_code == 200:
+        data = _github_json(tree)
+        entries = data.get("tree") if isinstance(data, dict) else None
+        if isinstance(entries, list) and len(entries) <= MAX_LOOSE_FILES and not data.get("truncated"):
+            present = {item["path"] for item in entries if isinstance(item, dict) and isinstance(item.get("path"), str)}
+            paths = [p for p in paths if p in present]
+    for md in paths:
+        response = await _github_get(f"{contents}/{quote(md)}{ref}")
+        if response.status_code == 404:
+            continue
+        metadata = _github_json(response)
+        if not isinstance(metadata, dict) or metadata.get("path") != md or metadata.get("type") != "file":
+            raise SkillError("invalid GitHub skill file")
+        break
+    else:
+        raise SkillError("Could not find SKILL.md")
+
+    root = md[:-len("SKILL.md")]
+    pending = [root]
+    sizes = {}
+    total = listed = 0
+    directories = 1
+    while pending:
+        prefix = pending.pop()
+        directory = "/" + quote(prefix[:-1]) if prefix else ""
+        response = await _github_get(f"{contents}{directory}{ref}")
+        items = _github_json(response)
+        # GitHub caps a Contents listing at 1,000 entries, without a next page.
+        if not isinstance(items, list) or not items or len(items) >= 1000:
+            raise SkillError("incomplete GitHub listing")
+        listed += len(items)
+        if listed > MAX_LOOSE_FILES:
+            raise SkillError("too many files")
+        children = {}
+        for item in items:
+            name = item.get("name") if isinstance(item, dict) else None
+            if (not isinstance(name, str) or _safe_rel(name, max_depth=0) != name or name in children
+                    or item.get("path") != prefix + name):
+                raise SkillError("invalid GitHub skill path")
+            children[name] = item
+        if prefix != root and "SKILL.md" in children:
+            continue  # another skill, as in slice_skill_root
+        if prefix == root and ("SKILL.md" not in children or children["SKILL.md"].get("type") != "file"
+                               or children["SKILL.md"].get("sha") != metadata.get("sha")):
+            raise SkillError("incomplete GitHub listing")
+        for name, item in children.items():
+            if name.startswith("."):
+                continue
+            path = prefix + name
+            if item.get("type") == "dir":
+                _safe_rel(path[len(root):], max_depth=MAX_DEPTH - 1)
+                directories += 1
+                if directories > MAX_FILES:
+                    raise SkillError("too many folders")
+                pending.append(path + "/")
+                continue
+            if item.get("type") != "file" or item.get("submodule_git_url"):
+                raise SkillError("invalid GitHub skill file")
+            if Path(name).suffix.lower() not in ALLOWED_EXT:
+                continue
+            if len(sizes) >= MAX_FILES:
+                raise SkillError("too many files")
+            size = item.get("size")
+            if type(size) is not int or size < 0 or size > MAX_FILE:
+                raise SkillError("skill file too large")
+            total += size
+            if total > MAX_UNCOMPRESSED:
+                raise SkillError("skill too large")
+            sizes[path] = size
+
+    # Never send credentials to a download_url from the listing. Derive
+    # every URL from the requested repo, ref and validated child path.
+    files = {}
+    for path, size in sizes.items():
+        _take_github()
+        raw = await _http_get(f"https://raw.githubusercontent.com/{quote(source)}/{quote(branch)}/{quote(path)}",
+                              hosts={"raw.githubusercontent.com"}, timeout=12.0,
+                              busy="Install failed. Try again shortly.")
+        if raw.status_code in (403, 429):
+            raise SkillError("Install rate limit reached. Try again shortly.", 429)
+        if raw.status_code != 200 or len(raw.content) != size:
+            raise SkillError("incomplete GitHub skill file")
+        files[path] = raw.content
+    return files
 
 
 async def fetch_github_skill(source: str, skill_id: str, *, user_id: int) -> dict[str, bytes]:
@@ -685,7 +788,7 @@ async def fetch_github_skill(source: str, skill_id: str, *, user_id: int) -> dic
 async def _fetch_github_skill(source: str, skill_id: str) -> dict[str, bytes]:
     if not valid_github_source(source):
         raise SkillError("invalid source")
-    if not NAME_RE.fullmatch(skill_id or "") and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", skill_id or ""):
+    if skill_id in (".", "..") or not (NAME_RE.fullmatch(skill_id or "") or re.fullmatch(r"[A-Za-z0-9._-]{1,64}", skill_id or "")):
         raise SkillError("invalid skill")
     owner, repo = source.split("/")
     meta = await _github_get(f"https://api.github.com/repos/{quote(owner)}/{quote(repo)}")
@@ -700,17 +803,20 @@ async def _fetch_github_skill(source: str, skill_id: str) -> dict[str, bytes]:
     if not isinstance(body, dict):
         raise SkillError("Could not find SKILL.md")
     branch = str(body.get("default_branch") or "main")
+    if _safe_rel(branch, max_depth=16) != branch:
+        raise SkillError("invalid GitHub branch")
     zip_resp = await _github_get(
         f"https://api.github.com/repos/{quote(owner)}/{quote(repo)}/zipball/{quote(branch)}",
         accept="application/vnd.github+json",
         timeout=20.0,
     )
-    # Only an intact archive establishes the complete set of supporting files.
-    # A single SKILL.md from the contents API cannot establish that.
     archive = await _follow_github(zip_resp)
-    raw = files_from_zip(archive, max_compressed=MAX_ZIPBALL, loose=True)
-    # GitHub zipball prefixes entries with repo-hash/
-    files = {path.split("/", 1)[-1]: blob for path, blob in raw.items()}
+    if archive is None:
+        files = await _fallback_contents(source, branch, skill_id)
+    else:
+        raw = files_from_zip(archive, max_compressed=MAX_ZIPBALL, loose=True)
+        # GitHub zipball prefixes entries with repo-hash/
+        files = {path.split("/", 1)[-1]: blob for path, blob in raw.items()}
     slug, sliced = extract_skill_files(files, skill_id=skill_id)
     if slug != skill_id and skill_id.lower() != slug:
         # Allow display-name mismatch only if frontmatter name equals skill_id after parse
