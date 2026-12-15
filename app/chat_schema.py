@@ -674,7 +674,7 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
         out.append(msg)
     return out
 # A confirmation must show the full task (schedules.PROMPT_MAX, task_watches.COMMAND_MAX/CWD_MAX).
-TASK_CARD_TEXT = {"name": 80, "when": 2500, "target": 120, "model": 200, "prompt": 8000, "watch_host": 80,
+TASK_CARD_TEXT = {"name": 80, "when": 2500, "target": 200, "model": 200, "prompt": 8000, "watch_host": 80,
                   "watch_command": 2000, "watch_cwd": 400, "watch_rule": 2200, "schedule_id": 40}
 TASK_CARD_FIELDS = frozenset({"id", "kind", "status", "error", "next_fires", "allow_coding", "watch_cooldown",
                               *TASK_CARD_TEXT})

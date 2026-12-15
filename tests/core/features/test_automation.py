@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app import chat_runs, chat_store, chats, db, schedules, task_proposals, task_watches
+from app import chat_checkpoint, chat_runs, chat_store, chats, db, schedules, task_proposals, task_watches
 from app.web.schedules import _preview
 from tests.core.helpers import quick_user, run_async
 from tests.core.threads.test_lock_order import _race
@@ -234,6 +234,9 @@ def test_project_watch_card_preserves_full_pattern_target_and_stop_rule(fresh_db
                      "host": alias, "command": "uptime", "condition": "match", "pattern": pattern})
     assert pattern in card["watch_rule"] and pattern in card["when"] and "at most 3 runs" in card["when"]
     assert card["target"] == f"{name} · {alias}" and card["allow_coding"] is True
+    [saved] = chats._parse_permissions([card])
+    for key in ("target", "when", "watch_command", "watch_cwd", "watch_rule", "watch_cooldown", "allow_coding"):
+        assert saved[key] == card[key]
 
 
 def test_resume_reopens_the_same_fire_without_double_counting(fresh_db):
@@ -242,10 +245,9 @@ def test_resume_reopens_the_same_fire_without_double_counting(fresh_db):
     with clock(SLOT), picked(), patch.object(chat_runs, "start", AsyncMock()):
         run_async(schedules.tick())
     run = chat_store.get_run(uid, stored(item["id"])["last_run_id"])
+    chat_checkpoint.save_turn_progress(run["id"], run["request"]["messages"])
     chat_store.finish_run(run["id"], dict(run["message"], error="stopped"), "interrupted")
-    with db.tx() as conn:
-        conn.execute("UPDATE chat_runs SET status='queued' WHERE id=?", (run["id"],))
-        schedules.reopen_run(conn, uid, run["id"])
+    assert chat_store.resume_run(uid, run["id"])["status"] == "queued"
     fire = fire_row(item["id"], SLOT)
     assert (fire["status"], fire["error"], fire["finished_at"]) == ("running", "", None)
     assert stored(item["id"])["last_status"] == "running"

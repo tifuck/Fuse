@@ -501,6 +501,10 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
                cancel_requested=0, cancel_requested_at='', resume_count=?, updated_at=? WHERE id=?""",
             (chat_tx.dumps(req), chat_tx.dumps(message), chat_tx.dumps(sealed), resume_count, ts, row["id"]),
         )
+        if by_user and agent.get("scheduled"):
+            from . import schedules
+
+            schedules.reopen_run(conn, row["user_id"], row["id"])
         chat_tx.event(
             conn,
             row["user_id"],

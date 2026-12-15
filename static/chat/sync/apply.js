@@ -570,7 +570,7 @@ export function createApply(ctx) {
         status: event.status || "pending",
         name: String(event.name || "").slice(0, 80),
         when: String(event.when || ""),
-        target: String(event.target || "").slice(0, 120),
+        target: String(event.target || "").slice(0, 200),
         model: String(event.model || "").slice(0, 200),
         prompt: String(event.prompt || ""),
         allow_coding: event.allow_coding,
