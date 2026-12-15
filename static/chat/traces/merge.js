@@ -344,6 +344,10 @@ export function createMerge(ctx) {
     }
     if (event.exit_code != null) rec.exit_code = event.exit_code;
     if (event.event_count != null) rec.event_count = event.event_count;
+    // A new background job, including a foreground command handing off.
+    // Its subsequent output no longer streams with the call.
+    if (rec.background && executionIdentity(rec) && executionPending(rec) && (isShellExecTool(rec.name) || rec.name === "run_code") &&
+        (!prev?.background || executionIdentity(prev) !== executionIdentity(rec))) agents.jobStarted();
     return rec;
   }
 
@@ -483,14 +487,15 @@ export function createMerge(ctx) {
     });
   }
 
-    function hasRunningBgTraces() {
-    return S.messages.some(
-      (msg) =>
-        Array.isArray(msg.tools) &&
-        msg.tools.some(
-          (t) => t && (["running", "progress", "queued"].includes(t.status) || executionPending(t)) && executionIdentity(t) && (isShellExecTool(t.name) || t.name === "run_code")
-        )
-    );
+    function hasRunningBgTraces(streamed = false) {
+    return S.messages.some((msg) => Array.isArray(msg.tools) && msg.tools.some((trace) => {
+      if (!executionIdentity(trace) || !(isShellExecTool(trace.name) || trace.name === "run_code")) return false;
+      // A returned wait is a receipt. Its observation can say "running"
+      // indefinitely, even when the command itself is long finished.
+      if (!["running", "progress", "queued"].includes(trace.status) && (trace.name === "get_command_output" || !executionPending(trace))) return false;
+      return !(streamed && messageRunLive(msg) && trace.name === "run_terminal_command" &&
+        !trace.background && trace.status === "running" && executionState(trace) === "running");
+    }));
   }
 
     function reconcileBgTraces(recent, repaint = true) {

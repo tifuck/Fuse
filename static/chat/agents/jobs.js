@@ -14,8 +14,14 @@ let jobsRefreshAgain = false;
 
 // When this view's commands were last read; chat.js's poll skips a read
 // that one just made (agents/view.js reads them with the subagents).
-let jobsReadAt = { tid: "", gen: 0, at: 0 };
+let jobsReadAt = { tid: "", gen: 0, epoch: 0, at: 0 };
 const JOBS_FRESH_MS = 2500;
+const JOBS_QUIET_MS = 3000;
+const JOBS_STALE_MS = 12000;
+
+function lastJobsRead() {
+  return jobsReadAt.tid === S.currentId && jobsReadAt.gen === S.generation && jobsReadAt.epoch === S.syncEpoch ? jobsReadAt.at : 0;
+}
 
 function jobElapsedMs(job, nowMs) {
   const started = Number(job && job.started_ms);
@@ -159,7 +165,7 @@ export function createJobs(ctx) {
     const known = [...priors.values()].filter((job) => job.output_chars_exact && typeof job.output === "string").map((job) => job.id + ":" + job.output_chars);
     const done = [...S.completedJobs.keys()].slice(-200);
     const query = (known.length ? "&known=" + encodeURIComponent(known.join(",")) : "") + (done.length ? "&done=" + encodeURIComponent(done.join(",")) : "");
-    return jobsRequest = { tid, gen, priors, query: query.slice(1) };
+    return jobsRequest = { tid, gen, epoch: S.syncEpoch, priors, query: query.slice(1) };
   }
 
     // The answer to a jobsRead, or null when the request failed.
@@ -173,12 +179,13 @@ export function createJobs(ctx) {
         return { ...rest, output: text.slice(Math.max(0, text.length - Number(job.output_retained_chars))) };
       });
       S.jobsThreadId = read.tid;
-      jobsReadAt = { tid: read.tid, gen: read.gen, at: Date.now() };
+      jobsReadAt = { tid: read.tid, gen: read.gen, epoch: read.epoch, at: Date.now() };
       renderJobsList();
       live.syncAgentsUi();
       (Array.isArray(data.recent) ? data.recent : []).forEach((job) => S.completedJobs.set(String(job.id), job));
-      traces.reconcileBgTraces([...S.jobsRows, ...S.completedJobs.values()]);
-      traces.settleOrphanTraces(["run_terminal_command", "monitor", "run_code"], [...S.jobsRows, ...S.completedJobs.values()]);
+      const rows = [...S.jobsRows, ...S.completedJobs.values()];
+      traces.reconcileBgTraces(rows);
+      traces.settleOrphanTraces(["run_terminal_command", "monitor", "run_code"], rows);
       live.leaveFinishedAgent(true);
     } catch {} finally {
       if (jobsRequest === read) {
@@ -191,6 +198,21 @@ export function createJobs(ctx) {
     }
   }
 
+    // Foreground output and completion arrive in run.progress. A quiet run,
+  // a new socket or a stale read still gets a poll in case a handoff was
+  // missed. Once detached, jobs need reads for their output on every tick.
+  function pollJobs({ resume = false } = {}) {
+    if (document.hidden || !S.currentId) return;
+    if (!S.jobsRows.length) {
+      // The open strip reads jobs with the agents, too.
+      if (S.agentsOpen && S.agentsRows.some((row) => live.agentLive(row.status))) return;
+      const now = Date.now();
+      const streamed = !resume && S.streaming && net.isLive() && now - S.lastRunReceiptAt < JOBS_QUIET_MS && now - lastJobsRead() < JOBS_STALE_MS;
+      if (!(S.agentsOpen && S.agentRun && live.agentLive(S.agentRun.status)) && !traces.hasRunningBgTraces(streamed)) return;
+    }
+    return refreshJobs({ force: resume });
+  }
+
     // `force`: a read even if one just landed (the caller changed a job).
   async function refreshJobs(opts) {
     if (!S.currentId) {
@@ -198,7 +220,7 @@ export function createJobs(ctx) {
       renderJobsList();
       return;
     }
-    if (!opts?.force && jobsReadAt.tid === S.currentId && jobsReadAt.gen === S.generation && Date.now() - jobsReadAt.at < JOBS_FRESH_MS) return;
+    if (!opts?.force && Date.now() - lastJobsRead() < JOBS_FRESH_MS) return;
     const read = jobsRead(Boolean(opts?.force));
     if (!read) return;
     let data = null;
@@ -213,6 +235,7 @@ export function createJobs(ctx) {
     jobsFor,
     jobsRead,
     onJobsClick,
+    pollJobs,
     refreshJobs,
     renderJobsList,
     tickJobTimes,
