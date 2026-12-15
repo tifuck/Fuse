@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -163,6 +164,107 @@ func TestWakeBurstReconnectsOnce(t *testing.T) {
 	time.Sleep(wakeSettle + 500*time.Millisecond)
 	if !connIs(s, fresh) || len(s.wake) != 0 {
 		t.Fatal("one burst reconnected twice")
+	}
+}
+
+func TestShutdownUnblocksFullResultQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &session{jobs: newJobHub(), results: make([]jobRes, maxJobs)}
+		s.jobs.handle(s, map[string]any{"id": "held", "op": "unknown"})
+		synctest.Wait()
+		if s.jobs.liveOf("held") == nil {
+			t.Fatal("job did not wait for result space")
+		}
+		s.shutdown()
+		if s.jobs.liveOf("held") != nil {
+			t.Fatal("worker still blocked after shutdown")
+		}
+	})
+}
+
+func TestStopCancelsJobsAndRemovesPartsBeforeReturning(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "target")
+	opened := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		var hello map[string]any
+		if c.ReadJSON(&hello) != nil || hello["t"] != "hello" {
+			return
+		}
+		_ = c.WriteJSON(map[string]string{"t": "hello_ok"})
+		_ = c.WriteJSON(map[string]any{"t": "job", "id": "open", "op": "write_binary", "action": "open", "path": path, "transfer": xferID, "size": 1})
+		var res jobRes
+		if c.ReadJSON(&res) == nil && res.ID == "open" && res.OK {
+			close(opened)
+		}
+		_, _, _ = c.NextReader()
+	}))
+	defer srv.Close()
+	saved := tlsConfig
+	tlsConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	defer func() { tlsConfig = saved }()
+	stop := make(chan struct{})
+	wait := startAll(&agentConfig{URL: srv.URL, Token: "fa_test"}, stop)
+	defer func() {
+		if !isStopped(stop) {
+			close(stop)
+		}
+		wait()
+	}()
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("transfer not opened")
+	}
+	s := liveSessions()[0]
+	mu := mutationLock(path)
+	mu.Lock()
+	s.jobs.handle(s, map[string]any{"id": "write", "op": "write", "path": path, "content": "never"})
+	job := s.jobs.liveOf("write")
+	close(stop)
+	select {
+	case <-job.cancel:
+		mu.Unlock()
+	case <-time.After(3 * time.Second):
+		mu.Unlock()
+		t.Fatal("stop did not cancel the queued job")
+	}
+	wait()
+	if len(liveSessions()) != 0 || s.jobs.liveOf("write") != nil || partExists(dir, xferID) {
+		t.Fatal("stop returned before draining the session")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("cancelled write landed: %v", err)
+	}
+}
+
+func TestPumpHandlesCancelAndByeBeforeSocketClose(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = c.WriteJSON(map[string]string{"t": "cancel", "id": "job"})
+		_ = c.WriteJSON(map[string]string{"t": "bye", "reason": "replaced"})
+	}))
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	s := &session{jobs: newJobHub(), nextUpdate: time.Now().Add(time.Hour)}
+	job := &liveJob{cancel: make(chan struct{})}
+	s.jobs.live["job"] = job
+	replaced, drop, got := s.pump(conn, nil, &agentConfig{})
+	if !isStopped(job.cancel) || !replaced || drop != "replaced" || !got {
+		t.Fatalf("final frames lost: cancelled=%v, replaced=%v, drop=%q, got=%v", isStopped(job.cancel), replaced, drop, got)
 	}
 }
 

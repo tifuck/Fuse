@@ -167,7 +167,13 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 		timeoutMS = 30000
 	}
 	started := time.Now()
-	if _, err := os.Stat(cwd); err != nil {
+	// Both the warm shell (home) and a cold shell (cwd) must resolve the
+	// exact directory checked here, even when the server sent a relative path.
+	dir, err := filepath.Abs(cwd)
+	if err == nil {
+		err = checkDir(dir)
+	}
+	if err != nil {
 		return "", fmt.Sprintf("fuse-agent: chdir %s: %v\n", cwd, err), 127, nil, false, true, false
 	}
 	// A warm shell was started with the agent's environment: a command that
@@ -182,7 +188,7 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 	}
 	if p == nil {
 		var err error
-		if p, err = spawnPS(cwd, env); err != nil {
+		if p, err = spawnPS(dir, env); err != nil {
 			return "", "", 1, err, false, true, false
 		}
 	}
@@ -203,7 +209,7 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 		setKill(func() { kill() })
 	}
 	go func() {
-		_, _ = io.WriteString(p.stdin, psBootstrap(cwd, cmd))
+		_, _ = io.WriteString(p.stdin, psBootstrap(dir, cmd))
 		_ = p.stdin.Close()
 	}()
 

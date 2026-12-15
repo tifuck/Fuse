@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -118,27 +117,34 @@ func readBinary(path string, offset int64, limit int) (map[string]any, error) {
 	}
 	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(before, opened) {
+	if err != nil || !os.SameFile(before, opened) || !opened.Mode().IsRegular() ||
+		before.Size() != opened.Size() || !before.ModTime().Equal(opened.ModTime()) {
 		return nil, fmt.Errorf("binary source changed before read")
 	}
 	// Only the requested range: hashing the whole file per chunk made an
 	// image read quadratic. The server only compares identity between chunks.
-	// ponytail: size+mtime misses a same-size rewrite within one clock tick.
-	size := before.Size()
+	// Include the open file's stable ID and change time: a replacement or
+	// rewrite can preserve both the size and the modification time.
+	id, err := binaryFileID(f)
+	if err != nil {
+		return nil, err
+	}
+	size := opened.Size()
 	data := make([]byte, limit)
 	n, readErr := f.ReadAt(data, offset)
 	if readErr != nil && readErr != io.EOF {
 		return nil, readErr
 	}
 	data = data[:n]
+	endID, idErr := binaryFileID(f)
 	after, err := f.Stat()
 	current, pathErr := os.Stat(path)
-	if err != nil || pathErr != nil || !os.SameFile(before, current) || after.Size() != size ||
-		!before.ModTime().Equal(after.ModTime()) || (offset+int64(n) < size && n < limit) {
+	if idErr != nil || id != endID || err != nil || pathErr != nil || !os.SameFile(opened, current) || after.Size() != size ||
+		!opened.ModTime().Equal(after.ModTime()) || (offset+int64(n) < size && n < limit) {
 		return nil, fmt.Errorf("binary source changed during read")
 	}
 	return map[string]any{"ok": true, "data": base64.StdEncoding.EncodeToString(data), "size": size,
-		"identity": fmt.Sprintf("stat:%d:%d", size, before.ModTime().UnixNano()), "eof": offset+int64(n) >= size}, nil
+		"identity": fmt.Sprintf("stat:%s:%d:%d", id, size, opened.ModTime().UnixNano()), "eof": offset+int64(n) >= size}, nil
 }
 
 func readFileSlice(path string, offset, limit int) (string, error) {
@@ -279,13 +285,17 @@ type browseResult struct {
 	Entries []browseEntry `json:"entries"`
 }
 
+func checkDir(path string) error {
+	st, err := os.Stat(path)
+	if err == nil && !st.IsDir() {
+		return fmt.Errorf("not a directory")
+	}
+	return err
+}
+
 func browseDir(path string) (string, error) {
 	resolved := expandHome(path)
-	st, err := os.Stat(resolved)
-	if err != nil || !st.IsDir() {
-		if err == nil {
-			err = fmt.Errorf("not a directory")
-		}
+	if err := checkDir(resolved); err != nil {
 		return "", err
 	}
 	abs, err := filepath.Abs(resolved)
@@ -324,9 +334,16 @@ func browseDir(path string) (string, error) {
 			break
 		}
 	}
-	js, err := json.Marshal(out)
-	if err != nil {
-		return "", err
+	// Even 400 names can exceed the hub's RESULT_CHARS after JSON escaping.
+	// Shrink the page at entry boundaries, never clip the encoded document.
+	for {
+		js, err := wireJSON(out)
+		if err != nil || utf8.RuneCount(js) <= 262144 {
+			return string(js), err
+		}
+		if len(out.Entries) == 0 {
+			return "", fmt.Errorf("directory path too long")
+		}
+		out.Entries = out.Entries[:len(out.Entries)/2]
 	}
-	return string(js), nil
 }

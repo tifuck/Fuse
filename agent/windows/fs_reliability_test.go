@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,23 +167,31 @@ func TestWriteInPlaceRestoresOnWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := openInPlaceFile
-	openInPlaceFile = func(string) (inPlaceFile, error) { return failingFile{}, nil }
+	openInPlaceFile = func(path string) (inPlaceFile, error) {
+		f, err := saved(path)
+		return failingFile{f}, err
+	}
 	defer func() { openInPlaceFile = saved }()
 	if err := writeInPlace(p, "new body that is longer", 400000); err == nil {
 		t.Fatal("expected write failure")
+	} else if err != io.ErrShortWrite {
+		t.Fatalf("expected a partial write and successful restore, got %v", err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "original content" {
 		t.Fatalf("original destroyed by failed fallback write: %q", b)
 	}
 }
 
-type failingFile struct{}
+type failingFile struct{ inPlaceFile }
 
-func (failingFile) WriteString(string) (int, error)    { return 0, os.ErrClosed }
-func (failingFile) WriteAt([]byte, int64) (int, error) { return 0, os.ErrClosed }
-func (failingFile) Truncate(int64) error               { return nil }
-func (failingFile) Sync() error                        { return nil }
-func (failingFile) Close() error                       { return nil }
+func (f failingFile) WriteString(s string) (int, error) {
+	// Overwrite the original and extend it: restore needs WriteAt and Truncate.
+	n, err := f.inPlaceFile.WriteString(s[:len(s)-1])
+	if err != nil {
+		return n, err
+	}
+	return n, io.ErrShortWrite
+}
 
 func TestWriteTruncatesTailOfShorterContent(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "f.txt")
