@@ -2,6 +2,7 @@
  * the empty state, and the revoked-reply counter. Files live in a temp dir. */
 #include "../src/agent.h"
 #include "../src/config.h"
+#include "../src/jobs.h"
 #include "../src/session.h"
 #include <assert.h>
 #include <sys/stat.h>
@@ -160,6 +161,16 @@ int main(void) {
     cJSON_Delete(dis);
     cJSON_Delete(ok);
     cJSON_Delete(other);
+
+    /* A PTY worker owns the pid itself. Revocation must reach it through
+     * the cancel flag even though its registry slot has no pid to kill. */
+    struct job *terminal = job_reserve("abcde1234567");
+    struct job *queued = job_reserve("waiting");
+    assert(terminal && queued && !terminal->pid);
+    jobs_cancel("waiting");
+    assert(job_cancelled(queued) && !job_cancelled(terminal));
+    jobs_cancel(NULL);
+    assert(job_cancelled(terminal));
 
     char lock[PATH_MAX + 8];
     snprintf(lock, sizeof(lock), "%s.lock", conf);

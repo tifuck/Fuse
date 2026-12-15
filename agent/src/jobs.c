@@ -94,6 +94,19 @@ int job_cancelled(struct job *j) {
     return cancelled;
 }
 
+void jobs_cancel(const char *id) {
+    pthread_mutex_lock(&g_job_mu);
+    for (int i = 0; i < MAX_JOBS; i++) {
+        struct job *j = &g_jobs[i];
+        if (!j->id[0] || (id && strcmp(j->id, id) != 0)) continue;
+        j->cancel = 1;
+        if (j->pid > 0) kill(-j->pid, SIGKILL);
+        /* PTY workers own their own pid and send SIGHUP, then SIGKILL. */
+        pty_wake(j->id);
+    }
+    pthread_mutex_unlock(&g_job_mu);
+}
+
 static void *job_worker(void *arg) {
     (void)arg;
     pthread_mutex_lock(&g_job_mu);

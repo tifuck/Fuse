@@ -10,7 +10,6 @@
 
 #include "agent.h"
 #include "config.h"
-#include "jobs.h"
 #include "lifecycle.h"
 #include "net.h"
 #include "session.h"
@@ -419,13 +418,6 @@ int main(int argc, char **argv) {
         return 0;
     }
     int rc = session_loop();
-    /* KillMode=process leaves the unit's processes alone on stop: end the
-     * jobs still running, as a cancel would (their process groups). What a
-     * job detached into its own session (setsid) keeps running. */
-    pthread_mutex_lock(&g_job_mu);
-    for (int k = 0; k < MAX_JOBS; k++)
-        if (g_jobs[k].pid > 0) kill(-g_jobs[k].pid, SIGKILL);
-    pthread_mutex_unlock(&g_job_mu);
     if (rc == EXIT_REVOKED && !profile) {
         idle_until_stopped();
         return 0;

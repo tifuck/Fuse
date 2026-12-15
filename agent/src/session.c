@@ -215,6 +215,9 @@ int session_loop(void) {
             cJSON_Delete(reply);
             tls_close(&t);
             if (revoked >= REVOKED_DROP_AFTER) {
+                /* A lone profile idles instead of exiting. Hang up its shells
+                 * before even waiting on the config lock. */
+                jobs_cancel(NULL);
                 drop_revoked_profile();
                 return EXIT_REVOKED;
             }
@@ -395,20 +398,8 @@ int session_loop(void) {
                 enqueue_job(&t, o); /* ownership moves to the worker */
                 o = NULL;
             } else if (strcmp(tt, "cancel") == 0) {
-                 char cid[16];
-                 const char *raw_id = json_cstr(o, "id", "");
-                 if (strlen(raw_id) < sizeof(cid) && json_str(o, "id", cid, sizeof(cid)) == 0) {
-                     pthread_mutex_lock(&g_job_mu);
-                     for (int i = 0; i < MAX_JOBS; i++) {
-                         if (strcmp(g_jobs[i].id, cid) == 0) {
-                             g_jobs[i].cancel = 1;
-                             if (g_jobs[i].pid > 0) kill(-g_jobs[i].pid, SIGKILL);
-                         }
-                     }
-                     pthread_mutex_unlock(&g_job_mu);
-                     pty_wake(cid); /* a terminal hangs up, then SIGKILL 2 s later */
-                 }
-             } else if (strcmp(tt, "pty_resize") == 0) {
+                jobs_cancel(json_cstr(o, "id", ""));
+            } else if (strcmp(tt, "pty_resize") == 0) {
                 pty_resize(json_cstr(o, "id", ""), json_int(o, "cols", 0), json_int(o, "rows", 0));
             } else if (strcmp(tt, "pty_ack") == 0) {
                 cJSON *n = cJSON_GetObjectItemCaseSensitive(o, "n");
@@ -462,6 +453,10 @@ int session_loop(void) {
             }
         }
     }
+    /* KillMode=process leaves the unit's processes alone on stop: end the
+     * jobs still running, as a cancel would (their process groups). What a
+     * job detached into its own session (setsid) keeps running. */
+    jobs_cancel(NULL);
     return 0;
 }
 
