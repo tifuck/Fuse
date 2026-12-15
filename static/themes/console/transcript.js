@@ -312,11 +312,12 @@ function updateAssistant(article, msg, live) {
     while (noticeFrom && isNotice(segments[noticeFrom - 1])) noticeFrom -= 1;
     const showNotices = Boolean(live || errText);
     const runNotices = showNotices ? segments.slice(noticeFrom).map((part) => part.text || "").filter(Boolean) : [];
-    // msg.notice holds end-of-turn status (Stopped, interrupted, stalled).
+    // msg.notice holds end-of-turn status (interrupted, stalled). A plain
+    // "Stopped." is left out: the turn line already says Stopped.
     // Older messages also kept every retry line there, so it shows only on a
     // turn that is live or did not finish cleanly.
     const noticeLines = live || errText || msg.stopped
-      ? String(msg.notice || "").split("\n").map((line) => line.trim()).filter(Boolean)
+      ? String(msg.notice || "").split("\n").map((line) => line.trim()).filter((line) => line && line !== "Stopped.")
       : [];
     const hasOutput = Boolean((msg.content || "").trim() || (msg.reasoning || "").trim() || errText || (noticeLines.length && live) || runNotices.length || traces.length || msg.permissions?.length || hasMarker);
     article.hidden = !hasOutput;
