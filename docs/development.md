@@ -321,13 +321,13 @@ run_terminal_command's result also takes `exitCode` (left out of its JSON), as
 comes back as text: a string as it is; a plain object holding
 multi-line text as `key: <JSON>` lines and a `--- key ---` block per such
 text; anything else as JSON (Error, Map, Set and BigInt get a readable form,
-in `console.log` too). Each part of a value (a string, or each multi-line text
-of a returned object) shows up to `PART_CHARS` (50,000, one direct read of a
-file) and the value `VALUE_CHARS` (150,000) in all; more is cut head and tail,
-parts over the whole sharing it fairly, with a marker that names the missing
-characters and the slice that gets them, and the whole is kept for
-`read_result`. A code-only agent reads its files through this: with 20,000 for
-the whole value, reading two source files took four steps. A run still going at its deadline, or started with
+in `console.log` too). A top-level string gets `VALUE_CHARS` (150,000), so
+joining several notes into one string need not cut the middle. A plain object
+holding multi-line text shares that budget across keys, each capped at
+`PART_CHARS` (50,000). Arrays and other JSON results keep the 50,000-character
+limit for the whole result. Longer results keep the head and tail with a marker
+for the missing range; `read_result` can retrieve the full text as before.
+A run still going at its deadline, or started with
 `background: true`, moves to the background (`code_mode._detach`) once the
 worker said V8 took its code (`parsed`, waited for up to `PARSE_S`), so code
 that does not parse fails in the call that sent it, not later as a failed
