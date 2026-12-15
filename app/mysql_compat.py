@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import re
+from . import worker_lease
 from .database_errors import IntegrityError, TransactionAborted
 import threading
 import time
@@ -352,6 +353,8 @@ class Conn:
     def commit(self):
         try:
             self._check_open()
+            if self.wrote:
+                worker_lease.verify(self)
             self._raw.commit()
         finally:
             self._write_transaction = False

@@ -174,7 +174,10 @@ _sync_tasks: dict[int, asyncio.Task] = {}
 
 
 async def _reap_and_resume(user_id):
+    from .. import worker_lease
+
     try:
+        await worker_lease.require()
         await asyncio.to_thread(chat_runs.reap_orphans, user_id)
         await chat_runs.resume_queued(user_id)
     except Exception:

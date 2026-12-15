@@ -1495,10 +1495,10 @@ async def loop(app):
     while True:
         try:
             delay = await tick()
+            app.state.schedules_beat = asyncio.get_running_loop().time()
         except Exception:
             logger.exception("schedule tick failed")
             delay = 5.0
-        import asyncio
         await asyncio.sleep(max(0.5, min(delay, 5.0)))
 
 

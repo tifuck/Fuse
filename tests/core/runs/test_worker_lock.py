@@ -2,6 +2,11 @@
 second process on the same database is refused whatever folder it runs from,
 and a process whose lock connection dropped takes the lock back or stops
 acting as the worker."""
+from types import SimpleNamespace
+
+import pytest
+
+from app import db, main, worker_lease
 from app.config import settings
 from app.main import WorkerLock
 from tests.core.helpers import wait_until
@@ -21,3 +26,35 @@ def test_second_worker_on_the_same_database_is_refused_and_a_dropped_lock_moves(
     finally:
         first.close()
         second.close()
+
+
+def test_lost_serving_lease_fences_inflight_writes_and_cannot_rejoin(fresh_db, monkeypatch):
+    first, second = WorkerLock(settings.database_url), WorkerLock(settings.database_url)
+    try:
+        assert first.acquire()
+        with monkeypatch.context() as patch:
+            patch.setattr(worker_lease, "owner", first.session_id)
+            assert main._database_health() == (True, True)
+            with pytest.raises(worker_lease.LostWorker):
+                with db.tx() as conn:
+                    conn.execute("INSERT INTO schema_meta(key,value) VALUES('worker_guard_test','stale')")
+                    first.close()
+                    assert second.acquire(wait=5)
+            assert main._database_health() == (True, False)
+            assert not db.fetchone("SELECT 1 FROM schema_meta WHERE key='worker_guard_test'")
+            second.close()
+            assert not first.held()
+    finally:
+        first.close()
+        second.close()
+
+
+def test_readiness_requires_progress_and_live_schedulers():
+    state = SimpleNamespace()
+    for name in main._CRITICAL_LOOPS:
+        setattr(state, name + "_beat", 500)
+        setattr(state, ("usage_walk" if name == "walk" else name) + "_task", SimpleNamespace(done=lambda: False))
+    assert not main._stopped_loops(state, 501)
+    state.watches_task.done = lambda: True
+    state.schedules_beat = state.maintenance_beat = 0
+    assert set(main._stopped_loops(state, 501)) == {"watches", "schedules", "maintenance"}

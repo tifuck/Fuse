@@ -1119,6 +1119,9 @@ async def execute_tool(
     gate=None,
     raw: bool = False,
 ) -> tuple[str, dict]:
+    from . import worker_lease
+
+    await worker_lease.require()
     try:
         args = json.loads(arguments or "{}")
         if not isinstance(args, dict):

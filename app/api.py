@@ -361,6 +361,9 @@ async def _run_chat(src, body: dict, user_id: int, session_id: str | None = None
         from . import secret_guard
 
         body = await secret_guard.outbound(user_id, body)
+    from . import worker_lease
+
+    await worker_lease.require()
     return await src.chat(body, session_id=session_id, user_id=user_id, affinity_id=affinity_id)
 
 

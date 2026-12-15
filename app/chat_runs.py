@@ -272,6 +272,9 @@ async def start(request: Request, user, run, *, previous_task=None):
     pending = _starting[run["id"]] = _worker_loop.create_future()
     task = None
     try:
+        from . import worker_lease
+
+        await worker_lease.require()
         current = await asyncio.to_thread(chat_store.get_run, user["id"], run["id"], transcript=False)
         if current is None or current["status"] != "queued":
             return None

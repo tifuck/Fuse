@@ -363,6 +363,7 @@ async def loop(app):
     while True:
         try:
             await tick()
+            app.state.watches_beat = asyncio.get_running_loop().time()
         except Exception:
             logger.exception("watch tick failed")
         await asyncio.sleep(TICK_S)

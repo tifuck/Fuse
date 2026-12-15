@@ -133,6 +133,7 @@ app/vault.py                     auth
 app/crypto.py                    auth
 app/web/*                        auth
 app/main.py                      auth
+app/worker_lease.py              runs
 app/static_assets.py             auth
 app/chat_themes.py               auth
 

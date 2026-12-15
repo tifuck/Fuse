@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse, Response
 
 from .config import ROOT, settings
 from . import static_assets
-from . import cron, stats
+from . import cron, stats, worker_lease
 from . import accounts, changelog, db, chat_store, chat_runs, chat_events, chat_recaps, chat_titles, host_events, retention, sources as sources_module
 from .api import http_errors, router as api_router
 from .web import router as web_router
@@ -87,12 +87,11 @@ async def _maintenance_loop(app: FastAPI):
         except Exception:
             logger.exception("Chat event prune failed")
         try:
-            if await asyncio.to_thread(app.state.worker_lock.held):
-                await asyncio.to_thread(chat_runs.reap_orphans)
-                await chat_runs.resume_queued()
-                await asyncio.to_thread(chat_runs.sweep_wakes)
-            else:
-                logger.error("Lost the chat worker lock to another process: not reaping or resuming runs")
+            await worker_lease.require()
+            await asyncio.to_thread(chat_runs.reap_orphans)
+            await chat_runs.resume_queued()
+            await asyncio.to_thread(chat_runs.sweep_wakes)
+            app.state.maintenance_beat = asyncio.get_running_loop().time()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -138,12 +137,10 @@ WORKER_LOCK_WAIT = 30
 class WorkerLock:
     """One chat worker per database, across every folder and machine: a
     MariaDB named lock held by a connection of its own for the process's
-    lifetime (a file lock only saw processes started from the same folder).
-    MariaDB releases it when that connection drops; held() then takes it
-    again on a new connection, and while another process has it this one
-    stops reaping and resuming runs (its own live runs carry on)."""
+    lifetime. A serving worker must never reacquire a lost lock: another
+    worker could already have recovered its runs in the meantime."""
 
-    _NAME = "CONCAT('fuse_chat_worker:', DATABASE())"
+    _NAME = worker_lease.LOCK_NAME
 
     def __init__(self, url: str):
         self._url = url
@@ -155,7 +152,9 @@ class WorkerLock:
         self.close()
         conn = mysql_connect(self._url)
         try:
-            got = conn.native(f"SELECT GET_LOCK({self._NAME}, %s)", (wait,)).fetchone()[0] == 1
+            row = conn.native(f"SELECT GET_LOCK({self._NAME}, %s), CONNECTION_ID()", (wait,)).fetchone()
+            got = row[0] == 1
+            self.session_id = row[1]
             conn.commit()
         except BaseException:
             conn.close()
@@ -174,7 +173,9 @@ class WorkerLock:
                 self._conn.commit()
                 return True
         except Exception:
-            logger.warning("Chat worker lock connection failed; taking the lock again", exc_info=True)
+            logger.warning("Chat worker lock connection failed", exc_info=True)
+        if worker_lease.owner is not None:
+            return False
         try:
             return self.acquire()
         except Exception:
@@ -188,6 +189,16 @@ class WorkerLock:
                 conn.close()
             except Exception:
                 pass
+
+
+async def _guard_worker(lock):
+    """Fail-stop on lease loss, just as for a frozen loop. Only a fresh
+    lifespan may recover runs, reestablish connectors and resume scheduling."""
+    while True:
+        await asyncio.sleep(5)
+        if not await asyncio.to_thread(lock.held):
+            logger.critical("Lost the chat worker lock; stopping this worker")
+            raise SystemExit(1)
 
 
 # Up this long, the release counts as healthy: scripts/upgrade_db drops what no
@@ -252,7 +263,7 @@ async def _usage_walk_loop(app: FastAPI):
         else:
             app.state.walk_healthy = True
             app.state.walk_errors = []
-            app.state.refresh_last_cycle = db.now()
+            app.state.walk_beat = asyncio.get_running_loop().time()
         await asyncio.sleep(WALK_PAUSE)
 
 
@@ -307,6 +318,8 @@ async def _refresh_loop(app: FastAPI):
                 errors[name] = err
             else:
                 errors.pop(name, None)
+        app.state.refresh_last_cycle = db.now()
+        app.state.refresh_beat = asyncio.get_running_loop().time()
         app.state.refresh_errors = list(errors.values())
         app.state.refresh_healthy = not errors
 
@@ -365,6 +378,7 @@ async def lifespan(app: FastAPI):
         if not await asyncio.to_thread(worker_lock.acquire, WORKER_LOCK_WAIT):
             raise RuntimeError("Dashboard runs require one Fuse worker per database.")
         app.state.worker_lock = worker_lock
+        worker_lease.owner = worker_lock.session_id
         db.connect()
         changelog.record_deploy()
         accounts.validate_credential_encryption()
@@ -409,6 +423,8 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(chat_runs.sweep_wakes)
         from . import schedules as schedules_mod
 
+        for name in _CRITICAL_LOOPS:
+            setattr(app.state, name + "_beat", loop.time())
         schedules_mod.recover()
         schedules_mod.reconcile()
         sched_task = asyncio.create_task(schedules_mod.loop(app), name="fuse-schedules")
@@ -430,6 +446,7 @@ async def lifespan(app: FastAPI):
         app.state.usage_walk_task = walk_task
         maint_task = asyncio.create_task(_maintenance_loop(app), name="fuse-maintenance")
         app.state.maintenance_task = maint_task
+        guard = asyncio.create_task(_guard_worker(worker_lock), name="fuse-worker-lease")
         retention_task = asyncio.create_task(_retention_loop(), name="fuse-retention")
         recap_task = asyncio.create_task(chat_recaps.loop(), name="fuse-recaps")
         title_task = asyncio.create_task(chat_titles.loop(), name="fuse-titles")
@@ -444,6 +461,9 @@ async def lifespan(app: FastAPI):
                                              name="fuse-stall-guard")
         yield
     finally:
+        if "guard" in locals():
+            guard.cancel()
+            await asyncio.gather(guard, return_exceptions=True)
         # First: a slow shutdown is not a frozen loop.
         if "stall_task" in locals():
             stall_task.cancel()
@@ -562,6 +582,7 @@ async def lifespan(app: FastAPI):
                 db.close()
                 if worker_lock is not None:
                     worker_lock.close()
+                    worker_lease.owner = None
 
 
 class ReadMemoMiddleware:
@@ -691,29 +712,60 @@ app.include_router(agent_http_router)
 app.add_exception_handler(StarletteHTTPException, http_errors)
 
 
+# The provider refresh can wait for a parallel wave and three sequential
+# jobs (120 s each) plus the normal 60 s pause.
+_CRITICAL_LOOPS = {"refresh": 600, "maintenance": 300, "walk": 300, "schedules": 180, "watches": 180}
+
+
+def _stopped_loops(state, now):
+    stopped = []
+    for name, limit in _CRITICAL_LOOPS.items():
+        task = getattr(state, ("usage_walk" if name == "walk" else name) + "_task", None)
+        if task is None or task.done() or now - getattr(state, name + "_beat", 0) > limit:
+            stopped.append(name)
+    return stopped
+
+
+def _database_health():
+    with db.tx() as conn:
+        if worker_lease.owner is None:
+            return bool(conn.execute("SELECT 1 AS ok").fetchone()[0]), False
+        try:
+            worker_lease.verify(conn)
+        except worker_lease.LostWorker:
+            return True, False
+        return True, True
+
+
 @app.get("/v1/health")
 async def health(request: Request):
     try:
-        row = await asyncio.to_thread(db.fetchone, "SELECT 1 AS ok")
-        database_ok = bool(row and row["ok"] == 1)
+        database_ok, owned = await asyncio.wait_for(asyncio.to_thread(_database_health), 5)
     except Exception:
-        database_ok = False
-    task = getattr(app.state, "refresh_task", None)
-    maint = getattr(app.state, "maintenance_task", None)
-    walk = getattr(app.state, "usage_walk_task", None)
-    task_running = bool(task and not task.done()) and bool(maint and not maint.done()) and bool(walk and not walk.done())
+        database_ok, owned = False, False
+    stopped = _stopped_loops(app.state, asyncio.get_running_loop().time())
+    task_running = not stopped and owned
     refresh_ok = bool(getattr(app.state, "refresh_healthy", False))
     walk_ok = bool(getattr(app.state, "walk_healthy", True))
     healthy = bool(database_ok and refresh_ok and walk_ok and task_running)
     errors = list(getattr(app.state, "refresh_errors", [])) + list(getattr(app.state, "walk_errors", []))
+    if worker_lease.owner is not None:
+        errors.extend(f"{name} stopped or overdue" for name in stopped)
+        if not owned:
+            errors.append("worker ownership unavailable")
     background = {
         "running": task_running,
-        "healthy": refresh_ok and walk_ok,
+        "healthy": task_running and refresh_ok and walk_ok,
         "last_cycle": getattr(app.state, "refresh_last_cycle", None),
     }
     # Failure detail (exception types, job names) is for signed-in admins;
     # everyone else gets a count so the health contract stays stable.
-    viewer = await asyncio.to_thread(accounts.session_user, request.session)
+    viewer = None
+    if database_ok and request.session.get("uid"):
+        try:
+            viewer = await asyncio.wait_for(asyncio.to_thread(accounts.session_user, request.session), 5)
+        except Exception:
+            logger.warning("Could not identify health-check viewer", exc_info=True)
     if viewer and viewer["is_admin"]:
         background["errors"] = errors
     else:
