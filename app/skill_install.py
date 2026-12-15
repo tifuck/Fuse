@@ -308,7 +308,12 @@ def _zip_is_symlink(info: zipfile.ZipInfo) -> bool:
     return (info.external_attr >> 16) & 0o170000 == 0o120000
 
 
-def files_from_zip(data: bytes, *, max_compressed: int = MAX_ZIP, loose: bool = False) -> dict[str, bytes]:
+# A loose scan keeps the path of an oversized file without inflating it.
+# Refuse it only if it belongs to the selected skill, not an unrelated one.
+_Archive = dict[str, bytes | None]
+
+
+def files_from_zip(data: bytes, *, max_compressed: int = MAX_ZIP, loose: bool = False) -> _Archive:
     if not data or len(data) > max_compressed:
         raise SkillError("zip too large")
     try:
@@ -316,7 +321,7 @@ def files_from_zip(data: bytes, *, max_compressed: int = MAX_ZIP, loose: bool = 
     except zipfile.BadZipFile as exc:
         raise SkillError("invalid zip") from exc
     total = 0
-    raw: dict[str, bytes] = {}
+    raw: _Archive = {}
     for info in zf.infolist():
         name = info.filename.replace("\\", "/")
         if name.endswith("/") or info.is_dir():
@@ -325,11 +330,9 @@ def files_from_zip(data: bytes, *, max_compressed: int = MAX_ZIP, loose: bool = 
             if loose:
                 continue
             raise SkillError("symlinks are not allowed")
-        if info.file_size > MAX_FILE:
-            if loose:
-                continue
-            raise SkillError("skill file too large")
         if not loose:
+            if info.file_size > MAX_FILE:
+                raise SkillError("skill file too large")
             total += info.file_size
             if total > MAX_UNCOMPRESSED:
                 raise SkillError("skill too large")
@@ -339,11 +342,16 @@ def files_from_zip(data: bytes, *, max_compressed: int = MAX_ZIP, loose: bool = 
                 rel = _safe_rel(name, max_depth=16)
             except SkillError:
                 continue
+            if len(raw) >= MAX_LOOSE_FILES:
+                raise SkillError("too many files")
+            if rel in raw:
+                raise SkillError("duplicate skill path")
+            if info.file_size > MAX_FILE:
+                raw[rel] = None
+                continue
             total += info.file_size
             if total > MAX_LOOSE_TOTAL:
                 raise SkillError("skill too large")
-            if len(raw) >= MAX_LOOSE_FILES:
-                raise SkillError("too many files")
         try:
             raw[rel] = zf.read(info)
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, OSError, zlib.error) as exc:
@@ -354,18 +362,18 @@ def files_from_zip(data: bytes, *, max_compressed: int = MAX_ZIP, loose: bool = 
     return raw
 
 
-def _skill_md_paths(files: dict[str, bytes]) -> list[str]:
+def _skill_md_paths(files: _Archive) -> list[str]:
     return [p for p in files if Path(p).name == "SKILL.md"]
 
 
-def slice_skill_root(files: dict[str, bytes], root_md: str) -> dict[str, bytes]:
+def slice_skill_root(files: _Archive, root_md: str) -> _Archive:
     """The files under root_md's folder, relative to it. A subfolder with its
     own SKILL.md is another skill (a repo-root skill beside skills/x/) and stays
     out, as do hidden folders and files (.github/, .vscode/)."""
     parent = str(Path(root_md).parent).replace("\\", "/")
     prefix = "" if parent in (".", "") else parent.rstrip("/") + "/"
     nested = [p[len(prefix) : -len("SKILL.md")] for p in _skill_md_paths(files) if p != root_md and p.startswith(prefix)]
-    sliced: dict[str, bytes] = {}
+    sliced: _Archive = {}
     for path, blob in files.items():
         if path == root_md:
             sliced["SKILL.md"] = blob
@@ -378,26 +386,27 @@ def slice_skill_root(files: dict[str, bytes], root_md: str) -> dict[str, bytes]:
     return sliced
 
 
-def _decode_md(blob: bytes) -> str:
+def _decode_md(blob: bytes | None) -> str:
+    if blob is None:
+        raise SkillError("skill file too large")
     try:
         return blob.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise SkillError("SKILL.md must be UTF-8") from exc
 
 
-def filter_skill_files(files: dict[str, bytes]) -> dict[str, bytes]:
+def filter_skill_files(files: _Archive) -> dict[str, bytes]:
     """Keep allowlisted files under the skill root. SKILL.md is required; a
     skill over the file or size limits is refused rather than installed in part."""
     out: dict[str, bytes] = {}
     for rel, blob in files.items():
-        try:
-            safe = _safe_rel(rel)
-        except SkillError:
+        if Path(rel).suffix.lower() not in ALLOWED_EXT:
             continue
-        if not isinstance(blob, (bytes, bytearray)) or len(blob) > MAX_FILE:
-            continue
-        if Path(safe).suffix.lower() not in ALLOWED_EXT:
-            continue
+        safe = _safe_rel(rel)
+        if blob is not None and not isinstance(blob, (bytes, bytearray)):
+            raise SkillError("invalid skill file")
+        if blob is None or len(blob) > MAX_FILE:
+            raise SkillError("skill file too large")
         out[safe] = bytes(blob)
     if "SKILL.md" not in out:
         raise SkillError("SKILL.md is required")
@@ -408,7 +417,7 @@ def filter_skill_files(files: dict[str, bytes]) -> dict[str, bytes]:
     return out
 
 
-def extract_skill_files(files: dict[str, bytes], *, skill_id: str | None = None) -> tuple[str, dict[str, bytes]]:
+def extract_skill_files(files: _Archive, *, skill_id: str | None = None) -> tuple[str, dict[str, bytes]]:
     """Find a SKILL.md root. Returns (slug, files-relative-to-root)."""
     md_paths = _skill_md_paths(files)
     if not md_paths:
@@ -648,8 +657,13 @@ async def _follow_github(resp) -> bytes:
         token = _site_token(settings.github_token)
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        resp = await _http_get(loc, hosts=_GH_HOSTS, headers=headers, timeout=20.0,
-                               busy="Install failed. Try again shortly.")
+        try:
+            resp = await _http_get(loc, hosts=_GH_HOSTS, headers=headers, timeout=20.0,
+                                   busy="Install failed. Try again shortly.")
+        except SkillError as exc:
+            if exc.status_code != 400:
+                raise
+            raise SkillError(f"Could not find SKILL.md in the repository archive: {exc.detail}") from exc
     if resp.status_code in (403, 429):
         raise SkillError("Install rate limit reached. Try again shortly.", 429)
     if resp.status_code != 200:
@@ -658,46 +672,6 @@ async def _follow_github(resp) -> bytes:
     if len(data) > MAX_ZIPBALL:
         raise SkillError("repository archive too large")
     return data
-
-
-async def _contents_file(owner: str, repo: str, path: str, branch: str) -> bytes | None:
-    url = (
-        f"https://api.github.com/repos/{quote(owner)}/{quote(repo)}/contents/"
-        f"{quote(path)}?ref={quote(branch)}"
-    )
-    resp = await _github_get(url)
-    if resp.status_code != 200:
-        return None
-    try:
-        payload = resp.json()
-    except Exception:
-        return None
-    download = payload.get("download_url") if isinstance(payload, dict) else None
-    if not download:
-        return None
-    _take_github()
-    raw = await _http_get(download, hosts=_GH_HOSTS, headers={"User-Agent": "Fuse/skills"}, timeout=12.0,
-                          busy="Install failed. Try again shortly.")
-    if raw.status_code != 200:
-        return None
-    if len(raw.content) > MAX_FILE:
-        raise SkillError("skill file too large")
-    return raw.content
-
-
-async def _fallback_contents(owner: str, repo: str, skill_id: str, branch: str) -> dict[str, bytes]:
-    files: dict[str, bytes] = {}
-    for layout in (*LAYOUTS, "SKILL.md"):
-        path = layout.format(id=skill_id)
-        blob = await _contents_file(owner, repo, path, branch)
-        if blob is None:
-            continue
-        files[path] = blob
-        # pull a shallow sibling set is skipped — SKILL.md is enough for v1 fallback
-        break
-    if not files:
-        raise SkillError("Could not find SKILL.md (repository tree truncated)")
-    return files
 
 
 async def fetch_github_skill(source: str, skill_id: str, *, user_id: int) -> dict[str, bytes]:
@@ -731,35 +705,12 @@ async def _fetch_github_skill(source: str, skill_id: str) -> dict[str, bytes]:
         accept="application/vnd.github+json",
         timeout=20.0,
     )
-    files: dict[str, bytes] | None = None
-    if zip_resp.status_code == 200 or zip_resp.status_code in (301, 302, 303, 307, 308):
-        try:
-            archive = await _follow_github(zip_resp)
-            raw = files_from_zip(archive, max_compressed=MAX_ZIPBALL, loose=True)
-            # GitHub zipball prefixes entries with repo-hash/
-            stripped: dict[str, bytes] = {}
-            for path, blob in raw.items():
-                parts = path.split("/", 1)
-                stripped[parts[1] if len(parts) == 2 else path] = blob
-            files = stripped
-        except SkillError:
-            files = None
-    if files is None:
-        tree = await _github_get(
-            f"https://api.github.com/repos/{quote(owner)}/{quote(repo)}/git/trees/"
-            f"{quote(branch)}?recursive=1"
-        )
-        truncated = False
-        if tree.status_code == 200:
-            try:
-                tbody = tree.json()
-                truncated = not isinstance(tbody, dict) or bool(tbody.get("truncated"))
-            except Exception:
-                truncated = True
-        else:
-            truncated = True
-        if truncated or files is None:
-            files = await _fallback_contents(owner, repo, skill_id, branch)
+    # Only an intact archive establishes the complete set of supporting files.
+    # A single SKILL.md from the contents API cannot establish that.
+    archive = await _follow_github(zip_resp)
+    raw = files_from_zip(archive, max_compressed=MAX_ZIPBALL, loose=True)
+    # GitHub zipball prefixes entries with repo-hash/
+    files = {path.split("/", 1)[-1]: blob for path, blob in raw.items()}
     slug, sliced = extract_skill_files(files, skill_id=skill_id)
     if slug != skill_id and skill_id.lower() != slug:
         # Allow display-name mismatch only if frontmatter name equals skill_id after parse
