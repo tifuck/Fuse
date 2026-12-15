@@ -10,6 +10,7 @@ ledger. A user Stop holds what is queued then; held items wait for Send now.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 from . import chat_tx, db
 from .chat_schema import (CONTENT_MAX, ChatValidationError, _text, clip_context, parse_attachments,
@@ -23,12 +24,16 @@ def command_id(item_id: str) -> str:
     return item_id + ":turn"
 
 
-def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
-    """Insert or update one item. Returns whether it is held, or None when its
-    turn was already accepted (a late copy must never queue it again)."""
-    item_id = raw.get("id")
+def _check_id(item_id):
     if not isinstance(item_id, str) or not item_id or len(item_id) > ID_MAX or any(ord(ch) <= 32 for ch in item_id):
         raise ChatValidationError("invalid queue item id")
+
+
+def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
+    """Insert or update one item. Returns whether it is held, or None when its
+    id was already settled (sent or cancelled)."""
+    item_id = raw.get("id")
+    _check_id(item_id)
     text = _text(raw.get("text") if raw.get("text") is not None else "", "text", CONTENT_MAX)
     attachments = parse_attachments(raw.get("attachments"), strict=True)
     if not text.strip() and not attachments:
@@ -45,9 +50,11 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
     if any(type(value) is not int or not 0 <= value < 2 ** 62 for value in order):
         raise ChatValidationError("priority and created must be non-negative integers")
     with chat_tx.transaction() as conn:
-        # Items are keyed by thread: another account's thread pk must not
-        # reach (or overwrite) that thread's queue.
-        if not conn.execute("SELECT 1 FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone():
+        # Serialize with delete and turn admission before reading the ledger:
+        # no snapshot predating their commit may resurrect an item.
+        thread = conn.execute("SELECT created_at FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
+                              (thread_id, user_id)).fetchone()
+        if not thread:
             raise ChatValidationError("chat not found", 404)
         if conn.execute("SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
                         (user_id, command_id(item_id))).fetchone():
@@ -56,15 +63,21 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
         if not conn.execute("SELECT 1 FROM chat_queue WHERE thread_id=? AND id=?", (thread_id, item_id)).fetchone() \
                 and conn.execute("SELECT COUNT(*) FROM chat_queue WHERE thread_id=?", (thread_id,)).fetchone()[0] >= PER_THREAD:
             raise ChatValidationError("queue is full", 413)
+        # A browser copy and its chat can both outlive a command receipt.
+        # Without proof this is new, wait for explicit Send now. Server-only
+        # messages have no client timestamp and are never mirrored back.
+        cutoff = datetime.now(timezone.utc) - timedelta(days=chat_tx.COMMAND_RECEIPT_DAYS)
+        stale = not release and "created" in raw and order[1] <= cutoff.timestamp() * 1000 \
+            and thread["created_at"] <= cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
         # Merged against the row as it is when written, not as read above: a
         # Stop's hold stays until a release, and Send now's priority is never
         # lowered by a slower earlier write.
         conn.execute(
-            """INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,0,?)
+            """INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,?,?)
                ON CONFLICT(thread_id,id) DO UPDATE SET body=excluded.body,
                  priority=MAX(chat_queue.priority,excluded.priority),""" + ("held=0," if release else "") + """
                  updated_at=excluded.updated_at""",
-            (thread_id, item_id, user_id, json.dumps(body), order[0], order[1], db.now()),
+            (thread_id, item_id, user_id, json.dumps(body), order[0], order[1], int(stale), db.now()),
         )
         held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
                             (thread_id, item_id)).fetchone()["held"]
@@ -72,19 +85,36 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
 
 
 def delete(user_id: int, thread_id: int, item_id: str) -> None:
+    """Cancel even a mirror that hasn't arrived yet. Compete for the same
+    unique command as start_turn, so a turn already selected but not yet
+    committed must roll back if Cancel wins. If it won, return a conflict."""
+    _check_id(item_id)
+    with chat_tx.transaction() as conn:
+        if not chat_tx.lock_thread_id(conn, thread_id, user_id):
+            return
+        ident = command_id(item_id)
+        fingerprint, previous = chat_tx.command(conn, user_id, ident, ["cancel_queue", thread_id])
+        if previous is None:
+            chat_tx.remember(conn, user_id, ident, fingerprint, {"thread_id": thread_id, "cancelled": True})
+        conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
+
+
+def retire(user_id: int, thread_id: int, item_id: str) -> None:
+    """The turn committed its receipt, so only its queue row remains."""
     db.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
 
 
-def hold(user_id: int, thread_id: int, item_id: str | None = None, *, before: int | None = None) -> None:
+def hold(user_id: int, thread_id: int, item_id: str | None = None, *, before: int | None = None) -> bool:
     """Hold one item, or what a user Stop holds: everything queued by the
     click (`before`, the tab's clock like `created`). Typed while stopping is
     a new instruction and still sends."""
     if item_id is not None:
-        db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
+        updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
     elif before is not None:
-        db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=? AND created<=?", (thread_id, user_id, before))
+        updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=? AND created<=?", (thread_id, user_id, before))
     else:
-        db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=?", (thread_id, user_id))
+        updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=?", (thread_id, user_id))
+    return bool(updated.rowcount)
 
 
 def next_item(user_id: int, thread_id: int) -> dict | None:

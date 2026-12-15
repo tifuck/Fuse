@@ -140,6 +140,8 @@ def _prune() -> None:
         return
     # An unsaved terminal record is the only copy of the result: keep it.
     done = [k for k, v in _live.items() if v.get("status") in TERMINAL and not v.get("unpersisted")]
+    # Pending event envelopes, unlike results, live only in memory. Evict them last.
+    done.sort(key=lambda k: bool(_live[k].get("pending_events")))
     for key in done[: max(1, len(_live) - JOB_CAP + 1)]:
         _live.pop(key, None)
 
@@ -555,19 +557,19 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
     queue = rec.get("_write_queue")
     if queue is not None:
         queue.put_nowait((envelope, seq))
+    batcher = rec.get("batcher")
     if int(rec.get("event_count") or 0) >= cap:
         rec["_max_events_hit"] = True
-        task = rec.get("task")
-        if task is not None and not task.done():
-            task.cancel()
-        return
-    batcher = rec.get("batcher")
-    if batcher is not None and batcher.firehose():
+    elif batcher is not None and batcher.firehose():
         rec["_firehose"] = True
         rec["error"] = "monitor auto-stopped: too many events"
-        task = rec.get("task")
-        if task is not None and not task.done():
-            task.cancel()
+    else:
+        return
+    # A final flush in batcher.close() already runs in the supervisor. Cancelling
+    # it here would cancel the writer as the supervisor drains the last event.
+    task = rec.get("task")
+    if task is not None and task is not asyncio.current_task() and not task.done():
+        task.cancel()
 
 
 def _wrap_monitor_sink(rec: dict, sink):
@@ -1130,7 +1132,7 @@ def pending_wake_threads() -> list[dict]:
         " AND NOT EXISTS (SELECT 1 FROM chat_runs r WHERE r.id=command_jobs.run_id AND r.parent_run_id IS NOT NULL)"
     )}
     live = [rec for rec in list(_live.values())
-            if rec.get("thread_id") and _is_monitor(rec) and rec.get("status") not in TERMINAL]
+            if rec.get("thread_id") and _is_monitor(rec) and rec.get("pending_events")]
     children = _child_run_ids(rec.get("run_id") for rec in live)
     for rec in live:
         if rec.get("run_id") and str(rec["run_id"]) in children:
@@ -1142,7 +1144,7 @@ def pending_wake_threads() -> list[dict]:
 
 
 def pending_envelopes(user_id: int, thread_id: int) -> list[dict]:
-    """Undelivered terminal results and live monitor events (peek; wake builds text from these)."""
+    """Undelivered results and monitor events (peek; wake builds text from these)."""
     ensure_schema()
     rows = db.fetchall(
         "SELECT * FROM command_jobs WHERE user_id=? AND thread_id=? AND notify=1"
@@ -1153,6 +1155,7 @@ def pending_envelopes(user_id: int, thread_id: int) -> list[dict]:
     )
     commands: list[dict] = []
     monitors: list[dict] = []
+    events: list[dict] = []
     for row in rows:
         rec = dict(row)
         item = {"id": rec["id"], "envelope": notification(rec), "result": render(rec, tool="get_command_output")[1]}
@@ -1164,7 +1167,7 @@ def pending_envelopes(user_id: int, thread_id: int) -> list[dict]:
     # database, while the loop adds and prunes jobs.
     live = [rec for rec in list(_live.values())
             if rec.get("user_id") == int(user_id) and rec.get("thread_id") == int(thread_id)
-            and _is_monitor(rec) and rec.get("status") not in TERMINAL]
+            and _is_monitor(rec) and rec.get("pending_events")]
     children = _child_run_ids(rec.get("run_id") for rec in live)
     for rec in live:
         if rec.get("run_id") and str(rec["run_id"]) in children:
@@ -1182,12 +1185,14 @@ def pending_envelopes(user_id: int, thread_id: int) -> list[dict]:
                 continue
             from . import monitor as monitor_mod
 
-            monitors.append({
+            events.append({
                 "id": monitor_mod.event_receipt_id(rec["id"], seq),
                 "envelope": envelope,
                 "result": render(rec, tool="monitor")[1],
             })
-    return commands[:WAKE_COMMAND_LIMIT] + monitors[:WAKE_MONITOR_LIMIT]
+    # A fast watch can finish before its first wake. Its matches must precede
+    # the terminal result, even when they span more than one wake.
+    return commands[:WAKE_COMMAND_LIMIT] + (events + monitors)[:WAKE_MONITOR_LIMIT]
 
 
 def take_thread_results(user_id: int, thread_id: int) -> list[str]:

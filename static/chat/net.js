@@ -179,7 +179,13 @@ export function createNet(ctx) {
       netError.status = 0;
       throw netError;
     }
-    const data = await res.json().catch(() => ({}));
+    // A broken success body is an uncertain result, not an empty ACK. In
+    // particular, keep the command id for a retry and the last sync cursor.
+    const data = res.status === 204 ? {} : await res.json().catch((error) => {
+      if (opts.signal?.aborted) throw error;
+      if (res.ok) throw Object.assign(new Error("Incomplete response from the backend"), { status: 0 });
+      return {};
+    });
     const errType = data.error && data.error.type;
     const nestedType = data.detail && data.detail.error && data.detail.error.type;
     if (res.status === 401 && (errType === "vault_locked" || nestedType === "vault_locked")) {

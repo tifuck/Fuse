@@ -5,6 +5,7 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // One process serves every profile in the config, one session each. The
@@ -116,6 +117,23 @@ func idleNotice() {
 	traySetStatus("not paired")
 }
 
+// startAll returns a join for tray and service shutdown. Leave a bound for
+// a filesystem or driver that does not respond to cancellation.
+func startAll(cfg *agentConfig, stop chan struct{}) func() {
+	done := make(chan struct{})
+	go func() {
+		runAll(cfg, stop)
+		close(done)
+	}()
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			log.Printf("fuse-agent: timed out waiting for shutdown")
+		}
+	}
+}
+
 // runAll serves every profile of cfg until stop closes. A session ends early
 // only when its account was removed; with none left the process idles rather
 // than exits (the service manager would restart it in a loop). With --code
@@ -128,18 +146,28 @@ func runAll(cfg *agentConfig, stop chan struct{}) {
 	if len(list) == 0 {
 		idleNotice()
 	}
+	var workers sync.WaitGroup
 	var left atomic.Int32
 	left.Store(int32(len(list)))
 	for _, p := range list {
 		c := *cfg
 		c.URL, c.Token, c.Extra = p.URL, p.Token, nil
-		go func() {
+		workers.Go(func() {
 			if runSession(&c, stop) && left.Add(-1) == 0 {
 				idleNotice()
 			}
-		}()
+		})
 	}
 	<-stop
+	// A session can be waiting for hello during a reconnect with jobs
+	// still running from the previous connection.
+	for _, s := range liveSessions() {
+		if s.stop == stop {
+			s.jobs.cancelAll()
+			s.closeConn()
+		}
+	}
+	workers.Wait()
 }
 
 // installAccount pairs cfg.Code (or, as before, a config with no token) and

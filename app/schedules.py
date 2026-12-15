@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -194,6 +195,7 @@ def _watch_row(row, keys) -> dict | None:
     if "w_command" not in keys or row["w_command"] is None:
         return None
     return {
+        "checking_at": row["w_checking_at"],
         "host_id": row["w_host_id"],
         "host_alias": row["w_host_alias"] or "",
         "command": row["w_command"],
@@ -218,7 +220,7 @@ def _public_watch(watch: dict | None, user_id: int) -> dict | None:
         return None
     from . import agent_hub
 
-    data = {k: v for k, v in watch.items() if k != "last_hash"}
+    data = {k: v for k, v in watch.items() if k not in ("last_hash", "checking_at")}
     data["host_online"] = bool(watch.get("host_id")) and agent_hub.is_online(user_id, watch["host_id"])
     return data
 
@@ -302,7 +304,7 @@ def span_label(seconds) -> str:
 
 
 def _rule_words(watch: dict) -> str:
-    pattern = str(watch.get("pattern") or "")[:60]
+    pattern = str(watch.get("pattern") or "")
     return {
         "match": f'prints a line matching "{pattern}"',
         "no_match": f'prints nothing matching "{pattern}"',
@@ -565,7 +567,19 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
     unknown = set(_VAR_TOKEN.findall(prompt)) - _BUILTINS - set(variables)
     if unknown:
         raise ScheduleError("unknown variable " + sorted(unknown)[0])
-    item["next_fire_at"] = _compute_first(item) if item["enabled"] and not item["paused"] else None
+    timing = ("recur_kind", "cron_expr", "every_seconds", "timezone", "at_local", "weekdays", "once_at",
+              "enabled", "paused")
+    item["fire_count"] = existing["fire_count"] if existing and existing["enabled"] else 0
+    if item["max_fires"] and item["fire_count"] >= item["max_fires"]:
+        item["enabled"] = False
+    if not item["enabled"] or item["paused"]:
+        item["next_fire_at"] = None
+    elif existing and existing["next_fire_at"] and all(item[k] == existing.get(k) for k in timing):
+        # Validate the actual next slot. A rename near the last run must not
+        # move it back a period and then reject it as beyond the end date.
+        item["next_fire_at"] = existing["next_fire_at"]
+    else:
+        item["next_fire_at"] = _compute_first(item)
     if ends_at and item["next_fire_at"] and item["next_fire_at"] > ends_at:
         raise ScheduleError("ends_at is before the first run")
     return item
@@ -578,7 +592,7 @@ def _list_sql():
                      w.cooldown_seconds AS w_cooldown_seconds, w.next_check_at AS w_next_check_at,
                      w.last_check_at AS w_last_check_at, w.last_exit AS w_last_exit, w.last_hash AS w_last_hash,
                      w.last_output AS w_last_output, w.last_error AS w_last_error, w.fail_streak AS w_fail_streak,
-                     w.last_fired_at AS w_last_fired_at
+                     w.last_fired_at AS w_last_fired_at, w.checking_at AS w_checking_at
               FROM chat_schedules s
               LEFT JOIN user_projects p ON p.id=s.project_id
               LEFT JOIN user_hosts h ON h.id=p.host_id
@@ -612,22 +626,30 @@ def failure_count(user_id: int) -> int:
     return int(row["n"] if row else 0)
 
 
-def create_schedule(user_id: int, raw: dict) -> dict:
+def _check_watch_limit(conn, user_id):
+    from . import task_watches
+
+    n = conn.execute("SELECT COUNT(*) AS n FROM task_watches WHERE user_id=?", (user_id,)).fetchone()["n"]
+    if int(n) >= task_watches.MAX_WATCHES:
+        raise ScheduleError(f"watch limit of {task_watches.MAX_WATCHES} reached", 413)
+
+
+def create_schedule(user_id: int, raw: dict, transaction=None) -> dict:
     if not limiter.allow(f"schedules:{user_id}", 30, 60):
         raise ScheduleError("too many schedule changes", 429)
-    item = _normalize(user_id, raw)
-    now = db.now()
-    with db.tx() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+    with db.tx() if transaction is None else nullcontext(transaction) as conn:
+        if transaction is None:
+            conn.execute("BEGIN IMMEDIATE")
+        # Serialize per-owner counts, including PATCH conversions, before the
+        # first snapshot read. BEGIN alone does not lock anything on MariaDB.
+        conn.execute("SELECT id FROM users WHERE id=?" + db.for_update(conn), (user_id,)).fetchone()
+        item = _normalize(user_id, raw, conn=conn)
+        now = db.now()
         n = conn.execute("SELECT COUNT(*) AS n FROM chat_schedules WHERE user_id=?", (user_id,)).fetchone()["n"]
         if int(n) >= MAX_SCHEDULES:
             raise ScheduleError(f"schedule limit of {MAX_SCHEDULES} reached", 413)
         if item["watch"]:
-            from . import task_watches
-
-            n = conn.execute("SELECT COUNT(*) AS n FROM task_watches WHERE user_id=?", (user_id,)).fetchone()["n"]
-            if int(n) >= task_watches.MAX_WATCHES:
-                raise ScheduleError(f"watch limit of {task_watches.MAX_WATCHES} reached", 413)
+            _check_watch_limit(conn, user_id)
         public = _public_id(conn)
         conn.execute(
             """INSERT INTO chat_schedules(
@@ -650,10 +672,10 @@ def create_schedule(user_id: int, raw: dict) -> dict:
 
             pk = conn.execute("SELECT id FROM chat_schedules WHERE public_id=?", (public,)).fetchone()["id"]
             task_watches.save(conn, int(pk), user_id, item["watch"], reset=True)
-    found = get_schedule(user_id, public)
-    if found is None:
-        raise ScheduleError("could not create schedule", 500)
-    return found
+        found = get_schedule(user_id, public, conn=conn)
+        if found is None:
+            raise ScheduleError("could not create schedule", 500)
+        return found
 
 
 def patch_schedule(user_id: int, token, raw: dict) -> dict:
@@ -664,6 +686,8 @@ def patch_schedule(user_id: int, token, raw: dict) -> dict:
         raise ScheduleError("schedule not found", 404)
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if raw.get("recur_kind") == "watch":
+            conn.execute("SELECT id FROM users WHERE id=?" + db.for_update(conn), (user_id,)).fetchone()
         # Lock the row, then read and write in one transaction: another PATCH
         # or a fire finalizing concurrently (its _finish_fire advances
         # next_fire_at/enabled under the same row lock) commits wholly before
@@ -678,11 +702,8 @@ def patch_schedule(user_id: int, token, raw: dict) -> dict:
         # _normalize falls back to existing per field. Pre-merging the stored
         # cron_expr made every PATCH look like a custom cron edit.
         item = _normalize(user_id, raw, existing=existing, conn=conn)
-        timing = ("recur_kind", "cron_expr", "every_seconds", "timezone", "at_local", "weekdays", "once_at",
-                  "enabled", "paused")
-        if existing.get("next_fire_at") and item["next_fire_at"] and all(item[k] == existing.get(k) for k in timing):
-            # Renaming or rewording must not push the next run back a period.
-            item["next_fire_at"] = existing["next_fire_at"]
+        if item["watch"] and not existing["watch"]:
+            _check_watch_limit(conn, user_id)
         retarget = (item["target"], item["project_id"]) != (existing.get("target"), existing.get("project_id"))
         # Turned back on by the user: a stop-after-N count starts over.
         revived = item["enabled"] and not existing["enabled"]
@@ -702,15 +723,26 @@ def patch_schedule(user_id: int, token, raw: dict) -> dict:
                 item["next_fire_at"], item["ends_at"], item["max_fires"], now, existing["id"], user_id,
             ),
         )
-        if item["watch"]:
-            from . import task_watches
+        from . import task_watches
 
+        if item["watch"]:
             old = existing.get("watch") or {}
             reset = not old or any(item["watch"][k] != old.get(k) for k in task_watches.SPEC_FIELDS)
             wake = item["enabled"] and not item["paused"] and (existing["paused"] or not existing["enabled"])
             task_watches.save(conn, existing["id"], user_id, item["watch"], reset=reset, wake=wake)
+            if reset:
+                task_watches.clear_failure(conn, existing["id"])
         elif existing.get("watch"):
             conn.execute("DELETE FROM task_watches WHERE schedule_id=?", (existing["id"],))
+            task_watches.clear_failure(conn, existing["id"])
+        if existing["last_run_id"] and not same_config(existing, item, bindings=False):
+            # The old run still updates its own history row, not the edited
+            # configuration (including when the old run is resumed later).
+            conn.execute(
+                """UPDATE chat_schedules SET last_run_id='', last_error='', last_status=''
+                   WHERE id=? AND last_status IN ('running','queued','cancelled','interrupted')""",
+                (existing["id"],),
+            )
         found = get_schedule(user_id, existing["public_id"], conn=conn)
     if found is None:
         raise ScheduleError("schedule not found", 404)
@@ -835,6 +867,21 @@ def sync_run_status(conn, user_id: int, run_id, status: str, error: str = "", fi
     )
 
 
+def reopen_run(conn, user_id: int, run_id: str) -> None:
+    """Continue reuses the same run. Reopen its fire without counting it again."""
+    changed = conn.execute(
+        """UPDATE schedule_fires SET status='running', error='', finished_at=NULL
+           WHERE user_id=? AND run_id=? AND status IN ('cancelled','interrupted')""",
+        (user_id, run_id),
+    ).rowcount
+    if changed:
+        conn.execute(
+            """UPDATE chat_schedules SET last_status='running', last_error='', updated_at=?
+               WHERE user_id=? AND last_run_id=? AND last_status IN ('cancelled','interrupted')""",
+            (db.now(), user_id, run_id),
+        )
+
+
 def _run_error(run_id) -> str:
     if not run_id:
         return ""
@@ -883,51 +930,42 @@ def reconcile() -> None:
             # queued without a run stays retryable; active runs stay live.
             continue
         closed.append((row, status, err, finished))
-    if closed:
-        # One commit for the batch; each update keeps its own guard.
+    for row, status, err, finished in closed:
         with db.tx() as conn:
-            for row, status, err, finished in closed:
-                conn.execute(
-                    "UPDATE schedule_fires SET status=?, error=?, finished_at=? WHERE id=? AND status IN ('queued','running')",
-                    (status, err, finished, row["fid"]),
-                )
-                if row["run_id"]:
-                    conn.execute(
-                        """UPDATE chat_schedules SET last_status=?, last_error=?, updated_at=?
-                           WHERE id=? AND last_run_id=? AND last_status IN ('queued','running')""",
-                        (status, err, finished, row["schedule_id"], row["run_id"]),
-                    )
-    updates = []
+            if row["run_id"] and _run_changed(conn, row["run_id"], row["run_status"]):
+                continue
+            conn.execute(
+                """UPDATE schedule_fires SET status=?, error=?, finished_at=?
+                   WHERE id=? AND status IN ('queued','running') AND COALESCE(run_id,'')=?""",
+                (status, err, finished, row["fid"], row["run_id"] or ""),
+            )
     for row in db.fetchall(
         """SELECT s.id AS sid, s.last_run_id, r.status AS run_status, r.updated_at AS run_updated
            FROM chat_schedules s
            LEFT JOIN chat_runs r ON r.id=s.last_run_id
            WHERE s.last_status IN ('queued','running')"""
     ):
-        run_status = row["run_status"]
-        if run_status in RUN_TERMINAL:
-            updates.append((
-                "UPDATE chat_schedules SET last_status=?, last_error=?, updated_at=? WHERE id=?",
-                (run_status, _run_error(row["last_run_id"]), row["run_updated"] or now, row["sid"]),
-            ))
-        elif row["last_run_id"] and run_status is None:
-            updates.append((
-                "UPDATE chat_schedules SET last_status='interrupted', last_error='run lost', updated_at=? WHERE id=?",
-                (now, row["sid"]),
-            ))
-        elif not row["last_run_id"]:
-            # A fire that reached 'running' without a run id can never resolve
-            # to a run; close it instead of leaving the badge on Running.
-            updates.append((
-                """UPDATE chat_schedules SET last_status='interrupted', last_error='no run started', updated_at=?
-                   WHERE id=? AND last_status IN ('queued','running')
-                     AND (last_run_id IS NULL OR last_run_id='')""",
-                (now, row["sid"]),
-            ))
-    if updates:
+        run_id, status = row["last_run_id"], row["run_status"]
+        if status in RUN_TERMINAL:
+            err = _run_error(run_id)
+        elif status is None:
+            status, err = "interrupted", "run lost" if run_id else "no run started"
+        else:
+            continue
         with db.tx() as conn:
-            for sql, params in updates:
-                conn.execute(sql, params)
+            if run_id and _run_changed(conn, run_id, row["run_status"]):
+                continue
+            conn.execute(
+                """UPDATE chat_schedules SET last_status=?, last_error=?, updated_at=?
+                   WHERE id=? AND COALESCE(last_run_id,'')=? AND last_status IN ('queued','running')""",
+                (status, err, row["run_updated"] or now, row["sid"], run_id or ""),
+            )
+
+
+def _run_changed(conn, run_id, status):
+    # Continue may have reopened this run since the reconciliation scan.
+    current = conn.execute("SELECT status FROM chat_runs WHERE id=?" + db.for_update(conn), (run_id,)).fetchone()
+    return (current["status"] if current else None) != status
 
 
 def _trim_schedule_threads(user_id: int, schedule_id: int, *, keep_id: int, cap: int) -> None:
@@ -1027,8 +1065,9 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         # Runs under _START_LOCK, so this check and the recount cannot be
         # raced by another fire or a delete. A schedule deleted while this
         # fire was suspended (e.g. in pick) must not start its run.
-        if db.fetchone("SELECT 1 FROM chat_schedules WHERE id=?", (schedule["id"],)) is None:
-            return ("cancelled", "schedule deleted", False), None, None
+        current = get_schedule(user_id, schedule["id"])
+        if not current or not same_config(schedule, current):
+            return ("cancelled", "schedule changed or deleted", False), None, None
         # Recount after the awaited pick: other fires may have started runs
         # while this one was suspended there.
         if over_capacity():
@@ -1093,22 +1132,15 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
                     kind=kind, host_id=hid, project_id=pid, schedule_id=schedule["id"],
                 )
         thread_pk = reused or _thread_pk(thread)
-        db.execute("UPDATE chat_schedules SET thread_id=?, updated_at=? WHERE id=?", (thread_pk, db.now(), schedule["id"]))
         coding_override = schedule["target"] == "project" or bool(schedule["allow_coding"])
-        # Claim the fire as running before the run row is committed. From here
-        # on a crash must never let tick re-run this slot (the run may already
-        # exist and be resumed): recovery closes it as interrupted instead.
-        db.execute(
-            "UPDATE schedule_fires SET status='running', thread_id=? WHERE schedule_id=? AND slot_key=?",
-            (thread_pk, schedule["id"], fire["slot_key"]),
-        )
         try:
             result = chat_store.start_turn(
                 user_id, thread_pk, prompt, None, None,
                 model=schedule["model"], tools=schedule["tools"],
                 reasoning_effort=schedule["reasoning_effort"] or None,
                 auto_title=False, auto=True, scheduled=True, coding_override=coding_override,
-                schedule_id=schedule["id"], schedule_manual=slot.startswith("manual:"), schedule_slot=fire["slot_key"],
+                schedule_id=schedule["id"], schedule_manual=slot.startswith("manual:"), schedule_slot=slot,
+                schedule_snapshot=schedule, schedule_fire=fire,
             )
         except chats.ChatValidationError as exc:
             if exc.status_code == 409:
@@ -1154,8 +1186,8 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
             return
         if user and run_id:
             await chat_runs.start(chat_runs.internal_request(user_id), dict(user), run)
-        status = "running"
-        await finish(status, "", thread_pk, run_id, consume=consume_slot and not slot.startswith("manual:"))
+        # Admission committed the fire together with its run. A fast run may
+        # even have finished by now; never write 'running' over its result.
         return
     except ScheduleError as exc:
         status = "failed" if exc.status_code != 401 else "vault_locked"
@@ -1184,13 +1216,8 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         await finish(status, error, thread_pk, run_id, consume=True)
     except Exception:
         logger.exception("schedule fire failed")
-        if run_id:
-            # The run is committed and will still execute (resume_queued);
-            # sync_run_status records its real outcome, which a "failed" here
-            # would block (it only updates queued/running fires).
-            await finish("running", "", thread_pk, run_id, consume=consume_slot and not slot.startswith("manual:"))
-            return
-        await finish("failed", "internal error", thread_pk, run_id, consume=True)
+        if not run_id:
+            await finish("failed", "internal error", thread_pk, run_id, consume=True)
 
 
 def _thread_pk(thread) -> int | None:
@@ -1201,15 +1228,92 @@ def _thread_pk(thread) -> int | None:
     return int(row["id"]) if row else None
 
 
-# Config fields that decide the fire cadence. If one of these changed while a
-# fire was executing, the fire must not overwrite the editor's scheduling.
-_FINISH_CONFIG_FIELDS = ("recur_kind", "cron_expr", "every_seconds", "timezone", "once_at", "enabled", "paused",
-                         "ends_at", "max_fires")
+# updated_at also changes on run completion, and has only second precision.
+# Compare the actual configuration (including the continuity binding) instead.
+_CONFIG_FIELDS = ("name", "target", "project_id", "prompt", "variables", "model", "tools", "reasoning_effort",
+                  "allow_coding", "fresh_each_fire", "recur_kind", "cron_expr", "every_seconds", "timezone",
+                  "once_at", "enabled", "paused", "ends_at", "max_fires")
+
+
+def same_config(expected, current, *, bindings=True):
+    from . import task_watches
+
+    before, after = expected.get("watch") or {}, current.get("watch") or {}
+    fields = _CONFIG_FIELDS + (("thread_id", "next_fire_at") if bindings else ())
+    return (all(expected.get(k) == current.get(k) for k in fields)
+            and all(before.get(k) == after.get(k) for k in task_watches.SPEC_FIELDS + ("every_seconds", "cooldown_seconds"))
+            and (not expected.get("_claim") or expected["_claim"] == after.get("checking_at")))
+
+
+def _lock_schedule(conn, user_id, schedule_id):
+    row = conn.execute("SELECT * FROM chat_schedules WHERE id=? AND user_id=?" + db.for_update(conn),
+                       (schedule_id, user_id)).fetchone()
+    if not row:
+        return None
+    item = _row(row)
+    if item["recur_kind"] == "watch":
+        watch = conn.execute(
+            """SELECT host_id, command, cwd, rule AS condition, pattern, every_seconds, cooldown_seconds, checking_at
+               FROM task_watches WHERE schedule_id=?""" + db.for_update(conn), (schedule_id,),
+        ).fetchone()
+        item["watch"] = dict(watch) if watch else None
+    return item
+
+
+def admit_fire(conn, user_id, schedule_id, slot, manual, snapshot, fire, thread_id, run_id):
+    """Join the run's transaction: admit its exact claim and consume it once."""
+    current = _lock_schedule(conn, user_id, schedule_id)
+    if not current or (not manual and (not current["enabled"] or current["paused"])):
+        raise chats.ChatValidationError("schedule stopped or unavailable", 409)
+    if not slot:
+        return
+    if snapshot and not same_config(snapshot, current):
+        raise chats.ChatValidationError("schedule changed", 409)
+    if not manual:
+        if current["max_fires"] and current["fire_count"] >= current["max_fires"]:
+            raise chats.ChatValidationError("schedule exhausted", 409)
+        if slot.startswith("event:"):
+            if not snapshot or not snapshot.get("_claim") or (current["ends_at"] and iso_utc(utcnow()) > current["ends_at"]):
+                raise chats.ChatValidationError("watch no longer active", 409)
+            from . import task_watches
+
+            task_watches.record_result(conn, snapshot, fire["probe_result"], fired=True)
+        elif slot != current["next_fire_at"] or (current["ends_at"] and slot > current["ends_at"]):
+            raise chats.ChatValidationError("schedule slot changed", 409)
+    _record_fire(conn, current, fire or {"slot_key": slot}, "running", "", thread_id, run_id, consume=True, admit=True)
 
 
 def _finish_fire(schedule, fire, status, error, thread_id, run_id, *, consume: bool) -> tuple[str, str] | None:
     """Record a fire's outcome (blocking DB work). Returns (status, error)
     when the caller should send the skip alert, else None."""
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = _lock_schedule(conn, schedule["user_id"], schedule["id"])
+        if not current:
+            return None
+        if not same_config(schedule, current):
+            # The editor may have kept the due slot. Leave it retryable under
+            # the new settings, but never deliver or bind the old thread.
+            if fire["slot_key"] != current["next_fire_at"]:
+                conn.execute(
+                    """UPDATE schedule_fires SET status='cancelled', error='schedule changed', finished_at=?
+                       WHERE schedule_id=? AND slot_key=? AND run_id IS NULL AND status='queued'""",
+                    (db.now(), schedule["id"], fire["slot_key"]),
+                )
+            # A terminal report can outlive a cadence edit, but not a
+            # retarget, a new prompt, or a newer run's result.
+            if run_id and status in RUN_TERMINAL and all(
+                    schedule[k] == current[k] for k in ("target", "project_id", "prompt", "thread_id")):
+                conn.execute(
+                    """UPDATE chat_schedules SET last_status=?, last_error=?
+                       WHERE id=? AND (last_run_id IS NULL OR last_run_id=?)""",
+                    (status, sanitize_schedule_error(error), schedule["id"], run_id),
+                )
+            return None
+        return _record_fire(conn, current, fire, status, error, thread_id, run_id, consume=consume)
+
+
+def _record_fire(conn, schedule, fire, status, error, thread_id, run_id, *, consume, admit=False):
     now = db.now()
     err = sanitize_schedule_error(error)
     slot = fire["slot_key"]
@@ -1217,68 +1321,63 @@ def _finish_fire(schedule, fire, status, error, thread_id, run_id, *, consume: b
     event = slot.startswith("event:")
     if status == "skipped_capacity" and schedule["recur_kind"] == "once" and fire.get("status") == "vault_locked":
         status = "vault_locked"
-    with db.tx() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            """UPDATE schedule_fires SET status=?, error=?, thread_id=?, run_id=?, finished_at=?
-               WHERE schedule_id=? AND slot_key=?""",
-            (status, err, thread_id, run_id, now if status not in ("queued", "running") else None, schedule["id"], slot),
-        )
-        # Locking read: on MariaDB a plain SELECT is a snapshot that misses a
-        # PATCH committing meanwhile, and the UPDATE below would clobber it.
-        row = conn.execute("SELECT * FROM chat_schedules WHERE id=?" + db.for_update(conn),
-                           (schedule["id"],)).fetchone()
-        if row is None:
-            return None
-        # A fire that never started a run sends no run-done alert: say so,
-        # once per streak, or a task stays silently skipped.
-        alert = (status in ("failed", "vault_locked") and not run_id
-                 and (row["last_status"] or "") not in ("failed", "vault_locked"))
-        # `schedule` is the config captured when the fire was claimed. A PATCH
-        # committing mid-fire rewrites next_fire_at/enabled from the new config;
-        # advancing the cadence from the stale snapshot would clobber it, so
-        # only consume the slot while the config is unchanged (commit ordering
-        # alone cannot prevent that clobber).
-        config_same = all(row[k] == schedule.get(k) for k in _FINISH_CONFIG_FIELDS)
-        next_at = row["next_fire_at"]
-        enabled = row["enabled"]
-        if consume and not manual and not event and config_same:
-            if schedule["recur_kind"] == "once":
-                enabled = 0
-                next_at = None
-            else:
-                base = parse_iso_utc(slot) or utcnow()
-                if status == "skipped_catchup":
-                    # Skip every missed slot at once: stepping one period per
-                    # tick wrote a junk fire row for each slot of the outage.
-                    latest = max(base, utcnow())
-                    seconds = int(schedule.get("every_seconds") or 0)
-                    if schedule["recur_kind"] == "every" and seconds > 0:
-                        interval = timedelta(seconds=seconds)
-                        base += ((latest - base) // interval) * interval
-                    else:
-                        base = latest
-                nxt = _next_after(schedule, base)
-                next_at = iso_utc(nxt) if nxt else None
-        ends_at = row["ends_at"]
-        if next_at and ends_at and next_at > ends_at:
+    prior = conn.execute(
+        "SELECT run_id, status FROM schedule_fires WHERE schedule_id=? AND slot_key=?" + db.for_update(conn),
+        (schedule["id"], slot),
+    ).fetchone()
+    if admit and (not prior or prior["run_id"] or prior["status"] not in ("queued", "running")):
+        raise chats.ChatValidationError("schedule fire already resolved", 409)
+    if prior and prior["run_id"]:
+        # Even an exception returning from start_turn may follow a commit.
+        return None
+    conn.execute(
+        """UPDATE schedule_fires SET status=?, error=?, thread_id=?, run_id=?, finished_at=?
+           WHERE schedule_id=? AND slot_key=?""",
+        (status, err, thread_id, run_id, now if status not in ("queued", "running") else None, schedule["id"], slot),
+    )
+    # A fire that never started a run sends no run-done alert: say so,
+    # once per streak, or a task stays silently skipped.
+    alert = (status in ("failed", "vault_locked") and not run_id
+             and (schedule["last_status"] or "") not in ("failed", "vault_locked"))
+    next_at = schedule["next_fire_at"]
+    enabled = schedule["enabled"]
+    if consume and not manual and not event:
+        if schedule["recur_kind"] == "once":
+            enabled = 0
+            next_at = None
+        else:
+            base = parse_iso_utc(slot) or utcnow()
+            if status == "skipped_catchup":
+                # Skip every missed slot at once: stepping one period per
+                # tick wrote a junk fire row for each slot of the outage.
+                latest = max(base, utcnow())
+                seconds = int(schedule.get("every_seconds") or 0)
+                if schedule["recur_kind"] == "every" and seconds > 0:
+                    interval = timedelta(seconds=seconds)
+                    base += ((latest - base) // interval) * interval
+                else:
+                    base = latest
+            nxt = _next_after(schedule, base)
+            next_at = iso_utc(nxt) if nxt else None
+    ends_at = schedule["ends_at"]
+    if next_at and ends_at and next_at > ends_at:
+        enabled, next_at = 0, None
+    fire_count = int(schedule["fire_count"] or 0)
+    # Only automatic fires that started a run count toward max_fires.
+    if status == "running" and run_id and not manual:
+        fire_count += 1
+        if schedule["max_fires"] and fire_count >= int(schedule["max_fires"]):
             enabled, next_at = 0, None
-        fire_count = int(row["fire_count"] or 0)
-        # Only automatic fires that started a run count toward max_fires.
-        if status == "running" and run_id and not manual:
-            fire_count += 1
-            if row["max_fires"] and fire_count >= int(row["max_fires"]):
-                enabled, next_at = 0, None
-        conn.execute(
-            """UPDATE chat_schedules SET last_fire_at=?, last_status=?, last_error=?, last_run_id=?,
-                   next_fire_at=?, enabled=?, firing_at=?, thread_id=COALESCE(?, thread_id), fire_count=?,
-                   updated_at=?
-               WHERE id=?""",
-            # firing_at is the claim token of the scheduled fire only; a manual
-            # or watch fire never claims one and must not clear a concurrent claim's.
-            (now, status, err, run_id or "", next_at, 1 if enabled else 0,
-             row["firing_at"] if (manual or event) else None, thread_id, fire_count, now, schedule["id"]),
-        )
+    conn.execute(
+        """UPDATE chat_schedules SET last_fire_at=?, last_status=?, last_error=?, last_run_id=?,
+               next_fire_at=?, enabled=?, firing_at=?, thread_id=COALESCE(?, thread_id), fire_count=?,
+               updated_at=?
+           WHERE id=?""",
+        # firing_at is the claim token of the scheduled fire only; a manual
+        # or watch fire never claims one and must not clear a concurrent claim's.
+        (now, status, err, run_id or "", next_at, 1 if enabled else 0,
+         schedule["firing_at"] if (manual or event) else None, thread_id if run_id else None, fire_count, now, schedule["id"]),
+    )
     return (status, err) if alert else None
 
 
@@ -1377,7 +1476,8 @@ def _claim_due():
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, updated_at=?
-               WHERE enabled=1 AND ends_at IS NOT NULL AND ends_at <= ?""",
+               WHERE enabled=1 AND ends_at IS NOT NULL AND ends_at < ?
+                 AND (next_fire_at IS NULL OR next_fire_at > ends_at)""",
             (db.now(), iso_utc(now)),
         )
         while len(claimed) < 8:
@@ -1430,16 +1530,16 @@ def _claim_due():
                         if fire_d.get("status") == "skipped_capacity":
                             dropped.append(item)
                         if item.get("next_fire_at") == slot:
-                            if item["recur_kind"] == "once":
+                            nxt = _next_after(item, parse_iso_utc(slot) or now)
+                            if not nxt or (item["ends_at"] and iso_utc(nxt) > item["ends_at"]):
                                 conn.execute(
                                     "UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, firing_at=NULL WHERE id=?",
                                     (item["id"],),
                                 )
                             else:
-                                nxt = _next_after(item, parse_iso_utc(slot) or now)
                                 conn.execute(
                                     "UPDATE chat_schedules SET next_fire_at=?, firing_at=NULL WHERE id=?",
-                                    (iso_utc(nxt) if nxt else None, item["id"]),
+                                    (iso_utc(nxt), item["id"]),
                                 )
                         continue
                 else:
@@ -1495,10 +1595,10 @@ async def loop(app):
     while True:
         try:
             delay = await tick()
+            app.state.schedules_beat = asyncio.get_running_loop().time()
         except Exception:
             logger.exception("schedule tick failed")
             delay = 5.0
-        import asyncio
         await asyncio.sleep(max(0.5, min(delay, 5.0)))
 
 
@@ -1536,7 +1636,7 @@ async def run_now(user_id: int, token) -> dict:
     return await asyncio.to_thread(get_schedule, user_id, item["public_id"]) or item
 
 
-async def fire_event(item: dict, event: str, *, host_alias: str = "") -> bool:
+async def fire_event(item: dict, event: str, *, host_alias: str = "", probe_result=None) -> bool:
     """Start one watch-triggered run of item. True when a run started; a skip
     (capacity, overlap, vault, error) is False and the watch tries again on
     its next check."""
@@ -1551,12 +1651,12 @@ async def fire_event(item: dict, event: str, *, host_alias: str = "") -> bool:
         (item["id"], item["user_id"], slot, fire_id, db.now()),
     )
     fire = {"slot_key": slot, "fire_id": fire_id, "status": "queued", "run_id": None,
-            "event": event, "event_host": host_alias}
+            "event": event, "event_host": host_alias, "probe_result": probe_result}
     _inflight_enter(item["id"])
     try:
         await _fire(item, fire, consume_slot=False)
     finally:
         _inflight_exit(item["id"])
     row = await asyncio.to_thread(
-        db.fetchone, "SELECT status FROM schedule_fires WHERE schedule_id=? AND slot_key=?", (item["id"], slot))
-    return bool(row) and row["status"] in ("running", "completed")
+        db.fetchone, "SELECT run_id FROM schedule_fires WHERE schedule_id=? AND slot_key=?", (item["id"], slot))
+    return bool(row and row["run_id"])

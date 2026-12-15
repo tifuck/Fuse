@@ -1243,6 +1243,10 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             chat_recaps.activity(conn, row["user_id"], row["id"])
             # An edited transcript no longer ends on the question it had.
             chat_questions.clear(conn, row["user_id"], row["id"])
+            if row["kind"] == ASSISTANT_KIND:
+                from . import assistant_memory
+
+                assistant_memory.invalidate_edited(conn, row["user_id"], row["id"], stored_msgs, msgs)
             edited = True
     else:
         payload = row["messages"]
@@ -1326,6 +1330,29 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
     elif model is not None and new_model != row["model"] and not new_state:
         conn.execute("UPDATE chat_threads SET title_attempts=0,title_attempted_at='' WHERE id=?", (row["id"],))
     return msgs if messages is not None else None
+
+
+def live_jobs(conn, user_id: int, ids) -> bool:
+    """Current read: command jobs can outlive a run without changing the thread revision."""
+    return bool(ids and conn.execute(
+        f"SELECT 1 FROM command_jobs WHERE user_id=? AND thread_id IN ({','.join('?' * len(ids))})"
+        " AND status IN ('queued','running','cancelling') LIMIT 1" + db.for_update(conn),
+        (user_id, *ids),
+    ).fetchone())
+
+
+def forget_thread_images(conn, user_id: int, ids) -> None:
+    """Collect the keys before the thread delete cascades, evict only after commit."""
+    from . import chat_tx
+
+    shas = [r["sha"] for r in conn.execute(
+        f"SELECT sha FROM chat_images WHERE user_id=? AND thread_id IN ({','.join('?' * len(ids))})" + db.for_update(conn),
+        (user_id, *ids),
+    ).fetchall()]
+    if shas:
+        chat_tx.after_commit(lambda: chat_images.forget(user_id, shas))
+
+
 def forget_thread_rows(conn, user_id: int, ids) -> None:
     """What no foreign key removes with these threads: their command jobs
     (output included), composer drafts and events. Call after the thread.deleted
@@ -1353,14 +1380,16 @@ def forget_thread_rows(conn, user_id: int, ids) -> None:
         " AND type NOT IN ('thread.deleted','run.cancel_requested','agent.cancel_requested')",
         (user_id, *ids),
     )
+
+
 def delete_thread(user_id: int, thread_id, *, expected_revision=None, command_id=None,
-                  cancel_active: bool = True) -> bool:
+                  cancel_active: bool = True, archived_before: str = "", idle_before: str = "") -> bool:
     """Delete a thread and its runs. A stale ``expected_revision`` is a no-op
     (False), so background sweepers can skip a thread that moved under them
     instead of aborting. With ``cancel_active=False`` (retention sweeps) the
-    deletion refuses while any run is queued/running; interactive callers keep
-    the legacy behavior of cancelling those runs and deleting anyway."""
-    from . import chat_store as store, chat_tx
+    deletion refuses live work and scheduled chats. Only the mandatory idle
+    limit overrides a pin. Interactive callers still cancel and delete."""
+    from . import chat_store as store
 
     with store.transaction() as conn:
         fingerprint, previous = store.command(conn, user_id, command_id, ["delete", thread_id, expected_revision])
@@ -1369,7 +1398,17 @@ def delete_thread(user_id: int, thread_id, *, expected_revision=None, command_id
         pk = resolve_thread_pk(user_id, thread_id, conn)
         if pk is None:
             return False
-        row = conn.execute("SELECT revision, public_id, kind, project_id FROM chat_threads WHERE id=? AND user_id=?", (pk, user_id)).fetchone()
+        # All of this thread's runs first, through the same index walk as
+        # update_thread: locking only the active ones let a rename hold the
+        # thread's other runs that the DELETE below needs (deadlock).
+        runs = conn.execute("SELECT id, updated_at FROM chat_runs WHERE thread_id=?", (pk,)).fetchall()
+        active = conn.execute("SELECT id, message_id, status, parent_run_id FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')", (pk, user_id)).fetchall()
+        # Run, thread, then the event cursor, the order finalizers and thread writers use.
+        row = conn.execute(
+            "SELECT revision, public_id, kind, project_id, pinned, schedule_id, archived, archived_at,"
+            " active_at, updated_at, created_at FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
+            (pk, user_id),
+        ).fetchone()
         if row is None:
             return False
         if expected_revision is not None:
@@ -1377,28 +1416,23 @@ def delete_thread(user_id: int, thread_id, *, expected_revision=None, command_id
                 raise ChatValidationError("expected_revision must be a non-negative integer")
             if expected_revision != int(row["revision"]):
                 return False
-        public = str(row["public_id"]) if "public_id" in row.keys() and row["public_id"] else public_id_for(pk, conn)
-        # All of this thread's runs first, through the same index walk as
-        # update_thread: locking only the active ones let a rename hold the
-        # thread's other runs that the DELETE below needs (deadlock).
-        conn.execute("SELECT id FROM chat_runs WHERE thread_id=?", (pk,)).fetchall()
-        active = conn.execute("SELECT id, message_id, status, parent_run_id FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')", (pk, user_id)).fetchall()
-        # After the chat_runs read and before the cancel events: run, thread,
-        # then the event cursor, the order finalizers and thread writers use.
-        # Deleting the row after publishing took the thread after the cursor.
-        if expected_revision is not None:
-            try:
-                _lock_revision(conn, "chat_threads", "revision", row["revision"], "id=? AND user_id=?", (pk, user_id))
-            except ChatValidationError:
+        if not cancel_active:
+            if active or row["kind"] == ASSISTANT_KIND or row["schedule_id"] is not None or live_jobs(conn, user_id, [pk]):
                 return False
-        elif chat_tx.lock_thread_id(conn, pk, user_id) is None:
-            return False
-        if active and not cancel_active:
-            return False
+            if idle_before:
+                last = max(row["active_at"] or row["updated_at"], row["created_at"], *(r["updated_at"] for r in runs))
+                if not last or last >= idle_before:
+                    return False
+            else:
+                since = row["archived_at"] or row["updated_at"]
+                if row["pinned"] or (archived_before and (not row["archived"] or not since or since >= archived_before)):
+                    return False
+        public = row["public_id"] or public_id_for(pk, conn)
         for run in active:
             conn.execute("UPDATE chat_runs SET cancel_requested=1,updated_at=? WHERE id=?", (db.now(), run["id"]))
             kind = "agent.cancel_requested" if run["parent_run_id"] else "run.cancel_requested"
             store.event(conn, user_id, kind, pk, store._cancel_event_payload(run))
+        forget_thread_images(conn, user_id, [pk])
         conn.execute("DELETE FROM chat_runs WHERE thread_id=? AND user_id=?", (pk, user_id))
         conn.execute("DELETE FROM chat_threads WHERE id=? AND user_id=?", (pk, user_id))
         store.event(conn, user_id, "thread.deleted", pk, {"revision": row["revision"] + 1, "id": public})
@@ -1434,32 +1468,47 @@ def delete_thread(user_id: int, thread_id, *, expected_revision=None, command_id
     except Exception:
         logger.exception("Failed to cancel command jobs for deleted thread %s", pk)
     return True
+
+
 def delete_schedule_owned_thread(user_id: int, thread_id: int, *, keep_thread_id: int | None = None) -> bool:
-    """Delete one completed schedule-owned thread. Never deletes user chats."""
-    from . import chat_store as store
+    """Trim one completed schedule thread. Detaching a user's chat also frees a slot."""
+    from . import chat_drafts, chat_store as store
 
     tid = int(thread_id)
     if keep_thread_id is not None and tid == int(keep_thread_id):
         return False
     with store.transaction() as conn:
+        # Lock all runs before the thread, as in delete_thread. A background
+        # subagent can outlive its root turn.
+        runs = conn.execute("SELECT status FROM chat_runs WHERE thread_id=?", (tid,)).fetchall()
+        if any(r["status"] in ("queued", "running") for r in runs):
+            return False
         row = conn.execute(
-            """SELECT id, schedule_id, public_id, kind, project_id FROM chat_threads WHERE id=? AND user_id=?""",
-            (tid, user_id),
+            "SELECT schedule_id, public_id, kind, project_id, pinned, title_state, messages"
+            " FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn), (tid, user_id),
         ).fetchone()
         if row is None or row["schedule_id"] is None:
             return False
-        # Any live run blocks: a background subagent can outlive its root turn,
-        # and deleting its row would leave the worker executing for a thread
-        # that no longer exists.
-        active = conn.execute(
-            """SELECT 1 FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')""",
-            (tid, user_id),
-        ).fetchone()
-        if active:
-            return False
+        public = row["public_id"] or tid
+        # Schedule prompts and unattended wakes are automatic. A steer or
+        # follow-up is not; an unreadable history is never safe to discard.
+        messages = stored_messages(row["messages"])
+        continued = messages is None or any(m["role"] == "user" and not m.get("auto") for m in messages)
+        chat_drafts.lock_drafts(conn, user_id)
+        if (continued or row["pinned"] or row["title_state"] == "user"
+                or conn.execute("SELECT 1 FROM chat_drafts WHERE user_id=? AND draft_key=?" + db.for_update(conn),
+                                (user_id, str(public))).fetchone()
+                or conn.execute("SELECT 1 FROM chat_queue WHERE thread_id=? AND user_id=? LIMIT 1" + db.for_update(conn),
+                                (tid, user_id)).fetchone()
+                or live_jobs(conn, user_id, [tid])):
+            conn.execute("UPDATE chat_threads SET schedule_id=NULL, revision=revision+1 WHERE id=?", (tid,))
+            conn.execute("UPDATE chat_schedules SET thread_id=NULL WHERE id=? AND user_id=? AND thread_id=?",
+                         (row["schedule_id"], user_id, tid))
+            store.thread_event(conn, user_id, tid)
+            return True
+        forget_thread_images(conn, user_id, [tid])
         conn.execute("DELETE FROM chat_runs WHERE thread_id=? AND user_id=?", (tid, user_id))
         conn.execute("DELETE FROM chat_threads WHERE id=? AND user_id=? AND schedule_id IS NOT NULL", (tid, user_id))
-        public = str(row["public_id"]) if "public_id" in row.keys() and row["public_id"] else tid
         store.event(conn, user_id, "thread.deleted", tid, {"id": public})
         if row["kind"] == "project" and row["project_id"] is not None:
             from . import hosts

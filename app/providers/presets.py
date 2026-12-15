@@ -9,6 +9,7 @@ key for falls through to the rest of routing (an OpenRouter "openai/gpt-x").
 """
 from __future__ import annotations
 
+import importlib
 import re
 from dataclasses import dataclass, field
 from typing import Callable
@@ -70,8 +71,9 @@ class KeyedPreset:
     # key for the chat's usage badge; keyed.parse_balance reads its reply.
     balance: str = ""
     # The plan usage route (an absolute URL), read with the key for the chat's
-    # usage badge; keyed.parse_usage reads its reply.
-    usage: str = ""
+    # usage badge, the usage walk and the Plans page; keyed.parse_usage reads
+    # its reply. Or an async (key) -> (reading or None, error) that reads it.
+    usage: str | Callable = ""
     # A header that carries the chat's session id: OpenCode Go rejects a
     # request without one (it routes and caches by it).
     session_header: str = ""
@@ -156,4 +158,12 @@ PRESETS: tuple[KeyedPreset, ...] = (
                 key_url="https://featherless.ai/account/api-keys"),
     KeyedPreset("abliteration", "Abliteration", base_url="https://api.abliteration.ai/v1",
                 key_url="https://abliteration.ai/console"),
+    # Monthly plans of usage credit (app/sources/lyber.py). Lyber rejects
+    # fields a route does not advertise; none advertises parallel_tool_calls.
+    KeyedPreset("lyber", "Lyber", base_url="https://api.lyber.ai/v1", group="subscription",
+                strip=(*STRIP, "parallel_tool_calls"), balance="/credits",
+                usage=lambda key: importlib.import_module("app.sources.lyber").read_usage(key),
+                efforts=((r"^deepseek-", ("none", "low", "high", "xhigh", "max")), (r"^kimi-", ("none", "low", "high", "max")),
+                         (r"^qwen", ("none", "low", "high", "xhigh")), (r"^ling-", ("none", "high"))),
+                key_url="https://www.lyber.ai/dashboard/keys/"),
 )

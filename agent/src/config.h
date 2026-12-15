@@ -39,6 +39,7 @@ void profile_id(const char *token, char id[17]);
 /* Same server: urls equal after trimming one trailing "/". */
 int url_same(const char *a, const char *b);
 int load_config(const char *path);
+int prepare_user_dirs(const char *home);
 void default_config_path(char *dst, size_t cap, int system_wide);
 void ensure_home_env(void);
 void hostname_user(char *host, size_t hcap, char *user, size_t ucap);

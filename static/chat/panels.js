@@ -5,11 +5,6 @@ import { modalInert, returnFocus } from './overlays.js';
 
 let viewMenuState = false;
 
-// The chat whose AGENTS.md body the tab holds: an opened chat reads only
-// whether there is one (?meta=1); the Context sheet reads the body.
-let agentsBodyFor = "";
-// The newest read of it (or save): an older answer is not drawn.
-let agentsRead = 0;
 let memoryToggleSeq = 0;
 
 export function createPanels(ctx) {
@@ -253,61 +248,102 @@ export function createPanels(ctx) {
     paintCodeMenu();
   }
 
-    // The AGENTS.md tab: shown for a reachable project, edits kept until
-  // saved or another chat opens.
-    function renderAgentsTab(data) {
+  // A chat can move while the sheet is open. Drafts belong to a file, not
+  // just the chat; returning to its folder restores the unsaved edit.
+  const agentsDrafts = new Map();
+  let agentsRead = 0;
+  let agentsFor = "";
+  let agentsFile = null;
+  const savingFiles = new Set();
+
+  function projectKey() {
+    const project = sidebar.sessionProject();
+    return JSON.stringify([S.currentId, project?.host_id, project?.project_id, project?.remote_path]);
+  }
+
+  function syncProjectAgents() {
+    if (agentsFor !== projectKey()) return refreshProjectAgents();
+  }
+
+  function editProjectAgents() {
+    if (agentsFile) agentsDrafts.set(agentsFile.key, { content: S.agentsBody.value, version: agentsFile.version });
+  }
+
+  function renderAgentsTab(data) {
     if (!S.agentsTab) return;
-    const editable = Boolean(data && data.applicable && (data.state === "loaded" || data.state === "missing"));
-    if (S.agentsFor !== S.currentId) {
-      S.agentsDirty = false;
-      agentsBodyFor = "";
+    const binding = data?.binding;
+    const name = data?.name || "AGENTS.md";
+    const key = JSON.stringify([binding, name]);
+    const editable = Boolean(binding && data?.applicable && (data.state === "loaded" || data.state === "missing"));
+    if (!editable || agentsFile?.key !== key || agentsFile.id !== S.currentId) {
+      if (agentsFile && agentsDrafts.has(agentsFile.key) && agentsFile.id === S.currentId) {
+        picker.setHint("Unsaved instructions stayed with the previous file.", "warn");
+      }
+      agentsFile = null;
+      S.agentsBody.value = "";
     }
-    S.agentsFor = S.currentId;
     S.agentsTab.hidden = !editable;
+    if (editable && typeof data.body === "string") {
+      agentsFile ||= { id: S.currentId, binding, key };
+      const draft = agentsDrafts.get(key);
+      // A refresh must not rebase a dirty edit over a newer file.
+      agentsFile.version = draft?.version ?? data.version;
+      S.agentsBody.value = draft?.content ?? data.body;
+    }
+    // A metadata-only read never unlocks a different file.
+    const locked = Boolean(data?.truncated) || agentsFile?.version == null;
+    S.agentsBody.readOnly = locked;
+    S.agentsSave.disabled = locked || savingFiles.has(key);
     if (!editable) {
       if (S.contextTab === "agents") setContextTab("instructions");
       return;
     }
-    S.agentsTab.textContent = data.name || "AGENTS.md";
-    if (typeof data.body === "string") {
-      if (!S.agentsDirty) S.agentsBody.value = data.body;
-      agentsBodyFor = S.currentId;
-    } else if (agentsBodyFor !== S.currentId) S.agentsBody.value = "";
-    // Nothing to edit, or save over the file, until its body is here.
-    const locked = Boolean(data.truncated) || agentsBodyFor !== S.currentId;
-    S.agentsBody.readOnly = locked;
-    S.agentsSave.disabled = locked;
+    S.agentsTab.textContent = name;
     S.agentsStatus.textContent = data.truncated ? "Too long to edit here; open the file on the machine." : "";
     S.agentsStatus.classList.remove("is-ok");
   }
 
     async function saveProjectAgents() {
-    const id = S.currentId;
-    if (!id || !S.agentsBody || !net.requireLive()) return;
+    const file = agentsFile;
+    if (!file || !S.currentId || S.agentsSave.disabled || !net.requireLive()) return;
+    if (agentsFor !== projectKey()) return refreshProjectAgents();
+    const current = () => file === agentsFile && agentsFor === projectKey();
+    savingFiles.add(file.key);
     S.agentsSave.disabled = true;
     S.agentsStatus.textContent = "Saving…";
     S.agentsStatus.classList.remove("is-ok");
     const content = S.agentsBody.value;
     try {
-      const data = await net.api("/chat/threads/" + id + "/project-agents", {
+      const data = await net.api("/chat/threads/" + file.id + "/project-agents", {
         method: "PUT",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, binding: file.binding, version: file.version }),
       });
-      if (id !== S.currentId) return;
       // Typed while it saved: still unsaved, and kept in the box.
-      S.agentsDirty = S.agentsBody.value !== content;
+      const draft = agentsDrafts.get(file.key);
+      if (draft?.content === content) agentsDrafts.delete(file.key);
+      else if (draft && data.binding === file.binding) {
+        draft.version = data.version;
+        if (agentsFile?.key === file.key) agentsFile.version = draft.version;
+      }
+      if (!current()) return;
       agentsRead += 1;
       renderProjectAgents(data);
+      if (agentsDrafts.has(file.key)) {
+        S.agentsStatus.textContent = "New edits not saved.";
+        return;
+      }
       S.agentsStatus.textContent = "Saved. Applies from the next message.";
       S.agentsStatus.classList.add("is-ok");
     } catch (error) {
-      if (id === S.currentId) S.agentsStatus.textContent = "Not saved: " + ((error && error.message) || "error");
+      if (current()) S.agentsStatus.textContent = "Not saved: " + ((error && error.message) || "error");
     } finally {
-      if (id === S.currentId) S.agentsSave.disabled = S.agentsBody.readOnly;
+      savingFiles.delete(file.key);
+      if (agentsFile?.key === file.key) S.agentsSave.disabled = S.agentsBody.readOnly;
     }
   }
 
     function renderProjectAgents(data) {
+    agentsFor = projectKey();
     S.projectAgentsOk = Boolean(data && data.applicable && data.state === "loaded");
     renderAgentsTab(data);
     if (!S.memoryProject) {
@@ -337,16 +373,11 @@ export function createPanels(ctx) {
 
     async function refreshProjectAgents(isProject) {
     const id = S.currentId;
-    if (!id) {
-      renderProjectAgents(null);
-      return;
-    }
-    const project = isProject ?? sidebar.threadById(id)?.kind === "project";
-    if (!project) {
-      renderProjectAgents(null);
-      return;
-    }
     const read = ++agentsRead;
+    const target = projectKey();
+    const project = id && (isProject ?? sidebar.threadById(id)?.kind === "project");
+    if (!project || target !== agentsFor) renderProjectAgents(null);
+    if (!project) return;
     let data;
     try {
       // The body only for the open sheet; opening it reads again.
@@ -355,7 +386,7 @@ export function createPanels(ctx) {
       data = { applicable: true, state: "error", reason: "" };
     }
     // Another chat opened meanwhile renders its own state.
-    if (id === S.currentId && read === agentsRead) renderProjectAgents(data);
+    if (target === projectKey() && read === agentsRead) renderProjectAgents(data);
   }
 
     function queueMemorySave() {
@@ -641,6 +672,9 @@ export function createPanels(ctx) {
     get codeMenuEl() { return codeMenuEl; },
     openLightbox,
     queueMemorySave,
+    editProjectAgents,
+    hasAgentsDrafts: () => agentsDrafts.size > 0,
+    syncProjectAgents,
     refreshProjectAgents,
     renderProjectAgents,
     saveProjectAgents,

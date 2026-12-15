@@ -305,8 +305,11 @@ It asks its questions first, then runs eight steps:
 </details>
 
 Flags: `-y` (no prompts), `--domain NAME`, `--no-caddy`, `--no-service`,
-`--database-url URL`, `--help`. Re-running it is safe: existing config, certs
-and tables are kept. To add a domain later, re-run it with `--domain`.
+`--database-url URL`, `--help`. Re-running it keeps existing config, certs
+and tables. To add a domain or retry an interrupted setup, re-run with the
+same `--domain` (and `--docker` if applicable). Both installers check the
+local `/v1/health` for up to two minutes after starting Fuse. This does not
+verify public DNS, the proxy or certificate issuance.
 
 <details>
 <summary><b>Bring your own database</b></summary>
@@ -336,6 +339,7 @@ innodb_flush_log_at_trx_commit = 2
 innodb_buffer_pool_size = 1G
 innodb_log_file_size = 512M
 innodb_log_buffer_size = 64M
+max_allowed_packet = 256M
 ```
 
 | Setting | Default | Why |
@@ -343,6 +347,11 @@ innodb_log_buffer_size = 64M
 | `innodb_flush_log_at_trx_commit` | `1` | `1` syncs the disk on every commit, and a live chat commits several times a second. `2` syncs once a second instead: commits measured 17 ms → 0.06 ms on slow-sync storage. An OS crash or power loss can lose up to the last second of commits; a MariaDB crash loses nothing. Keep `1` if you cannot accept that. |
 | `innodb_buffer_pool_size` | `128M` | The cache for table data. Chat transcripts outgrow the default quickly; use about a quarter of the RAM when MariaDB shares the host with Fuse. |
 | `innodb_log_file_size`, `innodb_log_buffer_size` | `96M`, `16M` | Room for the multi-megabyte transcript rows a run rewrites. |
+| `max_allowed_packet` | `16M` | A large transcript, attachment or escaped INSERT can exceed 16 MiB. Use at least 256 MiB to avoid dropped connections. |
+
+On existing installations the installer leaves MariaDB's configuration alone.
+Check `SELECT @@max_allowed_packet;` on a new connection after changing it
+(256 MiB = 268435456 bytes). Compose applies the new setting when recreating `db`.
 
 </details>
 
@@ -375,8 +384,24 @@ connector machines keep working.
 
 ### Updating
 
-- Bare metal: `git pull && ./venv/bin/pip install -r requirements.txt && sudo systemctl restart fuse`
 - Docker: `git pull && docker compose up -d --build`
+- Bare metal: rebuild the connectors you serve before restarting (for a user
+  service use `systemctl --user restart fuse`):
+
+  ```bash
+  set -e
+  git pull --ff-only
+  ./venv/bin/pip install -r requirements.txt
+  make -C agent                 # Linux on the build host's architecture
+  make -C agent windows         # Windows and macOS; omit only if unused
+  sudo systemctl restart fuse
+  ```
+
+  The Windows and macOS builds need Go 1.25+. For Linux arm64 cross-builds
+  see [Connector releases](docs/development.md#connector-releases). Serve
+  `agent/dist/<version>/` from the current build: old flat binaries and builds
+  for other versions are not published, including on the first update. Rebuild
+  even if `agent/VERSION` hasn't changed.
 
 Fuse upgrades its database when it starts, before it serves anything: no
 migrations to run by hand, from any earlier release (MariaDB 10.5 or newer).
@@ -385,6 +410,51 @@ for a while stops the start with a message saying so; set
 `FUSE_ALLOW_BLOCKING_DDL=1` for that one start to let it run (expect a longer
 start). `./venv/bin/python -m scripts.upgrade_db --plan` shows what the next
 start would change, without changing anything.
+
+### Backups and restore
+
+Run `./backup-db.sh` on bare metal (requires `mariadb-dump`) or
+`./backup-db.sh --docker` with the Compose database running. The latter runs
+in a disposable Fuse container, not the host's Python environment (if upgrading
+from an image without `mariadb-dump`, run `docker compose build fuse` first). Both write
+an online SQL dump and its `.sha256` file to `backups/` on the host. Set
+`FUSE_BACKUP_DIR` for a different directory or `FUSE_BACKUP_RETAIN_DB` for a
+different number of dumps (default 14). Use a separate directory per database;
+overlapping backups there fail rather than prune each other's files.
+
+Keep encrypted off-host copies of the pair, `.env` (especially `APP_SECRET`),
+`config.env` if present and `data/vapid.json` if generated. With Docker, copy
+that file out with `docker compose cp fuse:/app/data/vapid.json backups/vapid.json`.
+Never commit or put backups in a Docker build context outside the excluded
+`backups/` directory.
+
+**Docker restore:** use a fresh checkout of the matching version and a new
+Compose project with empty volumes. Restore the saved settings and secrets
+first. Stop the original Fuse instance before bringing up its replacement;
+never run two copies against the same upstream accounts. In Bash, set `dump`
+to the filename (without `backups/`) of a trusted backup:
+
+```bash
+set -euo pipefail
+(cd backups && sha256sum -c -- "${dump}.sha256" && gzip -t -- "$dump")
+docker compose up -d --wait db
+gzip -dc -- "backups/$dump" | docker compose exec -T db sh -eu -c '
+  export MYSQL_PWD="$MARIADB_PASSWORD"
+  count=$(mariadb -u "$MARIADB_USER" "$MARIADB_DATABASE" -Nse "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()")
+  [ "$count" = 0 ] || { echo "Refusing to restore over existing tables" >&2; exit 1; }
+  exec mariadb --max-allowed-packet=1G -u "$MARIADB_USER" "$MARIADB_DATABASE"'
+if [ -f backups/vapid.json ]; then
+  docker compose build fuse volumes-owner
+  docker compose run --rm --no-deps -T volumes-owner
+  docker compose run --rm --no-deps -T fuse sh -c 'umask 077; cat > data/vapid.json' < backups/vapid.json
+fi
+docker compose up -d --build
+```
+
+If import fails, leave Fuse stopped. Retry with fresh volumes, not a partial
+restore. On bare metal, verify the pair the same way, then pipe the decompressed
+SQL to `mariadb --max-allowed-packet=1G` with an empty target database and a
+private client option file. Restore the matching settings and keys before startup.
 
 ---
 
@@ -406,9 +476,8 @@ ones:
 | `GITHUB_TOKEN` | `.env` | Optional, raises the GitHub rate limit for skill installs |
 
 > [!IMPORTANT]
-> Back up the database with `./backup-db.sh`. Keep `.env`, `config.env` and
-> `data/vapid.json` too (or set `VAPID_PRIVATE_KEY`/`VAPID_PUBLIC_KEY` in
-> `.env`): regenerating the VAPID keys breaks existing push subscriptions.
+> [Back up the database, settings and keys](#backups-and-restore) before updating.
+> Regenerating VAPID keys breaks existing push subscriptions.
 
 ## Development
 

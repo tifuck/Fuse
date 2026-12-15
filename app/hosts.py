@@ -677,7 +677,7 @@ def patch_project(user_id: int, host_id: int, project_id: int, raw: dict) -> dic
     # one wakes other tabs and moves the watermarks after commit.
     with store.transaction() as conn:
         if "archived" in raw or raw.get("host_id") is not None:
-            _lock_project_sessions(conn, user_id, project_id)
+            _lock_project_sessions(conn, user_id, project_id, lock_runs=raw.get("host_id") is not None)
         # Row-locked: the archive decision below compares against this read,
         # and a retention sweep may archive the project concurrently.
         row = conn.execute(
@@ -749,7 +749,7 @@ def patch_project(user_id: int, host_id: int, project_id: int, raw: dict) -> dic
         return _project_view(row)
 
 
-def _lock_project_sessions(conn, user_id: int, project_id: int) -> None:
+def _lock_project_sessions(conn, user_id: int, project_id: int, *, lock_runs: bool = False) -> list[int]:
     """Lock a project's session rows by primary key, in id order, before its
     project row. A finishing run locks its run, then its thread, then (the
     thread event) the project: holding the project while waiting on a
@@ -759,10 +759,13 @@ def _lock_project_sessions(conn, user_id: int, project_id: int) -> None:
         "SELECT id FROM chat_threads WHERE user_id=? AND project_id=?", (user_id, project_id)
     ).fetchall()]
     if ids:
+        if lock_runs:
+            conn.execute(f"SELECT id FROM chat_runs WHERE thread_id IN ({','.join('?' * len(ids))})", ids).fetchall()
         conn.execute(
             f"SELECT id FROM chat_threads WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id" + db.for_update(conn),
             ids,
         ).fetchall()
+    return ids
 
 
 def projects_changed(conn, user_id: int) -> None:
@@ -885,7 +888,8 @@ def project_logo(user_id: int, project_id: int):
 
 
 def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str = "delete",
-                   cancel_active: bool = True, archived_before: str | None = None) -> bool:
+                   cancel_active: bool = True, archived_before: str | None = None,
+                   expected_sessions: dict[int, int] | None = None) -> bool:
     """Forget a project (the folder on the machine is never touched).
 
     sessions="delete" removes its chats too; "keep" turns them into plain
@@ -894,29 +898,40 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
     archived since before that time and each session is still archived; a
     restore at any point stops the deletion (HostError 409) with nothing
     deleted."""
-    from . import chat_store as store
+    from . import chat_store as store, chat_threads
 
     if sessions not in ("delete", "keep"):
         raise HostError("sessions must be delete or keep")
-    if sessions == "delete" and archived_before is not None:
-        return _delete_archived_project(user_id, host_id, project_id, archived_before)
     # One transaction per mode: a failure part-way used to leave some
     # sessions deleted (or detached) while the project survived.
     active = []
-    ids: list[int] = []
     with store.transaction() as conn:
-        row = conn.execute(
-            "SELECT id FROM user_projects WHERE id=? AND user_id=? AND host_id=?",
+        # A move locks the sessions before the project. Verify the host under
+        # that same lock, before detaching, deleting or cancelling anything.
+        ids = _lock_project_sessions(conn, user_id, project_id, lock_runs=sessions == "delete")
+        project = conn.execute(
+            "SELECT archived, archived_at, updated_at, created_at FROM user_projects"
+            " WHERE id=? AND user_id=? AND host_id=?" + db.for_update(conn),
             (project_id, user_id, host_id),
         ).fetchone()
-        if row is None:
+        if project is None:
             return False
+        threads = conn.execute(
+            "SELECT id, revision, public_id, archived, pinned, schedule_id FROM chat_threads"
+            " WHERE user_id=? AND project_id=? AND kind='project'" + db.for_update(conn),
+            (user_id, project_id),
+        ).fetchall()
+        # Session membership can change while the run and thread locks wait.
+        current = {int(t["id"]): int(t["revision"]) for t in threads}
+        if set(ids) != current.keys() or (expected_sessions is not None and expected_sessions != current):
+            raise HostError("project sessions changed; nothing was deleted", 409)
+        if archived_before is not None:
+            since = project["archived_at"] or project["updated_at"] or project["created_at"]
+            if not project["archived"] or not since or since >= archived_before:
+                raise HostError("project was restored; nothing was deleted", 409)
+            if any(not t["archived"] or t["pinned"] or t["schedule_id"] is not None for t in threads):
+                raise HostError("project has a protected session; nothing was deleted", 409)
         if sessions == "delete":
-            threads = conn.execute(
-                "SELECT id, revision, public_id FROM chat_threads WHERE user_id=? AND project_id=? AND kind='project'",
-                (user_id, project_id),
-            ).fetchall()
-            ids = [int(t["id"]) for t in threads]
             if ids:
                 active = conn.execute(
                     "SELECT id, thread_id, parent_run_id, message_id, status FROM chat_runs"
@@ -924,18 +939,15 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
                     + ",".join("?" for _ in ids) + ")",
                     (user_id, *ids),
                 ).fetchall()
-            if active and not cancel_active:
+            if (archived_before is not None or not cancel_active) and (active or chat_threads.live_jobs(conn, user_id, ids)):
                 raise HostError("project has a running session; nothing was deleted", 409)
-            # Same order as delete_thread: runs before threads.
             for run in active:
                 conn.execute("UPDATE chat_runs SET cancel_requested=1,updated_at=? WHERE id=?", (db.now(), run["id"]))
                 kind = "agent.cancel_requested" if run["parent_run_id"] else "run.cancel_requested"
                 store.event(conn, user_id, kind, run["thread_id"], store._cancel_event_payload(run))
             _delete_threads(conn, user_id, threads)
         else:
-            kept = [int(r["id"]) for r in conn.execute(
-                "SELECT id FROM chat_threads WHERE user_id=? AND project_id=?", (user_id, project_id)
-            ).fetchall()]
+            kept, ids = ids, []
             if kept:
                 conn.execute(
                     f"""UPDATE chat_threads SET kind='chat', host_id=NULL, project_id=NULL, archived_by_project=0,
@@ -944,28 +956,13 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
                 )
             for tid in kept:
                 store.thread_event(conn, user_id, tid)
-        if archived_before is not None:
-            project = conn.execute(
-                "SELECT archived, archived_at, updated_at, created_at FROM user_projects"
-                " WHERE id=? AND user_id=? AND host_id=?" + db.for_update(conn),
-                (project_id, user_id, host_id),
-            ).fetchone()
-            since = (project["archived_at"] or project["updated_at"] or project["created_at"]) if project else ""
-            if project is None or not project["archived"] or not since or since >= archived_before:
-                raise HostError("project was restored; nothing was deleted", 409)
-        # A session attached since the read above must not outlive the
-        # project row it points at; raising rolls the whole delete back.
-        live = conn.execute(
-            "SELECT 1 FROM chat_threads WHERE user_id=? AND project_id=? AND kind='project' LIMIT 1",
-            (user_id, project_id),
-        ).fetchone()
-        if live is not None:
-            raise HostError("project still has sessions; nothing was deleted", 409)
         _pause_schedules(conn, user_id, "?", (project_id,))
         result = conn.execute(
             "DELETE FROM user_projects WHERE id=? AND user_id=? AND host_id=?",
             (project_id, user_id, host_id),
         )
+        if not result.rowcount:
+            raise HostError("project not found", 404)
         projects_changed(conn, user_id)
     # Wake live workers after the commit, as delete_thread does.
     from . import chat_runs, command_jobs
@@ -979,7 +976,7 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
             command_jobs.cancel_thread(user_id, tid)
         except Exception:
             logger.exception("Could not cancel command jobs of deleted thread %s", tid)
-    return result.rowcount > 0
+    return True
 
 
 def _pause_schedules(conn, user_id: int, projects_sql: str, args: tuple) -> None:
@@ -995,66 +992,19 @@ def _delete_threads(conn, user_id: int, threads) -> None:
     """Delete a project's sessions (runs before threads, as delete_thread
     does) in two statements, then one thread.deleted event each."""
     from . import chat_store as store
-    from .chat_threads import forget_thread_rows, public_id_for
+    from .chat_threads import forget_thread_images, forget_thread_rows, public_id_for
 
     if not threads:
         return
     marks = ",".join("?" * len(threads))
     ids = [int(t["id"]) for t in threads]
+    forget_thread_images(conn, user_id, ids)
     conn.execute(f"DELETE FROM chat_runs WHERE user_id=? AND thread_id IN ({marks})", (user_id, *ids))
     conn.execute(f"DELETE FROM chat_threads WHERE user_id=? AND id IN ({marks})", (user_id, *ids))
     for t in threads:
         store.event(conn, user_id, "thread.deleted", t["id"],
                     {"revision": int(t["revision"]) + 1, "id": t["public_id"] or public_id_for(t["id"], conn)})
     forget_thread_rows(conn, user_id, ids)
-
-
-def _delete_archived_project(user_id: int, host_id: int, project_id: int, archived_before: str) -> bool:
-    """Retention: delete an archived project with its archived sessions in
-    one transaction. Deleting session by session let a restore racing the
-    sweep stop it halfway, with the deleted sessions gone for good."""
-    from . import chat_store as store
-
-    with store.transaction() as conn:
-        project = conn.execute(
-            "SELECT archived, archived_at, updated_at, created_at FROM user_projects"
-            " WHERE id=? AND user_id=? AND host_id=?" + db.for_update(conn),
-            (project_id, user_id, host_id),
-        ).fetchone()
-        if project is None:
-            return False
-        since = project["archived_at"] or project["updated_at"] or project["created_at"]
-        if not project["archived"] or not since or since >= archived_before:
-            raise HostError("project was restored; nothing was deleted", 409)
-        threads = conn.execute(
-            "SELECT id, archived, revision, public_id FROM chat_threads WHERE user_id=? AND project_id=? AND kind='project'"
-            + db.for_update(conn),
-            (user_id, project_id),
-        ).fetchall()
-        if any(not t["archived"] for t in threads):
-            raise HostError("project still has sessions; nothing was deleted", 409)
-        ids = [int(t["id"]) for t in threads]
-        if ids and conn.execute(
-            "SELECT 1 FROM chat_runs WHERE user_id=? AND status IN ('queued','running') AND thread_id IN ("
-            + ",".join("?" for _ in ids) + ") LIMIT 1",
-            (user_id, *ids),
-        ).fetchone():
-            raise HostError("project has a running session; nothing was deleted", 409)
-        _delete_threads(conn, user_id, threads)
-        _pause_schedules(conn, user_id, "?", (project_id,))
-        result = conn.execute(
-            "DELETE FROM user_projects WHERE id=? AND user_id=? AND host_id=?",
-            (project_id, user_id, host_id),
-        )
-        projects_changed(conn, user_id)
-    from . import command_jobs
-
-    for tid in ids:
-        try:
-            command_jobs.cancel_thread(user_id, tid)
-        except Exception:
-            logger.exception("Could not cancel command jobs of deleted thread %s", tid)
-    return result.rowcount > 0
 
 
 def secret_plain(user_id: int, host_id: int) -> tuple[str, str, dict]:

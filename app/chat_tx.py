@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import threading
 
 from . import db
-from .database_errors import IntegrityError
+from .database_errors import IntegrityError, PacketTooLarge
 
 
 ACTIVE = ("queued", "running")
@@ -95,6 +95,10 @@ def transaction(*, immediate=True):
         with db.tx() as conn:
             conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
             yield conn
+    except PacketTooLarge as exc:
+        from .chat_schema import ChatValidationError
+
+        raise ChatValidationError(str(exc), 413) from exc
     finally:
         _writes.users = None
         _writes.threads = None

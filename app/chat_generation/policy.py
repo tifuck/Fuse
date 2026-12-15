@@ -11,7 +11,10 @@ from __future__ import annotations
 import re
 import time
 
+import regex
+
 from .. import provider_errors
+from ..proxy import failed_finish
 
 
 _TOOLS_UNSUPPORTED = re.compile(
@@ -76,7 +79,7 @@ _RESUMABLE_MESSAGE = re.compile(
 # One sentence, then only retry boilerplate: a longer reply that opens
 # with "The server was overloaded" is a report, not a failure.
 _ERROR_TAIL = r"[^.!?\n]{0,80}[.!?]?(?:\s*(?:please try again|sorry about that|you can retry)[^.!?\n]{0,80}[.!?]?)*"
-_PROVIDER_CONTENT_ERROR = re.compile(
+_PROVIDER_CONTENT_ERROR = regex.compile(
     r"^\s*(?:error:\s*)?(?:"
     r"our servers? are currently overloaded\.?(?:\s*please try again later\.?)?"
     r"|the (?:server|engine|service) (?:is|was|had) (?:currently )?(?:overloaded|busy|unavailable|an error)" + _ERROR_TAIL +
@@ -85,7 +88,7 @@ _PROVIDER_CONTENT_ERROR = re.compile(
     r"|server(?:s)? (?:are|is) (?:busy|at capacity)" + _ERROR_TAIL +
     r"|overloaded\.?\s*please try again later\.?"
     r")\s*$",
-    re.I,
+    regex.I,
 )
 
 
@@ -212,12 +215,16 @@ def _error_code_and_message(raw) -> tuple[int, str]:
     return (code if isinstance(code, int) else 0), msg or ""
 
 
-def _provider_error_content(text: str) -> bool:
-    """True when assistant text is a short provider-failure sentence, not a report."""
-    t = (text or "").strip()
-    if not t or len(t) > 400:
+def _provider_error_content(text: str, *, partial: bool = False) -> bool:
+    """A short provider-failure sentence, or a possible prefix while streaming."""
+    if partial and len(text) > 400:
         return False
-    return bool(_PROVIDER_CONTENT_ERROR.match(t))
+    t = (text or "").strip()
+    if not t:
+        return bool(partial and text)
+    if len(t) > 400:
+        return False
+    return bool(_PROVIDER_CONTENT_ERROR.match(t, partial=partial))
 
 
 def _header_retry_after(headers) -> float:
@@ -269,16 +276,14 @@ def _promote_provider_content_error(summary: dict) -> dict:
     """Treat a 200 that is only an overload sentence as a failed round."""
     if not isinstance(summary, dict) or summary.get("error"):
         return summary
-    if summary.get("calls"):
-        return summary
     content = str(summary.get("content") or "")
-    finish = str(summary.get("finish") or "").lower()
-    if finish == "content_filter" and not content.strip():
+    finish = str(summary.get("finish") or "").strip().lower()
+    if finish == "content_filter" and (summary.get("calls") or not content.strip()):
         # A refusal with nothing said: name it instead of an empty reply.
         summary = dict(summary)
         summary["error"] = _error_obj(403, {"error": {"message": "Output blocked by the provider's content filter."}})
         return summary
-    if finish in ("error", "network_error") or _provider_error_content(content):
+    if failed_finish(finish) or (not summary.get("calls") and _provider_error_content(content)):
         msg = content.strip() or "upstream error"
         summary = dict(summary)
         summary["error"] = _error_obj(503, {"error": {"message": msg}})

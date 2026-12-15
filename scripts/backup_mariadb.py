@@ -1,8 +1,10 @@
 """Consistent MariaDB backup; credentials never appear in process arguments."""
+import fcntl
 import gzip
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,7 +37,33 @@ def sweep_partials(root: Path, now: float | None = None) -> None:
 def backup(directory):
     root = Path(directory)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    retain = max(1, int(os.environ.get("FUSE_BACKUP_RETAIN_DB", "14")))
+    dir_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # One writer per destination, including the sweep and retention pass.
+        try:
+            fcntl.flock(dir_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(f"another backup is writing to {root}") from exc
+        target = _dump(root)
+        os.fsync(dir_fd)
+        # Timestamps in old filenames have only second precision and UUIDs
+        # sort randomly. Never prune the dump we just completed, even on clock rollback.
+        previous = [p for p in root.glob("fuse-mariadb-*.sql.gz") if p != target and not p.is_symlink() and p.is_file()
+                    and re.fullmatch(r"fuse-mariadb-\d{8}T\d{6}(?:\.\d{6})?Z-[0-9a-f]{32}\.sql\.gz", p.name)]
+        previous.sort(key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
+        for old in previous[retain - 1:]:
+            old.unlink(missing_ok=True)
+            old.with_suffix(old.suffix + ".sha256").unlink(missing_ok=True)
+        sweep_partials(root)
+    finally:
+        os.close(dir_fd)
+    print(target)
+    return target
+
+
+def _dump(root):
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     target = root / f"fuse-mariadb-{stamp}-{uuid4().hex}.sql.gz"
     partial = target.with_suffix(".partial")
     parsed = urlsplit(settings.database_url)
@@ -85,12 +113,21 @@ def backup(directory):
                 raise RuntimeError(f"MariaDB dump stalled: no output for {STALL_SECONDS} s, killed")
             if status:
                 raise RuntimeError("MariaDB dump failed: " + b"".join(stderr_buf).decode(errors="replace"))
-            partial.rename(target)
-            dir_fd = os.open(root, os.O_RDONLY)
+            with partial.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            # The final dump name is the commit point: its checksum is ready first.
+            sidecar = target.with_suffix(target.suffix + ".sha256")
+            checksum = sidecar.open("x")
             try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
+                with checksum:
+                    checksum.write(f"{digest}  {target.name}\n")
+                    checksum.flush()
+                    os.fsync(checksum.fileno())
+                partial.rename(target)
+            except BaseException:
+                if not target.exists():
+                    sidecar.unlink(missing_ok=True)
+                raise
         finally:
             done.set()
             if proc.poll() is None:
@@ -98,15 +135,6 @@ def backup(directory):
                 proc.wait()
             if created:
                 partial.unlink(missing_ok=True)
-    with target.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    target.with_suffix(target.suffix + ".sha256").write_text(f"{digest}  {target.name}\n")
-    retain = max(1, int(os.environ.get("FUSE_BACKUP_RETAIN_DB", "14")))
-    for old in sorted(root.glob("fuse-mariadb-*.sql.gz"), reverse=True)[retain:]:
-        old.unlink(missing_ok=True)
-        old.with_suffix(old.suffix + ".sha256").unlink(missing_ok=True)
-    sweep_partials(root)
-    print(target)
     return target
 
 

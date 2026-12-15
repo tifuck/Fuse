@@ -169,16 +169,18 @@ def build_card(item: dict, raw: dict, *, proposal_id: str, status: str = "pendin
         "kind": "task_save",
         "status": status,
         "name": item["name"][:80],
-        "when": when[:200],
-        "target": target[:120],
+        "when": when[:2500],
+        "target": target,
         "model": item["model"][:200],
         "prompt": item["prompt"],
-        "allow_coding": bool(item["allow_coding"]),
+        "allow_coding": item["target"] == "project" or bool(item["allow_coding"]),
         "next_fires": schedules.preview_fires(item)[:5],
         "watch_host": (watch.get("host_alias") or "")[:80],
         "watch_command": watch.get("command") or "",
+        "watch_cwd": watch.get("cwd") or "",
+        "watch_cooldown": int(watch.get("cooldown_seconds") or 0),
         "watch_rule": (schedules._rule_words(watch) + f", checked every {schedules.span_label(watch['every_seconds'])}"
-                       if watch else "")[:200],
+                       if watch else "")[:2200],
         "schedule_id": "",
         "error": "",
     }
@@ -227,21 +229,25 @@ def get(user_id: int, proposal_id: str) -> dict | None:
             "status": row["status"]}
 
 
-def _finish(user_id: int, prop: dict, proposal_id: str, status: str, *, schedule_id: str = "", error: str = "") -> dict:
+def _finish(conn, user_id: int, prop: dict, proposal_id: str, status: str, *, schedule_id: str = "", error: str = "") -> dict:
     from .skill_proposals import _patch_permission
 
-    db.execute(
-        "UPDATE task_proposals SET status=?, schedule_id=?, error=?, resolved_at=? WHERE id=? AND user_id=?",
+    done = conn.execute(
+        """UPDATE task_proposals SET status=?, schedule_id=?, error=?, resolved_at=?
+           WHERE id=? AND user_id=? AND status='pending'""",
         (status, schedule_id, error[:400], db.now(), proposal_id, user_id),
-    )
+    ).rowcount
+    if not done:
+        raise ScheduleError("task draft is not pending")
     _patch_permission(user_id, prop["thread_id"], proposal_id, status,
-                      {"schedule_id": schedule_id, "error": error[:400]})
+                      {"schedule_id": schedule_id, "error": error[:400]}, conn)
     card = dict(prop["card"])
     card.update(status=status, schedule_id=schedule_id, error=error[:400])
     return card
 
 
 def confirm(user_id: int, proposal_id: str) -> dict:
+    from . import chat_store
     from .skill_proposals import _creating_agent
 
     prop = get(user_id, proposal_id)
@@ -252,40 +258,25 @@ def confirm(user_id: int, proposal_id: str) -> dict:
     creating = _creating_agent(prop["run_id"])
     if creating.get("auto") or creating.get("scheduled"):
         raise ScheduleError("cannot confirm a draft from an automated turn")
-    with db.tx() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        claimed = conn.execute(
-            "UPDATE task_proposals SET status='resolving', resolved_at=? WHERE id=? AND user_id=? AND status='pending'",
-            (db.now(), proposal_id, user_id),
-        ).rowcount
-    if not claimed:
-        raise ScheduleError("task draft is not pending")
+    # Schedule, resolution and chat card are inseparable. A lost commit ACK
+    # cannot reopen the draft; a concurrent reject rolls back the insert.
     try:
-        created = schedules.create_schedule(user_id, prop["spec"])
+        with chat_store.transaction() as conn:
+            created = schedules.create_schedule(user_id, prop["spec"], conn)
+            return _finish(conn, user_id, prop, proposal_id, "saved", schedule_id=created["public_id"])
     except (ScheduleError, cron.CronError) as exc:
-        detail = getattr(exc, "detail", None) or str(exc)
         if getattr(exc, "status_code", 400) == 429:
-            db.execute("UPDATE task_proposals SET status='pending', resolved_at=NULL WHERE id=? AND user_id=?",
-                       (proposal_id, user_id))
             raise
-        return _finish(user_id, prop, proposal_id, "error", error=detail)
-    except Exception:
-        db.execute("UPDATE task_proposals SET status='pending', resolved_at=NULL "
-                   "WHERE id=? AND user_id=? AND status='resolving'", (proposal_id, user_id))
-        raise
-    return _finish(user_id, prop, proposal_id, "saved", schedule_id=created["public_id"])
+        detail = getattr(exc, "detail", None) or str(exc)
+        with chat_store.transaction() as conn:
+            return _finish(conn, user_id, prop, proposal_id, "error", error=detail)
 
 
 def reject(user_id: int, proposal_id: str) -> dict:
+    from . import chat_store
+
     prop = get(user_id, proposal_id)
     if prop is None:
         raise ScheduleError("unknown task draft", 404)
-    with db.tx() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        done = conn.execute(
-            "UPDATE task_proposals SET status='rejected', resolved_at=? WHERE id=? AND user_id=? AND status='pending'",
-            (db.now(), proposal_id, user_id),
-        ).rowcount
-    if not done:
-        raise ScheduleError("task draft is not pending")
-    return _finish(user_id, prop, proposal_id, "rejected")
+    with chat_store.transaction() as conn:
+        return _finish(conn, user_id, prop, proposal_id, "rejected")

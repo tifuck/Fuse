@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import asyncio
@@ -174,7 +175,10 @@ _sync_tasks: dict[int, asyncio.Task] = {}
 
 
 async def _reap_and_resume(user_id):
+    from .. import worker_lease
+
     try:
+        await worker_lease.require()
         await asyncio.to_thread(chat_runs.reap_orphans, user_id)
         await chat_runs.resume_queued(user_id)
     except Exception:
@@ -355,8 +359,13 @@ async def chat_queue_delete(request: Request, thread_id: str, item_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
+    if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
+        raise HTTPException(429, "Too many requests")
     pk = await asyncio.to_thread(_chat_thread_pk, user, thread_id)
-    await asyncio.to_thread(chat_queue.delete, user["id"], pk, item_id)
+    try:
+        await asyncio.to_thread(chat_queue.delete, user["id"], pk, item_id)
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
     return Response(status_code=204)
 
 
@@ -791,8 +800,8 @@ def _thread_stream(public, split=False):
     return StreamingResponse(body(), media_type="application/x-ndjson", headers=headers)
 
 
-def _project_binding(user, thread_id: str) -> tuple[int, str] | None:
-    """(host_id, cwd) of a project chat, or None for a plain chat."""
+def _project_binding(user, thread_id: str) -> tuple[int, str, int | None] | None:
+    """(host_id, cwd, project_id) of a project chat, or None for a plain chat."""
     pk = _chat_thread_pk(user, thread_id)
     # Only the binding columns matter here; a full thread view would parse the
     # whole transcript, which must stay off the event loop.
@@ -808,12 +817,19 @@ def _project_binding(user, thread_id: str) -> tuple[int, str] | None:
     cwd = ""
     if thread["project_id"] is not None:
         proj = hosts.resolve_project_id(user["id"], int(thread["project_id"]))
-        if proj:
-            cwd = proj.get("remote_path") or ""
+        if not proj or int(proj["host_id"]) != host_id:
+            raise HTTPException(409, "The project binding changed. Reload before editing instructions.")
+        cwd = proj.get("remote_path") or ""
     if not cwd:
         host_row = hosts.get_host(user["id"], host_id)
         cwd = (host_row or {}).get("default_cwd") or ""
-    return host_id, cwd
+    return host_id, cwd, thread["project_id"]
+
+
+def _instruction_revision(binding, name, text):
+    target = json.dumps([*binding, name or "AGENTS.md"], separators=(",", ":"))
+    return {"binding": hashlib.sha256(target.encode()).hexdigest(),
+            "version": hashlib.sha256((text or "").encode()).hexdigest()}
 
 
 @router.get("/chat/threads/{thread_id}/project-agents")
@@ -846,20 +862,29 @@ async def chat_project_agents_put(request: Request, thread_id: str):
     binding = await asyncio.to_thread(_project_binding, user, thread_id)
     if binding is None:
         raise HTTPException(400, "Not a project chat")
-    host_id, cwd = binding
+    host_id, cwd, _ = binding
     from .. import workspace
 
-    name, _body = await workspace.load_project_agents(user["id"], host_id, cwd)
+    workspace.invalidate_agents_cache(user["id"], host_id)
+    report = {}
+    name, previous = await workspace.load_project_agents(user["id"], host_id, cwd, report=report)
+    if report.get("reason") in ("host", "locked") or "\n[Project instructions truncated: " in previous:
+        raise HTTPException(409, "Cannot verify the complete instruction file. Reload before saving.")
+    current = _instruction_revision(binding, name, previous)
+    if ("binding" in raw or "version" in raw) and any(raw.get(k) != v for k, v in current.items()):
+        raise HTTPException(409, "The project or its instructions changed. Reload before saving.")
+    if binding != await asyncio.to_thread(_project_binding, user, thread_id):
+        raise HTTPException(409, "The project moved. Reload before saving.")
     text, rec = await workspace.execute(
         "write_file", json.dumps({"path": name or "AGENTS.md", "content": content}),
         user_id=user["id"], bound_host_id=host_id, bound_cwd=cwd,
     )
     if rec.get("status") == "error":
         raise HTTPException(400, str(rec.get("error") or text or "write failed"))
-    return await _project_agents_payload(user, host_id, cwd)
+    return await _project_agents_payload(user, *binding)
 
 
-async def _project_agents_payload(user, host_id: int, cwd: str, body: bool = True) -> JSONResponse:
+async def _project_agents_payload(user, host_id: int, cwd: str, project_id: int | None, body: bool = True) -> JSONResponse:
     from .. import workspace
 
     report: dict = {}
@@ -874,6 +899,7 @@ async def _project_agents_payload(user, host_id: int, cwd: str, body: bool = Tru
     reason = report.get("reason") or "missing"
     payload = {
         "applicable": True,
+        **_instruction_revision((host_id, cwd, project_id), name, text),
         "state": "loaded" if text else ("missing" if reason in ("missing",) else "error"),
         "name": name or None,
         "reason": reason,
@@ -1593,10 +1619,13 @@ async def chat_draft_put(request: Request):
     if not limiter.allow(f"chat-draft:{user['id']}", 240, 60):
         raise HTTPException(429, "Too many draft saves")
     raw = await _json_object(request)
-    if set(raw) - {"key", "text", "origin"}:
+    if set(raw) - {"key", "text", "origin", "if_empty"}:
         raise HTTPException(422, "Unsupported draft fields")
+    if not isinstance(raw.get("if_empty", False), bool):
+        raise HTTPException(422, "if_empty must be a boolean")
     try:
-        await asyncio.to_thread(chat_drafts.set_draft, user["id"], raw.get("key"), raw.get("text"), raw.get("origin"))
+        await asyncio.to_thread(chat_drafts.set_draft, user["id"], raw.get("key"), raw.get("text"), raw.get("origin"),
+                                if_empty=raw.get("if_empty", False))
     except chats.ChatValidationError as exc:
         raise _chat_validation_error(exc) from None
     return Response(status_code=204)

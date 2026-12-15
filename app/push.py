@@ -333,8 +333,12 @@ async def notify_user(user_id: int, payload: dict) -> int:
     """Fan one payload to every device concurrently; never raises."""
     if not ready():
         return 0
+    from . import assistant
+
     body = json.dumps(payload)
     try:
+        if not await asyncio.to_thread(assistant.push_allowed, user_id):
+            return 0
         rows = [dict(row) for row in await asyncio.to_thread(subscriptions_for, user_id)]
     except Exception:
         # Fired from a bare task: an escaping error would only be an

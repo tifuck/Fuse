@@ -21,7 +21,7 @@ func runExec(cwd, cmd string, timeoutMS int, cancel <-chan struct{}, setKill fun
 		timeoutMS = 30000
 	}
 	started := time.Now()
-	if _, err := os.Stat(cwd); err != nil {
+	if err := checkDir(cwd); err != nil {
 		return "", fmt.Sprintf("fuse-agent: chdir %s: %v\n", cwd, err), 127, nil, false, true, false
 	}
 	c := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", cmd)

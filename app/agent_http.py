@@ -17,7 +17,6 @@ from . import agent_hub
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-DIST = ROOT / "agent" / "dist"
 VERSION_FILE = ROOT / "agent" / "VERSION"
 BINARIES = {
     "linux-amd64": "fuse-agent-linux-amd64",
@@ -37,15 +36,19 @@ def agent_version() -> str:
         text = VERSION_FILE.read_text(encoding="utf-8").strip()
     except OSError:
         return "0.0.0"
-    return text.splitlines()[0].strip() or "0.0.0"
+    return text if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", text) else "0.0.0"
 
 
-_SHA_CACHE: dict[tuple[str, int, int], str] = {}
+# Pin the version and directory together for the life of the process. Pulling a
+# new VERSION or skipping one platform's build cannot relabel a previous build.
+RELEASE = agent_version()
+DIST = ROOT / "agent" / "dist" / RELEASE
+_SHA_CACHE: dict[tuple[str, int, int, int], str] = {}
 
 
 def _sha256(path: Path) -> str:
     st = path.stat()
-    key = (str(path), st.st_size, st.st_mtime_ns)
+    key = (str(path), st.st_size, st.st_mtime_ns, st.st_ino)
     hit = _SHA_CACHE.get(key)
     if hit is not None:
         return hit
@@ -81,7 +84,7 @@ def manifest_payload() -> dict:
             "sha256": _sha256(path),
             "size": path.stat().st_size,
         }
-    return {"version": agent_version(), "binaries": binaries}
+    return {"version": RELEASE, "binaries": binaries}
 
 
 def install_script(code: str = "", mac_only: bool = False) -> str:
@@ -227,7 +230,7 @@ async def manifest(request: Request):
 
 @router.get("/agent/dist/{name}")
 async def dist_file(name: str, request: Request):
-    if not _SAFE_BIN.match(name):
+    if not _SAFE_BIN.fullmatch(name):
         raise HTTPException(404, "not found")
     # Generous: whole fleets behind one NAT IP update at once.
     if not limiter.allow(f"agent-dist:{client_ip(request)}", 120, 60):

@@ -345,7 +345,7 @@ def build_messages_payload(body: dict, model: str) -> dict:
     # ceiling from the catalog, so Fuse never cuts a reply short itself.
     cap = int(_meta_for(model).get("max_output") or 32_000)
     try:
-        max_tokens = int(body.get("max_tokens") or cap)
+        max_tokens = int(body.get("max_completion_tokens") or body.get("max_tokens") or cap)
     except (TypeError, ValueError):
         max_tokens = cap
     max_tokens = max(1, min(max_tokens, cap))

@@ -13,6 +13,7 @@ struct job {
     char id[16];
     pid_t pid;
     volatile sig_atomic_t cancel;
+    uint64_t xfer_gen; /* session at admission, before waiting in the queue */
 };
 
 extern struct job g_jobs[];
@@ -25,6 +26,8 @@ struct tls;
 struct job *job_reserve(const char *id);
 int job_admit(const char *id);
 int job_cancelled(struct job *j);
+/* NULL cancels the entire profile's jobs, including queued and PTY jobs. */
+void jobs_cancel(const char *id);
 void enqueue_job(struct tls *t, cJSON *owned);
 void handle_job(struct tls *t, cJSON *msg);
 pthread_mutex_t *mutation_lock(const char *path);

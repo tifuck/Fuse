@@ -205,7 +205,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 attachments=None, reasoning_effort=None, auto_title=False, invoke_skill=None, auto=False,
                 scheduled=False, coding_override=None, command_receipt_ids=None, replace_from=None,
                 schedule_id=None, schedule_manual=False, schedule_slot=None, auto_resumed_at="", wake=None, _pinned=None,
-                _tail=False):
+                _tail=False, schedule_snapshot=None, schedule_fire=None):
     from . import chats
 
     text = chats._text(text if text is not None else "", "text", chats.AUTO_CONTENT_MAX if auto else chats.CONTENT_MAX)
@@ -247,11 +247,8 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
         chat_tx.check_revision(row["revision"], expected_revision)
-        if scheduled and schedule_id is not None:
-            schedule = conn.execute("SELECT enabled,paused FROM chat_schedules WHERE id=? AND user_id=?", (schedule_id, user_id)).fetchone()
-            if schedule is None or (not schedule_manual and (not schedule["enabled"] or schedule["paused"])):
-                raise chats.ChatValidationError("schedule stopped or unavailable", 409)
-        elif auto and automatic_stop_guard(conn, user_id, thread_id, resumed_at=auto_resumed_at):
+        if (auto and not (scheduled and schedule_id is not None)
+                and automatic_stop_guard(conn, user_id, thread_id, resumed_at=auto_resumed_at)):
             raise chats.ChatValidationError("conversation stopped; explicit resume required", 409)
         if replace_from is not None and conn.execute(
             "SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')", (thread_id,)
@@ -297,6 +294,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             if replace_from >= len(messages) or messages[replace_from].get("role") != "user":
                 raise chats.ChatValidationError("replace_from must target an existing user message")
             messages = messages[:replace_from]
+            if row["kind"] == "assistant":
+                from . import assistant_memory
+
+                assistant_memory.invalidate_edited(conn, user_id, thread_id, original_messages, messages)
         if (row["kind"] if "kind" in row.keys() else "") != "assistant":
             from . import chat_children
 
@@ -521,12 +522,11 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                VALUES(?,?,?,'queued',?,?,?,?,?,NULL,?,0)""",
             (run_id, thread_id, user_id, chat_tx.dumps(request), assistant["id"], chat_tx.dumps(assistant), ts, ts, run_id),
         )
-        if scheduled and schedule_id is not None and schedule_slot is not None:
-            # The fire learns its run in the run's own commit: written after,
-            # a crash in between left a live run whose fire recovery closed as
-            # "no run started" for good.
-            conn.execute("UPDATE schedule_fires SET run_id=? WHERE schedule_id=? AND slot_key=?",
-                         (run_id, schedule_id, schedule_slot))
+        if scheduled and schedule_id is not None:
+            from . import schedules
+
+            schedules.admit_fire(conn, user_id, schedule_id, schedule_slot, schedule_manual,
+                                 schedule_snapshot, schedule_fire, thread_id, run_id)
         conn.execute("""UPDATE chat_threads SET messages=?,title=?,model=?,tools=?,context=?,compaction=?,revision=revision+1,updated_at=? WHERE id=?""",
                      (chat_tx.dumps(messages), title, request["model"], chat_tx.dumps(request["tools"]), request["thread_context"], ctxmod.dump_state(state), ts, thread_id))
         chats.unarchive_on_activity(conn, row, ts)

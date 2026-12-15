@@ -673,10 +673,11 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
         seen_ids.add(message_id)
         out.append(msg)
     return out
-# A task draft's card (task_proposals.create): its text fields and their caps, plus next_fires.
-TASK_CARD_TEXT = {"name": 80, "when": 200, "target": 120, "model": 200, "prompt": 400, "watch_host": 80,
-                  "watch_command": 400, "watch_rule": 200, "schedule_id": 40}
-TASK_CARD_FIELDS = frozenset({"id", "kind", "status", "error", "next_fires", *TASK_CARD_TEXT})
+# A confirmation must show the full task (schedules.PROMPT_MAX, task_watches.COMMAND_MAX/CWD_MAX).
+TASK_CARD_TEXT = {"name": 80, "when": 2500, "target": 200, "model": 200, "prompt": 8000, "watch_host": 80,
+                  "watch_command": 2000, "watch_cwd": 400, "watch_rule": 2200, "schedule_id": 40}
+TASK_CARD_FIELDS = frozenset({"id", "kind", "status", "error", "next_fires", "allow_coding", "watch_cooldown",
+                              *TASK_CARD_TEXT})
 def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions") -> list[dict]:
     if raw is None:
         return []
@@ -719,6 +720,10 @@ def _parse_permissions(raw, *, strict: bool = False, field: str = "permissions")
                    for key, limit in TASK_CARD_TEXT.items()},
                 "next_fires": [_legacy_text(t, 40) for t in fires if isinstance(t, str)][:5],
             }
+            if isinstance(item.get("allow_coding"), bool):
+                rec["allow_coding"] = item["allow_coding"]
+            if type(item.get("watch_cooldown")) is int and 0 <= item["watch_cooldown"] <= 7 * 86400:
+                rec["watch_cooldown"] = item["watch_cooldown"]
             if item.get("error"):
                 rec["error"] = _legacy_text(item["error"], 400)
             seen.add(ident)

@@ -155,7 +155,7 @@ def _latest(*values) -> str:
 def _thread_activity(conn, user_id: int) -> tuple[list[dict], set[int]]:
     rows = conn.execute(
         """SELECT id, kind, project_id, archived, archived_at, archived_by_project, schedule_id,
-                  created_at, updated_at, active_at, revision, pinned
+                  created_at, updated_at, active_at, revision, pinned, recap_epoch
            FROM chat_threads WHERE user_id=? AND kind<>'assistant'""",
         (user_id,),
     ).fetchall()
@@ -188,17 +188,24 @@ def _thread_activity(conn, user_id: int) -> tuple[list[dict], set[int]]:
 def _project_unchanged(conn, user_id: int, project: dict, sessions: list[dict]) -> bool:
     """Re-check under the write lock: a project edited, or a session used or
     added after the sweep's snapshot, is no longer idle."""
+    from . import chat_threads
+
+    current = conn.execute(
+        "SELECT id, revision, recap_epoch, pinned, schedule_id FROM chat_threads"
+        " WHERE user_id=? AND project_id=? AND kind='project' ORDER BY id" + db.for_update(conn),
+        (user_id, project["id"]),
+    ).fetchall()
+    # New subagents and commands bump recap_epoch even without a transcript edit.
+    seen = {t["id"]: (t["revision"], t["recap_epoch"]) for t in sessions}
+    if seen != {r["id"]: (r["revision"], r["recap_epoch"]) for r in current}:
+        return False
+    if any(r["pinned"] or r["schedule_id"] is not None for r in current) or chat_threads.live_jobs(conn, user_id, seen):
+        return False
     row = conn.execute(
         "SELECT archived, updated_at FROM user_projects WHERE id=? AND user_id=?" + db.for_update(conn),
         (project["id"], user_id),
     ).fetchone()
-    if row is None or row["archived"] or row["updated_at"] != project["updated_at"]:
-        return False
-    current = {int(r["id"]): int(r["revision"]) for r in conn.execute(
-        "SELECT id, revision FROM chat_threads WHERE user_id=? AND project_id=? AND kind='project'" + db.for_update(conn),
-        (user_id, project["id"]),
-    ).fetchall()}
-    return current == {int(t["id"]): int(t["revision"]) for t in sessions}
+    return row is not None and not row["archived"] and row["updated_at"] == project["updated_at"]
 
 
 def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None = None,
@@ -206,7 +213,7 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
     """Apply one user's policy once. Returns counts of what changed; each pass
     stops at its count in budget (default _SWEEP_MAX), the rest waits for the
     next sweep."""
-    from . import chat_store as store, chats, hosts
+    from . import chat_store as store, chat_threads, chat_tx, chats, hosts
 
     prefs = prefs or get_settings(user_id)
     hours, days = effective(prefs)
@@ -232,12 +239,13 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
             (user_id,),
         ).fetchall()]
 
+    by_project: dict[int, list[dict]] = {}
+    for t in threads:
+        if t["kind"] == "project" and t["project_id"] is not None:
+            by_project.setdefault(int(t["project_id"]), []).append(t)
+
     if cutoff:
         if archive_projects:
-            by_project: dict[int, list[dict]] = {}
-            for t in threads:
-                if t["kind"] == "project" and t["project_id"] is not None:
-                    by_project.setdefault(int(t["project_id"]), []).append(t)
             for p in projects:
                 if stats["archived_projects"] >= budget["archived_projects"]:
                     break
@@ -273,12 +281,14 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
                     continue
                 ts = db.now()
                 with store.transaction() as conn:
-                    # Guard on the snapshot's revision: a chat used since the
-                    # sweep read it is no longer idle.
+                    # New runs and jobs bump recap_epoch, even if they don't edit the chat.
+                    if chat_tx.lock_thread_id(conn, t["id"], user_id) is None or chat_threads.live_jobs(conn, user_id, [t["id"]]):
+                        continue
                     cur = conn.execute(
                         """UPDATE chat_threads SET archived=1, archived_at=?, archived_by_project=0, revision=revision+1
-                           WHERE id=? AND user_id=? AND archived=0 AND revision=?""",
-                        (ts, t["id"], user_id, t["revision"]),
+                           WHERE id=? AND user_id=? AND archived=0 AND pinned=0 AND schedule_id IS NULL
+                             AND revision=? AND recap_epoch=?""",
+                        (ts, t["id"], user_id, t["revision"], t["recap_epoch"]),
                     )
                     if cur.rowcount:
                         store.thread_event(conn, user_id, t["id"])
@@ -293,30 +303,14 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
             since = p["archived_at"] or p["updated_at"] or p["created_at"]
             if not since or since >= delete_cutoff:
                 continue
-            open_sessions = db.fetchone(
-                "SELECT COUNT(*) AS n FROM chat_threads WHERE user_id=? AND project_id=? AND archived=0",
-                (user_id, p["id"]),
-            )
-            if int(open_sessions["n"] if open_sessions else 0):
+            sessions = by_project.get(int(p["id"]), [])
+            if any(not t["archived"] or t["id"] in busy or t["schedule_id"] is not None or t["pinned"] for t in sessions):
                 continue
-            if any(t["id"] in busy or t["schedule_id"] is not None or t["pinned"]
-                   for t in threads if t.get("project_id") == p["id"]):
-                continue
-            # The snapshot is from the start of the sweep: a project restored
-            # (or re-archived) since must be judged by its current row.
-            # delete_project re-checks it under the row lock (archived_before).
-            fresh = db.fetchone(
-                "SELECT archived, archived_at, updated_at, created_at FROM user_projects WHERE id=? AND user_id=?",
-                (p["id"], user_id),
-            )
-            if fresh is None or not fresh["archived"]:
-                continue
-            since = fresh["archived_at"] or fresh["updated_at"] or fresh["created_at"]
-            if not since or since >= delete_cutoff:
-                continue
+            # Recheck the snapshot and guards inside the delete transaction.
+            expected = {t["id"]: t["revision"] for t in sessions}
             try:
                 if hosts.delete_project(user_id, int(p["host_id"]), int(p["id"]), sessions="delete", cancel_active=False,
-                                        archived_before=delete_cutoff):
+                                        archived_before=delete_cutoff, expected_sessions=expected):
                     stats["deleted_projects"] += 1
             except hosts.HostError as exc:
                 # Restored or still busy since the check, or a real failure:
@@ -331,19 +325,11 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
             since = t["archived_at"] or t["updated_at"]
             if not since or since >= delete_cutoff:
                 continue
-            fresh = db.fetchone("SELECT archived, archived_at, updated_at, revision FROM chat_threads WHERE id=? AND user_id=?",
-                                (t["id"], user_id))
-            if fresh is None or not fresh["archived"]:
-                continue
-            # Restored and re-archived since the snapshot: age it from the new
-            # archive time, not the old one.
-            since = fresh["archived_at"] or fresh["updated_at"]
-            if not since or since >= delete_cutoff:
-                continue
-            # expected_revision closes the check/delete window: delete_thread
-            # aborts when the thread changed (or gained a run) underneath us.
+            # Never adopt a newer revision here: the change may be a pin.
+            # Recheck the archive age and protection flags under the row lock.
             try:
-                deleted = chats.delete_thread(user_id, t["id"], expected_revision=int(fresh["revision"]), cancel_active=False)
+                deleted = chats.delete_thread(user_id, t["id"], expected_revision=int(t["revision"]),
+                                              cancel_active=False, archived_before=delete_cutoff)
             except chats.ChatValidationError:
                 deleted = False
             if deleted:
@@ -361,7 +347,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
             # The snapshot's revision: a chat used (or archived) since is left
             # for the next sweep to judge.
             try:
-                deleted = chats.delete_thread(user_id, t["id"], expected_revision=int(t["revision"]), cancel_active=False)
+                deleted = chats.delete_thread(user_id, t["id"], expected_revision=int(t["revision"]),
+                                              cancel_active=False, idle_before=idle_cutoff)
             except chats.ChatValidationError:
                 deleted = False
             if deleted:
@@ -556,7 +543,7 @@ def _strip_history(raw: str, old_messages: list, new_messages: list) -> str | No
 def _purge_thread_media(user_id: int, thread: dict) -> int | None:
     """One archived or idle thread's media, gone. The number of stored images deleted, or
     None when the thread moved since the sweep read it or its transcript is unreadable."""
-    from . import chat_images, chat_tx
+    from . import chat_images, chat_threads, chat_tx
 
     tid = thread["id"]
     with chat_tx.transaction() as conn:
@@ -565,10 +552,11 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
                         (tid,)).fetchone():
             return None
         row = conn.execute(
-            "SELECT messages, retained_history, revision FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
+            "SELECT messages, retained_history, revision, recap_epoch FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
             (tid, user_id),
         ).fetchone()
-        if row is None or int(row["revision"]) != int(thread["revision"]):
+        if (row is None or row["revision"] != thread["revision"] or row["recap_epoch"] != thread["recap_epoch"]
+                or chat_threads.live_jobs(conn, user_id, [tid])):
             return None
         try:
             messages = json.loads(row["messages"] or "[]")
@@ -636,10 +624,16 @@ def _strip_runs(user_id: int, thread_id: int) -> None:
             except (TypeError, ValueError):
                 request = None
             if isinstance(request, dict):
-                out = {key: chat_images.strip_media(request.get(key)) for key in ("messages", "display_seed")}
-                if any(out[key] is not request.get(key) for key in out):
+                changed = False
+                for obj, key in ((request, "messages"), (request, "display_seed"), (request.get("agent"), "pending_steers")):
+                    if isinstance(obj, dict):
+                        stripped = chat_images.strip_media(obj.get(key))
+                        if stripped is not obj.get(key):
+                            obj[key] = stripped
+                            changed = True
+                if changed:
                     sets.append("request=?")
-                    args.append(chat_tx.dumps({**request, **{k: v for k, v in out.items() if k in request}}))
+                    args.append(chat_tx.dumps(request))
             if sets:
                 conn.execute(f"UPDATE chat_runs SET {','.join(sets)} WHERE id=?", (*args, ident))
 

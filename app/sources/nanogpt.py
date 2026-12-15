@@ -1057,6 +1057,10 @@ class NanoGPTSource:
                 status, obj, stream, usage, headers = await openai_chat(
                     client, _api() + "/v1/chat/completions", _headers(accounts.cred_secret(cred)), payload, on_response=capture
                 )
+                # Use the actual payload after stripping a borrower's extras.
+                # The stream collects its usage into this same dictionary.
+                on_plan = covered and "provider" not in payload and not payload.get("billing_mode")
+                usage["billing_lane"] = "subscription" if on_plan else "paid"
                 if request_ids:
                     usage["provider_request_id"] = request_ids[-1]
                 if stream is not None:

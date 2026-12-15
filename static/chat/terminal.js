@@ -61,6 +61,14 @@ const el = (tag, className, text) => {
   return node;
 };
 
+// A 4409 can arrive even while the close confirmation is open. A lost
+// tab only dismisses its screen: the shell may now belong to another tab.
+export function endShell(session, net) {
+  if (session.state === "lost") return;
+  session.kill();
+  net.api(`/terminal/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" }).catch(() => {});
+}
+
 export function createTerminal(ctx) {
   const { net, sidebar, picker } = ctx;
   const root = S.root;
@@ -294,8 +302,7 @@ export function createTerminal(ctx) {
       const ok = await window.fuseConfirm("Close this terminal? The shell and anything running in it end.", { confirmLabel: "Close", danger: true });
       if (!ok || !sessions.has(session.id)) return;
     }
-    session.kill();
-    net.api(`/terminal/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" }).catch(() => {});
+    endShell(session, net);
     remove(session);
   }
 

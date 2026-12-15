@@ -196,7 +196,7 @@ def build_chat_request(
     # Dashboard chat does not send max_tokens. A silent 16k default was
     # Fuse's own per-round budget and cut long thinking streams mid-turn.
     # Only encode a cap when the client asked for one.
-    max_tokens = body.get("max_tokens")
+    max_tokens = body.get("max_completion_tokens") or body.get("max_tokens")
     if max_tokens is not None:
         try:
             max_tokens = max(1, min(int(max_tokens), 64000))

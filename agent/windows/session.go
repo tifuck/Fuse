@@ -40,6 +40,7 @@ type session struct {
 	writeMu       sync.Mutex // one websocket writer at a time (gorilla)
 	conn          *websocket.Conn
 	stop          chan struct{}
+	ended         bool // permanent shutdown, not a reconnect
 	wake          chan int
 	jobs          *jobHub
 	status        string
@@ -71,7 +72,7 @@ const streamReserve = 16
 func (s *session) reserveUpdateAdmission() (hold func(), ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.results) != 0 || len(s.refusals) != 0 || s.savingLocked() {
+	if s.ended || isStopped(s.stop) || len(s.results) != 0 || len(s.refusals) != 0 || s.savingLocked() {
 		return nil, false
 	}
 	// Frames waiting unread would be dropped by the exit.
@@ -80,7 +81,7 @@ func (s *session) reserveUpdateAdmission() (hold func(), ok bool) {
 	}
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
-	if len(s.jobs.live) != 0 {
+	if len(s.jobs.live) != 0 || xferActive(s) {
 		return nil, false
 	}
 	s.jobs.paused = true
@@ -272,8 +273,11 @@ func (s *session) sendResult(res jobRes) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.condsLocked()
-	for len(s.results) >= maxJobs {
+	for !s.ended && len(s.results) >= maxJobs {
 		s.resultSpace.Wait()
+	}
+	if s.ended {
+		return
 	}
 	if res.T == "res" && s.droppedChunks[res.ID] {
 		res.Truncated = true
@@ -350,7 +354,7 @@ func (s *session) sendChunk(id, stream, data string, stop <-chan struct{}, until
 		}
 	}
 	for len(s.results) >= maxJobs-streamReserve {
-		if isStopped(stop) || !time.Now().Before(until) {
+		if s.ended || isStopped(stop) || !time.Now().Before(until) {
 			if s.droppedChunks == nil {
 				s.droppedChunks = make(map[string]bool)
 			}
@@ -535,12 +539,12 @@ func (s *session) waitSaves() {
 func (s *session) idleForUpdate() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.results) != 0 || len(s.refusals) != 0 || s.savingLocked() {
+	if s.ended || isStopped(s.stop) || len(s.results) != 0 || len(s.refusals) != 0 || s.savingLocked() {
 		return false
 	}
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
-	return len(s.jobs.live) == 0
+	return len(s.jobs.live) == 0 && !xferActive(s)
 }
 
 func (s *session) setStatus(st string) {
@@ -693,6 +697,25 @@ func pairOnce(cfg *agentConfig, have []string) (dead []string, err error) {
 	return dead, nil
 }
 
+// shutdown runs after the last pump, never on a connection flap. No writer
+// will free queue space, and a chunk waiting on a gap needs its transfer
+// aborted before we join the workers.
+func (s *session) shutdown() {
+	s.jobs.cancelAll()
+	s.mu.Lock()
+	s.ended = true
+	if s.resultSpace != nil {
+		s.resultSpace.Broadcast()
+	}
+	s.mu.Unlock()
+	xferAbortAll(s)
+	s.jobs.workers.Wait()
+	xferMu.Lock()
+	delete(xferGen, s)
+	xferMu.Unlock()
+	s.waitSaves()
+}
+
 // runSession serves one profile until stop closes. It returns true early
 // when the account was removed (revokedDropAfter revoked replies in a row):
 // the profile is gone from the config and its jobs are cancelled.
@@ -706,6 +729,7 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 	s.ptys = newPtyHub(s.kickWriter)
 	addSession(s)
 	defer removeSession(s)
+	defer s.shutdown()
 	startWatch()
 	host, userName := hostnameUser()
 	failIndex := 0
@@ -766,6 +790,11 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 			hello["token"] = cfg.Token
 		}
 		s.mu.Lock()
+		if isStopped(stop) {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		s.conn = conn
 		s.connAt = dialed
 		s.ready = false
@@ -805,7 +834,6 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 			if strikes = revokedStrikes(strikes, reply); strikes >= revokedDropAfter {
 				s.waitSaves()
 				s.dropRevoked()
-				xferAbortAll(s)
 				s.setStatus("offline")
 				return true
 			}
@@ -867,12 +895,12 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 		sessionStart := nowMonoMS()
 		replaced, drop, gotFrame := s.pump(conn, stop, cfg)
 		s.closeConn()
-		// The server forgets its transfers with the session: drop their part files.
-		xferAbortAll(s)
 		s.setStatus("offline")
 		if isStopped(stop) {
 			return
 		}
+		// The server forgets its transfers with the session: drop their part files.
+		xferAbortAll(s)
 		if replaced {
 			wait := 120 + rand.Intn(61)
 			log.Printf("fuse-agent: replaced by another instance; retrying in %ds", wait)
@@ -915,14 +943,14 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 		data   []byte
 	}
 	incoming := make(chan frame, 8)
-	readErr := make(chan error, 1)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
+		// EOF follows every queued frame, including a final cancel or bye.
+		defer close(incoming)
 		for {
 			kind, data, err := conn.ReadMessage()
 			if err != nil {
-				readErr <- err
 				return
 			}
 			select {
@@ -959,11 +987,10 @@ func (s *session) pump(conn *websocket.Conn, stop chan struct{}, cfg *agentConfi
 			if d != "" {
 				return false, d, gotFrame
 			}
-		case err := <-readErr:
-			if err != nil {
+		case in, ok := <-incoming:
+			if !ok {
 				return false, "socket closed", gotFrame
 			}
-		case in := <-incoming:
 			connWatchGotRx(&watch, nowMonoMS())
 			gotFrame = true
 			if in.binary {

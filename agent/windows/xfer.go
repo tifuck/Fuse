@@ -89,6 +89,18 @@ func bareErr(err error) error {
 	return err
 }
 
+// An open transfer stays busy between jobs, even after the last result sent.
+func xferActive(owner *session) bool {
+	xferMu.Lock()
+	defer xferMu.Unlock()
+	for _, x := range xfers {
+		if x.owner == owner {
+			return true
+		}
+	}
+	return false
+}
+
 // xferEpoch is owner's session generation; intake records it with each job.
 func xferEpoch(owner *session) uint64 {
 	xferMu.Lock()

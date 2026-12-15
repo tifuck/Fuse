@@ -422,6 +422,17 @@ async def open_pty(user_id: int, host_id: int, *, cols: int, rows: int, command:
 # Channels a cache holds open on purpose (workspace's pooled SFTP client).
 # They do not make a connection busy, or it could never be reaped.
 _cached_channels: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_sftp_leases: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def note_sftp_lease(conn, delta: int) -> int:
+    """A cached channel can carry several concurrent operations, including long copies."""
+    count = _sftp_leases.get(conn, 0) + delta
+    if count:
+        _sftp_leases[conn] = count
+    else:
+        _sftp_leases.pop(conn, None)
+    return count
 
 
 def note_cached_channel(conn, delta: int = 1) -> None:
@@ -438,6 +449,8 @@ def _busy(conn) -> bool:
     if channels is None:
         return True
     try:
+        if _sftp_leases.get(conn, 0):
+            return True
         cached = _cached_channels.get(conn, 0)
     except TypeError:
         cached = 0

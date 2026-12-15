@@ -1,6 +1,10 @@
 """Storage exceptions exposed to domain repositories, independent of adapters."""
 
 
+class PacketTooLarge(ValueError):
+    """The rendered statement would exceed this MariaDB session's packet limit."""
+
+
 class TransactionAborted(RuntimeError):
     """An earlier statement failed in a way that may have rolled back the
     whole transaction (deadlock, lock wait timeout, lost connection). The

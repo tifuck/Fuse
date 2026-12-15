@@ -1018,8 +1018,8 @@ async def _stream(rnd: _Round, collected: dict, model: str):
                     collected.update(usage_from_obj({"usage": usage}))
                 await rnd.finish(text, calls)
                 yield chunk({}, value, usage or None)
-                yield b"data: [DONE]\n\n"
                 collected["stream_status"] = "complete"
+                yield b"data: [DONE]\n\n"
                 return
             event = await rnd.events.__anext__()
     except TurnError as exc:
@@ -1259,7 +1259,7 @@ class CursorSource:
                     continue
                 if exc.status >= 500 and failover.server_error(cid, exc.status, 15):
                     continue
-                last.attempts = attempts
+                last.attempts = attempts[:-1]
                 return last
             except BaseException:
                 release(cid)

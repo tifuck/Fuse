@@ -31,14 +31,6 @@ class SpeechError(Exception):
     pass
 
 
-def _row():
-    return site_services.row(TYPE)
-
-
-_cfg = site_services.cfg
-_key = site_services.key
-
-
 def ensure_source() -> int:
     return site_services.ensure(TYPE, NAME)
 
@@ -123,11 +115,11 @@ _check = site_services.check
 async def probe() -> dict:
     """The admin Test button: reach the server, find the model, time a request."""
     started = time.monotonic()
-    row = _row()
-    cfg = _cfg(row)
+    row = await asyncio.to_thread(site_services.snapshot, TYPE)
+    cfg = site_services.cfg(row)
     if not row or not cfg.get("base_url"):
         return {"ok": False, "error": "Save a base URL first.", "checks": []}
-    key = _key(row["id"])
+    key = site_services.snapshot_key(row)
     checks = []
     try:
         r = await _client(cfg, 10).get(_v1(cfg["base_url"]) + "/models", headers=_headers(key))
@@ -149,6 +141,8 @@ async def probe() -> dict:
             checks.append(_check("Transcribe", True, f"1 s of audio in {round((time.monotonic() - t0) * 1000)} ms"))
         except (SpeechError, httpx.HTTPError) as exc:
             checks.append(_check("Transcribe", False, str(exc) or type(exc).__name__))
+    if await asyncio.to_thread(site_services.snapshot, TYPE) != row:
+        return site_services.stale_probe(checks)
     return {
         "ok": all(c["ok"] for c in checks),
         "ms": round((time.monotonic() - started) * 1000),

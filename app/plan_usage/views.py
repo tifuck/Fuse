@@ -17,7 +17,7 @@ import time
 
 from .. import accounts, db
 from . import catalog, changes, fetch, reports
-from .cycles import iso, ts
+from .cycles import PLAN_USAGE, iso, ts
 from .windows import same_plan
 
 MIN_CLEAN_PCT = 5.0
@@ -172,7 +172,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     realized = {int(r["credential_id"]): r for r in db.fetchall(
         f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost, MIN(created_at) AS first,
                    SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced FROM usage_events
-            WHERE credential_id IN ({marks}) AND created_at>=? GROUP BY credential_id""", (*ids, since))}
+            WHERE credential_id IN ({marks}) AND created_at>=? AND {PLAN_USAGE} GROUP BY credential_id""", (*ids, since))}
     owners = {}
     if is_admin:
         donors = sorted({int(r["donated_by"]) for r in rows if r["donated_by"]})
@@ -340,8 +340,8 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
         for win in json.loads(reading["windows"] or "[]"):
             series.setdefault(win["k"], []).append([t, win["pct"]])
     hourly = [[int(ts(r["hour"] + ":00:00Z")), _usd(int(r["cost"] or 0)), int(r["tokens"] or 0)] for r in db.fetchall(
-        """SELECT SUBSTR(created_at, 1, 13) AS hour, SUM(estimated_cost_micros) AS cost, SUM(total_tokens) AS tokens
-           FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<?
+        f"""SELECT SUBSTR(created_at, 1, 13) AS hour, SUM(estimated_cost_micros) AS cost, SUM(total_tokens) AS tokens
+           FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<? AND {PLAN_USAGE}
            GROUP BY SUBSTR(created_at, 1, 13) ORDER BY hour""",
         (cred_id, start, end))]
     cycles = db.fetchall(
@@ -365,7 +365,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
         } for c in cycles],
         "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
                     for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],
-        "usage": reports.breakdown(cred_id, start, end),
+        "usage": reports.breakdown(cred_id, start, end, plan_only=True),
         "reports": [reports.compare(r, reports.breakdown(cred_id, r["period_start"], r["period_end"]))
                     for r in reports.reports(cred_id)],
     }

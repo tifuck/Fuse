@@ -74,6 +74,12 @@ SEED = (
     ("mimo", "max", "Max", [], 100, {}),
     # NanoGPT reports an active plan only as "subscription".
     ("nanogpt", "pro", "Pro", ["subscription"], 12, {}),
+    # Lyber's plans are monthly usage credit, named by their requests per
+    # minute (lyber.PLANS); published is each plan's credit in USD.
+    ("lyber", "starter", "Starter", [], 15, {"30d": 20}),
+    ("lyber", "pro", "Pro", [], 45, {"30d": 60}),
+    ("lyber", "max", "Max", [], 180, {"30d": 250}),
+    ("lyber", "founder", "Founder", [], 1000, {"30d": 1500}),
     ("devin", "pro", "Pro", ["pro"], 20, {}),
     ("devin", "max", "Max", ["max"], 200, {}),
     ("devin", "teams", "Teams", ["teams"], 80, {}),
@@ -161,7 +167,7 @@ def match(conn, provider: str, detected: str) -> int | None:
 
 def _open(conn, cred_id: int):
     return conn.execute(
-        "SELECT * FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1" + db.for_update(conn),
         (cred_id,),
     ).fetchone()
 
@@ -189,6 +195,9 @@ def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> 
             plan_id = current["plan_id"]
         if previous != detected or plan_id != current["plan_id"]:
             conn.execute("UPDATE credential_plans SET detected=?, plan_id=? WHERE id=?", (detected, plan_id, current["id"]))
+            if plan_id != current["plan_id"]:
+                conn.execute("UPDATE quota_cycles SET plan_id=? WHERE credential_id=? AND end_at>=?",
+                             (plan_id, cred_id, current["started_at"]))
         return detected
     if current is not None:
         conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (now, current["id"]))

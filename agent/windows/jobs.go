@@ -51,9 +51,10 @@ type liveJob struct {
 }
 
 type jobHub struct {
-	mu     sync.Mutex
-	live   map[string]*liveJob
-	paused bool // update admission: refuse intake while an exit-commit is held
+	mu      sync.Mutex
+	live    map[string]*liveJob
+	workers sync.WaitGroup
+	paused  bool // update admission: refuse intake while an exit-commit is held
 }
 
 func newJobHub() *jobHub {
@@ -65,6 +66,10 @@ func newJobHub() *jobHub {
 func (h *jobHub) handle(s *session, msg map[string]any) {
 	id := fmt.Sprint(msg["id"])
 	h.mu.Lock()
+	if isStopped(s.stop) {
+		h.mu.Unlock()
+		return
+	}
 	if id == "" || id == "<nil>" || h.paused || len(h.live) >= maxJobs || h.live[id] != nil {
 		// While update admission is held (paused) intake must be refused,
 		// never queued: the holder is about to swap and exit, and a queued
@@ -76,11 +81,11 @@ func (h *jobHub) handle(s *session, msg map[string]any) {
 		return
 	}
 	h.live[id] = &liveJob{id: id, cancel: make(chan struct{}), xferGen: xferEpoch(s)}
+	h.workers.Go(func() { h.run(s, msg) })
 	h.mu.Unlock()
-	go h.run(s, msg)
 }
 
-// cancelAll cancels every live job: their account was removed.
+// cancelAll cancels every live job on stop or account removal.
 func (h *jobHub) cancelAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -408,7 +413,7 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 			s.sendRes(id, false, 1, "", err.Error(), "browse failed")
 			return
 		}
-		s.sendRes(id, true, 0, js, "", "")
+		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: js, TerminationConfirmed: true})
 	case "grep":
 		path := jsonStr(msg, "path", ".")
 		pattern := jsonStr(msg, "pattern", "")

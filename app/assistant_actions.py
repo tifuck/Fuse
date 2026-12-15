@@ -77,6 +77,14 @@ def _ask_row(user_id: int, ask_id):
            WHERE id=? AND user_id=?""", (ask_id.strip(), int(user_id)))
 
 
+def _target_run(user_id, thread_id, action):
+    from . import chat_run_state
+
+    root = chat_run_state.thread_root_run(user_id, thread_id, include_request=False)
+    eligible = chat_tx.ACTIVE if action == "stop_run" else ("interrupted", "cancelled")
+    return root["id"] if root and root["status"] in eligible else None
+
+
 def check(user_id: int, settings: dict, action: str, args) -> dict:
     """{args, level, summary, where} for one action, or ActionError. args comes
     back normalized: what a proposal signs and execute() takes."""
@@ -130,10 +138,10 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
                 raise ActionError("mode must be queue or steer")
             out.update(text=_text(args.get("text")), mode=mode)
             summary = f"Send to {where}: \u201c{_quote(out['text'])}\u201d"
-        elif action == "stop_run":
-            summary = f"Stop the run in {where}"
         else:
-            summary = f"Resume the interrupted run in {where}"
+            if run_id := _target_run(user_id, target["id"], action):
+                out["run_id"] = run_id
+            summary = f"Stop the run in {where}" if action == "stop_run" else f"Resume the interrupted run in {where}"
     level = assistant_brain.level_for(settings, project_id)
     if not assistant_brain.reaches(level, "suggest"):
         raise ActionError(f"the assistant's reach for {where} is {level}; this needs suggest or act")
@@ -149,10 +157,10 @@ async def _owner(user_id: int) -> dict:
     return dict(owner)
 
 
-async def _queue(user_id: int, target: dict, body: str) -> str:
+async def _queue(user_id: int, target: dict, body: str, item_id: str) -> str:
     from . import chat_runs
 
-    sent, held = await chat_runs.queue_message(user_id, target["id"], {"id": "as-" + uuid4().hex, "text": body})
+    sent, held = await chat_runs.queue_message(user_id, target["id"], {"id": item_id, "text": body})
     if sent:
         return f"Sent to {target['title']} [{target['public_id']}]; its turn started."
     if held:
@@ -160,12 +168,15 @@ async def _queue(user_id: int, target: dict, body: str) -> str:
     return f"Queued in {target['title']} [{target['public_id']}]; it starts when the current turn ends."
 
 
-async def execute(user_id: int, action: str, args: dict) -> str:
+async def execute(user_id: int, action: str, args: dict, *, proposal_id: str = "") -> str:
     """Do a checked action as the user; returns a short result for the model
     and the page. ActionError when it cannot be done."""
-    from . import chat_recovery, chat_run_state, chat_runs, chats, permissions
+    from . import chat_queue, chat_recovery, chat_run_state, chat_runs, chats, permissions
 
     uid = int(user_id)
+    # A retry, even across a steer-to-queue fallback, is the same turn.
+    item_id = "as-" + (proposal_id or uuid4().hex)
+    turn_id = chat_queue.command_id(item_id)
     try:
         if action == "send_to_chat":
             target = await asyncio.to_thread(_target, uid, args["chat"])
@@ -173,17 +184,16 @@ async def execute(user_id: int, action: str, args: dict) -> str:
             body = origin_line(name) + "\n" + args["text"]
             if args.get("mode") == "steer":
                 try:
-                    result = await asyncio.to_thread(chat_run_state.steer_turn, uid, target["id"], body,
-                                                     "as-steer-" + uuid4().hex)
+                    result = await asyncio.to_thread(chat_run_state.steer_turn, uid, target["id"], body, turn_id)
                 except chats.ChatValidationError as exc:
                     if exc.status_code != 409:
                         raise
-                    return await _queue(uid, target, body)
+                    return await _queue(uid, target, body, item_id)
                 active = result["thread"].get("run")
                 if active and active["status"] == "queued":
                     await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), active)
                 return f"Delivered into the running turn of {target['title']} [{target['public_id']}]."
-            return await _queue(uid, target, body)
+            return await _queue(uid, target, body, item_id)
         if action == "start_chat":
             from . import chat_titles
 
@@ -195,26 +205,30 @@ async def execute(user_id: int, action: str, args: dict) -> str:
             if not model:
                 raise ActionError("no model to start the chat with; the user has not used one yet")
             kind = {"kind": "project", "host_id": project["host_id"], "project_id": project["id"]} if project else {}
-            view = await asyncio.to_thread(chat_threads.create_thread, uid, model=model, **kind)
+            view = await asyncio.to_thread(chat_threads.create_thread, uid, model=model,
+                                           command_id=item_id + ":create", **kind)
             pk = await asyncio.to_thread(chat_threads.resolve_thread_pk, uid, view["id"])
             name = (await asyncio.to_thread(assistant.profile, uid))["name"]
             result = await asyncio.to_thread(chat_run_state.start_turn, uid, pk, origin_line(name) + "\n" + args["text"],
-                                             None, None, auto_title=True)
+                                             None, turn_id, auto_title=True)
             if result.get("run"):
                 await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), result["run"])
                 chat_titles.notify(pk)
             return f"Started a new chat [{view['id']}]."
         if action in ("stop_run", "resume_run"):
             target = await asyncio.to_thread(_target, uid, args["chat"])
-            root = await asyncio.to_thread(chat_run_state.thread_root_run, uid, target["id"], include_request=False)
+            run_id = await asyncio.to_thread(_target_run, uid, target["id"], action)
+            if run_id != args.get("run_id"):
+                raise ActionError("the run changed; ask again")
             if action == "stop_run":
-                if root is None or root["status"] not in chat_tx.ACTIVE:
+                if not run_id:
                     return f"Nothing is running in {target['title']} [{target['public_id']}]."
-                await chat_runs.cancel_wait(uid, root["id"], tree=True, by_user=True)
+                await asyncio.to_thread(chat_queue.hold, uid, target["id"])
+                await chat_runs.cancel_wait(uid, run_id, tree=True, by_user=True)
                 return f"Stopped the run in {target['title']} [{target['public_id']}]."
-            if root is None or root["status"] not in ("interrupted", "cancelled"):
+            if not run_id:
                 raise ActionError(f"{target['title']} has no interrupted or stopped run to resume")
-            run = await asyncio.to_thread(chat_recovery.resume_run, uid, root["id"])
+            run = await asyncio.to_thread(chat_recovery.resume_run, uid, run_id)
             if run and run["status"] == "queued":
                 await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), run)
             return f"Resumed {target['title']} [{target['public_id']}]."
@@ -278,7 +292,17 @@ def _claim(user_id: int, ident: str) -> bool:
 
 
 def _unclaim(user_id: int, ident: str) -> None:
-    db.execute("DELETE FROM chat_commands WHERE user_id=? AND command_id=?", (int(user_id), _LEDGER + ident))
+    """A turn or queued message can commit before its wake or notification fails."""
+    from . import chat_queue
+
+    item_id = "as-" + ident
+    with db.tx() as conn:
+        if conn.execute("SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
+                        (user_id, chat_queue.command_id(item_id))).fetchone():
+            return
+        if conn.execute("SELECT 1 FROM chat_queue WHERE user_id=? AND id=?", (user_id, item_id)).fetchone():
+            return
+        conn.execute("DELETE FROM chat_commands WHERE user_id=? AND command_id=?", (user_id, _LEDGER + ident))
 
 
 async def confirm(user_id, raw) -> tuple[int, dict]:
@@ -297,6 +321,8 @@ async def confirm(user_id, raw) -> tuple[int, dict]:
     settings = (await asyncio.to_thread(assistant.profile, uid))["settings"]
     try:
         checked = await asyncio.to_thread(check, uid, settings, action, args)
+        if action in ("stop_run", "resume_run") and checked["args"].get("run_id") != args.get("run_id"):
+            raise ActionError("the run changed; ask again")
     except ActionError as exc:
         if await asyncio.to_thread(db.fetchone, "SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
                                    (uid, _LEDGER + ident)):
@@ -305,12 +331,14 @@ async def confirm(user_id, raw) -> tuple[int, dict]:
     if not await asyncio.to_thread(_claim, uid, ident):
         return 200, {"ok": False, "error": "already done"}
     try:
-        text = await execute(uid, action, checked["args"])
+        text = await execute(uid, action, checked["args"], proposal_id=ident)
     except ActionError as exc:
         await asyncio.to_thread(_unclaim, uid, ident)
         return 200, {"ok": False, "error": str(exc)}
     except Exception:
-        await asyncio.to_thread(_unclaim, uid, ident)
+        # Only sends and new chats have a durable downstream dedupe key.
+        if action in ("send_to_chat", "start_chat"):
+            await asyncio.to_thread(_unclaim, uid, ident)
         logger.exception("Assistant action %s failed for user %s", action, uid)
         return 200, {"ok": False, "error": "the action failed"}
     return 200, {"ok": True, "result_text": text}

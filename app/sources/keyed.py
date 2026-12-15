@@ -152,10 +152,12 @@ def parse_catalog(p, data) -> list[str]:
             continue
         name = p.public_prefix + mid
         # OpenCode's catalogs give each model's window as limit.context.
+        # OpenAI-style catalogs (Lyber) give it as context_length.
         limit = item.get("limit") if isinstance(item.get("limit"), dict) else {}
-        if limit.get("context"):
-            ctxmod.remember_window(p.id, name, limit["context"])
-            ctxmod.remember_window(p.id, mid, limit["context"])
+        context = limit.get("context") or item.get("context_length")
+        if context:
+            ctxmod.remember_window(p.id, name, context)
+            ctxmod.remember_window(p.id, mid, context)
         if name not in names:
             names.append(name)
     return names
@@ -373,9 +375,13 @@ class KeyedSource(OpenAICompatSource):
 
 def parse_balance(data) -> dict | None:
     """A balance reply as {amount, currency}: DeepSeek's balance_infos (USD
-    first) or Moonshot's data.available_balance (USD)."""
+    first), Moonshot's data.available_balance (USD) or Lyber's
+    available_micro_usdc."""
     if not isinstance(data, dict):
         return None
+    micro = creds.as_float(data.get("available_micro_usdc"))
+    if micro is not None:
+        return {"amount": micro / 1e6, "currency": "USD"}
     infos = data.get("balance_infos")
     if isinstance(infos, list):
         rows = [r for r in infos if isinstance(r, dict) and creds.as_float(r.get("total_balance")) is not None]
@@ -426,25 +432,31 @@ def parse_usage(data) -> dict | None:
     return {"windows": windows} if windows else None
 
 
-async def _refresh(p, row, slot: str, url: str, parse, force: bool) -> dict:
-    """What the key's account reports at url, read at most once per
+async def _refresh(row, slot: str, read, force: bool) -> dict:
+    """What read(key) reports for the key's account, read at most once per
     BALANCE_TTL and kept in extra[slot]. A failed read keeps the last answer."""
     extra = _extra(row)
     stored = extra.get(slot) if isinstance(extra.get(slot), dict) else {}
     if not force and creds.usage_fresh(stored, BALANCE_TTL):
         return stored
-    parsed, err = None, ""
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.get(url, headers=auth_headers(p, accounts.cred_secret(row)))
-        parsed = parse(r.json()) if r.status_code == 200 else None
-        err = "" if parsed else f"{slot} http {r.status_code}"
+        parsed, err = await read(accounts.cred_secret(row))
     except (httpx.HTTPError, ValueError):
-        err = f"{slot} request failed"
+        parsed, err = None, f"{slot} request failed"
     stored = {**stored, **(parsed or {}), "checked_at": db.now(), "last_error": err}
     extra[slot] = stored
     accounts.update_extra(int(row["id"]), extra)
     return stored
+
+
+def _get(p, url: str, slot: str, parse):
+    """A read of one route with the key, its reply through parse."""
+    async def read(key: str) -> tuple[dict | None, str]:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(url, headers=auth_headers(p, key))
+        parsed = parse(r.json()) if r.status_code == 200 else None
+        return parsed, "" if parsed else f"{slot} http {r.status_code}"
+    return read
 
 
 async def refresh_balance(p, row, *, force: bool = False) -> dict | None:
@@ -452,14 +464,15 @@ async def refresh_balance(p, row, *, force: bool = False) -> dict | None:
     if not p.balance:
         return None
     url = p.base(str(_extra(row).get("region") or "")).rstrip("/") + p.balance
-    return await _refresh(p, row, "balance", url, parse_balance, force)
+    return await _refresh(row, "balance", _get(p, url, "balance", parse_balance), force)
 
 
 async def refresh_usage(p, row, *, force: bool = False) -> dict | None:
     """The key's plan windows (percent used), kept in extra["plan_usage"]."""
     if not p.usage:
         return None
-    return await _refresh(p, row, "plan_usage", p.usage, parse_usage, force)
+    read = p.usage if callable(p.usage) else _get(p, p.usage, "plan_usage", parse_usage)
+    return await _refresh(row, "plan_usage", read, force)
 
 
 async def validate_key(p, key: str, region: str = "") -> str:

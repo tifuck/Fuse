@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 var version = "0.0.0"
@@ -129,6 +131,17 @@ func runInteractive(cfg *agentConfig, headless bool) {
 		}
 		once.Do(func() { close(stop) })
 	}
+	// launchd stops the macOS connector with SIGTERM.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sig)
+	go func() {
+		select {
+		case <-sig:
+			quit(false)
+		case <-stop:
+		}
+	}()
 	onUpdate := func() {
 		if serviceRunning() {
 			// Jobs run in the service process; only it can reserve update
@@ -146,14 +159,15 @@ func runInteractive(cfg *agentConfig, headless bool) {
 		maybeUpdate(cfg, true, reserveAllUpdateAdmission)
 	}
 	startSession := traySessionWanted(cfg.Path, serviceInstalled())
-	if headless {
-		runAll(cfg, stop)
-		return
-	}
-	if startSession {
-		go runAll(cfg, stop)
+	if headless || startSession {
+		wait := startAll(cfg, stop)
+		defer func() { quit(false); wait() }()
 	} else {
 		traySetStatus("online")
+	}
+	if headless {
+		<-stop
+		return
 	}
 	runTray(cfg, stop, quit, onUpdate)
 }

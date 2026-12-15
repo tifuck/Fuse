@@ -403,7 +403,9 @@ hidden("__fuse_helpers", (run, shells) => {
       ? JSON.stringify(p, json) : String(p)).join(" "));
   };
   const send = async (name, args) => {
-    const reply = JSON.parse(await call(via(), name, JSON.stringify(args === undefined ? {} : args)));
+    const raw = JSON.stringify(args === undefined ? {} : args);
+    const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: args?.host}) : "";
+    const reply = JSON.parse(await call(via(), name, raw, hint));
     if (!reply.ok) throw new Error(reply.error);
     return reply.value;
   };
@@ -827,7 +829,7 @@ hidden("__fuse_fail", (e, h) => {
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%LAST_CALLS_CHARS%", str(LAST_CALLS_CHARS)).replace("%RETURN%", json.dumps(RETURN)).replace(
     "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL)).replace(
-    "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE)
+    "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE).replace("%ARG_CHARS%", str(ARG_CHARS))
 
 # One script per run, all in one line before the code: the code's line n is
 # the script's line OFFSET + n. Its helpers are its own (calls carry its
@@ -983,14 +985,15 @@ async def _main() -> None:
             parsed_sent.add(run_id)
             _write({"parsed": run_id})
 
-    async def bridge(run, name, args_json):
+    async def bridge(run, name, args_json, hint=""):
         nonlocal count
         if type(run) is not int:
             return json.dumps({"ok": False, "error": "no such run"})
         args_json = str(args_json)
-        if len(args_json) > ARG_CHARS:
-            return json.dumps({"ok": False, "error": f"{name}'s arguments are over {ARG_CHARS} characters; split the "
-                                                     "work (for example, write the file in parts)."})
+        # The parent must see even an oversized mutation to gate its pending siblings.
+        oversized = len(args_json) > ARG_CHARS
+        if oversized:
+            args_json = hint if isinstance(hint, str) and len(hint) <= ARG_CHARS else ""
         run_id = int(run)
         if ev := call_started.get(run_id):
             ev.set()
@@ -1000,7 +1003,8 @@ async def _main() -> None:
         # This run's calls the code sent before it saw their results.
         pending = sorted(k for k, (r, _) in waiting.items() if r == run_id)
         waiting[count] = (run_id, fut)
-        _write({"call": count, "run": run_id, "name": str(name), "args": args_json, "pending": pending})
+        _write({"call": count, "run": run_id, "name": str(name), "args": args_json, "pending": pending,
+                "oversized": oversized})
         return await fut
 
     with mini_racer() as ctx:

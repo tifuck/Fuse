@@ -325,9 +325,21 @@ def last_id(conn) -> int:
 # usage_rollup_hourly: what /usage.json sums (stats._EVENT_SUMS) per UTC hour,
 # user, API key (0: Fuse itself), provider and model ('' is 'Unknown').
 _ROLLUP_KEY = ("user_id", "hour", "api_key_id", "source_type", "model")
+ROLLUP_MODEL_SQL = "SUBSTR(COALESCE(NULLIF(e.model, ''), 'Unknown'), 1, 512)"
+# Keep the billed lane in the event and hourly key, not the model (the two
+# lanes share a price). Plain 'nanogpt' predates per-request lane tracking.
+NANOGPT_LANES = {"nanogpt:paid": "paid", "nanogpt:subscription": "subscription"}
 _ROLLUP_PRICE = ("cost", "estimated_cost", "priced", "priced_tokens", "unpriced_events")
 ROLLUP_SUMS = ("tokens", "requests", "prompt", "completion", "output", "reasoning", "cached", "cache_write",
                "ok_requests", "failed", "cancelled") + _ROLLUP_PRICE
+
+
+def usage_sources(provider: str) -> tuple[str, ...]:
+    return (provider, *NANOGPT_LANES) if provider == "nanogpt" else (provider,)
+
+
+def usage_provider(source_type: str) -> str:
+    return "nanogpt" if source_type in NANOGPT_LANES else source_type
 
 
 def record_usage(
@@ -413,6 +425,13 @@ def record_usage(
             reported_cost = None
         estimated_cost = _estimated_cost(price, pt, output, visible, rt, cached, cache_write) if price else 0
         effective_cost = reported_cost if reported_cost is not None else estimated_cost
+        source_type = provider
+        if provider == "nanogpt":
+            # A positive charge also catches a subscription-first key falling
+            # back to its balance after the quota runs out.
+            lane = "paid" if reported_cost else usage.get("billing_lane")
+            if lane in ("paid", "subscription"):
+                source_type = f"nanogpt:{lane}"
         conn.execute(
             """INSERT INTO usage_events
                (user_id, api_key_id, source_id, source_type, source_name, credential_id,
@@ -422,7 +441,7 @@ def record_usage(
                   count_request, provider_request_id, created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                user_id, key_id, source_id, provider, source_name, credential_id,
+                user_id, key_id, source_id, source_type, source_name, credential_id,
                 model, requested_model or model, pt, ct, output, visible, rt, cached, cache_write,
                  audio, image, total, reported_cost, estimated_cost, 1 if price else 0,
                  usage_status, request_status, request_inc,
@@ -441,7 +460,7 @@ def record_usage(
                   {", ".join(f"{col}={col} + MIN(excluded.{col}, 9223372036854775807 - MAX({col}, 0))" for col in ROLLUP_SUMS)},
                   first_at=MIN(first_at, excluded.first_at), last_at=MAX(last_at, excluded.last_at)""",
             (
-                user_id, hour, key_id or 0, provider, (model or "Unknown")[:512],
+                user_id, hour, key_id or 0, source_type, (model or "Unknown")[:512],
                 total, request_inc, pt, ct, output, rt, cached, cache_write,
                 1 if ok else 0, 1 if request_inc and request_status == "failed" else 0,
                 1 if request_inc and request_status == "cancelled" else 0,
@@ -745,7 +764,7 @@ REPRICE_WINDOW = 5000
 # Events per estimate UPDATE. Fixed size (the last chunk repeats its final
 # row), so the statement text is the same every time and is translated once.
 REPRICE_CHUNK = 250
-_REPRICE_COLUMNS = """id, user_id, api_key_id, credential_id, reported_cost_micros, estimated_cost_micros,
+_REPRICE_COLUMNS = """id, user_id, api_key_id, credential_id, source_type, reported_cost_micros, estimated_cost_micros,
                       pricing_known, count_request, usage_status, request_status, prompt_tokens, completion_tokens, output_tokens,
                       visible_tokens, reasoning_tokens, cached_tokens, cache_write_tokens, total_tokens,
                       created_at"""
@@ -797,7 +816,8 @@ def resume_reprices() -> None:
 
 
 def _reprice_history(provider: str, model: str, price) -> None:
-    _walk_history(provider, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
+    for source_type in usage_sources(provider):
+        _walk_history(source_type, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
     with tx() as conn:
         conn.execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
         # Invalidate plan estimates after the last batch, including deletions
@@ -864,7 +884,7 @@ def _unreport_batch(conn, provider, model, rows) -> None:
             key_deltas[row["api_key_id"]] = key_deltas.get(row["api_key_id"], 0) + delta
         if row["credential_id"]:
             cred_deltas.setdefault(row["credential_id"], [0, 0, 0, 0])[0] += delta
-        moved = rollup_deltas.setdefault(_rollup_key(row, provider, model), [0] * len(new) + [row["created_at"]])
+        moved = rollup_deltas.setdefault(_rollup_key(row, model), [0] * len(new) + [row["created_at"]])
         for n, (after, before) in enumerate(zip(new, old)):
             moved[n] += after - before
     conn.executemany("UPDATE usage_events SET reported_cost_micros=NULL WHERE id=?", [(row["id"],) for row in dropped])
@@ -896,6 +916,7 @@ def _reprice_batch(conn, provider, model, rows, price) -> None:
     """Price each event at price (None: unpriced) and move every rollup by
     exactly what its events moved."""
     known = 1 if price else 0
+    unreport = known and not _trusts_reported_cost(provider)
     updates = []
     key_deltas: dict[int, int] = {}
     user_deltas: dict[int, int] = {}
@@ -916,11 +937,12 @@ def _reprice_batch(conn, provider, model, rows, price) -> None:
                 int(row["cache_write_tokens"] or 0),
             )
         old_estimate, old_known = int(row["estimated_cost_micros"] or 0), int(row["pricing_known"] or 0)
-        if estimate == old_estimate and old_known == known:
+        drop = unreport and row["reported_cost_micros"] is not None
+        if estimate == old_estimate and old_known == known and not drop:
             continue
         updates.append((estimate, row["id"]))
         old = _price_measures(row, old_estimate, old_known)
-        new = _price_measures(row, estimate, known)
+        new = _price_measures({**row, "reported_cost_micros": None} if drop else row, estimate, known)
         delta = new[0] - old[0]
         user_deltas[row["user_id"]] = user_deltas.get(row["user_id"], 0) + delta
         if row["api_key_id"]:
@@ -930,7 +952,7 @@ def _reprice_batch(conn, provider, model, rows, price) -> None:
             moved_cred = cred_deltas.setdefault(row["credential_id"], [0, 0, 0, 0])
             for n, change in enumerate((delta, estimate - old_estimate, counted, -counted)):
                 moved_cred[n] += change
-        moved = rollup_deltas.setdefault(_rollup_key(row, provider, model), [0] * len(new) + [row["created_at"]])
+        moved = rollup_deltas.setdefault(_rollup_key(row, model), [0] * len(new) + [row["created_at"]])
         for n, (after, before) in enumerate(zip(new, old)):
             moved[n] += after - before
     for start in range(0, len(updates), REPRICE_CHUNK):
@@ -938,42 +960,51 @@ def _reprice_batch(conn, provider, model, rows, price) -> None:
         chunk += [chunk[-1]] * (REPRICE_CHUNK - len(chunk))
         conn.execute(
             "UPDATE usage_events SET estimated_cost_micros=CASE id" + " WHEN ? THEN ?" * REPRICE_CHUNK
-            + f" END, pricing_known={known} WHERE id IN ({','.join('?' * REPRICE_CHUNK)})",
+            + f" END, pricing_known={known}" + (", reported_cost_micros=NULL" if unreport else "")
+            + f" WHERE id IN ({','.join('?' * REPRICE_CHUNK)})",
             (*(value for estimate, event_id in chunk for value in (event_id, estimate)),
              *(event_id for _, event_id in chunk)),
         )
     _apply_cost_deltas(conn, provider, key_deltas, user_deltas, cred_deltas, rollup_deltas)
 
 
-def _rollup_key(row, provider: str, model: str) -> tuple:
-    return (row["user_id"], str(row["created_at"])[:13] + ":00:00Z", int(row["api_key_id"] or 0), provider,
+def _rollup_key(row, model: str) -> tuple:
+    return (row["user_id"], str(row["created_at"])[:13] + ":00:00Z", int(row["api_key_id"] or 0), row["source_type"],
             (model or "Unknown")[:512])
 
 
+def _add_delta(col: str, delta: str = "?") -> str:
+    # Promote before adding: BIGINT + BIGINT can overflow before MIN runs.
+    # Match record_usage's ceiling, but never floor a negative delta at zero.
+    return f"{col}=MAX({-SQLITE_INT_MAX - 1}, MIN({SQLITE_INT_MAX}, CAST({col} AS DECIMAL(32,0)) + {delta}))"
+
+
 def _apply_cost_deltas(conn, provider, key_deltas, user_deltas, cred_deltas, rollup_deltas) -> None:
-    """Move every cost rollup by exactly what its events moved. No floor at
-    zero: a clamp would silently break rollup == SUM(events) for good.
-    The hourly rollup is an upsert so a batch is one multi-row statement; its
-    rows exist already (record_usage writes them with the event)."""
+    """Move every cost rollup by what its events moved. Both the window's
+    delta and the updated sum must fit: the hourly upsert first inserts its
+    values into BIGINT columns before resolving the conflict."""
+    def bounded(delta):
+        return min(SQLITE_INT_MAX, max(-SQLITE_INT_MAX, delta))
+
     conn.executemany(
-        "UPDATE api_keys SET cost_micros=cost_micros+? WHERE id=?",
-        [(delta, key_id) for key_id, delta in key_deltas.items() if delta],
+        f"UPDATE api_keys SET {_add_delta('cost_micros')} WHERE id=?",
+        [(bounded(delta), key_id) for key_id, delta in key_deltas.items() if delta],
     )
     conn.executemany(
-        "UPDATE provider_usage SET cost_micros=cost_micros+? WHERE user_id=? AND provider=?",
-        [(delta, user_id, provider) for user_id, delta in user_deltas.items() if delta],
+        f"UPDATE provider_usage SET {_add_delta('cost_micros')} WHERE user_id=? AND provider=?",
+        [(bounded(delta), user_id, provider) for user_id, delta in user_deltas.items() if delta],
     )
     conn.executemany(
-        """UPDATE credentials SET cost_micros=cost_micros+?, fuse_api_equiv_micros=fuse_api_equiv_micros+?,
+        f"""UPDATE credentials SET {_add_delta('cost_micros')}, {_add_delta('fuse_api_equiv_micros')},
              fuse_priced_events=fuse_priced_events+?, fuse_unpriced_events=fuse_unpriced_events+? WHERE id=?""",
-        [(*moved, cred_id) for cred_id, moved in cred_deltas.items() if any(moved)],
+        [(*map(bounded, moved), cred_id) for cred_id, moved in cred_deltas.items() if any(moved)],
     )
     conn.executemany(
         f"""INSERT INTO usage_rollup_hourly ({", ".join(_ROLLUP_KEY + _ROLLUP_PRICE)}, first_at, last_at)
             VALUES ({",".join("?" * (len(_ROLLUP_KEY) + len(_ROLLUP_PRICE) + 2))})
             ON CONFLICT({", ".join(_ROLLUP_KEY)}) DO UPDATE SET
-              {", ".join(f"{col}={col}+excluded.{col}" for col in _ROLLUP_PRICE)}""",
-        [(*key, *moved[:-1], moved[-1], moved[-1]) for key, moved in rollup_deltas.items() if any(moved[:-1])],
+              {", ".join(_add_delta(col, f"excluded.{col}") for col in _ROLLUP_PRICE)}""",
+        [(*key, *map(bounded, moved[:-1]), moved[-1], moved[-1]) for key, moved in rollup_deltas.items() if any(moved[:-1])],
     )
 
 

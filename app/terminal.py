@@ -267,8 +267,9 @@ class Session:
     async def write(self, data: bytes) -> None:
         if not self.alive or not data:
             return
-        self.bytes_in += len(data)
         await self.backend.write(data)
+        if self.alive:
+            self.bytes_in += len(data)
 
     async def resize(self, cols, rows) -> None:
         cols, rows = _clamp(cols, 2, 1000, self.cols), _clamp(rows, 1, 500, self.rows)
@@ -335,6 +336,13 @@ class _AgentPty:
             return
         self.s.finished(result.get("exit"), "exit")
 
+    def _lost(self) -> None:
+        # A partial paste or additive credit cannot safely be replayed. Close
+        # the socket visibly and cancel the remote shell even on reconnect.
+        if self.s.alive:
+            self.s.finished(None, "offline")
+            _spawn(agent_hub.close_pty(self.s.uid, self.s.host_id, self.job_id, wait=0))
+
     def ack(self, n: int) -> None:
         self._credit += n
         if self.job_id and not self._crediting:
@@ -346,8 +354,11 @@ class _AgentPty:
         self._crediting = True
         try:
             while self._credit and self.s.alive:
-                n, self._credit = self._credit, 0
-                await agent_hub.pty_ack(self.s.uid, self.s.host_id, self.job_id, n)
+                n = self._credit
+                if not await agent_hub.pty_ack(self.s.uid, self.s.host_id, self.job_id, n):
+                    self._lost()
+                    return
+                self._credit -= n
         finally:
             self._crediting = False
 
@@ -358,10 +369,12 @@ class _AgentPty:
         pass
 
     async def write(self, data: bytes) -> None:
-        await agent_hub.pty_input(self.s.uid, self.s.host_id, self.job_id, data)
+        if not await agent_hub.pty_input(self.s.uid, self.s.host_id, self.job_id, data):
+            self._lost()
 
     async def resize(self, cols: int, rows: int) -> None:
-        await agent_hub.pty_resize(self.s.uid, self.s.host_id, self.job_id, cols, rows)
+        if not await agent_hub.pty_resize(self.s.uid, self.s.host_id, self.job_id, cols, rows):
+            self._lost()
 
     async def close(self) -> None:
         if self.job_id:

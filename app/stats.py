@@ -337,8 +337,9 @@ def _scope_filters(user_id: int, provider: str, all_users: bool, subject_id: int
         clauses.append("e.user_id=?")
         args.append(subject_id if subject_id is not None else user_id)
     if provider:
-        clauses.append(f"{_PROVIDER_SQL}=?")
-        args.append(provider)
+        sources = db.usage_sources(provider)
+        clauses.append(f"{_PROVIDER_SQL} IN ({','.join('?' * len(sources))})")
+        args.extend(sources)
     return clauses, args
 
 
@@ -387,7 +388,7 @@ def _event_summary(
         for key in _SUMMARY_KEYS:
             totals[key] += int(row[key] or 0)
         if model_tokens is not None:
-            key = f"{row['provider']}\x1f{row['model']}"
+            key = f"{db.usage_provider(row['provider'])}\x1f{row['model']}"
             model_tokens[key] = model_tokens.get(key, 0) + int(row["tokens"] or 0)
     return totals
 
@@ -408,13 +409,13 @@ def _event_rows(
         f"""SELECT (CAST(strftime('%s', e.created_at) AS INTEGER) / ?) * ? AS bucket,
                    e.user_id, e.api_key_id,
                    {_PROVIDER_SQL} AS provider,
-                   COALESCE(NULLIF(e.model, ''), 'Unknown') AS model,
+                   {db.ROLLUP_MODEL_SQL} AS model,
                    {_EVENT_SUMS},
                    MIN(e.created_at) AS first_at,
                    MAX(e.created_at) AS last_at
             FROM usage_events e
             WHERE {where}
-            GROUP BY bucket, e.user_id, e.api_key_id, provider, model""",
+            GROUP BY 1, 2, 3, 4, 5""",
         (granule, granule, *args, *scope_args),
     )
 
@@ -616,7 +617,7 @@ _RECENT = 25
 
 def _recent_events(
     user_id: int, start: str, end_dt: datetime, provider: str, all_users: bool, subject_id: int | None,
-    hide: tuple = (),
+    hide: tuple = (), nano_models: tuple = (),
 ) -> list:
     """The window's latest events. ORDER BY created_at sorts every matching row
     (no index orders a LONGTEXT), so the last hour, day and week are tried
@@ -630,6 +631,13 @@ def _recent_events(
         if hide:
             where += f" AND {_PROVIDER_SQL} NOT IN ({','.join('?' * len(hide))})"
             args = [*args, *hide]
+            # Legacy NanoGPT events predate the per-request lane. Apply the
+            # same model filter as the totals before taking the latest 25.
+            if nano_models:
+                where += f" AND (e.source_type<>'nanogpt' OR e.model IN ({','.join('?' * len(nano_models))}))"
+                args.extend(nano_models)
+            else:
+                where += " AND e.source_type<>'nanogpt'"
         rows = db.fetchall(
             f"""SELECT e.created_at, e.model, e.api_key_id,
                        {_PROVIDER_SQL} AS provider,
@@ -641,7 +649,7 @@ def _recent_events(
                 FROM usage_events e
                 LEFT JOIN api_keys k ON k.id=e.api_key_id
                 WHERE {where}
-                ORDER BY e.created_at DESC
+                ORDER BY e.created_at DESC, e.id DESC
                 LIMIT {_RECENT}""",
             tuple(args),
         )
@@ -651,6 +659,10 @@ def _recent_events(
 
 # The window scans of usage_analytics, shared by every request.
 _SCANS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="usage-scan")
+
+
+def _billing(source_type: str, model: str) -> str:
+    return db.NANOGPT_LANES.get(source_type) or registry.billing(source_type, model)
 
 
 def billing_filter(include_paid: bool):
@@ -663,7 +675,7 @@ def billing_filter(include_paid: bool):
     def keep(row) -> bool:
         key = (row["provider"], row["model"])
         if key not in kinds:
-            kinds[key] = registry.billing(*key)
+            kinds[key] = _billing(*key)
         return kinds[key] != "paid"
 
     return keep
@@ -728,16 +740,16 @@ def usage_analytics(
         heat_job = _SCANS.submit(
             _window_rows, user_id, _iso(end_dt - _HEATMAP_MIN), end, provider, all_users, subject_id=subject_id,
         )
-    # Providers whose every request is paid stay out of the query, so hiding
-    # them still leaves a full log; a mixed one is filtered per model below.
-    hide = () if include_paid else tuple(
-        s.id for s in registry.specs()
-        if registry.billing(s.id) == "paid" and not any(group == "subscription" for group, *_ in s.model_groups)
-    )
-    recent_job = _SCANS.submit(_recent_events, user_id, start, end_dt, provider, all_users, subject_id, hide)
-    wait([job for job in (rows_job, previous_job, heat_job, recent_job) if job is not None])
+    recent_args = (user_id, start, end_dt, provider, all_users, subject_id)
+    recent_job = _SCANS.submit(_recent_events, *recent_args) if include_paid else None
     rows = [{**{key: row[key] for key in row.keys()}, **{key: int(row[key] or 0) for key in _METRICS}}
             for row in rows_job.result() if not keep or keep(row)]
+    if not include_paid:
+        hide = tuple(s.id for s in registry.specs()
+                     if registry.billing(s.id) == "paid" and not any(group == "subscription" for group, *_ in s.model_groups))
+        nano_models = tuple({row["model"] for row in rows if row["provider"] == "nanogpt"})
+        recent_job = _SCANS.submit(_recent_events, *recent_args, (*hide, "nanogpt:paid"), nano_models)
+    wait([job for job in (previous_job, heat_job, recent_job) if job is not None])
     previous = previous_job.result() if previous_job else dict.fromkeys(_SUMMARY_KEYS, 0)
 
     first_at = min((row["first_at"] for row in rows if row["first_at"]), default="")
@@ -765,8 +777,9 @@ def usage_analytics(
             summary[key] += item[key]
         kind = kinds.get((item["provider"], item["model"]))
         if kind is None:
-            kind = kinds[(item["provider"], item["model"])] = registry.billing(item["provider"], item["model"])
+            kind = kinds[(item["provider"], item["model"])] = _billing(item["provider"], item["model"])
         billed[kind] += item["cost"]
+        item["provider"] = db.usage_provider(item["provider"])
         granule_at = int(item["bucket"])
         by_bucket.setdefault(_bucket_of(granule_at, bucket_seconds, utc_offset), []).append(item)
         if not (short or by_day):
@@ -930,8 +943,8 @@ def usage_analytics(
         {
             "at": row["created_at"] or "",
             "model": row["model"] or "Unknown",
-            "provider": row["provider"] or "unknown",
-            "provider_label": PROVIDER_LABELS.get(row["provider"], row["provider"] or "Unknown"),
+            "provider": pid or "unknown",
+            "provider_label": PROVIDER_LABELS.get(pid, pid or "Unknown"),
             "via": "Fuse chat" if row["api_key_id"] is None else (row["key_name"] or "Deleted key"),
             "via_kind": "chat" if row["api_key_id"] is None else "key",
             "prompt": int(row["prompt_tokens"] or 0),
@@ -944,7 +957,7 @@ def usage_analytics(
             "status": row["request_status"] or "success",
         }
         for row in recent_job.result()
-        if not keep or keep(row)
+        for pid in (db.usage_provider(row["provider"]),)
     ]
     if by_day:
         heat = _lifetime_heat(user_id, end, provider, all_users, subject_id=subject_id,

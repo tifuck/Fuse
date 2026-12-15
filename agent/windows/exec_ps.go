@@ -298,7 +298,8 @@ func psBootstrap(cwd, cmd string) string {
 	}
 	return "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding; " +
 		"$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'; " +
-		"$ErrorActionPreference = 'Continue'; Set-Location -LiteralPath " + b64(cwd) + "; " +
-		"[Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath; " +
+		"$ErrorActionPreference = 'Continue'; try { Set-Location -LiteralPath " + b64(cwd) + " -ErrorAction Stop; " +
+		"[Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem -ErrorAction Stop).ProviderPath " +
+		"} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 127 }; " +
 		". ([ScriptBlock]::Create(" + b64(cmd+psGuard) + "))\n"
 }

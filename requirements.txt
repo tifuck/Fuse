@@ -10,7 +10,7 @@ python-multipart==0.0.32
 cryptography>=50.0.0
 pydantic-settings>=2.0.0
 itsdangerous>=2.2.0
-asyncssh==2.24.0
+asyncssh==2.24.2
 websockets>=14.0
 pypdf==6.21.4
 Pillow>=13.0.0

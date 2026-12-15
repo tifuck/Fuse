@@ -26,6 +26,7 @@ CLAUDE_PROVIDER = "claude"
 CURSOR_PROVIDER = "cursor"
 NANOGPT_PROVIDER = "nanogpt"
 REFUSELESS_PROVIDER = "refuseless"
+LYBER_PROVIDER = "lyber"
 OPENROUTER_PROVIDER = "openrouter"
 ANTHROPIC_PROVIDER = "anthropic"
 
@@ -882,6 +883,17 @@ def _refuseless_values(model: str) -> dict | None:
     }
 
 
+def _lyber_values(model: str) -> dict | None:
+    """Lyber's own rate for one of its ids, from its public catalog."""
+    from .sources import lyber
+
+    rates = lyber.price(model)
+    if not rates or rates["input"] is None or rates["output"] is None:
+        return None
+    return {"input_rate": rates["input"], "cached_rate": rates["cached_input"], "output_rate": rates["output"],
+            "reasoning_rate": None, "cache_write_rate": None, "tiers": [], "openrouter_id": None}
+
+
 def _openrouter_values(catalog: dict | None, model: str) -> dict | None:
     """OpenRouter's own rate for one of its ids; a free id costs $0."""
     rec = ((catalog or {}).get("by_id") or {}).get(model)
@@ -944,6 +956,8 @@ def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None
     if provider == REFUSELESS_PROVIDER:
         # Its own lineup and its own prices: never a same-named pool's.
         return _refuseless_values(model)
+    if provider == LYBER_PROVIDER:
+        return _lyber_values(model)
     full = price_key(model)
     for key in price_keys(model, tiered=provider in _TIER_TAIL_PROVIDERS):
         refs = index.get(key)
@@ -1015,6 +1029,9 @@ def _listed_pool_models() -> set[tuple[str, str]]:
     from .sources import refuseless
 
     out.update((REFUSELESS_PROVIDER, mid) for mid in ((refuseless.cached_catalog() or {}).get("by_id") or {}))
+    from .sources import lyber
+
+    out.update((LYBER_PROVIDER, mid) for mid in lyber.listed())
     cache = cursor._models_cache
     # The Cursor pool records the routed upstream id (claude-opus-5-5:max).
     out.update((CURSOR_PROVIDER, cursor.upstream_id(mid)) for mid in (cache[1] if cache else []))
@@ -1026,22 +1043,25 @@ def auto_price(catalog: dict | None = None, *, since_days: int | None = 30) -> l
     since_days None looks at the whole history."""
     since = "" if since_days is None else (
         datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    marks = ",".join("?" * len(_AUTO_PROVIDERS))
+    providers = (*_AUTO_PROVIDERS, *db.NANOGPT_LANES)
+    marks = ",".join("?" * len(providers))
     used = db.fetchall(
         f"""SELECT DISTINCT source_type, model FROM usage_events
             WHERE created_at >= ? AND source_type IN ({marks}) AND pricing_known=0
               AND (reported_cost_micros IS NULL OR credential_id IS NOT NULL) AND model != ''""",
-        (since, *_AUTO_PROVIDERS),
+        (since, *providers),
     )
     rows = db.fetchall("SELECT * FROM model_prices")
     existing = {(row["provider"], row["model"]): row for row in rows}
     # Existing auto rows too: a model that is neither listed nor unpriced
     # (a Devin wire SKU once priced) must still follow its reference.
     auto_rows = {key for key, row in existing.items() if row["origin"] == AUTO_ORIGIN}
-    targets = {(row["source_type"], row["model"]) for row in used} | _listed_pool_models() | auto_rows
+    targets = {(db.usage_provider(row["source_type"]), row["model"]) for row in used} | _listed_pool_models() | auto_rows
     index = _reference_index(rows, catalog)
     priced = []
     for provider, model in sorted(targets):
+        if len(model) > 512:  # model_prices stores exact ids only
+            continue
         row = existing.get((provider, model))
         if row is not None and row["origin"] != AUTO_ORIGIN:
             continue
@@ -1096,10 +1116,10 @@ def drop_untrusted_costs() -> None:
     A model with no price keeps its reported cost."""
     for spec in registry.specs():
         done = f"estimate_costs:{spec.id}"
-        if spec.reported_cost or db.fetchone("SELECT 1 FROM schema_meta WHERE key=?", (done,)):
+        if spec.reported_cost or db.fetchone("SELECT 1 FROM schema_meta WHERE key=? AND value LIKE 'v2:%'", (done,)):
             continue
         for row in db.fetchall("SELECT DISTINCT model FROM usage_events WHERE source_type=?", (spec.id,)):
             if db.fetchone("SELECT 1 FROM model_prices WHERE provider=? AND model=?", (spec.id, row["model"])):
                 db.drop_reported_costs(spec.id, row["model"])
         db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (done, db.now()))
+                   (done, "v2:" + db.now()))

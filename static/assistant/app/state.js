@@ -47,7 +47,7 @@ export const INVOLVEMENTS = [
 
 export const FEATURES = [
   { id: "brief", label: "Brief", line: "A short written summary when you open this page." },
-  { id: "push", label: "Notifications", line: "A push when something needs you." },
+  { id: "push", label: "Notifications", line: "Push notifications for chats and tasks on all subscribed devices." },
   { id: "answer_asks", label: "Answer permission asks", line: "Lets it allow or deny tool asks for you.", warn: "It can approve commands on your machines. Never secrets or denylisted commands." },
   { id: "memory", label: "Memory", line: "Remembers what you told it across days." },
 ];
@@ -116,12 +116,16 @@ export function visibleNeeds(needs) {
 
 export function inQuiet(quiet, date) {
   if (!quiet || !quiet.from || !quiet.to) return false;
-  const min = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-  const m = date.getHours() * 60 + date.getMinutes();
-  const from = min(quiet.from);
-  const to = min(quiet.to);
+  const { from, to, timezone } = quiet;
   if (from === to) return false;
-  return from < to ? m >= from && m < to : m >= from || m < to;
+  let now;
+  try {
+    now = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timezone });
+  } catch (_) {
+    // The saved zone may be newer than this browser's time zone data.
+    return false;
+  }
+  return from < to ? now >= from && now < to : now >= from || now < to;
 }
 
 // idle | thinking | working | needs | done | error | sleeping.
