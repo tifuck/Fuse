@@ -482,7 +482,8 @@ async def close_pty(user_id: int, host_id: int, job_id: str, wait: float = 5.0) 
 
 
 async def _send_pty(user_id: int, host_id: int, message) -> bool:
-    rec = _conns.get((int(user_id), int(host_id)))
+    key = (int(user_id), int(host_id))
+    rec = _conns.get(key)
     if rec is None or rec.get("closed"):
         return False
     try:
@@ -493,7 +494,9 @@ async def _send_pty(user_id: int, host_id: int, message) -> bool:
                 await rec["ws"].send_json(message)
     except Exception:
         return False
-    return True
+    # A send on a socket replaced mid-frame has an unknown outcome. Never
+    # continue a multi-frame paste on the replacement.
+    return _conns.get(key) is rec and not rec.get("closed")
 
 
 async def pty_input(user_id: int, host_id: int, job_id: str, data: bytes) -> bool:

@@ -96,6 +96,34 @@ def test_input_resize_and_ack_go_out_as_their_frames(box):
     assert {"v": 1, "t": "pty_ack", "id": job, "n": 4096} in ws.sent
 
 
+def test_a_paste_interrupted_mid_frame_never_continues_on_a_new_socket(box):
+    uid, hid, token = box
+
+    async def body():
+        ws = PtyConnector(token, inst="proc-a")
+        task = await _connect(uid, hid, ws)
+        pty = await agent_hub.open_pty(uid, hid, cols=80, rows=24, on_output=lambda _: None)
+        back = PtyConnector(token, inst="proc-a", ptys=[pty["id"]])
+        sent, resume = asyncio.Event(), asyncio.Event()
+
+        async def stalled(data):
+            sent.set()
+            await resume.wait()
+
+        ws.send_bytes = stalled
+        paste = asyncio.create_task(agent_hub.pty_input(uid, hid, pty["id"], b"x" * (agent_hub.PTY_FRAME + 1)))
+        await asyncio.wait_for(sent.wait(), 5)
+        await _hang_up(ws, task)
+        task = await _connect(uid, hid, back)
+        resume.set()
+        assert not await paste
+        assert back.binary == []
+        await agent_hub.close_pty(uid, hid, pty["id"], wait=0)
+        await _hang_up(back, task)
+
+    run_async(body())
+
+
 def test_an_old_connector_without_the_pty_capability_is_refused(box):
     uid, hid, token = box
 
