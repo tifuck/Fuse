@@ -58,6 +58,18 @@ def test_a_learned_llama_window_lasts_as_long_as_its_cached_catalog(fresh_db, up
     assert context_meter.window_for("qwen3.6-35b", "llama") == 524288
 
 
+def test_llama_reads_a_vllm_style_row_from_a_server_without_props(fresh_db, upstream):
+    rows = [{"id": "qwen4-35b-a3b", "max_model_len": 1048576, "input_modalities": ["text", "image"]}]
+    upstream.on("GET", "/v1/models", httpx.Response(200, json={"data": rows}))
+    upstream.on("GET", "/props", httpx.Response(404))
+    sid = source("llama", {"base_url": "https://llama.test"})
+    src = _llama(sid, {"base_url": "https://llama.test"})
+
+    assert asyncio.run(src.models()) == ["qwen4-35b-a3b"]
+    assert context_meter.window_for("qwen4-35b-a3b", "llama") == 1048576
+    assert model_caps.image_input("llama", "qwen4-35b-a3b") is True
+
+
 def test_llama_never_advertises_the_placeholder_name(fresh_db, upstream):
     upstream.on("GET", "/v1/models", httpx.Response(503))
     upstream.on("GET", "/props", httpx.Response(503))

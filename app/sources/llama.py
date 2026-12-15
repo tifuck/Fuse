@@ -86,10 +86,13 @@ class LlamaSource(OpenAICompatSource):
             if public not in names:
                 names.append(public)
             arch = row.get("architecture") if isinstance(row.get("architecture"), dict) else {}
-            if isinstance(arch.get("input_modalities"), list):
-                vision[public] = "image" in arch["input_modalities"]
+            # llama.cpp nests these; vLLM-style servers (vLLM, seppia) state
+            # input_modalities and max_model_len on the row and have no /props.
+            modalities = arch.get("input_modalities", row.get("input_modalities"))
+            if isinstance(modalities, list):
+                vision[public] = "image" in modalities
             memory = row.get("memory") if isinstance(row.get("memory"), dict) else {}
-            ctx = next((m.get("n_ctx") for m in (memory.get("effective"), memory.get("max")) if isinstance(m, dict) and m.get("n_ctx")), None)
+            ctx = next((m.get("n_ctx") for m in (memory.get("effective"), memory.get("max")) if isinstance(m, dict) and m.get("n_ctx")), None) or row.get("max_model_len")
             if isinstance(ctx, int) and ctx > 0:
                 windows[public] = ctx
 
