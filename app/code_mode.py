@@ -1353,7 +1353,7 @@ class _Run:
         self.tasks: set[asyncio.Task] = set()
         self.open: set[int] = set()
         self.children = asyncio.Semaphore(CHILD_CONCURRENCY)
-        self.mutated: list[tuple[asyncio.Task, str, int]] = []
+        self.mutated: list[tuple[asyncio.Task | None, str, int]] = []
         # Calls that failed, by number: how, as the refusal of a later change names it.
         self.failed: dict[int, str] = {}
         # Commands sent with nothrow: a non-zero exit of one does not stop the changes sent beside it.
@@ -1381,7 +1381,11 @@ class _Run:
     def phase(self) -> str:
         return "code_bg" if self.detached else "code"
 
-    def refuse(self, n: int, error: str, why: str = "", name: str = "", sig: str = "") -> None:
+    def refuse(self, n: int, error: str, why: str = "", name: str = "", sig: str = "", *, host: str = "") -> None:
+        if name in MUTATING and not self.over:
+            # A validation failure has no task to wait for, but still gates calls sent beside it.
+            self.mutated.append((None, host, n))
+            self.failed[n] = f"{name} was refused"
         if why:
             # A helper call refused before it became a tool call: counted apart, by why.
             tool_stats.count(name, "refused", kind=why, sig=sig, phase=self.phase, **self.ctx)
@@ -1422,28 +1426,33 @@ class _Run:
         elif self.detached and name in ("spawn_subagent", "get_subagent_output"):
             self.refuse(n, f"{name} is not available once run_code moved to the background; call it directly.",
                         "not_in_background", name)
-        elif len(raw) > ARG_CHARS:
-            self.refuse(n, f"{name}'s arguments are over {ARG_CHARS} characters; split the work (for example, "
-                           "write the file in parts).", "args_too_big", name)
         else:
+            oversized = msg.get("oversized") or len(raw) > ARG_CHARS
             try:
-                call_args = json.loads(raw)
+                call_args = json.loads(raw) if len(raw) <= ARG_CHARS else None
             except (ValueError, RecursionError):
                 call_args = None
             one = call_args.get("host") if isinstance(call_args, dict) else None
             if isinstance(one, list) and len(one) == 1 and isinstance(one[0], str) and one[0].strip():
                 # One host in a list, as a direct run_terminal_command takes it: that host, for its ordering too
                 # (only direct calls are split per host).
-                call_args["host"] = one[0]
+                call_args["host"] = one = one[0]
+            host = (one.strip().lower() if isinstance(one, str) else "") or self.bound
+            if name == "copy_file" or (oversized and call_args is None):
+                host = ""  # multiple hosts or unknown: ordered against every host
             if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
                 # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
                 self.nothrow.add(n)
-            if not isinstance(call_args, dict):
+            if oversized:
+                self.refuse(n, f"{name}'s arguments are over {ARG_CHARS} characters; split the work (for example, "
+                               "write the file in parts).", "args_too_big", name, host=host)
+            elif not isinstance(call_args, dict):
                 self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
-                            name)
+                            name, host=host)
             elif bad := _bad_args(name, call_args):
                 # The argument names it used or left out ("has no argument file"), not their values.
-                self.refuse(n, bad, "bad_args", name, tool_stats.signature(bad.split(";")[0].removeprefix(f"{name} ")))
+                self.refuse(n, bad, "bad_args", name, tool_stats.signature(bad.split(";")[0].removeprefix(f"{name} ")),
+                            host=host)
             elif self.started >= MAX_CALLS:
                 self.cap_refused += 1
                 self.cap_tools[name] += 1
@@ -1454,15 +1463,11 @@ class _Run:
                                "you have and continue in another run_code call.", "over_result_budget", name)
             else:
                 self.started += 1
-                after, gate, host = [], [], ""
+                after, gate = [], []
                 if name in MUTATING:
-                    host = call_args.get("host")
-                    host = (host.strip().lower() if isinstance(host, str) else "") or self.bound
-                    if name == "copy_file":
-                        host = ""  # reads one host and writes others: ordered against every host
                     # No host is the bound host; without its alias, a named host may also be it.
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
-                    after = [t for t, _ in same]
+                    after = [t for t, _ in same if t is not None]
                     sent = {k for k in pending if isinstance(k, int)}
                     gate = [k for _, k in same if k in sent]
                 # The caller is the one at the time the code made the call: a call made before

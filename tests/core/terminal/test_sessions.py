@@ -6,6 +6,8 @@ socket on the real hub. Nothing executes.
 """
 import asyncio
 
+import pytest
+
 from app import agent_hub, chats, terminal
 from tests.core.agents._support import agent_host
 from tests.core.helpers import quick_user, run_async, wait_until_async
@@ -120,6 +122,47 @@ def test_connector_credit_follows_the_browser_and_runs_free_while_detached(fresh
     assert ws.binary == [bytes([2]) + ws.opens()[0]["id"].encode() + b"ls\r"]
     assert client.items[0]["t"] == "ready"
     assert (s.reason, s.exit_code) == ("exit", 0)
+
+
+@pytest.mark.parametrize("frame", ["input", "ack", "resize"])
+def test_connector_loss_closes_the_session_and_cancels_the_shell_on_reconnect(frame):
+    uid = quick_user()
+    host, token = agent_host(uid)
+    hid = host["id"]
+
+    async def body():
+        ws = PtyConnector(token, inst="proc-a")
+        task = asyncio.create_task(agent_hub.handle_socket(ws))
+        await wait_until_async(lambda: agent_hub.has_cap(uid, hid, "pty"))
+        s = await terminal.open_session(uid, "login", host_id=hid)
+        job = ws.opens()[0]["id"]
+        client = terminal.Client()
+        s.attach(client)
+        ws.output(job, b"hello")
+        await wait_until_async(lambda: b"hello" in client.items)
+        ws.drop()
+        await asyncio.wait_for(task, 5)
+        assert s.alive  # in reconnect grace
+        if frame == "input":
+            await s.write(b"test")
+        elif frame == "ack":
+            s.ack(5)
+        else:
+            await s.resize(100, 40)
+        await wait_until_async(lambda: not s.alive)
+        await asyncio.gather(*terminal._background)
+        assert client.items[-1] == {"t": "exit", "code": None, "reason": "offline"}
+        assert client.close_code == 4410 and client.drain
+        back = PtyConnector(token, inst="proc-a", ptys=[job])
+        task = asyncio.create_task(agent_hub.handle_socket(back))
+        await wait_until_async(lambda: job in back.cancels())
+        assert back.binary == [] and back.acks() == []
+        back.drop()
+        await asyncio.wait_for(task, 5)
+        return s
+
+    s = run_async(body())
+    assert audit(s.id)["close_reason"] == "offline" and audit(s.id)["bytes_in"] == 0
 
 
 def test_a_shell_never_reaped_ends_the_terminal_with_no_exit_code(fresh_db):

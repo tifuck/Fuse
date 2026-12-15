@@ -174,6 +174,29 @@ def test_max_events_ends_the_watch_as_a_normal_stop(fresh_db, fast_batches, wake
     assert "ended: max_events reached (normal stop)" in command_jobs.notification(rec)
 
 
+def test_final_flush_match_survives_until_an_idle_thread_acknowledges_it(fresh_db, wakes):
+    uid = quick_user()
+    _, tid = new_thread(uid)
+
+    async def body():
+        rec, runner = await start_monitor(uid, thread_id=tid, max_events=1, pattern="MATCH")
+        runner.sink("MATCH at start\n" + "x" * 2000)
+        runner.released.set()
+        await asyncio.wait_for(asyncio.shield(rec["future"]), 5)
+        return rec["id"]
+
+    job_id = run_async(body())
+    event, result = command_jobs.pending_envelopes(uid, tid)
+    assert event["id"] == f"{job_id}:e1" and "MATCH at start" in event["envelope"]
+    assert result["id"] == job_id and "MATCH at start" not in result["envelope"]
+    command_jobs.mark_delivered([job_id], user_id=uid, thread_id=tid)
+    assert any(t["thread_id"] == tid for t in command_jobs.pending_wake_threads())
+    assert [item["id"] for item in command_jobs.pending_envelopes(uid, tid)] == [event["id"]]
+    command_jobs.mark_delivered([event["id"]], user_id=uid, thread_id=tid)
+    assert command_jobs.pending_envelopes(uid, tid) == []
+    assert all(t["thread_id"] != tid for t in command_jobs.pending_wake_threads())
+
+
 def test_a_firehose_is_stopped(fresh_db, fast_batches, wakes, monkeypatch):
     uid = quick_user()
     _, tid = new_thread(uid)
