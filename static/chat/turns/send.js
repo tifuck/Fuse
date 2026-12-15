@@ -57,7 +57,7 @@ export function createSend(ctx) {
     const previous = S.messages[index - 1];
     const snap = sidebar.snapshotMessages();
 
-    completeTurn(previous.content, (previous.attachments || []).slice(), { undoSnap: snap, truncatedTo: index - 1, progress: "Retrying…" });
+    completeTurn(previous.content, previous.attachments || [], { undoSnap: snap, truncatedTo: index - 1, progress: "Retrying…" });
   }
 
     function retryLastTurn() {
@@ -210,7 +210,9 @@ export function createSend(ctx) {
     const { messages_from: from, base_revision: base, after_id: after, ...rest } = thread;
     if (S.partialTranscript || Number(base) !== Number(S.serverRevision) || from > S.messages.length ||
         (from > 0 && S.messages[from - 1].id !== after)) return null;
-    return { ...rest, messages: [...S.messages.slice(0, from), ...thread.messages] };
+    const messages = S.messages.slice(0, from);
+    messages.push(...thread.messages);
+    return { ...rest, messages };
   }
 
     async function completeTurn(text, extraAttachments, opts) {
@@ -269,7 +271,11 @@ export function createSend(ctx) {
         requestAnimationFrame(() => setTimeout(() => { clearTimeout(timer); resolve(); }, 0));
       });
       if (gen !== S.generation) return;
-      const undoSnap = opts && opts.undoSnap ? opts.undoSnap : sidebar.snapshotMessages();
+      // A retry uses the saved pre-send transcript. A reload above the storage
+      // cap has only the request, so take the usual snapshot before flushing.
+      const queued = opts?.queueBody;
+      const retrySnap = !queued && !S.partialTranscript && S.pendingTurn?.undoSnap;
+      const undoSnap = opts?.undoSnap || (retrySnap ? null : sidebar.snapshotMessages());
       await sync.flushPending();
       if (gen !== S.generation) return;
 
@@ -303,10 +309,10 @@ export function createSend(ctx) {
       // Queued items go through the server's copy (app/chat_queue.py): one
       // start path whether or not a tab is open, and the item itself is the
       // retry state, so it never becomes this tab's unconfirmed send.
-      const queued = opts?.queueBody;
-      if (!queued && !S.pendingTurn) sync.setPendingTurn({
+      if (!queued && !prior) sync.setPendingTurn({
         id: S.currentId,
-        undoSnap,
+        // An unconfirmed send may have been discarded during the flush.
+        undoSnap: undoSnap || sidebar.snapshotMessages(),
         body: {
           text,
           attachments,
@@ -322,7 +328,7 @@ export function createSend(ctx) {
       });
       const request = queued ? { id: S.currentId, body: queued } : S.pendingTurn;
       // What this view holds, for a queued turn's reply to carry only the turn.
-      const have = S.partialTranscript || request.id !== S.currentId ? "" :
+      const have = !queued || S.partialTranscript || request.id !== S.currentId ? "" :
         "&have=" + S.messages.length + "&base=" + S.serverRevision + "&after=" + encodeURIComponent(S.messages.at(-1)?.id || "");
       S.sendingThread = request.id;
       S.sendRaced = false;

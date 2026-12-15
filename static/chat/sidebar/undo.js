@@ -2,12 +2,41 @@
 import { S } from '../state.js';
 import { draftKey, newSession } from '../state.js';
 
-function cloneTranscript(list) {
-  try {
-    return JSON.parse(JSON.stringify(list));
-  } catch (_) {
-    return Array.isArray(list) ? list.map((msg) => ({ ...msg })) : [];
+// A live message (including an old background call) can change in place.
+// Compare its persisted fields, not its identity, before sharing a frozen row.
+function unchanged(value, saved) {
+  if (value === saved) return true;
+  if (!value || !saved || typeof value !== "object" || typeof saved !== "object" || Array.isArray(value) !== Array.isArray(saved)) return false;
+  if (Array.isArray(value)) return value.length === saved.length && value.every((item, i) => unchanged(item, saved[i]));
+  const keys = Object.keys(value);
+  return keys.length === Object.keys(saved).length && keys.every(key => Object.hasOwn(saved, key) && unchanged(value[key], saved[key]));
+}
+
+// String contents alone are a lower bound on JSON length. Count them while
+// detaching a row, so a large chat needs no JSON just to fail a storage cap.
+const snapshotChars = new WeakMap();
+function snapshotRow(row) {
+  let chars = 0;
+  function copy(value) {
+    if (typeof value === "string") chars += value.length;
+    if (!value || typeof value !== "object") return value;
+    const result = Array.isArray(value) ? value.slice() : { ...value };
+    for (const key of Object.keys(result)) result[key] = copy(result[key]);
+    return Object.freeze(result);
   }
+  const saved = copy(row);
+  snapshotChars.set(saved, chars);
+  return saved;
+}
+
+export function snapshotJson(snap, limit, encoded) {
+  if (snapshotChars.get(snap) > limit) return null;
+  const text = encoded ? "[" + snap.map(row => {
+    if (!encoded.has(row)) encoded.set(row, JSON.stringify(row));
+    return encoded.get(row);
+  }).join(",") + "]" : JSON.stringify(snap);
+  snapshotChars.set(snap, text.length);
+  return text.length <= limit ? text : null;
 }
 
 const historyWrites = new Map();
@@ -53,11 +82,13 @@ export function createUndo(ctx) {
       const revision = S.currentId === id ? S.historyRevision : fallbackRevision;
       try {
         let remaining = 1000000;
+        // Encode shared rows once per write, without keeping a second copy in memory.
+        const encoded = new Map();
         const bounded = stack => {
           const rows = [];
           for (let i = stack.length - 1; i >= 0; i--) {
-            const row = JSON.stringify(stack[i]);
-            if (row.length > remaining) break;
+            const row = snapshotJson(stack[i], remaining, encoded);
+            if (!row) break;
             remaining -= row.length;
             rows.unshift(row);
           }
@@ -89,8 +120,9 @@ export function createUndo(ctx) {
       // A stored revision gate only stacks this code saved. Legacy entries
       // carry none: keep them and let the restore lineage rule constrain use.
       if (data.revision != null && data.revision !== S.serverRevision) { dropHistoryStacks(S.currentId); return; }
-      if (Array.isArray(data.u)) S.undoStack = data.u.filter(Array.isArray).map(cloneTranscript).slice(-12);
-      if (Array.isArray(data.r)) S.redoStack = data.r.filter(Array.isArray).map(cloneTranscript).slice(-12);
+      // JSON.parse already detached these rows from the live transcript.
+      if (Array.isArray(data.u)) S.undoStack = data.u.filter(Array.isArray).slice(-12);
+      if (Array.isArray(data.r)) S.redoStack = data.r.filter(Array.isArray).slice(-12);
     } catch (_) {
       S.undoStack = [];
       S.redoStack = [];
@@ -98,7 +130,16 @@ export function createUndo(ctx) {
   }
 
     function snapshotMessages() {
-    return cloneTranscript(traces.serialMessages());
+    const previous = S.redoStack.at(-1) || S.undoStack.at(-1);
+    let chars = 0;
+    const snap = traces.serialMessages().map((row, i) => {
+      const prior = previous?.[i];
+      const saved = snapshotChars.has(prior) && unchanged(row, prior) ? prior : snapshotRow(row);
+      chars += snapshotChars.get(saved);
+      return saved;
+    });
+    snapshotChars.set(snap, chars);
+    return snap;
   }
 
     // A snapshot may only be restored onto a transcript it still describes.
@@ -118,11 +159,14 @@ export function createUndo(ctx) {
       return i === inner.length;
     };
     const tagKnownIds = (snap) => {
-      if (!Array.isArray(snap)) return snap;
+      if (!Array.isArray(snap) || S.partialTranscript) return snap;
       try {
-        Object.defineProperty(snap, "_fuseKnownIds", {
-          value: lineageIds(traces.serialMessages()), enumerable: false,
-        });
+        // Match serialMessages' role and id rules without rebuilding tool traces.
+        const ids = [];
+        for (const msg of S.messages) {
+          if (msg?.role === "user" || msg?.role === "assistant") ids.push(msg.id ||= newSession());
+        }
+        Object.defineProperty(snap, "_fuseKnownIds", { value: ids, enumerable: false });
       } catch (_) {}
       return snap;
     };
