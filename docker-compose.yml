@@ -12,6 +12,7 @@ services:
       - --innodb-buffer-pool-size=512M
       - --innodb-log-file-size=512M
       - --innodb-log-buffer-size=64M
+      - --max-allowed-packet=256M
     environment:
       MARIADB_DATABASE: fuse
       MARIADB_USER: fuse

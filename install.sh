@@ -157,10 +157,13 @@ port_busy() { ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; }
 # Machines page can only offer an install line once Fuse has a domain with a
 # trusted certificate.
 choose_domain() {
-  if [ -n "$(env_get PUBLIC_BASE_URL)" ]; then
-    echo "public URL: $(env_get PUBLIC_BASE_URL)"
-    DOMAIN=""
-    return 0
+  local current
+  current="$(env_get PUBLIC_BASE_URL)"
+  if [ -n "$current" ]; then
+    echo "public URL: $current"
+    [ -n "$DOMAIN" ] || return 0
+    [ "${current%/}" = "https://$DOMAIN" ] || die "PUBLIC_BASE_URL already differs; edit it before changing --domain"
+    # A failed install can leave the URL set before Caddy is configured.
   fi
   if [ -z "$DOMAIN" ] && [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
     printf '\nMachines connect to Fuse through a domain with a trusted HTTPS certificate.\n'
@@ -177,8 +180,10 @@ choose_domain() {
   fi
   [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$ ]] || die "invalid domain: $DOMAIN"
   getent hosts "${DOMAIN%%:*}" >/dev/null 2>&1 || warn "$DOMAIN does not resolve yet; point its DNS at this server"
-  printf '\nPUBLIC_BASE_URL=https://%s\n' "$DOMAIN" >> config.env
-  echo "set PUBLIC_BASE_URL=https://$DOMAIN (used in the connector install line)"
+  if [ -z "$current" ]; then
+    printf '\nPUBLIC_BASE_URL=https://%s\n' "$DOMAIN" >> config.env
+    echo "set PUBLIC_BASE_URL=https://$DOMAIN (used in the connector install line)"
+  fi
 }
 
 caddy_site() {
@@ -197,8 +202,12 @@ EOF
 # X-Forwarded-For, so rate limits still see each client's own address.
 setup_caddy() {
   local port="$1"
-  if command -v caddy >/dev/null 2>&1; then
-    warn "Caddy is already installed, so its config is left alone. Add this site to /etc/caddy/Caddyfile and reload Caddy:"
+  if command -v caddy >/dev/null 2>&1 || [ -f /etc/caddy/Caddyfile ]; then
+    if caddy_site "$port" | cmp -s - /etc/caddy/Caddyfile; then
+      systemctl reload-or-restart caddy
+      return 0
+    fi
+    warn "Existing Caddy setup left alone. Check this site in /etc/caddy/Caddyfile and reload Caddy:"
     caddy_site "$port"
     return 0
   fi
@@ -234,12 +243,12 @@ provision_local_mariadb() {
     # for a server this script installed; an existing one keeps its config.
     if [ -d /etc/mysql/mariadb.conf.d ]; then
       pool_mb=$(awk '/^MemTotal:/ { mb = int($2 / 4096); print (mb < 128 ? 128 : mb) }' /proc/meminfo)
-      printf '[mariadb]\ninnodb_flush_log_at_trx_commit = 2\ninnodb_buffer_pool_size = %sM\ninnodb_log_file_size = 512M\ninnodb_log_buffer_size = 64M\n' \
+      printf '[mariadb]\ninnodb_flush_log_at_trx_commit = 2\ninnodb_buffer_pool_size = %sM\ninnodb_log_file_size = 512M\ninnodb_log_buffer_size = 64M\nmax_allowed_packet = 256M\n' \
         "$pool_mb" > /etc/mysql/mariadb.conf.d/90-fuse.cnf
     fi
     systemctl daemon-reload
-    systemctl restart mariadb >/dev/null 2>&1 || true
-    systemctl enable --now mariadb >/dev/null 2>&1 || true
+    systemctl restart mariadb || die "could not restart MariaDB with the new settings"
+    systemctl enable --now mariadb || die "could not enable MariaDB"
   fi
   mariadb -e 'SELECT 1' >/dev/null 2>&1 \
     || die "cannot reach the local MariaDB as root over its socket; start it (systemctl start mariadb) or pass --database-url"
@@ -259,6 +268,33 @@ GRANT ALL ON \`fuse\`.* TO 'fuse'@'localhost', 'fuse'@'127.0.0.1';
 SQL
   set_env_db_url "mysql://fuse:$pass@127.0.0.1:3306/fuse"
   echo "created MariaDB database 'fuse' and user 'fuse' (password stored in .env)"
+}
+
+# Probe Fuse itself, not just the service manager. The local certificate is
+# self-signed; never send the probe or credentials to the public URL.
+wait_ready() {
+  local port="$1"
+  shift
+  "$@" - "$port" "$(env_get PUBLIC_BASE_URL)" "$(env_get TRUSTED_HOSTS)" <<'PY'
+import http.client, json, ssl, sys, time
+from urllib.parse import urlsplit
+
+host = urlsplit(sys.argv[2]).hostname or sys.argv[3].split(',')[0].strip() or 'localhost'
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    conn = http.client.HTTPSConnection('127.0.0.1', int(sys.argv[1]), timeout=3, context=ssl._create_unverified_context())
+    try:
+        conn.request('GET', '/v1/health', headers={'Host': host})
+        response = conn.getresponse()
+        if response.status == 200 and json.load(response).get('ok') is True:
+            sys.exit(0)
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    finally:
+        conn.close()
+    time.sleep(1)
+sys.exit('Fuse did not become healthy within 120 seconds')
+PY
 }
 
 install_docker() {
@@ -284,18 +320,23 @@ EOF
   PORT_VALUE="$(env_get PORT)"
   choose_domain
   if [ -n "$DOMAIN" ] && [ "$USE_CADDY" -eq 1 ]; then
-    if port_busy 80 || port_busy 443; then
+    if [ "$(env_get COMPOSE_FILE)" = docker-compose.yml:docker-compose.caddy.yml ]; then
+      [ "$(env_get FUSE_DOMAIN)" = "${DOMAIN%%:*}" ] || die "FUSE_DOMAIN differs; check the Compose settings in .env"
+    elif [ -n "$(env_get COMPOSE_FILE)" ]; then
+      die "custom COMPOSE_FILE: configure Caddy manually or use --no-caddy"
+    elif port_busy 80 || port_busy 443; then
       warn "ports 80/443 are in use, so the bundled Caddy stays off; point your web server for $DOMAIN at https://127.0.0.1:${PORT_VALUE:-8088}"
     else
       # docker compose reads COMPOSE_FILE from .env, so plain
       # `docker compose ...` commands keep including Caddy.
-      printf 'FUSE_DOMAIN=%s\nCOMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml\n' "${DOMAIN%%:*}" >> .env
+      printf '\nFUSE_DOMAIN=%s\nCOMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml\n' "${DOMAIN%%:*}" >> .env
     fi
   elif [ -n "$DOMAIN" ]; then
     echo "point your reverse proxy for $DOMAIN at https://127.0.0.1:${PORT_VALUE:-8088} and set FORWARDED_ALLOW_IPS in config.env to the address Fuse sees it from"
   fi
   docker compose up -d --build
-  printf '\nFuse is starting in Docker.\n'
+  wait_ready 8088 docker compose exec -T fuse python || die "check docker compose logs fuse"
+  printf '\nFuse is ready in Docker.\n'
   [ -z "$(env_get PUBLIC_BASE_URL)" ] || printf '  URL:     %s\n' "$(env_get PUBLIC_BASE_URL)"
   printf '  Local:   https://localhost:%s  (self-signed cert: expect a browser warning)\n' "${PORT_VALUE:-8088}"
   printf '  Logs:    docker compose logs -f fuse\n'
@@ -456,15 +497,13 @@ if ! { command -v make && command -v gcc && [ -f /usr/include/openssl/ssl.h ]; }
   ask "Building the Linux connector needs make, gcc and libssl-dev. Install them with apt? [Y/n] " \
     && apt_install make gcc libc6-dev libssl-dev >/dev/null || true
 fi
-if make -s -C agent >/dev/null 2>&1; then
-  echo "built the Linux connector in agent/dist/"
-else
-  warn "could not build the Linux connector (needs make, gcc, libssl-dev); machines can still be added over SSH"
-fi
-if command -v go >/dev/null 2>&1 && make -s -C agent windows >/dev/null 2>&1; then
+make -s -C agent || die "Linux connector build failed (needs make, gcc, libssl-dev); see the build output above"
+echo "built the Linux connector in agent/dist/"
+if command -v go >/dev/null 2>&1; then
+  make -s -C agent windows || die "Windows and macOS connector build failed (needs Go 1.25+); see the build output above"
   echo "built the Windows and macOS connectors in agent/dist/"
 else
-  echo "Go 1.25+ not found: skipping the Windows and macOS connectors (make -C agent windows)"
+  warn "Go not found: skipping Windows and macOS connectors (install Go 1.25+ and run make -C agent windows)"
 fi
 
 say "Step 7/8: Service"
@@ -496,22 +535,10 @@ ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -n "$ADDR" ] || ADDR="$(hostname 2>/dev/null || echo localhost)"
 
 if [ "$SERVICE_INSTALLED" -eq 1 ]; then
-  sleep 2
-  if [ "$SERVICE_MODE" = "system" ]; then
-    if systemctl is-active --quiet fuse; then
-      echo "fuse.service is active"
-    else
-      warn "service did not reach active state; recent logs:"
-      journalctl -u fuse -n 30 --no-pager || true
-    fi
-  else
-    if systemctl --user is-active --quiet fuse; then
-      echo "user fuse.service is active"
-    else
-      warn "service did not reach active state; recent logs:"
-      journalctl --user -u fuse -n 30 --no-pager || true
-    fi
-  fi
+  scope=()
+  [ "$SERVICE_MODE" = system ] || scope=(--user)
+  wait_ready "$PORT_VALUE" venv/bin/python && systemctl "${scope[@]}" is-active --quiet fuse \
+    || die "Fuse is not ready; check journalctl ${scope[*]} -u fuse -n 30 --no-pager"
 fi
 
 printf '\n'

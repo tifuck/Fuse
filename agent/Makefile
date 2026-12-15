@@ -30,7 +30,10 @@ SKU := linux-arm64
 else
 SKU := linux-$(ARCH)
 endif
-BIN := dist/fuse-agent-$(SKU)
+# The HTTP server only publishes this version's builds. Keep the flat paths
+# for packaging and local use, never as evidence of a successful rebuild.
+RELEASE := dist/$(VERSION)
+BIN := $(RELEASE)/fuse-agent-$(SKU)
 
 # Cross-build for linux-arm64. Requires gcc-aarch64-linux-gnu plus an
 # aarch64 OpenSSL build; static crypto so the target only needs glibc.
@@ -40,9 +43,10 @@ ARM64_CC ?= aarch64-linux-gnu-gcc
 .PHONY: all dist clean test windows linux-arm64
 
 all: $(BIN)
+	ln -sfn $(VERSION)/$(notdir $(BIN)) dist/$(notdir $(BIN))
 
-$(BIN): $(SRC) $(HDRS) VERSION
-	mkdir -p dist
+$(BIN): $(SRC) $(HDRS) VERSION Makefile
+	mkdir -p $(RELEASE)
 	$(CC) $(CFLAGS) $(HARDEN) $(CPPFLAGS) -o $@.tmp $(SRC) $(LIBS)
 	@$(call glibc_check,$@.tmp)
 	chmod 755 $@.tmp
@@ -52,18 +56,20 @@ dist: all linux-arm64 windows
 
 linux-arm64:
 	@test -n "$(strip $(OPENSSL_ARM64))" || { echo "Set OPENSSL_ARM64 to a trusted aarch64 OpenSSL build" >&2; exit 1; }
-	mkdir -p dist
+	mkdir -p $(RELEASE)
 	$(ARM64_CC) $(CFLAGS) $(HARDEN) $(CPPFLAGS) -I$(OPENSSL_ARM64)/include \
-	  -o dist/fuse-agent-linux-arm64.tmp $(SRC) \
+	  -o $(RELEASE)/fuse-agent-linux-arm64.tmp $(SRC) \
 	  $(OPENSSL_ARM64)/lib/libssl.a $(OPENSSL_ARM64)/lib/libcrypto.a -lpthread -ldl
-	@$(call glibc_check,dist/fuse-agent-linux-arm64.tmp)
-	chmod 755 dist/fuse-agent-linux-arm64.tmp
-	mv -f dist/fuse-agent-linux-arm64.tmp dist/fuse-agent-linux-arm64
+	@$(call glibc_check,$(RELEASE)/fuse-agent-linux-arm64.tmp)
+	chmod 755 $(RELEASE)/fuse-agent-linux-arm64.tmp
+	mv -f $(RELEASE)/fuse-agent-linux-arm64.tmp $(RELEASE)/fuse-agent-linux-arm64
+	ln -sfn $(VERSION)/fuse-agent-linux-arm64 dist/fuse-agent-linux-arm64
 
 # Every Go connector, Windows and macOS: production's updater builds this
 # target, so a new Go SKU belongs in windows/Makefile's dist.
 windows:
-	$(MAKE) -C windows dist
+	$(MAKE) -C windows dist DIST=../$(RELEASE) VERSION=$(VERSION)
+	cd dist && for bin in $(VERSION)/fuse-agent-windows-*.exe $(VERSION)/fuse-agent-macos-*; do ln -sfn "$$bin" "$${bin##*/}" || exit 1; done
 
 tests/test_expand_home: tests/test_expand_home.c
 	$(CC) $(CFLAGS) -o $@ $<
@@ -132,5 +138,5 @@ test: tests/test_expand_home tests/test_reconnect tests/test_files tests/test_li
 	tests/test_config
 
 clean:
-	rm -f dist/fuse-agent-* tests/test_expand_home tests/test_reconnect tests/test_files tests/test_lifecycle \
+	rm -f dist/fuse-agent-* dist/[0-9]*.[0-9]*.[0-9]*/fuse-agent-* tests/test_expand_home tests/test_reconnect tests/test_files tests/test_lifecycle \
 	  tests/test_output_queue tests/test_binary tests/test_ws_frame tests/test_exec_stream tests/test_jobs_pool tests/test_ws_tls tests/test_http tests/test_stats tests/test_httpop tests/test_pty tests/test_xfer tests/test_config

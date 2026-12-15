@@ -305,8 +305,11 @@ It asks its questions first, then runs eight steps:
 </details>
 
 Flags: `-y` (no prompts), `--domain NAME`, `--no-caddy`, `--no-service`,
-`--database-url URL`, `--help`. Re-running it is safe: existing config, certs
-and tables are kept. To add a domain later, re-run it with `--domain`.
+`--database-url URL`, `--help`. Re-running it keeps existing config, certs
+and tables. To add a domain or retry an interrupted setup, re-run with the
+same `--domain` (and `--docker` if applicable). Both installers check the
+local `/v1/health` for up to two minutes after starting Fuse. This does not
+verify public DNS, the proxy or certificate issuance.
 
 <details>
 <summary><b>Bring your own database</b></summary>
@@ -336,6 +339,7 @@ innodb_flush_log_at_trx_commit = 2
 innodb_buffer_pool_size = 1G
 innodb_log_file_size = 512M
 innodb_log_buffer_size = 64M
+max_allowed_packet = 256M
 ```
 
 | Setting | Default | Why |
@@ -343,6 +347,11 @@ innodb_log_buffer_size = 64M
 | `innodb_flush_log_at_trx_commit` | `1` | `1` syncs the disk on every commit, and a live chat commits several times a second. `2` syncs once a second instead: commits measured 17 ms → 0.06 ms on slow-sync storage. An OS crash or power loss can lose up to the last second of commits; a MariaDB crash loses nothing. Keep `1` if you cannot accept that. |
 | `innodb_buffer_pool_size` | `128M` | The cache for table data. Chat transcripts outgrow the default quickly; use about a quarter of the RAM when MariaDB shares the host with Fuse. |
 | `innodb_log_file_size`, `innodb_log_buffer_size` | `96M`, `16M` | Room for the multi-megabyte transcript rows a run rewrites. |
+| `max_allowed_packet` | `16M` | A large transcript, attachment or escaped INSERT can exceed 16 MiB. Use at least 256 MiB to avoid dropped connections. |
+
+On existing installations the installer leaves MariaDB's configuration alone.
+Check `SELECT @@max_allowed_packet;` on a new connection after changing it
+(256 MiB = 268435456 bytes). Compose applies the new setting when recreating `db`.
 
 </details>
 
@@ -375,8 +384,24 @@ connector machines keep working.
 
 ### Updating
 
-- Bare metal: `git pull && ./venv/bin/pip install -r requirements.txt && sudo systemctl restart fuse`
 - Docker: `git pull && docker compose up -d --build`
+- Bare metal: rebuild the connectors you serve before restarting (for a user
+  service use `systemctl --user restart fuse`):
+
+  ```bash
+  set -e
+  git pull --ff-only
+  ./venv/bin/pip install -r requirements.txt
+  make -C agent                 # Linux on the build host's architecture
+  make -C agent windows         # Windows and macOS; omit only if unused
+  sudo systemctl restart fuse
+  ```
+
+  The Windows and macOS builds need Go 1.25+. For Linux arm64 cross-builds
+  see [Connector releases](docs/development.md#connector-releases). Serve
+  `agent/dist/<version>/` from the current build: old flat binaries and builds
+  for other versions are not published, including on the first update. Rebuild
+  even if `agent/VERSION` hasn't changed.
 
 Fuse upgrades its database when it starts, before it serves anything: no
 migrations to run by hand, from any earlier release (MariaDB 10.5 or newer).
