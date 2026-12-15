@@ -1043,22 +1043,25 @@ def auto_price(catalog: dict | None = None, *, since_days: int | None = 30) -> l
     since_days None looks at the whole history."""
     since = "" if since_days is None else (
         datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    marks = ",".join("?" * len(_AUTO_PROVIDERS))
+    providers = (*_AUTO_PROVIDERS, *db.NANOGPT_LANES)
+    marks = ",".join("?" * len(providers))
     used = db.fetchall(
         f"""SELECT DISTINCT source_type, model FROM usage_events
             WHERE created_at >= ? AND source_type IN ({marks}) AND pricing_known=0
               AND (reported_cost_micros IS NULL OR credential_id IS NOT NULL) AND model != ''""",
-        (since, *_AUTO_PROVIDERS),
+        (since, *providers),
     )
     rows = db.fetchall("SELECT * FROM model_prices")
     existing = {(row["provider"], row["model"]): row for row in rows}
     # Existing auto rows too: a model that is neither listed nor unpriced
     # (a Devin wire SKU once priced) must still follow its reference.
     auto_rows = {key for key, row in existing.items() if row["origin"] == AUTO_ORIGIN}
-    targets = {(row["source_type"], row["model"]) for row in used} | _listed_pool_models() | auto_rows
+    targets = {(db.usage_provider(row["source_type"]), row["model"]) for row in used} | _listed_pool_models() | auto_rows
     index = _reference_index(rows, catalog)
     priced = []
     for provider, model in sorted(targets):
+        if len(model) > 512:  # model_prices stores exact ids only
+            continue
         row = existing.get((provider, model))
         if row is not None and row["origin"] != AUTO_ORIGIN:
             continue
@@ -1113,10 +1116,10 @@ def drop_untrusted_costs() -> None:
     A model with no price keeps its reported cost."""
     for spec in registry.specs():
         done = f"estimate_costs:{spec.id}"
-        if spec.reported_cost or db.fetchone("SELECT 1 FROM schema_meta WHERE key=?", (done,)):
+        if spec.reported_cost or db.fetchone("SELECT 1 FROM schema_meta WHERE key=? AND value LIKE 'v2:%'", (done,)):
             continue
         for row in db.fetchall("SELECT DISTINCT model FROM usage_events WHERE source_type=?", (spec.id,)):
             if db.fetchone("SELECT 1 FROM model_prices WHERE provider=? AND model=?", (spec.id, row["model"])):
                 db.drop_reported_costs(spec.id, row["model"])
         db.execute("INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (done, db.now()))
+                   (done, "v2:" + db.now()))

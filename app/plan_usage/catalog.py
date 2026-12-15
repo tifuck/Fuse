@@ -167,7 +167,7 @@ def match(conn, provider: str, detected: str) -> int | None:
 
 def _open(conn, cred_id: int):
     return conn.execute(
-        "SELECT * FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1" + db.for_update(conn),
         (cred_id,),
     ).fetchone()
 
@@ -195,6 +195,9 @@ def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> 
             plan_id = current["plan_id"]
         if previous != detected or plan_id != current["plan_id"]:
             conn.execute("UPDATE credential_plans SET detected=?, plan_id=? WHERE id=?", (detected, plan_id, current["id"]))
+            if plan_id != current["plan_id"]:
+                conn.execute("UPDATE quota_cycles SET plan_id=? WHERE credential_id=? AND end_at>=?",
+                             (plan_id, cred_id, current["started_at"]))
         return detected
     if current is not None:
         conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (now, current["id"]))

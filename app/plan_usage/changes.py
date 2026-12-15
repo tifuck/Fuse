@@ -117,7 +117,7 @@ def record(conn, cred_id: int, period, series: dict, now: float) -> None:
     current = conn.execute("""SELECT cp.id, cp.fuse_only, p.label FROM credential_plans cp
                               JOIN sub_plans p ON p.id=cp.plan_id WHERE cp.id=? AND cp.ended_at IS NULL
                               AND cp.plan_id=?""" + db.for_update(conn), (period["id"], period["plan_id"])).fetchone()
-    if not current or conn.execute("SELECT 1 FROM schema_meta WHERE key LIKE 'reprice_pending:%' LIMIT 1").fetchone():
+    if not current:
         return
     previous = history(cred_id, conn)
     for k, samples in series.items():

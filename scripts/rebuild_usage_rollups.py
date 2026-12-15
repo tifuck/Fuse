@@ -18,11 +18,12 @@ from app import db
 from app.config import settings
 from app.mysql_compat import connect
 
-COST = "SUM(COALESCE(e.reported_cost_micros, e.estimated_cost_micros))"
+COST = "COALESCE(e.reported_cost_micros, e.estimated_cost_micros)"
 CRED_COLS = ("prompt_tokens", "completion_tokens", "output_tokens", "visible_tokens", "reasoning_tokens",
              "cached_tokens", "cache_write_tokens", "total_tokens")
 KEY_COLS = CRED_COLS + ("audio_tokens", "image_tokens")
-PROVIDER = "COALESCE(NULLIF(e.source_type, ''), s.type, 'unknown')"
+PROVIDER = ("CASE WHEN e.source_type IN ('nanogpt:paid', 'nanogpt:subscription') THEN 'nanogpt' "
+            "ELSE COALESCE(NULLIF(e.source_type, ''), s.type, 'unknown') END")
 # credentials.fuse_*: what /sources shows as a credential's API-equivalent cost and priced/unpriced events.
 FUSE_SUMS = {
     "fuse_api_equiv_micros": "e.estimated_cost_micros",
@@ -31,9 +32,12 @@ FUSE_SUMS = {
 }
 
 
+def _sum(expr, col):
+    return f"LEAST(COALESCE(SUM({expr}), 0), {db.SQLITE_INT_MAX}) AS {col}"
+
+
 def _sums(cols):
-    return ", ".join(f"COALESCE(SUM(e.{col}), 0) AS {col}" for col in cols) + \
-        f", COALESCE(SUM(e.count_request), 0) AS requests, COALESCE({COST}, 0) AS cost_micros"
+    return ", ".join([*(_sum(f"e.{col}", col) for col in cols), _sum("e.count_request", "requests"), _sum(COST, "cost_micros")])
 
 
 def _all(cols, extra=()):
@@ -45,7 +49,7 @@ def _differs(cols, left, right, extra=()):
 
 
 CRED_AGG = (f"SELECT e.credential_id AS id, {_sums(CRED_COLS)}, "
-            + ", ".join(f"COALESCE(SUM({expr}), 0) AS {col}" for col, expr in FUSE_SUMS.items())
+            + ", ".join(_sum(expr, col) for col, expr in FUSE_SUMS.items())
             + " FROM usage_events e WHERE e.credential_id IS NOT NULL GROUP BY e.credential_id")
 KEY_AGG = f"SELECT e.api_key_id AS id, {_sums(KEY_COLS)} FROM usage_events e WHERE e.api_key_id IS NOT NULL GROUP BY e.api_key_id"
 PROVIDER_AGG = (f"SELECT e.user_id, {PROVIDER} AS provider, {_sums(KEY_COLS)} "
@@ -80,8 +84,8 @@ assert tuple(ROLLUP_SUMS) == db.ROLLUP_SUMS
 ROLLUP_KEY = ("user_id", "hour", "api_key_id", "source_type", "model")
 ROLLUP_COLS = (*ROLLUP_SUMS, "first_at", "last_at")
 ROLLUP_AGG = (f"SELECT e.user_id, {HOUR} AS hour, COALESCE(e.api_key_id, 0) AS api_key_id, e.source_type, "
-              "COALESCE(NULLIF(e.model, ''), 'Unknown') AS model, "
-              + ", ".join(f"COALESCE(SUM({expr}), 0) AS {col}" for col, expr in ROLLUP_SUMS.items())
+              f"{db.ROLLUP_MODEL_SQL} AS model, "
+              + ", ".join(_sum(expr, col) for col, expr in ROLLUP_SUMS.items())
               + ", MIN(e.created_at) AS first_at, MAX(e.created_at) AS last_at FROM usage_events e GROUP BY 1, 2, 3, 4, 5")
 ROLLUP_ON = " AND ".join(f"a.{col}=r.{col}" for col in ROLLUP_KEY)
 
