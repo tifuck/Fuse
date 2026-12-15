@@ -58,6 +58,7 @@ from .workspace_ops.previews import (
     _NO_CLOSE_MATCH,
     _NOT_FOUND_HINT,
     _READ_MAX_LINE,
+    _REPLACE_FILE_MAX,
     _apply_replace,
     _closest_match,
     _edit_first_line,
@@ -382,7 +383,7 @@ async def _connector_closest_match(user_id, host_id, path: str, edits, error: st
         return ""
     for old, new, replace_all in edits[:index]:
         try:
-            text, _count = _apply_replace(text, old, new, replace_all)
+            text, _count = _apply_replace(text, old, new, replace_all, max_bytes=_REPLACE_FILE_MAX)
         except WorkspaceError:
             break
     return _closest_match(text, edits[index][0])
@@ -433,9 +434,6 @@ async def _refine_mutation_error(data: dict, exc: WorkspaceError, user_id, host_
     extra = dict(getattr(exc, "extra", None) or {})
     extra["probed"] = True
     return WorkspaceError(detail, extra=extra)
-
-
-_REPLACE_FILE_MAX = 64 * 1024 * 1024  # whole-file edit ceiling (SSH + connector parity)
 
 
 def _too_large_edit() -> str:
@@ -2299,14 +2297,19 @@ class _SftpLease:
         self._client = client
 
     async def __aenter__(self):
+        from . import ssh_pool
+
+        ssh_pool.note_sftp_lease(self._conn, 1)
         return self._client
 
     async def __aexit__(self, exc_type, exc, tb):
-        if isinstance(exc, (TimeoutError, asyncio.CancelledError)) or _sftp_transport_error(exc):
+        from . import ssh_pool
+
+        # A cancelled read must not close another borrower's in-progress write.
+        borrowers = ssh_pool.note_sftp_lease(self._conn, -1)
+        if _sftp_transport_error(exc) or (not borrowers and isinstance(exc, (TimeoutError, asyncio.CancelledError))):
             if _sftp_clients.get(self._conn) is self._client:
                 _sftp_clients.pop(self._conn, None)
-                from . import ssh_pool
-
                 ssh_pool.note_cached_channel(self._conn, -1)
             with contextlib.suppress(Exception):
                 self._client.exit()
@@ -2394,7 +2397,7 @@ async def _sftp_expand_home(sftp, path: str, key: int | None = None) -> str:
 
 def _sftp_version(attrs) -> tuple:
     return tuple(getattr(attrs, field, None) for field in
-                 ("size", "mtime", "mtime_ns", "permissions"))
+                 ("size", "mtime", "mtime_ns", "permissions", "uid", "gid"))
 
 
 def _content_version(attrs) -> tuple | None:
@@ -2516,43 +2519,63 @@ async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None
         attrs = await sftp.lstat(path)
     except Exception as exc:
         raise _sftp_error(exc, path, "write") from exc
-    if stat.S_ISLNK(getattr(attrs, "permissions", 0) or 0):
+    if not stat.S_ISREG(getattr(attrs, "permissions", 0) or 0):
         raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
     if expected is not None and _sftp_version(attrs) != expected:
         raise _changed_during_edit(path)
-    # Truncation happens at open: keep the old bytes to put back if the write
-    # then fails (ENOSPC, dropped connection). Unreadable file: no copy. The
-    # copy is held in Fuse's memory, so it is bounded like a whole-file edit;
-    # a larger file is refused before anything is truncated.
-    original = None
-    with contextlib.suppress(Exception):
+    # Truncation happens at open. Never start without a complete recovery copy.
+    try:
         async with sftp.open(path, "rb") as handle:
             original = await handle.read(_REPLACE_FILE_MAX + 1)
-    if original is not None and len(original) > _REPLACE_FILE_MAX:
+        current = await sftp.lstat(path)
+    except Exception as exc:
+        raise _sftp_error(exc, path, "read for recovery") from exc
+    if len(original) > _REPLACE_FILE_MAX:
         raise WorkspaceError(
             f"{path} must be rewritten in place (it is hard-linked or its directory is not writable), "
             f"which keeps a copy for recovery and is limited to {_REPLACE_FILE_MAX} bytes. "
             "Nothing was written; apply the change with run_terminal_command instead"
         )
-    truncated = False
-    try:
-        async with sftp.open(path, "wb") as handle:
-            truncated = True
-            await handle.write(content)
-    except Exception as exc:
-        error = _sftp_error(exc, path, "write")
-        if not truncated:
-            raise error from exc
+    if len(original) != attrs.size or _sftp_version(current) != _sftp_version(attrs):
+        raise _changed_during_edit(path)
+
+    async def rewrite():
+        truncated = False
         try:
-            if original is None:
-                raise error
             async with sftp.open(path, "wb") as handle:
-                await handle.write(original)
+                truncated = True
+                await handle.write(content)
+            if cancelled:
+                raise asyncio.CancelledError
+        except (Exception, asyncio.CancelledError) as exc:
+            error = _sftp_error(exc, path, "write")
+            if truncated:
+                try:
+                    async with sftp.open(path, "wb") as handle:
+                        await handle.write(original)
+                except Exception:
+                    raise WorkspaceError(
+                        f"{error.detail}; {path} may now be truncated, so the outcome is unknown. Read it before retrying."
+                    ) from exc
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise error from exc
+
+    # Drain even repeated stops before the mutation lock and SFTP lease go away.
+    cancelled = False
+    task = asyncio.create_task(rewrite())
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
         except Exception:
-            raise WorkspaceError(
-                f"{error.detail}; {path} may now be truncated, so the outcome is unknown. Read it before retrying."
-            ) from exc
-        raise error from exc
+            break
+    try:
+        task.result()
+    finally:
+        if cancelled:
+            raise asyncio.CancelledError
 
 
 async def _sftp_read_window(handle, offset: int, limit: int) -> tuple[bytes, bool]:
@@ -3532,7 +3555,7 @@ def _prepare_ssh_edit(path, data, edits, kept, total):
     count = 0
     for number, (old, new, replace_all) in zip(kept, edits):
         try:
-            step, n = _apply_replace(updated, old, new, replace_all)
+            step, n = _apply_replace(updated, old, new, replace_all, max_bytes=_REPLACE_FILE_MAX)
         except WorkspaceError as exc:
             detail = exc.detail
             if detail.startswith("old_string not found"):
@@ -3543,11 +3566,6 @@ def _prepare_ssh_edit(path, data, edits, kept, total):
         updated = step
         count += n
     encoded = updated.encode()
-    if len(encoded) > _REPLACE_FILE_MAX:
-        raise WorkspaceError(
-            f"replacement too large (maximum {_REPLACE_FILE_MAX} bytes); apply the change "
-            "with run_terminal_command instead"
-        )
     if len(edits) == 1:
         old, new, _a = edits[0]
         snippet = _edit_snippet(text, updated, old, new)

@@ -16,6 +16,7 @@ from .common import WorkspaceError, _as_bool, _require
 
 
 _READ_MAX_LINE = 2000
+_REPLACE_FILE_MAX = 64 * 1024 * 1024  # whole-file edit ceiling (SSH + connector parity)
 
 
 def _clip_read_line(line: str) -> str:
@@ -150,19 +151,9 @@ def _eol_pattern(text: str, old: str, new: str) -> re.Pattern | None:
     the file has CRLF and both arguments are CR-free, each newline in
     old_string matches LF or CRLF — deterministic, never a fuzzy match.
     """
-    if "\r" in old or "\r" in new or "\r\n" not in text:
+    if ("\n" not in old and "\n" not in new) or "\r" in old or "\r" in new or "\r\n" not in text:
         return None
     return re.compile(r"\r?\n".join(re.escape(part) for part in old.split("\n")))
-
-
-def _eol_at(text: str, match: re.Match) -> str:
-    """The line ending of a matched region: its own when it spans lines,
-    else that of the line it sits on (CRLF on a final unterminated line)."""
-    hit = match.group(0)
-    if "\n" in hit:
-        return "\r\n" if "\r\n" in hit else "\n"
-    nl = text.find("\n", match.end())
-    return "\n" if nl > 0 and text[nl - 1] != "\r" else "\r\n"
 
 
 def _find_old(text: str, old: str, new: str) -> int:
@@ -174,31 +165,65 @@ def _find_old(text: str, old: str, new: str) -> int:
     return match.start() if match else -1
 
 
-def _apply_replace(text: str, old: str, new: str, replace_all: bool) -> tuple[str, int]:
+def _apply_replace(text: str, old: str, new: str, replace_all: bool, *,
+                   max_bytes: int = _REPLACE_FILE_MAX) -> tuple[str, int]:
     """Exact replacement only; never guess at whitespace-sensitive source edits."""
     if not old:
         raise WorkspaceError("old_string is empty. Set it to the exact text to replace; use write_file to create a file")
     eol = _eol_pattern(text, old, new)
-    rx = eol or re.compile(re.escape(old))
-    starts = [m.start() for m in rx.finditer(text)]
-    count = len(starts)
-    if count == 1 and not replace_all and rx.search(text, starts[0] + 1):
-        count = 2  # overlapping occurrences (`aa` in `aaa`) are ambiguous too
+    count = text.count(old) if eol is None else sum(1 for _ in eol.finditer(text))
     if count == 0:
         hint = " This file uses CRLF line endings; match them or edit single lines." if "\r\n" in text else ""
         raise WorkspaceError(_NOT_FOUND_HINT + hint)
+    if not replace_all:
+        rx = eol or re.compile(re.escape(old))
+        starts = [m.start() for m in itertools.islice(rx.finditer(text), 10)]
+        if count == 1 and rx.search(text, starts[0] + 1):
+            count = 2  # overlapping occurrences (`aa` in `aaa`) are ambiguous too
     if count > 1 and not replace_all:
-        at = [text.count("\n", 0, s) + 1 for s in starts[:10]]
+        at = [text.count("\n", 0, s) + 1 for s in starts]
         where = ", ".join(str(n) for n in at) + (", …" if count > len(at) else "")
         raise WorkspaceError(
             f"old_string is not unique ({count} occurrences, at lines {where}). Include more surrounding "
             "context lines, or pass replace_all=true."
         )
+
+    def check_size(size: int) -> None:
+        if size > max_bytes:
+            raise WorkspaceError(
+                f"replacement too large (maximum {max_bytes} bytes); apply the change "
+                "with run_terminal_command instead"
+            )
+
     if eol is None:
-        updated = text.replace(old, new) if replace_all else text.replace(old, new, 1)
-    else:
-        updated = rx.sub(lambda m: new.replace("\n", _eol_at(text, m)), text, count=0 if replace_all else 1)
-    return updated, (count if replace_all else 1)
+        check_size(len(text.encode()) + count * (len(new.encode()) - len(old.encode())))
+        return text.replace(old, new), count
+
+    # Mixed line endings make the byte cost vary by match. Bound each append
+    # instead of re.sub building a list of every expanded replacement first.
+    out = bytearray()
+    lf = new.encode()
+    crlf = new.replace("\n", "\r\n").encode()
+    start, line_end = 0, -1
+    for match in eol.finditer(text):
+        if "\n" in old:
+            use_crlf = match.end() - match.start() > len(old)  # at least one CRLF in the match
+        elif match.end() > line_end:
+            # Reuse the ending across hits on the same line. An unterminated last line uses CRLF.
+            line_end = text.find("\n", match.end())
+            use_crlf = line_end < 0 or text[line_end - 1] == "\r"
+            if line_end < 0:
+                line_end = len(text)
+        replacement = crlf if use_crlf else lf
+        gap = text[start:match.start()].encode()
+        check_size(len(out) + len(gap) + len(replacement))
+        out.extend(gap)
+        out.extend(replacement)
+        start = match.end()
+    tail = text[start:].encode()
+    check_size(len(out) + len(tail))
+    out.extend(tail)
+    return out.decode(), count
 
 
 def _numbered(lines: list[str], first: int, *, max_lines: int = 40, width: int = 300) -> str:

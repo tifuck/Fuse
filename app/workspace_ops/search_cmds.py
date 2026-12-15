@@ -330,7 +330,7 @@ def _grep_search_cmd(
         rg_mode, grep_mode, grep_tail = " -c", " -c", " | grep -v ':0$'"
     else:
         ctx = f" -C {context}" if context else ""
-        rg_mode, grep_mode, grep_tail = f" -n{ctx} -m {n}", f" -n{ctx}", ""
+        rg_mode, grep_mode, grep_tail = f" -n{ctx} -m {n + 1}", f" -n{ctx}", ""
     rg = (
         f"$T rg -H --no-heading --color=never --sort path --hidden{ignore}{case}{rg_mode}{size_cap} "
         f"--max-columns {_SEARCH_MAX_COLUMNS} "

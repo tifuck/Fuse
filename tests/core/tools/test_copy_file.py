@@ -122,6 +122,37 @@ def test_ssh_copy_leaves_original_when_destination_hash_differs(lab, monkeypatch
     assert lab.box.fs.read(f"{ROOT}/report.txt") == b"old" and not parts(lab.box.fs)
 
 
+@pytest.mark.parametrize("change", ["created", "removed", "edited", "chmod", "link"])
+def test_ssh_copy_refuses_a_destination_changed_before_publish(lab, monkeypatch, change):
+    path = lab.pc.fs.write(f"{ROOT}/file", b"new")
+    fs = lab.box.fs
+    if change != "created":
+        fs.write(path, b"old")
+    scripted = lab.box.shell._scripted
+
+    def modify_during_hash(cmd):
+        if cmd.startswith("if command -v sha256sum "):
+            if change == "removed":
+                fs.nodes.pop(path)
+            elif change == "link":
+                fs.symlink(fs.write(f"{ROOT}/target", b"alt"), path)
+            elif change == "chmod":
+                fs.chmod(path, 0o600)
+            else:
+                fs.write(path, b"alt")  # same size as the old version
+        return scripted(cmd)
+
+    monkeypatch.setattr(lab.box.shell, "_scripted", modify_during_hash)
+    text, rec = copy(lab, lab.pc, path="file", to_host="box")
+    assert rec["status"] == "error" and "changed during the copy" in text and not parts(fs)
+    if change == "removed":
+        assert not fs.exists(path)
+    elif change == "chmod":
+        assert fs.mode(path) == 0o600 and fs.read(path) == b"old"
+    else:
+        assert fs.read(path) == b"alt"
+
+
 def test_one_failed_destination_is_cleaned_up_and_the_others_still_get_the_file(lab):
     lab.box.fs.write(f"{ROOT}/a.bin", os.urandom(copy_ops.WRITE_CHUNK + 10))
     real = lab.pc2.connector.op_write_binary
@@ -388,6 +419,52 @@ def test_every_destination_failing_reports_that_nothing_was_copied(lab):
     text, rec = copy(lab, lab.box, path="a.bin", to_host=["pc", "pc2"])
 
     assert rec["status"] == "error" and text.startswith("Did not copy") and rec["error"] == "copy failed on pc, pc2"
+
+
+def test_timeout_during_commit_keeps_confirmed_hosts_errors_and_invalidates_caches(lab, monkeypatch):
+    path = lab.box.fs.write(f"{ROOT}/AGENTS.md", b"updated")
+    for machine in (lab.pc, lab.pc2, lab.pc3):
+        workspace._agents_cache[lab.uid, machine.host_id, ROOT] = "stale"
+    timeout = asyncio.timeout
+    deadline = None
+
+    def capture_deadline(seconds):
+        nonlocal deadline
+        timer = timeout(seconds)
+        if seconds == copy_ops.COPY_DEADLINE_S:
+            deadline = timer
+        return timer
+
+    monkeypatch.setattr(asyncio, "timeout", capture_deadline)
+    committed, refused = asyncio.Event(), asyncio.Event()
+
+    def intercept(machine):
+        original = machine.connector.op_write_binary
+
+        async def write_binary(args, on_chunk):
+            if args["action"] == "commit":
+                if machine is lab.pc2:
+                    await committed.wait()
+                    await refused.wait()
+                    deadline.reschedule(0)
+                    await asyncio.Event().wait()
+                if machine is lab.pc3:
+                    refused.set()
+                    return {"ok": False, "err": "disk full"}
+                committed.set()
+            return await original(args, on_chunk)
+
+        machine.connector.op_write_binary = write_binary
+
+    for machine in (lab.pc, lab.pc2, lab.pc3):
+        intercept(machine)
+    text, rec = copy(lab, lab.box, path="AGENTS.md", to_host=["pc", "pc2", "pc3"])
+    assert rec["status"] == "error" and "nothing was kept" not in text
+    assert [d["status"] for d in rec["dests"]] == ["done", "error", "error"]
+    assert "pc: created" in text and lab.pc.fs.read(path) == b"updated"
+    assert "timed out" in rec["dests"][1]["error"] and "unknown" in text
+    assert rec["dests"][2]["error"] == "disk full"
+    assert not workspace._agents_cache and not parts(lab.pc2.fs) and not parts(lab.pc3.fs)
 
 
 def test_a_stopped_copy_aborts_its_part_files(lab):
