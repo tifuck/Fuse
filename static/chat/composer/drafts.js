@@ -64,6 +64,12 @@ export function createDrafts(ctx) {
   // arrives: events come in order, so another device's before it is older.
   const unechoed = new Map();
 
+  function landedSave(wire, send) {
+    if (inflight.get(wire) !== send) return;
+    landed.set(wire, performance.now());
+    inflight.delete(wire);
+  }
+
   function flushDraft(wire, keepalive = false) {
     window.clearTimeout(timers.get(wire));
     timers.delete(wire);
@@ -78,13 +84,10 @@ export function createDrafts(ctx) {
     net.api("/chat/drafts", { method: "PUT", keepalive, body: JSON.stringify({ key: wire, text, origin }) }).catch(() => {
       // Offline or refused: retry unless newer text is queued or was sent
       // since; resending this older text would overwrite it.
-      if (pending.has(wire) || sends.get(wire) !== send) return;
+      if (pending.has(wire) || sends.get(wire) !== send || inflight.get(wire) !== send) return;
       pending.set(wire, text);
       timers.set(wire, window.setTimeout(() => flushDraft(wire), 5000));
-    }).finally(() => {
-      landed.set(wire, performance.now());
-      if (inflight.get(wire) === send) inflight.delete(wire);
-    });
+    }).finally(() => landedSave(wire, send));
   }
 
   function saveStash(wire, text) {
@@ -96,15 +99,10 @@ export function createDrafts(ctx) {
     return net.api("/chat/drafts", {
       method: "PUT",
       body: JSON.stringify({ key: wire, text: body, origin }),
-    }).then((data) => {
-      landed.set(wire, performance.now());
-      return data;
-    }, (error) => {
+    }).catch((error) => {
       if (sends.get(wire) === send) unechoed.delete(wire);
       throw error;
-    }).finally(() => {
-      if (inflight.get(wire) === send) inflight.delete(wire);
-    });
+    }).finally(() => landedSave(wire, send));
   }
 
   if (S.stash) S.stash.save = saveStash;
@@ -121,10 +119,6 @@ export function createDrafts(ctx) {
       [...pending.keys()].forEach((wire) => flushDraft(wire, true));
       if (draftKey() === null && S.syncInitialized) mirrorDraft(S.drafts.get(null) || "", true);
     });
-    // A signed-out browser keeps no copy.
-    window.addEventListener("submit", (event) => {
-      if (event.target instanceof HTMLFormElement && event.target.getAttribute("action") === "/logout") mirrorDraft("");
-    }, true);
     // The box may already show the new chat's draft as this browser kept it
     // (chat-empty-boot.js): the map holds it too, so sending or clearing it
     // before /chat/sync arrives also clears the server's.
@@ -143,7 +137,12 @@ export function createDrafts(ctx) {
   // being saved, or saved after it, wins.
   function applyRemoteDraft(wire, text, from) {
     if (from === origin) {
-      if (unechoed.get(wire) === (text || "")) unechoed.delete(wire);
+      if (unechoed.get(wire) === (text || "")) {
+        // The ordered echo proves the write landed even if the PUT is still
+        // waiting for its response. Later events must not be dropped.
+        unechoed.delete(wire);
+        landedSave(wire, sends.get(wire));
+      }
       return;
     }
     if (saving(wire) || unechoed.has(wire)) return;

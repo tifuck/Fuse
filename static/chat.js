@@ -495,7 +495,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.contextTabButtons.forEach((btn) => {
     btn.addEventListener("click", () => panels.setContextTab(btn.getAttribute("data-context-tab")));
   });
-  S.agentsBody?.addEventListener("input", () => { S.agentsDirty = true; });
+  S.agentsBody?.addEventListener("input", panels.editProjectAgents);
   S.agentsSave?.addEventListener("click", () => panels.saveProjectAgents());
 
     S.ACTIVITY_SPINNERS.push(...(window.FuseSpinnerNext || []));
@@ -630,13 +630,13 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     const unsaved = () => !S.signingIn && Boolean(S.dirty || S.memoryDirty || S.pendingTurns.size || S.pendingCreate);
 
     window.addEventListener("beforeunload", (event) => {
-    if (unsaved()) { event.preventDefault(); event.returnValue = ""; }
+    if (!window.fuseSigningOut && unsaved()) { event.preventDefault(); event.returnValue = ""; }
   });
 
     // An automatic reload (app.js buildWatch) also spares what a manual one
     // may drop: attached files, an unsaved AGENTS.md and a recording in
     // progress live only in this page.
-    window.fuseUnsaved = () => unsaved() || Boolean(S.agentsDirty || dictation?.active) || S.pendingAttachments.length > 0 ||
+    window.fuseUnsaved = () => unsaved() || Boolean(panels.hasAgentsDrafts() || dictation?.active) || S.pendingAttachments.length > 0 ||
       [...S.draftFiles.values()].some((files) => files.length > 0);
 
     window.fuseSpinDebug = {
@@ -1184,7 +1184,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     // The chip showed the left chat's effort; the empty chat has its own.
     picker.renderPickerButton();
     picker.defaultHint();
-    panels.syncMemoryUi();
+    panels.renderProjectAgents(null);
     if (!stayOnList) sidebar.setHistoryOpen(false);
     S.currentArtifact = null;
     artifacts.setArtifactOpen(false);

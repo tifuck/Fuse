@@ -1227,29 +1227,78 @@ if (artifactPage) {
   const versionSelect = artifactPage.querySelector("[data-artifact-version]");
   versionSelect?.addEventListener("change", () => {
     const url = new URL(window.location.href);
-    url.searchParams.set("v", versionSelect.value);
+    if (versionSelect.value === artifactPage.dataset.current) url.searchParams.delete("v");
+    else url.searchParams.set("v", versionSelect.value);
     window.location.assign(url.toString());
   });
-  // Open pages update in place when a new version is published (a pinned
-  // ?v= view stays put).
+  // A pinned view keeps its content, but can acquire a newer version to
+  // return to, and the owner can change the shared version in another tab.
+  function updateBanner(meta, shown) {
+    const icon = artifactPage.querySelector(".artifact-icon");
+    icon.hidden = !meta.icon;
+    icon.textContent = meta.icon;
+    artifactPage.querySelector("[data-artifact-title]").textContent = meta.title;
+    document.title = (meta.icon ? meta.icon + " " : "") + meta.title + " · Fuse";
+    frame.title = meta.title;
+    if (!meta.owner) return;
+    const back = artifactPage.querySelector(".artifact-back");
+    back.textContent = meta.thread_id ? "Chat" : "Artifacts";
+    back.href = meta.thread_id ? "/chat?" + new URLSearchParams({ t: meta.thread_id, a: meta.identifier }) : "/artifacts";
+    const title = artifactPage.querySelector('input[name="title"]');
+    if (title.value === title.defaultValue) title.value = meta.title;
+    title.defaultValue = meta.title;
+    artifactPage.querySelector('form[action$="/delete"]').dataset.confirm = `Delete “${meta.title}”? This cannot be undone.`;
+    const shared = meta.visibility === "public";
+    const badge = artifactPage.querySelector(".badge");
+    badge.textContent = shared ? "Shared" : "Private";
+    badge.classList.toggle("on", shared);
+    const menu = artifactPage.querySelector("[data-artifact-shared]");
+    menu.style.display = shared ? "" : "none";
+    artifactPage.querySelector("[data-artifact-private]").style.display = shared ? "none" : "";
+    menu.querySelector("[data-copy]").dataset.copy = meta.share_url;
+    menu.querySelector("p").textContent = `Anyone with the link can view ${meta.shared_version ? `v${meta.shared_version} only` : "the latest version"}.`;
+    const history = meta.history.slice().reverse();
+    versionSelect.closest("label").style.display = history.length < 2 ? "none" : "";
+    versionSelect.replaceChildren(...history.map(({ version, note }) => {
+      const latest = version === meta.version ? " (latest)" : "";
+      const publicLabel = shared && version === (meta.shared_version || meta.version) ? " (shared)" : "";
+      return new Option(`v${version}${latest}${publicLabel}${note ? " · " + note.slice(0, 48) : ""}`, version);
+    }));
+    versionSelect.value = shown;
+    const pin = menu.querySelector("select");
+    pin.form.style.display = history.length < 2 ? "none" : "";
+    const chosen = pin.selectedOptions[0]?.defaultSelected ? null : pin.value;
+    pin.replaceChildren(new Option("Always the latest", "latest", !meta.shared_version),
+      ...history.map(({ version }) => new Option(`Only v${version}`, version, version === meta.shared_version)));
+    pin.value = chosen || meta.shared_version || "latest";
+    const restore = artifactPage.querySelector("[data-artifact-restore]");
+    if (restore) restore.hidden = Number(shown) >= meta.version;
+  }
+
   let tag = "";
-  let shown = artifactPage.dataset.version || "";
+  let polling = false;
   const poll = async () => {
-    if (document.hidden || artifactPage.dataset.pinned) return;
+    if (document.hidden || polling) return;
+    polling = true;
     try {
       const res = await fetch(artifactPage.dataset.meta, { credentials: "same-origin", headers: tag ? { "If-None-Match": tag } : {} });
       if (res.status === 304 || !res.ok) return;
-      tag = res.headers.get("ETag") || "";
       const meta = await res.json();
-      if (shown && String(meta.version) !== shown && frame) {
+      if (meta.owner !== Boolean(versionSelect)) return location.reload();
+      const shown = artifactPage.dataset.pinned || String(meta.version);
+      updateBanner(meta, shown);
+      if (shown !== artifactPage.dataset.version) {
         frame.src = frame.getAttribute("src");
-        if (live) {
-          live.hidden = false;
-          live.textContent = `Updated to v${meta.version}`;
-        }
+        errorBox.hidden = true;
+        live.hidden = false;
+        live.textContent = `Updated to v${shown}`;
       }
-      shown = String(meta.version);
-    } catch (_) {}
+      artifactPage.dataset.version = shown;
+      artifactPage.dataset.current = meta.version;
+      tag = res.headers.get("ETag") || "";
+    } catch (_) {
+      // Leave the tag alone so a partial response is retried.
+    } finally { polling = false; }
   };
   setInterval(poll, 8000);
   // The page bridge (app/artifacts.py _BRIDGE): links, copies and errors.

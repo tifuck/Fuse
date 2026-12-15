@@ -62,23 +62,33 @@
     await Promise.all([close, sub?.unsubscribe().catch(() => {})]);
   }
 
-  document.addEventListener("submit", (ev) => {
+  document.addEventListener("submit", async (ev) => {
     const form = ev.target;
-    if (!(form instanceof HTMLFormElement) || form.getAttribute("action") !== "/logout") return;
+    if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || form.getAttribute("action") !== "/logout") return;
     ev.preventDefault();
     if (signingOut) return;
+    // Decide before unsubscribing or arming any cleanup. A native unload
+    // prompt can be cancelled without telling the page the user stayed.
+    if (window.fuseUnsaved?.() && !(await window.fuseConfirm("Sign out and discard unsaved work on this device?", {
+      confirmLabel: "Sign out", danger: true, focusYes: false,
+    }))) return;
     signingOut = true;
-    // Clear again after the chat's pagehide handlers save reload state.
-    window.addEventListener("pagehide", clearLogoutStorage, { once: true });
-    clearLogoutStorage();
-    if (!("serviceWorker" in navigator)) return form.submit();
-    let timer;
-    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 2500); });
-    Promise.race([dropDeviceSubscription(form, localSub).catch(() => {}), timeout]).finally(() => {
+    if ("serviceWorker" in navigator) {
+      let timer;
+      const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 2500); });
+      await Promise.race([dropDeviceSubscription(form, localSub).catch(() => {}), timeout]);
       clearTimeout(timer);
-      clearLogoutStorage();
+    }
+    // Run after the chat's pagehide handlers save reload state, not on submit.
+    window.addEventListener("pagehide", clearLogoutStorage, { once: true });
+    window.fuseSigningOut = true;
+    try {
       form.submit();
-    });
+    } catch {
+      window.removeEventListener("pagehide", clearLogoutStorage);
+      signingOut = window.fuseSigningOut = false;
+      window.fuseUI?.toast({ key: "logout", kind: "err", msg: "Could not sign out. Try again." });
+    }
   });
   if (!("serviceWorker" in navigator)) return;
 
