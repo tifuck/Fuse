@@ -134,9 +134,6 @@ _FILLER = re.compile(
 # Search verbs only lead a request; mid-query they are the subject
 # ("linux find command"). Capitalized Google is the company.
 _LEAD_VERB = re.compile(r"^(?:(?i:look(?:ing)? up|find(?: me)?|lookup)|google)\b\s*")
-_LIVE = re.compile(r"\b(price|quote|spot|ticker)\b", re.I)
-_CRYPTO = re.compile(r"\b(btc|eth|bitcoin|ethereum)\b", re.I)
-_FIAT = re.compile(r"\b(usd|eur|gbp)\b", re.I)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ENTITY_START = (
     "how",
@@ -564,7 +561,7 @@ def infer_recency(query: str, recency_days: int | None) -> int | None:
             if 1 <= days <= 365:
                 return days
     q = query or ""
-    if _LIVE.search(q) or (_CRYPTO.search(q) and _FIAT.search(q)):
+    if is_live_query(q):
         return 1
     if _RECENCY_WORDS.search(q):
         return 7
@@ -727,8 +724,10 @@ async def _query(
     recency = infer_recency(query, recency_days)
     bucket = freshness_bucket(recency)
     ck = _cache_key(normalize_query(query), bucket, _scope(user_id) + "mix", recency)
-    cached = _cache.get(ck)
-    if cached is None and _db_ttl(bucket):
+    live = is_live_query(query)
+    db_ttl = 0 if live else _db_ttl(bucket)
+    cached = None if live else _cache.get(ck)
+    if cached is None and db_ttl:
         cached = await asyncio.to_thread(_db_get, ck)
         if cached is not None:
             _cache.set(ck, cached, cache_ttl(bucket, "ok"))
@@ -792,11 +791,11 @@ async def _query(
                     status=status,
                     last_timeout=timeout,
                 )
-                ttl = cache_ttl(bucket, kind)
+                ttl = None if live else cache_ttl(bucket, kind)
                 if ttl:
                     _cache.set(ck, result, ttl)
-                if hits and _db_ttl(bucket):
-                    write = asyncio.create_task(asyncio.to_thread(_db_put, ck, user_id, result, _db_ttl(bucket)))
+                if hits and db_ttl:
+                    write = asyncio.create_task(asyncio.to_thread(_db_put, ck, user_id, result, db_ttl))
                     _db_writes.add(write)
                     write.add_done_callback(_db_writes.discard)
                 _log(
@@ -821,7 +820,6 @@ async def _query(
                     resp = None
                 return name, resp, int((time.monotonic() - began) * 1000)
 
-            live = is_live_query(query)
             entity = is_entity_query(query)
             plain = plain_query(query)
             general = {

@@ -7,6 +7,7 @@ tables, URLs, hashes and long paths are not read out character by character."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 
@@ -123,8 +124,6 @@ async def _post(cfg: dict, key: str, text: str) -> tuple[bytes, str]:
 
 async def synthesize(text: str) -> tuple[bytes, str]:
     """(audio bytes, content type) for text, cleaned for listening."""
-    import asyncio
-
     cfg = await asyncio.to_thread(_config)
     if cfg is None:
         raise SpeechError("text to speech is off")
@@ -138,11 +137,11 @@ async def probe() -> dict:
     """The admin Test button: reach the server, speak one sentence. Passing
     turns Read aloud on for everyone (with Enabled ticked)."""
     started = time.monotonic()
-    found = site_services.row(TYPE)
+    found = await asyncio.to_thread(site_services.snapshot, TYPE)
     cfg = site_services.cfg(found)
     if not found or not cfg.get("base_url") or not cfg.get("model"):
         return {"ok": False, "error": "Save a base URL and a model first.", "checks": []}
-    key = site_services.key(found["id"])
+    key = site_services.snapshot_key(found)
     checks = []
     t0 = time.monotonic()
     try:
@@ -151,7 +150,8 @@ async def probe() -> dict:
     except (SpeechError, httpx.HTTPError) as exc:
         checks.append(site_services.check("Speak", False, str(exc) or type(exc).__name__))
     ok = all(c["ok"] for c in checks)
-    site_services.mark_tested(TYPE, ok)
+    if not await asyncio.to_thread(site_services.mark_tested, TYPE, ok, expected=found):
+        return site_services.stale_probe(checks)
     checks.append(site_services.check("Read aloud", ok, "on for every user" if ok and found["enabled"] else
                                       ("tested; tick Enabled to turn it on" if ok else "stays off until a Test passes")))
     return {"ok": ok, "ms": round((time.monotonic() - started) * 1000), "checks": checks}

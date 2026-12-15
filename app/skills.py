@@ -6,6 +6,8 @@ import hashlib
 import json
 import logging
 import os
+import threading
+import weakref
 from pathlib import Path
 
 from . import db
@@ -41,6 +43,25 @@ SCRIPT_EXT = frozenset({".py", ".js", ".mjs", ".cjs", ".ts", ".sh"})
 # Not made by Fuse or the user: their script files need a review of every file
 # (approved_hash) before the skill can be switched on.
 THIRD_PARTY = frozenset({"github", "skills_sh"})
+
+
+# One server worker, many threads. A reader of both the row and the tree
+# must not see the new files with the old approval while a swap is pending.
+_skill_locks = weakref.WeakValueDictionary()
+_locks_guard = threading.Lock()
+
+
+def _skill_lock(user_id: int, slug: str):
+    with _locks_guard:
+        return _skill_locks.setdefault((int(user_id), slug), threading.Lock())
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapped(user_id, slug, *args, **kwargs):
+        with _skill_lock(user_id, slug):
+            return fn(user_id, slug, *args, **kwargs)
+    return wrapped
 
 
 def _row(row) -> dict:
@@ -307,6 +328,7 @@ def needs_review(row: dict) -> bool:
     return has_scripts(_tree_files(skill_dir(row["user_id"], row["slug"])))
 
 
+@_locked
 def script_bundle(user_id: int, slug: str) -> tuple[dict, dict[str, bytes], str] | None:
     """(row, files, digest) for an enabled skill with script files; None for
     a skill of markdown only, which never touches a machine."""
@@ -323,6 +345,7 @@ def script_bundle(user_id: int, slug: str) -> tuple[dict, dict[str, bytes], str]
     return row, files, digest.hexdigest()
 
 
+@_locked
 def review_files(user_id: int, slug: str) -> dict:
     """Every file of an installed skill, in full, for the review before it is switched on."""
     row = get_row(user_id, slug) if NAME_RE.fullmatch(slug or "") else None
@@ -342,6 +365,7 @@ def review_files(user_id: int, slug: str) -> dict:
     }
 
 
+@_locked
 def approve(user_id: int, slug: str, digest: str) -> dict:
     """Approve the reviewed files and switch the skill on. A stale digest
     (the files changed since the review) is refused."""
@@ -420,6 +444,11 @@ def load(user_id: int, name: str, file: str | None = None) -> str:
     slug = (name or "").strip().lower()
     if not NAME_RE.fullmatch(slug):
         return "Unknown skill."
+    with _skill_lock(user_id, slug):
+        return _load(user_id, slug, file)
+
+
+def _load(user_id: int, slug: str, file: str | None) -> str:
     found = _loadable(user_id, slug)
     if found is None or needs_review(found[0]):
         return "Unknown skill."
@@ -548,6 +577,7 @@ def _upsert(
         return _public(_with_category(get_row(user_id, slug, conn)))
 
 
+@_locked
 def patch_skill(user_id: int, slug: str, raw: dict) -> dict:
     if not NAME_RE.fullmatch(slug or ""):
         raise SkillError("unknown skill", 404)
@@ -593,6 +623,7 @@ def patch_skill(user_id: int, slug: str, raw: dict) -> dict:
     )
 
 
+@_locked
 def delete_skill(user_id: int, slug: str) -> None:
     if not NAME_RE.fullmatch(slug or ""):
         raise SkillError("unknown skill", 404)
@@ -629,9 +660,6 @@ def install_files(
     else:
         got, sliced = extract_skill_files(files)
         parsed = parse_skill_md(sliced["SKILL.md"].decode("utf-8-sig"), slug=got)
-    if not replace:
-        if get_row(user_id, got) or skill_dir(user_id, got).exists():
-            raise SkillError("skill exists", 409)
     saved: dict = {}
 
     def _commit(digest: str) -> None:
@@ -656,7 +684,10 @@ def install_files(
             display_name=parsed.get("display_name") or parsed["name"],
         )
 
-    persist_tree(user_id, got, sliced, commit=_commit)
+    with _skill_lock(user_id, got):
+        if not replace and (get_row(user_id, got) or skill_dir(user_id, got).exists()):
+            raise SkillError("skill exists", 409)
+        persist_tree(user_id, got, sliced, commit=_commit)
     logger.info("installed skill user=%s slug=%s origin=%s", user_id, got, origin)
     return saved["row"]
 

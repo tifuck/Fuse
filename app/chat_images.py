@@ -20,6 +20,7 @@ import hashlib
 import logging
 import threading
 from collections import OrderedDict
+from typing import NamedTuple
 
 from . import db
 from .chat_schema import ChatValidationError
@@ -199,6 +200,22 @@ def _cache_put(user_id, sha, url) -> None:
             _cache_bytes -= len(old)
 
 
+def _rows(user_id, shas, *, sizes=False):
+    # A fork holds copies of its source's images: read just one per sha.
+    batch_size = 200 if sizes else _FETCH_BATCH
+    column = "LENGTH(i.url) AS chars" if sizes else "i.url"
+    for start in range(0, len(shas), batch_size):
+        batch = shas[start:start + batch_size]
+        marks = ",".join("?" * len(batch))
+        yield from db.fetchall(
+            f"SELECT i.sha, {column} FROM chat_images i JOIN ("
+            "SELECT sha, MIN(thread_id) AS thread_id FROM chat_images "
+            f"WHERE user_id=? AND sha IN ({marks}) GROUP BY sha) f "
+            "ON f.thread_id=i.thread_id AND f.sha=i.sha",
+            (user_id, *batch),
+        )
+
+
 def lookup(user_id, shas) -> dict[str, str]:
     """{sha: data URL} for the user's stored images; unknown shas are absent."""
     found: dict[str, str] = {}
@@ -211,52 +228,71 @@ def lookup(user_id, shas) -> dict[str, str]:
             else:
                 _cache.move_to_end((user_id, sha))
                 found[sha] = url
-    for start in range(0, len(missing), _FETCH_BATCH):
-        batch = missing[start:start + _FETCH_BATCH]
-        marks = ",".join("?" * len(batch))
-        # A forked thread holds copies of its source's images: fetch one each.
+    # Cascades can delete the final copy without visiting this process. Check
+    # membership on the user/sha index, even after waiting for a reservation.
+    cached = list(found)
+    for start in range(0, len(cached), 200):
+        batch = cached[start:start + 200]
         rows = db.fetchall(
-            "SELECT i.sha, i.url FROM chat_images i JOIN ("
-            "SELECT sha, MIN(thread_id) AS thread_id FROM chat_images "
-            f"WHERE user_id=? AND sha IN ({marks}) GROUP BY sha) f "
-            "ON f.thread_id=i.thread_id AND f.sha=i.sha",
+            "SELECT DISTINCT sha FROM chat_images WHERE user_id=? AND sha IN (" + ",".join("?" * len(batch)) + ")",
             (user_id, *batch),
         )
-        for row in rows:
-            found[row["sha"]] = row["url"]
-            _cache_put(user_id, row["sha"], row["url"])
+        gone = set(batch).difference(row["sha"] for row in rows)
+        if gone:
+            forget(user_id, gone)
+            for sha in gone:
+                del found[sha]
+    for row in _rows(user_id, missing):
+        found[row["sha"]] = row["url"]
+        _cache_put(user_id, row["sha"], row["url"])
     return found
 
 
-def rehydrate(user_id, messages):
-    """Messages with every reference back inline, as originally sent.
+class RehydratePlan(NamedTuple):
+    chars: int
+    admitted: list[str | None]
 
-    An image no longer stored becomes a short note, never a reference a
-    provider would reject."""
+
+def plan_rehydrate(user_id, messages) -> RehydratePlan:
+    """Reserve this many chars before fetching any data URLs. The newest
+    references win, and a repeated reference costs its full size each time."""
     shas = _refs(messages)
-    if not shas:
-        return messages
-    urls = lookup(user_id, shas)
-    lost = [sha for sha in dict.fromkeys(shas) if sha not in urls]
+    unique = list(dict.fromkeys(shas))
+    sizes = {row["sha"]: row["chars"] for row in _rows(user_id, unique, sizes=True)}
+    lost = [sha for sha in unique if sha not in sizes]
     if lost:
         logger.warning("Chat images missing for user=%s: %s", user_id, ", ".join(sha[:12] for sha in lost))
-    keep = [False] * len(shas)
-    budget = REHYDRATE_CHARS
+    admitted: list[str | None] = [None] * len(shas)
+    chars = over = 0
     for index in range(len(shas) - 1, -1, -1):
-        size = len(urls.get(shas[index]) or "")
-        if size and size <= budget:
-            keep[index] = True
-            budget -= size
-    over = sum(1 for i, sha in enumerate(shas) if sha in urls and not keep[i])
+        sha = shas[index]
+        size = sizes.get(sha)
+        if size and chars + size <= REHYDRATE_CHARS:
+            admitted[index] = sha
+            chars += size
+        elif size:
+            over += 1
     if over:
         logger.warning("Chat images over %s chars for user=%s: left out %s older reference(s)",
                        REHYDRATE_CHARS, user_id, over)
-    seen = iter(range(len(shas)))
+    return RehydratePlan(chars, admitted)
+
+
+def rehydrate(user_id, messages, plan: RehydratePlan | None = None):
+    """Restore admitted references only. An image no longer stored becomes
+    a short note, never a reference a provider would reject."""
+    if plan is None:
+        plan = plan_rehydrate(user_id, messages)
+    if not plan.admitted:
+        return messages
+    urls = lookup(user_id, (sha for sha in plan.admitted if sha))
+    seen = iter(plan.admitted)
 
     def fill(part, url):
         if not is_ref(url):
             return None
-        data = urls.get(url[len(PREFIX):]) if keep[next(seen)] else None
+        sha = next(seen)
+        data = urls.get(sha) if sha == url[len(PREFIX):] else None
         return _with_url(part, data) if data is not None else {"type": "text", "text": MISSING}
 
     return _map(messages, fill)
