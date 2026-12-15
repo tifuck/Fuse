@@ -1614,10 +1614,13 @@ async def chat_draft_put(request: Request):
     if not limiter.allow(f"chat-draft:{user['id']}", 240, 60):
         raise HTTPException(429, "Too many draft saves")
     raw = await _json_object(request)
-    if set(raw) - {"key", "text", "origin"}:
+    if set(raw) - {"key", "text", "origin", "if_empty"}:
         raise HTTPException(422, "Unsupported draft fields")
+    if not isinstance(raw.get("if_empty", False), bool):
+        raise HTTPException(422, "if_empty must be a boolean")
     try:
-        await asyncio.to_thread(chat_drafts.set_draft, user["id"], raw.get("key"), raw.get("text"), raw.get("origin"))
+        await asyncio.to_thread(chat_drafts.set_draft, user["id"], raw.get("key"), raw.get("text"), raw.get("origin"),
+                                if_empty=raw.get("if_empty", False))
     except chats.ChatValidationError as exc:
         raise _chat_validation_error(exc) from None
     return Response(status_code=204)

@@ -262,7 +262,8 @@ def test_a_schedule_deletes_only_its_own_finished_threads(fresh_db):
     for thread in (busy, done):
         db.execute("UPDATE chat_threads SET schedule_id=? WHERE id=?", (schedule, pk(uid, thread["id"])))
     chat_store.start_turn(uid, busy["id"], "working", busy["revision"], None)
-    run = chat_store.start_turn(uid, done["id"], "finished", done["revision"], None)["run"]
+    run = chat_store.start_turn(uid, done["id"], "finished", done["revision"], None,
+                                auto=True, scheduled=True, schedule_id=schedule)["run"]
     chat_store.finish_run(run["id"], {"content": "done"}, "completed")
     cursor = chat_store.cursor(uid)
 

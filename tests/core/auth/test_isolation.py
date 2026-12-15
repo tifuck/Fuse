@@ -162,6 +162,16 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
     assert notices.list_open(alice) == []
 
 
+def test_assistant_fill_requires_an_empty_draft(web, alice):
+    from app import chat_drafts
+
+    sign_in(web, alice)
+    data = {"key": "unsent", "text": "first", "origin": "assistant", "if_empty": True}
+    assert web.put("/chat/drafts", json=data).status_code == 204
+    assert web.put("/chat/drafts", json={**data, "text": "second"}).status_code == 409
+    assert chat_drafts.list_drafts(alice) == {"unsent": "first"}
+
+
 def test_moved_project_or_concurrent_edit_refuses_stale_instruction_save(web, alice):
     host, project = _alice_machine(alice)
     tid = chats.create_thread(alice, model="offline")["id"]
