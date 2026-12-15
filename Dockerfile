@@ -14,7 +14,7 @@ COPY agent/ .
 RUN make
 
 FROM docker.io/library/python:3.12-slim-bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends openssl git \
+RUN apt-get update && apt-get install -y --no-install-recommends openssl git mariadb-client \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .

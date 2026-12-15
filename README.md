@@ -386,6 +386,51 @@ for a while stops the start with a message saying so; set
 start). `./venv/bin/python -m scripts.upgrade_db --plan` shows what the next
 start would change, without changing anything.
 
+### Backups and restore
+
+Run `./backup-db.sh` on bare metal (requires `mariadb-dump`) or
+`./backup-db.sh --docker` with the Compose database running. The latter runs
+in a disposable Fuse container, not the host's Python environment (if upgrading
+from an image without `mariadb-dump`, run `docker compose build fuse` first). Both write
+an online SQL dump and its `.sha256` file to `backups/` on the host. Set
+`FUSE_BACKUP_DIR` for a different directory or `FUSE_BACKUP_RETAIN_DB` for a
+different number of dumps (default 14). Use a separate directory per database;
+overlapping backups there fail rather than prune each other's files.
+
+Keep encrypted off-host copies of the pair, `.env` (especially `APP_SECRET`),
+`config.env` if present and `data/vapid.json` if generated. With Docker, copy
+that file out with `docker compose cp fuse:/app/data/vapid.json backups/vapid.json`.
+Never commit or put backups in a Docker build context outside the excluded
+`backups/` directory.
+
+**Docker restore:** use a fresh checkout of the matching version and a new
+Compose project with empty volumes. Restore the saved settings and secrets
+first. Stop the original Fuse instance before bringing up its replacement;
+never run two copies against the same upstream accounts. In Bash, set `dump`
+to the filename (without `backups/`) of a trusted backup:
+
+```bash
+set -euo pipefail
+(cd backups && sha256sum -c -- "${dump}.sha256" && gzip -t -- "$dump")
+docker compose up -d --wait db
+gzip -dc -- "backups/$dump" | docker compose exec -T db sh -eu -c '
+  export MYSQL_PWD="$MARIADB_PASSWORD"
+  count=$(mariadb -u "$MARIADB_USER" "$MARIADB_DATABASE" -Nse "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()")
+  [ "$count" = 0 ] || { echo "Refusing to restore over existing tables" >&2; exit 1; }
+  exec mariadb --max-allowed-packet=1G -u "$MARIADB_USER" "$MARIADB_DATABASE"'
+if [ -f backups/vapid.json ]; then
+  docker compose build fuse volumes-owner
+  docker compose run --rm --no-deps -T volumes-owner
+  docker compose run --rm --no-deps -T fuse sh -c 'umask 077; cat > data/vapid.json' < backups/vapid.json
+fi
+docker compose up -d --build
+```
+
+If import fails, leave Fuse stopped. Retry with fresh volumes, not a partial
+restore. On bare metal, verify the pair the same way, then pipe the decompressed
+SQL to `mariadb --max-allowed-packet=1G` with an empty target database and a
+private client option file. Restore the matching settings and keys before startup.
+
 ---
 
 ## Configuration
@@ -406,9 +451,8 @@ ones:
 | `GITHUB_TOKEN` | `.env` | Optional, raises the GitHub rate limit for skill installs |
 
 > [!IMPORTANT]
-> Back up the database with `./backup-db.sh`. Keep `.env`, `config.env` and
-> `data/vapid.json` too (or set `VAPID_PRIVATE_KEY`/`VAPID_PUBLIC_KEY` in
-> `.env`): regenerating the VAPID keys breaks existing push subscriptions.
+> [Back up the database, settings and keys](#backups-and-restore) before updating.
+> Regenerating VAPID keys breaks existing push subscriptions.
 
 ## Development
 
