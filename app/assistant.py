@@ -14,7 +14,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import assistant_avatar, chat_questions, chat_threads, chat_tx, db
+from . import assistant_avatar, chat_questions, chat_threads, chat_tx, cron, db
 from .push import _redact_secrets
 
 ASSISTANT_LABEL = "Assistant"
@@ -116,6 +116,22 @@ def profile(user_id) -> dict:
     return _view(_ensure_row(int(user_id)))
 
 
+def push_allowed(user_id: int) -> bool:
+    """Check Web Push preferences without creating a profile for a chat user."""
+    row = db.fetchone("SELECT settings FROM assistant_profiles WHERE user_id=?", (user_id,))
+    if row is None:
+        return True
+    settings = _settings(row["settings"])
+    if not settings["features"]["push"]:
+        return False
+    quiet = settings.get("quiet")
+    if not quiet or quiet["from"] == quiet["to"]:
+        return True
+    start, end = quiet["from"], quiet["to"]
+    now = cron.utcnow().astimezone(cron.parse_tz(quiet.get("timezone", "UTC"))).strftime("%H:%M")
+    return not (start <= now < end) if start < end else end <= now < start
+
+
 def _publish(conn, user_id: int) -> dict:
     view = _view(_row(conn, user_id))
     chat_tx.event(conn, user_id, "assistant.updated", None, {"profile": view})
@@ -161,10 +177,19 @@ def _merge_settings(conn, user_id: int, current: dict, patch) -> dict:
         out["features"].update(features)
     if "quiet" in patch:
         quiet = patch["quiet"]
-        if quiet is not None and not (isinstance(quiet, dict) and set(quiet) == {"from", "to"}
-                                      and all(isinstance(v, str) and _HHMM.match(v) for v in quiet.values())):
-            raise AssistantError("quiet must be null or {from, to} as HH:MM")
-        out["quiet"] = None if quiet is None else {"from": quiet["from"], "to": quiet["to"]}
+        if quiet is not None:
+            if (not isinstance(quiet, dict) or set(quiet) - {"from", "to", "timezone"}
+                    or not all(isinstance(quiet.get(k), str) and _HHMM.fullmatch(quiet[k]) for k in ("from", "to"))):
+                raise AssistantError("quiet must be null or {from, to} as HH:MM")
+            if "timezone" in quiet:
+                zone = quiet["timezone"]
+                if not isinstance(zone, str) or not zone.strip() or len(zone) > 100:
+                    raise AssistantError("invalid quiet hours timezone")
+                try:
+                    quiet = {**quiet, "timezone": cron.parse_tz(zone).key}
+                except (ValueError, OSError):
+                    raise AssistantError("invalid quiet hours timezone") from None
+        out["quiet"] = quiet
     if "projects" in patch:
         projects = patch["projects"]
         if not isinstance(projects, dict) or len(projects) > PROJECTS_MAX or not all(

@@ -138,6 +138,32 @@ def fold_index(conn, thread_id, messages: list[dict], memory) -> int | None:
     return covered[-1] if covered else None
 
 
+def invalidate_edited(conn, user_id, thread_id, before: list[dict], after: list[dict]) -> None:
+    """Reconcile a transcript edit under its thread lock, before rebuilding history."""
+    first = 0
+    for old, new in zip(before, after):
+        if (old["id"] != new["id"] or old["role"] != new["role"] or old.get("auto") != new.get("auto")
+                or archive_text(old) != archive_text(new)):
+            break
+        first += 1
+    if first < len(before):
+        # Fence a fold already being written, even the first (version 0).
+        conn.execute("INSERT OR IGNORE INTO assistant_memory(thread_id,user_id,log,updated_at) VALUES(?,?,'',?)",
+                     (thread_id, user_id, db.now()))
+        memory = conn.execute("SELECT through_id,through_seq FROM assistant_memory WHERE thread_id=? AND user_id=?"
+                              + db.for_update(conn), (thread_id, user_id)).fetchone()
+        through = fold_index(conn, thread_id, before, memory)
+        reset = ",log='',through_id='',through_seq=0" if through is not None and first <= through else ""
+        conn.execute(f"UPDATE assistant_memory SET version=version+1,updated_at=?{reset} WHERE thread_id=? AND user_id=?",
+                     (db.now(), thread_id, user_id))
+        # Rebuild just the edited suffix in its new order. Trimmed rows that
+        # precede the display window still belong to the archive.
+        ids = [row["id"] for row in before[first:]]
+        conn.execute("DELETE FROM assistant_messages WHERE thread_id=? AND user_id=? AND message_id IN ("
+                     + ",".join("?" for _ in ids) + ")", (thread_id, user_id, *ids))
+    _archive(conn, user_id, thread_id, after[first:])
+
+
 def trim_cut(messages: list[dict], through: int | None) -> int:
     """How many head rows a completed turn may drop: down to TRIM_TO once past
     TRIM_AT, at a user row, never past the fold point (so only folded,
@@ -240,13 +266,14 @@ def _plan(user_id, thread_id) -> dict | None:
     from . import chats
     from .context_compact import FOLD_INPUT_CHARS
 
+    # Read the version first: an edit after this point must fail _save's version check.
+    memory = db.fetchone("SELECT log,through_id,through_seq,version FROM assistant_memory WHERE thread_id=? AND user_id=?",
+                         (thread_id, user_id))
     thread = db.fetchone("SELECT messages FROM chat_threads WHERE id=? AND user_id=? AND kind='assistant'",
                          (thread_id, user_id))
     if thread is None:
         return None
     messages = chats.parse_messages(thread["messages"])
-    memory = db.fetchone("SELECT log,through_id,through_seq,version FROM assistant_memory WHERE thread_id=? AND user_id=?",
-                         (thread_id, user_id))
     log, through_seq, version = (memory["log"], memory["through_seq"], memory["version"]) if memory else ("", 0, 0)
     with db.tx() as conn:
         through = fold_index(conn, thread_id, messages, memory)
