@@ -10,6 +10,7 @@ it, a failing one clears it."""
 from __future__ import annotations
 
 import json
+import secrets
 
 from . import accounts, db
 from .crypto import encrypt
@@ -44,16 +45,31 @@ def ensure(type_: str, name: str) -> int:
         return db.last_id(conn)
 
 
+_SNAPSHOT = (
+    "SELECT s.id, s.type, s.enabled, s.config, c.id AS credential_id, c.secret "
+    "FROM sources s LEFT JOIN credentials c ON c.source_id=s.id AND c.disabled=0 "
+)
+
+
+def snapshot(type_: str):
+    """A URL and the key that belongs to it must come from the same read."""
+    return db.fetchone(_SNAPSHOT + "WHERE s.type=? ORDER BY s.id, c.id LIMIT 1", (type_,))
+
+
+def snapshot_key(found) -> str:
+    return accounts.cred_secret(found) if found["secret"] else ""
+
+
 def live(type_: str, *, tested: bool) -> dict | None:
     """The enabled, complete config with its key, or None. tested: also
     require the last Test to have passed."""
-    found = row(type_)
+    found = snapshot(type_)
     out = cfg(found)
     if not found or not found["enabled"] or not out.get("base_url") or not out.get("model"):
         return None
     if tested and not out.get("tested"):
         return None
-    return {**out, "key": key(found["id"])}
+    return {**out, "key": snapshot_key(found)}
 
 
 def admin_view(type_: str, name: str) -> dict:
@@ -71,7 +87,9 @@ def save(type_: str, name: str, *, base_url: str, model: str, api_key: str, veri
          extra: dict | None = None) -> None:
     """Store the settings. Clears "tested": the next Test vouches for them."""
     sid = ensure(type_, name)
-    config = {**(extra or {}), "base_url": base_url, "model": model, "verify": 1 if verify else 0}
+    # Even saving identical settings invalidates a Test already in flight.
+    config = {**(extra or {}), "base_url": base_url, "model": model, "verify": 1 if verify else 0,
+              "revision": secrets.token_hex(12)}
     with db.tx() as conn:
         conn.execute("UPDATE sources SET config=?, enabled=? WHERE id=?", (json.dumps(config), 1 if enabled else 0, sid))
         if api_key:
@@ -90,13 +108,27 @@ def save(type_: str, name: str, *, base_url: str, model: str, api_key: str, veri
                 )
 
 
-def mark_tested(type_: str, ok: bool) -> None:
-    found = row(type_)
-    if not found:
-        return
-    config = cfg(found)
-    config["tested"] = 1 if ok else 0
-    db.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(config), found["id"]))
+def mark_tested(type_: str, ok: bool, *, expected=None) -> bool:
+    """Record the result only if the exact settings and credential are still current."""
+    if expected is None:
+        expected = snapshot(type_)
+    if not expected:
+        return False
+    with db.tx() as conn:
+        found = conn.execute(
+            _SNAPSHOT + "WHERE s.id=? AND s.type=? ORDER BY c.id LIMIT 1" + db.for_update(conn),
+            (expected["id"], type_),
+        ).fetchone()
+        if found != expected:
+            return False
+        config = cfg(found)
+        config["tested"] = 1 if ok else 0
+        conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(config), found["id"]))
+    return True
+
+
+def stale_probe(checks: list) -> dict:
+    return {"ok": False, "error": "Settings changed during the test. Test again.", "checks": checks}
 
 
 def check(name: str, ok: bool, detail: str) -> dict:
