@@ -9,7 +9,7 @@ import json
 import time
 from uuid import uuid4
 
-from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_scratch, memory, run_inbox
+from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, chat_scratch, memory, run_inbox
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
             raise chats.ChatValidationError(chat_schema.UNREADABLE_TRANSCRIPT, 409)
         if len(messages) + 2 > chats.MSG_MAX:
             raise chats.ChatValidationError("chat message limit reached", 413)
-        full = chat_views._message(json.loads(run["message"] or "{}"), run["message_id"])
+        full = chat_views._message(chat_snapshots.message(run), run["message_id"])
         current = copy.deepcopy(chat_views.display_messages(request, full, run["message_id"])[run["message_id"]])
         frozen_id = str(uuid4())
         current.update(id=frozen_id, status="done", stopped=False, error="", usage=None)
@@ -1068,7 +1068,7 @@ def list_thread_agents(user_id, thread_id, limit=100):
     args = (user_id, thread_id, user_id, thread_id, max(1, min(int(limit), 200)))
     # Not the virtual provider_messages: testing it builds each transcript.
     has = "provider_base IS NOT NULL OR provider_tail IS NOT NULL" if db.provider_split() else "provider_messages IS NOT NULL"
-    digest = "message_digest" if "message_digest" in chat_checkpoint._run_columns() else "MD5(message)"
+    digest = "COALESCE(message_version,message_digest)"
     with db.tx() as conn:
         native = getattr(conn, "native", None)
         if native is not None:
@@ -1102,9 +1102,9 @@ def list_thread_agents(user_id, thread_id, limit=100):
     messages = {}
     for start in range(0, len(needed), 200):
         batch = needed[start:start + 200]
-        for item in db.fetchall(f"SELECT id, message, {digest} AS message_digest FROM chat_runs WHERE id IN ({','.join('?' * len(batch))})", batch):
+        for item in db.fetchall(f"SELECT id, message, message_delta, {digest} AS message_digest FROM chat_runs WHERE id IN ({','.join('?' * len(batch))})", batch):
             try:
-                message = json.loads(item["message"])
+                message = chat_snapshots.message(item)
             except (json.JSONDecodeError, TypeError):
                 message = {}
             message = message if isinstance(message, dict) else {}
@@ -1207,7 +1207,7 @@ def finish_run(run_id, message, status, folded=None):
         # provider_messages (the virtual concat of a possibly multi-MB
         # transcript) is read below only by the branches that use it.
         row = conn.execute(
-            """SELECT id,user_id,thread_id,status,request,message_id,cancel_requested,parent_run_id,root_run_id,loaded_tools
+            """SELECT id,user_id,thread_id,status,request,frozen_prompt,message_id,cancel_requested,parent_run_id,root_run_id,loaded_tools
                FROM chat_runs WHERE id=?""",
             (run_id,),
         ).fetchone()
@@ -1217,7 +1217,7 @@ def finish_run(run_id, message, status, folded=None):
         if row["cancel_requested"]:
             status = "cancelled"
             message.update(status=status, stopped=True)
-        request = json.loads(row["request"])
+        request = chat_snapshots.request(row)
         chat_views._advance_steer_display(request, message)
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
         agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
@@ -1241,7 +1241,7 @@ def finish_run(run_id, message, status, folded=None):
             agent["usage_before"] = message.get("usage") or {}
             request["agent"] = agent
             message.update(error="", stopped=False)
-            conn.execute("UPDATE chat_runs SET status='queued',request=?,message=?,activity=NULL,updated_at=? WHERE id=?",
+            conn.execute("UPDATE chat_runs SET status='queued',request=?,message=?,activity=NULL,message_delta=NULL,message_version=NULL,frozen_prompt=NULL,updated_at=? WHERE id=?",
                          (chat_tx.dumps(request), chat_tx.dumps(message), db.now(), run_id))
             chat_tx.event(conn, row["user_id"], "run.resumed", row["thread_id"],
                   {"run_id": run_id, "message_id": row["message_id"], "reason": "pending_steer"})
@@ -1260,7 +1260,7 @@ def finish_run(run_id, message, status, folded=None):
         # Compaction folds no checkpoint froze before the run ended.
         folds = chat_checkpoint._pending_folds(row, request, folded)
         legs = chat_checkpoint._frozen_legs(conn, run_id, row["message_id"], json.loads(row["request"]), folds) if folds else None
-        conn.execute(f"UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,{'display_legs=?,' if folds else ''}updated_at=? WHERE id=?",
+        conn.execute(f"UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,message_delta=NULL,message_version=NULL,frozen_prompt=NULL,{'display_legs=?,' if folds else ''}updated_at=? WHERE id=?",
                      (chat_tx.dumps(message), chat_tx.dumps(request), status, *((legs,) if folds else ()), db.now(), run_id))
         chat_checkpoint.clear_run_state(run_id)
         try:

@@ -2,6 +2,7 @@
 import asyncio
 import itertools
 import logging
+import re
 import time
 from collections import defaultdict
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ _subscribers = defaultdict(dict)
 _loop = None
 _closing = False
 MAX_CONNECTIONS_PER_USER = 8
+EVENT_BATCH = 64
 # A view switch resends from at most this many of the user's events.
 VIEW_REPLAY_MAX = 512
 # Per user, the generation of its latest wake; a read started since then is
@@ -61,7 +63,7 @@ async def _events_after(uid, cursor):
     key = (uid, cursor, _wakes[uid])
     task = _reads.get(key)
     if task is None:
-        task = asyncio.ensure_future(asyncio.to_thread(chat_store.events_after, uid, cursor, limit=64))
+        task = asyncio.ensure_future(asyncio.to_thread(chat_store.events_after, uid, cursor, limit=EVENT_BATCH))
         _reads[key] = task
         task.add_done_callback(lambda done: _reads.pop(key) if _reads.get(key) is done else None)
     return await asyncio.shield(task)
@@ -137,8 +139,32 @@ def view_replay(uid, thread, since, through):
     return None
 
 
-def _downgrade_progress(row, viewed, thread=None):
-    """Compact an agent.progress event for a subagent the socket is not viewing.
+# JavaScript trim() and /\s+/ in the two notification paths.
+_ALERT_SPACE = (" \t\n\r\v\f\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+                "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+_ALERT_CHAR = re.compile(f"[{_ALERT_SPACE}]+|.")
+
+
+def _alert_text(message):
+    # The last nonblank content block wins over the joined turn. Keep 160
+    # characters verbatim for the OS alert. The card collapses whitespace
+    # before cutting to 140, so also keep up to 141 collapsed characters
+    # past that prefix (one extra lets the card decide on its ellipsis).
+    text = ""
+    segments = message.get("segments")
+    for part in reversed(segments) if isinstance(segments, list) else ():
+        if isinstance(part, dict) and part.get("type") == "content":
+            text = str(part.get("text") or "").strip(_ALERT_SPACE)
+            if text:
+                break
+    if not text:
+        text = str(message.get("content") or "").strip(_ALERT_SPACE)
+    tail = itertools.islice(_ALERT_CHAR.finditer(text, 160), 141)
+    return text[:160] + "".join(text[m.start()] for m in tail)
+
+
+def _for_socket(row, viewed, thread, compact_ends):
+    """Compact progress and opted-in completions without changing shared rows.
 
     The full patch stream of every subagent would force the client to replay
     patches it mostly discards; the viewed agent streams in full while the
@@ -151,8 +177,21 @@ def _downgrade_progress(row, viewed, thread=None):
     thread) keeps them all.
     """
     payload = row["payload"]
-    if row["type"] == "run.progress" and thread is not None and row["thread_id"] != thread and isinstance(payload, dict):
-        return {"id": row["id"], "type": "run.tick", "thread_id": row["thread_id"], "payload": {"run_id": payload.get("run_id")}}
+    if thread is not None and row["thread_id"] != thread and isinstance(payload, dict):
+        if row["type"] == "run.progress":
+            return {"id": row["id"], "type": "run.tick", "thread_id": row["thread_id"], "payload": {"run_id": payload.get("run_id")}}
+        if compact_ends and row["thread_id"] and isinstance(payload.get("message"), dict):
+            root = row["type"] in ("run.completed", "run.failed", "run.interrupted", "run.cancelled")
+            child = row["type"] == "agent.completed" and payload.get("run_id") != viewed
+            # A failed transcript merge (null revision) may leave this event
+            # the only copy of the reply the client can recover.
+            if child or (root and payload.get("revision") is not None):
+                light = payload.copy()
+                message = light.pop("message")
+                light["end_preview"] = {"error": message.get("error") or ""}
+                if row["type"] in ("run.completed", "run.failed"):
+                    light["end_preview"]["content"] = _alert_text(message)
+                return {**row, "payload": light}
     if row["type"] != "agent.progress" or not isinstance(payload, dict):
         return row
     run_id = payload.get("run_id")
@@ -229,6 +268,7 @@ async def events(ws: WebSocket):
     started = last_pong = time.monotonic()
     view = {"run_id": None, "thread_id": ws.query_params.get("thread"), "active": False, "seen": started}
     _views[uid][ws] = view
+    compact_ends = ws.query_params.get("compact_ends") == "1"
 
     async def send(data):
         async with asyncio.timeout(5):
@@ -306,10 +346,14 @@ async def events(ws: WebSocket):
                 await send({"type": "ping"})
                 last_ping = now
             if rows:
-                rows = [_downgrade_progress(row, view["run_id"], thread) for row in rows]
+                rows = [_for_socket(row, view["run_id"], thread, compact_ends) for row in rows]
                 await send({"type": "events", "events": rows})
                 cursor = rows[-1]["id"]
-                continue
+                # A short read exhausted its snapshot. Only wait at a known
+                # commit, and never clear a wake or view change during send.
+                if len(rows) == EVENT_BATCH or signal.is_set() or chat_store.committed_cursor(uid) != cursor:
+                    continue
+                del rows  # Do not hold a large reply through the idle wait.
             if not ready:
                 # A deploy restarts Fuse and drops every socket, so the build
                 # on the reconnect's ready tells an open page it is stale.

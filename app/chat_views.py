@@ -10,7 +10,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import db, chat_tx
+from . import db, chat_tx, chat_snapshots
 from .chat_scratch import _stored_request
 
 logger = logging.getLogger(__name__)
@@ -41,8 +41,14 @@ def run_view(row):
     if row is None:
         return None
     result = dict(row)
-    request, message = _stored_request(row["request"]), _stored_request(row["message"])
-    if request is None or message is None:
+    for key in ("message_delta", "message_version", "frozen_prompt"):
+        result.pop(key, None)
+    try:
+        request = chat_snapshots.request(row)
+        message = chat_snapshots.message(row)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        request = message = None
+    if not isinstance(request, dict) or not isinstance(message, dict):
         logger.warning("Run %s has an unreadable request or message", result.get("id"))
         return None
     result["request"] = with_activity(request, row)
@@ -985,9 +991,9 @@ def _durable_cursor(run_id, stamps):
 # column assembled from megabytes on every read).
 RUN_COLUMNS = ("id, thread_id, user_id, status, request, message_id, message, created_at, updated_at, "
                "cancel_requested, parent_run_id, root_run_id, agent_depth, loaded_tools, resume_count, "
-               "cancel_requested_at, activity")
+               "cancel_requested_at, activity, message_delta, frozen_prompt")
 # For a writer that holds the run's request and message already.
-RUN_HEAD_COLUMNS = ", ".join(name for name in RUN_COLUMNS.split(", ") if name not in ("request", "message"))
+RUN_HEAD_COLUMNS = ", ".join(name for name in RUN_COLUMNS.split(", ") if name not in ("request", "message", "message_delta", "frozen_prompt"))
 
 
 _view_columns: dict[bool, str] = {}
@@ -1270,7 +1276,7 @@ def settle_command_traces(conn, user_id, thread_id, messages):
 _SETTLED_TRACE = ("done", "error", "interrupted")
 
 
-_thread_job_ids: dict[tuple, tuple[int, tuple]] = {}
+_thread_job_ids: dict[tuple, tuple[int | str, tuple]] = {}
 _thread_job_ids_lock = threading.Lock()
 
 
@@ -1281,7 +1287,32 @@ def _unsettled_job_ids(messages) -> list:
             and (t.get("status") not in _SETTLED_TRACE or t.get("execution_status") in ("running", "cancelling", "queued"))]
 
 
-def historical_command_jobs(user_id, thread_id):
+def _cached_job_ids(conn, user_id, thread_id, version, run_id=None):
+    # Keep IDs, never output. The transcript and live root message can each
+    # span megabytes and change independently (revision vs message_digest).
+    key = (user_id, thread_id, run_id)
+    cached = _thread_job_ids.get(key)
+    if cached is not None and cached[0] == version:
+        return cached[1]
+    if run_id is None:
+        row = conn.execute("SELECT messages FROM chat_threads WHERE user_id=? AND id=?", (user_id, thread_id)).fetchone()
+    else:
+        row = conn.execute("SELECT message,message_delta FROM chat_runs WHERE user_id=? AND thread_id=? AND id=?",
+                           (user_id, thread_id, run_id)).fetchone()
+    try:
+        messages = json.loads(row[0]) if run_id is None else [chat_snapshots.message(row)]
+        ids = tuple(_unsettled_job_ids(messages))
+    except (json.JSONDecodeError, TypeError):
+        ids = ()
+    with _thread_job_ids_lock:
+        _thread_job_ids.pop(key, None)
+        _thread_job_ids[key] = (version, ids)
+        while len(_thread_job_ids) > 256:
+            _thread_job_ids.pop(next(iter(_thread_job_ids)))
+    return ids
+
+
+def historical_command_jobs(user_id, thread_id, *, done: set[str] | None = None):
     """Referenced jobs whose saved trace is still unsettled, including old
     foreground jobs, for reconciliation.
 
@@ -1297,35 +1328,20 @@ def historical_command_jobs(user_id, thread_id):
     deadlocked spawns and new turns inserting a run row.
     """
     with chat_tx.transaction(immediate=False) as conn:
-        # The stored transcript (often megabytes) rarely changes between
-        # polls: it is re-read only when the revision moves. Every writer of
-        # chat_threads.messages bumps it, and thread ids are never reused.
-        row = conn.execute("SELECT revision FROM chat_threads WHERE user_id=? AND id=?",
-                           (user_id, thread_id)).fetchone()
+        # active_parent_thread is unique and set only on a live root run.
+        row = conn.execute(
+            """SELECT t.revision, r.id AS run_id, COALESCE(r.message_version,r.message_digest) AS message_digest
+               FROM chat_threads t LEFT JOIN chat_runs r ON r.active_parent_thread=t.id AND r.user_id=t.user_id
+               WHERE t.user_id=? AND t.id=?""", (user_id, thread_id)).fetchone()
         if row is None:
             return []
-        key = (user_id, thread_id)
-        cached = _thread_job_ids.get(key)
-        if cached is not None and cached[0] == row["revision"]:
-            ids = list(cached[1])
-        else:
-            stored = conn.execute("SELECT messages FROM chat_threads WHERE user_id=? AND id=?", (user_id, thread_id)).fetchone()
-            try:
-                ids = _unsettled_job_ids(json.loads((stored["messages"] if stored else None) or "[]"))
-            except (json.JSONDecodeError, TypeError):
-                ids = []
-            with _thread_job_ids_lock:
-                _thread_job_ids.pop(key, None)
-                _thread_job_ids[key] = (row["revision"], tuple(ids))
-                while len(_thread_job_ids) > 256:
-                    _thread_job_ids.pop(next(iter(_thread_job_ids)))
-        for run in conn.execute(
-            """SELECT message FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')
-               AND parent_run_id IS NULL""", (thread_id, user_id)):
-            try:
-                ids += _unsettled_job_ids([json.loads(run["message"] or "{}")])
-            except (json.JSONDecodeError, TypeError):
-                pass
+        ids = _cached_job_ids(conn, user_id, thread_id, row["revision"])
+        if row["run_id"] is not None:
+            ids += _cached_job_ids(conn, user_id, thread_id, row["message_digest"], row["run_id"])
+        if done:
+            ids = [ident for ident in ids if ident not in done]
+        if not ids:
+            return []
         return [{**command_trace(row), "id": row["id"], "state": row["status"]}
                 for row in command_rows(conn, user_id, thread_id, ids).values()
                 if row["status"] not in ("running", "cancelling")]

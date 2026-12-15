@@ -295,7 +295,10 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   });
 
   const traces = createTraces({
-    agents: { scheduleAgentView: (...args) => agents.scheduleAgentView(...args) },
+    agents: {
+      jobStarted: () => { if (!document.hidden && net.isLive()) agents.refreshJobs(); },
+      scheduleAgentView: (...args) => agents.scheduleAgentView(...args),
+    },
     transcript: { activeAssistant: (...args) => transcript.activeAssistant(...args), normalizeTodos: (...args) => transcript.normalizeTodos(...args), startLiveClock: (...args) => transcript.startLiveClock(...args) },
     ui,
   });
@@ -1603,14 +1606,10 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     // None of the polls below read anything in a hidden tab; the tab catches
   // up once when it shows again.
-  const jobsDue = () => Boolean(S.currentId && ((S.agentsOpen && S.agentRun && agents.agentLive(S.agentRun.status)) || S.jobsRows.length || traces.hasRunningBgTraces()));
   const agentTraceLive = () => S.messages.some((msg) =>
     (msg.tools || []).some((trace) => ["spawn_subagent", "get_subagent_output"].includes(trace.name) && trace.child_id && traces.toolRunning(trace, false)));
 
-    setInterval(() => {
-    // With the pane open on live rows, the strip's tick reads the commands too.
-    if (!document.hidden && jobsDue() && !(S.agentsOpen && S.agentsRows.some((row) => agents.agentLive(row.status)))) agents.refreshJobs();
-  }, 3000);
+    setInterval(agents.pollJobs, 3000);
 
     // agent.tick events drive the closed-panel list now; the poll is only a
   // fallback for missed started/ended events (socket resync, older server).
@@ -1624,7 +1623,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (S.agentsOpen && S.agentViewId && S.agentViewFailCount < 3 && (!S.agentRun || agents.agentLive(S.agentRun.status))) agents.pollAgentView();
     // refreshAgents reads the commands too.
     if (S.agentsOpen || S.agentsRows.some((row) => agents.agentLive(row.status)) || agentTraceLive()) agents.refreshAgents();
-    else if (jobsDue()) agents.refreshJobs();
+    else agents.pollJobs({ resume: true });
   });
 
     // Transport heartbeats alone do not prove that this particular run is alive.

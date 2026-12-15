@@ -1,6 +1,7 @@
 // Turn persistence queue and thread URL.
 import { S } from '../state.js';
 import { newSession } from '../state.js';
+import { snapshotJson } from '../sidebar/undo.js';
 
 export function createPersist(ctx) {
   const { apply, net, overlays, panels, picker, sidebar, status, traces } = ctx;
@@ -18,11 +19,13 @@ export function createPersist(ctx) {
       // a reload, but a multi-megabyte transcript must not evict the whole
       // sessionStorage store: past the cap the retry falls back to a fresh
       // snapshot of the untouched transcript.
-      const rows = [...S.pendingTurns.values()].map((entry) => {
-        if (!entry.undoSnap || JSON.stringify(entry.undoSnap).length <= 262144) return entry;
-        return { ...entry, undoSnap: undefined };
+      const rows = [...S.pendingTurns.values()].map(({ undoSnap, ...entry }) => {
+        const snap = Array.isArray(undoSnap) && snapshotJson(undoSnap, 262144);
+        const row = JSON.stringify(entry);
+        // Reuse the exact JSON we measured rather than encoding the snapshot twice.
+        return snap ? row.slice(0, -1) + ',"undoSnap":' + snap + '}' : row;
       });
-      if (rows.length) sessionStorage.setItem(S.STORE_PENDING_TURN, JSON.stringify(rows));
+      if (rows.length) sessionStorage.setItem(S.STORE_PENDING_TURN, "[" + rows.join(",") + "]");
       else sessionStorage.removeItem(S.STORE_PENDING_TURN);
     } catch (_) {}
   }

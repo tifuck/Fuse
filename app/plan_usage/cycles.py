@@ -255,10 +255,41 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
     }
 
 
-_COLUMNS = ("credential_id", "provider", "plan_id", "plan", "k", "reset_at", "span", "start_at", "end_at",
-            "readings", "closed", "rolling", "clean", "pct_total", "pct_clean", "used_total", "used_clean",
-            "cost_total", "cost_clean", "tok_in", "tok_cache_read", "tok_cache_write", "tok_out", "tok_reasoning",
-            "events", "unmetered", "offsite_pct", "peak_share", "model_mix", "start_kind", "computed_at")
+_FIELDS = ("provider", "plan_id", "plan", "span", "start_at", "end_at", "readings", "closed", "rolling", "clean",
+           "pct_total", "pct_clean", "used_total", "used_clean", "cost_total", "cost_clean", "tok_in", "tok_cache_read",
+           "tok_cache_write", "tok_out", "tok_reasoning", "events", "unmetered", "offsite_pct", "peak_share", "model_mix",
+           "start_kind")
+_COLUMNS = ("credential_id", "k", "reset_at", *_FIELDS, "computed_at")
+
+
+def _save_cycles(conn, cred_id: int, since: float, values: list[dict]) -> None:
+    # Include cycles that began before the cutoff but whose reset we may replace.
+    cutoff = iso(since)
+    earliest = min((v["reset_at"] for v in values), default=int(since)) - SAME_RESET
+    rows = conn.execute(f"""SELECT id, k, reset_at, {', '.join(_FIELDS)} FROM quota_cycles
+                            WHERE credential_id=? AND (start_at>=? OR reset_at>=?)""" + db.for_update(conn),
+                        (cred_id, cutoff, earliest))
+    existing = {(r["k"], r["reset_at"]): r for r in rows}
+    resets: dict[str, list[int]] = {}
+    changed = []
+    for v in values:
+        resets.setdefault(v["k"], []).append(v["reset_at"])
+        old = existing.pop((v["k"], v["reset_at"]), None)
+        # computed_at dates the stored measurement, not every pass over it.
+        if old is None or any(old[c] != v[c] for c in _FIELDS):
+            changed.append(tuple(v[c] for c in _COLUMNS))
+
+    # Apply reset tolerance only to unmatched rows: two real cycles can be close.
+    obsolete = [(r["id"],) for (k, reset), r in existing.items()
+                if r["start_at"] >= cutoff or any(abs(t - reset) <= SAME_RESET for t in resets.get(k, ()))]
+    if obsolete:
+        conn.executemany("DELETE FROM quota_cycles WHERE id=?", obsolete)
+    if changed:
+        updates = ", ".join(f"{c}=excluded.{c}" for c in (*_FIELDS, "computed_at"))
+        conn.executemany(
+            f"INSERT INTO quota_cycles ({', '.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))}) "
+            f"ON CONFLICT(credential_id, k, reset_at) DO UPDATE SET {updates}", changed,
+        )
 
 
 def _samples(cycle, events, times, provider, period_start):
@@ -379,23 +410,14 @@ def build(cred_id: int, *, full: bool = False) -> int:
         if pending and any(db._reprice_marker(provider, model) in pending for model in {e["model"] for e in events}):
             return 0
         # An owner can correct the tier while this build measures events.
-        # Resolve it under the same lock as set_account, through replacement.
+        # Resolve it under the same lock as set_account, through the cycle writes.
         periods = conn.execute("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id"
                                + db.for_update(conn), (cred_id,)).fetchall()
         for value in values:
             value["plan_id"] = _plan_at(periods, value["end_at"])
         if current and any(series.values()):
             changes.record(conn, cred_id, current, series, now)
-        conn.execute("DELETE FROM quota_cycles WHERE credential_id=? AND start_at>=?", (cred_id, iso(since)))
-        # A cycle that began before since is rebuilt whole: it replaces the row
-        # an earlier pass made of it.
-        conn.executemany("DELETE FROM quota_cycles WHERE credential_id=? AND k=? AND reset_at BETWEEN ? AND ?",
-                         [(cred_id, v["k"], v["reset_at"] - SAME_RESET, v["reset_at"] + SAME_RESET) for v in values])
-        if values:
-            conn.executemany(
-                f"INSERT INTO quota_cycles ({', '.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})",
-                [tuple(v[c] for c in _COLUMNS) for v in values],
-            )
+        _save_cycles(conn, cred_id, since, values)
     return len(values)
 
 

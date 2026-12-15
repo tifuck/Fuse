@@ -598,9 +598,8 @@ def _call_result(group: list[ToolJob]) -> str:
     return "\n\n".join(parts)
 
 
-def _tool_messages(jobs: list[ToolJob], content: str = "") -> list[dict]:
-    groups = _by_call(jobs)
-    assistant = {
+def _tool_assistant(groups: list[list[ToolJob]], content: str) -> dict:
+    return {
         "role": "assistant",
         "content": content or "",
         "tool_calls": [
@@ -612,6 +611,11 @@ def _tool_messages(jobs: list[ToolJob], content: str = "") -> list[dict]:
             for g in groups
         ],
     }
+
+
+def _tool_messages(jobs: list[ToolJob], content: str = "") -> list[dict]:
+    groups = _by_call(jobs)
+    assistant = _tool_assistant(groups, content)
     tools = [{"role": "tool", "tool_call_id": g[0].call_id, "content": _call_result(g)} for g in groups]
     dropped = len({j.call_id for j in jobs}) - len(groups)
     if dropped:
@@ -651,11 +655,12 @@ def _provider_snapshot(messages: list[dict], jobs: list[ToolJob] | None = None, 
         return out
     # The same assistant row the round appends once its tools finish: text
     # written before the calls stays ahead of them if the run resumes here.
-    assistant = _tool_messages(jobs, content=content)[0]
+    groups = _by_call(jobs)
+    assistant = _tool_assistant(groups, content)
     assistant.update(_native_reasoning(reasoning, model, thinking, source_type=source_type))
     tools = [
         {"role": "tool", "tool_call_id": g[0].call_id, "content": _call_result(g)}
-        for g in _by_call(jobs)
+        for g in groups
         if any(j.done for j in g)
     ]
     return out + [assistant, *tools, *_tool_images(jobs)]
