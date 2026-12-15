@@ -393,6 +393,25 @@ int main(void) {
     }
     g_xfer_wait_ms = 100;
 
+    /* Intake reserves the job before a worker runs it. Teardown in that gap
+     * must not leave a new part file or affect a reused transfer id. */
+    snprintf(f, sizeof(f), "\"path\":\"%s/queued\",\"size\":1", dir);
+    assert(job_admit("x"));
+    xfer_abort_all();
+    expect_error("open", t1, f, "session ended");
+    assert(!part_exists(t1) && agent_idle());
+    assert(job_admit("x"));
+    xfer_abort_all();
+    cJSON *fresh = job_msg("fresh", "open", t1, f);
+    handle_job(NULL, fresh);
+    cJSON_Delete(fresh);
+    cJSON *opened = take("fresh");
+    assert(json_bool(opened, "ok"));
+    cJSON_Delete(opened);
+    expect_error("abort", t1, "", "session ended");
+    assert(part_exists(t1));
+    cJSON_Delete(expect_ok("abort", t1, ""));
+
     /* A session end between open's start and its insert: refused, no temp. */
     g_xfer_open_hook = abort_all_hook;
     snprintf(f, sizeof(f), "\"path\":\"%s/late\",\"size\":1", dir);

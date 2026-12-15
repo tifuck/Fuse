@@ -10,26 +10,15 @@
 
 #include "agent.h"
 #include "config.h"
-#include "jobs.h"
 #include "lifecycle.h"
 #include "net.h"
 #include "session.h"
 #include "update.h"
 
-static int write_unit(int system_wide, const char *bin, const char *cfg) {
+static int write_unit(int system_wide, const char *path, const char *bin, const char *cfg) {
     /* bin and cfg are interpolated into a systemd unit: quotes or newlines
      * (from HOME or --config) would inject extra directives. */
     if (strpbrk(bin, "\"\n\r") || strpbrk(cfg, "\"\n\r")) return -1;
-    char path[PATH_MAX];
-    if (system_wide) snprintf(path, sizeof(path), "/etc/systemd/system/fuse-agent.service");
-    else {
-        const char *home = getenv("HOME");
-        if (!home) return -1;
-        snprintf(path, sizeof(path), "%s/.config/systemd/user/fuse-agent.service", home);
-        char dir[PATH_MAX];
-        snprintf(dir, sizeof(dir), "%s/.config/systemd/user", home);
-        mkdir(dir, 0755);
-    }
     FILE *f = fopen(path, "w");
     if (!f) return -1;
     int wrote;
@@ -169,7 +158,7 @@ static int install_service(void) {
                 "to run commands as root on this machine. Prefer an unprivileged user "
                 "if the workload allows it.\n");
     }
-    char bindir[PATH_MAX], bin[PATH_MAX];
+    char bin[PATH_MAX], unit[PATH_MAX] = "/etc/systemd/system/fuse-agent.service";
     if (root) {
         mkdir("/usr/local/bin", 0755);
         mkdir("/etc/fuse-agent", 0700);
@@ -177,25 +166,17 @@ static int install_service(void) {
     } else {
         const char *home = getenv("HOME");
         if (!home) die("HOME is not set");
-        /* A fresh account may have neither ~/.local nor ~/.config yet. */
-        char parent[PATH_MAX];
-        if (snprintf(parent, sizeof(parent), "%s/.local", home) >= (int)sizeof(parent)) die("path too long");
-        if (mkdir(parent, 0755) != 0 && errno != EEXIST) die("could not create %s", parent);
-        if (snprintf(bindir, sizeof(bindir), "%s/.local/bin", home) >= (int)sizeof(bindir)) die("path too long");
-        if (mkdir(bindir, 0755) != 0 && errno != EEXIST) die("could not create %s", bindir);
-        if (snprintf(parent, sizeof(parent), "%s/.config", home) >= (int)sizeof(parent)) die("path too long");
-        if (mkdir(parent, 0700) != 0 && errno != EEXIST) die("could not create %s", parent);
-        char cfgdir[PATH_MAX];
-        if (snprintf(cfgdir, sizeof(cfgdir), "%s/.config/fuse-agent", home) >= (int)sizeof(cfgdir)) die("path too long");
-        if (mkdir(cfgdir, 0700) != 0 && errno != EEXIST) die("could not create %s", cfgdir);
-        if (snprintf(bin, sizeof(bin), "%s/fuse-agent", bindir) >= (int)sizeof(bin)) die("path too long");
+        if (snprintf(bin, sizeof(bin), "%s/.local/bin/fuse-agent", home) >= (int)sizeof(bin) ||
+            snprintf(unit, sizeof(unit), "%s/.config/systemd/user/fuse-agent.service", home) >= (int)sizeof(unit))
+            die("path too long");
+        if (prepare_user_dirs(home) != 0) die("could not prepare install directories under %s: %s", home, strerror(errno));
     }
     if (copy_self(bin) != 0) die("could not install binary to %s", bin);
     default_config_path(g_config, sizeof(g_config), root);
     g_auto_update = 1;
     if (g_code[0] || !g_token[0]) pair_once();
     else if (config_update(g_config, NULL, NULL, NULL, 0, 1) != 0) die("could not write %s", g_config);
-    if (write_unit(root, bin, g_config) != 0) die("could not write systemd unit");
+    if (write_unit(root, unit, bin, g_config) != 0) die("could not write systemd unit");
     if (root && write_sleep_hook() != 0)
         fprintf(stderr, "fuse-agent: could not write /usr/lib/systemd/system-sleep/fuse-agent\n");
     /* restart, not enable --now: a connector already running must pick up
@@ -437,13 +418,6 @@ int main(int argc, char **argv) {
         return 0;
     }
     int rc = session_loop();
-    /* KillMode=process leaves the unit's processes alone on stop: end the
-     * jobs still running, as a cancel would (their process groups). What a
-     * job detached into its own session (setsid) keeps running. */
-    pthread_mutex_lock(&g_job_mu);
-    for (int k = 0; k < MAX_JOBS; k++)
-        if (g_jobs[k].pid > 0) kill(-g_jobs[k].pid, SIGKILL);
-    pthread_mutex_unlock(&g_job_mu);
     if (rc == EXIT_REVOKED && !profile) {
         idle_until_stopped();
         return 0;

@@ -40,11 +40,18 @@ struct xfer {
 };
 
 static pthread_mutex_t g_xfer_mu = PTHREAD_MUTEX_INITIALIZER;
-/* Bumped under g_xfer_mu by each session end: an open that began before
- * one must not add its transfer after it. */
+/* Bumped under g_xfer_mu by each session end: an open admitted before
+ * one must not add its transfer after it, even if still queued. */
 static uint64_t g_xfer_gen;
 static struct xfer g_xfers[XFER_MAX];
 static pthread_once_t g_xfer_once = PTHREAD_ONCE_INIT;
+
+uint64_t xfer_generation(void) {
+    pthread_mutex_lock(&g_xfer_mu);
+    uint64_t gen = g_xfer_gen;
+    pthread_mutex_unlock(&g_xfer_mu);
+    return gen;
+}
 
 static void xfer_init(void) {
     for (int i = 0; i < XFER_MAX; i++) {
@@ -69,12 +76,11 @@ static int valid_transfer(const char *t) {
 /* The open transfer named id with its mu held, or NULL. */
 static void xfer_drop(struct xfer *x, int unlink_tmp);
 
-static struct xfer *xfer_lock(const char *id) {
+static struct xfer *xfer_lock(const char *id, uint64_t gen) {
     for (int i = 0; i < XFER_MAX; i++) {
         struct xfer *x = &g_xfers[i];
         pthread_mutex_lock(&g_xfer_mu);
-        uint64_t gen = g_xfer_gen;
-        int hit = x->used && x->gen == gen && strcmp(x->id, id) == 0;
+        int hit = x->used && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, id) == 0;
         pthread_mutex_unlock(&g_xfer_mu);
         if (!hit) continue;
         pthread_mutex_lock(&x->mu);
@@ -132,7 +138,7 @@ static int target_error(const struct stat *st, char *why, size_t cap) {
     return 0;
 }
 
-static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t cap) {
+static int xfer_open(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char *why, size_t cap) {
     int64_t size;
     if (json_int64(msg, "size", 0, BINARY_FILE_MAX, &size) != 1) return fail(why, cap, "invalid size");
     char path[PATH_MAX], dir[PATH_MAX];
@@ -151,7 +157,6 @@ static int xfer_open(cJSON *msg, const char *tid, cJSON *res, char *why, size_t 
     }
     pthread_once(&g_xfer_once, xfer_init);
     pthread_mutex_lock(&g_xfer_mu);
-    uint64_t gen = g_xfer_gen;
     int open_n = xfer_count_locked(tid);
     pthread_mutex_unlock(&g_xfer_mu);
     if (open_n < 0) return fail(why, cap, "transfer already open");
@@ -247,7 +252,7 @@ static unsigned char *b64_decode(const char *s, size_t n, size_t *out_n) {
     return buf;
 }
 
-static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t cap) {
+static int xfer_chunk(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char *why, size_t cap) {
     int64_t offset;
     if (json_int64(msg, "offset", 0, BINARY_FILE_MAX, &offset) != 1) return fail(why, cap, "invalid chunk offset");
     const char *data = json_cstr(msg, "data", "");
@@ -257,13 +262,12 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
         free(buf);
         return fail(why, cap, "invalid chunk data");
     }
-    struct xfer *x = xfer_lock(tid);
+    struct xfer *x = xfer_lock(tid, gen);
     if (!x) {
         free(buf);
         return fail(why, cap, "transfer not found");
     }
     int rc = 0;
-    uint64_t gen = x->gen;
     /* Each chunk runs on its own worker and the server keeps several in
      * flight: one a little ahead waits (mu released) for those before it. */
     if (offset > x->written && offset - x->written < XFER_WINDOW) {
@@ -320,9 +324,9 @@ static int xfer_chunk(cJSON *msg, const char *tid, cJSON *res, char *why, size_t
     return rc;
 }
 
-static int xfer_commit(cJSON *msg, const char *tid, cJSON *res, char *why, size_t cap) {
+static int xfer_commit(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char *why, size_t cap) {
     const char *want = json_cstr(msg, "sha256", NULL);
-    struct xfer *x = xfer_lock(tid);
+    struct xfer *x = xfer_lock(tid, gen);
     if (!x) return fail(why, cap, "transfer not found");
     unsigned char md[EVP_MAX_MD_SIZE];
     unsigned int mdlen = 0;
@@ -389,7 +393,7 @@ out:
     return rc;
 }
 
-void write_binary_op(struct tls *t, const char *id, cJSON *msg) {
+void write_binary_op(struct tls *t, const char *id, cJSON *msg, uint64_t gen) {
     pthread_once(&g_xfer_once, xfer_init);
     const char *action = json_cstr(msg, "action", "");
     const char *tid = json_cstr(msg, "transfer", "");
@@ -397,13 +401,14 @@ void write_binary_op(struct tls *t, const char *id, cJSON *msg) {
     cJSON *res = cJSON_CreateObject();
     cJSON_AddBoolToObject(res, "ok", 1);
     int rc;
-    if (!valid_transfer(tid)) rc = fail(why, sizeof(why), "invalid transfer id");
-    else if (strcmp(action, "open") == 0) rc = xfer_open(msg, tid, res, why, sizeof(why));
-    else if (strcmp(action, "chunk") == 0) rc = xfer_chunk(msg, tid, res, why, sizeof(why));
-    else if (strcmp(action, "commit") == 0) rc = xfer_commit(msg, tid, res, why, sizeof(why));
+    if (gen != xfer_generation()) rc = fail(why, sizeof(why), "session ended");
+    else if (!valid_transfer(tid)) rc = fail(why, sizeof(why), "invalid transfer id");
+    else if (strcmp(action, "open") == 0) rc = xfer_open(msg, tid, gen, res, why, sizeof(why));
+    else if (strcmp(action, "chunk") == 0) rc = xfer_chunk(msg, tid, gen, res, why, sizeof(why));
+    else if (strcmp(action, "commit") == 0) rc = xfer_commit(msg, tid, gen, res, why, sizeof(why));
     else if (strcmp(action, "abort") == 0) {
         /* Idempotent: an unknown transfer is already gone. */
-        struct xfer *x = xfer_lock(tid);
+        struct xfer *x = xfer_lock(tid, gen);
         if (x) {
             xfer_drop(x, 1);
             pthread_mutex_unlock(&x->mu);

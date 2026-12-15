@@ -2,8 +2,10 @@
  * the empty state, and the revoked-reply counter. Files live in a temp dir. */
 #include "../src/agent.h"
 #include "../src/config.h"
+#include "../src/jobs.h"
 #include "../src/session.h"
 #include <assert.h>
+#include <sys/stat.h>
 
 static char dir[] = "/tmp/fuse-test-config.XXXXXX";
 static char conf[PATH_MAX];
@@ -26,6 +28,49 @@ static void expect_file(const char *want) {
     }
 }
 
+static void fresh_user_dirs(void) {
+    assert(prepare_user_dirs(dir) == 0 && prepare_user_dirs(dir) == 0);
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/.config/systemd/user", dir);
+    assert(rmdir(path) == 0);
+    FILE *f = fopen(path, "w");
+    assert(f && fclose(f) == 0);
+    assert(prepare_user_dirs(dir) == -1 && errno == ENOTDIR);
+    assert(unlink(path) == 0);
+    const char *dirs[] = {".config/systemd", ".config/fuse-agent", ".config", ".local/bin", ".local"};
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, dirs[i]);
+        assert(rmdir(path) == 0);
+    }
+}
+
+static void failed_config_reads(void) {
+    struct profiles ps;
+    /* A directory opens, then fails on read. A loop fails at open. Neither
+     * can be treated as the empty config of a fresh installation. */
+    assert(mkdir(conf, 0700) == 0);
+    assert(config_read(conf, &ps) == -1 && errno == EISDIR && !ps.n);
+    assert(config_update(conf, NULL, NULL, NULL, 0, 1) == -1 && errno == EISDIR);
+    assert(rmdir(conf) == 0 && symlink("agent.conf", conf) == 0);
+    assert(config_update(conf, NULL, NULL, NULL, 0, 1) == -1 && errno == ELOOP);
+    struct stat st;
+    assert(lstat(conf, &st) == 0 && S_ISLNK(st.st_mode) && unlink(conf) == 0);
+    assert(config_update(conf, "https://a.test", "fa_one", NULL, 0, 1) == 0);
+    expect_file("url=https://a.test\ntoken=fa_one\nauto_update=1\n");
+
+    /* A good prefix does not make a clipped credential safe to rewrite. */
+    char text[1536];
+    const char *keys[] = {"url=", "token=", "extra=https://b.test ", "#"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        snprintf(text, sizeof(text), "url=https://a.test\ntoken=fa_one\n%s%0*d\n", keys[i], i == 3 ? 1100 : 300, 0);
+        put(text);
+        assert(config_read(conf, &ps) == -1 && errno == EOVERFLOW && !ps.n && !ps.url[0]);
+        assert(config_update(conf, NULL, NULL, NULL, 0, 0) == -1 && errno == EOVERFLOW);
+        expect_file(text);
+    }
+    assert(unlink(conf) == 0);
+}
+
 static cJSON *reply(const char *json) {
     cJSON *o = cJSON_Parse(json);
     assert(o);
@@ -42,6 +87,8 @@ int main(void) {
 #endif
     assert(mkdtemp(dir));
     snprintf(conf, sizeof(conf), "%s/agent.conf", dir);
+    fresh_user_dirs();
+    failed_config_reads();
     struct profiles ps;
 
     /* Missing file, then an existing single-account install. */
@@ -114,6 +161,16 @@ int main(void) {
     cJSON_Delete(dis);
     cJSON_Delete(ok);
     cJSON_Delete(other);
+
+    /* A PTY worker owns the pid itself. Revocation must reach it through
+     * the cancel flag even though its registry slot has no pid to kill. */
+    struct job *terminal = job_reserve("abcde1234567");
+    struct job *queued = job_reserve("waiting");
+    assert(terminal && queued && !terminal->pid);
+    jobs_cancel("waiting");
+    assert(job_cancelled(queued) && !job_cancelled(terminal));
+    jobs_cancel(NULL);
+    assert(job_cancelled(terminal));
 
     char lock[PATH_MAX + 8];
     snprintf(lock, sizeof(lock), "%s.lock", conf);

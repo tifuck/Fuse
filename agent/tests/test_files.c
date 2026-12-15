@@ -46,9 +46,32 @@ static void *run_job(void *msg) {
     return NULL;
 }
 
+static void linked_edits(const char *dir) {
+    char a[PATH_MAX], b[PATH_MAX], out[128];
+    snprintf(a, sizeof(a), "%s/link-a", dir);
+    snprintf(b, sizeof(b), "%s/link-b", dir);
+    assert(write_file_atomic(a, "a\r\nb\r\n") == 0 && link(a, b) == 0);
+    /* An edit through either name must wait for the same in-place writer. */
+    pthread_mutex_t *mu = mutation_lock(a);
+    pthread_mutex_lock(mu);
+    assert(pthread_mutex_trylock(mutation_lock(b)) == EBUSY);
+    pthread_mutex_unlock(mu);
+    cJSON *edit = cJSON_CreateObject();
+    cJSON_AddStringToObject(edit, "id", "linked");
+    cJSON_AddStringToObject(edit, "op", "replace");
+    cJSON_AddStringToObject(edit, "path", b);
+    cJSON_AddStringToObject(edit, "old", "\nb");
+    cJSON_AddStringToObject(edit, "new", "\nc");
+    handle_job(NULL, edit);
+    cJSON_Delete(edit);
+    assert(read_file_slice(a, 1, 10, out, sizeof(out)) == 0 && !strcmp(out, "a\r\nc\r\n"));
+    assert(unlink(a) == 0 && unlink(b) == 0);
+}
+
 int main(void) {
     char dir[] = "/tmp/opencode/fuse-files-XXXXXX";
     assert(mkdtemp(dir));
+    linked_edits(dir);
     char path[PATH_MAX], link[PATH_MAX], out[65536];
     snprintf(path, sizeof(path), "%s/file", dir);
     snprintf(link, sizeof(link), "%s/link", dir);

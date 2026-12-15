@@ -25,11 +25,12 @@ static void trim(char *s) {
     while (n && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ')) s[--n] = 0;
 }
 
-/* Appends (url, token) unless the token is already held; -1 when full. */
+/* Appends (url, token) unless the token is already held; -1 if it does not fit. */
 static int add_profile(struct profiles *ps, const char *url, const char *token) {
     for (int i = 0; i < ps->n; i++)
         if (strcmp(ps->p[i].token, token) == 0) return 0;
-    if (ps->n == MAX_PROFILES) return -1;
+    if (ps->n == MAX_PROFILES || strlen(url) >= sizeof(ps->p[0].url) || strlen(token) >= sizeof(ps->p[0].token))
+        return -1;
     snprintf(ps->p[ps->n].url, sizeof(ps->p[0].url), "%s", url);
     snprintf(ps->p[ps->n].token, sizeof(ps->p[0].token), "%s", token);
     ps->n++;
@@ -37,18 +38,22 @@ static int add_profile(struct profiles *ps, const char *url, const char *token) 
 }
 
 /* Profile 0 is url=/token= (what older connectors read), then each
- * "extra=<url> <token>" line in file order. 0, -1 when the file is missing,
- * -2 when it holds more profiles than fit (the first MAX_PROFILES load, but
- * a rewrite would lose the rest). */
+ * "extra=<url> <token>" line in file order. 0, -1 on a failed read (ENOENT
+ * only for a missing file), -2 when it holds more profiles than fit (the
+ * first MAX_PROFILES load, but a rewrite would lose the rest). */
 int config_read(const char *path, struct profiles *ps) {
     memset(ps, 0, sizeof(*ps));
     FILE *f = fopen(path, "re");
     if (!f) return -1;
     char token[sizeof(ps->p[0].token)] = {0};
     struct profile extra[MAX_PROFILES];
-    int nextra = 0, over = 0;
+    int nextra = 0, over = 0, error = 0;
     char line[1024];
     while (fgets(line, sizeof(line), f)) {
+        if (!strchr(line, '\n') && !feof(f)) {
+            error = EOVERFLOW;
+            break;
+        }
         trim(line);
         if (!line[0] || line[0] == '#') continue;
         char *eq = strchr(line, '=');
@@ -56,14 +61,21 @@ int config_read(const char *path, struct profiles *ps) {
         *eq = 0;
         const char *k = line;
         char *v = eq + 1;
-        if (strcmp(k, "url") == 0) strncpy(ps->url, v, sizeof(ps->url) - 1);
-        else if (strcmp(k, "token") == 0) strncpy(token, v, sizeof(token) - 1);
-        else if (strcmp(k, "auto_update") == 0) ps->auto_update = atoi(v);
+        if (strcmp(k, "url") == 0 || strcmp(k, "token") == 0) {
+            int url = strcmp(k, "url") == 0;
+            if (strlen(v) >= (url ? sizeof(ps->url) : sizeof(token))) {
+                error = EOVERFLOW;
+                break;
+            }
+            strcpy(url ? ps->url : token, v);
+        } else if (strcmp(k, "auto_update") == 0) ps->auto_update = atoi(v);
         else if (strcmp(k, "extra") == 0) {
             char *sp = strchr(v, ' ');
-            if (!sp || sp == v || !sp[1] || strchr(sp + 1, ' ') || (size_t)(sp - v) >= sizeof(extra[0].url) ||
-                strlen(sp + 1) >= sizeof(extra[0].token))
-                continue;
+            if (!sp || sp == v || !sp[1] || strchr(sp + 1, ' ')) continue;
+            if ((size_t)(sp - v) >= sizeof(extra[0].url) || strlen(sp + 1) >= sizeof(extra[0].token)) {
+                error = EOVERFLOW;
+                break;
+            }
             if (nextra == MAX_PROFILES) {
                 over = 1;
                 continue;
@@ -74,12 +86,22 @@ int config_read(const char *path, struct profiles *ps) {
             nextra++;
         }
     }
-    fclose(f);
+    if (ferror(f)) error = errno ? errno : EIO;
+    if (fclose(f) != 0 && !error) error = errno ? errno : EIO;
+    if (error) {
+        memset(ps, 0, sizeof(*ps));
+        errno = error == ENOENT ? EIO : error;
+        return -1;
+    }
     if (token[0] && add_profile(ps, ps->url, token) != 0) over = 1;
     for (int i = 0; i < nextra; i++)
         if (add_profile(ps, extra[i].url, extra[i].token) != 0) over = 1;
     if (ps->n) memcpy(ps->url, ps->p[0].url, sizeof(ps->url));
-    return over ? -2 : 0;
+    if (over) {
+        errno = E2BIG;
+        return -2;
+    }
+    return 0;
 }
 
 int load_config(const char *path) {
@@ -176,9 +198,10 @@ int config_update(const char *path, const char *url, const char *add, const char
     if (lk < 0) return -1;
     struct profiles ps;
     int rc = config_read(path, &ps);
-    if (rc == -2) {
+    if (rc != 0 && errno != ENOENT) {
+        int saved = errno;
         close(lk);
-        errno = E2BIG;
+        errno = saved;
         return -1;
     }
     for (int d = 0; d < ndrop; d++) {
@@ -238,6 +261,29 @@ static size_t url_len(const char *u) {
 int url_same(const char *a, const char *b) {
     size_t n = url_len(a);
     return n == url_len(b) && strncmp(a, b, n) == 0;
+}
+
+/* Prepare every parent before spending a one-shot pairing code. */
+int prepare_user_dirs(const char *home) {
+    static const struct { const char *name; mode_t mode; } dirs[] = {
+        {".local", 0755}, {".local/bin", 0755}, {".config", 0700}, {".config/fuse-agent", 0700},
+        {".config/systemd", 0755}, {".config/systemd/user", 0755},
+    };
+    char path[PATH_MAX];
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        if (snprintf(path, sizeof(path), "%s/%s", home, dirs[i].name) >= (int)sizeof(path)) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        if (mkdir(path, dirs[i].mode) == 0) continue;
+        struct stat st;
+        if (errno != EEXIST || stat(path, &st) != 0) return -1;
+        if (!S_ISDIR(st.st_mode)) {
+            errno = ENOTDIR;
+            return -1;
+        }
+    }
+    return 0;
 }
 
 void default_config_path(char *dst, size_t cap, int system_wide) {
