@@ -12,7 +12,7 @@ import logging
 import time
 
 from ..chat_prompts import _text_of
-from ..proxy import UPSTREAM_STREAM_ERRORS, merge_usage, usage_from_obj
+from ..proxy import UPSTREAM_STREAM_ERRORS, completion_error, usage_from_obj
 from ..sources.base import THINKING_MARK
 
 from .parsing import (
@@ -23,7 +23,7 @@ from .parsing import (
     tool_xml_name,
     tool_xml_start,
 )
-from .policy import _error_obj, _provider_error_content
+from .policy import _error_obj, _promote_provider_content_error, _provider_error_content
 from .stream import (
     CHUNK_GAP_TIMEOUT_S,
     IDLE_TIMEOUT_S,
@@ -208,7 +208,6 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     reasoning = ""
     thinking: list[dict] = []
     details: list[dict] = []
-    usage = {}
     error = None
     from .. import secret_guard
 
@@ -218,19 +217,8 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     secrets = await asyncio.to_thread(secret_guard.map_for, user.get("id"))
     restorer = secret_guard.StreamRestorer(secrets) if secrets.restores else None
     if result.stream is None:
-        usage = result.usage or {}
-        await asyncio.to_thread(
-            api._safe_record_usage,
-            user["id"],
-            src.source_id,
-            result.credential_id,
-            upstream,
-            usage,
-            key_id=user.get("key_id"),
-            provider=src.type_id,
-            requested_model=requested,
-        )
         body = result.body if isinstance(result.body, dict) else {}
+        usage = result.usage or usage_from_obj(body, reasoning_separate=(src.type_id == "grok"))
         choice = (body.get("choices") or [{}])[0] if isinstance(body.get("choices"), list) else {}
         message = choice.get("message") if isinstance(choice, dict) else {}
         if isinstance(message, dict):
@@ -248,15 +236,24 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
             content, reasoning, [calls[i] for i in sorted(calls)], finish, coding=coding
         )
         content = secret_guard.restore_text(secrets, content)
-        if isinstance(body, dict) and body.get("error"):
-            error = body
-        elif not native and (
-            str(finish or "").lower() in ("error", "network_error") or _provider_error_content(content)
-        ):
-            error = _error_obj(503, {"error": {"message": (content or "upstream error").strip()}})
-            content = ""
-        if error:
-            yield ("done", {"calls": native, "finish": finish, "content": content, "reasoning": reasoning, "thinking": thinking, "usage": usage, "error": error})
+        summary = _promote_provider_content_error({
+            "calls": native, "finish": finish, "content": content, "reasoning": reasoning,
+            "thinking": thinking, "usage": usage, "error": completion_error(body),
+        })
+        await asyncio.to_thread(
+            api._safe_record_usage,
+            user["id"],
+            src.source_id,
+            result.credential_id,
+            upstream,
+            usage,
+            key_id=user.get("key_id"),
+            provider=src.type_id,
+            requested_model=requested,
+            request_status="failed" if summary.get("error") else "success",
+        )
+        if summary.get("error"):
+            yield ("done", {**summary, "calls": [], "content": ""})
             return
         if body and isinstance(body.get("choices"), list) and body["choices"]:
             choice_out = dict(body["choices"][0]) if isinstance(body["choices"][0], dict) else {}
@@ -269,9 +266,11 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         safe = _client_obj(body) if body else None
         if safe:
             yield ("out", safe)
-        yield ("done", {"calls": native, "finish": finish, "content": content, "reasoning": reasoning, "thinking": thinking, "usage": usage, "error": error})
+        yield ("done", summary)
         return
 
+    # The tap owns accounting, including usage delivered after an error.
+    round_state = {}
     tapped = api._tap(
         result.stream,
         user["id"],
@@ -281,6 +280,7 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         key_id=user.get("key_id"),
         provider=src.type_id,
         requested_model=requested,
+        round_state=round_state,
     )
     buf = b""
     terminal = False
@@ -322,16 +322,13 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                 if not isinstance(parsed, dict):
                     continue
                 obj = parsed
-                if obj.get("error"):
-                    # Errors travel in the done summary so the caller can
-                    # decide between failing the turn and resuming it; a
-                    # resumed round must not have already painted an error
-                    # into the client's run state.
-                    error = obj
+                # An explicit failure wins even over complete tool calls. The
+                # done summary lets the caller decide whether to resume.
+                if error:
                     continue
-                got = usage_from_obj(obj, reasoning_separate=(src.type_id == "grok"))
-                if got:
-                    usage = merge_usage(usage, got) if usage else dict(got)
+                error = completion_error(obj)
+                if obj.get("error"):
+                    continue
                 if isinstance(obj.get("timings"), dict):
                     clock.timings = obj["timings"]
                 choice = (obj.get("choices") or [{}])[0] if isinstance(obj.get("choices"), list) else {}
@@ -370,9 +367,13 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                 if safe and restorer is not None and spoken:
                     safe = _with_content(safe, restorer.push(spoken))
                 if safe:
-                    candidate = (content or "").strip()
-                    if not calls and candidate and _provider_error_content(candidate):
-                        held_out.append(safe)
+                    # Decide on the whole sentence, not just one delta: an
+                    # overload notice can arrive a token at a time.
+                    if not calls and _provider_error_content(content, partial=True):
+                        if spoken:
+                            held_out.append(safe)
+                        else:
+                            yield ("out", safe)
                     else:
                         for pending in held_out:
                             yield ("out", pending)
@@ -394,6 +395,19 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                     event["tool"] = name
                 yield ("out", {"fuse": event})
             if terminal or error:
+                if not terminal:
+                    # Some sources put usage just after their error frame.
+                    # Drain only a short tail through the tap, never to the
+                    # normal (minutes-long) gap timeout or into the reply.
+                    async with asyncio.timeout(0.2):
+                        for _ in range(8):
+                            tail = await anext(tapped, None)
+                            if not tail or b"[DONE]" in tail:
+                                break
+                if not error:
+                    error = _promote_provider_content_error({
+                        "calls": calls, "finish": finish, "content": content,
+                    }).get("error")
                 # The round is over. A proxy that keeps the socket open after
                 # [DONE] (or its terminal error frame) must not trip the gap
                 # timeout and mask a completed reply as a resumable failure.
@@ -413,15 +427,14 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
             kind = "stalled" if "Timeout" in type(exc).__name__ else "interrupted"
             error = _error_obj(502, {"error": {"message": f"upstream stream failed ({type(exc).__name__})", "fuse_kind": kind}})
     finally:
+        round_state["failed"] = bool(error)
         close = getattr(tapped, "aclose", None)
         if close:
             try:
                 await close()
             except Exception:
                 pass
-        extra = getattr(result.stream, "usage", None)
-        if isinstance(extra, dict):
-            usage = merge_usage(usage, extra)
+        usage = round_state.get("usage", {})
     if not terminal and not finish and not error:
         error = _error_obj(502, {"error": {"message": "Upstream stream ended without a terminal frame.", "fuse_kind": "interrupted"}})
     if details:
@@ -429,15 +442,11 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     content, reasoning, native, finish = _finalize_assistant_payload(
         content, reasoning, [calls[i] for i in sorted(calls)], finish, coding=coding
     )
-    if not error and not native and _provider_error_content(content):
-        error = _error_obj(503, {"error": {"message": content.strip()}})
+    if not native and _provider_error_content(content):
+        error = error or _error_obj(503, {"error": {"message": content.strip()}})
         content = ""
         held_out.clear()
     else:
-        if not error and not native and str(finish or "").lower() in ("error", "network_error"):
-            # The text before it already reached the client: it stays the
-            # partial a resume continues from.
-            error = _error_obj(503, {"error": {"message": "upstream error"}})
         for pending in held_out:
             yield ("out", pending)
         held_out.clear()
@@ -446,5 +455,5 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         if held and content:
             yield ("out", {"choices": [{"index": 0, "delta": {"content": held}}]})
         content = secret_guard.restore_text(secrets, content)
-    yield ("done", {"calls": native, "finish": finish, "content": content, "reasoning": reasoning, "thinking": thinking, "usage": usage, "error": error,
+    yield ("done", {"calls": [] if error else native, "finish": finish, "content": content, "reasoning": reasoning, "thinking": thinking, "usage": usage, "error": error,
                     "gen": None if error else clock.result(usage)})

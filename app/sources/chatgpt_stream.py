@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from ..proxy import UpstreamProtocolError, usage_from_obj
+from ..proxy import UPSTREAM_STREAM_ERRORS, UpstreamProtocolError, interrupted_usage, merge_usage, usage_from_obj
 from . import http_pool
 from .base import THINKING_MARK
 
@@ -250,6 +250,14 @@ class _Translator:
         # phase of the message they precede.
         self.pending: list[dict] = []
 
+    def _note_usage(self, event: dict) -> None:
+        # Some compatible servers include a running snapshot before the
+        # terminal response. It may be all we get on a read timeout.
+        response = event.get("response")
+        usage = response.get("usage") if isinstance(response, dict) else event.get("usage")
+        if isinstance(usage, dict) and usage:
+            self.usage = merge_usage(self.usage, _usage_from_response(usage))
+
     def _flush(self, phase=None) -> bytes:
         if not self.pending:
             return b""
@@ -310,6 +318,7 @@ class _Translator:
         return self._chunk({"tool_calls": [{"index": rec["index"], "function": {"arguments": final[len(sent):]}}]})
 
     def _handle(self, event: dict) -> bytes | None:
+        self._note_usage(event)
         etype = event.get("type") or ""
         if etype == "response.created":
             response = event.get("response") if isinstance(event.get("response"), dict) else {}
@@ -386,15 +395,9 @@ class _Translator:
             if not response:
                 self.error = "upstream terminal response is malformed"
                 return b"__ERROR__"
-            usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
-            if usage:
-                self.usage = _usage_from_response(usage)
             return b"__FINAL__"
         if etype in ("response.failed", "response.incomplete"):
             response = event.get("response") if isinstance(event.get("response"), dict) else {}
-            usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
-            if usage:
-                self.usage = _usage_from_response(usage)
             if etype == "response.incomplete" and _incomplete_finish(response):
                 # Cut at the output limit or by the filter: the partial output
                 # already streamed stands, like a Chat Completions length stop.
@@ -475,13 +478,13 @@ async def _translated_stream(resp: httpx.Response, model: str, collected: dict |
         for piece in translator._final_chunks():
             yield piece
     finally:
-        await resp.aclose()
         if collected is not None:
             collected.clear()
             collected.update(translator.usage or {})
             collected["stream_status"] = stream_status
             if translator.usage:
                 collected["usage_status"] = "complete" if stream_status == "complete" else "partial"
+        await resp.aclose()
 
 
 _REQUEST_ERROR_CODES = frozenset({"context_length_exceeded", "invalid_prompt", "string_above_max_length"})
@@ -497,9 +500,11 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
     reasoning_parts: list[str] = []
     thinking: list[dict] = []
     terminal = False
+    status = 502
     request_fault = False
     try:
         async for event in _upstream_events(resp):
+            translator._note_usage(event)
             etype = event.get("type") or ""
             if etype == "response.created":
                 response = event.get("response") if isinstance(event.get("response"), dict) else {}
@@ -548,16 +553,10 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
                 if not response:
                     translator.error = "upstream terminal response is malformed"
                     break
-                usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
-                if usage:
-                    translator.usage = _usage_from_response(usage)
                 terminal = True
                 break
             elif etype in ("response.failed", "response.incomplete"):
                 response = event.get("response") if isinstance(event.get("response"), dict) else {}
-                usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
-                if usage:
-                    translator.usage = _usage_from_response(usage)
                 if etype == "response.incomplete" and _incomplete_finish(response):
                     translator.finish = _incomplete_finish(response)
                     terminal = True
@@ -571,7 +570,9 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
                 translator.error = str(err["message"] or "upstream error")
                 request_fault = _request_caused(err)
                 break
-    except (UpstreamProtocolError, httpx.HTTPError) as exc:
+    except UPSTREAM_STREAM_ERRORS as exc:
+        if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+            status = 504
         translator.error = f"upstream stream failed ({type(exc).__name__})"
     finally:
         await resp.aclose()
@@ -582,8 +583,8 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
         # every account: 400 tells the caller not to fail over and pay again.
         return {
             "error": {"message": translator.error, "type": "invalid_request_error" if request_fault else "api_error",
-                      "code": 400 if request_fault else 502},
-            "_fuse_usage": translator.usage,
+                      "code": 400 if request_fault else status},
+            "_fuse_usage": interrupted_usage(translator.usage),
         }
     message: dict = {"role": "assistant", "content": "".join(text_parts)}
     if reasoning_parts:

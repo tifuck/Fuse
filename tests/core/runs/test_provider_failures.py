@@ -225,6 +225,39 @@ def test_overload_sentence_sent_as_content_is_retried_not_accepted(fresh_db):
     assert not any("overloaded" in str(m.get("content")) for m in provider.bodies[1]["messages"])
 
 
+def test_a_split_overload_sentence_is_neither_shown_nor_replayed(fresh_db):
+    uid = quick_user()
+    parts = ("Our ", "servers are currently ", "overloaded.", " Please try", " again later.")
+    report = "The server was overloaded. I fixed the problem."
+    with no_backoff(), fake_provider(
+        split_frames(*({"content": text} for text in parts)),
+        split_frames({"content": "The server was overloaded."}, {"content": " I fixed the problem."}),
+    ) as provider:
+        thread_id, run = run_async(run_turn(uid, "hi"))
+
+    assert run["status"] == "completed" and _reply(uid, thread_id)["content"] == report
+    assert provider.bodies[1]["messages"] == provider.bodies[0]["messages"]
+    assert [c.kwargs["request_status"] for c in provider.record_usage.call_args_list] == ["failed", "success"]
+
+
+def test_a_failed_finish_never_dispatches_native_or_text_calls(fresh_db):
+    uid = quick_user()
+    call = {"id": "t1", "type": "function", "function": {"name": "web_search", "arguments": '{"query":"x"}'}}
+    for first in (
+        split_frames({"tool_calls": [call]}, finish="error"),
+        split_frames({"content": '<tool_call>{"name":"web_search","arguments":{"query":"x"}}</tool_call>'},
+                     finish="network_error"),
+        (200, {"choices": [{"message": {"tool_calls": [call]}, "finish_reason": "network_error"}]}),
+    ):
+        with no_backoff(), fake_tools() as tools, status_provider(first, text_frames("recovered")) as provider:
+            thread_id, run = run_async(run_turn(uid, "go", thread=tool_thread(uid)))
+
+        assert run["status"] == "completed" and not tools.calls
+        assert _reply(uid, thread_id)["content"] == "recovered"
+        assert provider.bodies[1]["messages"] == provider.bodies[0]["messages"]
+        assert [c.kwargs["request_status"] for c in provider.record_usage.call_args_list] == ["failed", "success"]
+
+
 def test_a_stream_cut_before_its_terminal_frame_is_retried(fresh_db):
     uid = quick_user()
     cut = [frame({"choices": [{"index": 0, "delta": {"role": "assistant"}}]})]  # no finish, no [DONE]

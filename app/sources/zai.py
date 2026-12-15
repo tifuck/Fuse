@@ -12,7 +12,7 @@ from ..providers import creds
 from .. import accounts, db, provider_errors
 from ..config import settings
 from ..crypto import encrypt
-from ..proxy import UsageStream, openai_chat
+from ..proxy import UsageStream, openai_chat, transport_phase
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, lift_cooldown, note_failure, pick_account, release, reserve
@@ -580,7 +580,7 @@ ROUTE_NOTICE = "X-Fuse-Route-Notice"
 _START_BUSY = ("3008", "3009", "3010")
 
 
-def _start_failure(user_id: int, model: str, status: int, raw: str) -> str:
+async def _start_failure(user_id: int, model: str, status: int, raw: str) -> str:
     """Why the Start Plan did not serve, as the notice the chat shows; a spent
     or refused account is skipped until its balance is read again."""
     from .. import zai_start
@@ -589,37 +589,44 @@ def _start_failure(user_id: int, model: str, status: int, raw: str) -> str:
     code = hit.group(1) if hit else ""
     tail = " so this reply used your Z.ai Coding Plan."
     if status == 401:
-        zai_start.mark_expired(user_id)
+        await asyncio.to_thread(zai_start.mark_expired, user_id)
         return "Your Z.ai sign-in for the free Start Plan expired," + tail + " Sign in again at /zai/start."
     if code == "1005" or (status == 429 and code not in _START_BUSY):
-        zai_start.note_spent(user_id)
-        return f"Your free Z.ai Start Plan tokens for {model} are used up," + tail
-    if code in _START_BUSY or status >= 500 or status == 429:
+        message = f"Your free Z.ai Start Plan tokens for {model} are used up,"
+    elif code in _START_BUSY or status >= 500:
         return "Z.ai's free Start Plan was busy," + tail
-    if code == "3007":
-        zai_start.note_spent(user_id)
-        return "Z.ai asked for a security check on free Start Plan requests," + tail
-    if status == 403:
-        zai_start.note_spent(user_id)
-    return f"Z.ai's free Start Plan could not serve this request ({status})," + tail
+    elif code == "3007":
+        message = "Z.ai asked for a security check on free Start Plan requests,"
+    else:
+        message = f"Z.ai's free Start Plan could not serve this request ({status}),"
+        if status != 403:
+            return message + tail
+    await asyncio.to_thread(zai_start.note_spent, user_id)
+    zai_start._refresh_later(user_id)
+    return message + tail
 
 
 async def _start_plan_chat(body: dict, user_id: int | None) -> tuple[ChatResult | None, str]:
-    """(result, "") when the user's Start Plan served the request; (None,
-    notice) when it was tried and failed; (None, "") when it does not apply
-    (not linked, no tokens left for this model)."""
+    """Use the Start Plan when eligible. Only fall back with a notice when
+    the request is known not to have run on the Start Plan."""
     from .. import zai_start
     from ..providers.protocols import anthropic_messages
     from .claude_stream import _aggregate, _translated_stream
     from . import zcode
 
     model = str(body.get("model") or "")
-    if not user_id or not model:
+    if not user_id or not model or not zai_start.enabled():
         return None, ""
-    auth = await asyncio.to_thread(zai_start.start_plan_auth, user_id, model)
-    if not auth:
+    # Keep the DB read off the loop, but schedule stale balance reads on
+    # it, including when there is no usable bucket in the old snapshot.
+    acct = await asyncio.to_thread(zai_start.link, user_id)
+    if not acct or acct["expired"]:
         return None, ""
-    jwt = auth[0]
+    if not acct["balance_at"] or time.time() - acct["balance_at"] > zai_start.ROUTE_BALANCE_TTL:
+        zai_start._refresh_later(user_id)
+    if not zcode.bucket_for(acct["balance"], model):
+        return None, ""
+    jwt = acct["jwt"]
     prepared = _chat_payload(body)
     upstream = zcode.upstream_model(model)
     payload = anthropic_messages.build_payload(prepared, upstream, max_tokens=32768)
@@ -630,12 +637,24 @@ async def _start_plan_chat(body: dict, user_id: int | None) -> tuple[ChatResult 
     client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
     try:
         resp = await client.send(client.build_request("POST", zcode.MESSAGES_URL, headers=headers, json=payload), stream=True)
-    except httpx.HTTPError:
-        return None, "Z.ai's free Start Plan could not be reached, so this reply used your Z.ai Coding Plan."
+    except httpx.HTTPError as exc:
+        if transport_phase(exc) == "pre_generation":
+            return None, "Z.ai's free Start Plan could not be reached, so this reply used your Z.ai Coding Plan."
+        zai_start.note_used(user_id)
+        return ChatResult(status=504 if isinstance(exc, httpx.TimeoutException) else 502, model=model,
+                          body={"error": {"message": f"Z.ai Start Plan request failed ({type(exc).__name__})"}},
+                          usage={"failure_phase": "request_sent"}), ""
     if resp.status_code != 200:
-        raw = (await http_pool.read_error_body(resp)).decode("utf-8", errors="replace")
-        await resp.aclose()
-        return None, await asyncio.to_thread(_start_failure, user_id, model, resp.status_code, raw)
+        try:
+            raw = (await http_pool.read_error_body(resp)).decode("utf-8", errors="replace")
+        except httpx.HTTPError:
+            raw = ""
+        finally:
+            await resp.aclose()
+        if resp.status_code in (408, 504):
+            return ChatResult(status=504, model=model, body={"error": {"message": "Z.ai Start Plan timed out"}},
+                              usage={"failure_phase": "request_sent"}), ""
+        return None, await _start_failure(user_id, model, resp.status_code, raw)
     if body.get("stream"):
         collected: dict = {}
         stream = _translated_stream(resp, upstream, collected, public_id=model)
@@ -643,7 +662,12 @@ async def _start_plan_chat(body: dict, user_id: int | None) -> tuple[ChatResult 
                                                          cleanup=(resp.aclose,)), model=model), ""
     obj = await _aggregate(resp, upstream, public_id=model)
     if isinstance(obj.get("error"), dict):
-        return None, await asyncio.to_thread(_start_failure, user_id, model, 502, json.dumps(obj["error"]))
+        usage = obj.pop("_fuse_usage")
+        if usage.get("failure_phase") == "pre_generation":
+            status = {"authentication_error": 401, "permission_error": 403, "rate_limit_error": 429}.get(obj["error"]["type"], 503)
+            return None, await _start_failure(user_id, model, status, "")
+        zai_start.note_used(user_id)
+        return ChatResult(status=obj["error"]["code"], body=obj, usage=usage, model=model), ""
     zai_start.note_used(user_id)
     usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
     return ChatResult(status=200, body=obj, usage=usage, model=model), ""

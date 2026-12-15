@@ -16,7 +16,7 @@ import uuid
 import httpx
 
 from ..config import ROOT, settings
-from ..proxy import usage_from_obj
+from ..proxy import interrupted_usage, usage_from_obj
 from . import devin_proto as proto
 from .devin_catalog import canonical_fuse_id, fuse_id, note_sku_failure, sku_error_kind
 
@@ -347,6 +347,9 @@ async def _stream_sse(resp, collected: dict, model: str, uid: str = "", hints: d
                         return
                     continue
                 msg = proto.decode_get_chat_message(payload)
+                if msg.get("usage"):
+                    raw_usage = _merge_usage_frame(raw_usage, msg["usage"])
+                    collected.update(_openai_usage(raw_usage))
                 if msg.get("delta_thinking"):
                     thinking += msg["delta_thinking"]
                     yield _chunk(
@@ -370,9 +373,6 @@ async def _stream_sse(resp, collected: dict, model: str, uid: str = "", hints: d
                         # it with an empty delta (valid for /v1 clients too).
                         hints["tool_call"] = rec["name"]
                         yield _chunk(cid, created, model, {})
-                if msg.get("usage"):
-                    raw_usage = _merge_usage_frame(raw_usage, msg["usage"])
-                    collected.update(_openai_usage(raw_usage))
         # Connect always ends a stream with an end-stream frame; a stop_reason
         # alone may be an internal segment boundary of a truncated body.
         if pending or not ended:
@@ -448,10 +448,12 @@ async def _stream_sse(resp, collected: dict, model: str, uid: str = "", hints: d
         collected["stream_status"] = "failed"
         raise
     finally:
+        if raw_usage and collected.get("stream_status") != "complete":
+            collected["usage_status"] = "partial"
         await resp.aclose()
 
 
-async def _collect_completion(resp, model: str, uid: str = "") -> tuple[dict, dict, str]:
+async def _collect_completion(resp, model: str, uid: str = "", usage: dict | None = None) -> tuple[dict, dict, str]:
     pending = b""
     text = ""
     thinking = ""
@@ -460,7 +462,9 @@ async def _collect_completion(resp, model: str, uid: str = "") -> tuple[dict, di
     output_id = ""
     book = _ToolBook()
     ended = False
-    usage: dict = {}
+    # Shared with the caller so a mid-read exception cannot lose billed frames.
+    usage = {} if usage is None else usage
+    saw_data = False
     raw_usage: dict = {}
     trailer_error = ""
     trailer_frame: dict = {}
@@ -485,6 +489,7 @@ async def _collect_completion(resp, model: str, uid: str = "") -> tuple[dict, di
                     if kind:
                         note_sku_failure(uid, kind)
                 continue
+            saw_data = True
             msg = proto.decode_get_chat_message(payload)
             if msg.get("delta_text"):
                 text += msg["delta_text"]
@@ -499,10 +504,14 @@ async def _collect_completion(resp, model: str, uid: str = "") -> tuple[dict, di
                 book.add(tc)
             if msg.get("usage"):
                 raw_usage = _merge_usage_frame(raw_usage, msg["usage"])
-                usage = _openai_usage(raw_usage)
+                usage.update(_openai_usage(raw_usage))
     if pending or not ended:
         trailer_error = trailer_error or "incomplete Devin Connect response"
     if trailer_error:
+        # Only a trailer-only rejection is safe to resubmit. A missing
+        # trailer or a failure after data is still this account's request.
+        if saw_data or pending or trailer_frame.get("code") not in (429, 503):
+            usage = interrupted_usage(usage)
         frame = trailer_frame or {"message": trailer_error}
         return {"error": {k: v for k, v in frame.items() if v}}, usage, trailer_error
     calls = book.openai_calls()

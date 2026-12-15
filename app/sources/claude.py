@@ -30,7 +30,7 @@ from .. import accounts, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
-from ..proxy import UsageStream
+from ..proxy import UsageStream, transport_phase
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held as credential_is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
@@ -917,15 +917,14 @@ class ClaudeSource:
                     return self._stream_result(stream, collected, cred, session_id, fuse_id(upstream), attempts, remember)
                 obj = await _aggregate(resp, upstream, reply)
                 if isinstance(obj.get("error"), dict):
-                    partial_usage = obj.pop("_fuse_usage", {}) if isinstance(obj, dict) else {}
-                    if partial_usage:
-                        partial_usage["usage_status"] = "partial"
-                    last = ChatResult(status=502, body=obj, usage=partial_usage, credential_id=cred["id"], model=fuse_id(upstream))
-                    if failover.server_error(cred["id"], 502, 60):
-                        attempts.append({"credential_id": cred["id"], "status": 502, "usage": partial_usage})
+                    # A 200 stream can have generated (and billed) before it broke.
+                    usage = obj.pop("_fuse_usage")
+                    if usage.get("failure_phase") == "pre_generation" and failover.server_error(cred["id"], 502, 60):
+                        last = ChatResult(status=502, body=obj, usage=usage, credential_id=cred["id"], model=fuse_id(upstream))
+                        attempts.append({"credential_id": cred["id"], "status": 502, "usage": usage})
                         continue
-                    last.attempts = attempts
-                    return last
+                    return ChatResult(status=obj["error"]["code"], body=obj, usage=usage,
+                                      credential_id=cred["id"], model=fuse_id(upstream), attempts=attempts)
                 usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
                 failover.served()
                 await asyncio.to_thread(bind, "claude", session_id, cred["id"])
@@ -935,19 +934,17 @@ class ClaudeSource:
                 return last
             except httpx.HTTPError as exc:
                 failed = 504 if isinstance(exc, httpx.TimeoutException) else 502
-                retry = failover.server_error(cred["id"], failed, 15)
-                if retry:
-                    attempts.append({"credential_id": cred["id"], "status": failed, "usage": {}})
-                last = ChatResult(status=failed, body={"error": {"message": f"Claude request failed ({type(exc).__name__})"}}, credential_id=cred["id"], model=fuse_id(upstream))
-                last.attempts = attempts
                 if resp is not None:
                     try:
                         await resp.aclose()
                     except Exception:
                         pass
-                if retry:
+                phase = "response_received" if resp is not None and resp.status_code == 200 else transport_phase(exc)
+                if (want_stream or phase == "pre_generation") and failover.server_error(cred["id"], failed, 15, phase=phase):
+                    attempts.append({"credential_id": cred["id"], "status": failed, "usage": {}})
                     continue
-                return last
+                return ChatResult(status=failed, body={"error": {"message": f"Claude request failed ({type(exc).__name__})"}},
+                                  usage={"failure_phase": phase}, credential_id=cred["id"], model=fuse_id(upstream), attempts=attempts)
             finally:
                 if not stream_reserved:
                     release(cred["id"])

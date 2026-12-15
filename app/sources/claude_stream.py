@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from ..proxy import UpstreamProtocolError
+from ..proxy import UPSTREAM_STREAM_ERRORS, UpstreamProtocolError, interrupted_usage
 from .base import ALIVE_MARK, THINKING_MARK
 from .claude_catalog import fuse_id
 
@@ -255,6 +255,7 @@ class _Translator:
         if etype == "message_stop":
             return b"__FINAL__"
         if etype == "error":
+            self._note_usage(event.get("usage"))
             err = event.get("error") if isinstance(event.get("error"), dict) else event
             self.error = str((err or {}).get("message") or event.get("message") or "upstream error")
             # overloaded_error vs rate_limit_error vs invalid_request_error:
@@ -347,7 +348,6 @@ async def _translated_stream(resp: httpx.Response, model: str, collected: dict |
         for piece in translator._final_chunks():
             yield piece
     finally:
-        await resp.aclose()
         if collected is not None:
             collected.clear()
             collected.update(translator.usage or {})
@@ -360,6 +360,7 @@ async def _translated_stream(resp: httpx.Response, model: str, collected: dict |
             # not usage: signatures grow with the thought, and once merged into
             # the run's usage frame a long think overflowed USAGE_MAX and
             # failed the turn ("Generation usage limit reached.").
+        await resp.aclose()
 
 
 async def _aggregate(resp: httpx.Response, model: str, reply: dict | None = None,
@@ -368,9 +369,13 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict | None = None
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
     terminal = False
+    started = False
+    status = 502
     try:
         async for event in _upstream_events(resp):
             etype = str(event.get("type") or "")
+            if etype not in ("ping", "error"):
+                started = True
             if etype == "content_block_delta":
                 delta = event.get("delta") if isinstance(event.get("delta"), dict) else {}
                 if delta.get("type") == "text_delta" and delta.get("text"):
@@ -383,14 +388,24 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict | None = None
                 break
             if out == b"__ERROR__":
                 break
-    except (UpstreamProtocolError, httpx.HTTPError) as exc:
+    except UPSTREAM_STREAM_ERRORS as exc:
+        if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+            status = 504
         translator.error = f"upstream stream failed ({type(exc).__name__})"
     finally:
         await resp.aclose()
     if not terminal and not translator.error:
         translator.error = "upstream stream ended before a terminal response"
     if translator.error:
-        return {"error": {"message": translator.error, "type": translator.error_type or "api_error", "code": 502}, "_fuse_usage": translator.usage}
+        # A Messages endpoint can send an explicit refusal as its very
+        # first event. After any generation event it is no longer safe to retry.
+        usage = interrupted_usage(translator.usage)
+        if not started and not translator.usage and translator.error_type in (
+            "authentication_error", "permission_error", "rate_limit_error", "overloaded_error",
+        ):
+            usage = {"failure_phase": "pre_generation"}
+        return {"error": {"message": translator.error, "type": translator.error_type or "api_error", "code": status},
+                "_fuse_usage": usage}
     if reply is not None:
         reply.update(translator.reply())
     message: dict = {"role": "assistant", "content": "".join(text_parts)}

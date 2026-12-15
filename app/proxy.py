@@ -1,5 +1,4 @@
 import asyncio
-import inspect
 import json
 import math
 import re
@@ -244,6 +243,40 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
     }
 
 
+def transport_phase(exc: httpx.HTTPError) -> str:
+    """Only failure to acquire or open a connection proves no request went out."""
+    if isinstance(exc, (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError)):
+        return "pre_generation"
+    return "request_sent"
+
+
+def interrupted_usage(usage: dict) -> dict:
+    """A generation accepted upstream but cut off before its final accounting."""
+    if usage:
+        return {**usage, "usage_status": "partial", "failure_phase": "response_received"}
+    return {"failure_phase": "response_received"}
+
+
+def failed_finish(reason) -> bool:
+    return str(reason or "").strip().lower() in ("error", "network_error")
+
+
+def completion_error(obj: dict) -> dict | None:
+    """An explicit failure inside an HTTP 200 completion or SSE frame."""
+    if obj.get("error"):
+        return obj
+    choices = obj.get("choices")
+    if isinstance(choices, list):
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            if choice.get("error"):
+                return {"error": choice["error"]}
+            if failed_finish(choice.get("finish_reason")):
+                return {"error": {"message": "upstream error", "code": 502}}
+    return None
+
+
 class UsageStream:
     """Async iterator that carries a mutable usage dict. CPython async generators
     reject arbitrary attributes, so ChatResult.stream cannot hang usage on gen itself.
@@ -266,6 +299,8 @@ class UsageStream:
         return self
 
     async def __anext__(self):
+        # From the first read on, the generator's finally owns cleanup.
+        self._cleanup = ()
         try:
             return await self._agen.__anext__()
         except BaseException:
@@ -283,15 +318,13 @@ class UsageStream:
 
     async def aclose(self):
         try:
-            unstarted = (inspect.isasyncgen(self._agen)
-                         and inspect.getasyncgenstate(self._agen) == inspect.AGEN_CREATED)
+            cleanup, self._cleanup = self._cleanup, ()
             close = getattr(self._agen, "aclose", None)
             if close is not None:
                 await close()
-            if unstarted:
-                for close in self._cleanup:
-                    if close is not None:
-                        await close()
+            for close in cleanup:
+                if close is not None:
+                    await close()
         finally:
             await self._finish()
 
@@ -413,12 +446,12 @@ async def openai_chat(
             if close_client:
                 await client.aclose()
             return _chat_failure(504, f"upstream timeout ({type(exc).__name__})",
-                                 "pre_generation" if isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout)) else "request_sent")
+                                 transport_phase(exc))
         except httpx.HTTPError as exc:
             if close_client:
                 await client.aclose()
             return _chat_failure(502, f"upstream transport failure ({type(exc).__name__})",
-                                 "pre_generation" if isinstance(exc, httpx.ConnectError) else "request_sent")
+                                 transport_phase(exc))
         if on_response is not None:
             on_response(resp)
         if resp.status_code != 200:
@@ -466,7 +499,7 @@ async def openai_chat(
                 if not isinstance(obj, dict):
                     collected["stream_status"] = "failed"
                     raise UpstreamProtocolError("upstream sent an invalid SSE object")
-                if obj.get("error"):
+                if completion_error(obj):
                     collected["stream_status"] = "failed"
                 elif isinstance(obj.get("provider"), str):
                     # Who served it (OpenRouter): its sticky-provider pin.
@@ -507,10 +540,10 @@ async def openai_chat(
             resp = await client.send(_json_request(client, url, content, headers), stream=True)
         except httpx.TimeoutException as exc:
             return _chat_failure(504, f"upstream timeout ({type(exc).__name__})",
-                                 "pre_generation" if isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout)) else "request_sent")
+                                 transport_phase(exc))
         except httpx.HTTPError as exc:
             return _chat_failure(502, f"upstream transport failure ({type(exc).__name__})",
-                                 "pre_generation" if isinstance(exc, httpx.ConnectError) else "request_sent")
+                                 transport_phase(exc))
         try:
             if on_response is not None:
                 on_response(resp)
@@ -541,6 +574,9 @@ async def openai_chat(
         # and cost the upstream billed, and those must be recorded.
         usage = usage_from_obj(obj, reasoning_separate=reasoning_separate)
         if resp.status_code == 200:
+            error = completion_error(obj)
+            if error:
+                return 502, error, None, {**usage, "failure_phase": "response_received"}, {}
             choices = obj.get("choices")
             if not isinstance(choices, list) or not choices or not all(isinstance(choice, dict) for choice in choices):
                 return _chat_failure(502, "upstream response has invalid choices", "response_received", usage)

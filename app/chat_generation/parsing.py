@@ -12,6 +12,8 @@ import json
 import math
 import re
 
+from ..proxy import failed_finish
+
 
 _ARG_LIMIT_FILE = 400_000
 _ARG_LIMIT_ARTIFACT = 400_000
@@ -655,7 +657,7 @@ def _finalize_assistant_payload(content, reasoning, calls, finish, *, coding: bo
         # Keep the nameless entries too: the round loop logs them as
         # malformed calls; the extracted XML calls carry the real work.
         native = [*allc, *extracted]
-    if named or extracted:
+    if (named or extracted) and not failed_finish(finish) and str(finish or "").strip().lower() != "content_filter":
         finish = "tool_calls"
     return content, reasoning, native, finish
 
