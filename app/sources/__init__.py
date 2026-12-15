@@ -159,8 +159,7 @@ _refreshing: dict[tuple[int, int | None], asyncio.Task] = {}
 _live: set[tuple[int, int | None]] = set()
 # How long a page waits for a pool's first live catalog before showing seeds.
 _FIRST_FETCH_WAIT = 4.0
-# A source with no catalog and no seeds retries a failed fetch this often, in
-# the background, instead of on every page that lists models.
+# Delay after a failed fetch if its retry schedule could not be saved.
 _FAILED_RETRY_S = 60.0
 
 
@@ -247,9 +246,10 @@ async def _refresh_source_models(s: Source, user_id: int | None) -> list[str]:
         if _gen(s.source_id) != gen:
             return hit[1] if hit else []
         delay = _persist_failure(s, exc, started)
-        if not (hit and hit[1]) and not _fallback_models(s):
-            _model_cache[key] = (time.time() - _ttl(s) + delay, [])
-        return hit[1] if hit else []
+        hit = hit or _stored(s)
+        names = hit[1] if hit else _fallback_models(s)
+        _backoff(s, names, time.time() + delay)
+        return names
     if stale_only:
         _unavailable_types.add(s.type_id)
     else:
@@ -391,10 +391,20 @@ def _stored(s: Source) -> tuple[float, list[str]] | None:
     return _model_cache[_cache_key(s, None)]
 
 
+def _backoff(s: Source, names: list[str], retry_at: float) -> None:
+    """Keep serving the last list, but do not let page loads retry before the refresh loop."""
+    key = _cache_key(s, None)
+    _model_cache[key] = _cache[s.source_id] = (retry_at - _ttl(s), names)
+    _live.add(key)
+
+
 def _remember_saved(s: Source, row: dict) -> None:
     """Put a saved list in memory. A source whose fetch also learns per-model
     facts (spec.catalog_state) gets it as a stale fallback: its first page
     waits briefly for a live fetch, which restores those facts."""
+    if row["failures"] and row["next_due"] > time.time():
+        _backoff(s, list(row["models"]), row["next_due"])
+        return
     key = _cache_key(s, None)
     spec = registry.get(s.type_id)
     if spec and spec.catalog_state:

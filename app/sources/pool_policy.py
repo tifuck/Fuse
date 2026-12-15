@@ -58,13 +58,14 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import importlib
 import json
 import re
 import time
 
 from .. import accounts, db
 from ..crypto import DecryptionError
-from ..providers import registry
+from ..providers import creds, registry
 
 POOL_KINDS = registry.pool_kinds()
 POOL_KIND_SET = frozenset(POOL_KINDS)
@@ -316,17 +317,23 @@ def contributes(user_id: int | None, kind: str) -> bool:
     if user_id is None or kind not in POOL_KIND_SET:
         return False
     uid = int(user_id)
-    if effective_pref(uid, kind)["share"] not in LENDING_LEVELS:
+    if not admin_policy(kind)["pool_shared"]:
         return False
-    if kind == "nanogpt":
-        from .nanogpt import lends_any
-
-        return lends_any(uid)
+    lending = user_lending(uid, kind)
     if kind == "refuseless":
-        from .refuseless import lends_any
+        from .refuseless import credential_is_authed, out_of_credits
 
-        return lends_any(uid)
-    return bool(own_access(kind, uid).get("ok"))
+        def live(row):
+            extra = accounts.cred_extra(row)
+            return credential_is_authed(row, extra) and not out_of_credits(extra)
+    else:
+        # Use the same per-row eligibility check as the provider's shared access.
+        live = getattr(importlib.import_module(f"{__package__}.{kind}"), f"_{kind}_live")
+    for row in creds.own_rows(source_id(kind), uid):
+        rule = lending["accounts"].get(int(row["id"])) or lending["rule"]
+        if rule["share"] in LENDING_LEVELS and _live(row, live):
+            return True
+    return False
 
 
 def ui_state(user_id: int, kind: str) -> dict:

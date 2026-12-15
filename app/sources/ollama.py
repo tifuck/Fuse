@@ -523,8 +523,9 @@ class OllamaSource:
             "stream": bool(body.get("stream", False)),
         }
         options = {}
-        if body.get("max_tokens") is not None:
-            options["num_predict"] = body["max_tokens"]
+        max_tokens = body.get("max_completion_tokens") or body.get("max_tokens")
+        if max_tokens is not None:
+            options["num_predict"] = max_tokens
         if body.get("temperature") is not None:
             options["temperature"] = body["temperature"]
         if body.get("top_p") is not None:
@@ -834,13 +835,13 @@ async def _stream(resp: httpx.Response, model: str, client: httpx.AsyncClient | 
                 if type(chunk.get("eval_count")) is int and type(chunk.get("eval_duration")) is int and chunk["eval_duration"] > 0:
                     usage_chunk["timings"] = {"predicted_n": chunk["eval_count"], "predicted_ms": chunk["eval_duration"] / 1e6}
                 yield f"data: {json.dumps(usage_chunk)}\n\n".encode()
-                yield b"data: [DONE]\n\n"
                 if collected is not None:
                     collected.clear()
                     collected.update(usage_from_obj({"usage": usage}))
                     collected["usage_status"] = "complete"
                     collected["stream_status"] = "complete"
                 completed = True
+                yield b"data: [DONE]\n\n"
                 return
             yield f"data: {json.dumps(payload)}\n\n".encode()
     finally:

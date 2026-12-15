@@ -142,7 +142,7 @@ class OpenAICompatSource:
         attempts: list[dict] = []
         last = ChatResult(status=503, body={"error": "All keys failed"})
         # One key has nothing to choose between: no pin to read or keep.
-        pinned = bool(session_id) and len(self.creds) > 1
+        pinned = self.rotation == "sticky" and bool(session_id) and len(self.creds) > 1
         prefer_id = await asyncio.to_thread(lookup, self.pin_kind, session_id) if pinned else None
         model = body.get("model", "")
         failover = Failover()

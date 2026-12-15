@@ -81,7 +81,7 @@ def link(user_id: int) -> dict | None:
         "expired": expired,
         "balance": _decode_json(row["balance"], {}) or None,
         "balance_at": float(row["balance_at"]) if row["balance_at"] is not None else None,
-        "claimable": _decode_json(row["claimable"], None) if row["claimable"] else None,
+        "claimable": _decode_json(row["claimable"], []) if row["claimable"] else None,
         "error": row["error"] or "",
     }
 
