@@ -594,6 +594,47 @@ async def _compact_current(
     return current_messages, snap, None
 
 
+def _generation_thread(user_id: int, thread_id: int, *, durable: bool) -> dict | None:
+    """Turn settings, not the dashboard's live view or a second history replay."""
+    from . import db
+    from .chat_schema import _legacy_text, parse_messages, parse_thread_tools
+
+    # Only legacy root requests need the durable row ids to anchor a boot
+    # summary. A child's handoff belongs to its own transcript, never this row.
+    row = db.fetchone(
+        f"""SELECT t.kind,t.host_id,t.project_id,t.created_at,t.context,t.tools,t.model,t.compaction,
+                   r.id AS live_run{',t.messages' if durable else ''}
+            FROM chat_threads t LEFT JOIN chat_runs r ON r.active_parent_thread=t.id AND r.user_id=t.user_id
+            WHERE t.user_id=? AND t.id=?""",
+        (user_id, thread_id),
+    )
+    if row is None:
+        return None
+    state = ctxmod.parse_state(row["compaction"])
+    state.pop("checkpoints")  # Do not hold old summaries for the life of the turn.
+    model = _legacy_text(row["model"], 200)
+    prior = state["meter"]
+    if prior.get("model") != model:
+        prior = {}
+    if not (row["live_run"] and prior.get("scope") == "prompt" and prior.get("run_id") == row["live_run"]):
+        # As in the standing meter, refresh named windows and keep a local
+        # model's last resolved window. Boot measures occupancy from the request.
+        source = context_meter.source_type_for_model(model, prior)
+        override = state["window_override"]
+        if not override and source is None:
+            override = prior.get("limit")
+        elif not override and source in ("llama", "ollama", "openai", "endpoint"):
+            override = context_meter.cached_window(source, model) or prior.get("limit")
+        state["meter"] = {**prior, "model": model, "source_type": source,
+                          "limit": context_meter.window_for(model, source, override=override)}
+    return {
+        "kind": row["kind"], "host_id": row["host_id"], "project_id": row["project_id"], "created_at": row["created_at"],
+        "context": _legacy_text(row["context"], chats.CONTEXT_MAX), "tools": parse_thread_tools(row["tools"]),
+        "compaction": state,
+        **({"messages": parse_messages(row["messages"])} if durable else {}),
+    }
+
+
 async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_context: dict | None = None) -> StreamingResponse:
     from . import chat_history
     if frozen_context is not None:
@@ -626,11 +667,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     from .search import egress
     from . import hosts as hosts_mod
 
+    depth = int(agent.get("depth") or 0)
+    is_child = bool(agent.get("parent_run_id") or depth)
+    durable = not (is_child or agent.get("resumed") or raw.get("history_replay"))
+
     def _turn_reads():
         return (
             # Only the server-owned run scheduler supplies this keyword, never JSON overrides.
             frozen_context if frozen_context is not None else chats.get_user_context(user["id"]),
-            chats.get_thread(user["id"], thread_id) if thread_id else None,
+            _generation_thread(user["id"], thread_id, durable=durable) if thread_id else None,
             egress.available(user["id"]),
             hosts_mod.settings_for(user["id"]),
         )
@@ -659,7 +704,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     bound_host_id = agent.get("bound_host_id") if agent.get("bound_host_id") is not None else (thread.get("host_id") if thread else None)
     bound_cwd = str(agent.get("bound_cwd") or "")
     nested = bool(agent.get("allow_nested_spawn") if agent else settings_row.get("allow_nested_spawn"))
-    depth = int(agent.get("depth") or 0)
     max_depth = 3 if nested else 1
     kind = str(agent.get("subagent_type") or "")
     # explore/plan children can never spawn (agents.spawn forces their nested
@@ -669,7 +713,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     run_id = raw.get("run_id") if isinstance(raw.get("run_id"), str) else parent_run_id
     from . import skills as skills_mod
 
-    is_child = bool(agent.get("parent_run_id") or depth)
     # Its endless thread folds into dated notes instead of one handoff (docs/assistant.md › Memory).
     compact_strategy = "rolling" if assistant_ctx else None
     # Site switch and the account's Settings › Chat defaults toggle.
@@ -1027,8 +1070,14 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             # A rebuilt prompt is a new prefix; its first request may miss.
             cache_prior = None
 
+        # A preview, several tool starts and the final flush can all describe
+        # the same recovery state. Compare with the last *successful* save
+        # before serializing the transcript or taking the run's row lock.
+        # The prefix shares its rows; superseding an ask invalidates it below.
+        last_checkpoint = None
+
         async def persist_jobs(jobs=None):
-            nonlocal current_messages
+            nonlocal current_messages, last_checkpoint
             current_messages = transcript
             if not run_id:
                 return
@@ -1049,15 +1098,26 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     content=str((summary or {}).get("content") or "") if jobs else "",
                     reasoning=(summary or {}).get("reasoning") if jobs else "", model=model,
                     thinking=(summary or {}).get("thinking") if jobs else None, source_type=src_type)
+                if last_checkpoint == (snapshot, loaded_tools, extra):
+                    # Share the final rows instead of holding a second copy of tool images.
+                    last_checkpoint = snapshot, last_checkpoint[1], last_checkpoint[2]
+                    return
+                # Image admission and shedding change route decisions in place
+                # between prepared() calls, even with an identical transcript.
+                prompt = extra["prompt_snapshot"] = dict(prompt_snapshot)
+                if "images" in prompt:
+                    prompt["images"] = copy.deepcopy(prompt["images"])
             except Exception:
                 logger.exception("Chat transcript checkpoint failed for %s", run_id)
                 raise
             # A transient DB error is retried (the snapshot write is a state
             # overwrite); one that persists ends the turn, as periodic() does.
+            last_checkpoint = None
             for delay in (*CHECKPOINT_RETRY_DELAYS, None):
                 try:
-                    await durable_call(store.save_turn_progress, run_id, snapshot,
-                                       loaded_tools=list(loaded_tools), extra=extra)
+                    catalog = list(loaded_tools)
+                    await durable_call(store.save_turn_progress, run_id, snapshot, loaded_tools=catalog, extra=extra)
+                    last_checkpoint = snapshot, catalog, extra
                     return
                 except Exception as exc:
                     if delay is None:
@@ -1118,9 +1178,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         last_round_usage: dict = {}
         summary: dict | None = None
         compacted_this_turn = False
+        stored_state = (thread or {}).get("compaction") or {}
         stored_meter = agent.get("meter") if is_child and isinstance(agent.get("meter"), dict) else None
         if not stored_meter:
-            stored_meter = ((thread or {}).get("compaction") or {}).get("meter") if isinstance(thread, dict) else None
+            stored_meter = stored_state.get("meter")
         src_type_guess = context_meter.source_type_for_model(model, stored_meter)
         resolved_window = int((stored_meter or {}).get("limit") or 0) if (stored_meter or {}).get("model") == model else None
         if src_type_guess == "explabs":
@@ -1130,14 +1191,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         calibration = (stored_meter or {}).get("calibration")
         if calibration and calibration.get("model") != model:
             calibration = None
-        prior_used = int((stored_meter or {}).get("used") or 0) if isinstance(stored_meter, dict) else 0
-        window_override = None
-        if isinstance(thread, dict):
-            raw_override = ((thread.get("compaction") or {}).get("window_override")) or 0
-            try:
-                window_override = int(raw_override) or None
-            except (TypeError, ValueError):
-                window_override = None
+        prior_used = context_meter._nonneg((stored_meter or {}).get("used"))
+        window_override = stored_state.get("window_override")
 
         # The newest request's prompt-cache probe, carried across turns on the
         # thread; one miss notice per run at most, a resumed run included
@@ -1150,14 +1205,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # Set once the user cancels an auto-compact: the run does not start another.
         compact_skip = {"on": False}
         if not is_child and thread_id:
-            try:
-                from .chat_checkpoint import load_compaction
-
-                stored_state = await asyncio.to_thread(load_compaction, user["id"], thread_id) or {}
-                cache_prior, pool_prior = stored_state.get("cache"), stored_state.get("pool")
-                auto_on, auto_at = ctxmod.auto_compact(stored_state)
-            except Exception:
-                logger.exception("Could not load the prompt-cache probe")
+            cache_prior, pool_prior = stored_state.get("cache"), stored_state.get("pool")
+            auto_on, auto_at = ctxmod.auto_compact(stored_state)
         cache_warned = cache_watch.warned(cache_prior, run_id)
 
         # Last provider prompt_tokens, and the projected messages that prompt covered.
@@ -1348,7 +1397,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # A fresh boot transcript mirrors the durable rows, so its
                 # summary can anchor the durable projection. A resumed run's
                 # transcript is a restored provider snapshot and cannot.
-                durable_messages=(thread or {}).get("messages") if not agent.get("resumed") and not raw.get("history_replay") else None,
+                durable_messages=(thread or {}).get("messages"),
                 calibration=calibration,
                 run_id=run_id,
                 agent=agent,
@@ -1439,6 +1488,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     if pending_ask is not None and _supersede_ask(transcript, pending_ask.call_id):
                         # Held for its reply round, the question is never shown now.
                         measured_last.clear()
+                        last_checkpoint = None
                     # User steers are real chat messages (already visible in
                     # the thread); they land here at the next tool boundary.
                     for item in box.steers:
@@ -2121,6 +2171,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # Give it a real next round rather than finishing silently.
                     if pending_ask is not None and _supersede_ask(transcript, pending_ask.call_id):
                         measured_last.clear()
+                        last_checkpoint = None
                     pending_ask = None
                     if summary.get("content"):
                         transcript.append({"role": "assistant", "content": str(summary["content"]), **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
@@ -2357,6 +2408,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         break
                     if _supersede_ask(tool_msgs, top[0].call_id):
                         measured_last.clear()
+                        last_checkpoint = None
                 await persist_jobs()
                 for job in jobs:
                     if job.parent:
