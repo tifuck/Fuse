@@ -962,7 +962,7 @@ def _held_jobs(request: Request) -> tuple[set, dict]:
     """What the page holds already: the finished jobs it names (done) are not
     sent again, nor a running job's output up to the characters it has
     (known, id:output_chars)."""
-    done = set(request.query_params.get("done", "").split(",")[:400])
+    done = set(request.query_params.get("done", "").split(",")[:400]) - {""}
     known = {}
     for part in request.query_params.get("known", "").split(",")[:200]:
         ident, _, chars = part.partition(":")
@@ -975,9 +975,9 @@ def _thread_jobs(user, pk, done: set, known: dict) -> dict:
     from .. import command_jobs
 
     jobs = command_jobs.list_thread_jobs(user["id"], pk, known)
-    by_id = {item["id"]: item for item in command_jobs.recent_terminal_jobs(user["id"], pk)}
-    by_id.update((item["id"], item) for item in chat_store.historical_command_jobs(user["id"], pk))
-    return {"jobs": jobs, "live_count": len(jobs), "recent": [item for ident, item in by_id.items() if ident not in done]}
+    by_id = {item["id"]: item for item in command_jobs.recent_terminal_jobs(user["id"], pk, done=done)}
+    by_id.update((item["id"], item) for item in chat_store.historical_command_jobs(user["id"], pk, done=done))
+    return {"jobs": jobs, "live_count": len(jobs), "recent": list(by_id.values())}
 
 
 @router.get("/chat/threads/{thread_id}/work")

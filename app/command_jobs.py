@@ -1491,17 +1491,19 @@ def reconcile_jobs(user_id: int, thread_id: int, job_ids: list[str]) -> dict:
     return {"jobs": {i: found[i] for i in ids if i in found}, "missing": [i for i in ids if i not in found]}
 
 
-def recent_terminal_jobs(user_id: int, thread_id: int, window_s: int = 300) -> list[dict]:
-    """Jobs of a thread that finished recently (trace finalization, dashboard)."""
+def recent_terminal_jobs(user_id: int, thread_id: int, window_s: int = 300, *, done: set[str] | None = None) -> list[dict]:
+    """Recently finished background jobs whose output the page does not already hold."""
     ensure_schema()
     from datetime import datetime, timedelta, timezone
 
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=int(window_s))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    held = tuple(done or ())
+    exclude = f" AND id NOT IN ({','.join('?' for _ in held)})" if held else ""
     rows = db.fetchall(
         "SELECT * FROM command_jobs WHERE user_id=? AND thread_id=? AND background=1"
         " AND status IN ('completed','timed_out','cancelled','interrupted','lost') AND finished_at>=?"
-        " ORDER BY finished_at DESC",
-        (int(user_id), int(thread_id), cutoff),
+        f"{exclude} ORDER BY finished_at DESC",
+        (int(user_id), int(thread_id), cutoff, *held),
     )
     result = []
     for row in rows:
