@@ -23,7 +23,8 @@ extern void (*g_xfer_open_hook)(void);
 
 struct tls;
 
-void write_binary_op(struct tls *t, const char *id, cJSON *msg);
+uint64_t xfer_generation(void);
+void write_binary_op(struct tls *t, const char *id, cJSON *msg, uint64_t gen);
 /* Aborts idle transfers; never waits on one that is busy. */
 void xfer_reap(int64_t now_ms);
 /* The server session ended: abort every transfer. */

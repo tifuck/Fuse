@@ -35,6 +35,12 @@ static int g_workers = 0, g_idle = 0;
 
 int g_busy = 0;
 
+static void job_init(struct job *j, const char *id) {
+    memset(j, 0, sizeof(*j));
+    strcpy(j->id, id); /* caller checked the length */
+    j->xfer_gen = xfer_generation();
+}
+
 struct job *job_reserve(const char *id) {
     /* Reject rather than truncate: two ids sharing a 15-char prefix would
      * collide in one slot, and cancel would hit the wrong job. */
@@ -48,8 +54,7 @@ struct job *job_reserve(const char *id) {
     }
     for (int i = 0; i < MAX_JOBS; i++) {
         if (!g_jobs[i].id[0]) {
-            memset(&g_jobs[i], 0, sizeof(g_jobs[i]));
-            strcpy(g_jobs[i].id, id); /* length checked above */
+            job_init(&g_jobs[i], id);
             pthread_mutex_unlock(&g_job_mu);
             return &g_jobs[i];
         }
@@ -72,10 +77,7 @@ int job_admit(const char *id) {
         }
         if (free_slot < 0 && !g_jobs[i].id[0]) free_slot = i;
     }
-    if (free_slot >= 0) {
-        memset(&g_jobs[free_slot], 0, sizeof(g_jobs[free_slot]));
-        strcpy(g_jobs[free_slot].id, id); /* length checked above */
-    }
+    if (free_slot >= 0) job_init(&g_jobs[free_slot], id);
     pthread_mutex_unlock(&g_job_mu);
     return free_slot >= 0;
 }
@@ -204,7 +206,7 @@ pthread_mutex_t *mutation_lock(const char *path) {
     return &stripes[h % 64];
 }
 
-static void handle_job_impl(struct tls *t, cJSON *msg);
+static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job);
 
 void handle_job(struct tls *t, cJSON *msg) {
     const char *op = json_cstr(msg, "op", "");
@@ -218,13 +220,13 @@ void handle_job(struct tls *t, cJSON *msg) {
     pthread_mutex_unlock(&g_job_mu);
     if (!job) send_res(t, id, 0, 1, "", "", "agent is busy");
     else if (cancelled) send_res(t, id, 0, 1, "", "", "cancelled");
-    else handle_job_impl(t, msg);
+    else handle_job_impl(t, msg, job);
     /* Every operation reserves a slot, not just exec. */
     job_clear(job);
     if (mutation) pthread_mutex_unlock(mutation);
 }
 
-static void handle_job_impl(struct tls *t, cJSON *msg) {
+static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
     char id[16] = {0};
     json_str(msg, "id", id, sizeof(id));
     const char *op = json_cstr(msg, "op", "");
@@ -244,7 +246,6 @@ static void handle_job_impl(struct tls *t, cJSON *msg) {
             return;
         }
         cwd = cwd_exp;
-        struct job *job = job_reserve(id);
         if (job_cancelled(job)) {
             send_res(t, id, 0, 1, "", "", "cancelled");
             return;
@@ -300,11 +301,11 @@ static void handle_job_impl(struct tls *t, cJSON *msg) {
     }
     if (strcmp(op, "pty_open") == 0) {
         /* Holds this worker until the shell exits, so self-update waits. */
-        pty_run(id, msg, job_reserve(id));
+        pty_run(id, msg, job);
         return;
     }
     if (strcmp(op, "http") == 0) {
-        http_op(t, id, msg, job_reserve(id));
+        http_op(t, id, msg, job);
         return;
     }
     if (strcmp(op, "read_binary") == 0) {
@@ -323,7 +324,7 @@ static void handle_job_impl(struct tls *t, cJSON *msg) {
     }
     if (strcmp(op, "write_binary") == 0) {
         /* Not under the write/replace mutex: each transfer has its own. */
-        write_binary_op(t, id, msg);
+        write_binary_op(t, id, msg, job->xfer_gen);
         return;
     }
     if (strcmp(op, "read") == 0) {

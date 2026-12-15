@@ -13,6 +13,7 @@ struct job {
     char id[16];
     pid_t pid;
     volatile sig_atomic_t cancel;
+    uint64_t xfer_gen; /* session at admission, before waiting in the queue */
 };
 
 extern struct job g_jobs[];
