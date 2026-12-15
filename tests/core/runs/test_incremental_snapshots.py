@@ -1,7 +1,7 @@
 """Live snapshots are reconstructed from durable data, never from a worker cache."""
 import json
 
-from app import chat_checkpoint, chat_recovery, chat_snapshots, chat_store, chats
+from app import chat_checkpoint, chat_recovery, chat_snapshots, chat_store, chats, db
 from tests.core.helpers import quick_user
 
 from ._support import run_row
@@ -32,6 +32,33 @@ def test_large_reply_extends_and_rebases_without_losing_tool_updates(fresh_db):
     chat_checkpoint.checkpoint(rid, msg, [])
     assert run_row(rid, "message_delta")[0] is None
     assert chat_store.get_run_snapshot(uid, rid)["message"]["tools"][0]["output"] == "changed"
+
+
+def test_long_text_and_its_last_segment_both_store_only_the_suffix(fresh_db):
+    uid = quick_user()
+    run, _ = _live(uid)
+    rid = run["id"]
+    for ending in ("", " new text", " revised"):
+        text = "abcα" * 10000 + ending
+        msg = {"content": text, "segments": [{"type": "content", "text": text}]}
+        chat_checkpoint.checkpoint(rid, msg, [])
+        if ending:
+            assert len(run_row(rid, "message_delta")[0]) < 1024
+            current = chat_store.get_run(uid, rid)["message"]
+            assert current["content"] == current["segments"][-1]["text"] == text
+
+
+def test_work_cache_tracks_job_added_in_a_delta(fresh_db):
+    uid = quick_user()
+    run, msg = _live(uid)
+    tid = run["thread_id"]
+    assert chat_store.historical_command_jobs(uid, tid) == []
+    db.execute("INSERT INTO command_jobs (id,user_id,host_id,thread_id,command,timeout_ms,status,created_at) "
+               "VALUES ('new-job',?,1,?,'example',1000,'completed',?)", (uid, tid, db.now()))
+    msg["tools"].append({"name": "run_terminal_command", "status": "running", "id": "new", "job_id": "new-job"})
+    chat_checkpoint.checkpoint(run["id"], msg, [])
+    assert run_row(run["id"], "message_delta")[0]
+    assert [job["id"] for job in chat_store.historical_command_jobs(uid, tid)] == ["new-job"]
 
 
 def test_restart_restores_prompt_and_message_suffix_before_requeue(fresh_db):

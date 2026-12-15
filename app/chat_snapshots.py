@@ -11,7 +11,7 @@ from . import chat_tx
 
 # A base is a full checkpoint, never another delta. Cache only the lengths and
 # fingerprints of its appendable fields, not a second copy of every live run.
-_bases: dict[str, tuple[str, int, dict]] = {}
+_bases: dict[str, tuple[str, int, dict, tuple | None]] = {}
 _MIN_BASE = 64 * 1024
 _FIELDS = ("content", "reasoning", "tools", "segments")
 
@@ -38,6 +38,16 @@ def message_changes(row, message, text):
             if isinstance(value, (str, list)) and len(value) >= n and _prefix(value[:n]) == signature:
                 lengths[key] = n
                 tail[key] = value[n:]
+        # A long text answer is stored twice: as content/reasoning and in
+        # the trailing display segment. Keep only its new text in both places.
+        if base[3] and tail.get("segments"):
+            index, n, signature = base[3]
+            part = tail["segments"][0]
+            value = part.get("text")
+            if (lengths.get("segments", 0) == index and isinstance(value, str)
+                    and len(value) >= n and _prefix(value[:n]) == signature):
+                lengths["segment_text"] = n
+                tail["segments"] = [{**part, "text": value[n:]}, *tail["segments"][1:]]
         if lengths:
             patch = chat_tx.dumps([lengths, tail])
             if len(patch) <= max(16 * 1024, base[1] // 8) and len(patch) < len(text) // 2:
@@ -56,7 +66,10 @@ def message_changes(row, message, text):
                 n -= 1
             if n:
                 fields[key] = (n, _prefix(value[:n]))
-        _bases[ident] = digest, len(text), fields
+        segments = message.get("segments") or []
+        last = segments[-1].get("text") if segments else None
+        segment = (len(segments) - 1, len(last), _prefix(last)) if isinstance(last, str) and last else None
+        _bases[ident] = digest, len(text), fields, segment
     else:
         forget(ident)
     changes = {"message": text}
@@ -70,6 +83,9 @@ def message(row):
     if not row.get("message_delta"):
         return base
     lengths, tail = json.loads(row["message_delta"])
+    prefix = lengths.pop("segment_text", 0)
+    if prefix:
+        tail["segments"][0]["text"] = base["segments"][-1]["text"][:prefix] + tail["segments"][0]["text"]
     for key, n in lengths.items():
         tail[key] = base[key][:n] + tail[key]
     return tail
