@@ -405,6 +405,7 @@ async def _tap(
     requested_model: str = "",
     source_name: str = "",
     round_state: dict | None = None,
+    frames: dict[bytes, dict] | None = None,
 ):
     usage = {}
     buf = b""
@@ -414,7 +415,7 @@ async def _tap(
     open_line = False
     request_status = "success"
 
-    def inspect(line: bytes) -> bytes:
+    def inspect(line: bytes, cache: dict[bytes, dict] | None) -> bytes:
         """Account for one SSE line and return it as it may reach the client."""
         nonlocal usage, saw_done, saw_error, request_status
         text = line.decode(errors="replace").strip()
@@ -443,6 +444,10 @@ async def _tap(
             saw_error = True
             # Inline errors get the same scrub as non-stream error bodies.
             return scrub_secrets(line.decode(errors="replace")).encode()
+        if cache is not None:
+            # Only unchanged payloads. Matching the UTF-8 bytes also keeps
+            # the pacer's strict decode distinct from replacement decoding.
+            cache[data.encode()] = obj
         return line
 
     try:
@@ -453,13 +458,15 @@ async def _tap(
             # newline, so only this chunk can end a line.
             parts = []
             if b"\n" in chunk:
+                # Hold at most one ordinary batch of decoded dashboard frames.
+                cache = frames if len(buf) <= _LINE_CAP else None
                 *lines, buf = buf.split(b"\n")
                 open_line = False
                 for line in lines:
                     if skip_line:
                         skip_line = False
                         continue
-                    parts.append(inspect(line) + b"\n")
+                    parts.append(inspect(line, cache) + b"\n")
             out = b"".join(parts)
             if len(buf) > _LINE_CAP:
                 if skip_line or _ERROR_FRAME_HEAD.match(buf):
@@ -472,9 +479,13 @@ async def _tap(
                     out, buf, open_line = out + buf, b"", True
             if out:
                 yield out
+                if frames is not None:
+                    frames.clear()
         if (buf or open_line) and not skip_line:
             # Terminated, so a frame added below never joins this line.
-            yield inspect(buf) + b"\n\n"
+            yield inspect(buf, frames) + b"\n\n"
+            if frames is not None:
+                frames.clear()
         buf = b""
         if not saw_done:
             # Upstream closed cleanly but early: without a terminal frame the
