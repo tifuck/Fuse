@@ -293,10 +293,14 @@
     };
     cleanup.querySelectorAll("[data-cleanup-toggle]").forEach((el) => el.addEventListener("change", sync));
     sync();
+    const interval = (input) => {
+      const value = input.valueAsNumber;
+      if (!Number.isInteger(value) || value < 1) throw new Error("Enter a whole number of at least 1.");
+      return value;
+    };
     autosave(cleanup, async () => {
-      const value = Math.max(1, Math.round(Number(f.archive_value.value) || 0));
-      const hours = f.archive_on.checked ? value * (f.archive_unit.value === "days" ? 24 : 1) : 0;
-      const days = f.delete_on.checked ? Math.max(1, Math.round(Number(f.delete_days.value) || 0)) : 0;
+      const hours = f.archive_on.checked ? interval(f.archive_value) * (f.archive_unit.value === "days" ? 24 : 1) : 0;
+      const days = f.delete_on.checked ? interval(f.delete_days) : 0;
       if (hours > 8760) throw new Error("Auto-archive can wait at most a year.");
       if (days > 3650) throw new Error("Auto-delete can wait at most ten years.");
       await api("/settings/cleanup", "POST", {
