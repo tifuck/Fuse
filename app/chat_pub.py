@@ -156,15 +156,21 @@ def _commit_publications(batch):
             # Continue requeue the same run id, active again for the next leg.
             alive = [(guard_run is None or status.get(guard_run) in chat_tx.ACTIVE) and not (stale is not None and stale())
                      for _user_id, _type, _thread_id, _payload, guard_run, _future, stale in batch]
-            # Phase 2: FIFO event allocation under the per-user cursor locks,
-            # taken first with the same bounded wait.
-            for user_id in dict.fromkeys(item[0] for index, item in enumerate(batch) if alive[index]):
-                conn.native(f"SELECT 1 FROM chat_event_cursors WHERE user_id=%s FOR UPDATE WAIT {_PUB_LOCK_WAIT}", (user_id,))
+            # Phase 2: create or exclusively lock the cursor before allocating
+            # any ids. Bound the upsert's wait without changing the pooled session.
+            last = dict.fromkeys(item[0] for index, item in enumerate(batch) if alive[index])
+            for user_id in last:
+                conn.native("SET STATEMENT innodb_lock_wait_timeout=%s, lock_wait_timeout=%s FOR "
+                            "INSERT INTO chat_event_cursors(user_id,`cursor`) VALUES(%s,0) "
+                            "ON DUPLICATE KEY UPDATE `cursor`=`cursor`", (_PUB_LOCK_WAIT, _PUB_LOCK_WAIT, user_id))
             for index, (user_id, type, thread_id, payload, guard_run, _future, _stale) in enumerate(batch):
                 if not alive[index]:
                     eids.append(None)
                     continue
-                eids.append(chat_tx.event(conn, user_id, type, thread_id, payload))
+                last[user_id] = chat_tx.event(conn, user_id, type, thread_id, payload, grouped=True)
+                eids.append(last[user_id])
+            for user_id, eid in last.items():
+                chat_tx.advance_cursor(conn, user_id, eid)
             committing = True
     except Exception as exc:
         if committing:

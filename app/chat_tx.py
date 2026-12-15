@@ -317,7 +317,12 @@ def remember(conn, user_id, command_id, fingerprint, result):
             raise ChatValidationError("this command is already being applied; retry to get its result", 409) from exc
 
 
-def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, watermark=True):
+def advance_cursor(conn, user_id, eid):
+    conn.execute("UPDATE chat_event_cursors SET cursor=? WHERE user_id=?", (eid, user_id))
+
+
+def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, watermark=True, *, grouped=False):
+    """For grouped events the publisher owns the cursor lock and final advance."""
     # Progress guard first: run row lock BEFORE the per-user cursor lock, so
     # publication and finish_run share one lock order (chat_runs ->
     # chat_event_cursors) and can never deadlock. Group-committed progress is
@@ -338,11 +343,13 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
     # Acquire the per-user publication lock BEFORE allocating an event ID.
     # This makes IDs a commit-ordered prefix for that user's replay stream.
     # Merely taking MAX(cursor, id) after INSERT would still skip late commits.
-    conn.execute("INSERT INTO chat_event_cursors(user_id,cursor) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET cursor=chat_event_cursors.cursor", (user_id,))
+    if not grouped:
+        conn.execute("INSERT INTO chat_event_cursors(user_id,cursor) VALUES(?,0)"
+                     " ON CONFLICT(user_id) DO UPDATE SET cursor=chat_event_cursors.cursor", (user_id,))
     eid = conn.execute("INSERT INTO chat_events(user_id,type,thread_id,payload,created_at) VALUES(?,?,?,?,?)",
                        (user_id, type, thread_id, dumps(payload if payload is not None else {}), db.now())).lastrowid
-    conn.execute("INSERT INTO chat_event_cursors(user_id,cursor) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET cursor=excluded.cursor",
-                  (user_id, eid))
+    if not grouped:
+        advance_cursor(conn, user_id, eid)
     if type in _BOARD_EVENTS:
         _board_changed(user_id)
     if getattr(_writes, "users", None) is not None:
