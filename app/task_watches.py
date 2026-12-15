@@ -137,12 +137,13 @@ def save(conn, schedule_id: int, user_id: int, spec: dict, *, reset: bool, wake:
         return
     conn.execute(
         """UPDATE task_watches SET host_id=?, command=?, cwd=?, every_seconds=?, rule=?, pattern=?,
-               cooldown_seconds=? WHERE schedule_id=?""",
+               cooldown_seconds=?, checking_at=NULL WHERE schedule_id=?""",
         (*cols, schedule_id),
     )
     if reset:
         conn.execute(
-            """UPDATE task_watches SET last_hash='', last_error='', fail_streak=0, next_check_at=?
+            """UPDATE task_watches SET last_hash='', last_error='', last_output='', last_exit=NULL,
+                   last_check_at=NULL, fail_streak=0, next_check_at=?
                WHERE schedule_id=?""",
             (now, schedule_id),
         )
@@ -195,9 +196,12 @@ async def probe(user_id: int, host_id: int, command: str, cwd: str) -> dict:
         return {"exit": None, "out": "", "error": str(getattr(exc, "detail", "") or exc)[:200] or "check failed"}
     if data.get("timed_out"):
         return {"exit": None, "out": "", "error": "check timed out"}
-    if data.get("exit") is None and data.get("error"):
-        return {"exit": None, "out": "", "error": str(data["error"])[:200]}
-    return {"exit": data.get("exit"), "out": str(data.get("out") or ""), "error": ""}
+    if data.get("exit") is None:
+        return {"exit": None, "out": "", "error": str(data.get("error") or "check returned no exit status")[:200]}
+    out, clipped = workspace._strip_connector_clip(str(data.get("out") or ""), bool(data.get("clipped")))
+    if clipped:
+        return {"exit": None, "out": "", "error": "check output truncated; limit the command's output"}
+    return {"exit": data["exit"], "out": out, "error": ""}
 
 
 def _notify(user_id: int, name: str, body: str) -> None:
@@ -220,9 +224,97 @@ def _fires_last_day(schedule_id: int) -> int:
     return int(row["n"] if row else 0)
 
 
+def clear_failure(conn, sid: int) -> None:
+    conn.execute(
+        """UPDATE chat_schedules SET last_status='', last_error='', updated_at=?
+           WHERE id=? AND last_status='failed' AND last_error LIKE ?""",
+        (db.now(), sid, CHECK_FAILING + "%"),
+    )
+
+
+def record_result(conn, item, result, *, fired=False, capped=False):
+    """Under the schedule and probe locks. A hit consumes its baseline and
+    cooldown in the run's transaction, even if the worker never returns."""
+    watch = item["watch"]
+    sid = item["id"]
+    now = utcnow()
+    every = watch["every_seconds"]
+    manual = result["manual"]
+    if error := result["error"]:
+        streak = watch["fail_streak"] + 1
+        delay = max(every, min(every * 2 ** min(streak, 6), BACKOFF_CAP))
+        conn.execute(
+            """UPDATE task_watches SET last_check_at=?, last_error=?, fail_streak=?, next_check_at=?, checking_at=NULL
+               WHERE schedule_id=?""",
+            (iso_utc(now), error[:200], streak,
+             watch["next_check_at"] if manual else iso_utc(now + timedelta(seconds=delay)), sid),
+        )
+        if streak == FAIL_ALERT:
+            conn.execute(
+                "UPDATE chat_schedules SET last_status='failed', last_error=?, updated_at=? WHERE id=?",
+                ((CHECK_FAILING + error)[:200], db.now(), sid),
+            )
+            return f"Watch check failing: {error}"
+        return None
+    digest = watch["last_hash"] if manual or (result["hit"] and not fired) else result["digest"]
+    conn.execute(
+        """UPDATE task_watches SET last_check_at=?, last_exit=?, last_output=?, last_error='', fail_streak=0,
+               last_hash=?, next_check_at=?, checking_at=NULL, last_fired_at=? WHERE schedule_id=?""",
+        (iso_utc(now), result["exit"], clip_output(result["out"]), digest,
+         watch["next_check_at"] if manual else iso_utc(now + timedelta(seconds=every)),
+         iso_utc(now) if fired else watch["last_fired_at"], sid),
+    )
+    clear_failure(conn, sid)
+    if capped:
+        conn.execute("UPDATE chat_schedules SET paused=1, updated_at=? WHERE id=?", (db.now(), sid))
+        return f"Paused: it fired {DAY_FIRE_CAP} times in 24 hours."
+
+
+def _store(item, result, fired, capped):
+    from . import schedules
+
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = schedules._lock_schedule(conn, item["user_id"], item["id"])
+        # Admission may already have consumed the claim, or an edit, a
+        # deletion or a replacement probe may have invalidated it.
+        if current and schedules.same_config(item, current):
+            return record_result(conn, item, result, fired=fired, capped=capped)
+        if current and (current.get("watch") or {}).get("checking_at") == item["_claim"]:
+            conn.execute("UPDATE task_watches SET checking_at=NULL WHERE schedule_id=?", (item["id"],))
+
+
 async def check(item: dict, *, fire: bool = True) -> dict:
-    """Probe one watch task, store the result and, when its condition holds
-    outside the cooldown, start its run. Returns {hit, fired, error}."""
+    """Manual and automatic probes own the same exclusive claim."""
+    from . import schedules
+
+    uid = item["user_id"]
+    _running[uid] = _running.get(uid, 0) + 1
+    try:
+        if _running[uid] > USER_CHECKS or sum(_running.values()) > GLOBAL_CHECKS:
+            raise _error("too many checks in progress", 429)
+        if not item.get("_claim"):
+            item = await asyncio.to_thread(_claim_one, uid, item["id"], manual=not fire, expected=item)
+            if not item:
+                raise _error("watch changed or a check is already in progress", 409)
+        current = await asyncio.to_thread(schedules.get_schedule, uid, item["id"])
+        if not current or not schedules.same_config(item, current):
+            raise _error("watch changed", 409)
+        return await _check(item, fire)
+    except BaseException:
+        if item and item.get("_claim"):
+            await asyncio.to_thread(
+                db.execute, "UPDATE task_watches SET checking_at=NULL WHERE schedule_id=? AND checking_at=?",
+                (item["id"], item["_claim"]),
+            )
+        raise
+    finally:
+        _running[uid] -= 1
+        if not _running[uid]:
+            _running.pop(uid, None)
+
+
+async def _check(item, fire):
     from . import hosts, permissions, schedules, workspace
 
     watch = item.get("watch") or {}
@@ -234,6 +326,8 @@ async def check(item: dict, *, fire: bool = True) -> dict:
         error = "watch host was removed"
     elif host["disabled"]:
         error = "host is disabled"
+    elif host["auth_type"] != "agent":
+        error = "watch host is not a connector"
     else:
         why = permissions.check_probe_command(watch.get("command") or "", windows=workspace._is_windows_row(host))
         if why:
@@ -241,56 +335,23 @@ async def check(item: dict, *, fire: bool = True) -> dict:
         else:
             result = await probe(user_id, int(host["id"]), watch["command"], watch.get("cwd") or "~")
             error = result["error"]
-    now = utcnow()
-    every = int(watch.get("every_seconds") or 300)
-    if error:
-        streak = int(watch.get("fail_streak") or 0) + 1
-        delay = max(every, min(every * 2 ** min(streak, 6), BACKOFF_CAP))
-        await asyncio.to_thread(
-            db.execute,
-            """UPDATE task_watches SET last_check_at=?, last_error=?, fail_streak=?, next_check_at=?, checking_at=NULL
-               WHERE schedule_id=?""",
-            (iso_utc(now), error[:200], streak, iso_utc(now + timedelta(seconds=delay)), sid),
-        )
-        if streak == FAIL_ALERT:
-            await asyncio.to_thread(
-                db.execute,
-                "UPDATE chat_schedules SET last_status='failed', last_error=?, updated_at=? WHERE id=?",
-                ((CHECK_FAILING + error)[:200], db.now(), sid),
-            )
-            _notify(user_id, item.get("name") or "", f"Watch check failing: {error}")
-        return {"hit": False, "fired": False, "error": error}
-    last_hash = watch.get("last_hash") or ""
-    hit, event, digest = evaluate(watch, last_hash, result)
-    fired = False
-    last_fired = parse_iso_utc(watch.get("last_fired_at") or "")
-    cooling = last_fired is not None and (now - last_fired).total_seconds() < int(watch.get("cooldown_seconds") or 0)
-    if fire and hit and not cooling:
-        if await asyncio.to_thread(_fires_last_day, sid) >= DAY_FIRE_CAP:
-            await asyncio.to_thread(
-                db.execute, "UPDATE chat_schedules SET paused=1, updated_at=? WHERE id=?", (db.now(), sid))
-            _notify(user_id, item.get("name") or "", f"Paused: it fired {DAY_FIRE_CAP} times in 24 hours.")
-        else:
-            fired = await schedules.fire_event(item, event, host_alias=host["alias"])
-    # A hit that did not start a run keeps the old baseline: the next check
-    # sees the same change and tries again.
-    new_hash = digest if (fired or not hit) else (last_hash or digest)
-    await asyncio.to_thread(
-        db.execute,
-        """UPDATE task_watches SET last_check_at=?, last_exit=?, last_output=?, last_error='', fail_streak=0,
-               last_hash=?, next_check_at=?, checking_at=NULL""" + (", last_fired_at=?" if fired else "") +
-        " WHERE schedule_id=?",
-        (iso_utc(now), result.get("exit"), clip_output(result.get("out")), new_hash,
-         iso_utc(now + timedelta(seconds=every)), *((iso_utc(now),) if fired else ()), sid),
-    )
-    if int(watch.get("fail_streak") or 0) >= FAIL_ALERT:
-        await asyncio.to_thread(
-            db.execute,
-            """UPDATE chat_schedules SET last_status='', last_error='', updated_at=?
-               WHERE id=? AND last_status='failed' AND last_error LIKE ?""",
-            (db.now(), sid, CHECK_FAILING + "%"),
-        )
-    return {"hit": hit, "fired": fired, "error": ""}
+    hit = fired = capped = False
+    result = {**(result or {}), "error": error, "manual": not fire}
+    if not error:
+        hit, event, digest = evaluate(watch, watch["last_hash"], result)
+        result.update(hit=hit, digest=digest)
+        last = parse_iso_utc(watch.get("last_fired_at") or "")
+        cooling = last is not None and (utcnow() - last).total_seconds() < watch["cooldown_seconds"]
+        if fire and hit and not cooling:
+            current = await asyncio.to_thread(schedules.get_schedule, user_id, sid)
+            if current and schedules.same_config(item, current):
+                capped = await asyncio.to_thread(_fires_last_day, sid) >= DAY_FIRE_CAP
+                if not capped:
+                    fired = await schedules.fire_event(item, event, host_alias=host["alias"], probe_result=result)
+    alert = await asyncio.to_thread(_store, item, result, fired, capped)
+    if alert:
+        _notify(user_id, item.get("name") or "", alert)
+    return {"hit": hit, "fired": fired, "error": error}
 
 
 def recover() -> None:
@@ -298,55 +359,65 @@ def recover() -> None:
     db.execute("UPDATE task_watches SET checking_at=NULL WHERE checking_at IS NOT NULL")
 
 
-def _claim(limit: int) -> list[dict]:
+def _claim_one(uid, sid, *, manual=False, expected=None):
     from . import schedules
 
-    now = utcnow()
-    stale = iso_utc(now - timedelta(seconds=CLAIM_STALE_S))
-    claimed = []
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        rows = conn.execute(
-            """SELECT w.schedule_id, w.user_id FROM task_watches w
-               JOIN chat_schedules s ON s.id=w.schedule_id
-               WHERE s.enabled=1 AND s.paused=0 AND s.recur_kind='watch'
-                 AND w.next_check_at IS NOT NULL AND w.next_check_at <= ?
-                 AND (w.checking_at IS NULL OR w.checking_at < ?)
-               ORDER BY w.next_check_at LIMIT 32""" + db.for_update(conn),
-            (iso_utc(now), stale),
-        ).fetchall()
-        for row in rows:
-            if len(claimed) >= limit:
-                break
-            uid = int(row["user_id"])
-            if _running.get(uid, 0) + sum(1 for c in claimed if c[1] == uid) >= USER_CHECKS:
-                continue
-            conn.execute("UPDATE task_watches SET checking_at=? WHERE schedule_id=?", (iso_utc(now), row["schedule_id"]))
-            claimed.append((int(row["schedule_id"]), uid))
+        # Take the schedule lock first, like PATCH and run admission. Read the
+        # snapshot only after both locks, so the claim belongs to this spec.
+        current = schedules._lock_schedule(conn, uid, sid)
+        if not current or not current["watch"] or (expected and not schedules.same_config(expected, current)):
+            return None
+        now = utcnow()
+        checking = parse_iso_utc(current["watch"]["checking_at"] or "")
+        if checking and checking >= now - timedelta(seconds=CLAIM_STALE_S):
+            return None
+        item = schedules.get_schedule(uid, sid, conn=conn)
+        watch = item["watch"]
+        if not manual and (not item["enabled"] or item["paused"] or (item["ends_at"] and item["ends_at"] < iso_utc(now))):
+            return None
+        if not expected and (not watch["next_check_at"] or watch["next_check_at"] > iso_utc(now)):
+            return None
+        token = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
+        conn.execute("UPDATE task_watches SET checking_at=? WHERE schedule_id=?", (token, sid))
+        item["_claim"] = token
+        return item
+
+
+def _claim(limit: int) -> list[dict]:
+    now = utcnow()
+    rows = db.fetchall(
+        """SELECT w.schedule_id, w.user_id FROM task_watches w
+           JOIN chat_schedules s ON s.id=w.schedule_id
+           WHERE s.enabled=1 AND s.paused=0 AND s.recur_kind='watch'
+             AND w.next_check_at IS NOT NULL AND w.next_check_at <= ?
+             AND (w.checking_at IS NULL OR w.checking_at < ?)
+           ORDER BY w.next_check_at LIMIT 32""",
+        (iso_utc(now), iso_utc(now - timedelta(seconds=CLAIM_STALE_S))),
+    )
     items = []
-    for sid, uid in claimed:
-        item = schedules.get_schedule(uid, sid)
-        if item and item.get("watch"):
+    for row in rows:
+        if len(items) >= limit:
+            break
+        uid = int(row["user_id"])
+        if _running.get(uid, 0) + sum(1 for c in items if c["user_id"] == uid) >= USER_CHECKS:
+            continue
+        item = _claim_one(uid, row["schedule_id"])
+        if item:
             items.append(item)
-        else:
-            db.execute("UPDATE task_watches SET checking_at=NULL WHERE schedule_id=?", (sid,))
     return items
 
 
 async def _run(item: dict) -> None:
-    uid = item["user_id"]
-    _running[uid] = _running.get(uid, 0) + 1
+    from .schedules import ScheduleError
+
     try:
         await check(item)
+    except ScheduleError as exc:
+        logger.info("Watch %s check skipped: %s", item.get("id"), exc.detail)
     except Exception:
         logger.exception("Watch %s check failed", item.get("id"))
-        await asyncio.to_thread(
-            db.execute, "UPDATE task_watches SET checking_at=NULL, next_check_at=? WHERE schedule_id=?",
-            (iso_utc(utcnow() + timedelta(seconds=EVERY_MIN)), item["id"]))
-    finally:
-        _running[uid] -= 1
-        if not _running[uid]:
-            _running.pop(uid, None)
 
 
 async def tick() -> None:

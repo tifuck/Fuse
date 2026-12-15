@@ -194,7 +194,8 @@ async def schedules_preview(request: Request):
 
 
 def _preview(user_id: int, raw: dict):
-    item = schedules._normalize(user_id, raw)
+    existing = schedules.get_schedule(user_id, raw["id"]) if raw.get("id") else None
+    item = schedules._normalize(user_id, raw, existing=existing)
     return item, schedules.preview_fires(item)
 
 
@@ -209,8 +210,13 @@ async def schedules_check(request: Request, token: str):
     item = await asyncio.to_thread(schedules.get_schedule, user["id"], token)
     if item is None or not item.get("watch"):
         return _fail(schedules.ScheduleError("watch task not found", 404))
-    result = await task_watches.check(item, fire=False)
-    fresh = await asyncio.to_thread(schedules.get_schedule, user["id"], item["public_id"]) or item
+    try:
+        result = await task_watches.check(item, fire=False)
+    except schedules.ScheduleError as exc:
+        return _fail(exc)
+    fresh = await asyncio.to_thread(schedules.get_schedule, user["id"], item["public_id"])
+    if not fresh or not schedules.same_config(item, fresh):
+        return _fail(schedules.ScheduleError("watch changed", 409))
     data = schedules.public(fresh)
     return JSONResponse({"watch": data["watch"], "hit": result["hit"], "error": result["error"]},
                         headers={"Cache-Control": "no-store"})
