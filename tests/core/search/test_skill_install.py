@@ -122,12 +122,23 @@ def test_a_truncated_tree_falls_back_to_the_contents_api(github):
     raw = "https://raw.githubusercontent.com/o/r/main/skills/wanted/SKILL.md"
     github.on(ZIPBALL, httpx.Response(404))
     github.on(REPO + "/git/trees/main", httpx.Response(200, json={"truncated": True}))
-    github.on(REPO + "/contents/skills/wanted/SKILL.md", httpx.Response(200, json={"download_url": raw}))
+    folder = REPO + "/contents/skills/wanted"
+    script = "https://raw.githubusercontent.com/o/r/main/skills/wanted/scripts/run.py"
+    entry = {"name": "SKILL.md", "type": "file", "path": "skills/wanted/SKILL.md",
+             "size": len(md("wanted")), "download_url": raw}
+    github.on(folder + "/SKILL.md?ref=main", httpx.Response(200, json=entry))
+    github.on(folder + "?ref=main", httpx.Response(200, json=[
+        entry, {"name": "scripts", "path": "skills/wanted/scripts", "type": "dir"},
+    ]))
+    github.on(folder + "/scripts?ref=main", httpx.Response(200, json=[
+        {"name": "run.py", "path": "skills/wanted/scripts/run.py", "type": "file", "size": 7, "download_url": script},
+    ]))
     github.on(raw, httpx.Response(200, content=md("wanted")))
+    github.on(script, httpx.Response(200, content=b"print()"))
 
-    assert run(fetch_github_skill("o/r", "wanted", user_id=1)) == {"SKILL.md": md("wanted")}
+    assert run(fetch_github_skill("o/r", "wanted", user_id=1)) == {"SKILL.md": md("wanted"), "scripts/run.py": b"print()"}
     assert github.urls() == [REPO, ZIPBALL, REPO + "/git/trees/main?recursive=1",
-                             REPO + "/contents/skills/wanted/SKILL.md?ref=main", raw]
+                             folder + "/SKILL.md?ref=main", folder + "?ref=main", folder + "/scripts?ref=main", raw, script]
 
 
 def test_the_contents_fallback_refuses_a_root_skill_of_another_name(github):
@@ -135,10 +146,13 @@ def test_the_contents_fallback_refuses_a_root_skill_of_another_name(github):
     github.on(ZIPBALL, httpx.Response(404))
     github.on(REPO + "/git/trees/main", httpx.Response(200, json={"truncated": True}))
     github.on(REPO + "/contents/", lambda _r: httpx.Response(404))
-    github.on(REPO + "/contents/SKILL.md", httpx.Response(200, json={"download_url": raw}))
+    entry = {"name": "SKILL.md", "type": "file", "path": "SKILL.md", "size": len(md("rootskill")), "download_url": raw}
+    github.on(REPO + "/contents/SKILL.md", httpx.Response(200, json=entry))
+    github.on(REPO + "/contents?ref=main", httpx.Response(200, json=[entry]))
     github.on(raw, httpx.Response(200, content=md("rootskill")))
-    with pytest.raises(SkillError):
+    with pytest.raises(SkillError, match="Could not find SKILL.md"):
         run(fetch_github_skill("o/r", "wanted", user_id=1))
+    assert github.urls()[-1] == raw
 
 
 # -- skills.sh ----------------------------------------------------------------
