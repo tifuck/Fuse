@@ -20,14 +20,14 @@ func (m *fuseSvc) Execute(args []string, r <-chan svc.ChangeRequest, changes cha
 		return false, 1
 	}
 	stop := make(chan struct{})
-	go runAll(cfg, stop)
+	wait := startAll(cfg, stop)
+	defer func() { close(stop); wait() }()
 	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for c := range r {
 		switch c.Cmd {
 		case svc.Interrogate:
 			changes <- c.CurrentStatus
 		case svc.Stop, svc.Shutdown:
-			close(stop)
 			changes <- svc.Status{State: svc.StopPending}
 			return false, 0
 		}

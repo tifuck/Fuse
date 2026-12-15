@@ -133,6 +133,32 @@ func TestTransferAbortIsPerSession(t *testing.T) {
 	}
 }
 
+func TestUpdateWaitsForOpenTransferBetweenJobs(t *testing.T) {
+	s := &session{jobs: newJobHub()}
+	addSession(s)
+	defer removeSession(s)
+	defer xferAbortAll(s)
+	open := map[string]any{"transfer": xferID, "action": "open", "path": filepath.Join(t.TempDir(), "file"), "size": 1}
+	if _, err := writeBinary(s, xferEpoch(s), open); err != nil {
+		t.Fatal(err)
+	}
+	if allIdleForUpdate() {
+		t.Fatal("open transfer counted idle")
+	}
+	if _, ok := reserveAllUpdateAdmission(); ok {
+		t.Fatal("admission granted between chunks")
+	}
+	xferAbortAll(s)
+	if !allIdleForUpdate() {
+		t.Fatal("aborted transfer still holds update")
+	}
+	release, ok := reserveAllUpdateAdmission()
+	if !ok {
+		t.Fatal("refused after abort")
+	}
+	release()
+}
+
 // Update admission covers every session: one busy session refuses it and
 // the others are released again.
 func TestUpdateAdmissionCoversAllSessions(t *testing.T) {
