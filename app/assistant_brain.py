@@ -364,10 +364,8 @@ async def _refresh_brief(user_id: int, fp: str, source: str, known: set[str]) ->
     except Exception:
         logger.warning("Assistant brief for user %s failed", user_id, exc_info=True)
         text = ""
-    old = _briefs.get(user_id) or {}
     if not text:
-        # The old text stands for this board; its next change tries again.
-        _briefs[user_id] = {"fingerprint": fp, "text": old.get("text"), "generated_at": old.get("generated_at")}
+        # Keep the last successful fingerprint so the next GET can retry.
         return
     _briefs[user_id] = {"fingerprint": fp, "text": text, "generated_at": db.now()}
     try:

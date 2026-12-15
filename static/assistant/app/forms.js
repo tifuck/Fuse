@@ -21,8 +21,9 @@ function toggle(name, title, line, on, warn) {
 
 export function quietField(quiet) {
   const q = quiet || { from: "23:00", to: "07:00" };
-  return '<div class="as-quietbox">' + toggle("quiet", "Quiet hours", "Nothing pings you then; it waits for your next brief.", Boolean(quiet)) +
-    '<div class="as-quiet"' + (quiet ? "" : " hidden") + '><label><span>From</span><input type="time" name="quiet-from" value="' + esc(q.from) + '" required></label>' +
+  const zone = quiet?.timezone || window.fuseTime.zone();
+  return '<div class="as-quietbox">' + toggle("quiet", "Quiet hours", "Mute push notifications during these hours (" + zone + ").", Boolean(quiet)) +
+    '<div class="as-quiet" data-zone="' + esc(zone) + '"' + (quiet ? "" : " hidden") + '><label><span>From</span><input type="time" name="quiet-from" value="' + esc(q.from) + '" required></label>' +
     '<label><span>To</span><input type="time" name="quiet-to" value="' + esc(q.to) + '" required></label></div></div>';
 }
 
@@ -41,9 +42,10 @@ export function readSettings(scope) {
   if (quiet) {
     const from = scope.querySelector('input[name="quiet-from"]').value;
     const to = scope.querySelector('input[name="quiet-to"]').value;
-    scope.querySelector(".as-quiet").hidden = !quiet.checked;
+    const times = scope.querySelector(".as-quiet");
+    times.hidden = !quiet.checked;
     if (!quiet.checked) out.quiet = null;
-    else if (/^\d\d:\d\d$/.test(from) && /^\d\d:\d\d$/.test(to)) out.quiet = { from, to };
+    else if (/^\d\d:\d\d$/.test(from) && /^\d\d:\d\d$/.test(to)) out.quiet = { from, to, timezone: times.dataset.zone };
   }
   const features = {};
   for (const f of FEATURES) {

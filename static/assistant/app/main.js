@@ -319,17 +319,23 @@ function scheduleBoard(ms = 1200) {
 }
 
 let briefEpoch = 0;
-async function loadBrief() {
+async function loadBrief(retry = true) {
   const epoch = ++briefEpoch;
   try {
     const data = await api("/assistant/brief");
     if (epoch !== briefEpoch) return;
-    app.brief = { ...data, loaded: true, since: Date.now() };
+    app.brief = { ...data, loaded: true, since: app.brief.since };
     if (data.pending && !data.text) setTimeout(paint, BRIEF_WAIT_MS + 50);
+    // A failed write sends no event. Recheck once after the server's 30 s timeout.
+    if (data.pending) setTimeout(() => {
+      if (epoch !== briefEpoch) return;
+      if (retry) return loadBrief(false);
+      app.brief.pending = false;
+      paint();
+    }, 35000);
   } catch (_) {
     if (epoch !== briefEpoch) return;
-    // stub: until the brain serves GET /assistant/brief, the board writes it.
-    app.brief = { text: null, pending: false, loaded: true, since: Date.now() };
+    app.brief = { ...app.brief, pending: false, loaded: true };
   }
   paint();
   markSeen();
@@ -338,7 +344,7 @@ async function loadBrief() {
 let seenFor = null;
 function markSeen() {
   const fp = app.brief.fingerprint;
-  if (!fp || seenFor === fp || document.visibilityState !== "visible") return;
+  if (!fp || app.brief.pending || seenFor === fp || document.visibilityState !== "visible") return;
   seenFor = fp;
   setTimeout(() => api("/assistant/seen", { method: "POST", body: { fingerprint: fp } }).catch(() => {}), 1500);
 }
@@ -527,10 +533,12 @@ async function fill(item, text, btn) {
   if (scope) scope.classList.add("is-busy");
   buzz(8);
   try {
-    await api("/chat/drafts", { method: "PUT", body: { key: item.public_id, text, origin: "assistant" } });
+    await api("/chat/drafts", { method: "PUT", body: { key: item.public_id, text, origin: "assistant", if_empty: true } });
     location.assign(chatUrl(item.public_id));
   } catch (error) {
-    toast(error.message);
+    if (error.status === 409) {
+      toast("Your saved draft was kept.", { label: "Open chat", run: () => location.assign(chatUrl(item.public_id)) });
+    } else toast(error.message);
   } finally {
     inFlight.delete(flightKey);
     if (btn) btn.disabled = false;

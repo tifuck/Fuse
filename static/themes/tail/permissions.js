@@ -13,11 +13,16 @@ function taskCardHtml(perm, msg) {
     const status = perm.status || "pending";
     const row = (label, value, mono) => value ? `<dt>${label}</dt><dd${mono ? ' class="mono"' : ""}>${esc(value)}</dd>` : "";
     const check = perm.watch_command ? (perm.watch_host ? `${perm.watch_host}: ` : "") + perm.watch_command : "";
-    const rows = row("When", perm.when) + row("Check", check, true) + row("Fires on", perm.watch_rule)
-      + row("Runs in", perm.target) + row("Model", perm.model, true)
+    const cooldown = Number.isInteger(perm.watch_cooldown) && perm.watch_cooldown > 0
+      ? (perm.watch_cooldown % 60 ? perm.watch_cooldown + " s" : perm.watch_cooldown / 60 + " min") : "";
+    const coding = typeof perm.allow_coding === "boolean" ? (perm.allow_coding ? "Allowed" : "Off") : "";
+    const complete = coding && (!check || (perm.watch_cwd && cooldown));
+    const rows = row("When", perm.when) + row("Check", check, true) + row("Directory", perm.watch_cwd, true)
+      + row("Fires on", perm.watch_rule) + row("Cooldown", cooldown)
+      + row("Runs in", perm.target) + row("Coding", coding) + row("Model", perm.model, true)
       + row("Next", (perm.next_fires || []).map(fireLabel).join(", ")) + row("Prompt", perm.prompt);
     const foot = status === "pending"
-      ? `<div class="chat-perm-actions"><button type="button" class="btn sm ghost" data-perm-reject>Discard</button><button type="button" class="btn sm" data-perm-save>Confirm</button></div>`
+      ? `<div class="chat-perm-actions"><button type="button" class="btn sm ghost" data-perm-reject>Discard</button>${complete ? '<button type="button" class="btn sm" data-perm-save>Confirm</button>' : '<span>Incomplete draft. Ask for a new one.</span>'}</div>`
       : status === "saved" ? `<p class="chat-skill-scope"><a href="/tasks">Open Tasks</a></p>`
       : status === "error" && perm.error ? `<p class="usage-sub">${esc(perm.error)}</p>` : "";
     return `<div class="chat-perm chat-skill-card chat-task-card is-${esc(status)}" data-perm-id="${esc(perm.id)}" data-perm-kind="task_save" data-msg="${esc(msg.id || "")}">
