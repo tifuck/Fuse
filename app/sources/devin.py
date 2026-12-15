@@ -26,7 +26,7 @@ from ..providers import creds
 from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
-from ..proxy import UsageStream
+from ..proxy import UsageStream, interrupted_usage, transport_phase
 from .base import ChatResult
 from . import devin_proto as proto
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
@@ -651,17 +651,19 @@ class DevinSource:
                         note_failure(cred["id"], cooldown_seconds=900, affinity_safe=False, limit=True)
                     else:
                         note_failure(cred["id"], cooldown_seconds=60, limit=True)
-                    attempts.append({"credential_id": cred["id"], "status": 429, "usage": result.usage or {}})
-                    continue
-                if (result.usage or {}).get("failure_phase") == "response_received":
+                phase = (result.usage or {}).get("failure_phase")
+                if phase in ("request_sent", "response_received"):
                     last.attempts = attempts
                     return last
+                if result.status == 429:
+                    attempts.append({"credential_id": cred["id"], "status": 429, "usage": result.usage or {}})
+                    continue
                 if result.status == 502 and "quota" in _error_text(result.body).lower():
                     # Same daily-window cooldown the stream path applies.
                     note_failure(cred["id"], cooldown_seconds=900, affinity_safe=False, limit=True)
                     attempts.append({"credential_id": cred["id"], "status": 502, "usage": result.usage or {}})
                     continue
-                if result.status >= 500 and failover.server_error(cred["id"], result.status, 15):
+                if result.status >= 500 and failover.server_error(cred["id"], result.status, 15, phase=phase):
                     attempts.append({"credential_id": cred["id"], "status": result.status, "usage": result.usage or {}})
                     continue
                 if result.status == 200:
@@ -704,12 +706,13 @@ class DevinSource:
         try:
             req_http = client.build_request("POST", url, content=frame, headers=_headers(streaming=True))
             resp = await client.send(req_http, stream=True)
-        except httpx.TimeoutException:
-            return ChatResult(status=504, body={"error": {"message": "Devin timed out"}}, credential_id=cred["id"], model=model)
         except httpx.TransportError as exc:
+            timeout = isinstance(exc, httpx.TimeoutException)
+            message = "Devin timed out" if timeout else f"Devin transport failure ({type(exc).__name__})"
             return ChatResult(
-                status=502,
-                body={"error": {"message": f"Devin transport failure ({type(exc).__name__})"}},
+                status=504 if timeout else 502,
+                body={"error": {"message": message}},
+                usage={"failure_phase": transport_phase(exc)},
                 credential_id=cred["id"],
                 model=model,
             )
@@ -744,14 +747,14 @@ class DevinSource:
             result.attempts = attempts
             return result
         try:
-            obj, usage, trailer_error = await _collect_completion(resp, model, model_uid)
+            obj, usage, trailer_error = await _collect_completion(resp, model, model_uid, collected)
         except (httpx.HTTPError, OSError, EOFError, ValueError) as exc:
             # After a 200 upstream may already have run the generation: report
             # it on this credential and do not resubmit it elsewhere.
             return ChatResult(
                 status=504 if isinstance(exc, httpx.TimeoutException) else 502,
                 body={"error": {"message": f"Devin response failed mid-read ({type(exc).__name__})"}},
-                usage={"failure_phase": "response_received"},
+                usage=interrupted_usage(collected),
                 credential_id=cred["id"],
                 model=model,
             )
@@ -762,6 +765,7 @@ class DevinSource:
             return ChatResult(
                 status=error.get("code") or 502,
                 body={"error": error},
+                usage=usage,
                 credential_id=cred["id"],
                 model=model,
             )

@@ -27,7 +27,7 @@ from .. import accounts, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
-from ..proxy import UsageStream
+from ..proxy import UsageStream, transport_phase
 from .base import ChatResult
 from .pool_pick import (
     CHATGPT_FREE_PLANS,
@@ -928,35 +928,8 @@ class ChatGPTSource:
             stream_reserved = False
             try:
                 reserve(cred["id"])
-                try:
-                    resp = await self._post(token, account_id, for_account(payload, cred, user_id), client,
-                                            _turn_state(cred["id"], turn_key))
-                except httpx.TimeoutException as exc:
-                    last = ChatResult(
-                        status=504,
-                        body={"error": {"message": f"upstream timeout ({type(exc).__name__})"}},
-                        credential_id=cred["id"],
-                        model=model,
-                    )
-                    # A connect/pool timeout sent nothing: another account may serve it.
-                    sent = not isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout))
-                    if failover.server_error(cred["id"], 504, 30, phase="" if sent else "pre_generation"):
-                        attempts.append({"credential_id": cred["id"], "status": 504, "usage": {}})
-                        continue
-                    last.attempts = attempts
-                    return last
-                except httpx.TransportError as exc:
-                    last = ChatResult(
-                        status=502,
-                        body={"error": {"message": f"upstream transport failure ({type(exc).__name__})"}},
-                        credential_id=cred["id"],
-                        model=model,
-                    )
-                    if failover.server_error(cred["id"], 502, 30):
-                        attempts.append({"credential_id": cred["id"], "status": 502, "usage": {}})
-                        continue
-                    last.attempts = attempts
-                    return last
+                resp = await self._post(token, account_id, for_account(payload, cred, user_id), client,
+                                        _turn_state(cred["id"], turn_key))
                 if resp.status_code == 401:
                     await resp.aclose()
                     if await refresh_one(cred):
@@ -1047,21 +1020,10 @@ class ChatGPTSource:
                     return result
                 obj = await _aggregate(resp, model, account=cred["id"])
                 if isinstance(obj.get("error"), dict):
-                    partial_usage = obj.pop("_fuse_usage", {}) if isinstance(obj, dict) else {}
-                    if partial_usage:
-                        partial_usage["usage_status"] = "partial"
-                    last = ChatResult(
-                        status=400 if obj["error"].get("code") == 400 else 502,
-                        body=obj,
-                        usage=partial_usage,
-                        credential_id=cred["id"],
-                        model=model,
-                    )
-                    if last.status == 502 and failover.server_error(cred["id"], 502, 60):
-                        attempts.append({"credential_id": cred["id"], "status": 502, "usage": partial_usage})
-                        continue
-                    last.attempts = attempts
-                    return last
+                    # A 200 stream can have generated (and billed) before it broke.
+                    usage = obj.pop("_fuse_usage")
+                    return ChatResult(status=obj["error"]["code"], body=obj, usage=usage,
+                                      credential_id=cred["id"], model=model, attempts=attempts)
                 failover.served()
                 usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
                 await asyncio.to_thread(bind, "chatgpt", session_id, cred["id"])
@@ -1072,17 +1034,13 @@ class ChatGPTSource:
                 if resp is not None:
                     await resp.aclose()
                 failed = 504 if isinstance(exc, httpx.TimeoutException) else 502
-                last = ChatResult(
-                    status=failed,
-                    body={"error": {"message": f"upstream request failed ({type(exc).__name__})"}},
-                    credential_id=cred["id"],
-                    model=model,
-                )
-                if failover.server_error(cred["id"], failed, 30):
+                reason = "upstream timeout" if failed == 504 else "upstream transport failure"
+                phase = "response_received" if resp is not None and resp.status_code == 200 else transport_phase(exc)
+                if (wants_stream or phase == "pre_generation") and failover.server_error(cred["id"], failed, 30, phase=phase):
                     attempts.append({"credential_id": cred["id"], "status": failed, "usage": {}})
                     continue
-                last.attempts = attempts
-                return last
+                return ChatResult(status=failed, body={"error": {"message": f"{reason} ({type(exc).__name__})"}},
+                                  usage={"failure_phase": phase}, credential_id=cred["id"], model=model, attempts=attempts)
             except Exception:
                 # A local failure (encoding, translation bug) would repeat on
                 # every account. Do not cool accounts or fail over; surface it.

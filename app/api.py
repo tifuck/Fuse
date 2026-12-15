@@ -3,7 +3,6 @@ import base64
 import binascii
 import collections
 import contextlib
-import inspect
 import json
 import logging
 import math
@@ -21,7 +20,9 @@ from .config import settings
 from .database_errors import is_lock_conflict
 from .mysql_compat import PoolExhausted
 from .providers.access import Access
-from .proxy import STREAM_STALLED, UPSTREAM_STREAM_ERRORS, merge_usage, scrub_secrets, usage_from_obj
+from .proxy import (
+    STREAM_STALLED, UPSTREAM_STREAM_ERRORS, UsageStream, completion_error, merge_usage, scrub_secrets, usage_from_obj,
+)
 from .security import client_ip, limiter
 from .sources import (
     POOL_TYPES,
@@ -399,6 +400,7 @@ async def _tap(
     provider: str = "",
     requested_model: str = "",
     source_name: str = "",
+    round_state: dict | None = None,
 ):
     usage = {}
     buf = b""
@@ -432,7 +434,7 @@ async def _tap(
         # delta frame must not zero what an earlier usage frame reported.
         if isinstance(obj.get("usage"), dict) and obj["usage"]:
             usage = merge_usage(usage, usage_from_obj(obj, reasoning_separate=(provider == "grok")))
-        if obj.get("error"):
+        if completion_error(obj):
             request_status = "failed"
             saw_error = True
             # Inline errors get the same scrub as non-stream error bodies.
@@ -488,7 +490,7 @@ async def _tap(
         # Client disconnected mid-stream. The provider may still have consumed
         # quota; record whatever usage we saw as a cancelled request instead of
         # a silent zero-token success. A read abandoned on a stall failed.
-        request_status = "failed" if exc.args[:1] == (STREAM_STALLED,) else "cancelled"
+        request_status = "failed" if saw_error or exc.args[:1] == (STREAM_STALLED,) else "cancelled"
         raise
     except GeneratorExit:
         # Closed by its consumer: after [DONE] that is a normal end, after an
@@ -527,20 +529,33 @@ async def _tap(
             yield f"data: {json.dumps(error, separators=(',', ':'))}\n\n".encode()
             yield b"data: [DONE]\n\n"
     finally:
-        if request_status == "success" and not saw_done:
+        if (request_status == "success" and not saw_done) or (round_state and round_state.get("failed")):
             # A stream that never reached [DONE] was truncated or errored
             # inline; it is not a successful request even at HTTP 200.
             request_status = "failed"
-        await _settle_tap(stream, usage, request_status, user_id, source_id, cred_id, model,
-                          key_id=key_id, provider=provider, requested_model=requested_model, source_name=source_name)
+        usage = await _settle_tap(stream, usage, request_status, user_id, source_id, cred_id, model,
+                                  key_id=key_id, provider=provider, requested_model=requested_model, source_name=source_name)
+        if round_state is not None:
+            round_state["usage"] = usage
 
 
 async def _settle_tap(stream, usage: dict, request_status: str, user_id: int, source_id: int, cred_id, model: str, *,
-                      key_id=None, provider: str = "", requested_model: str = "", source_name: str = "") -> None:
-    """Record a /v1 stream's usage row and close its upstream."""
+                      key_id=None, provider: str = "", requested_model: str = "", source_name: str = "") -> dict:
+    """Close first: translators publish partial usage in their finally blocks."""
+    close = getattr(stream, "aclose", None)
+    if close:
+        try:
+            # After a client disconnect the enclosing anyio scope is
+            # cancelled and every further await would be re-cancelled,
+            # skipping the upstream close. Shield it, bounded.
+            with anyio.move_on_after(_CLOSE_SECONDS, shield=True):
+                await close()
+        except Exception:
+            logger.warning("Could not close upstream stream", exc_info=True)
     extra = getattr(stream, "usage", None)
     usage = merge_usage(usage, extra if isinstance(extra, dict) else None)
-    usage.pop("stream_status", None)
+    if usage.pop("stream_status", None) == "failed" and request_status == "success":
+        request_status = "failed"
     usage.pop("provider_name", None)
     if not usage:
         # No usage frame anywhere: record the explicit unknown/zero shape.
@@ -549,7 +564,9 @@ async def _settle_tap(stream, usage: dict, request_status: str, user_id: int, so
     # known even if framing truncated); without one it is unknown.
     if usage and not any(v for k, v in usage.items() if k.endswith("tokens") and v):
         usage["usage_status"] = "unknown"
-    elif usage:
+    elif isinstance(extra, dict) and extra.get("usage_status") == "partial":
+        usage["usage_status"] = "partial"
+    else:
         usage.setdefault("usage_status", "complete")
     record = (user_id, source_id, cred_id, model, usage)
     options = {"key_id": key_id, "provider": provider, "requested_model": requested_model,
@@ -563,16 +580,7 @@ async def _settle_tap(stream, usage: dict, request_status: str, user_id: int, so
     except RuntimeError:
         # No executor (loop shutting down): write inline rather than lose it.
         _safe_record_usage(*record, **options)
-    close = getattr(stream, "aclose", None)
-    if close:
-        try:
-            # After a client disconnect the enclosing anyio scope is
-            # cancelled and every further await would be re-cancelled,
-            # skipping the upstream close. Shield it, bounded.
-            with anyio.move_on_after(_CLOSE_SECONDS, shield=True):
-                await close()
-        except Exception:
-            logger.warning("Could not close upstream stream", exc_info=True)
+    return usage
 
 
 class _TapResponse(StreamingResponse):
@@ -582,8 +590,7 @@ class _TapResponse(StreamingResponse):
     `settle_unstarted` does that work instead. `on_close` runs either way."""
 
     def __init__(self, tap, settle_unstarted, **kwargs):
-        super().__init__(tap, **kwargs)
-        self._settle_unstarted = settle_unstarted
+        super().__init__(UsageStream(tap, {}, cleanup=(settle_unstarted,)), **kwargs)
         self.on_close: list = []
 
     async def __call__(self, scope, receive, send):
@@ -592,10 +599,7 @@ class _TapResponse(StreamingResponse):
         finally:
             with anyio.CancelScope(shield=True):
                 try:
-                    if inspect.getasyncgenstate(self.body_iterator) == inspect.AGEN_CREATED:
-                        await self._settle_unstarted()
-                    else:
-                        await self.body_iterator.aclose()
+                    await self.body_iterator.aclose()
                 finally:
                     for close in self.on_close:
                         close()
@@ -845,6 +849,12 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
                                                             user_id=user["id"], snapshot=images)
         if prepared is not None:
             await prepared()
+    if result.status == 200 and result.stream is None and isinstance(result.body, dict):
+        error = completion_error(result.body)
+        if error:
+            if not result.usage:
+                result.usage = usage_from_obj(result.body, reasoning_separate=(src.type_id == "grok"))
+            result.status, result.body = 502, error
     if result.status != 200:
         raw = result.body
         result.body, info = provider_errors.annotate(src.type_id, result.status, result.body, result.response_headers)
