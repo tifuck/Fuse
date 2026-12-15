@@ -24,7 +24,9 @@ logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 CONCURRENCY = 3
 LEASE_SECONDS = 90
-SETTLE_RECHECK_SECONDS = 2
+# Terminal events make pending work due immediately. This is the fallback for
+# missed events and receipts that settle work without another terminal event.
+SETTLE_RECHECK_SECONDS = 30
 # After the session goes idle, wait this long with no new activity before
 # spending a model call, so a quick follow-up doesn't discard the generation.
 IDLE_SECONDS = 30
@@ -298,33 +300,41 @@ def request_manual(user_id: int, thread_id: int):
     kick()
 
 
+def _claim_messages(conn, job) -> list[dict]:
+    row = conn.execute("SELECT messages FROM chat_threads WHERE id=? AND user_id=?",
+                       (job["thread_id"], job["user_id"])).fetchone()
+    return chats.parse_messages(row["messages"])
+
+
 def claim(job_id: int):
-    token = uuid4().hex
     locator = db.fetchone("SELECT thread_id FROM chat_recaps WHERE id=?", (job_id,))
     if locator is None:
         return None
     with db.tx() as conn:
-        conn.execute("UPDATE chat_threads SET recap_epoch=recap_epoch WHERE id=?", (locator["thread_id"],))
-        job = conn.execute("SELECT * FROM chat_recaps WHERE id=?", (job_id,)).fetchone()
+        # Thread first, then the recap by primary key. A command can finish
+        # without locking the thread: don't overwrite its wake with our fallback.
+        # Run reads stay snapshots (supervisor lock order is run->thread).
+        row = conn.execute("SELECT user_id,recap_epoch,model FROM chat_threads WHERE id=?" + db.for_update(conn),
+                           (locator["thread_id"],)).fetchone()
+        job = conn.execute("SELECT * FROM chat_recaps WHERE id=?" + db.for_update(conn), (job_id,)).fetchone()
         if job is None or job["state"] not in ("pending", "generating") or job["next_at"] > db.now() or job["attempts"] >= MAX_ATTEMPTS:
             return None
-        # Lock only the thread first. Run reads here intentionally do not use
-        # BEGIN IMMEDIATE's run-row locking (supervisor lock order is run->thread).
-        row = conn.execute("SELECT recap_epoch,messages,model FROM chat_threads WHERE id=? AND user_id=?",
-                           (job["thread_id"], job["user_id"])).fetchone()
-        if row is None or row["recap_epoch"] != job["epoch"]:
+        if row is None or row["user_id"] != job["user_id"] or row["recap_epoch"] != job["epoch"]:
             conn.execute("UPDATE chat_recaps SET state='stale' WHERE id=?", (job_id,))
             return None
-        owner = conn.execute("SELECT * FROM users WHERE id=?", (job["user_id"],)).fetchone()
+        owner = conn.execute("SELECT id,chat_recaps,chat_suggestions FROM users WHERE id=?", (job["user_id"],)).fetchone()
         wants_recap = bool(owner and (job["manual"] or owner["chat_recaps"]))
         wants_next = bool(owner and owner["chat_suggestions"])
         if not wants_recap and not wants_next:
             conn.execute("UPDATE chat_recaps SET state='disabled',lease_token='' WHERE id=?", (job_id,))
             return None
         if not _settled(conn, job["user_id"], job["thread_id"]):
-            conn.execute("UPDATE chat_recaps SET quiet_since='',next_at=? WHERE id=?", (later(SETTLE_RECHECK_SECONDS), job_id))
+            # Expired leases must be pending again for terminal_activity to wake them.
+            conn.execute("UPDATE chat_recaps SET state='pending',lease_token='',quiet_since='',next_at=? WHERE id=?",
+                         (later(SETTLE_RECHECK_SECONDS), job_id))
             return None
-        messages = chats.parse_messages(row["messages"])
+        # Only suggestions need to inspect the reply before the idle window.
+        messages = _claim_messages(conn, job) if wants_next else None
         last = messages[-1] if messages and messages[-1].get("role") == "assistant" else None
         # A turn that ended on the agent's own question already has its next step
         # (app/chat_questions.py); one that failed with no reply has none to guess.
@@ -341,6 +351,8 @@ def claim(job_id: int):
             if quiet < IDLE_SECONDS:
                 conn.execute("UPDATE chat_recaps SET next_at=? WHERE id=?", (later(max(1, int(IDLE_SECONDS - quiet))), job_id))
                 return None
+        if messages is None:
+            messages = _claim_messages(conn, job)
         fingerprint = hashlib.sha256(chats.dump_messages(messages).encode()).hexdigest()
         messages = chat_store.settle_spawn_traces(conn, job["user_id"], messages)
         messages = chat_store.settle_command_traces(conn, job["user_id"], job["thread_id"], messages)
@@ -349,6 +361,7 @@ def claim(job_id: int):
         if not anchor or not source or not row["model"] or not (recap or wants_next):
             conn.execute("UPDATE chat_recaps SET state='skipped' WHERE id=?", (job_id,))
             return None
+        token = uuid4().hex
         cur = conn.execute("""UPDATE chat_recaps SET state='generating',lease_token=?,next_at=?,attempts=attempts+1,
                               anchor_id=?,fingerprint=?,model=?,updated_at=?
                               WHERE id=? AND state IN ('pending','generating') AND next_at<=? AND attempts<?""",
