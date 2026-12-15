@@ -5,6 +5,7 @@ boundary and is replaced by a counter handing out fake connections.
 """
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,6 +74,34 @@ def test_the_reaper_closes_idle_sessions_but_never_busy_ones(pool):
     assert not busy.closed and (1, 2) in pool  # a running command's channel
     assert not fresh.closed and (1, 3) in pool
     assert sftp_only.closed and (1, 4) not in pool  # the cached SFTP channel alone is not "in use"
+
+
+def test_a_shared_sftp_connection_is_only_idle_after_the_last_lease(pool, dials):
+    from app import workspace
+
+    conn = Conn(channels=["sftp"])
+    pool[(1, 5)] = {"conn": conn, "last": time.monotonic()}
+    exits = []
+
+    async def start():
+        return SimpleNamespace(exit=lambda: exits.append(True))
+
+    conn.start_sftp_client = start
+
+    async def body():
+        async with await workspace._sftp(1, 5):
+            with pytest.raises(asyncio.CancelledError):
+                async with await workspace._sftp(1, 5):
+                    raise asyncio.CancelledError
+            pool[(1, 5)]["last"] = stale()
+            await ssh_pool.reap_idle()
+            assert not conn.closed and not exits
+            assert await ssh_pool.connection(1, 5) is conn
+            pool[(1, 5)]["last"] = stale()
+        await ssh_pool.reap_idle()
+        assert conn.closed and not dials
+
+    asyncio.run(body())
 
 
 def test_a_busy_connection_past_the_idle_window_is_reused_not_replaced(pool, dials):

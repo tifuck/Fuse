@@ -251,12 +251,14 @@ class _SshSource:
             raise WorkspaceError(f"{self.leg.path} changed while it was being copied; nothing was kept")
 
     async def close(self) -> None:
-        if self.handle is not None:
-            with contextlib.suppress(Exception):
-                await self.handle.close()
-        if self.lease is not None:
-            with contextlib.suppress(Exception):
-                await self.lease.__aexit__(None, None, None)
+        try:
+            if self.handle is not None:
+                with contextlib.suppress(Exception):
+                    await self.handle.close()
+        finally:
+            if self.lease is not None:
+                with contextlib.suppress(Exception):
+                    await self.lease.__aexit__(None, None, None)
 
 
 class _AgentDest:
@@ -415,14 +417,16 @@ class _SshDest:
             if not ws._sftp_missing(exc):
                 raise ws._sftp_error(exc, path, "write") from exc
             now = None
-        if now is not None and not stat.S_ISREG(now.permissions or 0):
-            raise WorkspaceError(f"{path} changed into a directory or link during the copy; it was not replaced")
+        if (now is not None) != self.existed or ws._sftp_version(now) != ws._sftp_version(self.attrs):
+            raise WorkspaceError(f"{path} changed during the copy; it was not replaced")
         try:
-            await self.sftp.posix_rename(self.tmp, path)
+            if self.existed:
+                await self.sftp.posix_rename(self.tmp, path)
+            else:
+                # Standard SFTP rename, unlike posix_rename, refuses a new arrival.
+                await self.sftp.rename(self.tmp, path)
         except asyncssh.SFTPOpUnsupported:
-            if self.attrs is not None:
-                raise WorkspaceError("server does not support atomic replacement; original file preserved") from None
-            await self.sftp.rename(self.tmp, path)
+            raise WorkspaceError("server does not support atomic rename; destination unchanged") from None
         except Exception as exc:
             if ws._sftp_transport_error(exc):
                 raise
@@ -431,15 +435,17 @@ class _SshDest:
         await self._release()
 
     async def abort(self) -> None:
-        if self.handle is not None:
-            with contextlib.suppress(Exception):
-                await self.handle.close()
-            self.handle = None
-        if self.tmp and self.sftp is not None:
-            with contextlib.suppress(Exception):
-                await self.sftp.remove(self.tmp)
-            self.tmp = ""
-        await self._release()
+        try:
+            if self.handle is not None:
+                with contextlib.suppress(Exception):
+                    await self.handle.close()
+                self.handle = None
+            if self.tmp and self.sftp is not None:
+                with contextlib.suppress(Exception):
+                    await self.sftp.remove(self.tmp)
+                self.tmp = ""
+        finally:
+            await self._release()
 
     async def _release(self) -> None:
         lease, self.lease = self.lease, None
@@ -629,6 +635,9 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     reader = (_AgentSource if src.agent else _SshSource)(src, user_id)
     writers = [(_AgentDest if leg.agent else _SshDest)(leg, user_id) for leg in dests]
     errors: dict[int, str] = {}
+    committed: set[int] = set()
+    committing = False
+    timed_out = False
     digest = hashlib.sha256()
     copied = 0
     try:
@@ -638,17 +647,21 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
                 raise WorkspaceError(_too_big(src.path, size))
 
             async def each(fn, live):
-                results = await asyncio.gather(*(fn(w) for w in live), return_exceptions=True)
-                failed = []
-                for w, res in zip(live, results):
-                    if isinstance(res, asyncio.CancelledError):
-                        raise res
-                    if isinstance(res, BaseException):
-                        errors[id(w)] = res.detail if isinstance(res, WorkspaceError) else (
-                            ws._host_failure(res) or (str(res) or res.__class__.__name__, ""))[0]
-                        failed.append(w)
+                # Record each response as it arrives. The deadline may cancel gather
+                # while other hosts have already committed or reported errors.
+                async def one(w):
+                    try:
+                        await fn(w)
+                    except Exception as exc:
+                        errors[id(w)] = exc.detail if isinstance(exc, WorkspaceError) else (
+                            ws._host_failure(exc) or (str(exc) or exc.__class__.__name__, ""))[0]
+
+                results = await asyncio.gather(*(one(w) for w in live), return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
                 # Together and short: the healthy destinations wait meanwhile, under their connectors' idle limit.
-                await _abort_all(failed)
+                await _abort_all(w for w in live if id(w) in errors)
 
             def live() -> list:
                 return [w for w in writers if id(w) not in errors]
@@ -680,7 +693,25 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
                     await flush(bytes(pending))
                 if live() and copied != size:
                     raise WorkspaceError(f"read {copied} of {size} bytes from {src.path}; nothing was kept")
-                await each(lambda w: w.commit(size, digest.hexdigest()), live())
+
+                async def commit(w):
+                    try:
+                        await w.commit(size, digest.hexdigest())
+                        committed.add(id(w))
+                    finally:
+                        # A lost reply may still mean the remote rename succeeded.
+                        ws.invalidate_agents_cache(user_id, w.leg.host_id, w.leg.path)
+                        secret_scan.mark_dirty(user_id, w.leg.host_id)
+
+                committing = True
+                await each(commit, live())
+    except TimeoutError:
+        if not committing:
+            raise
+        timed_out = True
+        for w in writers:
+            if id(w) not in committed:
+                errors.setdefault(id(w), "copy timed out; commit outcome unknown. Check the destination before retrying.")
     finally:
         # Part files go and the source closes even when the call is stopped meanwhile.
         cleanup = asyncio.ensure_future(_cleanup(writers, reader))
@@ -690,13 +721,11 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
             await asyncio.wait({cleanup}, timeout=ABORT_S * 3)
             raise
 
-    for leg in dests:
-        ws.invalidate_agents_cache(user_id, leg.host_id, leg.path)
     sha = digest.hexdigest()
-    done = [w for w in writers if id(w) not in errors]
     head = f"Copied {_base_name(src.path, src.windows)} ({_human(size)}, sha256 {sha}) from {src.alias}:{src.path}"
-    if not done:
-        head = f"Did not copy {src.alias}:{src.path} ({_human(size)})"
+    if not committed:
+        status = "No confirmed copy of" if timed_out else "Did not copy"
+        head = f"{status} {src.alias}:{src.path} ({_human(size)})"
     lines = [head, *(_receipt(w, errors.get(id(w), "")) for w in writers)]
     text = "\n".join(lines)
     rec = {
