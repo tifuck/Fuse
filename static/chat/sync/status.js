@@ -96,6 +96,8 @@ export function createStatus(ctx) {
     // Subagents or background commands still owe a report: the wake turn
     // that delivers the last of them is the one that alerts.
     if (payload && payload.settled === false) return;
+    // A background turn's preview is only a message for these two alerts.
+    if (payload?.end_preview) payload = { ...payload, message: payload.end_preview };
     const active = pageActive();
     const alerts = window.fusePush;
     if (!active && alerts?.push) return;

@@ -82,7 +82,7 @@ export function createStream(ctx) {
   let countsTimer = 0;
   S.archiveLoaded = false;
   S.archivedCounts = null;
-  // The run.tick that last reopened the socket (receiveEvent).
+  // The compact event that last reopened the socket (receiveEvent).
   let tickReopened = 0;
   // The cursor a view answer rewound from while it replays (receiveView).
   let viewThrough = 0;
@@ -106,6 +106,23 @@ export function createStream(ctx) {
       return;
     }
     const payload = event.payload || {};
+    if (payload.end_preview && event.thread_id === S.currentId && event.id > S.viewCursor) {
+      // A compact end crossed the view change. Agent traces and an unsaved
+      // edit need the original event before they can merge or save anything.
+      if ((event.type === "agent.completed" || S.transcriptDirty) && tickReopened !== event.id) {
+        // A replay is silent. Alert now if this tracked turn ended live.
+        if (event.type.startsWith("run.") && S.activeRun?.id === payload.run_id) {
+          cue(payload.settled !== false && RUN_SOUND[event.type]);
+          status.notifyTurnDone(event.thread_id, payload, event.type);
+        }
+        tickReopened = event.id;
+        connectSync(false, true);
+        return;
+      }
+      // No payload.message: the terminal handler still alerts, but claims
+      // neither cursor. Its reconcile (or the open's catch-up) must read.
+      S.threadWatermark = 0;
+    }
     if (event.type === "context.updated") {
       if (S.contextSaving) await S.contextSaving.catch(() => {});
       apply.acceptContext(payload);
@@ -396,7 +413,7 @@ export function createStream(ctx) {
           secrets.close();
         }
         status.notifyTurnDone(event.thread_id, payload, event.type);
-        if (payload.revision != null) S.serverRevision = payload.revision;
+        if (payload.revision != null && !payload.end_preview) S.serverRevision = payload.revision;
         if (applied) {
           S.viewCursor = event.id;
           S.threadWatermark = event.id;
@@ -570,6 +587,7 @@ export function createStream(ctx) {
       url.searchParams.set("cursor", String(S.cursor));
       S._syncThreadSent = String(S.currentId || "");
       url.searchParams.set("thread", S._syncThreadSent);
+      url.searchParams.set("compact_ends", "1");
       // A new socket replays from S.cursor with this thread in its address.
       viewPending = "";
       const ws = S.socket = new WebSocket(url);
