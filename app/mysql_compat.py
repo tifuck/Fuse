@@ -9,7 +9,7 @@ import asyncio
 import queue
 import re
 from . import worker_lease
-from .database_errors import IntegrityError, TransactionAborted
+from .database_errors import IntegrityError, PacketTooLarge, TransactionAborted
 import threading
 import time
 from collections import deque
@@ -222,6 +222,7 @@ class Conn:
         self.wrote = False
         # When Pool.release took it back healthy; None forces a ping.
         self.released_at = None
+        self._packet_limit = None
         raw.encoders[_Utf8Hex] = _escape_hex
 
     def _check_open(self):
@@ -245,6 +246,26 @@ class Conn:
                 len(arg) for arg in args if isinstance(arg, (str, bytes))) >= _RECYCLE_STATEMENT_CHARS:
             self.oversized = True
 
+    def packet_limit(self):
+        if self._packet_limit is None:
+            with self._raw.cursor() as cursor:
+                cursor.execute("SELECT @@session.max_allowed_packet")
+                self._packet_limit = int(cursor.fetchone()[0])
+        return self._packet_limit
+
+    def _execute(self, cursor, sql, args):
+        # A character count cannot bound an escaped JSON statement. Render
+        # large values exactly once, before MariaDB can drop the connection.
+        values = _hex_args(sql, args)
+        if not self.oversized and not any(isinstance(x, (str, bytes)) and len(x) >= _HEX_MIN_CHARS for x in args):
+            return cursor.execute(sql, values)
+        statement = cursor.mogrify(sql, values)
+        size = len(statement) if statement.isascii() else len(statement.encode("utf-8", "surrogateescape"))
+        if size + 1 > self.packet_limit():
+            self._aborted = PacketTooLarge("This write exceeds the database packet limit. Reduce the attachment or transcript size.")
+            raise self._aborted
+        return cursor.execute(statement)
+
     def native(self, sql, args=()):
         self._check_open()
         self._note_size(args)
@@ -252,7 +273,7 @@ class Conn:
             self.wrote = True
         try:
             with self._raw.cursor() as cursor:
-                cursor.execute(sql, _hex_args(sql, args))
+                self._execute(cursor, sql, args)
                 names = [column[0] for column in cursor.description or ()]
                 rows = [Row(zip(names, values)) for values in cursor.fetchall()] if names else []
                 return Cursor(rows, cursor.rowcount, cursor.lastrowid or 0)
@@ -326,7 +347,8 @@ class Conn:
             self._note_size(values)
         try:
             with self._raw.cursor() as cursor:
-                if re.match(r"(?:INSERT|REPLACE)\b", rendered, re.I):
+                if re.match(r"(?:INSERT|REPLACE)\b", rendered, re.I) and not any(
+                        isinstance(x, (str, bytes)) and len(x) >= _HEX_MIN_CHARS for row in rows for x in row):
                     # One cursor for the batch; pymysql folds multi-row INSERTs
                     # into chunked statements instead of a round trip per row.
                     cursor.executemany(rendered, [_hex_args(rendered, values) for values in rows])
@@ -334,7 +356,7 @@ class Conn:
                 total = 0
                 last = 0
                 for values in rows:
-                    cursor.execute(rendered, _hex_args(rendered, values))
+                    self._execute(cursor, rendered, values)
                     total += cursor.rowcount or 0
                     last = cursor.lastrowid or 0
                 return Cursor(rowcount=total, lastrowid=last)
@@ -363,6 +385,7 @@ class Conn:
         # Called only before a new transaction. Never replay a partially
         # executed transaction after a transport failure or uncertain commit.
         self._raw.ping(reconnect=True)
+        self._packet_limit = None
 
     def rollback(self):
         try:

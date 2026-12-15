@@ -380,6 +380,11 @@ async def lifespan(app: FastAPI):
         app.state.worker_lock = worker_lock
         worker_lease.owner = worker_lock.session_id
         db.connect()
+        with db.tx() as conn:
+            packet_limit = conn.packet_limit()
+        if packet_limit < 64 * 1024 * 1024:
+            logger.warning("MariaDB max_allowed_packet is %d bytes; large turns may be refused. "
+                           "Configure at least 64 MiB for chat transcripts.", packet_limit)
         changelog.record_deploy()
         accounts.validate_credential_encryption()
         setup_token = accounts.ensure_setup_token()
