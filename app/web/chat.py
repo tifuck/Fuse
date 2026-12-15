@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import asyncio
@@ -794,8 +795,8 @@ def _thread_stream(public, split=False):
     return StreamingResponse(body(), media_type="application/x-ndjson", headers=headers)
 
 
-def _project_binding(user, thread_id: str) -> tuple[int, str] | None:
-    """(host_id, cwd) of a project chat, or None for a plain chat."""
+def _project_binding(user, thread_id: str) -> tuple[int, str, int | None] | None:
+    """(host_id, cwd, project_id) of a project chat, or None for a plain chat."""
     pk = _chat_thread_pk(user, thread_id)
     # Only the binding columns matter here; a full thread view would parse the
     # whole transcript, which must stay off the event loop.
@@ -811,12 +812,19 @@ def _project_binding(user, thread_id: str) -> tuple[int, str] | None:
     cwd = ""
     if thread["project_id"] is not None:
         proj = hosts.resolve_project_id(user["id"], int(thread["project_id"]))
-        if proj:
-            cwd = proj.get("remote_path") or ""
+        if not proj or int(proj["host_id"]) != host_id:
+            raise HTTPException(409, "The project binding changed. Reload before editing instructions.")
+        cwd = proj.get("remote_path") or ""
     if not cwd:
         host_row = hosts.get_host(user["id"], host_id)
         cwd = (host_row or {}).get("default_cwd") or ""
-    return host_id, cwd
+    return host_id, cwd, thread["project_id"]
+
+
+def _instruction_revision(binding, name, text):
+    target = json.dumps([*binding, name or "AGENTS.md"], separators=(",", ":"))
+    return {"binding": hashlib.sha256(target.encode()).hexdigest(),
+            "version": hashlib.sha256((text or "").encode()).hexdigest()}
 
 
 @router.get("/chat/threads/{thread_id}/project-agents")
@@ -849,20 +857,29 @@ async def chat_project_agents_put(request: Request, thread_id: str):
     binding = await asyncio.to_thread(_project_binding, user, thread_id)
     if binding is None:
         raise HTTPException(400, "Not a project chat")
-    host_id, cwd = binding
+    host_id, cwd, _ = binding
     from .. import workspace
 
-    name, _body = await workspace.load_project_agents(user["id"], host_id, cwd)
+    workspace.invalidate_agents_cache(user["id"], host_id)
+    report = {}
+    name, previous = await workspace.load_project_agents(user["id"], host_id, cwd, report=report)
+    if report.get("reason") in ("host", "locked") or "\n[Project instructions truncated: " in previous:
+        raise HTTPException(409, "Cannot verify the complete instruction file. Reload before saving.")
+    current = _instruction_revision(binding, name, previous)
+    if ("binding" in raw or "version" in raw) and any(raw.get(k) != v for k, v in current.items()):
+        raise HTTPException(409, "The project or its instructions changed. Reload before saving.")
+    if binding != await asyncio.to_thread(_project_binding, user, thread_id):
+        raise HTTPException(409, "The project moved. Reload before saving.")
     text, rec = await workspace.execute(
         "write_file", json.dumps({"path": name or "AGENTS.md", "content": content}),
         user_id=user["id"], bound_host_id=host_id, bound_cwd=cwd,
     )
     if rec.get("status") == "error":
         raise HTTPException(400, str(rec.get("error") or text or "write failed"))
-    return await _project_agents_payload(user, host_id, cwd)
+    return await _project_agents_payload(user, *binding)
 
 
-async def _project_agents_payload(user, host_id: int, cwd: str, body: bool = True) -> JSONResponse:
+async def _project_agents_payload(user, host_id: int, cwd: str, project_id: int | None, body: bool = True) -> JSONResponse:
     from .. import workspace
 
     report: dict = {}
@@ -877,6 +894,7 @@ async def _project_agents_payload(user, host_id: int, cwd: str, body: bool = Tru
     reason = report.get("reason") or "missing"
     payload = {
         "applicable": True,
+        **_instruction_revision((host_id, cwd, project_id), name, text),
         "state": "loaded" if text else ("missing" if reason in ("missing",) else "error"),
         "name": name or None,
         "reason": reason,

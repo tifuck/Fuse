@@ -162,6 +162,25 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
     assert notices.list_open(alice) == []
 
 
+def test_moved_project_or_concurrent_edit_refuses_stale_instruction_save(web, alice):
+    host, project = _alice_machine(alice)
+    tid = chats.create_thread(alice, model="offline")["id"]
+    db.execute("UPDATE chat_threads SET kind='project', host_id=?, project_id=? WHERE id=?",
+               (host["id"], project["id"], chats.resolve_thread_pk(alice, tid)))
+    sign_in(web, alice)
+    url = f"/chat/threads/{tid}/project-agents"
+    load = AsyncMock(return_value=("AGENTS.md", "Original"))
+    with patch("app.workspace.load_project_agents", new=load), patch("app.workspace.execute", new=AsyncMock()) as write:
+        editor = web.get(url).json()
+        save = {"content": "edited", "binding": editor["binding"], "version": editor["version"]}
+        load.return_value = ("AGENTS.md", "New on disk")
+        assert web.put(url, json=save).status_code == 409
+        load.return_value = ("AGENTS.md", "Original")
+        db.execute("UPDATE user_projects SET remote_path='/srv/other' WHERE id=?", (project["id"],))
+        assert web.put(url, json=save).status_code == 409
+        write.assert_not_awaited()
+
+
 def test_project_instructions_cannot_be_written_into_another_accounts_project(web, bob):
     alice = make_user("alice@core.test")
     host, project = _alice_machine(alice)
