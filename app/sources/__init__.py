@@ -776,6 +776,11 @@ async def _pick(model: str, *, user_id: int | None, access: Access) -> tuple[Sou
             return s, named
     if len(ungated) == 1 and ungated[0].type_id == "llama":
         return ungated[0], model
+    # A bare pool id cannot route to a personal key. On a miss only,
+    # warm the catalog denied_reason uses to suggest the explicit SKU.
+    if or_src and not openrouter_mod.looks_like_openrouter_id(model) and any(
+            spec.pool and spec.claims(model) for spec in registry.claim_order()):
+        await _source_models(or_src, user_id)
     return None
 
 
