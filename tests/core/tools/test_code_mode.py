@@ -636,9 +636,9 @@ def test_a_cut_run_code_result_says_the_calls_already_ran(small_code_result):
 
 
 def test_a_cut_value_is_kept_whole_for_its_chat_and_a_later_run_reads_the_rest(ssh_host):
-    text, jobs, _ = one_round(ssh_host, 'return Array.from({length: 8000}, (_, i) => `row ${i}`).join("\\n");')
-    whole = "\n".join(f"row {i}" for i in range(8000))
-    assert len(whole) > code_mode.PART_CHARS
+    text, jobs, _ = one_round(ssh_host, 'return Array.from({length: 20000}, (_, i) => `row ${i}`).join("\\n");')
+    whole = "\n".join(f"row {i}" for i in range(20000))
+    assert len(whole) > code_mode.VALUE_CHARS
     ident = re.search(r'read_result\("(r_[0-9a-f]+)"\)', text).group(1)
     # Cut head and tail where marked, within the limit, the rest named by its id.
     assert f"of {len(whole)} cut:" in text and len(text) <= tool_jobs.CODE_RESULT_CHARS
@@ -646,8 +646,8 @@ def test_a_cut_value_is_kept_whole_for_its_chat_and_a_later_run_reads_the_rest(s
 
     owner = code_mode._kept[ident][1]
     assert owner[0] == ssh_host.uid
-    rest, _ = run_code(f'return await read_result("{ident}", {{offset: 30000, limit: 9}});', Runner(), owner=owner)
-    assert rest.startswith(whole[30000:30009])
+    rest, _ = run_code(f'return await read_result("{ident}", {{offset: 100000, limit: 9}});', Runner(), owner=owner)
+    assert rest.startswith(whole[100000:100009])
 
     other, _ = run_code(f'try {{ return await read_result("{ident}"); }} catch (e) {{ return e.message; }}',
                         Runner(), owner=(ssh_host.uid, -1))

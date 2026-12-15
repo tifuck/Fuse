@@ -12,7 +12,7 @@ from app.chat_generation import tool_jobs, tool_runner
 from app.chat_generation.tool_jobs import ToolJob
 from tests.core.helpers import fake_provider, run_async, run_turn, text_frames, tool_call_frames
 from tests.core.tools._support import make_project, new_thread
-from tests.core.tools.test_code_mode import Runner, _Connected, one_round, project_thread, run_code
+from tests.core.tools.test_code_mode import Runner, _Connected, one_round, project_thread, run_code, value_of
 from tests.core.tools.test_code_mode_repl import Moves
 
 BASE = dict(instructions="", profile="", thread_context="", tools=[], coding=True, project_session=True,
@@ -237,12 +237,34 @@ def test_files_returned_under_a_key_each_come_back_whole_as_direct_reads_did():
     assert len(tool_jobs._code_clip(text)) == len(text)
 
 
+def test_a_batch_joined_into_one_string_comes_back_whole_up_to_the_value_limit():
+    # Joined notes exceed the per-key limit but fit the whole result.
+    text, trace = run_code("['a', 'b', 'c'].map((k) => `${k} note\\n`.repeat(3000)).join('\\n')", Runner())
+    assert trace["status"] == "done" and " cut" not in text
+    assert all(text.count(f"{k} note\n") == 3000 for k in "abc")
+
+
+def test_only_a_top_level_string_gets_the_full_value_limit():
+    full, _ = run_code(f"'x'.repeat({code_mode.VALUE_CHARS})", Runner())
+    assert value_of(full) == "x" * code_mode.VALUE_CHARS
+    over, _ = run_code(f"'x'.repeat({code_mode.VALUE_CHARS + 1})", Runner())
+    assert f"of {code_mode.VALUE_CHARS + 1} cut:" in over
+
+
+def test_arrays_and_json_only_objects_keep_the_smaller_limit():
+    for code in ("['x'.repeat(63002)]", "({notes: 'x'.repeat(63002)})"):
+        text, trace = run_code(code, Runner())
+        assert trace["status"] == "done"
+        assert "cut: filter or slice" in text
+        assert len(value_of(text)) <= code_mode.PART_CHARS
+
+
 def test_a_cut_marker_names_the_slice_that_gets_exactly_what_is_missing():
-    whole = "".join(f"row {i}\n" for i in range(9000))
-    text, _ = run_code("Array.from({length: 9000}, (_, i) => `row ${i}\\n`).join('')", Runner())
+    whole = "".join(f"row {i}\n" for i in range(20000))
+    text, _ = run_code("Array.from({length: 20000}, (_, i) => `row ${i}\\n`).join('')", Runner())
     start, end, total, a, b = map(int, re.search(
         r"\[… characters (\d+)-(\d+) of (\d+) cut: a variable holding this text has them as \.slice\((\d+), (\d+)\)", text).groups())
-    assert (start, end, total) == (a, b, len(whole)) and len(whole) > code_mode.PART_CHARS
+    assert (start, end, total) == (a, b, len(whole)) and len(whole) > code_mode.VALUE_CHARS
     head, _, rest = text.partition("\n[… characters ")
     tail = rest.partition(" …]\n")[2].split("\n[Fuse:")[0]
     assert head + whole[start:end] + tail == whole

@@ -142,14 +142,14 @@ const cut = (s, n, key, sliceable) => {
     : "filter or slice the data in its variable and return less of it";
   return s.slice(0, head) + `\n[… characters ${head}-${end} of ${s.length} cut${from}: ${how} instead of reading it again …]\n` + (tail ? s.slice(-tail) : "");
 };
-// The value as the model gets it, and the uncut text. Each part (a string, or each
-// key of a plain object holding multi-line text) shows up to `part` characters, what
-// one direct read of a file shows; parts that together pass the budget share it
-// fairly, so one long log does not crowd out the rest.
+// Only a top-level string gets the whole budget to itself. Plain objects
+// with multi-line text share it fairly across keys, each capped at `part`.
+// Other JSON results count as one part, even when they contain strings.
 const shape = (v, budget, part) => {
   const full = render(v);
   if (full === undefined) return [full, full];
-  if (!plain(v) || !Object.values(v).some(isText)) return [cut(full, Math.min(budget, part), undefined, typeof v === "string"), full];
+  if (typeof v === "string") return [cut(full, budget, undefined, true), full];
+  if (!plain(v) || !Object.values(v).some(isText)) return [cut(full, Math.min(budget, part)), full];
   const parts = fields(v);
   if (full.length <= budget && parts.every((p) => p[1].length <= part)) return [full, full];
   const order = parts.map((_, i) => i).sort((a, b) => parts[a][1].length - parts[b][1].length);
