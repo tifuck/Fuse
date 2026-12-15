@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from . import db, chat_images, chat_schema, chat_tx, chat_pub, chat_views
+from . import db, chat_images, chat_schema, chat_tx, chat_pub, chat_views, chat_snapshots
 from .database_errors import is_lock_conflict
 
 logger = logging.getLogger(__name__)
@@ -26,9 +26,8 @@ logger = logging.getLogger(__name__)
 # row": checkpoint stamps each run with the last committed cursor its state
 # write covers (_state_cursors), and snapshots clamp event_cursor to it so a
 # reconnecting client replays the intervening patches instead of skipping
-# them. Each snapshot rewrites the whole message (megabytes for long
-# subagents), so a short cadence made every flush a full row write once
-# flushes slowed under concurrency; replay covers the gap on reconnect.
+# them. Large replies have one full snapshot plus a bounded suffix;
+# replay covers the gap on reconnect.
 STATE_WRITE_SECONDS = 2.0
 # Tries for one state write that loses a lock conflict to a concurrent run write.
 STATE_WRITE_ATTEMPTS = 3
@@ -216,7 +215,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
         from .chat_runs import _segments_patch, _text_patch
 
         cached = _display_previous.get(run_id)
-        published = cached is not None and "message_digest" in row.keys() and cached[:2] == (guard, row["message_digest"])
+        published = cached is not None and cached[:2] == (guard, row["message_version"] or row["message_digest"])
         if published:
             previous = cached[2]
         else:
@@ -287,6 +286,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
                     _state_activity.pop(ident, None)
                     _request_cache.pop(ident, None)
                     _state_sizes.pop(ident, None)
+                    chat_snapshots.forget(ident)
                     _display_previous.pop(ident, None)
     if request_changed and request == stored_request:
         # e.g. a repeated heartbeat: rewriting identical bytes is pure cost.
@@ -309,10 +309,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
                     # before the event cursor.
                     # Only changed columns travel: a token flush leaves the request
                     # alone, a heartbeat or phase change the message too.
-                    changes = {}
                     message_json = chat_tx.dumps(message)
-                    if _message_changed(row, message_json):
-                        changes["message"] = message_json
+                    changes = chat_snapshots.message_changes(row, message, message_json)
                     if request_changed:
                         changes["request"] = chat_tx.dumps(request)
                     if activity_changed:
@@ -321,8 +319,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
                         changes["display_legs"] = _frozen_legs(conn, run_id, row["message_id"], stored_request, folds)
                     cur = conn.execute(
                         f"UPDATE chat_runs SET {''.join(f'{column}=?,' for column in changes)}status='running',updated_at=? "
-                        "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard),
-                        (*changes.values(), db.now(), run_id, guard),
+                        "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard) + " AND message_digest=?",
+                        (*changes.values(), db.now(), run_id, guard, row["message_digest"]),
                     )
                     _state_sizes[run_id] = len(message_json)
                     _remember_request(conn, run_id, request if request_changed else stored_request, cur, guard, request_changed)
@@ -369,7 +367,7 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
         else:
             _state_activity.pop(run_id, None)
         if steer_parts and "message_digest" in row.keys():
-            _display_previous[run_id] = (guard, row["message_digest"], projected)
+            _display_previous[run_id] = (guard, row["message_version"] or row["message_digest"], projected)
 
     # 2) Publication through the group committer (tiny batched transaction).
     # The guard drops progress for a run that finalized while this checkpoint
@@ -407,7 +405,7 @@ def flush_pending_state(run_id, message, future=None, folded=None):
     request = _mutable_request(stored_request)
     folds = _pending_folds(row, request, folded)
     message_json = chat_tx.dumps(message)
-    changes = {"message": message_json} if _message_changed(row, message_json) else {}
+    changes = chat_snapshots.message_changes(row, message, message_json)
     if folds:
         changes["request"] = chat_tx.dumps(request)
     stored_activity = _stored_activity(row, stored_request)
@@ -419,8 +417,8 @@ def flush_pending_state(run_id, message, future=None, folded=None):
             changes["display_legs"] = _frozen_legs(conn, run_id, row["message_id"], stored_request, folds)
         cur = conn.execute(
             f"UPDATE chat_runs SET {''.join(f'{column}=?,' for column in changes)}status='running',updated_at=? "
-            "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard),
-            (*changes.values(), db.now(), run_id, guard),
+            "WHERE id=? AND status IN ('queued','running') AND " + _request_guard_sql(guard) + " AND message_digest=?",
+            (*changes.values(), db.now(), run_id, guard, row["message_digest"]),
         )
         _remember_request(conn, run_id, request if folds else stored_request, cur, guard, bool(folds))
         wrote = bool(getattr(cur, "rowcount", 1))
@@ -513,7 +511,7 @@ def remember_request_text(run_id, text, digest=None) -> None:
 def _checkpoint_row(run_id):
     if not _has_request_digest():
         return db.fetchone(
-            "SELECT id,status,message_id,user_id,thread_id,parent_run_id,root_run_id,request,message,activity,updated_at FROM chat_runs WHERE id=?",
+            "SELECT id,status,message_id,user_id,thread_id,parent_run_id,root_run_id,request,message,message_delta,message_digest,message_version,activity,updated_at FROM chat_runs WHERE id=?",
             (run_id,),
         )
     # The stored message_digest column (scripts/sql/2026-11-20-run-sweeps.sql)
@@ -521,7 +519,7 @@ def _checkpoint_row(run_id):
     message_digest = "message_digest" if "message_digest" in _run_columns() else "MD5(message) AS message_digest"
     row = db.fetchone(
         "SELECT id,status,message_id,user_id,thread_id,parent_run_id,root_run_id,request_digest,activity,"
-        f"{message_digest},updated_at FROM chat_runs WHERE id=?",
+        f"{message_digest},message_version,updated_at FROM chat_runs WHERE id=?",
         (run_id,),
     )
     if row is None or row["status"] not in chat_tx.ACTIVE:
@@ -551,19 +549,9 @@ def _checkpoint_request(run_id, row):
 
 
 def _checkpoint_message(run_id, row):
-    if "message" in row.keys():
-        return json.loads(row["message"] or "{}")
-    fresh = db.fetchone("SELECT message FROM chat_runs WHERE id=?", (run_id,))
-    return json.loads((fresh["message"] if fresh else "") or "{}")
-
-
-def _message_changed(row, message_json) -> bool:
-    """Whether the live message differs from the stored one. A large message
-    (every tool's output) is rewritten whole, and heartbeats and phase
-    changes leave it untouched."""
-    if "message_digest" in row.keys():
-        return row["message_digest"] != hashlib.md5(message_json.encode("ascii")).hexdigest()
-    return row["message"] != message_json
+    if "message" not in row:
+        row = db.fetchone("SELECT message,message_delta FROM chat_runs WHERE id=?", (run_id,))
+    return chat_snapshots.message(row) if row else {}
 
 
 def _stored_activity(row, request):
@@ -601,6 +589,7 @@ def clear_run_state(run_id) -> None:
     _state_activity.pop(run_id, None)
     _request_cache.pop(run_id, None)
     _state_sizes.pop(run_id, None)
+    chat_snapshots.forget(run_id)
     _display_previous.pop(run_id, None)
     with _request_texts_lock:
         _request_texts.pop(run_id, None)
@@ -809,11 +798,11 @@ def save_meter(user_id, thread_id, meter):
         # user_id lets MariaDB find active runs by (user_id, status): by thread
         # alone it fetched the message blob of every run the thread ever had.
         run = conn.execute(
-            "SELECT message_id,message FROM chat_runs WHERE thread_id=? AND user_id=? AND parent_run_id IS NULL AND status IN ('queued','running')",
+            "SELECT message_id,message,message_delta FROM chat_runs WHERE thread_id=? AND user_id=? AND parent_run_id IS NULL AND status IN ('queued','running')",
             (pk, user_id),
         ).fetchone()
         if run:
-            current = json.loads(run["message"])
+            current = chat_snapshots.message(run)
             messages = [current if msg.get("id") == run["message_id"] else msg for msg in messages]
         if not _hold_revision(conn, pk, user_id, row):
             return
@@ -1145,10 +1134,13 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
         if not isinstance(loaded_tools, list):
             loaded_tools = []
         tools_json = chat_tx.dumps([str(name)[:64] for name in loaded_tools[:64] if isinstance(name, str)])
+    extra = extra if isinstance(extra, dict) else {}
+    prompt = extra.get("prompt_snapshot")
+    prompt_json = chat_tx.dumps(prompt) if isinstance(prompt, dict) else None
     request_col = request_column()  # may look the schema up: not inside the transaction
     with chat_tx.transaction() as conn:
         row = conn.execute(
-            f"SELECT id,status,{request_col},user_id,thread_id{_provider_state_columns(conn)} FROM chat_runs WHERE id=?",
+            f"SELECT id,status,{request_col},user_id,thread_id,loaded_tools{_provider_state_columns(conn)} FROM chat_runs WHERE id=?",
             (run_id,),
         ).fetchone()
         # Checked under the row lock: a worker that lost the row (abort, then
@@ -1169,10 +1161,10 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
             # whole replayed history, megabytes per tool round.
             req.pop("messages", None)
         agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
-        extra = extra if isinstance(extra, dict) else {}
         receipt_ids = extra.get("command_delivery_ids") or []
-        if isinstance(extra.get("prompt_snapshot"), dict):
-            req["prompt_snapshot"] = extra["prompt_snapshot"]
+        changes = {}
+        if prompt_json is not None:
+            chat_snapshots.save_prompt(req, prompt_json, changes)
         from . import command_jobs as command_jobs_mod
         from . import monitor as monitor_mod
 
@@ -1256,8 +1248,8 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
         # The runtime saves at every tool boundary and most saves repeat the
         # previous transcript: send only what changed. Each repeat was a
         # multi-MB statement to transfer, parse and digest.
-        changes = _provider_changes(conn, row, payload, digest)
-        if tools_json is not None:
+        changes.update(_provider_changes(conn, row, payload, digest))
+        if tools_json is not None and tools_json != row["loaded_tools"]:
             changes["loaded_tools"] = tools_json
         stored_request = chat_tx.dumps(req)
         if stored_request != raw_request:

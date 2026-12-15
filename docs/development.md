@@ -609,6 +609,11 @@ needs one names it in its body.
   Read `provider_messages` as before, but never write it: store a whole
   transcript with `db.set_provider_sql()` (UPDATE) or `db.provider_column()`
   (INSERT), which also work on the legacy single-column layout.
+- Active runs store a large reply as one full `message` and an optional
+  `message_delta` relative to it. Use `chat_snapshots.message(row)` and
+  `COALESCE(message_version,message_digest)` for the current value and key.
+  The live request's prompt is in `frozen_prompt`; `chat_snapshots.request(row)`
+  restores it. Finalization, requeue and graceful shutdown consolidate both.
 - A live run's activity is the small `chat_runs.activity` column, not
   `request.agent.activity`; `chat_views.run_view`/`with_activity` fold it
   back for readers. Checkpoints write only the columns that changed.

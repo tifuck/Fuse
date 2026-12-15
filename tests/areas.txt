@@ -30,6 +30,7 @@ app/chat_runtime.py              runs
 app/chat_run_state.py            runs
 app/chat_recovery.py             runs
 app/chat_checkpoint.py           runs
+app/chat_snapshots.py            runs
 app/chat_output.py               runs
 app/run_inbox.py                 runs
 app/chat_generation/*            runs

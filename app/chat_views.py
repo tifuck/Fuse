@@ -10,7 +10,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import db, chat_tx
+from . import db, chat_tx, chat_snapshots
 from .chat_scratch import _stored_request
 
 logger = logging.getLogger(__name__)
@@ -41,8 +41,14 @@ def run_view(row):
     if row is None:
         return None
     result = dict(row)
-    request, message = _stored_request(row["request"]), _stored_request(row["message"])
-    if request is None or message is None:
+    for key in ("message_delta", "message_version", "frozen_prompt"):
+        result.pop(key, None)
+    try:
+        request = chat_snapshots.request(row)
+        message = chat_snapshots.message(row)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        request = message = None
+    if not isinstance(request, dict) or not isinstance(message, dict):
         logger.warning("Run %s has an unreadable request or message", result.get("id"))
         return None
     result["request"] = with_activity(request, row)
@@ -985,9 +991,9 @@ def _durable_cursor(run_id, stamps):
 # column assembled from megabytes on every read).
 RUN_COLUMNS = ("id, thread_id, user_id, status, request, message_id, message, created_at, updated_at, "
                "cancel_requested, parent_run_id, root_run_id, agent_depth, loaded_tools, resume_count, "
-               "cancel_requested_at, activity")
+               "cancel_requested_at, activity, message_delta, frozen_prompt")
 # For a writer that holds the run's request and message already.
-RUN_HEAD_COLUMNS = ", ".join(name for name in RUN_COLUMNS.split(", ") if name not in ("request", "message"))
+RUN_HEAD_COLUMNS = ", ".join(name for name in RUN_COLUMNS.split(", ") if name not in ("request", "message", "message_delta", "frozen_prompt"))
 
 
 _view_columns: dict[bool, str] = {}
@@ -1320,10 +1326,10 @@ def historical_command_jobs(user_id, thread_id):
                 while len(_thread_job_ids) > 256:
                     _thread_job_ids.pop(next(iter(_thread_job_ids)))
         for run in conn.execute(
-            """SELECT message FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')
+            """SELECT message,message_delta FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running')
                AND parent_run_id IS NULL""", (thread_id, user_id)):
             try:
-                ids += _unsettled_job_ids([json.loads(run["message"] or "{}")])
+                ids += _unsettled_job_ids([chat_snapshots.message(run)])
             except (json.JSONDecodeError, TypeError):
                 pass
         return [{**command_trace(row), "id": row["id"], "state": row["status"]}

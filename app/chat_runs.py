@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from fastapi import Request
 
-from . import chat_queue, chat_runtime, chat_store, chats, db, tool_stats
+from . import chat_queue, chat_runtime, chat_snapshots, chat_store, chats, db, tool_stats
 from .async_work import durable_call
 from .chat_generation.tool_runner import CheckpointFailed
 from .chat_output import Output
@@ -1339,6 +1339,7 @@ async def _run(request, user, run):
                             await persist_checkpoint(output.stored(light=True), [], state_only=True, folded=list(output.folded))
                         except Exception:
                             logger.exception("Chat shutdown flush failed for %s", ident)
+                    await durable_call(chat_snapshots.consolidate, ident)
                     return
             if disowned():
                 current = await asyncio.to_thread(chat_store.get_run, user["id"], ident, transcript=False)

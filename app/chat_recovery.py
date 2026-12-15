@@ -6,7 +6,7 @@ import logging
 import threading
 from uuid import uuid4
 
-from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint
+from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots
 from .chat_run_state import (
     DEFAULT_REMAINING_SECONDS,
     INTERRUPT_NOTICE,
@@ -72,7 +72,7 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None):
         notice = STOP_NOTICE if status == "cancelled" else INTERRUPT_NOTICE
     if not isinstance(message, dict):
         try:
-            message = json.loads(row["message"]) if row["message"] else {}
+            message = chat_snapshots.message(row) if row["message"] else {}
             if not isinstance(message, dict):
                 message = {}
         except (json.JSONDecodeError, TypeError, ValueError):
@@ -141,7 +141,7 @@ def _force_terminal(run_id, status, message):
         stored["stopped"] = True
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
         try:
-            request = json.loads(row["request"])
+            request = chat_snapshots.request(row)
         except (json.JSONDecodeError, TypeError, ValueError):
             request = {}
         if not child and isinstance(request, dict):
@@ -167,7 +167,7 @@ def _force_terminal(run_id, status, message):
                 }
                 msg_raw = chat_tx.dumps(stored)
         conn.execute(
-            "UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,updated_at=? WHERE id=?",
+            "UPDATE chat_runs SET message=?,request=?,status=?,activity=NULL,message_delta=NULL,message_version=NULL,frozen_prompt=NULL,updated_at=? WHERE id=?",
             (msg_raw, req_raw, status, db.now(), run_id),
         )
         chat_checkpoint.clear_run_state(run_id)
@@ -265,7 +265,7 @@ def _force_terminal(run_id, status, message):
 
 def _stored_message(row):
     try:
-        return json.loads(row["message"]) if row["message"] else None
+        return chat_snapshots.message(row) if row["message"] else None
     except (json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -338,8 +338,8 @@ def _check_resume_history(conn, row, thread):
     durable = chat_schema.stored_messages(thread["messages"]) if thread else None
     if not durable or durable[-1].get("id") != row["message_id"]:
         raise chats.ChatValidationError("this run is no longer the latest turn; start a new turn instead", 409)
-    original = json.loads(row["request"])
-    projected = chat_views.display_messages(original, json.loads(row["message"]), row["message_id"])
+    original = chat_snapshots.request(row)
+    projected = chat_views.display_messages(original, chat_snapshots.message(row), row["message_id"])
     if chat_history.anchors([durable[-1]]) != chat_history.anchors([projected[row["message_id"]]]):
         raise chats.ChatValidationError("this reply was edited after the run; start a new turn instead", 409)
     anchor = original.get("history_start_anchor")
@@ -393,7 +393,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
     else:
         sealed = seal_provider_messages(messages)
     sealed = _with_resume_note(sealed, row["id"], resume_count, by_user)
-    req = json.loads(row["request"])
+    req = chat_snapshots.request(row)
     req["messages"] = sealed
     if row["parent_run_id"]:
         req.setdefault("display_seed", json.loads(row["request"]).get("messages") or [])
@@ -426,7 +426,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         except (json.JSONDecodeError, TypeError, ValueError):
             pass
     req["agent"] = agent
-    message = json.loads(row["message"])
+    message = chat_snapshots.message(row)
     # Live-only fields: the worker strips them before saving, but a Stop that
     # lands at the final commit stamps status on the stored message
     # (finish_run). Left in, the strict parse below refuses the message and
@@ -474,11 +474,11 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         return False
     ts = db.now()
     with chat_tx.transaction() as conn:
-        current = conn.execute("SELECT status,request,message,cancel_requested,provider_messages,resume_count FROM chat_runs WHERE id=?",
+        current = conn.execute("SELECT status,request,message,message_delta,cancel_requested,provider_messages,resume_count FROM chat_runs WHERE id=?",
                                (row["id"],)).fetchone()
         if current is None or current["status"] not in allowed:
             return False
-        if any(current[key] != row[key] for key in ("status", "request", "message", "cancel_requested", "provider_messages", "resume_count")):
+        if any(current[key] != row[key] for key in ("status", "request", "message", "message_delta", "cancel_requested", "provider_messages", "resume_count")):
             # A concurrent acceptance/checkpoint/Stop (or Continue) wins over stale recovery.
             return False
         if latest_root:
@@ -497,7 +497,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         req = chat_images.store_request(conn, row["thread_id"], row["user_id"], req)
         sealed = req["messages"]
         conn.execute(
-            f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, {db.set_provider_sql(conn)},
+            f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, message_delta=NULL,message_version=NULL,frozen_prompt=NULL, {db.set_provider_sql(conn)},
                cancel_requested=0, cancel_requested_at='', resume_count=?, updated_at=? WHERE id=?""",
             (chat_tx.dumps(req), chat_tx.dumps(message), chat_tx.dumps(sealed), resume_count, ts, row["id"]),
         )

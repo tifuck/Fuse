@@ -1,0 +1,105 @@
+"""Storage of live snapshots. Requeue and finalization fold both parts back
+into ordinary messages and requests in the same transaction as the status change.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from . import chat_tx
+
+
+# A base is a full checkpoint, never another delta. Cache only the lengths and
+# fingerprints of its appendable fields, not a second copy of every live run.
+_bases: dict[str, tuple[str, int, dict]] = {}
+_MIN_BASE = 64 * 1024
+_FIELDS = ("content", "reasoning", "tools", "segments")
+
+
+def _prefix(value):
+    return hashlib.sha256(chat_tx.dumps(value).encode("ascii")).digest()
+
+
+def forget(run_id):
+    _bases.pop(run_id, None)
+
+
+def message_changes(row, message, text):
+    """A bounded suffix for a growing reply; rebase on edits or cache misses."""
+    digest = hashlib.md5(text.encode("ascii")).hexdigest()
+    if digest == (row["message_version"] or row["message_digest"]):
+        return {}
+    ident = row["id"]
+    base = _bases.get(ident)
+    if base and base[0] == row["message_digest"] and len(text) >= _MIN_BASE:
+        lengths, tail = {}, dict(message)
+        for key, (n, signature) in base[2].items():
+            value = message.get(key)
+            if isinstance(value, (str, list)) and len(value) >= n and _prefix(value[:n]) == signature:
+                lengths[key] = n
+                tail[key] = value[n:]
+        if lengths:
+            patch = chat_tx.dumps([lengths, tail])
+            if len(patch) <= max(16 * 1024, base[1] // 8) and len(patch) < len(text) // 2:
+                return {"message_delta": patch, "message_version": digest}
+
+    if len(text) >= _MIN_BASE:
+        fields = {}
+        for key in _FIELDS:
+            value = message.get(key)
+            if not value or not isinstance(value, (str, list)):
+                continue
+            # The trailing segment grows with the next token; an unfinished
+            # tool can still be replaced by its completion.
+            n = len(value)
+            if key == "segments" or (key == "tools" and value[-1].get("status") in ("running", "progress", "queued")):
+                n -= 1
+            if n:
+                fields[key] = (n, _prefix(value[:n]))
+        _bases[ident] = digest, len(text), fields
+    else:
+        forget(ident)
+    changes = {"message": text}
+    if row["message_version"]:
+        changes.update(message_delta=None, message_version=None)
+    return changes
+
+
+def message(row):
+    base = json.loads(row["message"] or "{}")
+    if not row.get("message_delta"):
+        return base
+    lengths, tail = json.loads(row["message_delta"])
+    for key, n in lengths.items():
+        tail[key] = base[key][:n] + tail[key]
+    return tail
+
+
+def save_prompt(request, text, changes):
+    """Keep a digest in the guarded request, so a changed prompt also
+    invalidates an in-flight checkpoint without resending the prompt on every
+    counter or meter update."""
+    digest = hashlib.sha256(text.encode("ascii")).hexdigest()
+    request.pop("prompt_snapshot", None)
+    if request.get("_frozen_prompt") != digest:
+        changes["frozen_prompt"] = text
+        request["_frozen_prompt"] = digest
+
+
+def request(row):
+    data = json.loads(row["request"])
+    if isinstance(data, dict) and data.pop("_frozen_prompt", None):
+        data["prompt_snapshot"] = json.loads(row["frozen_prompt"])
+    return data
+
+
+def consolidate(run_id):
+    """Leave a graceful shutdown resumable by the previous release too."""
+    with chat_tx.transaction() as conn:
+        row = conn.execute("SELECT request,frozen_prompt,message,message_delta FROM chat_runs "
+                           "WHERE id=? AND status='running' AND (message_delta IS NOT NULL OR frozen_prompt IS NOT NULL)",
+                           (run_id,)).fetchone()
+        if row:
+            conn.execute("UPDATE chat_runs SET request=?,message=?,message_delta=NULL,message_version=NULL,"
+                         "frozen_prompt=NULL WHERE id=?",
+                         (chat_tx.dumps(request(row)), chat_tx.dumps(message(row)), run_id))
