@@ -42,6 +42,25 @@ def test_edit_corrects_recall_and_invalidates_only_affected_notes(adb, folded):
     assert [row["text"] for row in assistant_memory.recall(uid)] == [row["content"] for row in after]
 
 
+@pytest.mark.parametrize("save", ["edit", "resend"])
+def test_editing_the_live_assistant_chat_discards_stale_folded_context(adb, save):
+    from app import chat_store
+
+    uid = quick_user()
+    tid, rows = _seed(uid)
+    db.execute("INSERT INTO assistant_memory(thread_id,user_id,log,through_id,through_seq,version,updated_at) "
+               "VALUES(?,?,?,?,6,1,?)", (tid, uid, "- Obsolete note.", rows[5]["id"], db.now()))
+    if save == "edit":
+        chats.update_thread(uid, tid, messages=[*rows[:2], {**rows[2], "content": "new text"}])
+    else:
+        revision = chats.get_thread(uid, tid)["revision"]
+        run = chat_store.start_turn(uid, tid, "new text", revision, None, model="offline", replace_from=2)["run"]
+        chat_store.finish_run(run["id"], {"content": "ok"}, "completed")
+    texts = [m["text"] for m in assistant_memory.recall(uid)]
+    assert "new text" in texts and rows[2]["content"] not in texts
+    assert not db.fetchone("SELECT log FROM assistant_memory WHERE thread_id=?", (tid,))["log"]
+
+
 def test_an_edit_fences_the_first_in_flight_fold(adb, monkeypatch):
     uid = quick_user()
     tid, rows = _seed(uid)

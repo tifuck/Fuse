@@ -297,6 +297,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             if replace_from >= len(messages) or messages[replace_from].get("role") != "user":
                 raise chats.ChatValidationError("replace_from must target an existing user message")
             messages = messages[:replace_from]
+            if row["kind"] == "assistant":
+                from . import assistant_memory
+
+                assistant_memory.invalidate_edited(conn, user_id, thread_id, original_messages, messages)
         if (row["kind"] if "kind" in row.keys() else "") != "assistant":
             from . import chat_children
 

@@ -1243,6 +1243,10 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             chat_recaps.activity(conn, row["user_id"], row["id"])
             # An edited transcript no longer ends on the question it had.
             chat_questions.clear(conn, row["user_id"], row["id"])
+            if row["kind"] == ASSISTANT_KIND:
+                from . import assistant_memory
+
+                assistant_memory.invalidate_edited(conn, row["user_id"], row["id"], stored_msgs, msgs)
             edited = True
     else:
         payload = row["messages"]
