@@ -496,8 +496,8 @@
     $f("[data-f-event-vars]").hidden = trigger !== "watch";
     $f("[data-f-end-box]").hidden = trigger === "once";
     const end = getSeg(endSeg);
-    $f("[data-f-ends-wrap]").hidden = end !== "date";
-    $f("[data-f-max-wrap]").hidden = end !== "count";
+    $f("[data-f-ends-wrap]").hidden = end !== "date" && end !== "both";
+    $f("[data-f-max-wrap]").hidden = end !== "count" && end !== "both";
     const target = $f("[data-f-target]").value;
     $f("[data-f-project-wrap]").hidden = target !== "project";
     $f("[data-f-coding-wrap]").hidden = target === "project";
@@ -518,6 +518,13 @@
     return Math.max(1, Math.round(Number($f(nSel).value) || 1)) * Number($f(unitSel).value);
   }
 
+  function instant(input, original, zone) {
+    const value = $f(input).value.trim();
+    // A datetime-local field loses seconds and the offset of a repeated hour.
+    if (original && editing.timezone === zone && wallTime(original, zone) === value) return original;
+    return value || null;
+  }
+
   function payload() {
     const trigger = getSeg(triggerSeg);
     const builder = $f("[data-f-builder]").value;
@@ -530,12 +537,12 @@
       timezone: $f("[data-f-tz]").value.trim() || window.fuseTime.zone(),
       allow_coding: $f("[data-f-coding]").checked,
       fresh_each_fire: $f("[data-f-fresh]").checked,
-      tools: ["web_search"],
     };
+    if (!editing) data.tools = ["web_search"];
     if (target === "project") data.project_id = Number($f("[data-f-project]").value);
     if (trigger === "once") {
       data.recur_kind = "once";
-      data.once_at = $f("[data-f-once]").value.trim();
+      data.once_at = instant("[data-f-once]", editing?.once_at, data.timezone);
     } else if (trigger === "watch") {
       const condition = $f("[data-f-condition]").value;
       const hostId = $f("[data-f-host]").value;
@@ -567,8 +574,8 @@
     }
     if (trigger === "once") return data;
     const end = getSeg(endSeg);
-    data.ends_at = end === "date" ? ($f("[data-f-ends]").value.trim() || null) : null;
-    data.max_fires = end === "count" ? Math.max(1, Math.round(Number($f("[data-f-max]").value) || 1)) : null;
+    data.ends_at = end === "date" || end === "both" ? instant("[data-f-ends]", editing?.ends_at, data.timezone) : null;
+    data.max_fires = end === "count" || end === "both" ? Math.max(1, Math.round(Number($f("[data-f-max]").value) || 1)) : null;
     return data;
   }
 
@@ -588,7 +595,7 @@
       return;
     }
     try {
-      const data = await api("/schedules/preview", { method: "POST", body: payload() });
+      const data = await api("/schedules/preview", { method: "POST", body: { ...payload(), id: editing?.id } });
       if (seq !== previewSeq) return;
       const next = (data.preview || []).slice(0, 5).map(fmtWhen).join(" · ");
       preview.textContent = next ? `Next: ${next}` : data.when || "";
@@ -610,6 +617,15 @@
     showError(formErr, "");
     fillSelects();
     setSeg(triggerSeg, "repeat");
+    // Drafts and the API can set both stop conditions at once.
+    endSeg.querySelector('button[value="both"]')?.remove();
+    if (item?.max_fires && item.ends_at) {
+      const both = endSeg.querySelector('button[value="count"]').cloneNode(false);
+      both.value = "both";
+      both.textContent = "Both";
+      both.title = "Stop at the date or the run count, whichever comes first";
+      endSeg.append(both);
+    }
     setSeg(endSeg, "never");
     root.querySelector("[data-sched-run]").hidden = !item;
     root.querySelector("[data-sched-delete]").hidden = !item;
@@ -660,8 +676,9 @@
       if (item.max_fires && item.recur_kind !== "once") {
         setSeg(endSeg, "count");
         $f("[data-f-max]").value = String(item.max_fires);
-      } else if (item.ends_at) {
-        setSeg(endSeg, "date");
+      }
+      if (item.ends_at) {
+        setSeg(endSeg, item.max_fires ? "both" : "date");
         $f("[data-f-ends]").value = wallTime(item.ends_at, zone);
       }
     }
@@ -686,7 +703,8 @@
     listGen += 1;
     const fresh = items.find((s) => s.id === item.id);
     if (fresh && data.watch) fresh.watch = { ...(fresh.watch || {}), ...data.watch };
-    checks[item.id] = { hit: Boolean(data.hit), at: Date.now() };
+    if (data.error) delete checks[item.id];
+    else checks[item.id] = { hit: Boolean(data.hit), at: Date.now() };
     render();
     if (openId === item.id && fresh) renderDetail(fresh, openData);
   }
