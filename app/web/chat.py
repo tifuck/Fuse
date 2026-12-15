@@ -359,8 +359,13 @@ async def chat_queue_delete(request: Request, thread_id: str, item_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
+    if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
+        raise HTTPException(429, "Too many requests")
     pk = await asyncio.to_thread(_chat_thread_pk, user, thread_id)
-    await asyncio.to_thread(chat_queue.delete, user["id"], pk, item_id)
+    try:
+        await asyncio.to_thread(chat_queue.delete, user["id"], pk, item_id)
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
     return Response(status_code=204)
 
 

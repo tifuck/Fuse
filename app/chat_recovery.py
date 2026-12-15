@@ -330,6 +330,56 @@ def _with_resume_note(messages: list[dict], run_id: str, resume_count: int, by_u
     return [*messages, {"role": "user", "content": note}]
 
 
+def _check_resume_history(conn, row, thread):
+    """Validate the entire displayed turn while the thread is locked. Steers
+    split the reply and add user rows after the turn's original anchor."""
+    from . import chat_history, chats
+
+    durable = chat_schema.stored_messages(thread["messages"]) if thread else None
+    if not durable or durable[-1].get("id") != row["message_id"]:
+        raise chats.ChatValidationError("this run is no longer the latest turn; start a new turn instead", 409)
+    original = json.loads(row["request"])
+    projected = chat_views.display_messages(original, json.loads(row["message"]), row["message_id"])
+    if chat_history.anchors([durable[-1]]) != chat_history.anchors([projected[row["message_id"]]]):
+        raise chats.ChatValidationError("this reply was edited after the run; start a new turn instead", 409)
+    anchor = original.get("history_start_anchor")
+    if anchor is None:  # Legacy runs predate history replay.
+        return
+    changed = chats.ChatValidationError("history was edited after this run; start a new turn instead", 409)
+    retained = None
+    for part in (original.get("agent") or {}).get("display_parts") or []:
+        if not part.get("hidden"):
+            anchor.extend(chat_history.anchors([projected[part["id"]]]))
+        if len(anchor) >= len(durable) - 1:
+            raise changed
+        steer = durable[len(anchor)]
+        if steer["role"] != "user" or steer["id"] != part.get("user_message_id"):
+            raise changed
+        # The accepted command fingerprints the original text and files even
+        # after delivery removed the steer from pending_steers.
+        identity = ["steer", row["thread_id"], steer["content"]]
+        if steer.get("attachments"):
+            identity.append([{k: a[k] for k in ("name", "mime", "kind", "data")} for a in steer["attachments"]])
+        try:
+            _, receipt = chat_tx.command(conn, row["user_id"], part.get("steer_id"), identity)
+        except chats.ChatValidationError:
+            raise changed from None
+        if receipt is None:
+            # After receipt pruning, the finalized replay still anchors the
+            # displayed steer, including its attachments.
+            if retained is None:
+                retained = chat_history._load(thread["retained_history"], {}).get("anchor") or []
+            if len(anchor) >= len(retained):
+                raise changed
+            anchor.append(retained[len(anchor)])
+        elif receipt.get("message_id") != steer["id"]:
+            raise changed
+        else:
+            anchor.extend(chat_history.anchors([steer]))
+    if chat_history.anchors(durable[:-1]) != anchor:
+        raise changed
+
+
 def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_root=False):
     """Requeue row with a resume note; True when it was requeued. latest_root
     (a user's Continue of a root run) refuses, in the requeue's transaction,
@@ -424,25 +474,23 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         return False
     ts = db.now()
     with chat_tx.transaction() as conn:
-        current = conn.execute("SELECT status,request,message,cancel_requested FROM chat_runs WHERE id=?", (row["id"],)).fetchone()
+        current = conn.execute("SELECT status,request,message,cancel_requested,provider_messages,resume_count FROM chat_runs WHERE id=?",
+                               (row["id"],)).fetchone()
         if current is None or current["status"] not in allowed:
             return False
-        if any(current[key] != row[key] for key in ("request", "message", "cancel_requested")):
+        if any(current[key] != row[key] for key in ("status", "request", "message", "cancel_requested", "provider_messages", "resume_count")):
             # A concurrent acceptance/checkpoint/Stop (or Continue) wins over stale recovery.
             return False
         if latest_root:
-            # resume_run checked both before the admission lock; a turn started
-            # since would collide with this requeue (chat_runs_active_parent)
-            # or leave a stale run resumed after it.
+            # A turn started after resume_run checked but before it entered
+            # admission would collide with this requeue (chat_runs_active_parent).
             if conn.execute(
                 "SELECT 1 FROM chat_runs WHERE thread_id=? AND id<>? AND status IN ('queued','running') AND parent_run_id IS NULL",
                 (row["thread_id"], row["id"]),
             ).fetchone():
                 raise chats.ChatValidationError("this chat already has an active run", 409)
             thread = chat_tx.lock_thread(conn, row["thread_id"], row["user_id"])
-            durable = chats.parse_messages(thread["messages"]) if thread else []
-            if not durable or durable[-1].get("id") != row["message_id"]:
-                raise chats.ChatValidationError("this run is no longer the latest turn; start a new turn instead", 409)
+            _check_resume_history(conn, row, thread)
         from . import chat_history
         sealed = chat_history.upgrade_legacy_run(conn, row, req, sealed)
         req["messages"] = sealed
@@ -533,18 +581,6 @@ def resume_run(user_id, run_id):
         raise chats.ChatValidationError("run has no saved transcript to resume from", 409)
     is_child = bool(row["parent_run_id"]) if "parent_run_id" in row.keys() else False
     if not is_child:
-        thread = db.fetchone("SELECT messages FROM chat_threads WHERE id=? AND user_id=?", (row["thread_id"], user_id))
-        durable = chats.parse_messages(thread["messages"]) if thread else []
-        if not durable or durable[-1].get("id") != row["message_id"]:
-            raise chats.ChatValidationError("this run is no longer the latest turn; start a new turn instead", 409)
-        from . import chat_history
-        original = json.loads(row["request"])
-        saved_message = chat_views.display_messages(original, json.loads(row["message"]), row["message_id"])[row["message_id"]]
-        if chat_history.anchors([durable[-1]]) != chat_history.anchors([saved_message]):
-            raise chats.ChatValidationError("this reply was edited after the run; start a new turn instead", 409)
-        anchor = original.get("history_start_anchor") or []
-        if anchor and chat_history.anchors(durable[:len(anchor)]) != anchor:
-            raise chats.ChatValidationError("history was edited after this run; start a new turn instead", 409)
         active_root = db.fetchone(
             "SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running') AND parent_run_id IS NULL",
             (row["thread_id"],),

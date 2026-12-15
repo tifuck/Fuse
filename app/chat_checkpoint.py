@@ -879,8 +879,7 @@ def finish_compact(user_id, thread_id, checkpoint, *, command_id, fingerprint, e
         # Two compactions from the same revision must not both succeed.
         if not _hold_revision(conn, pk, user_id, row):
             raise chats.ChatValidationError("revision conflict; reload the latest state", 409)
-        keys = row.keys() if hasattr(row, "keys") else []
-        state = ctxmod.parse_state(row["compaction"] if "compaction" in keys else None)
+        state = _locked_state(conn, pk, user_id)
         messages = chats.parse_messages(row["messages"])
         if checkpoint.get("provider") and messages:
             # The handoff summarizes every row; an edit after them keeps it.
@@ -941,7 +940,7 @@ def undo_compact(user_id, thread_id, expected_revision=None):
             raise chats.ChatValidationError("chat already has an active run", 409)
         if not _hold_revision(conn, pk, user_id, row):
             raise chats.ChatValidationError("revision conflict; reload the latest state", 409)
-        state = ctxmod.parse_state(row["compaction"])
+        state = _locked_state(conn, pk, user_id)
         if not state["checkpoints"]:
             raise chats.ChatValidationError("nothing to undo: this chat is not compacted", 409)
         state["checkpoints"] = state["checkpoints"][:-1]
@@ -981,14 +980,6 @@ def apply_compaction_checkpoint(user_id, thread_id, checkpoint, *, meter=None, r
             pk, row = _compaction_row(conn, user_id, thread_id)
             if row is None:
                 raise chats.ChatValidationError("chat not found", 404)
-            # Moved since the read: retry from a fresh snapshot rather than
-            # writing back state that lacks the other writer's change.
-            if not _hold_revision(conn, pk, user_id, row):
-                if attempt == attempts - 1:
-                    raise chats.ChatValidationError("revision conflict; reload the latest state", 409)
-                continue
-            keys = row.keys() if hasattr(row, "keys") else []
-            state = ctxmod.parse_state(row["compaction"] if "compaction" in keys else None)
             if checkpoint and checkpoint.get("provider") and run_id:
                 # A turn's handoff summarizes up to that turn's reply row; an
                 # Undo, Retry or Edit after it keeps the handoff.
@@ -998,6 +989,13 @@ def apply_compaction_checkpoint(user_id, thread_id, checkpoint, *, meter=None, r
                 ).fetchone()
                 if owner is not None and owner["message_id"]:
                     checkpoint = {**checkpoint, "display_through_id": str(owner["message_id"])}
+            # Moved since the read: retry from a fresh snapshot rather than
+            # writing back state that lacks the other writer's change.
+            if not _hold_revision(conn, pk, user_id, row):
+                if attempt == attempts - 1:
+                    raise chats.ChatValidationError("revision conflict; reload the latest state", 409)
+                continue
+            state = _locked_state(conn, pk, user_id)
             if checkpoint:
                 state = ctxmod.append_checkpoint(state, checkpoint)
             if meter:

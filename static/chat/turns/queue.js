@@ -1,7 +1,11 @@
 // Queued turns: store, render, drain, dispatch.
 import { S, draftKey } from '../state.js';
 import { newSession } from '../state.js';
-import { readQueue, writeQueueItem, deleteQueueItem } from './queue-store.js';
+import { readQueue, writeQueueItem, deleteQueueItem, pendingQueueDeletes } from './queue-store.js';
+
+// No automatic replay once the command ledger may have forgotten a send
+// (app/chat_tx.py COMMAND_RECEIPT_DAYS). Keep the text for explicit Send now.
+const RETRY_MS = 30 * 24 * 60 * 60 * 1000;
 
 let queueDraining = false;
 // Ids of queued items being sent now. Kept apart from the item objects: a
@@ -12,14 +16,28 @@ const heldMemory = new Map();
 // The server keeps a copy of every item (app/chat_queue.py) and starts it
 // when the running turn ends, so a hidden, asleep or closed tab cannot stall
 // the queue. Writes in flight (by item id), and Cancels not confirmed yet.
-const mirroring = new Map();
-const unsyncedDeletes = new Map();
-// Their retry timers, and the drain options of a drain held until they land.
-const deleteRetries = new Map();
-let drainHeld = null;
-
 export function createQueue(ctx) {
   const { composer, net, panels, picker, send, sync, traces, transcript, ui } = ctx;
+  const mirroring = new Map();
+  const unsyncedDeletes = new Map();
+  const deleting = new Map();
+  const deleteRetries = new Map();
+  let drainHeld = null;
+
+  function pendingDeletes(origin) {
+    return [...unsyncedDeletes.values()].filter(([thread]) => thread === origin);
+  }
+
+  function restoreDeletes() {
+    try {
+      for (const [thread, id] of pendingQueueDeletes()) {
+        if (!unsyncedDeletes.has(thread + "\n" + id)) unmirror(thread, id);
+      }
+    } catch (_) {}
+  }
+
+  restoreDeletes();
+
     // This tab's current settings, which the server sends a queued item with.
     function queueSettings() {
     return { model: S.modelId, tools: panels.enabledTools(), context: S.threadContext, reasoning_effort: picker.currentEffort() };
@@ -35,8 +53,9 @@ export function createQueue(ctx) {
     // order (on an idle chat the server starts whichever item it has first).
     function mirror(origin, item, extra, after = null) {
     const body = JSON.stringify(queueBody(item, extra));
-    // A Cancel made while this waited is not undone by a late copy.
-    const post = () => (unsyncedDeletes.has(origin + "\n" + item.id) ? {} :
+    // Mirroring on an idle chat can itself start a turn. As with a drain,
+    // wait for this chat's Cancels to land first.
+    const post = () => (pendingDeletes(origin).length ? {} :
       net.api("/chat/threads/" + encodeURIComponent(origin) + "/queue", { method: "POST", body }));
     const write = Promise.resolve(after).then(post)
       .then((data) => {
@@ -60,27 +79,33 @@ export function createQueue(ctx) {
     // settles it, never a 5xx, 429 or lost connection.
     function unmirror(origin, id, attempt = 0) {
     const key = origin + "\n" + id;
+    if (deleting.has(key)) return deleting.get(key);
     unsyncedDeletes.set(key, [origin, id]);
     window.clearTimeout(deleteRetries.get(key));
     deleteRetries.delete(key);
     const done = () => {
       unsyncedDeletes.delete(key);
-      if ([...unsyncedDeletes.values()].some(([thread]) => thread === S.currentId)) return;
+      try { deleteQueueItem(origin, id); } catch (_) {}
+      if (origin !== S.currentId || pendingDeletes(origin).length) return;
       picker.releaseHint("queue-delete");
+      if (!queueDraining) loadQueue();
       if (drainHeld) {
         const opts = drainHeld;
         drainHeld = null;
         drainQueue(opts);
       }
     };
-    // After a copy still being written: the server applies them in arrival
-    // order, and a copy landing after the Cancel would queue the item again.
-    return Promise.resolve(mirroring.get(id)).catch(() => {})
+    // Send after our in-flight copy. The server ledger covers other tabs
+    // and a lost reply whose copy lands later.
+    const request = Promise.resolve(mirroring.get(id)).catch(() => {})
       .then(() => net.api("/chat/threads/" + encodeURIComponent(origin) + "/queue/" + encodeURIComponent(id), { method: "DELETE" }))
       .then(done, (error) => {
+        if (error.status === 409 && origin === S.currentId) picker.setHint("This message was already sent.", true);
         if (error.status === 404 || error.status === 409) return done();
         if (unsyncedDeletes.has(key)) deleteRetries.set(key, window.setTimeout(() => unmirror(origin, id, attempt + 1), Math.min(30000, 1000 * 2 ** attempt)));
-      });
+      }).finally(() => deleting.delete(key));
+    deleting.set(key, request);
+    return request;
   }
 
     // The server refused to start a held item: show it as held, with Send now.
@@ -215,7 +240,19 @@ export function createQueue(ctx) {
     try { writeQueueItem(S.currentId, item); return true; } catch (_) { return false; }
   }
 
+    function heldForSend() {
+    const ids = heldIds();
+    const cutoff = Date.now() - RETRY_MS;
+    for (const item of S.queuedTurns) {
+      if (ids.has(item.id) || inFlight.has(item.id) || item.created > cutoff || item.releasedAt > cutoff) continue;
+      holdQueued(item.id);
+      ids.add(item.id);
+    }
+    return ids;
+  }
+
     function loadQueue() {
+    restoreDeletes();
     S.queuedTurns = [];
     if (!S.currentId) return renderQueue();
     try {
@@ -227,7 +264,7 @@ export function createQueue(ctx) {
     retireAcceptedQueue();
     // Items queued offline, or before the server kept a copy. A held one
     // stays local until Send now carries it with its release.
-    const held = heldIds();
+    const held = heldForSend();
     let after = null;
     for (const item of S.queuedTurns) {
       if (mirroring.has(item.id)) after = mirroring.get(item.id).catch(() => {});
@@ -327,7 +364,9 @@ export function createQueue(ctx) {
     function removeQueuedTurn(index) {
     if (index < 0 || index >= S.queuedTurns.length) return;
     const [item] = S.queuedTurns.splice(index, 1);
-    try { deleteQueueItem(S.currentId, item.id); } catch (_) {}
+    try { deleteQueueItem(S.currentId, item.id, true); } catch (_) {
+      picker.setHint("Could not save this cancellation. Keep the tab open until it reconnects.", true);
+    }
     unmirror(S.currentId, item.id);
     renderQueue();
   }
@@ -335,7 +374,7 @@ export function createQueue(ctx) {
     async function drainQueue(opts) {
     // An unconfirmed send goes first: its retry is the next turn here.
     if (queueDraining || traces.runIsActive(S.activeRun) || S.streaming || S.sending || S.loading || S.pendingTurn) return;
-    const held = heldIds();
+    const held = heldForSend();
     const item = S.queuedTurns.find((entry) => !held.has(entry.id));
     if (!item || inFlight.has(item.id)) return;
     inFlight.add(item.id);
@@ -345,14 +384,15 @@ export function createQueue(ctx) {
     const gen = S.generation;
     try {
       // A Cancel the server never saw would still send: confirm it first.
-      if (unsyncedDeletes.size) await Promise.allSettled([...unsyncedDeletes.values()].map(([thread, id]) => unmirror(thread, id)));
+      const pending = pendingDeletes(origin);
+      if (pending.length) await Promise.allSettled(pending.map(([thread, id]) => unmirror(thread, id)));
       if (origin !== S.currentId || gen !== S.generation) {
         // Another chat opened meanwhile: this item waits for its own chat.
         inFlight.delete(item.id);
         renderQueue();
         return;
       }
-      if ([...unsyncedDeletes.values()].some(([thread]) => thread === origin)) {
+      if (pendingDeletes(origin).length) {
         // Still unconfirmed: hold the queue until unmirror's retry lands.
         inFlight.delete(item.id);
         drainHeld = opts || {};
@@ -425,7 +465,7 @@ export function createQueue(ctx) {
     // so the session the user just replaced went on producing tokens and late
     // tool calls.
     item.immediate = true;
-    item.priority = Date.now();
+    item.releasedAt = item.priority = Date.now();
     S.queuedTurns = [item, ...S.queuedTurns.filter((entry) => entry.id !== item.id)];
     persistQueue(item);
     // Send now is the explicit release of this message's Stop hold.
@@ -464,6 +504,10 @@ export function createQueue(ctx) {
     const origin = S.currentId;
     // Every item with the settings shown now, even if another chat opens meanwhile.
     const settings = { ...queueSettings(), release: true };
+    for (const item of S.queuedTurns) if (ids.has(item.id)) {
+      item.releasedAt = Date.now();
+      persistQueue(item);
+    }
     heldMemory.delete(String(origin));
     try { for (const id of ids) localStorage.removeItem(queueHoldKey() + '.' + id); } catch (_) {}
     renderQueue();
