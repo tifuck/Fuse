@@ -706,7 +706,11 @@ def sweep_wakes() -> None:
         threads.setdefault(key, "")
     for (user_id, thread_id), resumed_at in threads.items():
         root = chat_store.thread_root_run(user_id, thread_id, include_request=False)
-        if root is None or root["status"] in chat_store.ACTIVE:
+        if root is None:
+            if (user_id, thread_id) in queued:
+                schedule_wake(user_id, thread_id)
+            continue
+        if root["status"] in chat_store.ACTIVE:
             continue
         if (user_id, thread_id) not in queued and root.get("stopped_at") and not chat_store.resumed_after_stop(
             {"user_resumed_at": resumed_at}, root["stopped_at"]
@@ -735,7 +739,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
         if _stopping:
             return
         root = await asyncio.to_thread(chat_store.thread_root_run, user_id, thread_id)
-        if root is None or root["status"] in chat_store.ACTIVE:
+        if root is not None and root["status"] in chat_store.ACTIVE:
             return
         # The user's queued message goes ahead of any automated wake; finished
         # reports and command results ride with it (chat_generation/inbox.py).
@@ -744,6 +748,8 @@ async def _wake_parent(user_id: int, thread_id) -> None:
                 return
         except chats.ChatValidationError:
             logger.exception("Queued message failed to start for thread %s", thread_id)
+        if root is None:
+            return
         candidates = await asyncio.to_thread(chat_store.wake_candidates, user_id, thread_id)
         if root.get("stopped_at") and not any(
             chat_store.resumed_after_stop(item, root.get("stopped_at") or "") for item in candidates
@@ -911,9 +917,11 @@ async def start_queued(user_id: int, thread_id):
             status = int(getattr(exc, "status_code", 0) or 0)
             if status == 429 or (status == 409 and exc.detail in _RETRY_CONFLICTS):
                 return None
-            await durable_call(chat_queue.hold, user_id, thread_id, item["id"])
+            if not await durable_call(chat_queue.hold, user_id, thread_id, item["id"]):
+                # Cancel won the command after we selected this item.
+                continue
             raise
-        await durable_call(chat_queue.delete, user_id, thread_id, item["id"])
+        await durable_call(chat_queue.retire, user_id, thread_id, item["id"])
         if result.get("idempotent"):
             # Already sent (a tab's /turns, or a crash before the delete).
             continue

@@ -1,7 +1,7 @@
 // Thread navigation: open, list mutation, rename, session project.
 import { S } from '../state.js';
 import { acceptPool, refreshPool } from '../poolbadge.js';
-import { draftKey, newSession, resolveListedModel } from '../state.js';
+import { draftKey, newSession, pickInitialModel, resolveListedModel } from '../state.js';
 import { archiveMayHaveChanged, ensureArchive, sendThreadView } from '../sync/stream.js';
 
 function isUntitledThread(current) {
@@ -389,7 +389,7 @@ export function createThreads(ctx) {
     S.threadEffort = data.reasoning_effort && listed ? { model: listed, value: data.reasoning_effort } : null;
     // Choose a model first: a chat whose model is gone asks again instead of
     // keeping the last chat's.
-    if (listed || S.pickModel) S.modelId = listed;
+    S.modelId = listed || (S.pickModel ? "" : pickInitialModel());
     // Before the picker draws the badge: a chat with no meter asks once.
     acceptPool(data.compaction?.pool);
     picker.renderPickerButton();
@@ -422,6 +422,10 @@ export function createThreads(ctx) {
     context.acceptCacheProbe(data.compaction?.cache);
     if (data.compaction && data.compaction.meter) context.acceptMeter(data.compaction.meter);
     else context.syncContextMeter();
+    S.threadContext = data.context || "";
+    S.threadMemoryOff = Boolean(data.memory_off);
+    S.searchOn = Array.isArray(data.tools) ? data.tools.includes("web_search") : true;
+    S.codeMode = panels.codeModeOf(data.tools);
     S.acceptedQueueCommands = new Set(data.accepted_queue_ids || []);
     turns.loadQueue();
     if (!S.streaming) turns.drainQueue();
@@ -435,10 +439,6 @@ export function createThreads(ctx) {
     S.pendingAttachments = S.draftFiles.get(S.currentId) || [];
     composer.renderAttachList();
     composer.resizeInput();
-    S.threadContext = data.context || "";
-    S.threadMemoryOff = Boolean(data.memory_off);
-    S.searchOn = Array.isArray(data.tools) ? data.tools.includes("web_search") : true;
-    S.codeMode = panels.codeModeOf(data.tools);
     panels.syncMemoryUi();
     if (data.kind === "project") panels.refreshProjectAgents(true);
     else panels.renderProjectAgents(null);

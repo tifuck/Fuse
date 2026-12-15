@@ -25,7 +25,9 @@ export function readQueue(id) {
   for (const key of keys) {
     if (key.startsWith(prefix(id) + 'deleted.')) {
       // Legacy tombstones hold "true" (no time): treat them as expired.
-      const at = Number(localStorage.getItem(key));
+      const value = localStorage.getItem(key);
+      if (value === 'pending') continue;
+      const at = Number(value);
       if (!Number.isFinite(at) || now - at > TOMBSTONE_MS) localStorage.removeItem(key);
       continue;
     }
@@ -39,8 +41,19 @@ export function writeQueueItem(id, item) {
   if (localStorage.getItem(prefix(id) + 'deleted.' + item.id)) return;
   localStorage.setItem(key, JSON.stringify({ ...item, sending: false }));
 }
-export function deleteQueueItem(id, itemId) {
-  localStorage.setItem(prefix(id) + 'deleted.' + itemId, String(Date.now()));
+// A Cancel is a pending tombstone until the server confirms it. Retry on
+// boot even if the chat is never opened again.
+export function pendingQueueDeletes() {
+  const pending = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    const match = /^fuse\.chat\.queue\.([A-Za-z0-9_-]+)\.item\.deleted\.([A-Za-z0-9_:-]+)$/.exec(key);
+    if (match && localStorage.getItem(key) === 'pending') pending.push([match[1], match[2]]);
+  }
+  return pending;
+}
+export function deleteQueueItem(id, itemId, pending = false) {
+  localStorage.setItem(prefix(id) + 'deleted.' + itemId, pending ? 'pending' : String(Date.now()));
   localStorage.removeItem(prefix(id) + itemId);
   localStorage.removeItem('fuse.chat.queue.held.' + id + '.' + itemId);
 }

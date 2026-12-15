@@ -12,7 +12,8 @@ const { createQueue } = require('../../static/chat/turns/queue.js');
 const { createSend } = require('../../static/chat/turns/send.js');
 const { createRender, longestRun } = require('../../static/chat/sidebar/render.js');
 const { runIsActive } = require('../../static/chat/traces/semantics.js');
-const { readQueue } = require('../../static/chat/turns/queue-store.js');
+const { readQueue, writeQueueItem, pendingQueueDeletes } = require('../../static/chat/turns/queue-store.js');
+const { createThreads } = require('../../static/chat/sidebar/threads.js');
 const { changeRows } = require('../../static/chat/sync/notices.js');
 const { createNet } = require('../../static/chat/net.js');
 const { createSnapshotCache } = require('../../static/chat/snapshots.js');
@@ -544,6 +545,80 @@ test('a Cancel the server has not confirmed holds the queue until a retry lands'
   await queue.drainQueue();
   assert.deepEqual(sent, ['keep me']);
   assert.equal(deletes.length, 3);
+});
+
+test('a reload retries offline Cancels before any mirrors, even without opening the chat', async () => {
+  localStorage.clear();
+  baseState({ currentId: 'offline' });
+  const offline = createQueue(deps({ net: stub({ api: async () => { throw new Error('offline'); } }), sync: stub() }));
+  offline.enqueueTurn('cancel me', []);
+  offline.enqueueTurn('keep me', []);
+  const id = S.queuedTurns[0].id;
+  offline.removeQueuedTurn(0);
+  await tick();
+  assert.deepEqual(readQueue('offline').map((item) => item.text), ['keep me']);
+  assert.deepEqual(pendingQueueDeletes(), [['offline', id]]);
+
+  baseState({ currentId: null });
+  const calls = [];
+  let confirm;
+  const api = async (path, opts) => {
+    calls.push([opts.method, path]);
+    if (opts.method === 'DELETE') await new Promise((resolve) => { confirm = resolve; });
+    return {};
+  };
+  const reloaded = createQueue(deps({ net: stub({ api }), sync: stub() }));
+  await tick();
+  assert.deepEqual(calls, [['DELETE', '/chat/threads/offline/queue/' + id]]);
+  S.currentId = 'offline';
+  reloaded.loadQueue();
+  await tick();
+  assert.equal(calls.length, 1, 'no mirror while cancellation is unconfirmed');
+  confirm();
+  await tick();
+  assert.deepEqual(calls[1], ['POST', '/chat/threads/offline/queue']);
+  assert.deepEqual(pendingQueueDeletes(), []);
+  assert.deepEqual(readQueue('offline').map((item) => item.text), ['keep me']);
+});
+
+test('a copy older than server receipts waits for explicit Send now, including an old immediate item', async () => {
+  localStorage.clear();
+  baseState({ currentId: 'stale' });
+  writeQueueItem('stale', { id: 'old', text: 'old copy', created: Date.now() - 31 * 86400000, immediate: true });
+  const sent = [];
+  const queue = createQueue(deps({ net: stub({ api: async () => { sent.push('mirror'); return {}; } }), sync: stub(),
+    send: stub({ completeTurn: async (text) => { sent.push(text); return true; } }) }));
+  queue.loadQueue();
+  await queue.drainQueue();
+  await tick();
+  assert.deepEqual(sent, []);
+  assert.equal(queue.queueHeld(), true);
+  await queue.sendQueuedNow(S.queuedTurns[0]);
+  await tick();
+  assert.deepEqual(sent, ['old copy']);
+  assert.deepEqual(readQueue('stale'), []);
+});
+
+test('opening a chat restores context and tools before mirroring its queue', async () => {
+  localStorage.clear();
+  const target = { id: 'b', revision: 1, event_cursor: 0, run: { status: 'running' }, context: 'for b',
+    tools: ['code_none'], model: 'new', reasoning_effort: 'high' };
+  baseState({ currentId: 'a', threadContext: 'for a', codeMode: 'mixed', searchOn: true, modelsById: new Map([['new', {}]]),
+    threads: [target], archivedThreads: [], drafts: new Map(), draftFiles: new Map(), permCards: new Map(), input: { value: '' },
+    root: { classList: { contains: () => false }, querySelector: () => null }, socket: null, searchOpen: false });
+  writeQueueItem('b', { id: 'queued', text: 'next', created: Date.now() });
+  const posted = [];
+  const net = stub({ fetchThreadSnapshot: async () => target, api: async (path, opts) => { posted.push(JSON.parse(opts.body)); return {}; } });
+  const panels = stub({ codeModeOf: (tools) => tools[0].slice(5), enabledTools: () => [...(S.searchOn ? ['web_search'] : []), 'code_' + S.codeMode] });
+  const picker = stub({ currentEffort: () => S.threadEffort?.value });
+  const turns = createQueue(deps({ net, panels, picker, sync: stub() }));
+  const threads = createThreads(deps({ net, panels, picker, turns, sync: stub(), undo: stub(), render: stub(), drawer: stub() }));
+  const previous = window.matchMedia;
+  window.matchMedia = () => ({ matches: false });
+  try { await threads.openThread('b'); await turns.mirrorsSettled(); }
+  finally { window.matchMedia = previous; }
+  assert.equal(posted.length, 1);
+  assert.deepEqual([posted[0].model, posted[0].context, posted[0].tools, posted[0].reasoning_effort], ['new', 'for b', ['code_none'], 'high']);
 });
 
 function makeSend(api) {
