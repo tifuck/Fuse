@@ -471,6 +471,8 @@ int pair_once(void) {
     if (parse_url(g_url, &base) != 0) die("invalid url");
     u = base;
     if (url_join_path(&u, "/agent/v1/connect") != 0) die("invalid url");
+    struct profiles ps;
+    if (config_read(g_config, &ps) != 0 && errno != ENOENT) die("could not read %s: %s", g_config, strerror(errno));
     struct tls t;
     if (tls_connect(&t, &u) != 0) die("tls connect failed (need outbound HTTPS to %s)", g_url);
     if (ws_handshake(&t, &u) != 0) die("websocket handshake failed");
@@ -481,8 +483,6 @@ int pair_once(void) {
     cJSON_AddStringToObject(hello, "t", "hello");
     /* The tokens this config already holds for this server: an account that
      * already has this machine gets its own token back, not a second one. */
-    struct profiles ps;
-    config_read(g_config, &ps);
     const char *have[PAIR_HAVE_MAX];
     int nhave = 0;
     if (g_code[0]) {
