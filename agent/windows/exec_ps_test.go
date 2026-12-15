@@ -259,10 +259,31 @@ func TestWarmShellTakeWaitsForRefillInFlight(t *testing.T) {
 	nextSpawn() <- nil
 }
 
+func TestCommandRequiresDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.CreateTemp(dir, "file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := checkDir(f.Name()); err == nil || err.Error() != "not a directory" {
+		t.Fatalf("regular file accepted as cwd: %v", err)
+	}
+	if err := checkDir(f.Name() + ".missing"); !os.IsNotExist(err) {
+		t.Fatalf("missing cwd: %v", err)
+	}
+}
+
 func TestPSBootstrapIsOneLineAndCarriesCwdAndScript(t *testing.T) {
 	cwd := `C:\Users\Jo’s 'dir'`
 	cmd := "if ($true) {\n  cargo build\n}\n"
 	line := psBootstrap(cwd, cmd)
+	if !regexp.MustCompile(`try \{ Set-Location -LiteralPath [^;]+ -ErrorAction Stop; [^}]+\} catch \{ [^}]*exit 127 \}; \. \(\[ScriptBlock\]::Create`).MatchString(line) {
+		t.Fatalf("a failed chdir must stop before the script runs: %q", line)
+	}
 	if strings.Count(line, "\n") != 1 || !strings.HasSuffix(line, "\n") {
 		t.Fatalf("bootstrap must be a single stdin line: %q", line)
 	}

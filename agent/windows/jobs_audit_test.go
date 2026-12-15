@@ -297,6 +297,23 @@ func TestCancelledQueuedWriteDoesNotMutate(t *testing.T) {
 	}
 }
 
+func TestBrowseDispatchKeepsLargeJSONWhole(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 400 {
+		name := fmt.Sprintf("%03d%s", i, strings.Repeat("&", 150))
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &session{}
+	newJobHub().run(s, map[string]any{"id": "browse", "op": "browse", "path": dir})
+	res := s.results[0]
+	var page browseResult
+	if !res.OK || res.Truncated || len(res.Out) <= outCap || json.Unmarshal([]byte(res.Out), &page) != nil || len(page.Entries) != 400 {
+		t.Fatalf("browse returned %d bytes, %d entries, truncated=%v: %s", len(res.Out), len(page.Entries), res.Truncated, res.Error)
+	}
+}
+
 func TestClipDoesNotSplitUTF8(t *testing.T) {
 	s := strings.Repeat("€", outCap)
 	got := clipOut(s)

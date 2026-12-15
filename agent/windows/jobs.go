@@ -408,7 +408,7 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 			s.sendRes(id, false, 1, "", err.Error(), "browse failed")
 			return
 		}
-		s.sendRes(id, true, 0, js, "", "")
+		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: js, TerminationConfirmed: true})
 	case "grep":
 		path := jsonStr(msg, "path", ".")
 		pattern := jsonStr(msg, "pattern", "")

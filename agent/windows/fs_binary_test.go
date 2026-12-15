@@ -9,6 +9,35 @@ import (
 	"testing"
 )
 
+func TestBinaryIdentityChangesOnReplacementWithSameSizeAndMtime(t *testing.T) {
+	dir := t.TempDir()
+	path, next := filepath.Join(dir, "file"), filepath.Join(dir, "next")
+	if err := os.WriteFile(path, []byte("aa"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := readBinary(path, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(next, []byte("bb"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(next, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+	last, err := readBinary(path, 1, 1)
+	if err != nil || first["identity"] == last["identity"] {
+		t.Fatalf("mixed versions: %v then %v, %v", first, last, err)
+	}
+}
+
 func TestReadBinary(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "image")
@@ -48,8 +77,7 @@ func TestReadBinary(t *testing.T) {
 	if err != nil || whole["eof"] != true || whole["identity"] != first["identity"] {
 		t.Fatal(whole, err)
 	}
-	// Identity is size+mtime (no whole-file hash per chunk): a change that
-	// alters the size is always seen.
+	// A change that alters the size is always seen.
 	data = append(data, 'z')
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
