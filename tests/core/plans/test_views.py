@@ -72,7 +72,9 @@ def test_a_provider_report_meets_fuse_figures_by_model(fresh_db):
     assert json.loads(report["totals"])["cache_read"] is None
 
 
-def test_use_follows_the_range_and_scales_to_a_month(fresh_db):
+def test_use_follows_the_range_and_scales_to_a_month(fresh_db, monkeypatch):
+    # The fixture origin is three days before collection, not test execution.
+    monkeypatch.setattr(views.time, "time", lambda: epoch(3 * 24 * 60))
     uid, cred = account()
     catalog.set_account(cred, plan_id=None, price_micros=20_000_000, period_months=1, fuse_only=False)
     db.execute("UPDATE credentials SET created_at=? WHERE id=?", (at(-30 * 24 * 60), cred))
