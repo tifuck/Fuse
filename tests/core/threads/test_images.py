@@ -144,6 +144,40 @@ def test_only_admitted_images_are_fetched_and_repeats_cost_each_time(fresh_db, m
     assert restored["content"] == [{"type": "text", "text": chat_images.MISSING}] * 2 + parts[-2:]
 
 
+def test_waiting_for_global_budget_does_not_load_images(fresh_db, monkeypatch):
+    from contextlib import AsyncExitStack
+
+    uid = make_user()
+    run = _turn_with_image(uid, chats.create_thread(uid, model="offline"))
+    messages = _stored_request(run["id"])["messages"]
+    plan = chat_images.plan_rehydrate(uid, messages)
+    assert plan.chars > 0
+    budget = api._CharBudget(plan.chars)
+    monkeypatch.setattr(api, "_rehydrated", budget)
+    observed = []
+
+    def fetch(*args):
+        observed.append(budget.used)
+        raise RuntimeError("stop before provider dispatch")
+
+    monkeypatch.setattr(chat_images, "rehydrate", fetch)
+
+    async def send():
+        async with AsyncExitStack() as held:
+            await api._invoke_chat(None, {"id": uid}, {"messages": messages}, held=held)
+
+    async def exercise():
+        async with budget.hold(1):
+            waiting = asyncio.create_task(send())
+            await wait_until_async(lambda: budget._queue or waiting.done())
+            assert not observed and not waiting.done()
+        with pytest.raises(RuntimeError, match="stop before provider dispatch"):
+            await waiting
+        assert observed == [plan.chars] and not budget.used
+
+    asyncio.run(exercise())
+
+
 def test_requests_hold_their_rehydrated_image_data_within_one_budget_in_turn():
     budget = api._CharBudget(10)
     held = []

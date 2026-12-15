@@ -16,6 +16,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import accounts, chat_images, db, model_caps, opencode as opencode_mod, provider_errors
+from .async_work import durable_call
 from .config import settings
 from .database_errors import is_lock_conflict
 from .mysql_compat import PoolExhausted
@@ -745,11 +746,12 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
     if not isinstance(model, str) or len(model) > 200:
         raise HTTPException(400, "Invalid model")
     if chat_images.has_refs(body.get("messages")):
-        # Stored transcripts keep large images once per thread; providers get
-        # the same inline bytes as the first time. Lookups are this user's own.
-        body = {**body, "messages": await asyncio.to_thread(chat_images.rehydrate, user["id"], body["messages"])}
-        # Held until the request is sent (invoke_chat closes held).
-        await held.enter_async_context(_rehydrated.hold(model_caps.inline_image_chars(body["messages"])))
+        # Reserve before fetching any image bytes. On cancellation the worker
+        # must finish its read before this request gives the reservation back.
+        messages = body["messages"]
+        plan = await asyncio.to_thread(chat_images.plan_rehydrate, user["id"], messages)
+        await held.enter_async_context(_rehydrated.hold(plan.chars + model_caps.inline_image_chars(messages)))
+        body = {**body, "messages": await durable_call(chat_images.rehydrate, user["id"], messages, plan)}
     # Validation decodes every distinct image: off the loop, like the image
     # work below, so one large transcript does not stall every other stream.
     await asyncio.to_thread(_validate_messages, body.get("messages"),
