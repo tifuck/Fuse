@@ -2,7 +2,7 @@
 {% block title %}{% if item.icon %}{{ item.icon }} {% endif %}{{ item.title }} · Fuse{% endblock %}
 {% block page_title %}{{ item.title }}{% endblock %}
 {% block body %}
-<div class="artifact-shell" data-artifact-page data-id="{{ item.identifier }}" data-meta="{{ item.url }}/meta" data-version="{{ item.version }}" data-pinned="{{ pinned or '' }}">
+<div class="artifact-shell" data-artifact-page data-id="{{ item.identifier }}" data-meta="{{ item.url }}/meta" data-version="{{ item.version }}" data-current="{{ item.current_version or item.version }}" data-pinned="{{ pinned or '' }}">
   <header class="artifact-banner">
     <div class="artifact-banner-copy">
       {% if owner and item.thread_id %}
@@ -10,7 +10,7 @@
       {% elif owner %}
       <a class="artifact-back" href="/artifacts">Artifacts</a>
       {% endif %}
-      <h1>{% if item.icon %}<span class="artifact-icon" aria-hidden="true">{{ item.icon }}</span>{% endif %}{{ item.title }}</h1>
+      <h1><span class="artifact-icon" aria-hidden="true"{% if not item.icon %} hidden{% endif %}>{{ item.icon }}</span><span data-artifact-title>{{ item.title }}</span></h1>
       {% if owner %}
       <span class="badge{% if public %} on{% endif %}">{{ 'Shared' if public else 'Private' }}</span>
       {% else %}
@@ -20,17 +20,15 @@
     </div>
     {% if owner %}
     <div class="artifact-banner-actions">
-      {% if item.history|length > 1 %}
-      <label class="artifact-version"><span class="visually-hidden">Version</span>
+      <label class="artifact-version"{% if item.history|length < 2 %} style="display:none"{% endif %}><span class="visually-hidden">Version</span>
         <select data-artifact-version>
           {% for h in item.history|reverse %}
           <option value="{{ h.version }}"{% if h.version == item.version %} selected{% endif %}>v{{ h.version }}{% if loop.first %} (latest){% endif %}{% if public and h.version == (item.shared_version or item.current_version) %} (shared){% endif %}{% if h.note %} · {{ h.note[:48] }}{% endif %}</option>
           {% endfor %}
         </select>
       </label>
-      {% endif %}
-      {% if pinned and pinned < item.current_version %}
-      <form method="post" action="{{ item.url }}/revert">
+      {% if pinned %}
+      <form method="post" action="{{ item.url }}/revert" data-artifact-restore{% if pinned >= item.current_version %} hidden{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="version" value="{{ pinned }}">
         <button class="btn ghost sm" type="submit">Restore v{{ pinned }}</button>
@@ -38,12 +36,10 @@
       {% endif %}
       <details class="artifact-menu">
         <summary class="btn ghost sm">Share</summary>
-        <div class="artifact-menu-body">
-          {% if public %}
+        <div class="artifact-menu-body" data-artifact-shared{% if not public %} style="display:none"{% endif %}>
           <p>Anyone with the link can view {{ ('v%d only' % item.shared_version) if item.shared_version else 'the latest version' }}.</p>
           <button type="button" class="btn sm copy" data-copy="{{ item.share_url }}">Copy share link</button>
-          {% if item.history|length > 1 %}
-          <form method="post" action="{{ item.url }}/pin" class="artifact-menu-row">
+          <form method="post" action="{{ item.url }}/pin" class="artifact-menu-row"{% if item.history|length < 2 %} style="display:none"{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label><span>Viewers see</span>
               <select name="version">
@@ -55,7 +51,6 @@
             </label>
             <button class="btn ghost sm" type="submit">Save</button>
           </form>
-          {% endif %}
           <form method="post" action="{{ item.url }}/rotate-link" data-confirm="Reset the share link? The current link stops working for everyone.">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="btn ghost sm" type="submit">Reset link</button>
@@ -65,14 +60,14 @@
             <input type="hidden" name="visibility" value="private">
             <button class="btn ghost sm" type="submit">Stop sharing</button>
           </form>
-          {% else %}
+        </div>
+        <div class="artifact-menu-body" data-artifact-private{% if public %} style="display:none"{% endif %}>
           <p>Only you can open it. Sharing makes a link anyone can view, without signing in.</p>
           <form method="post" action="{{ item.url }}/visibility">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="visibility" value="public">
             <button class="btn sm" type="submit">Share with a link</button>
           </form>
-          {% endif %}
         </div>
       </details>
       <details class="artifact-menu">

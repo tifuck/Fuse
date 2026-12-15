@@ -7,6 +7,13 @@ import { claimPoolChoice } from '../poolbadge.js';
 // These commands are dispatched locally, never queued as model input.
 const LOCAL_SLASH = new Set(["thinking", "help", "permissions", "undo", "artifacts", "prompts", "theme"]);
 
+// Attachments are flat records. A retry may be a copy from sessionStorage;
+// neither the same id with different bytes nor a newly attached copy is it.
+function sameAttachment(a, b) {
+  return a === b || Boolean(a && b && Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((key) => Object.hasOwn(b, key) && a[key] === b[key]));
+}
+
 export function createSend(ctx) {
   const { composer, context, net, overlays, panels, picker, queue, sidebar, sync, traces, transcript, ui } = ctx;
     function closeRewind() {
@@ -276,7 +283,10 @@ export function createSend(ctx) {
         S.pendingProject = null;
         // Files still being read for that unsent chat follow it here.
         S.createdFrom = { key: originDraft, id: created.id };
-        // The box's text belongs to the created chat now: no draft row.
+        // The thread exists, but its first turn can still be refused. Move
+        // the draft now and clear it only once the turn is acknowledged.
+        S.drafts.set(created.id, S.input.value);
+        S.draftFiles.set(created.id, S.pendingAttachments);
         S.drafts.delete(originDraft);
         S.draftFiles.delete(originDraft);
         sidebar.upsertLocal(created);
@@ -284,8 +294,11 @@ export function createSend(ctx) {
         await claimPoolChoice();
         if (gen !== S.generation) return;
       }
-      if (S.pendingTurn && (S.pendingTurn.id !== S.currentId || S.pendingTurn.body.text !== text || (opts?.truncatedTo != null && S.pendingTurn.body.replace_from !== opts.truncatedTo))) {
-        throw Object.assign(new Error("A previous send is unconfirmed. Retry its original text before sending another message."), { local: true });
+      const prior = S.pendingTurn;
+      const files = prior?.body.attachments || [];
+      if (prior && (prior.id !== S.currentId || prior.body.text !== text || prior.body.replace_from !== opts?.truncatedTo ||
+          files.length !== attachments.length || !files.every((file, i) => sameAttachment(file, attachments[i])))) {
+        throw Object.assign(new Error("A previous send is unconfirmed. Retry its original text and attachments before sending another message."), { local: true });
       }
       // Queued items go through the server's copy (app/chat_queue.py): one
       // start path whether or not a tab is open, and the item itself is the
@@ -325,28 +338,27 @@ export function createSend(ctx) {
       // meanwhile: cleared by its own thread id, not whichever chat is open.
       if (!queued) sync.setPendingTurn(null, request.id);
       if (gen !== S.generation) return;
+      let clearComposer = ownsComposer || opts?.clearComposer;
       if (usedPending || (opts?.clearComposer && attachments.length)) {
         // Files pasted or dropped while this send was in flight stay queued.
         const sent = new Set(attachments);
         const remaining = opts?.clearComposer ? attachments.slice() : null;
-        const sameAtt = (a, b) => a === b || (a && b && ((a.id && a.id === b.id) ||
-          (a.name === b.name && a.mime === b.mime && a.kind === b.kind && a.data === b.data && a.size === b.size && a.content === b.content)));
         S.pendingAttachments = S.pendingAttachments.filter((att) => {
           if (!remaining) return !sent.has(att);
-          const idx = remaining.findIndex((item) => sameAtt(item, att));
+          const idx = remaining.findIndex((item) => sameAttachment(item, att));
           if (idx < 0) return true;
           remaining.splice(idx, 1);
           return false;
         });
+        if (remaining?.length && S.pendingAttachments.length) clearComposer = false;
+        if (S.pendingAttachments.length) S.draftFiles.set(S.currentId, S.pendingAttachments);
+        else S.draftFiles.delete(S.currentId);
         composer.renderAttachList();
       }
-      if ((ownsComposer || opts?.clearComposer) && S.input.value === text) {
+      if (clearComposer && S.input.value === text) {
         if (window.FuseComposerSpell) FuseComposerSpell.learnFromSent(text);
         S.input.value = "";
-        S.drafts.delete(originDraft);
         S.drafts.delete(S.currentId);
-        S.draftFiles.delete(originDraft);
-        S.draftFiles.delete(S.currentId);
         if (window.FuseComposerSpell) {
           FuseComposerSpell.close();
           FuseComposerSpell.refresh();

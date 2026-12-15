@@ -74,7 +74,7 @@ export function archiveMayHaveChanged() {
 }
 
 export function createStream(ctx) {
-  const { agents, apply, assistant, composer, context, net, notices, perms, persist, picker, secrets, sidebar, status, traces, transcript, turns, ui } = ctx;
+  const { agents, apply, assistant, composer, context, net, notices, panels, perms, persist, picker, secrets, sidebar, status, traces, transcript, turns, ui } = ctx;
   // Chats thread events named while the archive list was loading (loadArchive).
   let archiveTouched = null;
   // The newest archive load, and the debounced read of the counts.
@@ -111,6 +111,7 @@ export function createStream(ctx) {
       apply.acceptContext(payload);
     } else if (event.type === "projects.updated") {
       if (Array.isArray(payload.projects)) sidebar.acceptProjects(payload.projects);
+      panels.syncProjectAgents();
     } else if (event.type === "notice.updated" || event.type === "notice.dismissed") {
       notices.receive(event.type, payload, event.thread_id);
     } else if (event.type === "permission.waiting") {
@@ -162,6 +163,7 @@ export function createStream(ctx) {
         }
         if (prior && payload.title && payload.title !== prior.title) picker.releaseHint("title:" + payload.id);
         if (!prior || payload.revision >= prior.revision) sidebar.upsertLocal(payload);
+        if (event.thread_id === S.currentId) panels.syncProjectAgents();
         if (event.thread_id === S.currentId && event.id > S.viewCursor) {
           await persist.flushSave().catch(() => {});
           if (event.thread_id === S.currentId && payload.revision > S.serverRevision) {
@@ -466,6 +468,7 @@ export function createStream(ctx) {
         .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
       S.archiveLoaded = true;
       sidebar.noteServerRunning(S.archivedThreads);
+      panels.syncProjectAgents();
       // An archived chat opened first had no row for its title.
       sidebar.syncTitle();
       sidebar.renderHistory();
@@ -511,6 +514,7 @@ export function createStream(ctx) {
     S.syncState = navigator.onLine ? "connecting" : "offline";
     S.syncLabel = navigator.onLine ? (S.reconnectAttempt ? "Reconnecting" : "Connecting") : "Disconnected";
     status.syncStatus();
+    let needSnapshot = resync;
     const retry = () => {
       if (epoch !== S.syncEpoch) return;
       S.syncState = navigator.onLine ? "reconnecting" : "offline";
@@ -518,7 +522,7 @@ export function createStream(ctx) {
       status.syncStatus();
       // Once synced, a reconnect replays from S.cursor; a gap the server can
       // no longer replay answers resync_required.
-      S.reconnectTimer = window.setTimeout(() => connectSync(S.syncInitialized ? false : resync), Math.min(30000, 700 * 2 ** Math.min(S.reconnectAttempt++, 6)) * (0.75 + Math.random() * 0.5));
+      S.reconnectTimer = window.setTimeout(() => connectSync(needSnapshot), Math.min(30000, 700 * 2 ** Math.min(S.reconnectAttempt++, 6)) * (0.75 + Math.random() * 0.5));
     };
     try {
       if (resync) {
@@ -526,12 +530,16 @@ export function createStream(ctx) {
         const asked = performance.now();
         const data = await net.api("/chat/sync");
         if (epoch !== S.syncEpoch) return syncing;
+        if (!Number.isSafeInteger(data?.cursor) || data.cursor < 0 || !Array.isArray(data.threads)) {
+          throw new Error("Incomplete sync snapshot.");
+        }
         S.cursor = data.cursor;
         S.syncInitialized = true;
         S.historyLoaded = true;
         S.threads = data.threads.filter((item) => !item.archived);
         sidebar.noteServerRunning(data.threads);
         if (Array.isArray(data.projects)) S.projects = data.projects;
+        panels.syncProjectAgents();
         apply.acceptContext(data.context);
         composer.acceptDrafts(data.drafts, asked);
         picker.acceptFavorites(data.favorites);
@@ -556,6 +564,7 @@ export function createStream(ctx) {
           S.cursor = S.viewCursor;
         }
       }
+      needSnapshot = false;
       const url = new URL("/chat/events", location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("cursor", String(S.cursor));
