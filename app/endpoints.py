@@ -150,11 +150,6 @@ def denial(model: str) -> str:
 
 # --- Settings ----------------------------------------------------------------
 
-def _secret_values(source_id: int, which: str) -> dict:
-    with db.tx() as conn:
-        return _secret_values_in(conn, source_id, which)
-
-
 def own_secrets(user, source_id: int) -> dict:
     """The stored secret values of the owner's endpoint (a form left them blank)."""
     with db.tx() as conn:
@@ -369,7 +364,7 @@ def update(user, source_id: int, settings_: dict, secrets: dict, checks: list[di
         approved = cfg.get("approved")
         if isinstance(approved, dict) and approved == settings_:
             _put_secret(conn, source_id, "approved", uid, secrets)
-            cfg["review"] = {**(cfg.get("review") or {}), "status": "approved", "reason": "", "version": uuid4().hex}
+            cfg["review"] = {**(cfg.get("review") or {}), "status": "approved", "reason": "", "checks": checks, "version": uuid4().hex}
             outcome = "live"
         else:
             cfg["review"] = {"status": "pending", "reason": "", "checks": checks, "submitted_at": db.now(), "version": uuid4().hex}
@@ -558,22 +553,31 @@ def revoke(admin_id: int, source_id: int) -> None:
 
 async def recheck(source_id: int) -> list[dict]:
     """Run the checks again on the waiting (latest) settings and keep the result."""
-    row = await asyncio.to_thread(db.fetchone, "SELECT * FROM sources WHERE id=? AND type=?", (source_id, TYPE))
-    if not row:
-        raise LookupError("not found")
-    cfg = _cfg(row)
-    secrets = await asyncio.to_thread(_secret_values, source_id, "latest")
+    def locked_config(conn):
+        row = conn.execute("SELECT config FROM sources WHERE id=? AND type=?" + db.for_update(conn),
+                           (source_id, TYPE)).fetchone()
+        if not row:
+            raise LookupError("not found")
+        return _cfg(row)
+
+    def snapshot():
+        # Never send one revision's secret headers to another revision's URL.
+        with db.tx() as conn:
+            return locked_config(conn), _secret_values_in(conn, source_id, "latest")
+
+    cfg, secrets = await asyncio.to_thread(snapshot)
     checks = await run_checks(cfg.get("latest") or {}, secrets)
 
     def save():
         with db.tx() as conn:
-            fresh = conn.execute("SELECT config FROM sources WHERE id=?" + db.for_update(conn), (source_id,)).fetchone()
-            data = _cfg(fresh)
+            data = locked_config(conn)
+            if _review_version(data) != _review_version(cfg):
+                return [{"name": "Settings", "ok": False, "detail": "Endpoint settings changed. Reload before checking again."}]
             data["review"] = {**(data.get("review") or {}), "checks": checks}
             conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(data), source_id))
+            return checks
 
-    await asyncio.to_thread(save)
-    return checks
+    return await asyncio.to_thread(save)
 
 
 # --- Everyone else -----------------------------------------------------------
