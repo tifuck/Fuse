@@ -163,10 +163,10 @@ void enqueue_job(struct tls *t, cJSON *owned) {
 /* write and replace take the lock of their target file: edits to one file
  * run one at a time (a replace must never compute from a stale read), edits
  * to different files in parallel. The key is the file write_file_atomic acts
- * on: its parent folder as the kernel resolves it, plus the name. A parent
- * that does not exist yet (a write that creates it) keeps the path as given;
- * two hard links to one file are two keys. 64 stripes keep memory fixed; two
- * files sharing one only wait for each other. */
+ * on: device and inode for hard links (rewritten in place), otherwise its
+ * resolved parent plus the name (stable across atomic renames). A missing
+ * parent keeps the path as given. 64 stripes keep memory fixed; two files
+ * sharing one only wait for each other. */
 pthread_mutex_t *mutation_lock(const char *path) {
     static pthread_mutex_t stripes[64] = {[0 ... 63] = PTHREAD_MUTEX_INITIALIZER};
     char expanded[PATH_MAX], dir[PATH_MAX], real[PATH_MAX], key[2 * PATH_MAX];
@@ -177,7 +177,11 @@ pthread_mutex_t *mutation_lock(const char *path) {
         if (!slash) strcpy(dir, ".");
         else if (slash == expanded) strcpy(dir, "/");
         else snprintf(dir, sizeof(dir), "%.*s", (int)(slash - expanded), expanded);
-        if (realpath(dir, real)) {
+        struct stat st;
+        if (lstat(expanded, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink > 1) {
+            snprintf(key, sizeof(key), "%ju:%ju", (uintmax_t)st.st_dev, (uintmax_t)st.st_ino);
+            k = key;
+        } else if (realpath(dir, real)) {
             snprintf(key, sizeof(key), "%s/%s", real, slash ? slash + 1 : expanded);
             k = key;
         }

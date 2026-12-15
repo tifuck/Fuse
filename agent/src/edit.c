@@ -374,8 +374,11 @@ int apply_edit(char **bufp, size_t *lenp, const char *old, const char *newv, int
         if (count == 1 || all) final += (long)(eol && match_crlf(p, m, end) ? crlfn : newn) - (long)m;
     }
     /* Overlapping occurrences (`aa` in `aaa`) are ambiguous too. */
-    if (count == 1 && !all && (eol ? next_match(first + 1, end, old, k, &m) : strstr(first + 1, old)))
-        count = 2;
+    if (count == 1 && !all) {
+        /* A leading LF matched at a CRLF must not match its LF again. */
+        const char *next = first + (eol && *first == '\r' ? 2 : 1);
+        if (eol ? next_match(next, end, old, k, &m) : strstr(next, old)) count = 2;
+    }
     if (count == 0) {
         free(new_crlf);
         snprintf(why, whylen, "old_string not found");
