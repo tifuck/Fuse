@@ -99,7 +99,7 @@ def test_grep_content_lines_carry_file_and_line_number(ssh_host):
     answer(ssh_host, "./web/main.py:1:needle web\n./web/ui.js:1:needle js\n")
     body = call(ssh_host, "grep", pattern="needle (web|js)", path="app")
     assert rows(body) == ["app/web/main.py:1:needle web", "app/web/ui.js:1:needle js"]
-    assert "-n -m 50" in asked(ssh_host)
+    assert "-n -m 51 " in asked(ssh_host) and "head -n 51" in asked(ssh_host)
 
 
 def test_secret_file_matches_are_withheld_from_directory_searches(ssh_host):
@@ -130,7 +130,7 @@ def test_grep_caps_matches_and_says_how_to_see_more(ssh_host):
 
     assert len(rows(body)) == 5
     assert "(showing the first 5 matches" in body
-    assert "-m 5" in asked(ssh_host)
+    assert "-m 6 " in asked(ssh_host) and "head -n 6" in asked(ssh_host)
 
 
 def test_a_line_is_withheld_when_any_reading_of_its_path_is_a_secret_file(ssh_host):
