@@ -271,6 +271,9 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
 
     # The tap owns accounting, including usage delivered after an error.
     round_state = {}
+    # The tap stays suspended at each yield until both this loop and the
+    # pacer have read that chunk's unchanged data frames.
+    frames: dict[bytes, dict] = {}
     tapped = api._tap(
         result.stream,
         user["id"],
@@ -281,6 +284,7 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         provider=src.type_id,
         requested_model=requested,
         round_state=round_state,
+        frames=frames,
     )
     buf = b""
     terminal = False
@@ -294,7 +298,7 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     clock = GenClock(_now())
     try:
         async for kind, payload in _paced_chunks(
-            _terminated_chunks(tapped), IDLE_TIMEOUT_S, CHUNK_GAP_TIMEOUT_S, PROVIDER_BEAT_S
+            _terminated_chunks(tapped), IDLE_TIMEOUT_S, CHUNK_GAP_TIMEOUT_S, PROVIDER_BEAT_S, frames=frames
         ):
             if kind == "beat":
                 yield ("beat", payload)
@@ -309,13 +313,16 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                 break
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
-                if line.strip() == THINKING_MARK:
+                line = line.strip()
+                if line == THINKING_MARK:
                     # A think that may stream no text (Claude's omitted
                     # display): the status line says so instead of "waiting".
                     clock.mark(now)
                     yield ("out", {"fuse": {"event": "activity", "phase": "model", "thinking": True}})
                     continue
-                parsed = _parse_sse_line(line.decode(errors="replace"))
+                parsed = frames.get(line[5:].strip()) if frames and line.startswith(b"data:") else None
+                if parsed is None:
+                    parsed = _parse_sse_line(line.decode(errors="replace"))
                 if parsed == "[DONE]":
                     terminal = True
                     continue

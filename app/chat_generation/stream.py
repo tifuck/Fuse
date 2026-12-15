@@ -110,7 +110,7 @@ def _parse_sse_line(text: str):
     return obj if isinstance(obj, dict) else None
 
 
-def _chunk_output(payload: bytes) -> str:
+def _chunk_output(payload: bytes, obj: dict | None = None) -> str:
     """Kind of one `data:` payload: "envelope", "reasoning", "tool" or "output".
 
     An envelope is a chat chunk with no model output (the opening role delta,
@@ -118,16 +118,17 @@ def _chunk_output(payload: bytes) -> str:
     being written (its arguments may still be open). Anything unparseable or
     not a chat chunk counts as output, except a bounded tool-call line.
     """
-    # A huge line is bounded to its head and tail by _sse_progress, or not
-    # worth parsing twice (consume parses it too); its head still says
-    # whether it is a tool-call frame.
-    head_only = "tool" if b'"tool_calls"' in payload[:4096] else "output"
-    if len(payload) > 65_536:
-        return head_only
-    try:
-        obj = json.loads(payload)
-    except (ValueError, UnicodeDecodeError):
-        return head_only
+    # Keep the same head-only classification for huge lines, even if the
+    # tap already parsed one. A split line may have been trimmed to its ends.
+    large = len(payload) > 65_536
+    if large or obj is None:
+        head_only = "tool" if b'"tool_calls"' in payload[:4096] else "output"
+        if large:
+            return head_only
+        try:
+            obj = json.loads(payload)
+        except (ValueError, UnicodeDecodeError):
+            return head_only
     if not isinstance(obj, dict) or obj.get("error") or obj.get("fuse"):
         return "output"
     choices = obj.get("choices")
@@ -153,7 +154,7 @@ def _chunk_output(payload: bytes) -> str:
     return kind
 
 
-def _sse_progress(carry: bytearray, chunk: bytes) -> list[str]:
+def _sse_progress(carry: bytearray, chunk: bytes, frames: dict[bytes, dict] | None = None) -> list[str]:
     """Kinds of the SSE lines chunk completes, in order.
 
     "thinking" and "alive" are a source's THINKING_MARK and ALIVE_MARK
@@ -177,11 +178,12 @@ def _sse_progress(carry: bytearray, chunk: bytes) -> list[str]:
             kinds.append("thinking")
         elif line == ALIVE_MARK:
             kinds.append("alive")
-        elif line.startswith(b"data:") and line[5:].strip():
-            kinds.append(_chunk_output(line[5:].strip()))
+        elif line.startswith(b"data:") and (payload := line[5:].strip()):
+            kinds.append(_chunk_output(payload, frames.get(payload) if frames else None))
 
 
-async def _paced_chunks(stream, first_s: float, gap_s: float, beat_s: float, ceiling_s: float = ALIVE_CEILING_S):
+async def _paced_chunks(stream, first_s: float, gap_s: float, beat_s: float, ceiling_s: float = ALIVE_CEILING_S,
+                        *, frames: dict[bytes, dict] | None = None):
     """Yield ("chunk", bytes) and ("beat", waited_s) from a provider stream.
 
     The frames say what the model is doing, and each phase gets its own
@@ -229,7 +231,7 @@ async def _paced_chunks(stream, first_s: float, gap_s: float, beat_s: float, cei
                 raw = chunk.encode() if isinstance(chunk, str) else chunk
                 yield ("chunk", raw)
                 progressed = heard = False
-                for kind in _sse_progress(carry, raw):
+                for kind in _sse_progress(carry, raw, frames):
                     if kind == "alive":
                         heard = True
                     elif kind == "thinking":
