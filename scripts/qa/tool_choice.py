@@ -127,7 +127,7 @@ ONLY = False
 # How many of a run's own names the checkout's results list as kept (code_mode.KEPT_SHOWN), 0 when it lists none.
 KEPT = 0
 TOP_LEVEL = re.compile(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)|^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)", re.M)
-HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "copy_file")
+HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command")
 ACORN = ROOT / "app" / "vendor" / "acorn.js"
 _PARSE = ("const acorn = require(process.argv[1]); let s = ''; process.stdin.on('data', (d) => s += d).on('end', () => { "
           "try { acorn.parse(s, {ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true}); } "
@@ -753,6 +753,7 @@ async def _literal_search(calls: list[dict]) -> str:
     if len(calls) != 1 or calls[0]["function"]["name"] != "run_code":
         return "not one snippet"
     hits = ("src/cart.js:4:fetchUser(buyer)", "src/api.js:7:fetchUser(owner)")
+
     async def answer(name, args):
         if (name == "grep" and args.get("literal") is True and args.get("pattern") == "fetchUser("
                 and str(args.get("path") or "").rstrip("/") in ("src", "./src") and args.get("output_mode", "content") == "content"):
@@ -941,11 +942,12 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
     work = tuple(n for n in WORK if n not in code_mode.CODE_ONLY_HIDDEN) if code_only else WORK
     names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *work)
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
-    if code_only:
-        st_only = getattr(agent_catalog, "SEARCH_TOOLS_CODE_ONLY", None)
-        tools = [copy.deepcopy(code_mode.SCHEMA_ONLY) if s["function"]["name"] == "run_code"
-                 else (copy.deepcopy(st_only) if st_only and s["function"]["name"] == "search_tools" else s)
-                 for s in tools]
+    for i, schema in enumerate(tools):
+        name = schema["function"]["name"]
+        if name == "run_code":
+            tools[i] = copy.deepcopy(code_mode.schema_for(code_only, "main", web=False, spawn=False))
+        elif code_only and name == "search_tools":
+            tools[i] = copy.deepcopy(agent_catalog.SEARCH_TOOLS_CODE_ONLY)
     return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources,
             "kept": getattr(code_mode, "KEPT_SHOWN", 0)}
 

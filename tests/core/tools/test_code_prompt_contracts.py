@@ -61,6 +61,15 @@ def test_prompt_example_keeps_good_reads_when_a_discovered_file_disappears():
     assert [name for name, _ in runner.calls] == ["grep", "read_file", "read_file", "run_terminal_command"]
 
 
+@pytest.mark.parametrize("only", [True, False])
+def test_eval_matches_the_capabilities_of_its_synthetic_session(only):
+    app = tool_choice._load_app(tool_choice.ROOT, only)
+    offered = {tool["function"]["name"]: tool for tool in app["tools"]}
+    assert offered["run_code"] == code_mode.schema_for(only, "main", web=False, spawn=False)
+    assert set(tool_choice.HIDDEN) == set(code_mode.CODE_ONLY_HIDDEN)
+    assert (set(offered) & set(tool_choice.WORK)) == set(tool_choice.WORK) - (set(tool_choice.HIDDEN) if only else set())
+
+
 def test_code_only_eval_never_seeds_mixed_mode_tips(monkeypatch):
     monkeypatch.setattr(tool_choice, "ONLY", True)
     for name in ("wrap-one-tip", "single-tip", "shell-tip"):

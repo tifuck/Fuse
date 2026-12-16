@@ -360,8 +360,8 @@ restart (no longer listed, the prompt without code mode, later calls answered
 `unavailable`). `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
 A chat picks its code mode from the composer's code button (Desktop: the chip
 beside the permission mode), kept in the chat's tools as web search keeps
-`web_search` (`chat_tools.code_setting`): Code only (neither value; run_code
-alone where `code_mode.code_only` says so, the default), Code + tools
+`web_search` (`chat_tools.code_setting`): Code only (`code_only`; run_code
+alone where `code_mode.code_only` says so; no mode key follows the account default), Code + tools
 (`code_mixed`: run_code beside the direct tools, with the hybrid Code mode
 section `_CODE_MODE`, which steers most steps to run_code) and Tools only
 (`code_none`: no run_code, the prompt without code mode). Each is a prompt and
