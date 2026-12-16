@@ -794,7 +794,7 @@
     // The install lines point at PUBLIC_BASE_URL; without one there is
     // nothing to paste, so say what is missing instead.
     const ready = Boolean(bundle.base);
-    root.querySelectorAll(".hosts-connector .hosts-term").forEach((el) => { el.hidden = !ready; });
+    root.querySelectorAll(".hosts-connector .hosts-term, .hosts-connector-head .usage-sub").forEach((el) => { el.hidden = !ready; });
     if (connectorWait) connectorWait.hidden = !ready;
     showErr(connectorError, ready ? "" : "This server has no public HTTPS address yet, so machines can't download the connector. Re-run the installer with --domain (or set PUBLIC_BASE_URL), or connect with SSH instead.");
     if (installLine) {

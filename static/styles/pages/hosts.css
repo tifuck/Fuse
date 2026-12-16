@@ -79,6 +79,7 @@
   color: var(--mute);
   font: 0.76rem/1.4 var(--mono);
 }
+.hosts-wait[hidden] { display: none; }
 .hosts-wait::before {
   content: "";
   flex-shrink: 0;
