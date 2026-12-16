@@ -684,6 +684,20 @@ async def spawn(
         admitted.append(child)
         return child
 
+    async def stop_nested(child):
+        # run_code can stop a foreground spawn while the parent turn keeps
+        # going. The inbox wait does not own the worker, so stop the run itself.
+        if background or not getattr(gate, "scope", ""):
+            return False
+        current = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"], transcript=False)
+        if not current or current["status"] not in chat_store.ACTIVE:
+            return True
+        # Send now promotes the child before interrupting the parent's wait.
+        if ((current.get("request") or {}).get("agent") or {}).get("background"):
+            return False
+        await chat_runs.cancel_wait(user["id"], child["id"], tree=False)
+        return True
+
     try:
         child = await durable_call(admit_child)
     except asyncio.CancelledError:
@@ -691,7 +705,7 @@ async def spawn(
         # queued row to its worker as the pre-await path would have; a row
         # that cannot start now stays queued — recovery/resume_queued owns
         # queued runs, and background children must survive a parent Stop.
-        if admitted:
+        if admitted and not await stop_nested(admitted[0]):
             try:
                 await chat_runs.start(request, user, admitted[0])
             except (Exception, asyncio.CancelledError):
@@ -712,16 +726,19 @@ async def spawn(
             rec["model"] = model
         return rec
 
-    if existing:
-        lead = (f"Resumed subagent {child['id']} ({description}) from its saved transcript; "
-                f"previous leg ended {existing.get('status')}.\n")
-        tail = ""
-    else:
-        lead, tail = "", await asyncio.to_thread(_resumable_twin, user["id"], parent, parent_run_id, child["id"], description)
-    if on_started:
-        on_started(_spawn_rec(status="running", background=background))
     try:
+        if existing:
+            lead = (f"Resumed subagent {child['id']} ({description}) from its saved transcript; "
+                    f"previous leg ended {existing.get('status')}.\n")
+            tail = ""
+        else:
+            lead, tail = "", await asyncio.to_thread(_resumable_twin, user["id"], parent, parent_run_id, child["id"], description)
+        if on_started:
+            on_started(_spawn_rec(status="running", background=background))
         task = await chat_runs.start(request, user, child)
+    except asyncio.CancelledError:
+        await stop_nested(child)
+        raise
     except Exception as exc:
         logger.exception("Subagent start failed for %s", child["id"])
         # Only a user-facing detail reaches the model and the transcript; the
@@ -742,9 +759,13 @@ async def spawn(
             background=True,
         )
     if task is not None:
-        finished, arrival = await run_inbox.wait_or_arrival(
-            task, FOREGROUND_BUDGET_S, parent_run_id, ignore={child["id"]}
-        )
+        try:
+            finished, arrival = await run_inbox.wait_or_arrival(
+                task, FOREGROUND_BUDGET_S, parent_run_id, ignore={child["id"]}
+            )
+        except asyncio.CancelledError:
+            await stop_nested(child)
+            raise
         if not finished:
             # Out of foreground budget, or other results arrived for the
             # parent: either way the child carries on and reports later.

@@ -547,8 +547,6 @@ def _timeout_ms(raw) -> int:
         return DEFAULT_TIMEOUT_MS
     if value <= 0:
         return DEFAULT_TIMEOUT_MS
-    if value < 1000:
-        value *= 1000
     return max(1000, min(value, MAX_TIMEOUT_MS))
 
 
@@ -667,8 +665,7 @@ def _unlabel(text: str, trace: dict) -> str:
 
 
 def _value(name: str, text: str, trace: dict):
-    """What a helper returns to the code, built only from the call's own
-    text."""
+    """What a helper returns to the code, without model-facing labels and advice."""
     body = _unlabel(text, trace)
     if name != "run_terminal_command":
         return body
@@ -683,8 +680,15 @@ def _value(name: str, text: str, trace: dict):
         "exit_code": exit_code if isinstance(exit_code, int) else None,
         "output": output,
     }
-    if fields.get("id"):
-        value["id"] = fields["id"]
+    ident = fields.get("id")
+    if value["status"] == "running":
+        from .command_render import RUNNING_TAIL_CHARS
+
+        # The rendered body mixes recent output with advice about joining the job.
+        value["output"] = str(trace.get("output") or "")[-RUNNING_TAIL_CHARS:]
+        ident = ident or trace.get("job_id") or trace.get("command_id") or trace.get("child_id")
+    if ident:
+        value["id"] = ident
     return value
 
 
@@ -775,10 +779,10 @@ def _call_error(name: str, args: dict, message: str) -> str:
         message += " (path is one file or directory: make one call per path, or use include with braces)"
     if name == "search_replace" and "not found" in message:
         message = _edit_miss(args, message)
-    if name == "grep" and re.search(r"missing closing (parenthesis|\))|error parsing regexp", message, re.I):
+    if name == "grep" and re.search(r"missing closing (parenthesis|\))|error parsing regexp|unclosed group", message, re.I):
         first, _, rest = message.partition("\n")
         message = (f"{first} (in a JavaScript string \\( is just (: write \\\\( or String.raw`...` for a literal "
-                   "parenthesis)" + (f"\n{rest}" if rest else ""))
+                   "parenthesis, or pass literal:true for a plain-text search)" + (f"\n{rest}" if rest else ""))
     return " ".join(f"{name} {subject(args)}".split()) + f": {message}"
 
 
@@ -1506,6 +1510,9 @@ class _Run:
             return
         try:
             async with self.children:
+                # A queued change can wake before the waiter that winds down the run.
+                if self.abort.is_set() or (self.outcome.done() and (after or self.detached)):
+                    return
                 text, trace = await (call(name, call_args, probe=True) if probe else call(name, call_args))
         except Exception as exc:
             # The tool runner settles each call's own failures; what escapes
@@ -1703,10 +1710,7 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         # its result is this call's.
         one.detached = False
         one.call, one.paused = own
-    if one.crashed:
-        await one.stop("a call failed inside Fuse")
-        raise one.crashed[0]
-    if not one.outcome.done():
+    if not one.crashed and not one.outcome.done():
         if background is not None and one.parsed.done():
             return await _detach(one, code, rec, background, note, timeout_s)
         hung_parse = background is not None and not one.parsed.done()
@@ -1719,6 +1723,13 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
             "do less per run; start a long build or test in the background: "
             "run_terminal_command({command, background: true}).")}
         return _result(code, rec, outcome, "timeout", one, stopped, note)
+    return await _settled(one, code, rec, note)
+
+
+async def _settled(one: _Run, code: str, rec: dict, note: str) -> tuple[str, dict]:
+    if one.crashed:
+        await one.stop("a call failed inside Fuse")
+        raise one.crashed[0]
     stopped = await one.wind_down()
     outcome, kind = one.outcome.result()
     return _result(code, rec, outcome, kind, one, stopped, note)
@@ -1741,12 +1752,22 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
         # within its own limit); a sleep is not a call, and a run started there made none.
         made = [task for task in one.tasks if task.get_name() != "sleep"] if waited else []
         if made:
-            await asyncio.gather(*made, return_exceptions=True)
+            # The snippet may end without awaiting these calls. Only wind_down
+            # cancels them, once, including when the turn itself is stopped.
+            drained = asyncio.gather(*made, return_exceptions=True)
+            aborted = asyncio.create_task(one.abort.wait())
+            try:
+                await asyncio.wait({drained, one.outcome, aborted}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                aborted.cancel()
     except asyncio.CancelledError:
         # The turn stopped during the move: the run stops with it, and leaves its kernel.
         one.detached = False
         await asyncio.shield(one.stop("the turn was stopped"))
         raise
+    if one.crashed or one.outcome.done():
+        one.detached = False
+        return await _settled(one, code, rec, note)
 
     async def finish() -> tuple[str, bool]:
         aborted = asyncio.ensure_future(one.abort.wait())
@@ -1998,6 +2019,7 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
             "fence_stripped": bool(one.fenced),
             "no_calls": bool(outcome.get("ok")) and not one.done and not stopped,
         }
+        trace["reuse"] = marks["reuse"]
         for kind, hit in marks.items():
             if hit:
                 # A restart's count says what ended the REPL.
@@ -2026,6 +2048,7 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
                 trace["sig"] = f"{failed['name']}: {failed.get('kind') or failed['status']}"
         if one.detached:
             # The round counted its row when it moved ("running"); this is how it ended.
+            trace.update(output_chars=len(text), truncated=marks["value_cut"] or len(text) > BACKGROUND_CHARS)
             tool_stats.record("run_code", trace, phase="code_bg", **one.ctx, in_chars=len(trace.get("code") or ""),
                               latency_ms=int((time.monotonic() - one.t0) * 1000))
     except Exception:
