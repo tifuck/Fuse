@@ -487,7 +487,8 @@ SCHEMAS = {
         "function": {
             "name": "grep",
             "description": (
-                "Search file contents on a host with a regex pattern (ripgrep when available, else PCRE grep). "
+                "Search file contents on a host with a regex (ripgrep when available, else PCRE grep) "
+                "or plain text (literal=true). "
                 "Returns matching lines as path:line:text with paths relative to the project directory, in path "
                 "order; output_mode files_with_matches or count returns only paths or per-file counts, and "
                 "context adds surrounding lines. "
@@ -510,8 +511,8 @@ SCHEMAS = {
                         "type": "string",
                         "maxLength": 2000,
                         "description": (
-                            "One regex, max 2000 characters, e.g. \"log.*Error\" or "
-                            "\"def foo|def bar\". Escape literal ( ) . [ ]; print( is an unclosed group. "
+                            "One pattern, max 2000 characters, e.g. \"log.*Error\" or "
+                            "\"def foo|def bar\". For plain text like print( set literal=true. "
                             "Prefer one alternation over several searches. Do not pass a shell pipeline."
                         ),
                     },
@@ -532,6 +533,7 @@ SCHEMAS = {
                             "Result paths are relative to the project directory whatever path is."
                         ),
                     },
+                    "literal": {"type": "boolean", "description": "Match the pattern as plain text on one line, not a regex. Default false."},
                     "case_insensitive": {"type": "boolean", "description": "Match case-insensitively. Default false."},
                     "output_mode": {
                         "type": "string",

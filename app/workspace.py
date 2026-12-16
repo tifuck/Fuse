@@ -81,6 +81,7 @@ from .workspace_ops.search_cmds import (
     _GREP_TIMEOUT,
     _LIST_SCAN_MAX,
     _SEARCH_SKIP_DIRS,
+    _ere_char,
     _glob_search_cmd,
     _glob_to_ere,
     _grep_include_arg,
@@ -1070,8 +1071,12 @@ async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_c
             body += "\n"
         body += chunk
         next_offset = rec.get("next_offset") if isinstance(rec, dict) else None
-        if next_offset is None or limited:
+        if next_offset is None:
             break
+        if limited:
+            left -= next_offset - offset
+            if left <= 0:
+                break
         offset = next_offset
     return body, rec
 
@@ -3242,8 +3247,15 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         raise WorkspaceError("invalid pattern")
     if len(pattern) > _GREP_MAX_PATTERN:
         raise WorkspaceError(f"pattern exceeds {_GREP_MAX_PATTERN} characters; split the search")
+    regex = pattern
+    if _as_bool(args.get("literal")):
+        if "\n" in pattern or "\x00" in pattern:
+            raise WorkspaceError("literal search needs one line without NUL bytes")
+        regex = "".join(_ere_char(c) for c in pattern)
     include = _grep_include_arg(args)
-    ceiling = _CODE_GREP_MAX_MATCHES if code else _GREP_MAX_MATCHES
+    # The native Windows walk stops at 200 hits even when run_code asks for more.
+    native = windows and _is_agent(user_id, host_id)
+    ceiling = _CODE_GREP_MAX_MATCHES if code and not native else _GREP_MAX_MATCHES
     max_matches = _grep_max_matches(args, ceiling)
     ignore_case = _as_bool(args.get("case_insensitive"))
     no_ignore = _as_bool(args.get("no_ignore"))
@@ -3256,10 +3268,10 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
     # secret prompt; directory searches never print secret-file contents.
     target_secret = is_secret_path(path)
     notes: list[str] = []
-    if _is_agent(user_id, host_id) and windows:
+    if native:
         # Windows connector grep is native WalkDir; bash `command -v rg` is not.
         include = _scope_glob(include, path, _search_target(path, root, windows=True)[1], windows=True)
-        req = {"path": path, "pattern": ("(?i)" + pattern) if ignore_case else pattern, "include": include, "max_matches": max_matches}
+        req = {"path": path, "pattern": ("(?i)" + regex) if ignore_case else regex, "include": include, "max_matches": max_matches}
         if mode != "content" or context:
             if not _connector_supports(user_id, host_id, "grep_modes"):
                 raise _outdated_connector(user_id, host_id, "grep output_mode/context")
@@ -3274,7 +3286,8 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
             notes.extend(_search_status({"timed_out": True}, "grep"))
         out, clipped = _strip_connector_clip(str(data.get("out") or ""), bool(data.get("truncated")))
         out = _render_grep_output(out)
-        if clipped:
+        # The native walk stops at 64 KiB; transport truncation only flags strictly larger replies.
+        if clipped or len(out.encode()) >= _SSH_OUT_MAX:
             notes.append(_clip_note("grep"))
         strip_root = root
         # The connector stops at exactly max_matches: a full result may be cut.
@@ -3283,7 +3296,7 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         cwd, target = _search_target(path, root, windows=windows)
         include = _scope_glob(include, path, target)
         cmd = _grep_search_cmd(
-            pattern, target, include=include, max_matches=max_matches,
+            regex, target, include=include, max_matches=max_matches,
             ignore_case=ignore_case, no_ignore=no_ignore, timeout_s=_GREP_TIMEOUT,
             context=context, mode=mode, skip_base=_search_skip_name(path),
         )
@@ -3299,6 +3312,7 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         out, root=strip_root, windows=windows, grep=True, hide_secrets=not target_secret,
         cap_lines=max_matches, mode=mode, probed=probed,
     )
+    truncated = more or bool(notes)
     if mode != "content":
         rows = sorted(rows)[:max_matches]
     if hidden:
@@ -3308,13 +3322,15 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         )
     if more and not any("timed out" in n for n in notes):
         unit = "files" if mode != "content" else "matches"
-        notes.insert(0, f"(showing the first {max_matches} {unit}; pass max_matches up to {ceiling} or narrow path/include)")
+        hint = f"pass max_matches up to {ceiling} or " if max_matches < ceiling else ""
+        partial = "results may be partial; " if native else ""
+        notes.insert(0, f"(showing the first {max_matches} {unit}; {partial}{hint}narrow path/include)")
     if not rows and include and not no_ignore and not windows:
         notes.append(
             f"(include {include} is relative to path; .gitignored files are skipped — pass no_ignore:true "
             "to search them, or set path to one file to search just that file)"
         )
-    body, _ = _pack_search_rows(rows, notes, budget=_CODE_SEARCH_OUT_CHARS if code else _SEARCH_OUT_CHARS)
+    body, packed_cut = _pack_search_rows(rows, notes, budget=_CODE_SEARCH_OUT_CHARS if code else _SEARCH_OUT_CHARS)
     preview = "\n".join(body.splitlines()[:20])[:800]
     empty = "(no matches)" if mode != "files_with_matches" else "(no matching files)"
     return _label(alias, body or empty), {
@@ -3324,6 +3340,7 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         "path": path,
         "pattern": pattern[:200],
         "preview": preview,
+        "truncated": truncated or packed_cut,
     }
 
 
@@ -3338,9 +3355,11 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False, c
     path = _confine(str(args.get("path") or "."), root, windows=windows)
     no_ignore = _as_bool(args.get("no_ignore"))
     order = _glob_order_arg(args)
-    limit = _CODE_GLOB_MAX_PATHS if code else _GLOB_MAX_PATHS
+    # The native Windows walk only returns the first 400 paths.
+    native = windows and _is_agent(user_id, host_id)
+    limit = _CODE_GLOB_MAX_PATHS if code and not native else _GLOB_MAX_PATHS
     notes: list[str] = []
-    if _is_agent(user_id, host_id) and windows:
+    if native:
         pattern = _scope_glob(pattern, path, _search_target(path, root, windows=True)[1], windows=True)
         req = {"path": path, "pattern": pattern}
         native_order = "path"
@@ -3378,16 +3397,18 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False, c
             notes.append(_clip_note("glob"))
         strip_root = ""
         probed = True
-    text = _glob_result(out, root=strip_root, windows=windows, notes=notes, order=order, probed=probed, limit=limit,
-                        budget=_CODE_SEARCH_OUT_CHARS if code else _SEARCH_OUT_CHARS)
-    return _label(alias, text or "(no matches)"), {
+    rec = {
         "name": "glob",
         "status": "done",
         "host": alias,
         "path": path,
         "pattern": pattern[:200],
-        "preview": text[:800],
+        "truncated": bool(clipped or data.get("timeout") or data.get("timed_out") or data.get("exit") == 2),
     }
+    text = _glob_result(out, root=strip_root, windows=windows, notes=notes, order=order, probed=probed, limit=limit,
+                        budget=_CODE_SEARCH_OUT_CHARS if code else _SEARCH_OUT_CHARS, trace=rec)
+    rec["preview"] = text[:800]
+    return _label(alias, text or "(no matches)"), rec
 
 
 _mutation_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
