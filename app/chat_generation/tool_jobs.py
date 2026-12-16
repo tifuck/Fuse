@@ -423,7 +423,7 @@ def wrap_tip(jobs: list[ToolJob], state: tuple[int, int] = (0, 0)) -> tuple[tupl
 # the wrap tip covers it. One tip per step: chat_runtime gives the wrap tip
 # first, then this one, then add_code_tip.
 ACK_TIP_AFTER = 2
-ACK_TIPS = 10
+ACK_TIPS = 2
 ACK_OUTPUT_CHARS = 120
 
 

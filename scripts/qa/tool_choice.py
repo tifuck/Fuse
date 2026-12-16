@@ -5,8 +5,8 @@ The harness evals (evals.py) grade a chat's final reply; the QA login has no
 machine, so they cannot show which tool a coding agent reaches for. This
 does: it builds the coding system prompt and tool schemas of a checkout
 (code mode on, a made-up machine), sends each case to the dev instance's own
-model and classifies the tool calls the model answers with. Nothing runs:
-every call gets a canned result, and no chat is created. Run it before and
+model and classifies the tool calls the model answers with. All tools are
+faked, and no chat is created. Run it before and
 after any change to the run_code prompt, its tool description or its tips,
 and compare the rates.
 
@@ -60,9 +60,10 @@ keep them (measured 2026-11-28, so the runtime has no such note).
 --code-only sends the code-only prompt (code_mode.code_only) and no direct read,
 search or shell schemas (code_mode.CODE_ONLY_HIDDEN; search_replace and write_file
 stay direct, as in a code-only turn); a run_code of one call then counts as good wherever a direct
-call would. Seeded histories still hold the direct calls they were written with.
+call would. Seeded reads and commands use run_code too. Mixed-mode-only tips are not injected.
 
-Snippets are graded by what their code names, since nothing runs it: a helper counts as the tool it calls (edit
+The literal-search case executes in the real worker with a synthetic grep and no host access.
+Other snippets are graded by what their code names: a helper counts as the tool it calls (edit
 is a search_replace, $ and sh a run_terminal_command), and a run_code's canned result is built from the helpers
 in its code (the files it could have read, a search's lines, an edit's receipt). The summary's "snippets parse"
 is the share of run_code calls whose code the vendored acorn takes.
@@ -245,7 +246,7 @@ def _coded(name: str, args: dict) -> tuple[str, dict]:
     if not ONLY or name not in HIDDEN:
         return name, args
     code = f"await sh({json.dumps(args['command'])})" if name == "run_terminal_command" else f"await {name}({json.dumps(args)})"
-    return "run_code", {"code": code, "description": args.get("description") or "Look"}
+    return "run_code", {"description": args.get("description") or "Check project files", "code": code}
 
 
 def _result(name: str, body: str, helpers=(), code: str = "") -> str:
@@ -572,6 +573,10 @@ CASES = {
                     # It plans the archive, the copy and a check before its first call: 1500 tokens end mid-thought.
                     "ask": COPY_ASK, "rounds": 4, "grade": "copy", "max_tokens": 8000, "out": COPY_OUT,
                     "good": frozenset({"archive+copy"})},
+    "literal-search": {"about": "search for literal punctuation in the real worker, against a fake grep",
+                       "ask": "Use grep inside run_code to find the exact text 'fetchUser(' under src without regex. "
+                              "Return the matching lines with paths and line numbers.",
+                       "grade": "literal", "good": frozenset({"literal matches"})},
     "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
                    "ask": "Give me an overview of this project's layout, active services, and recent backups.",
                    "good": frozenset({"snippet", "filter", "wrap"})},
@@ -741,8 +746,29 @@ def _canned_code(code: str, case: dict, i: int) -> str:
     return "\n".join(parts) if parts else _canned("run_code", {}, case, i)
 
 
+async def _literal_search(calls: list[dict]) -> str:
+    """Exercise JS argument construction, the helper bridge and result delivery, never a host."""
+    from app import code_mode
+
+    if len(calls) != 1 or calls[0]["function"]["name"] != "run_code":
+        return "not one snippet"
+    hits = ("src/cart.js:4:fetchUser(buyer)", "src/api.js:7:fetchUser(owner)")
+    async def answer(name, args):
+        if (name == "grep" and args.get("literal") is True and args.get("pattern") == "fetchUser("
+                and str(args.get("path") or "").rstrip("/") in ("src", "./src") and args.get("output_mode", "content") == "content"):
+            return "\n".join(hits), {"name": name, "status": "done"}
+        return "Unexpected search", {"name": name, "status": "error"}
+
+    text, trace = await code_mode.run(calls[0]["function"]["arguments"], call=answer, only=True)
+    if trace.get("status") != "done" or trace.get("calls") != 1 or trace.get("failed_calls"):
+        return "search failed"
+    return "literal matches" if all(hit in text for hit in hits) else "missing results"
+
+
 async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> dict | None:
-    """Sample one case `repeat` times; None when this checkout has no such tip."""
+    """Sample one case `repeat` times; None for a tip disabled in this mode or checkout."""
+    if ONLY and case.get("tip") in ("wrap", "single", "shell"):
+        return None
     base = [{"role": "system", "content": app["system"]}, {"role": "user", "content": case["ask"]}]
     if case.get("seed"):
         case["seed"](base)
@@ -787,9 +813,30 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
                 break
             calls = message.get("tool_calls") or []
             kind, helpers = classify(calls, case.get("targets") or ())
-            for code in _codes(calls):
-                parsed[0] += parses(code)
+            invalid = ""
+            for call in calls:
+                if call["function"]["name"] != "run_code":
+                    continue
+                try:
+                    args = json.loads(call["function"].get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    args = None
+                code = args.get("code") if isinstance(args, dict) else None
+                valid = bool(isinstance(code, str) and code.strip() and parses(code))
+                parsed[0] += valid
                 parsed[1] += 1
+                if not valid:
+                    invalid = "invalid code"
+                elif not isinstance(args.get("description"), str) or not args["description"].strip():
+                    invalid = "missing description"
+            if invalid:
+                kinds = [invalid]
+                edit = invalid
+                break
+            if case.get("grade") == "literal" and (kind != "other" or not calls):
+                edit = await _literal_search(calls)
+                kinds.append(kind)
+                break
             if case.get("grade") == "check" and kind not in ("other", "none"):
                 edit = case["check"](calls)
                 kinds.append(kind)
@@ -855,7 +902,7 @@ async def run_case(app, case: dict, repeat: int, send, show: bool = False) -> di
             if case.get("grade") in ("edit", "chain") and kind != "other" and _edits(calls, helpers):
                 edit = kind if case["grade"] == "edit" else _chain(calls)
                 break
-        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy", "check", "remote"):
+        if case.get("grade") in ("edit", "chain", "after-fail", "reuse", "copy", "check", "remote", "literal"):
             if kinds:
                 counts[edit or "no edit"] += 1
         elif kinds:
@@ -936,7 +983,7 @@ async def _run(args, app_root: Path) -> int:
         case = CASES[name]
         got = await run_case(app, case, args.repeat, send, args.show)
         if got is None:
-            print(f"== {name}: n/a (this checkout has no such tip)", flush=True)
+            print(f"== {name}: n/a (tip disabled in this mode or checkout)", flush=True)
             continue
         counts = got["counts"]
         # Code-only has no direct call: a run_code of one call is its direct call.

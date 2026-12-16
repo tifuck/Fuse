@@ -721,7 +721,7 @@
     $("[data-strip]").innerHTML = `
       <section aria-label="Latency distribution"><h3>Latency distribution<small>${sum ? int(sum) + " timed calls" : "no timed calls yet"}</small></h3><dl class="tm-hist${sum ? "" : " is-empty"}">${hist}</dl></section>
       <section aria-label="Latency"><h3>Latency<small>estimated from the buckets</small></h3><dl class="tm-callouts">${fact("p50", ms(k.p50_ms))}${fact("p95", ms(k.p95_ms))}${fact("avg", ms(k.avg_ms))}${fact("max", k.max_ms ? ms(k.max_ms) : "—")}</dl></section>
-      <section aria-label="Payload"><h3>Payload<small>characters in and out</small></h3><dl class="tm-callouts">${fact("in", compact(k.in_chars), k.ran ? compact(Math.round(k.in_chars / k.ran)) + " / call" : "")}${fact("out", compact(k.out_chars), k.ran ? compact(Math.round(k.out_chars / k.ran)) + " / call" : "")}${fact("truncated", int(k.truncated), k.ran ? pct(k.truncated / k.ran) + " of ran" : "")}</dl></section>`;
+      <section aria-label="Payload"><h3>Payload<small>characters in and out</small></h3><dl class="tm-callouts">${fact("in", compact(k.in_chars), k.calls ? compact(Math.round(k.in_chars / k.calls)) + " / call" : "")}${fact("out", compact(k.out_chars), k.calls ? compact(Math.round(k.out_chars / k.calls)) + " / call" : "")}${fact("truncated", int(k.truncated), k.calls ? pct(k.truncated / k.calls) + " of calls" : "")}</dl></section>`;
   }
 
   /* —— Execution phases —— */

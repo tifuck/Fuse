@@ -260,7 +260,7 @@ parsed with the vendored acorn (`app/vendor/acorn.js`) and rewritten in
 place (`__fuse_transform`): top-level `const`/`let`/`var`, functions and
 classes become globals of the context, so the chat's next run sees them, and
 a last expression statement is the run's value (`return` still works);
-promises inside a returned object are awaited. Code acorn cannot parse goes to
+promises in the first two levels of a returned object or array are awaited. Code acorn cannot parse goes to
 V8 as written (its syntax error, or a run without those forms). At most
 `KERNELS` (one per 128 MB of RAM, 32 to 128; about 40 MB each) live on the server and `KERNELS_PER_USER` (16)
 are kept per account. Only a kernel idle for `EVICT_IDLE_S` (5 minutes) is ever
@@ -301,7 +301,9 @@ optional options object, merged as `sh` merges them; and on top of them `$`
 (a tagged template that quotes each `${}` value for the host's shell, bash or
 PowerShell from `code_mode.shells`, or escapes it for the quotes it sits in;
 only `$.raw(s)` is spliced as written), `sh`, `edit`, `replaceLines`, `write`,
-`file`, `preview`, `sleep` and `log`. `replaceLines(path, start, end, text)` reads
+`file`, `preview`, `sleep` and `log`. `grep` treats its pattern as a regex unless `literal: true`
+is set. `read_file` with a line limit follows transport pages until EOF or the requested count.
+`replaceLines(path, start, end, text)` reads
 the file and sends an exact `search_replace` of those lines, widened with
 neighbouring lines until it is unique (a file that changed fails, never takes
 the text in the wrong place), so the old text is never written out. An edit whose old and new text are identical is skipped, not refused,
@@ -327,12 +329,13 @@ holding multi-line text shares that budget across keys, each capped at
 `PART_CHARS` (50,000). Arrays and other JSON results keep the 50,000-character
 limit for the whole result. Longer results keep the head and tail with a marker
 for the missing range; `read_result` can retrieve the full text as before.
+The timeout is in milliseconds (positive values clamp to 1,000–600,000).
 A run still going at its deadline, or started with
 `background: true`, moves to the background (`code_mode._detach`) once the
 worker said V8 took its code (`parsed`, waited for up to `PARSE_S`), so code
 that does not parse fails in the call that sent it, not later as a failed
 job; a run started there sends its calls to the background from the first. The calls
-already made in the round finish there, the later ones run through
+already made in the round finish there unless the snippet settles first; later ones run through
 `tool_runner.code_background` without rows and with an unattended permission
 gate (a call that would ask is refused; subagent calls are refused), and a
 command job of kind `code` carries the result (cut to `BACKGROUND_CHARS`, the
@@ -384,8 +387,8 @@ the run_code form, and the wrap and run_code tips are off. It stays code-only
 when run_code cannot run (busy, a dead or unstarted runner, no sandbox): the
 error tells it to call run_code again or stop and tell the user
 (`code_mode._instead`), never to use direct tools. Both forms of the
-section state what a step costs (`_CODE_COST`: a round trip, while calls inside
-a snippet are nearly free) and what to return, name once and keep in the REPL
+section state what a step costs (`_CODE_COST`: a round trip; batch known independent
+reads, await dependent operations in sequence) and what to return, name once and keep in the REPL
 (`_CODE_KEEP`), and end in a two-step example (`_CODE_EXAMPLE`, then `_CODE_EXAMPLE_NEXT` or, for an agent that
 may not write, `_CODE_EXAMPLE_NEXT_READ`): small models copy the example nearly token for token, so it names a
 path and a helper once, keeps what it read, and reuses them in a second snippet that does the next work. Its
@@ -402,7 +405,9 @@ compares with a frozen prompt) says that in code it is one call per host.
 `scripts/qa/tool_choice.py --code-only` measures that form: its seeded histories then make their reads and
 commands in run_code, a snippet's canned result is built from the helpers its code names (`_canned_code`), and
 the cases `long-paths`, `reuse-names`, `stale-name` and `shell-vars` grade what a snippet names once, reuses
-and quotes; the summary gives the share of snippets that parse.
+and quotes; the summary gives the share of snippets that parse. Invalid snippets and calls without a
+description fail grading. Mixed-mode tips are not seeded in code-only cases. `literal-search` executes the
+snippet in the worker against a fake grep, with no host calls.
 
 A result's value is plain text unless the run also logged: then the value comes
 in `<result>` and the console in `<console>` (the views draw them as text). An
@@ -418,7 +423,9 @@ REPL: `calls_1`, `calls_2_4` or `calls_5p`; `reuse` (the code read a name an ear
 the names the code reads without binding them, `used`, and the kernel holds the rest); `long_literal` (a folder
 of 20+ characters written out three times); `ref_plain` and `ref_template` (an undefined name that was taken
 for held, or was a shell `${x}` in a backtick string); `no_value` only when nothing came back (not a run that
-logged or whose call results were shown). An error's hint (`_user_lines`) gets the code and the names the REPL
+logged or whose call results were shown). `tool_stats.record` pairs batch size and reuse with
+`ok`/`error` on final traces only, marks JS syntax, reference and type errors separately, and counts
+missing `file().exists()` probes as normal negative results rather than tool errors. An error's hint (`_user_lines`) gets the code and the names the REPL
 holds: an undefined name outside a `${}` is answered with those names, a syntax error on a line that opens a
 shell command in a quoted string or holds a Python literal with that fix. In an unattended chat a run that
 passed no timeout moves to the background after `UNATTENDED_DETACH_S` (30 s).
@@ -460,8 +467,7 @@ is made only when the code returned a command's `.output`, and a failed run
 leaves the count alone); `ack_tip` from the second step of a turn
 that was one call whose result the next did not need (todo_write or scratch,
 an edit or write that worked, a command that exited 0 with under 120
-characters of output; never run_code), then on each one after, `ACK_TIPS` = 10
-times at most; and `add_code_tip` after three steps in a row that were each
+characters of output; never run_code), capped at `ACK_TIPS` = 2 per turn; and `add_code_tip` after three steps in a row that were each
 one file call or one shell command that only reads (`code_mode.shell_reads`:
 grep, sed, cat and the like, no write), the count starting over after each
 tip, `CODE_TIPS` = 5 a turn; a step of several calls or a run_code of several
@@ -476,7 +482,7 @@ Measure any change to this wording with the tool-choice eval before and after
 (`./venv/bin/python -m scripts.qa.tool_choice`, `--app <worktree>` for a
 checkout that is not merged yet): it sends the prompt and schemas to GLM 5.3
 Flash (the QA login's Z.AI key; `--model` for another, such as the local one)
-and classifies the calls it answers with, running nothing. Its cases
+and classifies its calls without executing any real tools. Its cases
 `chain` (edit, test, commit in the step that edits), `chain-failed` (the step
 after the tests failed and the commit was not run) and `ack-streak`/`-tip`
 (after lone steps whose result was not needed) cover the gate. What real chats

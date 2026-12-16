@@ -1,0 +1,82 @@
+"""The prompt's two snippets run in one real worker against recording fakes."""
+import asyncio
+import json
+
+import pytest
+
+from app import chat_prompts, code_mode
+from app.chat_generation import tool_jobs
+from scripts.qa import tool_choice
+from tests.core.tools.test_code_mode import Runner
+from tests.core.tools.test_code_mode_repl import runs
+
+
+@pytest.mark.parametrize("only", [False, True])
+def test_read_only_prompt_matches_available_helpers(only):
+    def prompt(role):
+        return chat_prompts.build_system_prompt(
+            instructions="", profile="", thread_context="", tools=[], coding=True, project_session=True,
+            bound_label="box", loaded_tools=["read_file"], subagent=True, subagent_type=role,
+            code_mode=True, code_only=only)
+
+    plan, explore = prompt("plan"), prompt("explore")
+    assert "`sh`" not in plan and "`$`" not in plan and "run_terminal_command" not in plan
+    assert "`monitor`" not in explore and "write the script" not in explore
+    assert "`get_command_output`" in explore and "read-only commands" in explore
+
+
+def test_run_code_schema_leads_with_required_label():
+    for schema in (code_mode.SCHEMA, code_mode.SCHEMA_ONLY):
+        params = schema["function"]["parameters"]
+        assert list(params["properties"])[:2] == params["required"] == ["description", "code"]
+        assert params["properties"]["description"]["minLength"] == 1
+
+
+def test_prompt_example_keeps_good_reads_when_a_discovered_file_disappears():
+    def answer(name, args):
+        trace = {"name": name, "status": "done"}
+        if name == "grep":
+            return "services/billing/a.py\nservices/billing/gone.py\n(showing the first 2)", trace
+        if name == "run_terminal_command":
+            return "status: completed\nexit_code: 0\n\npassed", {**trace, "exit_code": 0}
+        if args["path"].endswith("gone.py"):
+            return "not found", {**trace, "status": "error"}
+        return "invoice(customer)\ndue_days = 14", trace
+
+    runner = Runner(answer)
+    snippets = [example.split("\n", 1)[1] for example in (
+        chat_prompts._CODE_EXAMPLE, chat_prompts._CODE_EXAMPLE_NEXT, chat_prompts._CODE_EXAMPLE_NEXT_READ)]
+    first, second, third = runs(*snippets, runner=runner)
+    assert "a.py:1:invoice(customer)" in first and "gone.py: not found" in first
+    assert "a.py:2:due_days = 14" in second and "passed" in second
+    assert "a.py:2:due_days = 14" in third
+    assert runner.calls[0][1]["literal"] is True
+    assert [name for name, _ in runner.calls] == ["grep", "read_file", "read_file", "run_terminal_command"]
+
+
+def test_code_only_eval_never_seeds_mixed_mode_tips(monkeypatch):
+    monkeypatch.setattr(tool_choice, "ONLY", True)
+    for name in ("wrap-one-tip", "single-tip", "shell-tip"):
+        assert asyncio.run(tool_choice.run_case({}, tool_choice.CASES[name], 1, None)) is None
+
+
+def test_eval_rejects_missing_description_even_if_code_parses(monkeypatch):
+    monkeypatch.setattr(tool_choice, "parses", lambda code: True)
+
+    async def send(*_):
+        return {"tool_calls": [{"function": {"name": "run_code", "arguments": '{"code":"await list_dir()"}'}}]}, 1
+
+    result = asyncio.run(tool_choice.run_case({"system": "", "tool_jobs": tool_jobs},
+                                             tool_choice.CASES["first-look"], 1, send))
+    assert result["counts"] == {"missing description": 1}
+
+
+def test_literal_eval_checks_real_returned_matches():
+    def grade(code):
+        args = json.dumps({"description": "Find exact function calls", "code": code})
+        return asyncio.run(tool_choice._literal_search([{"function": {"name": "run_code", "arguments": args}}]))
+
+    code = 'await grep({path:"src",pattern:"fetchUser(",literal:true})'
+    assert grade(code) == "literal matches"
+    assert grade(code + '; "discarded"') == "missing results"
+    assert grade('await sh("other")') == "search failed"
