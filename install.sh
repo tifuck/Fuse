@@ -186,10 +186,18 @@ choose_domain() {
   fi
 }
 
+# A quarter of the RAM in MB, at least 128.
+buffer_pool_mb() {
+  awk '/^MemTotal:/ { mb = int($2 / 4096); print (mb < 128 ? 128 : mb) }' /proc/meminfo
+}
+
 caddy_site() {
   cat <<EOF
 $DOMAIN {
 	reverse_proxy https://127.0.0.1:$1 {
+		# Caddy 2.11+ sends an HTTPS upstream its own address as Host; Fuse
+		# needs the browser's for its same-origin checks.
+		header_up Host {hostport}
 		transport http {
 			tls_insecure_skip_verify
 		}
@@ -242,7 +250,7 @@ provision_local_mariadb() {
     # MariaDB's defaults suit a tiny database (README: Database tuning). Only
     # for a server this script installed; an existing one keeps its config.
     if [ -d /etc/mysql/mariadb.conf.d ]; then
-      pool_mb=$(awk '/^MemTotal:/ { mb = int($2 / 4096); print (mb < 128 ? 128 : mb) }' /proc/meminfo)
+      pool_mb=$(buffer_pool_mb)
       printf '[mariadb]\ninnodb_flush_log_at_trx_commit = 2\ninnodb_buffer_pool_size = %sM\ninnodb_log_file_size = 512M\ninnodb_log_buffer_size = 64M\nmax_allowed_packet = 256M\n' \
         "$pool_mb" > /etc/mysql/mariadb.conf.d/90-fuse.cnf
     fi
@@ -314,6 +322,9 @@ EOF
     echo "generated .env with a fresh APP_SECRET and DB_PASSWORD (chmod 600)"
   else
     echo "existing .env kept"
+  fi
+  if ! grep -q '^DB_BUFFER_POOL=' .env; then
+    printf '\n# MariaDB buffer pool: a quarter of the RAM (README: Database tuning).\nDB_BUFFER_POOL=%sM\n' "$(buffer_pool_mb)" >> .env
   fi
   grep -qE '^DB_PASSWORD=[0-9a-fA-F]+$' .env \
     || die ".env needs DB_PASSWORD=<hex> for the bundled MariaDB (e.g. python3 -c 'import secrets; print(secrets.token_hex(24))')"

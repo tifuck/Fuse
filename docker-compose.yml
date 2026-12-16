@@ -5,11 +5,11 @@ services:
   db:
     image: docker.io/library/mariadb:11.4
     restart: unless-stopped
-    # README: Database tuning. Raise the buffer pool to about a quarter of the
-    # host's RAM when it has more than 2 GB.
+    # README: Database tuning. ./install.sh --docker sets DB_BUFFER_POOL in .env
+    # to a quarter of the host's RAM.
     command:
       - --innodb-flush-log-at-trx-commit=2
-      - --innodb-buffer-pool-size=512M
+      - --innodb-buffer-pool-size=${DB_BUFFER_POOL:-512M}
       - --innodb-log-file-size=512M
       - --innodb-log-buffer-size=64M
       - --max-allowed-packet=256M
@@ -32,6 +32,7 @@ services:
   # The server runs as uid 10001; volumes from root-run releases are handed over.
   volumes-owner:
     build: .
+    image: ${COMPOSE_PROJECT_NAME:-fuse}-fuse
     user: "0:0"
     entrypoint: ["find", "/app/data", "/app/certs", "!", "-user", "10001", "-exec", "chown", "-h", "10001:10001", "{}", "+"]
     cap_drop: [ALL]
@@ -43,7 +44,9 @@ services:
       - certs:/app/certs
 
   fuse:
+    # Same image as volumes-owner, so Compose builds it once.
     build: .
+    image: ${COMPOSE_PROJECT_NAME:-fuse}-fuse
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
