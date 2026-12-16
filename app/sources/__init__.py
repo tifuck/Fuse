@@ -842,23 +842,27 @@ def pool_denial(model: str, user_id: int, access: Access) -> str | None:
     return None
 
 
-def _ensure_typed_source(type_id: str, name: str, config: dict) -> int:
+def _ensure_typed_source(type_id: str, name: str, config: dict, enabled: bool = True) -> int:
     row = db.fetchone_memo("SELECT id FROM sources WHERE type=?", (type_id,))
     if row:
         return row["id"]
     with db.tx() as conn:
         conn.execute(
             "INSERT INTO sources (type, name, enabled, config, created_at) VALUES (?,?,?,?,?)",
-            (type_id, name, 1, json.dumps(config), db.now()),
+            (type_id, name, int(enabled), json.dumps(config), db.now()),
         )
         return db.last_id(conn)
 
 
 def ensure_llama_source() -> int:
+    # Without LLAMA_BASE_URL the default address is a guess (and inside a
+    # container nothing listens there), so the row starts off until an admin
+    # saves it under Admin › Sources.
     return _ensure_typed_source(
         "llama",
         "Local llama",
         {"base_url": settings.llama_base_url or "http://127.0.0.1:8080/v1"},
+        enabled=bool(settings.llama_base_url),
     )
 
 

@@ -3,10 +3,12 @@
 #   FUSE_DOMAIN=NAME
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
 # Caddy shares the fuse container's network, so Fuse sees it as 127.0.0.1 and
-# trusts its X-Forwarded-For (rate limits stay per client).
+# trusts its X-Forwarded-For (rate limits stay per client). Port 8088 is then
+# published on loopback only: the public way in is the domain.
 services:
   fuse:
-    ports:
+    ports: !override
+      - "127.0.0.1:${PORT:-8088}:8088"
       - "80:80"
       - "443:443"
       - "443:443/udp"
@@ -17,7 +19,9 @@ services:
     network_mode: service:fuse
     depends_on:
       - fuse
-    command: caddy reverse-proxy --from ${FUSE_DOMAIN:?set FUSE_DOMAIN in .env} --to https://127.0.0.1:8088 --insecure
+    # Caddy 2.11+ sends an HTTPS upstream its own address as Host; Fuse needs
+    # the browser's, or its same-origin check refuses the live WebSockets.
+    command: ["caddy", "reverse-proxy", "--from", "${FUSE_DOMAIN:?set FUSE_DOMAIN in .env}", "--to", "https://127.0.0.1:8088", "--insecure", "--header-up", "Host: {http.request.hostport}"]
     volumes:
       - caddy:/data
 

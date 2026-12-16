@@ -791,7 +791,12 @@
     if (wizard) wizard.hidden = true;
     if (empty) empty.hidden = true;
     if (connector) connector.hidden = false;
-    showErr(connectorError, "");
+    // The install lines point at PUBLIC_BASE_URL; without one there is
+    // nothing to paste, so say what is missing instead.
+    const ready = Boolean(bundle.base);
+    root.querySelectorAll(".hosts-connector .hosts-term").forEach((el) => { el.hidden = !ready; });
+    if (connectorWait) connectorWait.hidden = !ready;
+    showErr(connectorError, ready ? "" : "This server has no public HTTPS address yet, so machines can't download the connector. Re-run the installer with --domain (or set PUBLIC_BASE_URL), or connect with SSH instead.");
     if (installLine) {
       paintCommand(installLine, pairing.install || "Install code is shown only once. Cancel and create a new code.");
     }
@@ -827,6 +832,10 @@
 
   async function startConnector() {
     if (startingConnector) return;
+    if (!bundle.base) {
+      showConnector({});
+      return;
+    }
     startingConnector = true;
     const btns = [...document.querySelectorAll("[data-wizard-start]")];
     btns.forEach((b) => { b.disabled = true; });

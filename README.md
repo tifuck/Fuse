@@ -237,13 +237,17 @@ below create the database tables for you.
 > default the installer gets a free Let's Encrypt certificate with
 > [Caddy](https://caddyserver.com) (DNS pointing at the server, ports 80 and
 > 443 open). Already running nginx or another proxy? Pass `--no-caddy` and
-> point it at `https://127.0.0.1:8088`. Without a domain, the dashboard works
+> point it at `https://127.0.0.1:8088`, passing on the browser's `Host`
+> header and WebSocket upgrades (nginx: `proxy_set_header Host $host;`).
+> Without a domain, the dashboard works
 > by IP with a self-signed certificate, but machines can't install the
 > connector.
 
 ### Option 1: Docker (simplest)
 
-Requires Docker with the Compose plugin (2.24 or newer).
+Requires Docker with the Compose plugin (2.24.4 or newer). 1 GB of RAM is
+enough; the installer sizes MariaDB's buffer pool to the host
+(`DB_BUFFER_POOL` in `.env`).
 
 ```bash
 git clone https://github.com/tifuck/fuse.git && cd fuse
@@ -329,7 +333,8 @@ then installed as a systemd user unit.
 <summary><b>Database tuning</b></summary>
 
 MariaDB's defaults are sized for a tiny database. The installer (when it
-installs MariaDB itself) and the Docker setup apply the settings below; on a
+installs MariaDB itself) and the Docker setup apply the settings below, with
+the buffer pool at a quarter of the RAM (Docker: `DB_BUFFER_POOL` in `.env`); on a
 server you brought yourself, add them to its config (for example
 `/etc/mysql/mariadb.conf.d/90-fuse.cnf`) and restart MariaDB:
 

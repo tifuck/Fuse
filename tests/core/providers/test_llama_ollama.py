@@ -79,6 +79,18 @@ def test_llama_never_advertises_the_placeholder_name(fresh_db, upstream):
     assert asyncio.run(_llama(sid, {"base_url": "https://llama.test", "model": "qwen"}).models()) == ["qwen"]
 
 
+def test_the_local_llama_row_starts_off_unless_llama_base_url_is_set(fresh_db, monkeypatch):
+    from app.sources import settings
+
+    monkeypatch.setattr(settings, "llama_base_url", "")
+    sid = ensure_llama_source()
+    assert db.fetchone("SELECT enabled FROM sources WHERE id=?", (sid,))["enabled"] == 0
+    db.execute("DELETE FROM sources WHERE id=?", (sid,))
+    monkeypatch.setattr(settings, "llama_base_url", "https://llama.test/v1")
+    sid = ensure_llama_source()
+    assert db.fetchone("SELECT enabled FROM sources WHERE id=?", (sid,))["enabled"] == 1
+
+
 def test_a_new_llama_key_updates_its_credential_in_place(fresh_db):
     admin = quick_user("admin@core.test", admin=True)
     sid = ensure_llama_source()
