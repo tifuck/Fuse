@@ -273,8 +273,18 @@ def count(name: str, status: str, *, kind: str = "", sig: str = "", phase: str =
         logger.debug("tool stats skipped", exc_info=True)
 
 
+def probe_miss(trace: dict) -> bool:
+    """A file().exists() read that answered false, not a permission or host failure."""
+    return (trace.get("status") == "error" and trace.get("kind") in (None, "", "tool_error", "not_found")
+            and bool(re.search(r"no such file|not found|does not exist|cannot find",
+                               str(trace.get("error") or trace.get("output") or ""), re.I)))
+
+
+_JS_ERRORS = {"SyntaxError": "syntax_error", "ReferenceError": "reference_error", "TypeError": "type_error"}
+
+
 def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | None = None, in_chars: int = 0,
-           truncated: bool | None = None, **ctx) -> None:
+           truncated: bool | None = None, probe: bool = False, **ctx) -> None:
     """Count one settled call from its trace. ctx: count's model, mode, agent, os, source and run."""
     try:
         trace = trace or {}
@@ -285,11 +295,24 @@ def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | 
             status, kind = "moved", ""
         elif status == "interrupted":
             kind = classify(str(trace.get("error") or ""), kind=kind)
+        elif probe and name == "read_file" and probe_miss(trace):
+            status, kind = "ok", ""
+            note(name, "exists_missing", phase=phase, **ctx)
         elif status == "error":
-            kind = classify(str(trace.get("error") or ""), kind=kind)
+            error = str(trace.get("error") or "")
             # run_code sets sig (and stats_kind) where its error text quotes a command or a failed call's subject.
-            kind = str(trace.get("stats_kind") or kind)
-            sig = str(trace.get("sig") or "") or ("" if kind == "command_failed" else signature(trace.get("error")))
+            stats_kind = trace.get("stats_kind")
+            if name == "run_code" and not stats_kind and kind in ("", "tool_error", "code_error"):
+                message = error.removeprefix("Error: ")
+                if message.startswith(("Stopped: the run_code call that made it has ended",
+                                       "Stopped: this run_code call has ended")):
+                    stats_kind = "run_ended"
+                elif category := _JS_ERRORS.get(message.partition(":")[0]):
+                    # Keep code_error as the issue kind; count JS subtypes even after signatures roll off.
+                    stats_kind = "code_error"
+                    note(name, category, phase=phase, **ctx)
+            kind = str(stats_kind or classify(error, kind=kind))
+            sig = str(trace.get("sig") or "") or ("" if kind == "command_failed" else signature(error))
         elif (name == "run_terminal_command" and type(code) is int and code != 0
               and not _no_match(trace.get("command"), code, str(trace.get("output") or ""))):
             status, kind, sig = "exit", exit_bucket(code, ctx.get("os", "")), program(trace.get("command"))
@@ -299,6 +322,14 @@ def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | 
         count(name, status, kind=kind, sig=sig, phase=phase, ms=latency_ms, in_chars=in_chars,
               out_chars=trace.get("output_chars"), subject=subject,
               truncated=bool(trace.get("truncated")) if truncated is None else bool(truncated), **ctx)
+        if name == "run_code" and status in ("ok", "error") and "calls" in trace:
+            # Only final snippet traces have call counts. A move is not a second outcome.
+            calls = trace["calls"]
+            batch = "0" if not calls else "1" if calls == 1 else "2_4" if calls <= 4 else "5p"
+            note(name, f"calls_{batch}_{status}", phase=phase, **ctx)
+            if isinstance(trace.get("reuse"), bool):
+                reuse = "reuse" if trace["reuse"] else "no_reuse"
+                note(name, f"{reuse}_{status}", phase=phase, **ctx)
         if trace.get("read_fallback"):
             # A read a line read refused, answered from the file's bytes (app/workspace.py _bytes_text).
             note(name, "read_fallback", phase=phase, **ctx)
@@ -492,10 +523,10 @@ def _rates(group: dict) -> dict:
 # provider; limit: a Fuse-side limit; user: the user's decision; policy: the permission judge (Jev) refused it;
 # cascade: held back by, or thrown from, an earlier failure counted on its own row.
 _CAUSES = {
-    "fuse": ("internal_exception", "worker", "busy", "unavailable"),
+    "fuse": ("internal_exception", "worker", "busy", "unavailable", "run_ended"),
     "model": ("malformed_call", "unknown_tool", "tool_not_loaded", "invalid_arguments", "no_valid_query", "over_call_cap",
               "not_allowed", "not_found", "unknown_skill", "refused", "code_error", "timeout", "memory", "cpu", "firehose",
-              "unknown_helper", "bad_args", "args_not_object", "args_too_big", "run_ended", "not_in_background",
+              "unknown_helper", "bad_args", "args_not_object", "args_too_big", "not_in_background", *_JS_ERRORS.values(),
               "over_result_budget", "not_in_mode", "truncated_call", "too_large", "not_text"),
     "command": ("command_failed", "command_moved", "timed_out"),
     "environment": ("upstream_error", "vault_locked", "lost", "failed", "outdated_connector", "unsafe_temp", "interrupted"),
@@ -599,8 +630,9 @@ RANGES = {"6h": (6, "hour"), "24h": (24, "hour"), "7d": (168, "hour"), "30d": (7
           "1y": (8760, "day")}
 PHASES = ("direct", "code", "code_bg", "job", "agent")
 _STATUSES = ("ok", "error", "exit", "refused", "not_run", "interrupted", "moved")
+_PAYLOAD_KEYS = ("in_chars", "out_chars", "truncated", "avg_in_chars", "avg_out_chars", "truncation_rate")
 _ROW_KEYS = ("calls", "ran", *_STATUSES, "repeats", "failure_rate", "exit_rate", "repeat_rate", "avg_ms", "p50_ms", "p95_ms",
-             "max_ms", "in_chars", "out_chars", "truncated")
+             "max_ms", *_PAYLOAD_KEYS)
 _SUM_SQL = ", ".join(f"{'MAX' if c == 'max_ms' else 'SUM'}({c}) AS {c}" for c in _SUMS.split(", "))
 _HOUR_FMT = "%Y-%m-%dT%H:00:00Z"
 
@@ -633,6 +665,9 @@ def _view(g: dict) -> dict:
     return {**{k: g[k] for k in ("calls", *_STATUSES, "repeats", "max_ms", "in_chars", "out_chars", "truncated")},
             "ran": ran, "failure_rate": _ratio(g["error"], ran), "exit_rate": _ratio(g["exit"], ran),
             "repeat_rate": _ratio(g["repeats"], g["error"] + g["exit"] + g["refused"]),
+            # Payload totals include every outcome, unlike latency.
+            "avg_in_chars": _ratio(g["in_chars"], g["calls"]), "avg_out_chars": _ratio(g["out_chars"], g["calls"]),
+            "truncation_rate": _ratio(g["truncated"], g["calls"]),
             "avg_ms": round(g["total_ms"] / ran) if ran else None,
             "p50_ms": _est_percentile(lat, g["max_ms"], 0.5), "p95_ms": _est_percentile(lat, g["max_ms"], 0.95),
             "latency_buckets": dict(zip(("lt100", "lt1s", "lt10s", "ge10s"), lat))}
@@ -750,7 +785,7 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     notes = [r for r in cur if r["status"] == "note" and keep(r) and (not phase or r["phase"] == phase)]
     now_view, then_view = _total(main), _total(main_prior)
     kpis = {**_pick(now_view, *_ROW_KEYS[:9], "failure_rate", "exit_rate", "repeats", "repeat_rate", "avg_ms", "p50_ms",
-                    "p95_ms", "max_ms", "latency_buckets", "in_chars", "out_chars", "truncated"),
+                    "p95_ms", "max_ms", "latency_buckets", *_PAYLOAD_KEYS),
             "calls_delta": round((now_view["calls"] - then_view["calls"]) / then_view["calls"], 4) if then_view["calls"] else None}
     for name in ("failure_rate", "exit_rate", "repeat_rate"):
         kpis[name + "_delta"] = _delta(now_view[name], then_view[name])
@@ -773,8 +808,7 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     for name, g in sorted(_group(main, lambda r: r["tool"]).items(), key=lambda item: -item[1]["calls"]):
         direct = _view(by_tool_phase.get((name, "direct")) or _new())
         code = _total([r for r in main if r["tool"] == name and r["phase"] in ("code", "code_bg")])
-        tools.append({"tool": name, **_pick(_view(g), *_ROW_KEYS[:12], "avg_ms", "p50_ms", "p95_ms", "max_ms", "in_chars",
-                                           "out_chars", "truncated"),
+        tools.append({"tool": name, **_pick(_view(g), *_ROW_KEYS[:12], "avg_ms", "p50_ms", "p95_ms", "max_ms", *_PAYLOAD_KEYS),
                       "direct_calls": direct["calls"], "direct_failure_rate": direct["failure_rate"],
                       "code_calls": code["calls"], "code_failure_rate": code["failure_rate"]})
     tips: dict[str, int] = {}
@@ -872,7 +906,7 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
         "deploys": [{"sha": str(r["key"]).removeprefix("deployed:")[:12], "at": str(r["value"])} for r in db.fetchall(
             "SELECT key, value FROM schema_meta WHERE key LIKE 'deployed:%' AND value >= ? ORDER BY value", (since,))],
         "phase_split": {ph: _pick(_view(split.get(ph) or _new()), *_ROW_KEYS[:9], "failure_rate", "exit_rate", "repeats",
-                                  "avg_ms", "p50_ms", "p95_ms", "max_ms", "in_chars", "out_chars", "truncated")
+                                  "avg_ms", "p50_ms", "p95_ms", "max_ms", *_PAYLOAD_KEYS)
                         for ph in PHASES},
         "tools": tools,
         "models": models,
