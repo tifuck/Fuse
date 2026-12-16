@@ -240,6 +240,8 @@ async def _record_failure(
 
         trace = trace or {}
         if job is not None:
+            if job.probe and job.name == "read_file" and tool_stats.probe_miss(trace):
+                return
             name = name or job.name
             arguments = arguments if arguments else job.arguments
             call_id = call_id or job.call_id
@@ -383,7 +385,7 @@ async def run_tools(
         finally:
             tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", os=os_, **stats,
                               latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""),
-                              truncated=tool_truncated)
+                              truncated=tool_truncated, probe=job.probe)
 
     async def _run_job(job: ToolJob, phase: str):
         started = time.monotonic()
@@ -617,6 +619,7 @@ async def run_tools(
             if job.name == "run_code" and not job.parent:
                 if len(text or "") > CODE_RESULT_CHARS:
                     # The model gets the head; the whole text stays readable for a while.
+                    tool_truncated = True
                     job.result_id = code_mode.keep((user_id, thread_id), text)
                 from .. import secret_guard
 
@@ -749,7 +752,7 @@ async def run_tools(
         async def call(name: str, args: dict, probe: bool = False) -> tuple[str, dict]:
             child = ToolJob(orig_index=job.orig_index, call_id=job.call_id, name=name,
                             arguments=json.dumps(args, ensure_ascii=False), event_id=f"{job.event_id}_b{next(made)}",
-                            parent=job.event_id)
+                            parent=job.event_id, probe=probe)
             started = time.monotonic()
             try:
                 text, trace = await execute_tool(
@@ -776,8 +779,10 @@ async def run_tools(
                                                "error": "Tool failed."}
             trace = dict(trace)
             latency_ms = int((time.monotonic() - started) * 1000)
+            reported = trace.get("output_chars")
+            trace["output_chars"] = max(len(text or ""), reported if isinstance(reported, int) else 0)
             tool_stats.record(name, trace, phase="code_bg", os=await stats_os(child), **stats, latency_ms=latency_ms,
-                              in_chars=len(child.arguments))
+                              in_chars=len(child.arguments), probe=probe)
             # Nothing shows a picture once the turn has gone on.
             if trace.pop("image", None) is not None:
                 text = (text or "") + ("\n[Image unavailable: run_code moved to the background, so no picture is shown; "
