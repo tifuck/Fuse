@@ -2017,6 +2017,8 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
             "no_calls": bool(outcome.get("ok")) and not one.done and not stopped,
         }
         trace["reuse"] = marks["reuse"]
+        if marks["value_cut"]:
+            trace["truncated"] = True
         for kind, hit in marks.items():
             if hit:
                 # A restart's count says what ended the REPL.

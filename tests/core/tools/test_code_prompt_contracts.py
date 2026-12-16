@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import chat_prompts, code_mode
+from app import chat_prompts, code_mode, tool_stats
 from app.chat_generation import tool_jobs
 from scripts.qa import tool_choice
 from tests.core.tools.test_code_mode import Runner
@@ -69,6 +69,18 @@ def test_eval_rejects_missing_description_even_if_code_parses(monkeypatch):
     result = asyncio.run(tool_choice.run_case({"system": "", "tool_jobs": tool_jobs},
                                              tool_choice.CASES["first-look"], 1, send))
     assert result["counts"] == {"missing description": 1}
+
+
+def test_worker_value_cut_reaches_foreground_telemetry(fresh_db):
+    async def go():
+        args = {"description": "Return a long value", "code": "'x'.repeat(150001)"}
+        _, trace = await code_mode.run(json.dumps(args), call=Runner(), model="cut-worker")
+        tool_stats.record("run_code", trace, model="cut-worker")
+
+    asyncio.run(go())
+    data = tool_stats.telemetry_analytics(model="cut-worker")
+    assert data["kpis"]["truncated"] == 1
+    assert {row["kind"] for row in data["notes"]} >= {"value_cut", "calls_0_ok", "no_reuse_ok"}
 
 
 def test_literal_eval_checks_real_returned_matches():
