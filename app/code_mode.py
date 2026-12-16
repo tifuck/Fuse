@@ -282,8 +282,7 @@ SCHEMA = {
             "Several file and shell calls in one step: a short JavaScript snippet whose calls below are real "
             "tool calls; only what it returns comes back to you.\n"
             "Plain JavaScript, not Node.js: no require, import, fs, child_process, process or timers. Await every "
-            "call whose completion matters (calls still pending when the code ends are stopped), use Promise.all for "
-            "independent ones, and end with the value (a last expression, or return). "
+            "call that matters (pending calls stop when the code ends). End with the value (last expression or return). "
             "Shell commands: write them as $`…` (quotes and backslashes stay as written; ${x} puts a JavaScript value in, "
             "quoted as one argument, e.g. $`pytest -k ${name} ${file}`; the shell's own variables are $VAR or \\${VAR:-x}, "
             "never a bare ${VAR}). A script of several lines or a heredoc: write it to a file in the temp dir and run it. "
@@ -293,9 +292,9 @@ SCHEMA = {
             "command):\n"
             "declare function read_file(a: {path: string, offset?: number, limit?: number, frame?: number, host?: string} | string): "
             "Promise<string>; // raw text, no line numbers; the whole file (up to 2 MB) unless limit is given\n"
-            "declare function grep(a: {pattern: string, path?: string, include?: string, output_mode?: \"content\" | "
+            "declare function grep(a: {pattern: string, literal?: boolean, path?: string, include?: string, output_mode?: \"content\" | "
             "\"files_with_matches\" | \"count\", case_insensitive?: boolean, context?: number, no_ignore?: boolean, "
-            "max_matches?: number, host?: string} | string): Promise<string>; // path:line:text lines (context lines "
+            "max_matches?: number, host?: string} | string): Promise<string>; // regex unless literal: true; path:line:text lines (context lines "
             "path-line-text, groups split by --); path is one file or directory (for several, use "
             "include with braces, e.g. \"*.{py,js}\", or one call each)\n"
             "declare function glob(a: {pattern: string, path?: string, no_ignore?: boolean, sort?: \"path\" | "
@@ -331,11 +330,8 @@ SCHEMA = {
             "Names the code defines at its top level, and the values they hold, stay for later run_code calls in this "
             "chat until its REPL restarts (the next result says so).\n"
             "A line in (parentheses) in grep, glob or list_dir text is a note, not a result. A failed call throws "
-            "an Error with the tool's message; catch it where a miss is expected. In Promise.all one failure "
-            "rejects the whole batch and ends the code, stopping calls still running: add .catch(...) to calls "
-            "that may fail, or use Promise.allSettled. Commands and edits sent together on the same host (e.g. in "
-            "Promise.all) run in order and stop with a thrown Not run error if an earlier one fails or exits "
-            "non-zero; for independent commands that may fail, await them one by one or end each with || true. console.log output comes back "
+            "an Error; catch expected misses. Promise.all rejects on the first failure. Commands and edits sent together "
+            "on one host run in order; later ones throw Not run after a failure. console.log output comes back "
             "too. Limits: 500 calls; timeout in ms, default 300000, max 600000 (30 s in an unattended chat), then the "
             "code moves to the background (background: true starts it there once it parses): its result arrives on "
             "its own as a command result, so do not poll it. A top-level string shows up to "
@@ -345,7 +341,7 @@ SCHEMA = {
             "the commit: sh throws unless its command exits 0, so each runs only if the one before worked):\n"
             "const [defs, calls] = await Promise.all([\n"
             "  grep({pattern: \"def parse_date\", path: \"src\", output_mode: \"files_with_matches\"}),\n"
-            "  grep({pattern: \"parse_date[(]\", path: \"src\"}).catch((e) => e.message),\n"
+            "  grep({pattern: \"parse_date(\", literal: true, path: \"src\"}).catch((e) => e.message),\n"
             "]);\n"
             "const path = defs.split(\"\\n\")[0];\n"
             "if (!path || path.startsWith(\"(\")) throw new Error(\"nothing defines parse_date\");\n"
@@ -353,29 +349,30 @@ SCHEMA = {
             "if (!text.includes(\"fmt='%d/%m'\")) throw new Error(path + \" has no fmt='%d/%m'\");\n"
             "await edit(path, \"fmt='%d/%m'\", \"fmt='%Y-%m-%d'\");\n"
             "const tests = await sh(\"pytest -q tests/test_dates.py\");\n"
-            "await sh('git commit -am \"Dates in ISO format\"');\n"
+            "await sh`git commit -m \"Dates in ISO format\" -- ${path}`;\n"
             "({path, calls, tests})"
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "code": {"type": "string", "minLength": 1,
-                         "description": "JavaScript: its last expression (or return) is the value."},
                 "description": {
                     "type": "string",
+                    "minLength": 1,
                     "maxLength": 200,
                     "description": "What this code does, in 3-10 words; shown on the row instead of the code.",
                 },
+                "code": {"type": "string", "minLength": 1,
+                         "description": "JavaScript: its last expression (or return) is the value."},
                 "timeout": {
                     "type": "integer",
-                    "description": "Milliseconds.",
+                    "description": "Milliseconds (minimum 1000).",
                 },
                 "background": {
                     "type": "boolean",
                     "description": "Start in the background and return a job id at once.",
                 },
             },
-            "required": ["code", "description"],
+            "required": ["description", "code"],
             "additionalProperties": False,
         },
     },
@@ -476,7 +473,7 @@ def _role_description(text: str, drop: tuple[str, ...]) -> str:
             if out and out[-1].startswith("/**"):
                 out.pop()
             continue
-        if line.startswith(("await edit(", "if (!text.includes(", "const tests = await sh(", "await sh('git commit")):
+        if line.startswith(("await edit(", "if (!text.includes(", "const tests = await sh(", "await sh`git commit")):
             continue
         out.append(line)
     text = "\n".join(out)
@@ -547,8 +544,6 @@ def _timeout_ms(raw) -> int:
         return DEFAULT_TIMEOUT_MS
     if value <= 0:
         return DEFAULT_TIMEOUT_MS
-    if value < 1000:
-        value *= 1000
     return max(1000, min(value, MAX_TIMEOUT_MS))
 
 
@@ -667,8 +662,7 @@ def _unlabel(text: str, trace: dict) -> str:
 
 
 def _value(name: str, text: str, trace: dict):
-    """What a helper returns to the code, built only from the call's own
-    text."""
+    """What a helper returns to the code, without model-facing labels and advice."""
     body = _unlabel(text, trace)
     if name != "run_terminal_command":
         return body
@@ -683,8 +677,15 @@ def _value(name: str, text: str, trace: dict):
         "exit_code": exit_code if isinstance(exit_code, int) else None,
         "output": output,
     }
-    if fields.get("id"):
-        value["id"] = fields["id"]
+    ident = fields.get("id")
+    if value["status"] == "running":
+        from .command_render import RUNNING_TAIL_CHARS
+
+        # The rendered body mixes recent output with advice about joining the job.
+        value["output"] = str(trace.get("output") or "")[-RUNNING_TAIL_CHARS:]
+        ident = ident or trace.get("job_id") or trace.get("command_id") or trace.get("child_id")
+    if ident:
+        value["id"] = ident
     return value
 
 
@@ -775,10 +776,10 @@ def _call_error(name: str, args: dict, message: str) -> str:
         message += " (path is one file or directory: make one call per path, or use include with braces)"
     if name == "search_replace" and "not found" in message:
         message = _edit_miss(args, message)
-    if name == "grep" and re.search(r"missing closing (parenthesis|\))|error parsing regexp", message, re.I):
+    if name == "grep" and re.search(r"missing closing (parenthesis|\))|error parsing regexp|unclosed group", message, re.I):
         first, _, rest = message.partition("\n")
         message = (f"{first} (in a JavaScript string \\( is just (: write \\\\( or String.raw`...` for a literal "
-                   "parenthesis)" + (f"\n{rest}" if rest else ""))
+                   "parenthesis, or pass literal:true for a plain-text search)" + (f"\n{rest}" if rest else ""))
     return " ".join(f"{name} {subject(args)}".split()) + f": {message}"
 
 
@@ -1506,6 +1507,9 @@ class _Run:
             return
         try:
             async with self.children:
+                # A queued change can wake before the waiter that winds down the run.
+                if self.abort.is_set() or (self.outcome.done() and (after or self.detached)):
+                    return
                 text, trace = await (call(name, call_args, probe=True) if probe else call(name, call_args))
         except Exception as exc:
             # The tool runner settles each call's own failures; what escapes
@@ -1703,10 +1707,7 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         # its result is this call's.
         one.detached = False
         one.call, one.paused = own
-    if one.crashed:
-        await one.stop("a call failed inside Fuse")
-        raise one.crashed[0]
-    if not one.outcome.done():
+    if not one.crashed and not one.outcome.done():
         if background is not None and one.parsed.done():
             return await _detach(one, code, rec, background, note, timeout_s)
         hung_parse = background is not None and not one.parsed.done()
@@ -1719,6 +1720,13 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
             "do less per run; start a long build or test in the background: "
             "run_terminal_command({command, background: true}).")}
         return _result(code, rec, outcome, "timeout", one, stopped, note)
+    return await _settled(one, code, rec, note)
+
+
+async def _settled(one: _Run, code: str, rec: dict, note: str) -> tuple[str, dict]:
+    if one.crashed:
+        await one.stop("a call failed inside Fuse")
+        raise one.crashed[0]
     stopped = await one.wind_down()
     outcome, kind = one.outcome.result()
     return _result(code, rec, outcome, kind, one, stopped, note)
@@ -1741,12 +1749,22 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
         # within its own limit); a sleep is not a call, and a run started there made none.
         made = [task for task in one.tasks if task.get_name() != "sleep"] if waited else []
         if made:
-            await asyncio.gather(*made, return_exceptions=True)
+            # The snippet may end without awaiting these calls. Only wind_down
+            # cancels them, once, including when the turn itself is stopped.
+            drained = asyncio.gather(*made, return_exceptions=True)
+            aborted = asyncio.create_task(one.abort.wait())
+            try:
+                await asyncio.wait({drained, one.outcome, aborted}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                aborted.cancel()
     except asyncio.CancelledError:
         # The turn stopped during the move: the run stops with it, and leaves its kernel.
         one.detached = False
         await asyncio.shield(one.stop("the turn was stopped"))
         raise
+    if one.crashed or one.outcome.done():
+        one.detached = False
+        return await _settled(one, code, rec, note)
 
     async def finish() -> tuple[str, bool]:
         aborted = asyncio.ensure_future(one.abort.wait())
@@ -1998,6 +2016,10 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
             "fence_stripped": bool(one.fenced),
             "no_calls": bool(outcome.get("ok")) and not one.done and not stopped,
         }
+        tool_stats.snippet_outcome(calls, trace.get("status"), marks["reuse"],
+                                   phase="code_bg" if one.detached else "", **one.ctx)
+        if marks["value_cut"]:
+            trace["truncated"] = True
         for kind, hit in marks.items():
             if hit:
                 # A restart's count says what ended the REPL.
@@ -2026,6 +2048,7 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
                 trace["sig"] = f"{failed['name']}: {failed.get('kind') or failed['status']}"
         if one.detached:
             # The round counted its row when it moved ("running"); this is how it ended.
+            trace.update(output_chars=len(text), truncated=marks["value_cut"] or len(text) > BACKGROUND_CHARS)
             tool_stats.record("run_code", trace, phase="code_bg", **one.ctx, in_chars=len(trace.get("code") or ""),
                               latency_ms=int((time.monotonic() - one.t0) * 1000))
     except Exception:

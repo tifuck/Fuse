@@ -10,7 +10,7 @@ and waits for {"reply": k, "body": "<json>"}; a run ends with {"done":
 the context holds after it, __fuse_held) only the worker sets,
 {"parsed": n} says V8 took a run's code (it parsed and started), and
 {"end": n} tells the worker a run the parent ended is over (code it left
-going calls with the newest live run, or fails without a round trip). Runs share
+going cannot call tools). Runs share
 one context, so top-level declarations persist from run to run
 (__fuse_transform) and a run moved to the background goes on beside the
 next. The worker has no tools of its own: the parent runs every call as a
@@ -126,10 +126,11 @@ const fields = (v) => Object.entries(v).map(([k, x]) => isText(x) ? [`--- ${k} -
   .filter((f) => f[1] !== undefined);
 // The returned value as text: an object holding multi-line text shows one entry
 // per line, that text raw under a --- key --- line; anything else is JSON.
-const render = (v) => {
+const textParts = (v) => plain(v) && Object.values(v).some(isText) ? fields(v) : null;
+const render = (v, parts = textParts(v)) => {
   if (typeof v === "string") return v;
-  if (!plain(v) || !Object.values(v).some(isText)) return JSON.stringify(v, json, 2);
-  return fields(v).map((f) => f[0] + f[1]).join("\n");
+  if (!parts) return JSON.stringify(v, json, 2);
+  return parts.map((f) => f[0] + f[1]).join("\n");
 };
 // Head and tail of a text over n characters, with a marker where the middle went
 // that says which characters those are: one slice of a variable holding the text
@@ -146,11 +147,10 @@ const cut = (s, n, key, sliceable) => {
 // with multi-line text share it fairly across keys, each capped at `part`.
 // Other JSON results count as one part, even when they contain strings.
 const shape = (v, budget, part) => {
-  const full = render(v);
+  const parts = textParts(v), full = render(v, parts);
   if (full === undefined) return [full, full];
   if (typeof v === "string") return [cut(full, budget, undefined, true), full];
-  if (!plain(v) || !Object.values(v).some(isText)) return [cut(full, Math.min(budget, part)), full];
-  const parts = fields(v);
+  if (!parts) return [cut(full, Math.min(budget, part)), full];
   if (full.length <= budget && parts.every((p) => p[1].length <= part)) return [full, full];
   const order = parts.map((_, i) => i).sort((a, b) => parts[a][1].length - parts[b][1].length);
   let left = budget, out = 0;
@@ -252,20 +252,36 @@ const shError = (command, what, out) => {
   return e;
 };
 
-const shell = (h, getState, track) => {
-  const shellOf = (host) => {
-    const shells = getState().shells;
+// sh waits for chained options and Promise.all consumes a lazy $ through a thenable job.
+// Reserve their places now. After those jobs, send started calls together (the parent
+// gates them by host and pending replies); an unused $ never starts or blocks the rest.
+const reserve = () => {
+  const slot = Object.create(null);
+  slot.reply = (async () => {
+    await null;
+    await null;
+    slot.closed = true;
+    if (slot.start) return slot.start();
+  })();
+  return slot;
+};
+const shell = (send, getState, track) => {
+  const shellOf = (host, st = getState()) => {
+    const shells = st.shells;
     return (shells[String(host || "").trim().toLowerCase()] || shells[""]) === "powershell" ? "powershell" : "bash";
   };
   class ShellPromise {
+    #state;
+    #slot;
     constructor(build, opts) {
       this.build = build; this.opts = Object.assign({}, opts); this.throwing = true; this.started = null;
       this.stack = stackNow(20);
-      this.unstartedSet = getState().unstarted;
-      if (this.unstartedSet) this.unstartedSet.add(this);
+      this.#state = getState();
+      this.#slot = reserve();
+      this.#state.unstarted.add(this);
     }
     preview() {
-      try { return String(this.build(shellOf(this.opts.host))).split(/\s+/).join(" ").trim().slice(0, 120); } catch (_) { return "$(...)"; }
+      try { return String(this.build(shellOf(this.opts.host, this.#state))).split(/\s+/).join(" ").trim().slice(0, 120); } catch (_) { return "$(...)"; }
     }
     nothrow() { this.throwing = false; return this; }
     throws(on) { this.throwing = on !== false; return this; }
@@ -277,11 +293,12 @@ const shell = (h, getState, track) => {
     background() { this.opts.background = true; return this; }
     start() {
       if (!this.started) {
-        if (this.unstartedSet) this.unstartedSet.delete(this);
+        this.#state.unstarted.delete(this);
         this.started = track(() => (async () => {
-          const command = this.build(shellOf(this.opts.host));
+          const command = this.build(shellOf(this.opts.host, this.#state));
           // nothrow goes with the call: the parent then lets the commands sent beside it run after a non-zero exit.
-          const r = await h.run_terminal_command(Object.assign({}, this.opts, {command}, this.throwing ? {} : {nothrow: true}));
+          const args = Object.assign({}, this.opts, {command}, this.throwing ? {} : {nothrow: true});
+          const r = await send("run_terminal_command", args, this.#state, this.#slot);
           const code = typeof r.exit_code === "number" ? r.exit_code : null;
           const note = r.status === "running"
             ? `moved to the background as ${r.id} and has not finished; do not run it again: its result arrives later as a command result`
@@ -291,7 +308,7 @@ const shell = (h, getState, track) => {
           const e = shError(command, code === null ? `ended with status ${r.status} and no exit code` : `exited ${code}`, out.stdout);
           Object.assign(e, {stdout: out.stdout, exitCode: code});
           throw e;
-        })(), this.stack);
+        })(), this.stack, this.#state);
       }
       return this.started;
     }
@@ -328,8 +345,7 @@ const live = new Set(), issued = new Set(), states = new Map();
 hidden("__fuse_end", (run) => { live.delete(run); states.delete(run); });
 // Each run's script is its own source to V8 (run-N/%SOURCE%): the newest live run whose code is on the
 // (async) stack made this call, even through a function an earlier run defined and left behind.
-// shortcut: $`…` starts its command from then(), off the code's stack, so it goes with the run whose
-// helpers made it; pass owner() through ShellPromise if that ever matters.
+// Deferred shell work can lose that stack, so it keeps the state from invocation until dispatch.
 const StackError = Error;
 const stackNow = (depth) => {
   const limit = StackError.stackTraceLimit, prepare = StackError.prepareStackTrace;
@@ -342,8 +358,9 @@ const stackNow = (depth) => {
     StackError.prepareStackTrace = prepare;
   }
 };
-const owner = () => {
-  const stack = stackNow(200);
+const owner = (invocation = false) => {
+  // A later run awaiting a promise an ended run left behind is its waiter, not its caller.
+  const stack = invocation ? stackNow(200).split("\n    at async ", 1)[0] : stackNow(200);
   const runs = [...stack.matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
   return runs.length ? Math.max(...runs) : undefined;
 };
@@ -384,35 +401,50 @@ hidden("__fuse_helpers", (run, shells) => {
   // A call from a run that has ended goes with the live run whose code is on its stack (a function an
   // earlier run defined, called now); with none, it is code that run left going and it stops with it,
   // here, without a round trip: never as whichever run is going now.
-  const via = () => {
-    const by = owner();
-    if (by !== undefined) return by;
-    if (live.has(run)) return run;
-    throw new Error("Stopped: the run_code call that made it has ended: code it left running cannot call tools (await every call).");
-  };
-  const ownState = {logs: [], results: [], kept: 0, failed: [], unstarted: new Set(), shells: shells || {}};
+  const ownState = {run, logs: [], results: [], kept: 0, failed: [], unstarted: new Set(), shells: shells || {}};
   states.set(run, ownState);
   // Fast path: when only this run is live, skip stack inspection; otherwise route through the calling run.
-  const activeState = () => {
+  const activeState = (invocation = false) => {
     if (live.size === 1 && live.has(run)) return ownState;
-    const id = live.has(run) ? (owner() ?? run) : owner();
-    return states.get(id) || ownState;
+    return states.get(owner(invocation)) || ownState;
   };
   const say = (...parts) => {
     activeState().logs.push(parts.map((p) => p instanceof ShellOutput ? p.output : p !== null && typeof p === "object" && !(p instanceof Error)
       ? JSON.stringify(p, json) : String(p)).join(" "));
   };
-  const send = async (name, args) => {
+  const issue = (st, name, raw, hint, slot) => {
+    // A $ first awaited in a later batch joins that batch, not its expired slot.
+    if (!slot || slot.closed) slot = reserve();
+    slot.start = () => {
+      if (!live.has(st.run)) throw new Error("Stopped: the run_code call that made it has ended: code it left running cannot call tools (await every call).");
+      return call(st.run, name, raw, hint);
+    };
+    return slot.reply;
+  };
+  // The results of this run's tool calls as they finish: kept as lastCalls when the code then throws, so the
+  // retry reuses them instead of calling again. Values past LAST_CALLS_CHARS are not kept.
+  const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
+    || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.id || a.prompt || "").slice(0, 200);
+  const send = async (name, args, st = activeState(), slot) => {
     const raw = JSON.stringify(args === undefined ? {} : args);
     const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: args?.host}) : "";
-    const reply = JSON.parse(await call(via(), name, raw, hint));
+    const reply = JSON.parse(await issue(st, name, raw, hint, slot));
     if (!reply.ok) throw new Error(reply.error);
-    return reply.value;
+    const value = reply.value;
+    // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
+    if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
+    if (name !== "sleep" && name !== "exists") {
+      const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
+      st.kept += size;
+      st.results.push(st.kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args), value}
+        : {call: name, subject: subject(args), value: undefined, dropped: true});
+    }
+    return value;
   };
   const h = {__logs: ownState.logs, log: say, console: {log: say, info: say, warn: say, error: say, debug: say}};
   // The raw bridge, as __h.__call(name, argsJson): the parent checks every call it gets, so this reaches nothing
   // the helpers do not (the tests send malformed calls through it).
-  h.__call = async (name, raw) => call(via(), String(name), String(raw));
+  h.__call = async (name, raw) => issue(activeState(), String(name), String(raw), "");
   h.__run = run;
   // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
   h.__prev = globalThis.lastCalls;
@@ -422,10 +454,7 @@ hidden("__fuse_helpers", (run, shells) => {
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
       else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
-      const value = await send(name, args);
-      // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
-      if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
-      return value;
+      return send(name, args);
     };
   }
   // The rest of an earlier run's cut result (the parent keeps it a while).
@@ -438,7 +467,6 @@ hidden("__fuse_helpers", (run, shells) => {
   h.sh = (a, ...rest) => {
     if (Array.isArray(a) && Array.isArray(a.raw)) {
       const sp = h.$(a, ...rest), p = (async () => {
-        await null;
         const o = await sp;
         if (o.running) {
           const e = shError(sp.preview(), `moved to the background as ${o.running.id} and has not finished; do not run it again: its result arrives later as a command result`, o.stdout);
@@ -453,12 +481,13 @@ hidden("__fuse_helpers", (run, shells) => {
     const more = rest[0];
     const raw = more === undefined ? a : Object.assign({}, typeof a === "string" ? {command: a} : a, more);
     const args = typeof raw === "string" ? {command: raw} : Object.assign({}, raw);
+    const st = activeState(true), slot = reserve();
     const p = (async () => {
       await null;
       const nothrow = !!args.nothrow, command = args.command;
       if (!nothrow) delete args.nothrow;
       if (typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
-      const r = await h.run_terminal_command(args);
+      const r = await send("run_terminal_command", args, st, slot);
       const okNote = okExitNote(command, r.exit_code, r.output);
       if ((r.exit_code === 0 || okNote || nothrow) && r.status !== "running") {
         return nothrow && typeof r.exit_code === "number" && r.exit_code !== 0 && !okNote
@@ -474,13 +503,13 @@ hidden("__fuse_helpers", (run, shells) => {
                  host: (v) => { args.host = v; }, env: (v) => { args.env = v; }};
     return p;
   };
-  const track = (fn, at) => {
-    const st = activeState(), stack = at || stackNow(20), p = fn();
+  const track = (fn, at, st = activeState()) => {
+    const stack = at || stackNow(20), p = fn();
     const t = new Tracked((res, rej) => p.then(res, (e) => rej(site(e, stack))));
     p.catch((e) => st.failed.push([t, String((e && e.message) || e).split("\n")[0]]));
     return t;
   };
-  h.$ = shell(h, activeState, track);
+  h.$ = shell(send, () => activeState(true), track);
   h.edit = async (path, a, b, c) => {
     const opts = (Array.isArray(a) ? b : c) || {};
     const args = Array.isArray(a)
@@ -535,7 +564,14 @@ hidden("__fuse_helpers", (run, shells) => {
       if (lo > 0) lo--;
       if (hi < lines.length) hi++;
     }
-    const before = old(), after = [...lines.slice(lo, start - 1), ...fresh, ...lines.slice(end, hi)].join("\n");
+    const updated = [...lines.slice(lo, start - 1), ...fresh, ...lines.slice(end, hi)];
+    // split("\n") leaves the CR on each terminated line. At an unterminated EOF,
+    // appending terminates the old last line and deleting exposes a new last line.
+    if (eol && end === lines.length && updated.length) {
+      if (start > n && fresh.length) updated[n - lo - 1] += eol;
+      updated[updated.length - 1] = updated[updated.length - 1].replace(/\r$/, "");
+    }
+    const before = old(), after = updated.join("\n");
     const done = {ok: true, from: start, to: start + fresh.length - 1};
     if (before === after) return done;
     if (before === "") {
@@ -575,23 +611,11 @@ hidden("__fuse_helpers", (run, shells) => {
     return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
-  // The results of this run's tool calls as they finish: kept as lastCalls when the code then throws, so the
-  // retry reuses them instead of calling again. Values past LAST_CALLS_CHARS are not kept.
-  const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
-    || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.id || a.prompt || "").slice(0, 200);
   for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "replaceLines", "write", "read_result"]) {
     const made = h[name];
-    const record = name === "read_result" || HELPERS.some(([n]) => n === name);
     h[name] = (...args) => {
-      const st = activeState();
       let p;
-      const t = track(() => (p = record ? made(...args).then((value) => {
-        const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
-        st.kept += size;
-        st.results.push(st.kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args[0]), value}
-          : {call: name, subject: subject(args[0]), value: undefined, dropped: true});
-        return value;
-      }) : made(...args)));
+      const t = track(() => (p = made(...args)));
       if (p.__chain) {
         // sh resolves to its output text, and takes $'s chained options and readers.
         for (const [k, set] of Object.entries(p.__chain)) t[k] = (v) => { set(v); return t; };
@@ -696,6 +720,8 @@ hidden("__fuse_transform", (code) => {
         if (d.id.type === "ObjectPattern") edits.push([d.start, d.start, "("], [d.end, d.end, ")"]);
         if (!d.init) edits.push([d.id.end, d.id.end, " = undefined"]);
       }
+      // An assignment can continue across a newline where a declaration ended (let x followed by [...]).
+      if (code[s.end - 1] !== ";") edits.push([s.end, s.end, ";"]);
     } else if ((s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") && s.id && LOCAL.has(s.id.name)) {
       kept.push(s.id.name);
     } else if (s.type === "FunctionDeclaration" && s.id) {
@@ -759,17 +785,20 @@ hidden("__fuse_held", (list) => JSON.stringify(list.flatMap((n) => {
   return [[n, !("value" in d) ? "getter" : Array.isArray(v) ? "array" : v === null ? "null" : typeof v]];
 })));
 
-const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < 2 && (Array.isArray(v) || plain(v)));
+const NESTED_DEPTH = 2;
+const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v)));
 const resolveNested = async (v, depth = 0) => {
   if (isThenable(v)) v = await v;
   v = flat(v);
-  if (depth >= 2) return v;
+  if (depth >= NESTED_DEPTH) return v;
+  // Inspect and render the same snapshot: a getter may have side effects even when it returns no promise.
   if (Array.isArray(v)) {
-    return v.some((x) => hasWork(x, depth + 1)) ? Promise.all(v.map((x) => resolveNested(x, depth + 1))) : v;
+    const items = v.slice();
+    return items.some((x) => hasWork(x, depth + 1)) ? Promise.all(items.map((x) => resolveNested(x, depth + 1))) : items;
   }
   if (plain(v)) {
     const entries = Object.entries(v);
-    if (!entries.some(([, x]) => hasWork(x, depth + 1))) return v;
+    if (!entries.some(([, x]) => hasWork(x, depth + 1))) return Object.fromEntries(entries);
     return Object.fromEntries(await Promise.all(entries.map(async ([k, x]) => [k, await resolveNested(x, depth + 1)])));
   }
   return v;

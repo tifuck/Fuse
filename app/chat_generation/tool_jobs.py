@@ -423,7 +423,7 @@ def wrap_tip(jobs: list[ToolJob], state: tuple[int, int] = (0, 0)) -> tuple[tupl
 # the wrap tip covers it. One tip per step: chat_runtime gives the wrap tip
 # first, then this one, then add_code_tip.
 ACK_TIP_AFTER = 2
-ACK_TIPS = 10
+ACK_TIPS = 2
 ACK_OUTPUT_CHARS = 120
 
 
@@ -571,8 +571,13 @@ def _code_result(group: list[ToolJob]) -> str:
             args = {}
         unknown = not j.done or j.trace.get("status") == "interrupted"
         code = j.trace.get("exit_code")
-        outcome = (": not run" if j.done and unknown and not j.started else ": outcome unknown" if unknown
-                   else f": done, exit {code}" if type(code) is int else ": done")
+        if unknown:
+            outcome = ": not run" if j.done and not j.started else ": outcome unknown"
+        elif j.trace.get("status") == "running" or j.trace.get("execution_status") == "running":
+            child_id = j.trace.get("child_id")
+            outcome = f": running (id: {child_id})" if child_id else ": running"
+        else:
+            outcome = f": done, exit {code}" if type(code) is int else ": done"
         lines.append(" ".join(f"- {j.name} {subject(args)}".split()) + outcome)
     # Unknown outcomes first, so the clip drops finished edits before them.
     lines.sort(key=lambda line: not line.endswith(": outcome unknown"))
@@ -661,7 +666,7 @@ def _provider_snapshot(messages: list[dict], jobs: list[ToolJob] | None = None, 
     tools = [
         {"role": "tool", "tool_call_id": g[0].call_id, "content": _call_result(g)}
         for g in groups
-        if any(j.done for j in g)
+        if any(j.done or (j.parent and j.started and j.name in MUTATING) for j in g)
     ]
     return out + [assistant, *tools, *_tool_images(jobs)]
 
