@@ -262,8 +262,6 @@ def _format_search_lines(
                 if match:
                     hidden += 1
                 continue
-        if len(line) > _SEARCH_LINE_CHARS:
-            line = line[:_SEARCH_LINE_CHARS] + f"… [line clipped at {_SEARCH_LINE_CHARS} chars]"
         if match:
             matches += 1
             last_match = len(rows)
@@ -276,18 +274,21 @@ def _format_search_lines(
 
 
 def _pack_search_rows(rows: list[str], notes: list[str], *, budget: int = _SEARCH_OUT_CHARS) -> tuple[str, bool]:
-    """Join whole lines up to the budget; never cut a line in half."""
+    """Clip long lines, then pack whole rows. Report either kind of cut."""
     kept: list[str] = []
     used = 0
     clipped = False
     for row in rows:
+        if len(row) > _SEARCH_LINE_CHARS:
+            row = row[:_SEARCH_LINE_CHARS] + f"… [line clipped at {_SEARCH_LINE_CHARS} chars]"
+            clipped = True
         cost = len(row) + 1
         if used + cost > budget:
             clipped = True
             break
         kept.append(row)
         used += cost
-    if clipped:
+    if len(kept) < len(rows):
         notes = [f"(output clipped at {len(kept)} of {len(rows)} lines; narrow the pattern or path)", *notes]
     body = "\n".join(kept)
     if notes:
@@ -315,6 +316,7 @@ def _glob_order_arg(args: dict) -> str:
 def _glob_result(
     out: str, *, root: str = "", windows: bool = False, notes: list[str] | None = None, order: str = "path",
     probed: bool = False, limit: int = _GLOB_MAX_PATHS, budget: int = _SEARCH_OUT_CHARS,
+    trace: dict | None = None,
 ) -> str:
     rows, _hidden, more = _format_search_lines(
         out, root=root, windows=windows, grep=False, hide_secrets=False, cap_lines=limit, probed=probed,
@@ -325,6 +327,9 @@ def _glob_result(
     notes = list(notes or [])
     if more and not any("timed out" in n for n in notes):
         which = "most recently modified" if order == "modified" else "first"
-        notes.insert(0, f"(showing the {which} {limit} paths; narrow the pattern or path)")
-    text, _ = _pack_search_rows(rows, notes, budget=budget)
+        partial = "results may be partial; " if not probed else ""
+        notes.insert(0, f"(showing the {which} {limit} paths; {partial}narrow the pattern or path)")
+    text, clipped = _pack_search_rows(rows, notes, budget=budget)
+    if trace is not None and (more or clipped):
+        trace["truncated"] = True
     return text
