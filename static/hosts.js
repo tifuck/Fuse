@@ -890,7 +890,7 @@
         bundle.pending = data.pending || [];
         if (data.vault) setVault(data.vault);
         if (data.base) bundle.base = data.base;
-        if (activePairing && !(bundle.pending || []).some((p) => p.id === activePairing.id)) {
+        if (activePairing && activePairing.id && !(bundle.pending || []).some((p) => p.id === activePairing.id)) {
           const next = (bundle.pending || []).find(usablePairing);
           if (next) showConnector(next);
           else closeConnector();
