@@ -1152,6 +1152,7 @@ def _start_child_run(
 ):
     from . import chats
     from .agent_catalog import default_loaded_for_child, sanitize_loaded
+    from .chat_tools import with_code_setting
 
     prompt = chats._text(prompt, "prompt", chats.CONTENT_MAX)
     description = chats._legacy_text(description, 200) or "subagent"
@@ -1162,7 +1163,9 @@ def _start_child_run(
             raise SpawnCapError("chat not found")
         thread_id = pk
         parent = conn.execute(
-            "SELECT id,status,thread_id,cancel_requested,root_run_id,agent_depth,request FROM chat_runs WHERE id=? AND user_id=?",
+            """SELECT r.id,r.status,r.thread_id,r.cancel_requested,r.root_run_id,r.agent_depth,r.request,t.tools
+               FROM chat_runs r JOIN chat_threads t ON t.id=r.thread_id AND t.user_id=r.user_id
+               WHERE r.id=? AND r.user_id=?""",
             (parent_run_id, user_id),
         ).fetchone()
         if parent is None or parent["status"] not in chat_tx.ACTIVE:
@@ -1326,6 +1329,9 @@ def _start_child_run(
             loaded = sanitize_loaded(resume_loaded) if resume_loaded else default_loaded_for_child(kind)
         parent_agent = agent
         child_model = model or req.get("model") or ""
+        # Freeze the chat's current code setting with the new leg, not the parent's older one.
+        # Recovery and queued follow-ups reuse this request alongside its frozen tool schemas.
+        child_tools = with_code_setting(req.get("tools") or [], chats.parse_thread_tools(parent["tools"]))
         # A subagent on its parent's model thinks as hard as its parent (the
         # user's picked effort). Another model keeps its provider default: the
         # parent's level may not exist there.
@@ -1360,7 +1366,7 @@ def _start_child_run(
                 "messages": seed,
                 "display_seed": seed[-1:],
                 "display_seed_users": _seed_users(seed),
-                "tools": list(req.get("tools") or []),
+                "tools": child_tools,
                 "thread_id": thread_id,
                 "thread_context": req.get("thread_context") or "",
                 "instructions": req.get("instructions") or "",
@@ -1460,7 +1466,7 @@ def _start_child_run(
             "run_id": child_id,
             "messages": seed,
             "display_seed": seed,
-            "tools": list(req.get("tools") or []),
+            "tools": child_tools,
             "thread_id": thread_id,
             "thread_context": req.get("thread_context") or "",
             "instructions": req.get("instructions") or "",
