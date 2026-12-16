@@ -144,6 +144,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable:hover .chat-console-agent-label { text-decoration: underline; text-underline-offset: 2px; }
 
+/* Skills loaded together: name, then what it is for on the rest of the line. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-skills { grid-template-columns: auto max-content minmax(0, 1fr); }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-skill-about { min-width: 0; padding-left: 2ch; overflow: hidden; text-overflow: ellipsis; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-skill-about.is-error { color: var(--fault); }
+
 @media (max-width: 600px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason {

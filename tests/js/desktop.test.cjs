@@ -222,6 +222,34 @@ test('desktop: a summary line keeps its key while an earlier parallel call still
   assert.equal(settled[0].key, 'cgroup-tool-a');
 });
 
+test('skills loaded together are one row; a skill file load stays apart', async () => {
+  const entries = [
+    { type: 'tool', index: 0, trace: { id: 'a', name: 'load_skill', status: 'done', preview: 'caveman', summary: 'Terse voice.' } },
+    { type: 'tool', index: 1, trace: { id: 'b', name: 'load_skill', status: 'done', preview: 'ponytail', summary: 'Laziest fix.' } },
+    { type: 'tool', index: 2, trace: { id: 'c', name: 'load_skill', status: 'done', preview: 'ponytail', path: 'notes.md' } },
+  ];
+  const deps = {
+    consoleFreezeThoughtTimes: () => ({}),
+    assistantSegments: () => [],
+    runPhase: () => 'tools',
+    showThinking: true,
+    toolPresentation: (trace) => ({ running: false, failed: false, interrupted: false, state: trace.status }),
+    toolBackground: () => false,
+    ccStartedOnly: () => false,
+    ccToolClass: () => null,
+    toolKey: (trace) => 'tool-' + trace.id,
+    tracesSig: (traces) => traces.map((trace) => trace.id + trace.status).join(),
+    escapeHtml: (text) => String(text),
+    ccFlat: (text) => String(text || '').trim(),
+  };
+  const desktop = (await import('../../static/themes/desktop/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
+  assert.deepEqual(desktop[0].rows.map((row) => row.key), ['tool-a:skills', 'tool-c']);
+  const consoleRows = (await import('../../static/themes/console/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
+  assert.deepEqual(consoleRows.map((row) => row.key), ['skills-tool-a', 'tool-c']);
+  const html = consoleRows[0].html();
+  assert.ok(html.includes('<b>Loaded</b> 2 skills') && html.includes('caveman') && html.includes('Laziest fix.'));
+});
+
 test('desktop: the Finished divider follows the family, not the row', async () => {
   const rows = [
     { id: 'p', status: 'running' },

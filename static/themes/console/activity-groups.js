@@ -419,6 +419,18 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         continue;
       }
       flush();
+      // Console: skills loaded together print as one block, a line per skill.
+      if (entry.trace.name === "load_skill" && !entry.trace.path) {
+        const skills = [{ entry, key }];
+        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "load_skill" && !entries[i].trace.path) {
+          const next = entries[i++];
+          skills.push({ entry: next, key: deps.toolKey(next.trace, next.index) });
+        }
+        if (skills.length > 1) {
+          rows.push({ skills });
+          continue;
+        }
+      }
       // Console: subagents started together print as one block, and a lone
       // one prints the same way.
       if (entry.trace.name === "spawn_subagent") {
@@ -445,6 +457,10 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     const callRow = (item, nested = false) => ({ key: item.key, sig: `${callSig(item.entry.trace)}${nested ? ":tree" : ""}`,
       html: () => nested ? ccGroupRowHtml(item, live, stepOpen) : deps.toolStepHtml(item.entry.trace, item.key, live, deps.stepOpenAt(stepOpen, item.key), stepOpen, { lazy: true }) });
     return rows.map((row) => {
+      if (row.skills) {
+        return { key: `skills-${row.skills[0].key}`, sig: row.skills.map(({ entry }) => callSig(entry.trace)).join(","),
+          html: () => ccSkillsGroupHtml(row.skills, live) };
+      }
       if (row.agents) {
         return { key: `agents-${row.agents[0].key}`, sig: row.agents.map(({ entry }) => callSig(entry.trace)).join(","),
           html: () => deps.ccAgentsGroupHtml(row.agents, live) };
@@ -474,6 +490,30 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         inner: (li) => li.querySelector(":scope > .chat-step-main > .chat-console-bundle > .chat-timeline"),
       };
     });
+  }
+
+// Skills loaded together: one line per skill, its name and what it is for
+// (or why it failed), drawn like the subagents block.
+function ccSkillsGroupHtml(skills, live) {
+    const rows = skills.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
+    const running = rows.some((row) => row.presentation.running);
+    const failed = rows.some((row) => row.presentation.failed);
+    const stopped = rows.some((row) => row.presentation.interrupted);
+    const items = rows.map(({ trace, presentation }, index) => {
+      const about = presentation.failed ? deps.ccFlat(trace.error) || "failed" : deps.ccFlat(trace.summary);
+      return (
+        `<li class="chat-console-agent"><span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
+        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(deps.ccFlat(trace.preview) || "skill")}</span></span>` +
+        `<span class="chat-console-skill-about${presentation.failed ? " is-error" : ""}" title="${deps.escapeHtml(about)}">${deps.escapeHtml(about)}</span></li>`
+      );
+    }).join("");
+    const state = running ? `is-running${failed ? " is-errored" : ""}` : failed ? "is-error" : stopped ? "is-interrupted" : "is-done";
+    return (
+      `<li class="chat-step is-console-group is-console-agents is-console-skills ${state}" data-step="skills-${deps.escapeHtml(skills[0].key)}">` +
+      `<span class="chat-step-node" aria-hidden="true"></span>` +
+      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-step-label"><b>${running ? "Loading" : "Loaded"}</b> ${rows.length} skills</span></div>` +
+      `<ul class="chat-console-agent-tree is-skills">${items}</ul></div></li>`
+    );
   }
 
 const CC_PR_VERBS = { created: "created", edited: "edited", merged: "merged", commented: "commented on", closed: "closed",

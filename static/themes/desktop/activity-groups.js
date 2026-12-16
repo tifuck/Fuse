@@ -248,8 +248,8 @@ function ccGroupHtml(group, live, openMap, rowsHtml) {
     // script counts as the calls it made; one that made none, as a script.
     // Reads past the server's row cap (tool_runner._CHILD_READ_ROWS) draw no
     // row; the script's own call counts still name them.
-    const counted = group.items.flatMap((item) => item.calls?.length
-      ? item.calls.map((entry) => ({ type: "tool", entry, cls: deps.ccToolClass(entry.trace) })) : [item]);
+    const counted = group.items.flatMap((item) => item.skills ? item.skills.map((entry) => ({ type: "tool", entry, cls: null }))
+      : item.calls?.length ? item.calls.map((entry) => ({ type: "tool", entry, cls: deps.ccToolClass(entry.trace) })) : [item]);
     let unshown = 0;
     group.items.forEach((item) => {
       if (!item.calls?.length) return;
@@ -406,6 +406,7 @@ function ccGroupRowHtml(item, live, openMap) {
     return item.type === "think"
       ? thoughtRowHtml(item.key, item.text, item.ms, item.segmentIndex, deps.stepOpenAt(openMap, item.key))
       : item.calls ? scriptRowHtml(item, live, openMap)
+      : item.skills ? skillsRowHtml(item, live, openMap)
       : deps.toolStepHtml(item.entry.trace, item.key, live, deps.stepOpenAt(openMap, item.key), openMap, { oneLine: true, lazy: true });
   }
 
@@ -470,6 +471,16 @@ function consoleActivityRows(entries, msg, live) {
       // it joins the summary when it ends. A background one stays counted.
       // A Wait blocks on its command, so it is the call running now too.
       if (deps.toolPresentation(entry.trace, live).running && (!deps.toolBackground(entry.trace) || entry.trace.name === "get_command_output")) continue;
+      // Skills loaded together are one row that opens to each of them.
+      const prev = items[items.length - 1];
+      if (loadedSkill(entry, live) && prev?.type === "tool" && (prev.skills || loadedSkill(prev.entry, live))) {
+        if (!prev.skills) {
+          prev.skills = [prev.entry];
+          prev.key += ":skills";
+        }
+        prev.skills.push(entry);
+        continue;
+      }
       items.push({ type: "tool", entry, cls, key });
     }
     // A call is drawn from its fields and from how it shows now: its state
@@ -477,7 +488,7 @@ function consoleActivityRows(entries, msg, live) {
     const callSig = (trace) => `${deps.tracesSig([trace])}:${deps.toolPresentation(trace, live).state}`;
     const rows = items.map((item) => ({
       key: item.key,
-      sig: item.type === "think" ? `${item.ms}:${item.text}` : [item.entry, ...(item.calls || [])].map((call) => callSig(call.trace)).join(","),
+      sig: item.type === "think" ? `${item.ms}:${item.text}` : (item.skills || [item.entry, ...(item.calls || [])]).map((call) => callSig(call.trace)).join(","),
       html: () => ccGroupRowHtml(item, live, stepOpen),
     }));
     // No call yet: a thought is its own line, since the summary counts calls.
@@ -594,6 +605,22 @@ function readsRowHtml(reads, live, openMap) {
       return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true });
     }).join("");
     return boxRowHtml(key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, key));
+  }
+
+// A whole skill that loaded (not one of its files).
+function loadedSkill(entry, live) {
+    return entry.trace.name === "load_skill" && !entry.trace.path && deps.toolPresentation(entry.trace, live).state === "done";
+  }
+
+function skillsRowHtml(item, live, openMap) {
+    const names = item.skills.map((c) => deps.ccFlat(c.trace.preview) || "skill").join(", ");
+    const line = `${deps.rowIconHtml(item.entry.trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">Loaded the skills</span>` +
+      `<span class="chat-console-val">${deps.escapeHtml(names)}</span></span>`;
+    const rows = item.skills.map((c) => {
+      const k = deps.toolKey(c.trace, c.index);
+      return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true });
+    }).join("");
+    return boxRowHtml(item.key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, item.key));
   }
 
 function codeRowHtml(trace, parts, key, open, own = null) {

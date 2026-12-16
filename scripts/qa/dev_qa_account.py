@@ -488,6 +488,9 @@ def planning_thread(proposal: str) -> list[dict]:
                  output=json.dumps({"loaded": ["run_terminal_command", "get_command_output", "kill_command", "monitor"]})),
             tool("search_tools", query="hosts", output="fuse-dev  linux  roots: /tmp, /srv/demo"),
             tool("load_skill", preview="release-checklist", summary="Steps to cut a release of the demo project.", output=SKILL_BODY),
+            tool("load_skill", preview="short-replies", summary="Keep replies short: answer first, no greeting, no recap and no "
+                 "filler, while every fact, path, number and error stays exact even when the answer runs long.",
+                 output="# Short replies\n\nAnswer first. No greeting, no recap."),
             tool("load_skill", preview="release-checklist", path="references/versioning.md", output="Versions are MAJOR.MINOR.PATCH."),
             tool("search_models", query="small", output=json.dumps({"models": [
                 {"id": "qa/fixture-small", "name": "Fixture Small", "provider": "qa"},
