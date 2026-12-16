@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import chat_prompts, code_mode, tool_stats
+from app import chat_prompts, chat_tools, chats, code_mode, tool_stats
 from app.chat_generation import tool_jobs
 from scripts.qa import tool_choice
 from tests.core.tools.test_code_mode import Runner
@@ -23,6 +23,13 @@ def test_read_only_prompt_matches_available_helpers(only):
     assert "`sh`" not in plan and "`$`" not in plan and "run_terminal_command" not in plan
     assert "`monitor`" not in explore and "write the script" not in explore
     assert "`get_command_output`" in explore and "read-only commands" in explore
+
+
+def test_explicit_code_only_overrides_a_tools_only_account_default():
+    selection = ["web_search", "code_only"]
+    saved = chats.parse_thread_tools(selection, strict=True)
+    assert saved == selection
+    assert chat_tools.code_setting(saved, "none") == "only"
 
 
 def test_run_code_schema_leads_with_required_label():

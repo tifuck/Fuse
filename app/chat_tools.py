@@ -478,6 +478,12 @@ AVAILABLE = [
         "default": True,
     },
     {
+        "id": CODE_ONLY,
+        "name": "Code only",
+        "description": "This chat's coding agents use run_code for file reads, searches and shell commands.",
+        "default": False,
+    },
+    {
         "id": CODE_MIXED,
         "name": "Code + tools",
         "description": "This chat's coding agents have run_code and the direct file and shell tools.",
