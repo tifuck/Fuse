@@ -32,7 +32,8 @@ def test_ownership_is_not_a_model_error_and_javascript_subtypes_keep_their_issue
 def test_snippet_notes_pair_bounded_batch_and_reuse_buckets_with_final_outcomes(fresh_db):
     for calls, status, reuse in ((0, "error", True), (1, "done", False), (2, "done", True), (4, "done", True),
                                  (1000, "error", False), (1, "running", True)):
-        tool_stats.record("run_code", {"status": status, "calls": calls, "reuse": reuse}, model=MODEL)
+        tool_stats.snippet_outcome(calls, status, reuse, model=MODEL)
+        tool_stats.record("run_code", {"status": status, "calls": calls}, model=MODEL)
     data = tool_stats.telemetry_analytics(model=MODEL)
     assert data["kpis"]["calls"] == 6
     assert {r["kind"]: r["n"] for r in data["notes"]} == {

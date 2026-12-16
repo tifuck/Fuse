@@ -2016,7 +2016,8 @@ def _counted(one: _Run, outcome: dict, stopped: list[str], note: str, text: str,
             "fence_stripped": bool(one.fenced),
             "no_calls": bool(outcome.get("ok")) and not one.done and not stopped,
         }
-        trace["reuse"] = marks["reuse"]
+        tool_stats.snippet_outcome(calls, trace.get("status"), marks["reuse"],
+                                   phase="code_bg" if one.detached else "", **one.ctx)
         if marks["value_cut"]:
             trace["truncated"] = True
         for kind, hit in marks.items():

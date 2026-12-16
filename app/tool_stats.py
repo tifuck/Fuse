@@ -322,14 +322,6 @@ def record(name: str, trace: dict | None, *, phase: str = "", latency_ms: int | 
         count(name, status, kind=kind, sig=sig, phase=phase, ms=latency_ms, in_chars=in_chars,
               out_chars=trace.get("output_chars"), subject=subject,
               truncated=bool(trace.get("truncated")) if truncated is None else bool(truncated), **ctx)
-        if name == "run_code" and status in ("ok", "error") and "calls" in trace:
-            # Only final snippet traces have call counts. A move is not a second outcome.
-            calls = trace["calls"]
-            batch = "0" if not calls else "1" if calls == 1 else "2_4" if calls <= 4 else "5p"
-            note(name, f"calls_{batch}_{status}", phase=phase, **ctx)
-            if isinstance(trace.get("reuse"), bool):
-                reuse = "reuse" if trace["reuse"] else "no_reuse"
-                note(name, f"{reuse}_{status}", phase=phase, **ctx)
         if trace.get("read_fallback"):
             # A read a line read refused, answered from the file's bytes (app/workspace.py _bytes_text).
             note(name, "read_fallback", phase=phase, **ctx)
@@ -341,6 +333,16 @@ def note(name: str, kind: str, *, phase: str = "", n: int = 1, **ctx) -> None:
     """Count something about calls that is not a call (status note)."""
     ctx.pop("run", None)
     count(name, "note", kind=kind, phase=phase, n=n, **ctx)
+
+
+def snippet_outcome(calls: int, status: str, reuse: bool, **ctx) -> None:
+    """Pair bounded usage buckets with the final outcome, never the handoff to a job."""
+    if status not in ("done", "error"):
+        return
+    result = "ok" if status == "done" else "error"
+    batch = "0" if not calls else "1" if calls == 1 else "2_4" if calls <= 4 else "5p"
+    note("run_code", f"calls_{batch}_{result}", **ctx)
+    note("run_code", f"{'reuse' if reuse else 'no_reuse'}_{result}", **ctx)
 
 
 def job(rec: dict) -> None:

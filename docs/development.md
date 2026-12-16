@@ -423,7 +423,7 @@ REPL: `calls_1`, `calls_2_4` or `calls_5p`; `reuse` (the code read a name an ear
 the names the code reads without binding them, `used`, and the kernel holds the rest); `long_literal` (a folder
 of 20+ characters written out three times); `ref_plain` and `ref_template` (an undefined name that was taken
 for held, or was a shell `${x}` in a backtick string); `no_value` only when nothing came back (not a run that
-logged or whose call results were shown). `tool_stats.record` pairs batch size and reuse with
+logged or whose call results were shown). `tool_stats.snippet_outcome` pairs batch size and reuse with
 `ok`/`error` on final traces only, marks JS syntax, reference and type errors separately, and counts
 missing `file().exists()` probes as normal negative results rather than tool errors. An error's hint (`_user_lines`) gets the code and the names the REPL
 holds: an undefined name outside a `${}` is answered with those names, a syntax error on a line that opens a
