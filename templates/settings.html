@@ -121,6 +121,12 @@
     <p>What chats have saved. Global memories reach every chat; project memories reach that project's chats.</p>
     <details class="set-more"><summary>How it works</summary><p>Open a memory to edit or delete it. A chat can turn memory off for itself in its Context sheet.</p></details>
   </header>
+  <div class="set-row">
+    <div class="set-label"><strong>Use memory</strong><span>Off removes the tools and hides saved memories from every chat and agent; they stay listed here. Same switch as Memory in Chat defaults.</span></div>
+    <div class="set-control">
+      <label class="check set-switch"><input type="checkbox" role="switch" data-memory-switch{% if context.memory %} checked{% endif %}> Models can save and recall memories</label>
+    </div>
+  </div>
   {% for m in memories %}
   <details class="set-row set-mem" data-memory-id="{{ m.id }}" data-memory-scope="{{ m.project or 'global' }}">
     <summary class="set-label"><strong>{{ m.name }}</strong><span>{{ m.type }} · {{ m.project or "global" }} · {{ m.description }}</span></summary>
