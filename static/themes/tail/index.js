@@ -413,6 +413,7 @@ export function createTailTheme(runtime) {
     get showThinking() { return runtime.showThinking; },
     get stepOpenAt() { return theme.stepOpenAt; },
     get toolBackground() { return runtime.toolBackground; },
+    get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolKey() { return runtime.toolKey; },
     get toolPresentation() { return runtime.toolPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },

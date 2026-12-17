@@ -192,7 +192,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const diffStat = counts && (counts.added || counts.removed)
         ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
       const head = deps.toolHeadHtml({
-        ...presentation, line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
+        ...presentation, line: opts.line ?? line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;

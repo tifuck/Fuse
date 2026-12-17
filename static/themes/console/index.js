@@ -391,6 +391,10 @@ export function createConsoleTheme(runtime) {
   }));
   Object.assign(theme, createActivityGroups({
     get ccStartedOnly() { return theme.ccStartedOnly; },
+    get STEP_ICONS() { return theme.STEP_ICONS; },
+    get consoleCallState() { return theme.consoleCallState; },
+    get toolHeadHtml() { return theme.toolHeadHtml; },
+    get toolIcon() { return theme.toolIcon; },
     get consoleTreeCallHtml() { return theme.consoleTreeCallHtml; },
     get activeRun() { return runtime.activeRun; },
     get agentLive() { return runtime.agentLive; },
