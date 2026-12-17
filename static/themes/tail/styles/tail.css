@@ -143,7 +143,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* A file path gives way from its folders: the file name stays whole. */
   & .chat-console-val:has(> .chat-console-leaf) { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: bottom; }
   & .chat-console-dir { flex: 0 1000 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  & .chat-console-leaf { flex: 0 0 auto; max-width: calc(100% - 2ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .chat-console-leaf { flex: 0 0 auto; max-width: calc(100% - 2ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; position: relative; left: calc(0.05px - mod(100% + 0.05px, 1ch)); }
   & .chat-console-call:has(> .chat-console-val > .chat-console-leaf) { max-width: round(down, 100%, 1ch); }
   & li.chat-step.is-console-call > .chat-step-main > .chat-step-head .chat-tool-host { display: none; }
   & li.chat-step.is-console-call:is(.is-edit, .is-write) .chat-tool-action { color: var(--tl-ac); }
