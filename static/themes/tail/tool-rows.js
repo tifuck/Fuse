@@ -191,6 +191,9 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const counts = !failed && !running && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleEditCounts(trace) : null;
       const diffStat = counts && (counts.added || counts.removed)
         ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
+      // A write's verb gives way first on a narrow row: "write file.py 412 bytes".
+      const written = !diffStat && trace.name === "write_file" && !failed && !running ? String(fold.status || "").match(/^(Created|Overwrote|Wrote) (\d.*)$/) : null;
+      const writeStat = written ? `<span class="tail-write-verb">${written[1]} </span>${deps.escapeHtml(written[2])}` : "";
       const head = deps.toolHeadHtml({
         ...presentation, line: opts.line ?? line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",
@@ -223,7 +226,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<div class="chat-console-hang${running ? " is-running" : ""}${failed ? " is-error" : ""}${fold.keep ? " is-kept" : ""}${bodyOnly ? " is-body-only" : ""}${hangOpen ? " is-expanded" : ""}">` +
             `<span class="chat-console-branch" aria-hidden="true">└</span>` +
             `<div class="chat-console-hang-body">` +
-            (status || timeout ? `<span class="chat-console-result-text">${diffStat || (fold.statusHtml ?? deps.consoleStatusHtml(status))}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
+            (status || timeout ? `<span class="chat-console-result-text">${diffStat || writeStat || (fold.statusHtml ?? deps.consoleStatusHtml(status))}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
             (inner ? `<div class="chat-console-full">${body}</div>` : "") +
             `</div></div></div></div>`
