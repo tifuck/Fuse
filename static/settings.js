@@ -292,6 +292,41 @@
     });
   }
 
+  const backup = root.querySelector("[data-backup-file]");
+  if (backup) {
+    const choose = root.querySelector("[data-backup-choose]");
+    const out = root.querySelector("[data-backup-status]");
+    choose.addEventListener("click", () => backup.click());
+    backup.addEventListener("change", async () => {
+      const file = backup.files[0];
+      backup.value = "";
+      if (!file) return;
+      status(out, "");
+      if (file.size > 1024 ** 3) return status(out, "Choose a ZIP up to 1 GiB.", "fault");
+      if (!(await window.fuseConfirm(`Restore chats from ${file.name}? Changed chats are restored as separate copies. Chats whose projects no longer exist become personal chats.`, { confirmLabel: "Restore chats" }))) return;
+      choose.disabled = true;
+      status(out, "Restoring chats…");
+      try {
+        const res = await fetch("/settings/chat-backup", {
+          method: "POST", body: file,
+          headers: { "Content-Type": "application/zip", Accept: "application/json", "X-CSRF-Token": csrf() },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.skipped == null) {
+          throw new Error(data.detail || (res.status === 413 ? "The server rejected the file size." : "Could not restore chats. Try again."));
+        }
+        const total = data.personal + data.project + data.detached;
+        const missing = data.detached ? ` ${data.detached} restored as personal chats because the project was missing.` : "";
+        const damaged = data.unreadable ? ` Unreadable at export: ${data.unreadable}. See unreadable/ in the ZIP.` : "";
+        status(out, `Restored: ${total}. Already saved: ${data.skipped}.${missing}${damaged}`, data.unreadable ? "fault" : "ok");
+      } catch (err) {
+        status(out, err.message, "fault");
+      } finally {
+        choose.disabled = false;
+      }
+    });
+  }
+
   const cleanup = root.querySelector("[data-cleanup-form]");
   if (cleanup) {
     const f = cleanup.elements;

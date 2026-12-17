@@ -123,6 +123,20 @@ terminal-like (left); **Tail**, one line per call with its output in a side
 pane (right); or **Desktop**, a native coding-app window with a sessions
 sidebar and an inspector (top).
 
+### Chat backups
+
+In **Settings › Chat backups**, download a ZIP of your saved personal and
+project chats, including archived chats and remaining message attachments.
+Keep the original ZIP private: it contains readable JSON, not encrypted data.
+`manifest.json` lists the format version and counts. Damaged transcripts in
+`unreadable/` are kept for inspection, not imported.
+
+Restore the unmodified ZIP (up to 1 GiB) on the same account and server.
+The signature requires the original `APP_SECRET`. Matching transcripts are
+skipped; changed ones are restored as separate copies. Missing projects
+leave their chats in your personal list. This restores conversation history,
+not project files, artifact contents, running jobs, schedules or permissions.
+
 ### Edits your code, shows every diff
 
 Open a project from chat and the agent reads, edits and runs commands in it.
