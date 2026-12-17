@@ -5,6 +5,8 @@ function ccTurnLineHtml(msg, latest) {
     const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
     // Tail: the turn's receipt. What it cost and what it changed, on one line.
     const tone = msg.stopped ? "stop" : msg.error ? "fail" : pendingAgents ? "wait" : "ok";
+    // A turn that ended well says so on its last strip (transcript.js burstHtml).
+    if (tone === "ok") return "";
     const head = `<span class="chat-console-turn-mark is-${tone}" aria-hidden="true">${{ ok: "✓", fail: "×", stop: "■", wait: "…" }[tone]}</span> `;
     if (pendingAgents) {
       return `${head}<span>Waiting for <b>${pendingAgents}</b> background ${pendingAgents === 1 ? "agent" : "agents"} to finish</span>`;
@@ -417,6 +419,12 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         continue;
       }
       i += 1;
+      // A sentence that rode the strip's second line keeps its place here.
+      if (entry.type === "content") {
+        flush();
+        rows.push({ say: entry });
+        continue;
+      }
       if (entry.type !== "tool") continue;
       const key = deps.toolKey(entry.trace, entry.index);
       // run_code's calls follow it (chat_output.py orders them) and hang under it.
@@ -470,6 +478,11 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     const callSig = (trace) => `${deps.tracesSig([trace])}:${deps.toolPresentation(trace, live).state}`;
     const callRow = (item) => ({ key: item.key, sig: callSig(item.entry.trace), html: () => ccGroupRowHtml(item, live, stepOpen) });
     return rows.flatMap((row) => {
+      if (row.say) {
+        const text = String(row.say.text || "").trim();
+        return { key: `say-${row.say.segmentIndex}`, sig: text,
+          html: () => `<li class="chat-step is-tail-say" data-step="say-${row.say.segmentIndex}">${deps.escapeHtml(text)}</li>` };
+      }
       if (row.skills) {
         return [{ key: `skills-${row.skills[0].key}`, sig: row.skills.map(({ entry }) => callSig(entry.trace)).join(","), html: () => skillsHeadHtml(row.skills, live) },
           ...row.skills.map(({ entry, key }) => ({ key, sig: `${callSig(entry.trace)}:skill`,

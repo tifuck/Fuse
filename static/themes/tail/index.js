@@ -422,6 +422,13 @@ export function createTailTheme(runtime) {
   }));
   Object.assign(theme, createTranscript({
     get artifactInline() { return runtime.artifactInline; },
+    get ccDoneAt() { return theme.ccDoneAt; },
+    get ccFlat() { return theme.ccFlat; },
+    get compactPath() { return theme.compactPath; },
+    get consoleVerb() { return theme.consoleVerb; },
+    get liveElapsedSeconds() { return runtime.liveElapsedSeconds; },
+    get modelName() { return runtime.modelName; },
+    get toolSubject() { return theme.toolSubject; },
     get consoleEditCounts() { return theme.consoleEditCounts; },
     get ccToolClass() { return theme.ccToolClass; },
     get ccExitMeaning() { return theme.ccExitMeaning; },
@@ -447,7 +454,6 @@ export function createTailTheme(runtime) {
     get escapeHtml() { return runtime.escapeHtml; },
     get fillLazyBody() { return theme.fillLazyBody; },
     get followThinking() { return theme.followThinking; },
-    get formatTurnMeta() { return runtime.formatTurnMeta; },
     get groupTraces() { return theme.groupTraces; },
     get hydratePermissionCards() { return runtime.hydratePermissionCards; },
     get initThinking() { return theme.initThinking; },
