@@ -612,13 +612,17 @@ function loadedSkill(entry, live) {
     return entry.trace.name === "load_skill" && !entry.trace.path && deps.toolPresentation(entry.trace, live).state === "done";
   }
 
+// Skills loaded together: one row, like a script's reads, that opens to a
+// row per skill: its name, then what it is for. Each opens to its body.
 function skillsRowHtml(item, live, openMap) {
-    const names = item.skills.map((c) => deps.ccFlat(c.trace.preview) || "skill").join(", ");
-    const line = `${deps.rowIconHtml(item.entry.trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">Loaded the skills</span>` +
-      `<span class="chat-console-val">${deps.escapeHtml(names)}</span></span>`;
+    const line = `${deps.rowIconHtml(item.entry.trace)}<span class="chat-console-call"><span class="chat-tool-action">Loaded</span><span class="chat-console-paren">(</span>` +
+      `<span class="chat-console-val"><span class="dk-base">${item.skills.length} skills</span></span><span class="chat-console-paren">)</span></span>`;
     const rows = item.skills.map((c) => {
       const k = deps.toolKey(c.trace, c.index);
-      return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true });
+      const about = deps.ccFlat(c.trace.summary);
+      const own = `<span class="chat-console-call"><span class="chat-console-val">${deps.escapeHtml(deps.ccFlat(c.trace.preview) || "skill")}</span></span>` +
+        (about ? `<span class="chat-console-result-text">${deps.escapeHtml(about)}</span>` : "");
+      return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true, line: own });
     }).join("");
     return boxRowHtml(item.key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, item.key));
   }

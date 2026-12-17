@@ -241,13 +241,21 @@ test('skills loaded together are one row; a skill file load stays apart', async 
     tracesSig: (traces) => traces.map((trace) => trace.id + trace.status).join(),
     escapeHtml: (text) => String(text),
     ccFlat: (text) => String(text || '').trim(),
+    toolHeadHtml: ({ line }) => line,
+    toolIcon: () => '',
+    consoleCallState: (trace, presentation) => presentation.state,
+    STEP_ICONS: {},
+    stepOpenAt: () => false,
+    toolStepHtml: () => '',
   };
   const desktop = (await import('../../static/themes/desktop/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
   assert.deepEqual(desktop[0].rows.map((row) => row.key), ['tool-a:skills', 'tool-c']);
   const consoleRows = (await import('../../static/themes/console/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
   assert.deepEqual(consoleRows.map((row) => row.key), ['skills-tool-a', 'tool-c']);
   const html = consoleRows[0].html();
-  assert.ok(html.includes('<b>Loaded</b> 2 skills') && html.includes('caveman') && html.includes('Laziest fix.'));
+  assert.ok(html.includes('Loaded 2 skills') && html.includes('<b>caveman</b>') && html.includes('Laziest fix.'));
+  const tailRows = (await import('../../static/themes/tail/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
+  assert.deepEqual(tailRows.map((row) => row.key), ['skills-tool-a', 'tool-a', 'tool-b', 'tool-c']);
 });
 
 test('desktop: the Finished divider follows the family, not the row', async () => {
