@@ -658,14 +658,15 @@ function consoleResultLine(trace, presentation) {
       return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
-      const path = deps.compactPath(trace.path || ".", trace, 72);
+      // The row's own line names the file: this says only what happened to it.
       const n = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "").split("\n").length : 0;
-      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"} to ${path}`;
-      // The write receipt says whether the file was created and its size.
+      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"}`;
+      // The write receipt says whether the file was created or replaced, and its size.
       const receipt = typeof trace.output === "string"
-        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote) \S+ \((\d+) bytes\)$/) : null;
-      if (receipt) return `${receipt[1] === "created" ? "Created" : "Wrote"} ${path} (${receipt[2]}\u00a0bytes)`;
-      return path ? `Wrote ${path}` : "Wrote file";
+        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote|overwrote) .+ \((\d+) bytes(?:; was (\d+) bytes)?\)$/) : null;
+      if (!receipt) return "";
+      const verb = { created: "Created", wrote: "Wrote", overwrote: "Overwrote" }[receipt[1]];
+      return `${verb} ${deps.ccBytes(Number(receipt[2]))}${receipt[3] ? ` (was ${deps.ccBytes(Number(receipt[3]))})` : ""}`;
     }
     if (name === "search_replace") {
       const added = Number(trace.added ?? trace.lines_added);
