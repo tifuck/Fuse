@@ -793,6 +793,37 @@ def notices_thread() -> list[dict]:
     ]
 
 
+def images_thread() -> list[dict]:
+    """Pictures the model viewed over two turns, one inside a run_code and one
+    whose preview was not kept: the Images window (header button) lists them,
+    oldest first. Previews point at a run the seeder never stores, so they 404
+    on dev: shot.mjs --eval can swap their src to look."""
+    def shot(path: str, n: int, width: int = 1280, height: int = 720, **fields) -> dict:
+        return tool("read_file", path=path, output=f"Image: PNG, {width}×{height}; displayed {width}×{height}.",
+                    image={"width": width, "height": height, "mime": "image/png", "format": "PNG",
+                           "preview_url": f"/chat/runs/qa-fixture/images/ts_{n}_0_c1"}, **fields)
+    run = tool("run_code", description="Screenshot the settings page in two sizes", duration_ms=4100,
+               output="[Fuse: 3 calls: run_terminal_command×1, read_file×2]",
+               code='await sh("node shot.mjs --page /settings --size 1440x900,390x844");\n'
+                    'await read_file("/tmp/shots/settings-1.png");\nawait read_file("/tmp/shots/settings-2.png");')
+    return [
+        user("Check the login and settings pages for layout bugs."),
+        reply(shot(f"{PROJECT}/docs/login.png", 1),
+              run,
+              tool("run_terminal_command", parent=run["id"], command="node shot.mjs --page /settings --size 1440x900,390x844",
+                   cwd=PROJECT, exit_code=0, execution_duration_ms=3600, output="/tmp/shots/settings-1.png\n/tmp/shots/settings-2.png"),
+              shot("/tmp/shots/settings-1.png", 2, parent=run["id"]),
+              shot("/tmp/shots/settings-2.png", 3, width=390, height=844, parent=run["id"]),
+              tool("read_file", path=f"{PROJECT}/docs/old-header.png", output="Image: PNG, 800×200.",
+                   image={"width": 800, "height": 200, "mime": "image/png", "format": "PNG"}),
+              "The settings page overflows on a phone: the plan table is wider than the screen.",
+              minutes_ago=20, elapsed_s=38),
+        user("Fixed it, look again."),
+        reply(shot("/tmp/shots/settings-3.png", 4, width=390, height=844),
+              "The table scrolls in its own box now; nothing runs off the screen.", minutes_ago=5, elapsed_s=12),
+    ]
+
+
 def live_agents_thread() -> list[dict]:
     """A reply caught mid-run with a subagent working, a watch armed and a
     background command going (use with --fake running)."""
@@ -1395,6 +1426,7 @@ THREADS = [
     ("QA · Live command", live_thread),
     ("QA · Live code", live_code_thread),
     ("QA · Live agents", live_agents_thread),
+    ("QA · Viewed images", images_thread),
     ("QA · Notices and attachments", notices_thread),
     ("QA · Artifact pages", artifact_pages_thread),
     ("QA · Artifacts", artifacts_thread),
