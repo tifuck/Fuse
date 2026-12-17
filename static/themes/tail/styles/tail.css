@@ -81,8 +81,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-burst-mark.is-stop { color: var(--status-live); }
   & .chat-activity:not(.tail-live) .tail-ticks i:not(.is-bad, .is-stop) { opacity: 0.5; }
   /* Folded, a settled burst still shows what failed: its failed calls' own rows, one line each. */
-  & .chat-activity:not(.is-open, .tail-live):has(> .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline > li.is-error) > .chat-activity-panel { display: block; }
-  & .chat-activity:not(.is-open) > .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline > li:not(.is-error) { display: none !important; }
+  & .chat-activity:not(.is-open, .tail-live):has(> .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline > li.is-console-call.is-error:not(.is-not-run)) > .chat-activity-panel { display: block; }
+  & .chat-activity:not(.is-open) > .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline > li:not(.is-console-call.is-error:not(.is-not-run)) { display: none !important; }
+  /* There, the verb takes its own width and one space, like the strip's second line. */
+  & .chat-activity:not(.is-open) > .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline > li.is-console-call { --tl-verb: calc(var(--console-hang) - 1ch); }
   & li.chat-step.is-tail-say { display: block; margin: 0; padding: 0.15rem 0.5rem 0.15rem var(--tl-g); color: var(--mute); font-style: italic; }
   & .tail-burst-chev svg { transform: rotate(-90deg); transition: transform var(--dur-1) var(--ease-snap); }
   & .chat-activity.is-open > .tail-burst .tail-burst-chev svg { transform: none; }
