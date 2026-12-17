@@ -492,7 +492,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     });
   }
 
-// Skills loaded together: one call row, Skill(Loaded N skills), with a └
+// Skills loaded together: one call row, Skill(N skills), with a └
 // line per skill: its name, then what it is for (or why it failed).
 function ccSkillsGroupHtml(skills, key, live) {
     const rows = skills.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
@@ -500,7 +500,7 @@ function ccSkillsGroupHtml(skills, key, live) {
       || rows.find((row) => row.presentation.interrupted) || rows[0];
     const presentation = lead.presentation;
     const line = `<span class="chat-console-call"><span class="chat-tool-action">Skill</span><span class="chat-console-paren">(</span>` +
-      `<span class="chat-console-val">${presentation.running ? "Loading" : "Loaded"} ${rows.length} skills</span><span class="chat-console-paren">)</span></span>`;
+      `<span class="chat-console-val">${rows.length} skills</span><span class="chat-console-paren">)</span></span>`;
     const head = deps.toolHeadHtml({ ...presentation, line, title: rows.map(({ trace }) => deps.ccFlat(trace.preview)).join(", "), expandable: false, contextHost: "" });
     const hangs = rows.map(({ trace, presentation: own }) => {
       const about = own.failed ? deps.ccFlat(trace.error) || "failed" : deps.ccFlat(trace.summary);
