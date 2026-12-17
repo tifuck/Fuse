@@ -362,10 +362,19 @@ function consoleCallHtml(trace, presentation, full = false) {
     } else {
       inner = consoleArgText(toolSubject(trace), 90);
     }
+    // A file path keeps its file name whole: a cut takes the folders
+    // ("src/comp…/file.py"), never the name.
+    const file = ["read_file", "write_file", "search_replace", "list_dir"].includes(name) && verb !== "Tool";
     const call = inner
-      ? `<span class="chat-console-call${described ? " is-described" : ""}"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span><span class="chat-console-paren">(</span><span class="chat-console-val">${path && !described ? deps.escapeHtml(inner).replace(/\//g, "/<wbr>") : deps.escapeHtml(inner)}</span><span class="chat-console-paren">)</span></span>`
+      ? `<span class="chat-console-call${described ? " is-described" : ""}"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span><span class="chat-console-paren">(</span><span class="chat-console-val">${file ? pathValHtml(inner) : path && !described ? deps.escapeHtml(inner).replace(/\//g, "/<wbr>") : deps.escapeHtml(inner)}</span><span class="chat-console-paren">)</span></span>`
       : `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>`;
     return call + hostHtml + clock;
+  }
+
+function pathValHtml(text) {
+    const cut = text.lastIndexOf("/");
+    if (cut <= 0 || cut === text.length - 1) return deps.escapeHtml(text).replace(/\//g, "/<wbr>");
+    return `<span class="chat-console-dir">${deps.escapeHtml(text.slice(0, cut)).replace(/\//g, "/<wbr>")}</span><span class="chat-console-leaf">/<wbr>${deps.escapeHtml(text.slice(cut + 1))}</span>`;
   }
 
 function scratchAction(trace) {

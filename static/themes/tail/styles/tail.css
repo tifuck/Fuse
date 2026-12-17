@@ -140,6 +140,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* A skill loaded with others: its └ sits against its name. */
   & li.chat-step.is-console-call .chat-tool-action.is-branch { text-align: right; }
   & li.chat-step.is-console-call .chat-console-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--mist); font-weight: 400; }
+  /* A file path gives way from its folders: the file name stays whole. */
+  & .chat-console-val:has(> .chat-console-leaf) { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: bottom; }
+  & .chat-console-dir { flex: 0 1 auto; min-width: 1ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .chat-console-leaf { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   & li.chat-step.is-console-call > .chat-step-main > .chat-step-head .chat-tool-host { display: none; }
   & li.chat-step.is-console-call:is(.is-edit, .is-write) .chat-tool-action { color: var(--tl-ac); }
   & li.chat-step.is-console-call.is-error .chat-tool-action { color: var(--fault); }
