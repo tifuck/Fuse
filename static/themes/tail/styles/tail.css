@@ -86,6 +86,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* There, the verb takes its own width and one space, like the strip's second line. */
   & .chat-activity:not(.is-open) > .chat-activity-panel > .chat-activity-panel-inner > .chat-timeline > li.is-console-call { --tl-verb: calc(var(--console-hang) - 1ch); }
   & li.chat-step.is-tail-say { display: block; margin: 0; padding: 0.15rem 0.5rem 0.15rem var(--tl-g); color: var(--mute); font-style: italic; }
+  & li.chat-step.is-tail-say > p { margin: 0; }
   & .tail-burst-chev svg { transform: rotate(-90deg); transition: transform var(--dur-1) var(--ease-snap); }
   & .chat-activity.is-open > .tail-burst .tail-burst-chev svg { transform: none; }
   /* Too many to show: the oldest go, the newest (live, failed) stay. */

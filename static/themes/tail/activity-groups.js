@@ -481,7 +481,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       if (row.say) {
         const text = String(row.say.text || "").trim();
         return { key: `say-${row.say.segmentIndex}`, sig: text,
-          html: () => `<li class="chat-step is-tail-say" data-step="say-${row.say.segmentIndex}">${deps.escapeHtml(text)}</li>` };
+          html: () => `<li class="chat-step is-tail-say" data-step="say-${row.say.segmentIndex}">${deps.renderMarkdown(text, false)}</li>` };
       }
       if (row.skills) {
         return [{ key: `skills-${row.skills[0].key}`, sig: row.skills.map(({ entry }) => callSig(entry.trace)).join(","), html: () => skillsHeadHtml(row.skills, live) },

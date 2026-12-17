@@ -32,19 +32,43 @@ base.
 
 ## Transcript
 
-- **Your prompt:** a raised band, accent `>` in the gutter, weight 600.
-- **A burst of work** (the calls between two pieces of text) is one line:
-  chevron, one tick per call, `N calls`, then on the right `+added −removed`,
-  `N failed` and the calls' total time. Ticks: short and dim for a read,
-  taller for a command, tall and accent for an edit or write, tall and red
-  for a failure, amber for a stopped call, pulsing while running. A running
-  burst names its running call after the count. The line opens the calls
-  and stays folded until opened, live or not (`msg.stepOpen["burst-<block>"]`).
+Tail shows the end of a turn and as little of its middle as tells you it is
+working: the work between your prompt and the answer is one strip per burst,
+and the answer is the last bright text.
+
+- **Your prompt:** a raised band, accent `>` in the gutter, normal weight.
+- **A burst of work** (the calls between two pieces of text) is one strip.
+  Live it has two lines. Line one: a pulsing dot, one tick per call, `N calls`
+  and, on the right, the turn's clock. Line two: the newest thing that
+  happened, a call (verb, subject, `+N −M` or `failed` once settled) or a
+  sentence of narration in italics. A path keeps its file name and loses its
+  folders first. Each new event rolls in on its own node
+  (`data-content-key`); an update to the same call does not move.
+  Ticks: short and dim for a read, taller for a command, tall and accent for
+  an edit or write, tall and red for a failure, amber for a stopped call,
+  pulsing while running. New ticks grow in.
+- **Settled**, line two folds away (220 ms) and line one sums the burst up:
+  `✓` (`×` failed, `■` stopped), the time (the turn's on its last strip,
+  else the calls'), `N calls`, `N files +added −removed`, `N failed`. The
+  last strip's tooltip names the model and when it finished. Folded, the
+  strip still shows each failed call's own row, one line each; a call that
+  did not run stays folded. The strip opens the calls and stays folded until
+  opened, live or not (`msg.stepOpen["burst-<block>"]`).
+- **Narration rides the strip.** Text of one line (200 characters, no line
+  break) that sits between bursts, or before the first, joins the burst
+  after it (`transcript.js`, before the blocks are drawn); live, the newest
+  such sentence joins the burst before it until it runs long. Opened, the
+  strip lists it in italics among its calls. Longer text stays on the page,
+  muted once more work follows it.
 - **A call** is one row: verb (lower case, 9ch, so an 8-letter verb keeps a gap), subject, dotted leader,
   result. Edits read `+N −M`; failures are red. No host tag (the pane's head
   has it). A running command prints its newest output line under the row.
-- **The receipt** ends a turn: mark, `done` / `stopped` / `failed`,
-  duration, calls, files with `+N −M`, failures, speed, time.
+  On a phone a row stays one line: the subject gives way first, then the
+  result.
+- **One live signal.** While a strip runs, the status line under the
+  transcript is hidden; the top bar says nothing while working.
+- **The receipt** shows only for a turn that stopped, failed or waits for
+  background agents. A turn that ended well says so on its last strip.
 
 ## Pane
 
@@ -97,9 +121,8 @@ base.
 
 ## Top bar and sidebar
 
-- Top bar: sidebar toggle, project chip, title; on the right `working` while
-  a reply runs (with a line sweeping under the bar) or `needs you` while an
-  ask is pending, then the icon buttons. One row on phones too.
+- Top bar: sidebar toggle, project chip, title; on the right `needs you`
+  while an ask is pending, then the icon buttons. One row on phones too.
 - Sidebar: Chats and Projects as in Console. Rows that run on a machine sit
   under that machine's name (`sidebar.js` `byMachine`); a list already
   grouped by project keeps that grouping. Plain chats have no machine and

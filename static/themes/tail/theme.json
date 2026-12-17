@@ -2,7 +2,7 @@
   "id": "tail",
   "order": 1,
   "label": "Tail",
-  "description": "Tail is a modern console: one line of ticks per burst of work, step output in a side pane, and a prompt line over a status bar.",
+  "description": "Tail is a modern console that shows the end of a turn: one strip per burst of work, step output in a side pane, and a prompt line over a status bar.",
   "font": "jetbrains",
   "wallpaper": "none",
   "scheme": "dark"

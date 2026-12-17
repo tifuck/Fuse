@@ -142,7 +142,7 @@ function nowHtml(entries, live, shows) {
       : item.type === "content" ? String(item.text || "").trim() : item.type === "reasoning");
     if (!entry) return "";
     if (entry.type !== "tool") {
-      const say = entry.type === "content" ? deps.ccFlat(entry.text) : "thinking";
+      const say = entry.type === "content" ? deps.ccFlat(entry.text).replace(/`([^`]*)`/g, "$1") : "thinking";
       return `<span class="tail-now is-say" data-content-key="now-${entry.segmentIndex}"><span class="tail-now-subj">${deps.escapeHtml(say)}</span></span>`;
     }
     const trace = entry.trace;
