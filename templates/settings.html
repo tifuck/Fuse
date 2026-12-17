@@ -18,6 +18,7 @@
   <a href="#alerts">Alerts</a>
   <a href="#agents">Coding agents</a>
   <a href="#web">Web search</a>
+  <a href="#backups">Chat backups</a>
   <a href="#cleanup">Cleanup</a>
   <a href="#appearance">Appearance</a>
 </nav>
@@ -310,6 +311,27 @@
     <span class="set-status" data-web-status role="status"></span>
   </div>
 </form>
+
+<section class="panel set" id="backups" data-search="history export import restore" aria-labelledby="set-backups-title">
+  <header class="set-head">
+    <h2 id="set-backups-title">Chat backups</h2>
+    <p>Save your personal and project chats, including archived conversations.</p>
+  </header>
+  <div class="set-row">
+    <div class="set-label"><strong>Export chats</strong><span>The ZIP contains readable messages and remaining attachments. Keep it private. It’s not encrypted.</span></div>
+    <div class="set-control">
+      <a class="btn sm" href="/settings/chat-backup" download>Download backup</a>
+    </div>
+  </div>
+  <div class="set-row">
+    <div class="set-label"><strong>Import chats</strong><span>Use the original ZIP from this account and server (up to 1 GiB). Matching chats are skipped. Nothing is overwritten.</span></div>
+    <div class="set-control">
+      <input type="file" hidden accept=".zip,application/zip" data-backup-file aria-label="Chat backup ZIP">
+      <button type="button" class="btn ghost sm" data-backup-choose>Choose backup…</button>
+      <p class="set-status" data-backup-status role="status"></p>
+    </div>
+  </div>
+</section>
 
 <form class="panel set" id="cleanup" data-search="archive" aria-labelledby="set-cleanup-title" data-cleanup-form>
   <header class="set-head">

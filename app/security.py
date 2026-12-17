@@ -119,6 +119,12 @@ class MaxBodyMiddleware:
         path = scope.get("path") or ""
         method = (scope.get("method") or "").upper()
         limit = settings.max_body_bytes
+        backup = path == "/settings/chat-backup" and method == "POST" and [
+            value for name, value in scope["headers"] if name.lower() == b"content-type"
+        ] == [b"application/zip"]
+        if backup:
+            from .chat_backup import MAX_BYTES
+            limit = MAX_BYTES
         if path.startswith("/chat/") and method in {"POST", "PATCH", "PUT"}:
             limit = max(limit, settings.chat_body_bytes)
         raw_values = [value for name, value in scope.get("headers", []) if name.lower() == b"content-length"]
@@ -138,6 +144,12 @@ class MaxBodyMiddleware:
             if n > limit:
                 await Response("Payload too large", status_code=413)(scope, receive, send)
                 return
+
+        if backup:
+            # This route authenticates first, then enforces the byte limit and
+            # timeout while streaming to disk instead of buffering in memory.
+            await self.app(scope, receive, send)
+            return
 
         body = bytearray()
         try:

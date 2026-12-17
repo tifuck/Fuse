@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
-from .. import chats, hosts, memory, permissions, retention, secret_guard
+from .. import chat_backup, chats, db, hosts, memory, permissions, retention, secret_guard
 from ..search import egress
 from ..security import limiter
 from .deps import _chat_auth, _json_object, render, require_user
@@ -161,6 +164,56 @@ def secrets_delete(request: Request, secret_id: int):
         raise HTTPException(404, "Not found")
     permissions.prune_env_grants(user["id"], secret_guard.env_names(user["id"]))
     return _secrets_json(user["id"])
+
+
+@router.get("/settings/chat-backup")
+def download_chats(request: Request):
+    user, err = _chat_auth(request)
+    if err:
+        return err
+    if not limiter.allow(f"chat-export:{user['id']}", 3, 60):
+        raise HTTPException(429, "Too many downloads. Try again in a minute.")
+    file = tempfile.TemporaryFile()
+    try:
+        size = chat_backup.export_chats(user["id"], file)
+    except chats.ChatValidationError as exc:
+        file.close()
+        raise HTTPException(exc.status_code, exc.detail) from None
+    except Exception:
+        file.close()
+        raise
+    return StreamingResponse(iter(lambda: file.read(256 * 1024), b""), media_type="application/zip",
+                             background=BackgroundTask(file.close), headers={
+        "Cache-Control": "no-store", "Content-Encoding": "identity", "Content-Length": str(size),
+        "Content-Disposition": f'attachment; filename="fuse-chats-{db.now()[:10]}.zip"',
+    })
+
+
+@router.post("/settings/chat-backup")
+async def restore_chats(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if request.headers.get("content-type") != "application/zip":
+        raise HTTPException(415, "Choose a Fuse chat backup ZIP.")
+    if not limiter.allow(f"chat-import:{user['id']}", 5, 60):
+        raise HTTPException(429, "Too many imports. Try again in a minute.")
+    with tempfile.TemporaryFile() as file:
+        size = 0
+        try:
+            async with asyncio.timeout(900):
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > chat_backup.MAX_BYTES:
+                        raise HTTPException(413, "Chat backup exceeds 1 GiB.")
+                    await run_in_threadpool(file.write, chunk)
+        except TimeoutError:
+            raise HTTPException(408, "Upload timed out.") from None
+        try:
+            counts = await run_in_threadpool(chat_backup.import_chats, user["id"], file)
+        except chats.ChatValidationError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from None
+    return JSONResponse(counts)
 
 
 @router.get("/settings/cleanup")
