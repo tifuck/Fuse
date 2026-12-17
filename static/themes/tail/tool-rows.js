@@ -192,7 +192,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const diffStat = counts && (counts.added || counts.removed)
         ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
       const head = deps.toolHeadHtml({
-        ...presentation, line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
+        ...presentation, line: opts.line ?? line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
@@ -214,7 +214,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const dotState = (presentation.state === "warning") && trace.name === "run_terminal_command" &&
         deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError ? "error" : presentation.state;
       return (
-        `<li class="chat-step is-console-call is-${kind} is-${dotState}${hangOpen || verbose ? " is-console-expanded" : ""}${verbose ? " is-console-verbose" : ""}" style="--console-hang: ${deps.consoleVerb(trace.name, trace).length + 1}ch" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}" data-tool="${deps.escapeHtml(trace.name)}" data-state="${presentation.state}" data-step="${deps.escapeHtml(index)}">` +
+        `<li class="chat-step is-console-call is-${kind} is-${dotState}${trace.kind === "not_run" ? " is-not-run" : ""}${hangOpen || verbose ? " is-console-expanded" : ""}${verbose ? " is-console-verbose" : ""}" style="--console-hang: ${deps.consoleVerb(trace.name, trace).length + 1}ch" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}" data-tool="${deps.escapeHtml(trace.name)}" data-state="${presentation.state}" data-step="${deps.escapeHtml(index)}">` +
         `<span class="chat-step-node" aria-hidden="true">${icon}</span>` +
         `<div class="chat-step-main">${head}` +
         (showHang

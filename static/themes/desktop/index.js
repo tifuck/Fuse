@@ -14,6 +14,7 @@ import { create as createAssistantDisclosure } from './assistant-disclosure.js';
 import { create as createFoldMotion } from './fold-motion.js';
 import { create as createPermissions } from './permissions.js';
 import { create as createSecrets } from './secrets.js';
+import { create as createImages } from './images.js';
 import { create as createVerbLexicon } from './verb-lexicon.js';
 import { create as createShellSemantics } from './shell-semantics.js';
 import { create as createCallSemantics } from './call-semantics.js';
@@ -525,6 +526,11 @@ export function createDesktopTheme(runtime) {
   Object.assign(theme, createSecrets({
     get escapeHtml() { return runtime.escapeHtml; },
   }));
+  Object.assign(theme, createImages({
+    get escapeHtml() { return runtime.escapeHtml; },
+    get toolImage() { return theme.toolImage; },
+    get toolImageInfo() { return theme.toolImageInfo; },
+  }));
   Object.assign(theme, createTurnExtras({
     get compactionMarkHtml() { return theme.compactionMarkHtml; },
     get escapeHtml() { return runtime.escapeHtml; },
@@ -589,6 +595,8 @@ export function createDesktopTheme(runtime) {
     renderAssistant: theme.renderAssistant,
     renderUser: theme.renderUser,
     rewindListHtml: theme.rewindListHtml,
+    imagesTileHtml: theme.imagesTileHtml,
+    imagesWindowHtml: theme.imagesWindowHtml,
     secretsWindowHtml: theme.secretsWindowHtml,
     webSetupWindowHtml: theme.webSetupWindowHtml,
     setConsoleSpin: theme.setConsoleSpin,

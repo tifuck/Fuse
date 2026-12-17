@@ -316,7 +316,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // A collapsed row's output (file bodies, long command output) is most of
       // a long reply's DOM: it is drawn when the row opens (fillLazyBody).
       const body = opts.lazy && !hangOpen && !verbose ? lazyBodyHtml(live, opts.oneLine) : inner;
-      const line = deps.consoleCallHtml(trace, presentation, verbose) + lineResult;
+      const line = opts.line ?? deps.consoleCallHtml(trace, presentation, verbose) + lineResult;
       const head = deps.toolHeadHtml({
         ...presentation, line: opts.oneLine ? rowIconHtml(trace) + line + (expandable ? ROW_CHEV : ROW_CHEV_EMPTY) : line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",

@@ -5,6 +5,8 @@ function ccTurnLineHtml(msg, latest) {
     const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
     // Tail: the turn's receipt. What it cost and what it changed, on one line.
     const tone = msg.stopped ? "stop" : msg.error ? "fail" : pendingAgents ? "wait" : "ok";
+    // A turn that ended well says so on its last strip (transcript.js burstHtml).
+    if (tone === "ok") return "";
     const head = `<span class="chat-console-turn-mark is-${tone}" aria-hidden="true">${{ ok: "✓", fail: "×", stop: "■", wait: "…" }[tone]}</span> `;
     if (pendingAgents) {
       return `${head}<span>Waiting for <b>${pendingAgents}</b> background ${pendingAgents === 1 ? "agent" : "agents"} to finish</span>`;
@@ -417,6 +419,12 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         continue;
       }
       i += 1;
+      // A sentence that rode the strip's second line keeps its place here.
+      if (entry.type === "content") {
+        flush();
+        rows.push({ say: entry });
+        continue;
+      }
       if (entry.type !== "tool") continue;
       const key = deps.toolKey(entry.trace, entry.index);
       // run_code's calls follow it (chat_output.py orders them) and hang under it.
@@ -436,6 +444,19 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         continue;
       }
       flush();
+      // Skills loaded together: a line that counts them, then each skill's
+      // own row with └ for its verb.
+      if (entry.trace.name === "load_skill" && !entry.trace.path) {
+        const skills = [{ entry, key }];
+        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "load_skill" && !entries[i].trace.path) {
+          const next = entries[i++];
+          skills.push({ entry: next, key: deps.toolKey(next.trace, next.index) });
+        }
+        if (skills.length > 1) {
+          rows.push({ skills });
+          continue;
+        }
+      }
       // Console: subagents started together print as one block.
       if ((entry.trace.name === "spawn_subagent")) {
         const agents = [{ entry, key }];
@@ -456,7 +477,17 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     // can follow the run's (a stop), not only its own.
     const callSig = (trace) => `${deps.tracesSig([trace])}:${deps.toolPresentation(trace, live).state}`;
     const callRow = (item) => ({ key: item.key, sig: callSig(item.entry.trace), html: () => ccGroupRowHtml(item, live, stepOpen) });
-    return rows.map((row) => {
+    return rows.flatMap((row) => {
+      if (row.say) {
+        const text = String(row.say.text || "").trim();
+        return { key: `say-${row.say.segmentIndex}`, sig: text,
+          html: () => `<li class="chat-step is-tail-say" data-step="say-${row.say.segmentIndex}">${deps.renderMarkdown(text, false)}</li>` };
+      }
+      if (row.skills) {
+        return [{ key: `skills-${row.skills[0].key}`, sig: row.skills.map(({ entry }) => callSig(entry.trace)).join(","), html: () => skillsHeadHtml(row.skills, live) },
+          ...row.skills.map(({ entry, key }) => ({ key, sig: `${callSig(entry.trace)}:skill`,
+            html: () => deps.toolStepHtml(entry.trace, key, live, deps.stepOpenAt(stepOpen, key), stepOpen, { lazy: true, line: skillLine(entry.trace) }) }))];
+      }
       if (row.agents) {
         return { key: `agents-${deps.executionIdentity(row.agents[0].entry.trace)}`, sig: row.agents.map(({ entry }) => callSig(entry.trace)).join(","),
           html: () => deps.ccAgentsGroupHtml(row.agents, live) };
@@ -485,6 +516,24 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
         inner: (li) => li.querySelector(":scope > .chat-step-main > .chat-console-bundle > .chat-timeline"),
       };
     });
+  }
+
+// The line over skills loaded together: skill, then how many.
+function skillsHeadHtml(run, live) {
+    const running = run.some(({ entry }) => deps.toolPresentation(entry.trace, live).running);
+    const state = running ? "running" : "done";
+    const line = `<span class="chat-console-call"><span class="chat-tool-action">skill</span><span class="chat-console-paren">(</span>` +
+      `<span class="chat-console-val">${run.length} skills</span><span class="chat-console-paren">)</span></span>`;
+    return (
+      `<li class="chat-step is-console-call is-skill is-${state}" data-tool="load_skill" data-state="${state}" data-step="skills-${deps.escapeHtml(run[0].key)}">` +
+      `<span class="chat-step-node" aria-hidden="true"></span><div class="chat-step-main">${deps.toolHeadHtml({ line, expandable: false, contextHost: "" })}</div></li>`
+    );
+  }
+
+// One of them: └ where the verb goes, then its name.
+function skillLine(trace) {
+    return `<span class="chat-console-call"><span class="chat-tool-action is-branch">└</span><span class="chat-console-paren">(</span>` +
+      `<span class="chat-console-val">${deps.escapeHtml(deps.ccFlat(trace.preview) || "skill")}</span><span class="chat-console-paren">)</span></span>`;
   }
 
 const CC_PR_VERBS = { created: "created", edited: "edited", merged: "merged", commented: "commented on", closed: "closed",

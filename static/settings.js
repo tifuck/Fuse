@@ -65,6 +65,7 @@
       event.preventDefault();
       save(form.contains(document.activeElement) ? document.activeElement : form);
     });
+    return save;
   }
 
   const pw = root.querySelector("[data-password-form]");
@@ -94,7 +95,7 @@
   // overwrite an edit made in the chat Context sheet meanwhile.
   let revision = Number(root.dataset.contextRevision) || 0;
   const ctx = root.querySelector("[data-context-form]");
-  if (ctx) autosave(ctx, async () => {
+  const saveCtx = ctx && autosave(ctx, async () => {
     const sentInstructions = ctx.elements.instructions.value;
     const sentProfile = ctx.elements.profile.value;
     try {
@@ -118,6 +119,16 @@
       throw err;
     }
   });
+
+  // The Memory section's switch is a second control for Chat defaults' one.
+  const memSwitch = root.querySelector("[data-memory-switch]");
+  if (memSwitch && ctx?.elements.memory) {
+    memSwitch.addEventListener("change", () => {
+      ctx.elements.memory.checked = memSwitch.checked;
+      saveCtx(memSwitch);
+    });
+    ctx.elements.memory.addEventListener("change", () => { memSwitch.checked = ctx.elements.memory.checked; });
+  }
 
   root.querySelectorAll("[data-memory-form]").forEach((form) => {
     const row = form.closest("[data-memory-id]");

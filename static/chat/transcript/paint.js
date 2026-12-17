@@ -51,7 +51,7 @@ function markArriving(article) {
 let _paintLastQueued = false;
 
 export function createPaint(ctx) {
-  const { agents, artifacts, composer, context, follow, sidebar, traces, ui } = ctx;
+  const { agents, artifacts, composer, context, follow, images, sidebar, traces, ui } = ctx;
     function playTranscriptFx() {
     S.root.classList.remove("is-docking");
     S.root.classList.add("is-entering");
@@ -563,6 +563,7 @@ export function createPaint(ctx) {
     paintRecaps();
     setActive(S.messages.length > 0);
     artifacts.rememberLatestArtifact();
+    images.sync();
     composer.syncComposer();
     context.syncContextMeter();
     ui.syncLiveDock();
@@ -598,6 +599,7 @@ export function createPaint(ctx) {
     // A streamed frame leaves the pane and the header alone unless what they
     // show moved: a write there, even of the same text, restyles the transcript.
     artifacts.rememberLatestArtifact(true);
+    images.sync();
     if (S.log.hidden || !S.root.classList.contains("is-active") || S.root.classList.contains("is-composing")) setActive(true);
     composer.syncComposer();
     if (S.streaming) {

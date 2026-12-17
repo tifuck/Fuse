@@ -130,10 +130,9 @@ html[data-chat-theme="ivory"] .uz {
 .uz-seg-sm button { padding: 0 0.6rem; font-size: var(--fs-sm); }
 .uz :is(button, a, summary, select):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
-/* —— Toolbar: stays in reach while the page scrolls —— */
+/* —— Toolbar —— */
 .uz-bar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 4;
   display: flex;
   align-items: center;
@@ -143,8 +142,6 @@ html[data-chat-theme="ivory"] .uz {
   margin: -0.35rem 0 0;
   padding: 0.35rem 0 0.6rem;
   background: var(--ink);
-  /* Sticks below the scroller's top padding (up to 2rem): cover that band too. */
-  box-shadow: 0 -2rem 0 var(--ink);
 }
 /* The caption's box never depends on its text (it arrives with the data):
    the bar wraps by this basis, and a line that does not fit is cut. */
@@ -825,7 +822,7 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 }
 @container page (max-width: 46rem) {
   .uz-dash { --uz-pad: 0.95rem; --uz-gap: 0.7rem; }
-  .uz-bar { flex-direction: column; align-items: stretch; position: static; box-shadow: none; }
+  .uz-bar { flex-direction: column; align-items: stretch; }
   .uz-bar [role="tablist"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   body.is-settings .settings-shell .uz-bar [role="tablist"] button { font-weight: 600; }
   .uz-dash-controls:has([data-usage-user]) [data-usage-billing] { display: grid; grid-template-columns: 1fr 1fr; flex: 1 1 100%; }
@@ -935,9 +932,6 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 
 @media (pointer: coarse), (max-width: 800px) {
   .uz-dash .uz-select select { min-height: 44px !important; }
-}
-@media (max-height: 540px) {
-  .uz-bar { position: static; box-shadow: none; }
 }
 @container page (min-width: 40rem) and (max-width: 56rem) {
   .uz-dash-bar { flex-direction: row; align-items: center; }

@@ -67,23 +67,30 @@ function activityEntriesHtml(entries, msg, live, blockKey, blockLive = false) {
 
   }
 
-// Tail: one line per burst of work. A tick per call (tall: it changed a file,
-// failed or is running), how many there were, what they changed and how long
-// they took. The line opens the calls. A burst without calls prints bare.
-function burstHtml(traces, live, open, aid) {
+// Tail: a burst of work is one strip. While it runs, line one is a tick per
+// call (tall: it changed a file, failed or is running), the count and the
+// turn's clock, and line two the newest thing that happened: a call, or a
+// sentence of narration riding along. Settled, line two folds away and line
+// one sums the burst up: how long, how many calls, what changed, what failed.
+// The strip opens the calls. A burst without calls prints bare.
+function burstHtml(entries, msg, blockLive, live, open, aid, last) {
+    const traces = entries.filter((entry) => entry.type === "tool").map((entry) => entry.trace);
     // A run_code's own calls are inside its call (its row counts them, its
     // time holds theirs): only what they changed adds up here.
-    const calls = traces.filter((trace) => !trace.parent && deps.ccToolClass(trace)?.kind !== "silent");
+    const shows = (trace) => !trace.parent && deps.ccToolClass(trace)?.kind !== "silent";
+    const calls = traces.filter(shows);
     if (!calls.length) return "";
-    let plus = 0, minus = 0, failed = 0, ms = 0, now = null;
+    let plus = 0, minus = 0, failed = 0, ms = 0;
     // The calls that changed a file, a run_code for the edits its code made.
     const changed = new Set();
+    const files = new Set();
     for (const trace of traces) {
       const p = deps.toolPresentation(trace, live);
       if ((trace.name !== "search_replace" && trace.name !== "write_file") || p.failed || p.running) continue;
       const counts = deps.consoleEditCounts(trace);
       plus += counts.added;
       minus += counts.removed;
+      files.add(String(trace.path || trace.id));
       changed.add(trace.parent ? traces.find((t) => t.id === trace.parent) : trace);
     }
     const ticks = calls.map((trace) => {
@@ -94,7 +101,6 @@ function burstHtml(traces, live, open, aid) {
       // A copy changed files on the hosts it went to.
       const change = changed.has(trace) || (trace.name === "copy_file" && !p.failed);
       if (bad) failed += 1;
-      else if (p.running) now = trace;
       const took = Number(trace.latency_ms ?? trace.duration_ms);
       if (Number.isFinite(took) && took > 0) ms += took;
       return `<i class="${p.running ? "is-live" : bad ? "is-bad" : p.interrupted ? "is-stop" : change ? "is-change" : trace.name === "run_terminal_command" ? "is-run" : ""}"></i>`;
@@ -104,17 +110,58 @@ function burstHtml(traces, live, open, aid) {
     const marked = (tick) => /"is-(?:bad|stop)"/.test(tick);
     let room = Math.max(0, 40 - ticks.filter(marked).length);
     const shown = ticks.reduceRight((kept, tick) => (marked(tick) || room-- > 0 ? [tick, ...kept] : kept), []).join("");
-    const stat = [
-      plus || minus ? `<span><span class="tail-plus">+${plus}</span>${minus ? ` <span class="tail-minus">−${minus}</span>` : ""}</span>` : "",
-      failed ? `<span class="tail-fail">${failed} failed</span>` : "",
-      ms >= 1000 ? `<span>${deps.escapeHtml(deps.ccDuration(ms))}</span>` : "",
-    ].join("");
-    return `<button type="button" class="tail-burst" data-activity-summary aria-expanded="${open ? "true" : "false"}" aria-controls="${aid}">` +
-      `<span class="tail-burst-chev" aria-hidden="true">${deps.STEP_CHEVRON}</span>` +
-      `<span class="tail-ticks" aria-hidden="true">${shown}</span>` +
-      `<span class="tail-burst-count"><b>${calls.length}</b> ${calls.length === 1 ? "call" : "calls"}</span>` +
-      (now ? `<span class="tail-burst-now">${deps.escapeHtml(String(now.description || deps.displayCommand(now) || now.path || now.url || now.pattern || "working").split("\n")[0])}</span>` : "") +
-      `<span class="tail-burst-stat">${stat}</span></button>`;
+    const count = `${calls.length} ${calls.length === 1 ? "call" : "calls"}`;
+    let head, clock = "", title = "";
+    if (blockLive) {
+      const base = Math.round((deps.liveElapsedSeconds(msg, true) || 0) * 1000);
+      head = `<span class="tail-burst-count">${count}</span>`;
+      clock = `<span class="tail-burst-clock" data-cc-clock="work" data-base="${base}" data-since="${Date.now()}">${deps.escapeHtml(deps.ccDuration(Math.max(1000, base)))}</span>`;
+    } else {
+      // The turn's last burst carries the turn's time and how it ended.
+      const tone = last && msg.stopped ? "stop" : last && msg.error ? "fail" : "ok";
+      const took = last && msg.elapsedMs != null ? Number(msg.elapsedMs) : ms;
+      const edits = `${plus ? `<span class="tail-plus">+${plus}</span>` : ""}${minus ? ` <span class="tail-minus">−${minus}</span>` : ""}`;
+      head = `<span class="tail-burst-sum">` +
+        `<span><span class="tail-burst-mark is-${tone}">${{ ok: "✓", fail: "×", stop: "■" }[tone]}</span>${took >= 1000 ? ` <b>${deps.escapeHtml(deps.ccDuration(took))}</b>` : ""}</span>` +
+        `<span class="tail-burst-calls">${count}</span>` +
+        (files.size ? `<span><span class="tail-burst-files">${files.size} ${files.size === 1 ? "file" : "files"} </span>${edits}</span>` : "") +
+        (failed ? `<span class="tail-fail">${failed} failed</span>` : "") + `</span>`;
+      if (last && msg.endedAt) title = [msg.model ? deps.modelName(msg.model) : "", deps.ccDoneAt(msg.endedAt)].filter(Boolean).join(", ");
+    }
+    return `<button type="button" class="tail-burst" data-activity-summary aria-expanded="${open ? "true" : "false"}" aria-controls="${aid}"${title ? ` title="${deps.escapeHtml(title)}"` : ""}>` +
+      `<span class="tail-burst-l1"><span class="tail-burst-chev" aria-hidden="true">${blockLive ? '<i class="tail-dot"></i>' : deps.STEP_CHEVRON}</span>` +
+      `<span class="tail-ticks" aria-hidden="true">${shown}</span>${head}<span class="tail-burst-stat">${clock}</span></span>` +
+      // Kept once settled, so it folds away rather than vanishing.
+      `<span class="tail-burst-l2"${blockLive ? "" : ' aria-hidden="true"'}><span class="tail-burst-l2-in">${nowHtml(entries, live, shows)}</span></span></button>`;
+  }
+
+// Line two of a strip: the newest call or sentence. Each gets its own node
+// (data-content-key), so a new one rolls in and an update to it does not.
+function nowHtml(entries, live, shows) {
+    const entry = [...entries].reverse().find((item) => item.type === "tool" ? shows(item.trace)
+      : item.type === "content" ? String(item.text || "").trim() : item.type === "reasoning");
+    if (!entry) return "";
+    if (entry.type !== "tool") {
+      const say = entry.type === "content" ? deps.ccFlat(entry.text).replace(/`([^`]*)`/g, "$1") : "thinking";
+      return `<span class="tail-now is-say" data-content-key="now-${entry.segmentIndex}"><span class="tail-now-subj">${deps.escapeHtml(say)}</span></span>`;
+    }
+    const trace = entry.trace;
+    const p = deps.toolPresentation(trace, live);
+    // A path keeps its file name: the folders give way first.
+    const path = ["read_file", "write_file", "search_replace", "list_dir"].includes(trace.name) ? deps.compactPath(trace.path || ".", trace) : "";
+    const cut = path.lastIndexOf("/") + 1;
+    const subject = path
+      ? `<span class="tail-now-subj is-path"><span class="tail-now-dir">${deps.escapeHtml(path.slice(0, cut))}</span><span class="tail-now-file">${deps.escapeHtml(path.slice(cut))}</span></span>`
+      : `<span class="tail-now-subj">${deps.escapeHtml((trace.name === "run_terminal_command" && deps.ccFlat(trace.description)) || deps.ccFlat(deps.toolSubject(trace)))}</span>`;
+    let result = "";
+    if (trace.kind === "not_run") result = "not run";
+    else if (p.failed) result = '<span class="tail-fail">failed</span>';
+    else if (!p.running && (trace.name === "search_replace" || trace.name === "write_file")) {
+      const counts = deps.consoleEditCounts(trace);
+      result = `${counts.added ? `<span class="tail-plus">+${counts.added}</span>` : ""}${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}`;
+    }
+    return `<span class="tail-now" data-content-key="now-${deps.escapeHtml(String(trace.id))}"><span class="tail-now-verb">${deps.escapeHtml(deps.consoleVerb(trace.name, trace))}</span>` +
+      `${subject}${result ? `<span class="tail-now-res">${result}</span>` : ""}</span>`;
   }
 
 function activityBlockHtml(entries, msg, live, blockIndex, showElapsed, turnLive = live, stepsHtml = null) {
@@ -134,12 +181,13 @@ function activityBlockHtml(entries, msg, live, blockIndex, showElapsed, turnLive
     // when the blocks before it change; its index does not.
     const burst = "burst-" + (traces[0]?.id || `seg-${entries[0]?.segmentIndex}`);
     const open = Boolean(msg.stepOpen?.[burst]);
-    const summary = burstHtml(traces, stepLive, open, aid);
+    const summary = burstHtml(entries, msg, live, stepLive, open, aid, showElapsed);
     const classes = ["chat-activity"];
     if (open || !summary) classes.push("is-open");
     // A model wait/background handoff must not hide already-rendered tools.
     if (kind) classes.push(kind === "waiting" ? "is-pending-phase" : `is-${kind}`);
     if (!summary) classes.push("is-bare");
+    else if (live) classes.push("tail-live");
     if (!live && msg.stopped) classes.push("is-stopped");
     if (!live && msg.error) classes.push("is-failed");
     return (
@@ -470,6 +518,31 @@ function updateAssistant(article, msg, live) {
       if (last && last.kind === kind) last.entries.push(part);
       else blocks.push({ kind, entries: [part] });
     });
+    // Tail: a short sentence between bursts of work rides the burst's second
+    // line, so the work reads as one strip; a longer one, and the answer, stay
+    // on the page. Live, the newest sentence rides along until it runs long.
+    const brief = (block) => {
+      const text = block.entries.map((entry) => entry.text).join("").trim();
+      return text.length <= 200 && !text.includes("\n");
+    };
+    for (let i = 0; i < blocks.length; i += 1) {
+      const block = blocks[i];
+      if (block.kind !== "content" || !brief(block)) continue;
+      const prev = blocks[i - 1], next = blocks[i + 1];
+      if (next?.kind === "activity") {
+        if (prev?.kind === "activity") {
+          prev.entries.push(...block.entries, ...next.entries);
+          blocks.splice(i, 2);
+        } else {
+          next.entries.unshift(...block.entries);
+          blocks.splice(i, 1);
+        }
+        i -= 1;
+      } else if (!next && live && prev?.kind === "activity") {
+        prev.entries.push(...block.entries);
+        blocks.splice(i, 1);
+      }
+    }
     const lastActivity = blocks.map((block) => block.kind).lastIndexOf("activity");
     const liveGroups = deps.groupTraces(traces);
     const liveKind = deps.activityKind(msg, liveGroups, live);
@@ -509,7 +582,7 @@ function updateAssistant(article, msg, live) {
     };
     // showThinking changes which blocks exist without changing the segment
     // structure, so it belongs to the shape: a toggle must reach the rebuild.
-    const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${permSig}|${runNotices.length}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
+    const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${blocks.map((block) => block.kind).join(",")}|${permSig}|${runNotices.length}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
     // What else a block is drawn from: a block whose key reads the same keeps
     // its node through a change of shape.
     const blockKey = (block, blockIndex, blockSigNow = blockSig(block, blockIndex)) => `${blockSigNow}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
@@ -762,16 +835,14 @@ function updateAssistant(article, msg, live) {
         });
       }
     }
-    const usageBits = deps.formatTurnMeta(msg);
     const turnLine = (!live) && hasOutput ? deps.ccTurnLineHtml(msg, msg === deps.messages[deps.messages.length - 1]) : "";
     if (turnLine) {
       foot.hidden = false;
       meta.innerHTML = `<span class="chat-console-turn">${turnLine}</span>`;
     } else if (!live && hasOutput) {
+      // Tail: a turn that ended well says so on its last strip.
       foot.hidden = false;
-      meta.innerHTML = usageBits
-        .map((bit) => `<span title="${deps.escapeHtml(bit.title)}">${deps.escapeHtml(bit.text)}</span>`)
-        .join('<span class="chat-foot-dot" aria-hidden="true">|</span>');
+      if (meta.firstChild) meta.textContent = "";
     } else if (!foot.hidden) {
       foot.hidden = true;
     }

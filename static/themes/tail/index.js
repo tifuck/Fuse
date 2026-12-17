@@ -13,6 +13,7 @@ import { create as createToolRows } from './tool-rows.js';
 import { create as createAssistantDisclosure } from './assistant-disclosure.js';
 import { create as createPermissions } from './permissions.js';
 import { create as createSecrets } from './secrets.js';
+import { create as createImages } from './images.js';
 import { create as createVerbLexicon } from './verb-lexicon.js';
 import { create as createShellSemantics } from './shell-semantics.js';
 import { create as createCallSemantics } from './call-semantics.js';
@@ -413,6 +414,7 @@ export function createTailTheme(runtime) {
     get showThinking() { return runtime.showThinking; },
     get stepOpenAt() { return theme.stepOpenAt; },
     get toolBackground() { return runtime.toolBackground; },
+    get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolKey() { return runtime.toolKey; },
     get toolPresentation() { return runtime.toolPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },
@@ -420,6 +422,13 @@ export function createTailTheme(runtime) {
   }));
   Object.assign(theme, createTranscript({
     get artifactInline() { return runtime.artifactInline; },
+    get ccDoneAt() { return theme.ccDoneAt; },
+    get ccFlat() { return theme.ccFlat; },
+    get compactPath() { return theme.compactPath; },
+    get consoleVerb() { return theme.consoleVerb; },
+    get liveElapsedSeconds() { return runtime.liveElapsedSeconds; },
+    get modelName() { return runtime.modelName; },
+    get toolSubject() { return theme.toolSubject; },
     get consoleEditCounts() { return theme.consoleEditCounts; },
     get ccToolClass() { return theme.ccToolClass; },
     get ccExitMeaning() { return theme.ccExitMeaning; },
@@ -445,7 +454,6 @@ export function createTailTheme(runtime) {
     get escapeHtml() { return runtime.escapeHtml; },
     get fillLazyBody() { return theme.fillLazyBody; },
     get followThinking() { return theme.followThinking; },
-    get formatTurnMeta() { return runtime.formatTurnMeta; },
     get groupTraces() { return theme.groupTraces; },
     get hydratePermissionCards() { return runtime.hydratePermissionCards; },
     get initThinking() { return theme.initThinking; },
@@ -507,6 +515,11 @@ export function createTailTheme(runtime) {
   Object.assign(theme, createSecrets({
     get escapeHtml() { return runtime.escapeHtml; },
   }));
+  Object.assign(theme, createImages({
+    get escapeHtml() { return runtime.escapeHtml; },
+    get toolImage() { return theme.toolImage; },
+    get toolImageInfo() { return theme.toolImageInfo; },
+  }));
   Object.assign(theme, createTurnExtras({
     get compactionMarkHtml() { return theme.compactionMarkHtml; },
     get escapeHtml() { return runtime.escapeHtml; },
@@ -559,6 +572,8 @@ export function createTailTheme(runtime) {
     renderAssistant: theme.renderAssistant,
     renderUser: theme.renderUser,
     rewindListHtml: theme.rewindListHtml,
+    imagesTileHtml: theme.imagesTileHtml,
+    imagesWindowHtml: theme.imagesWindowHtml,
     secretsWindowHtml: theme.secretsWindowHtml,
     webSetupWindowHtml: theme.webSetupWindowHtml,
     setConsoleSpin: theme.setConsoleSpin,

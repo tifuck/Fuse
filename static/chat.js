@@ -9,6 +9,7 @@ import { createPicker } from './chat/picker.js';
 import { createPanels } from './chat/panels.js';
 import { createPerms } from './chat/perms.js';
 import { createSecrets } from './chat/secrets.js';
+import { createImages } from './chat/images.js';
 import { createWebSetup } from './chat/websetup.js';
 import { createArtifacts } from './chat/artifacts.js';
 import { createTranscript } from './chat/transcript.js';
@@ -71,6 +72,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     renderAssistant,
     renderUser,
     rewindListHtml,
+    imagesTileHtml,
+    imagesWindowHtml,
     secretsWindowHtml,
     webSetupWindowHtml,
     setConsoleSpin,
@@ -248,6 +251,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     renderAssistant,
     renderUser,
     rewindListHtml,
+    imagesTileHtml,
+    imagesWindowHtml,
     secretsWindowHtml,
     webSetupWindowHtml,
     setConsoleSpin,
@@ -349,6 +354,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     ui,
   });
 
+  const images = createImages({ ui });
+
   const artifacts = createArtifacts({
     agents: { setAgentsOpen: (...args) => agents.setAgentsOpen(...args) },
     composer: { scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args) },
@@ -363,6 +370,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   const transcript = createTranscript({
     agents: { agentLive: (...args) => agents.agentLive(...args), agentSeedArticle: (...args) => agents.agentSeedArticle(...args), renderAgentView: (...args) => agents.renderAgentView(...args), renderAgentsList: (...args) => agents.renderAgentsList(...args), restoreAgentScroll: (...args) => agents.restoreAgentScroll(...args), syncAgentLiveDock: (...args) => agents.syncAgentLiveDock(...args) },
     artifacts,
+    images,
     composer: { playDockTransition: (...args) => composer.playDockTransition(...args), syncComposer: (...args) => composer.syncComposer(...args), syncEmptyComposer: (...args) => composer.syncEmptyComposer(...args) },
     context,
     sidebar: { syncTitle: (...args) => sidebar.syncTitle(...args) },
@@ -1137,6 +1145,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.permCards.clear();
     perms.renderPermQueue();
     secrets.close();
+    images.close();
     perms.threadPermData = null;
     perms.permsFilter = "";
     S.navigation += 1;
@@ -1797,6 +1806,11 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (S.memoryBackdrop) {
     S.memoryBackdrop.addEventListener("click", () => panels.setMemoryOpen(false));
   }
+
+    S.root.querySelector("[data-images-toggle]")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    images.toggle();
+  });
 
     if (S.skillsToggle) {
     S.skillsToggle.addEventListener("click", (event) => {
