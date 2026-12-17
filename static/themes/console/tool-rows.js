@@ -193,7 +193,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const expandable = !verbose && Boolean(fold.full || command);
       // A finished write or edit is one line, as in Desktop and Tail:
       // Update(path) +3 −1, Write(path) Created 412 bytes. Its diff opens under it.
-      const stat = !verbose && !running && !failed && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? fileStatHtml(fold.status) : "";
+      const stat = !verbose && !running && !failed && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : "";
       const head = deps.toolHeadHtml({
         ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (stat ? `<span class="chat-console-took chat-console-stat"> ${stat}</span>` : ""), title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",
@@ -245,15 +245,6 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       );
     }
 
-  }
-
-function fileStatHtml(status) {
-    const text = String(status || "");
-    const edit = text.match(/^(?:Added (\d[\d,]*) lines?)?(?:, )?(?:[Rr]emoved (\d[\d,]*) lines?)?$/);
-    if (edit && (edit[1] || edit[2])) {
-      return [edit[1] && `<span class="chat-console-plus">+${edit[1]}</span>`, edit[2] && `<span class="chat-console-minus">−${edit[2]}</span>`].filter(Boolean).join(" ");
-    }
-    return text === "Updated" ? "" : deps.escapeHtml(text);
   }
 
 // Where a collapsed row's output goes: an empty template, filled from the
