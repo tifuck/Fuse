@@ -365,7 +365,8 @@ alone where `code_mode.code_only` says so; no mode key follows the account defau
 (`code_mixed`: run_code beside the direct tools, with the hybrid Code mode
 section `_CODE_MODE`, which steers most steps to run_code) and Tools only
 (`code_none`: no run_code, the prompt without code mode). Each is a prompt and
-tool set that already existed. The main agent's turn takes the setting it was
+tool set that already existed; the prompt names the one in effect
+(`chat_prompts._tool_mode`). The main agent's turn takes the setting it was
 sent with; a subagent takes the chat's own when it starts
 (`chat_tools.with_code_setting`), so a change made while the parent works
 reaches the subagents it starts after; a resumed leg keeps its tools. Tests run

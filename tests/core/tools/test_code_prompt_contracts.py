@@ -25,6 +25,19 @@ def test_read_only_prompt_matches_available_helpers(only):
     assert "`get_command_output`" in explore and "read-only commands" in explore
 
 
+@pytest.mark.parametrize("code, only, role, mode", [
+    (True, True, None, "Code only"), (True, False, None, "Code + tools"), (False, False, None, "Tools only"),
+    (True, True, "explore", "Code only"),
+])
+def test_prompt_names_the_tool_mode_in_effect(code, only, role, mode):
+    prompt = chat_prompts.build_system_prompt(
+        instructions="", profile="", thread_context="", tools=[], coding=True, project_session=True,
+        bound_label="box", loaded_tools=[], subagent=role is not None, subagent_type=role,
+        code_mode=code, code_only=only)
+    assert prompt.count("Tool mode: ") == 1 and f"Tool mode: {mode} (" in prompt
+    assert ("write_file` edits" in prompt) == (mode == "Code only" and role is None)
+
+
 def test_explicit_code_only_overrides_a_tools_only_account_default():
     selection = ["web_search", "code_only"]
     saved = chats.parse_thread_tools(selection, strict=True)

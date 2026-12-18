@@ -995,6 +995,20 @@ def session_frame(*, project_session: bool, bound_label: str = "") -> str:
     )
 
 
+def _tool_mode(code_mode: bool, code_only: bool, writes: bool) -> str:
+    """The mode in effect, first in the tool rules. The user can switch it between turns: the prompt is then
+    rebuilt for the new mode, while earlier turns keep calls made in the old one."""
+    if code_only:
+        name, rule = "Code only", "file and shell work goes through `run_code`" + (
+            ", apart from direct `search_replace` and `write_file` edits" if writes else "")
+    elif code_mode:
+        name, rule = "Code + tools", "`run_code` and the direct file and shell tools are both available"
+    else:
+        name, rule = "Tools only", "call the file and shell tools directly"
+    return (f"Tool mode: {name} (the user can change it between turns): {rule}. If earlier turns used other "
+            "tools, follow this mode.")
+
+
 def _several_hosts(code_mode: bool, code_only: bool) -> str:
     """How to run one command on several hosts: a direct run_terminal_command
     takes a host list; in run_code, host takes one alias."""
@@ -1097,6 +1111,7 @@ def build_system_prompt(
     read_only = kind in ("explore", "plan")
     if coding and not read_only:
         parts.append("How to work:\n" + (_ACT_CHILD if subagent else _ACT_MAIN) + "\n" + _TASK_METHOD)
+        parts.append(_tool_mode(code_mode, code_only, writes=True))
         if code_mode:
             parts.append(_code_mode(_code_helpers("web_search" in tools, spawn_tools), *_CODE_ARGS, only=code_only))
             parts.append("Tools:\n" + _only_code(_FILE_TOOLS_IN_CODE, code_only) + "\n"
@@ -1106,6 +1121,7 @@ def build_system_prompt(
         parts.append(_SHELL + _INLINE_SCRIPT + "\n" + _wait_for_mode(_WAIT_VS_HOOK_CHILD if subagent else _WAIT_VS_HOOK, code_only))
         parts.append(_RISKY_CHILD if subagent else _RISKY_MAIN)
     elif coding:
+        parts.append(_tool_mode(code_mode, code_only, writes=False))
         if code_mode:
             helpers = "read_file, list_dir, grep, glob and run_terminal_command" if kind == "explore" \
                 else "read_file, list_dir, grep and glob"
