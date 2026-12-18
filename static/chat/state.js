@@ -427,7 +427,7 @@ function initState() {
   S.REVEAL_CALM = 28;
   S.REVEAL_FIRST = 240;
   S.compactCfg = Object.assign(
-    { warn_ratio: 0.8, auto_ratio: 0.9, auto: true, default_window: 128000, strategy: "summarize" },
+    { warn_ratio: 0.8, auto_ratio: 0.9, auto: true, strategy: "summarize" },
     S.config.compaction && typeof S.config.compaction === "object" ? S.config.compaction : {}
   );
   S.CONTEXT_RING = 2 * Math.PI * 12;

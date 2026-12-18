@@ -384,6 +384,86 @@ def test_each_catalogs_own_window_field_becomes_the_window(fresh_db):
     assert context_meter.window_for("huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1214", "huggingface") == 262_144
 
 
+def test_gemini_native_limits_only_fill_gaps_in_the_callable_list(fresh_db, upstream, monkeypatch):
+    from app import context_meter
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    sid = keyed.ensure_source("gemini")
+    uid = quick_user()
+    key(sid, "sk-gemini-personal", owner=uid)
+    upstream.on("GET", "/v1beta/openai/models", httpx.Response(200, json={"data": [
+        {"id": "models/gemini-pro"}, {"id": "gemini-small", "context_length": 65536}]}))
+    upstream.on("GET", "/v1beta/models", httpx.Response(200, json={"models": [
+        {"name": "models/gemini-pro", "inputTokenLimit": 1048576, "outputTokenLimit": 8192},
+        {"name": "models/gemini-small", "inputTokenLimit": 99999},
+        {"name": "models/private", "inputTokenLimit": 8192}]}))
+
+    assert sorted(asyncio.run(sources.models_union(user_id=uid))) == ["gemini/gemini-pro", "gemini/gemini-small"]
+    [headers] = upstream.headers("/v1beta/models", "GET")
+    assert headers["x-goog-api-key"] == "sk-gemini-personal" and "authorization" not in headers
+    assert context_meter.window_for("gemini-pro", "gemini") == 1_048_576
+    assert context_meter.window_for("gemini/gemini-small", "gemini") == 65_536
+    assert context_meter.cached_window("gemini", "private") is None
+    context_meter.forget_stored()
+    context_meter._WINDOW_CACHE.clear()
+    assert context_meter.window_for("gemini/gemini-pro", "gemini") == 1_048_576
+
+
+def test_cerebras_public_limits_need_no_secret_and_survive_an_outage(fresh_db, upstream, monkeypatch):
+    from app import context_meter
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    p = keyed.preset("cerebras")
+    upstream.on("GET", "api.cerebras.ai/v1/models", httpx.Response(200, json={"data": [{"id": "gpt-oss-120b"}]}))
+    upstream.on("GET", "/public/v1/models", httpx.Response(200, json={"data": [
+        {"id": "gpt-oss-120b", "limits": {"max_context_length": 131072, "max_completion_tokens": 40960}}]}),
+        httpx.ReadTimeout("unavailable"))
+    for _ in range(2):
+        assert asyncio.run(keyed.fetch_models(p, "sk-cerebras")) == ["cerebras/gpt-oss-120b"]
+        assert context_meter.window_for("gpt-oss-120b", "cerebras") == 131_072
+    assert all("authorization" not in h for h in upstream.headers("/public/v1/models", "GET"))
+
+
+def test_fireworks_reads_paged_limits_without_adding_unlisted_models(fresh_db, upstream):
+    from app import context_meter
+
+    p = keyed.preset("fireworks")
+    mid = "accounts/fireworks/models/example"
+    upstream.on("GET", "/inference/v1/models", httpx.Response(200, json={"data": [{"id": mid}]}))
+    upstream.on("GET", "/v1/accounts/fireworks/models",
+                httpx.Response(200, json={"models": [{"name": "other", "contextLength": 4096}], "nextPageToken": "a+b"}),
+                httpx.Response(200, json={"models": [{"name": mid, "contextLength": 262144}]}))
+    assert asyncio.run(keyed.fetch_models(p, "sk-fireworks")) == ["fireworks/" + mid]
+    assert "pageToken=a%2Bb" in upstream.calls("/v1/accounts/fireworks/models")[1]
+    assert context_meter.window_for("fireworks/" + mid, "fireworks") == 262_144
+
+
+def test_documented_windows_apply_to_api_snapshots_but_never_override_a_live_limit(fresh_db, monkeypatch):
+    from app import context_meter
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    monkeypatch.setattr(context_meter.settings, "context_default_window", 64_000)
+    assert context_meter.window_for("openai/gpt-5.4-2026-03-05") == 1_050_000
+    assert context_meter.window_for("gpt-5.4", "openai_api") == 1_050_000
+    assert context_meter.window_for("openai/gpt-4o-mini") == 128_000
+    assert context_meter.window_for("minimax/MiniMax-M4-Highspeed") == 1_000_000
+    assert context_meter.window_for("DeepSeek-Flash", "minimax") == 1_000_000
+    keyed.parse_catalog(keyed.preset("openai_api"), {"data": [{"id": "gpt-5.4", "context_length": 262144}]})
+    assert context_meter.window_for("openai/gpt-5.4") == 262_144
+    assert context_meter.window_for("gpt-5.4", "openai_api", override=32768) == 32_768
+
+
+def test_unknown_context_uses_the_configured_budget_without_reporting_it_as_a_limit(fresh_db, monkeypatch):
+    from app import context_meter
+
+    monkeypatch.setattr(context_meter.settings, "context_default_window", 92_000)
+    for provider in ("openai_api", "openai", "ollama", "openrouter", "nanogpt", "refuseless", "explabs"):
+        assert context_meter.model_window("gpt-unknown", provider) is None
+        assert context_meter.window_for("gpt-unknown", provider) == 92_000
+    prior = {"model": "openai/gpt-5.2", "limit": 128_000}
+    assert context_meter.standing_meter([], model=prior["model"], prior=prior)["limit"] == 400_000
+
+
 def test_a_keyed_model_without_a_catalog_window_is_not_guessed_from_its_name(fresh_db):
     from app import context_meter
 

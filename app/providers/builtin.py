@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 
+from ..config import settings
 from .presets import PRESETS, KeyedPreset
 from .spec import ProviderSpec
 
@@ -104,7 +105,6 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         id="openai", label="OpenAI-compatible", type_label="OpenAI-compatible",
         builder="openai_compat:OpenAICompatSource", builtin=False, site=True,
         admin_anchor="/admin/sources#compat",
-        context_window=128_000,
     ),
     # Inference servers users add themselves (app/endpoints.py), one row each:
     # rows() says which a user may use; ep/<slug>/ ids route in sources._pick.
@@ -123,7 +123,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         # plan's monthly usage credits first (ollama.com/pricing).
         billing="subscription", usage_walk=True,
         catalog_state=True,
-        title="Ollama Cloud", context_window=128_000, aliases=("ollama",),
+        title="Ollama Cloud", aliases=("ollama",),
     ),
     _pool(
         "chatgpt", "ChatGPT", "ChatGPT pool", "chatgpt:ChatGPTSource", pool_label="OpenAI", error_label="ChatGPT",
@@ -247,7 +247,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         connect_copy="Connect a NanoGPT account to use NanoGPT models", guard=True, usage_walk=True, group="aggregator",
         removed_copy=("NanoGPT account removed from Fuse. NanoGPT has no revoke API: delete the \"OAuth: Fuse\" key "
                       "on nano-gpt.com/api to end its access."),
-        title="NanoGPT", context_window=128_000, guess=_starts("nanogpt/"), aliases=("nanogpt", "nano-gpt"), probe="_probe_nanogpt", reseller=True,
+        title="NanoGPT", context_window=settings.context_default_window, guess=_starts("nanogpt/"), aliases=("nanogpt", "nano-gpt"), probe="_probe_nanogpt", reseller=True,
         lock_copy={
             "none": "Sign in with NanoGPT to use its models.",
             "unauthed": "The linked NanoGPT key is no longer valid. Sign in with NanoGPT again.",
@@ -261,7 +261,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         scan=False, connect_copy="Link a Refuseless API key to use Refuseless models",
         # Its keys bill their owner per token, so a new donor starts private.
         default_share="private", usage_walk=True, group="api_key",
-        title="Refuseless", context_window=128_000, guess=_starts("refuseless/"), aliases=("refuseless",), probe="_probe_refuseless", reseller=True,
+        title="Refuseless", context_window=settings.context_default_window, guess=_starts("refuseless/"), aliases=("refuseless",), probe="_probe_refuseless", reseller=True,
         lock_copy={
             "none": "Link your Refuseless API key to use its models.",
             "unauthed": "The linked Refuseless key is no longer valid. Link a new key.",
@@ -274,7 +274,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         ensure=_fn("explabs", "ensure_explabs_source"), efforts=_explabs_efforts, public_id=_fn("explabs", "public_id"),
         # Private catalogs: nothing shared to warm or scan.
         warm=False, scan=False, personal=True, panel=True, group="api_key",
-        title="Experiential Labs", context_window=128_000, guess=_starts("explabs/"), aliases=("explabs", "experiential-labs"), probe="_probe_explabs", reseller=True,
+        title="Experiential Labs", guess=_starts("explabs/"), aliases=("explabs", "experiential-labs"), probe="_probe_explabs", reseller=True,
     ),
     ProviderSpec(
         id="openrouter", label="OpenRouter", type_label="OpenRouter", builder="openrouter:OpenRouterSource",
@@ -286,7 +286,7 @@ BUILTIN: tuple[ProviderSpec, ...] = (
         panel=True, group="aggregator", public_id=_fn("openrouter", "public_id"),
         model_groups=(("free", "Free models", True), ("paid", "Paid models", True)),
         model_group=lambda model: "free" if _m("openrouter").model_is_free(model, _m("openrouter").cached_catalog()) else "paid",
-        title="OpenRouter", context_window=128_000, guess=_starts("openrouter/"), aliases=("openrouter",), probe="_probe_openrouter",
+        title="OpenRouter", guess=_starts("openrouter/"), aliases=("openrouter",), probe="_probe_openrouter",
         lock_copy={
             "none": "Add your OpenRouter API key to use free OpenRouter models.",
         },

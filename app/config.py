@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     # Dashboard context meter + compaction. Ratios are of the model window.
     # Strategy is a name in app.context_compact.STRATEGIES so a later summarizer can
     # replace the default without changing call sites.
-    context_default_window: int = 128_000
+    context_default_window: int = 128_000  # budget for unknown models, not an advertised limit
     context_warn_ratio: float = 0.80
     context_auto_ratio: float = 0.90
     context_auto_compact: bool = True

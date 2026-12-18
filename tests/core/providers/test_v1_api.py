@@ -80,6 +80,21 @@ def test_models_lists_what_the_keys_owner_may_use(v1):
     assert data["refuseless/abl"]["input_modalities"] == ["text"]
 
 
+def test_opencode_exports_catalog_limits_but_not_the_compaction_budget(v1, upstream):
+    from app.sources import keyed
+
+    client, uid, _raw = v1
+    key(keyed.ensure_source("gemini"), "sk-gemini", owner=uid)
+    upstream.on("GET", "/v1beta/openai/models", httpx.Response(200, json={"data": [
+        {"id": "gemini-example"}, {"id": "gemini-unknown"}]}))
+    upstream.on("GET", "/v1beta/models", httpx.Response(200, json={"models": [
+        {"name": "models/gemini-example", "inputTokenLimit": 1048576}]}))
+
+    models = client.get("/v1/opencode").json()["provider"]["fuse"]["models"]
+    assert models["gemini/gemini-example"]["limit"] == {"context": 1_048_576}
+    assert "limit" not in models["gemini/gemini-unknown"]
+
+
 def test_a_streamed_completion_is_relayed_and_recorded_against_its_key(v1, upstream):
     client, uid, _raw = v1
     upstream.on("POST", "/chat/completions", sse_response(delta("hel"), delta("lo"), {"choices": [], "usage": USAGE}))
