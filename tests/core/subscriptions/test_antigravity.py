@@ -12,6 +12,7 @@ import pytest
 
 from app import provider_errors
 from app.config import settings
+from app.providers.spec import catalog_forced
 from app.sources import (
     antigravity,
     antigravity_catalog,
@@ -426,6 +427,20 @@ def test_catalog_is_read_upstream_only_before_cli_traffic_filled_it(fresh_db, mo
     with http(lambda req: httpx.Response(500), monkeypatch) as calls:
         assert run(antigravity.fetch_catalog()) == [antigravity_catalog.fuse_id("gemini-4-neon")]
     assert calls.requests == []
+
+
+def test_a_shared_catalog_refresh_reads_upstream_even_after_cli_traffic_filled_it(pool, monkeypatch):
+    # An idle pool has no heartbeat: without its own read a new model never listed.
+    antigravity_catalog._remember_models([{"id": "gemini-4-neon"}])
+    live = {"models": {"gemini-4-neon": {}, "gemini-helium": {}},
+            "agentModelSorts": [{"groups": [{"modelIds": ["gemini-4-neon", "gemini-helium"]}]}]}
+    forced = catalog_forced.set(True)
+    try:
+        with http(lambda req: httpx.Response(200, json=live), monkeypatch):
+            names = run(antigravity.fetch_catalog())
+    finally:
+        catalog_forced.reset(forced)
+    assert antigravity_catalog.fuse_id("gemini-helium") in names
 
 
 def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool, monkeypatch):

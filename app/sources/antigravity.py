@@ -31,6 +31,7 @@ from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
 from ..providers import auth_flows, creds
+from ..providers.spec import catalog_forced
 from ..proxy import UsageStream
 from . import http_pool, pool_policy, pool_refresh
 from .antigravity_catalog import (
@@ -1070,8 +1071,9 @@ def user_has_antigravity(user_id: int) -> bool:
 
 async def fetch_catalog() -> list[str]:
     # The CLI reads the catalog as it starts and on its heartbeat, which keep
-    # the cache current; a read of its own happens only before either has.
-    if catalog_read():
+    # the cache current while a session is open; a read of its own happens
+    # before either has, and on every shared catalog refresh (idle pools).
+    if catalog_read() and not catalog_forced.get():
         return cached_models()
     sid = ensure_antigravity_source()
     rows = await asyncio.to_thread(

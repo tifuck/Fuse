@@ -31,7 +31,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from ..providers import creds, routing
 from .. import accounts, db, file_images
 from ..config import settings
@@ -952,7 +952,8 @@ class NanoGPTSource:
         self.creds = list(creds)
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
-        catalog = cached_catalog() or await fetch_catalog()
+        forced = catalog_forced.get()
+        catalog = (None if forced else cached_catalog()) or await fetch_catalog(force=forced)
         if not catalog["by_id"]:
             raise RuntimeError("NanoGPT catalog unavailable")
         return [public_id(mid) for mid in catalog["by_id"]]

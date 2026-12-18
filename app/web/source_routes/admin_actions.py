@@ -11,7 +11,7 @@ from ... import accounts, db, jev, speech, tts
 from ...crypto import encrypt
 from ...providers import registry
 from ...security import allowed_base_url, limiter
-from ...sources import TYPES, invalidate_model_cache
+from ...sources import TYPES, invalidate_model_cache, refresh_catalog_now
 from ...sources import openrouter as openrouter_mod
 from ...sources import pool_policy
 from ...sources.ollama import DEFAULT_BASE as OLLAMA_BASE
@@ -376,6 +376,16 @@ async def admin_ollama_key_delete(request: Request, cred_id: int):
         conn.execute("DELETE FROM credentials WHERE id=? AND source_id=? AND donated_by IS NULL", (cred_id, sid))
     invalidate_model_cache("ollama")
     _notices[user["id"]] = "Ollama key removed."
+    return RedirectResponse("/admin/sources", status_code=303)
+
+
+@router.post("/admin/sources/refresh-models")
+async def admin_refresh_models(request: Request):
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if redir:
+        return redir
+    refresh_catalog_now()
+    _notices[user["id"]] = "Refreshing model lists. New models show up in a minute."
     return RedirectResponse("/admin/sources", status_code=303)
 
 

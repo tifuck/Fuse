@@ -6,12 +6,17 @@ pool_policy included, can derive its lists from it at import.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Callable, Literal
 
 # Seconds between reads of one provider's model list (and the prices it
 # carries): four times a day.
 CATALOG_TTL = 21600.0
+# True while a shared catalog refresh runs (app.sources): a source's own copy
+# of its upstream list is read again even when younger than CATALOG_TTL, so
+# the two caches never stack into a list twice as old.
+catalog_forced: ContextVar[bool] = ContextVar("catalog_forced", default=False)
 
 
 @dataclass(frozen=True)
