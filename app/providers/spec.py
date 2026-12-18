@@ -13,9 +13,9 @@ from typing import Callable, Literal
 # Seconds between reads of one provider's model list (and the prices it
 # carries): four times a day.
 CATALOG_TTL = 21600.0
-# True while a shared catalog refresh runs (app.sources): a source's own copy
-# of its upstream list is read again even when younger than CATALOG_TTL, so
-# the two caches never stack into a list twice as old.
+# True in a catalog fetch an admin asked for (app.sources.refresh_catalog_now):
+# a source's own copy of its upstream list is read again even when younger
+# than CATALOG_TTL.
 catalog_forced: ContextVar[bool] = ContextVar("catalog_forced", default=False)
 
 

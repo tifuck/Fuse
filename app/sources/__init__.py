@@ -228,11 +228,7 @@ async def _refresh_source_models(s: Source, user_id: int | None) -> list[str]:
     gen, started = _gen(s.source_id), time.time()
     try:
         async with _fetch_slot():
-            forced = catalog_forced.set(True)
-            try:
-                m = await s.models()
-            finally:
-                catalog_forced.reset(forced)
+            m = await s.models()
         stale_only = False
         empty_ok = s.type_id in POOL_TYPES
         if s.type_id == "openrouter":
@@ -972,7 +968,12 @@ def refresh_catalog_now(type_id: str | None = None) -> None:
             catalogs.mark_due(s.source_id)
         except Exception:
             pass
-        _schedule_model_refresh(s, None)
+        # The task copies this context: its fetch skips the source's own cache.
+        forced = catalog_forced.set(True)
+        try:
+            _schedule_model_refresh(s, None)
+        finally:
+            catalog_forced.reset(forced)
 
 
 async def stop_pools() -> None:
