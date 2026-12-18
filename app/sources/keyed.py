@@ -163,6 +163,21 @@ def catalog_url(p, region: str = "") -> str:
     return p.catalog if p.catalog.startswith("https://") else p.base(region).rstrip("/") + p.catalog
 
 
+def catalog_window(item: dict):
+    """The context window a catalog row states, under its provider's field:
+    OpenCode limit.context, Anthropic max_input_tokens, DeepSeek and Groq
+    context_window, Mistral max_context_length, DeepInfra metadata, the
+    Hugging Face router per host, others context_length."""
+    limit = item.get("limit") if isinstance(item.get("limit"), dict) else {}
+    meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+    # The router may send a request to any listed host: the smallest fits them all.
+    hosts = [h.get("context_length") for h in item.get("providers") or [] if isinstance(h, dict)]
+    hosts = [n for n in hosts if isinstance(n, (int, float)) and n > 0]
+    return (limit.get("context") or item.get("context_length") or item.get("max_input_tokens")
+            or item.get("context_window") or item.get("max_context_length") or meta.get("context_length")
+            or (min(hosts) if hosts else None))
+
+
 def parse_catalog(p, data) -> list[str]:
     items = data.get("data") if isinstance(data, dict) else data
     names: list[str] = []
@@ -178,10 +193,7 @@ def parse_catalog(p, data) -> list[str]:
         if p.types and item.get("type") not in p.types:
             continue
         name = p.public_prefix + mid
-        # OpenCode's catalogs give each model's window as limit.context.
-        # OpenAI-style catalogs (Lyber) give it as context_length.
-        limit = item.get("limit") if isinstance(item.get("limit"), dict) else {}
-        context = limit.get("context") or item.get("context_length")
+        context = catalog_window(item)
         if context:
             ctxmod.remember_window(p.id, name, context)
             ctxmod.remember_window(p.id, mid, context)

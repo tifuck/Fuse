@@ -360,3 +360,34 @@ def test_the_anthropic_payload_has_no_subscription_shaping():
     assert payload["tool_choice"] == {"type": "any"}
     assert (payload["max_tokens"], payload["temperature"], payload["stop_sequences"]) == (500, 0.3, ["END"])
     assert "top_p" not in payload
+
+
+def test_each_catalogs_own_window_field_becomes_the_window(fresh_db):
+    from app import context_meter
+
+    rows = {
+        "anthropic": {"id": "claude-opus-5-5", "max_input_tokens": 1000000},
+        "deepseek": {"id": "deepseek-v4.1-flash", "context_window": 1000000},
+        "mistral": {"id": "mistral-large-3", "max_context_length": 262144},
+        "deepinfra": {"id": "Qwen/Qwen3.5-27B", "metadata": {"context_length": 262144}},
+        # The router may pick any host: the smallest window.
+        "huggingface": {"id": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "providers": [
+            {"provider": "a", "context_length": 1048576}, {"provider": "b", "context_length": 262144}]},
+    }
+    for type_id, row in rows.items():
+        p = keyed.preset(type_id)
+        assert keyed.parse_catalog(p, {"data": [row]}) == [p.public_prefix + row["id"]]
+    assert context_meter.window_for("anthropic/claude-opus-5-5", "anthropic") == 1_000_000
+    assert context_meter.window_for("deepseek-v4.1-flash", "deepseek") == 1_000_000
+    assert context_meter.window_for("mistral/mistral-large-3", "mistral") == 262_144
+    assert context_meter.window_for("Qwen/Qwen3.5-27B", "deepinfra") == 262_144
+    assert context_meter.window_for("huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1214", "huggingface") == 262_144
+
+
+def test_a_keyed_model_without_a_catalog_window_is_not_guessed_from_its_name(fresh_db):
+    from app import context_meter
+
+    # Cerebras serves gpt-oss at 131k; the gpt- prefix would say 1.05M.
+    assert context_meter.window_for("gpt-oss-120b", "cerebras") == context_meter.config().default_window
+    # A model Fuse knows keeps its known window on any host.
+    assert context_meter.window_for("openai/gpt-5.4-mini", "openai_api") == 400_000

@@ -281,3 +281,18 @@ def test_ollama_json_schema_requires_a_schema_object():
     schema = {"type": "object"}
     assert source._payload({"response_format": {"type": "json_schema", "json_schema": {"schema": schema}}})["format"] == schema
     assert "format" not in source._payload({"response_format": {"type": "json_schema", "json_schema": "draft"}})
+
+
+def test_an_openai_compatible_server_teaches_its_models_windows(fresh_db, upstream):
+    from app.sources import openai_compat
+
+    upstream.on("GET", "/v1/models", httpx.Response(200, json={"data": [
+        {"id": "qwen4-35b", "max_model_len": 262144}, {"id": "plain"}]}))
+    sid = source("openai", {"base_url": "https://up.test"})
+    key(sid, "sk-compat")
+    creds = db.fetchall("SELECT * FROM credentials WHERE source_id=?", (sid,))
+    src = openai_compat.OpenAICompatSource({"id": sid, "name": "o"}, {"base_url": "https://up.test"}, creds)
+
+    assert asyncio.run(src.models()) == ["qwen4-35b", "plain"]
+    assert context_meter.window_for("qwen4-35b", "openai") == 262144
+    assert context_meter.window_for("plain", "openai") == 128_000

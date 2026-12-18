@@ -304,3 +304,10 @@ def test_devin_nonfinite_sampling_options_use_defaults():
     assert payload["configuration"]["temperature"] == 0.4
     assert payload["configuration"]["max_tokens"] == 0
     assert payload["configuration"]["top_p"] == 1
+
+
+def test_devins_dashed_versions_find_their_known_windows():
+    from app import context_meter
+
+    assert context_meter.window_for("devin/gpt-5-4-mini", "devin") == 400_000
+    assert context_meter.window_for("devin/gpt-5-4", "devin") == 1_000_000

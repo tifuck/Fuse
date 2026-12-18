@@ -327,11 +327,23 @@ def window_for(
             canon = canonical_upstream(mid)
             if canon:
                 candidates.append(canon)
+                # Devin dashes the version (gpt-5-4-mini); the tables are dotted.
+                dotted = re.sub(r"(?<=\d)-(?=\d)", ".", canon)
+                if dotted != canon:
+                    candidates.insert(0, dotted)
         except Exception:
             pass
     for candidate in candidates:
         if candidate and candidate in KNOWN_WINDOWS:
             return KNOWN_WINDOWS[candidate]
+    spec = registry.get(kind) if kind else None
+    if spec and spec.keyed:
+        upstream = spec.keyed.upstream(mid)
+        if upstream in KNOWN_WINDOWS:
+            return KNOWN_WINDOWS[upstream]
+        # A model's name does not give this host's window (Cerebras serves
+        # gpt-oss at 131k, not the gpt- prefix's 1.05M).
+        return cfg.default_window
     if mid.startswith("openrouter/"):
         upstream = mid[len("openrouter/") :]
         if catalog:
