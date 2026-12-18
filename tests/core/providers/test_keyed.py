@@ -174,6 +174,23 @@ def test_opencode_go_lists_only_chat_models_with_their_catalog_windows(fresh_db,
     assert context_meter.window_for("kimi-k3.1-pro", "opencode_go") == 1_048_576
 
 
+def test_catalog_windows_outlive_a_restart_and_the_meter_cache(fresh_db, upstream, monkeypatch):
+    from app import context_meter
+
+    sid = keyed.ensure_source("opencode_go")
+    uid = quick_user()
+    key(sid, "sk-go-personal", owner=uid)
+    upstream.on("GET", "opencode.ai/inference/go/v1/models", httpx.Response(200, json={"data": [
+        {"id": "kimi-k3.1-pro", "type": "chat", "limit": {"context": 1048576}}]}))
+    asyncio.run(sources.models_union(user_id=uid))
+
+    # A restart (or the meter's 6-hour expiry) forgets every learned window.
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    monkeypatch.setattr(keyed, "_windows", {})
+    assert context_meter.window_for("opencode-go/kimi-k3.1-pro", "opencode_go") == 1_048_576
+    assert context_meter.window_for("kimi-k3.1-pro", "opencode_go") == 1_048_576
+
+
 def test_listing_follows_each_users_own_key_and_hides_non_chat_models(fresh_db, upstream):
     sid = keyed.ensure_source("openai_api")
     alice, bob = quick_user("alice@core.test"), quick_user("bob@core.test")

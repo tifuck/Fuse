@@ -20,7 +20,7 @@ import httpx
 from ..providers.spec import CATALOG_TTL  # per-key catalogs (presets with per_key)
 from .. import accounts, context_meter as ctxmod, db
 from ..crypto import encrypt
-from ..providers import creds, model_prefs, registry
+from ..providers import catalogs, creds, model_prefs, registry
 from ..proxy import UsageStream
 from . import http_pool
 from .base import ChatResult, map_effort
@@ -37,6 +37,10 @@ BALANCE_TTL = 300.0
 _MESSAGE_KEYS = frozenset({"role", "content", "name", "tool_calls", "tool_call_id"})
 # (source id, credential id) -> (fresh until, public model ids)
 _catalogs: dict[tuple[int, int], tuple[float, list[str]]] = {}
+# type id -> {model id: window} from its catalogs, kept in the catalog row's
+# detail: the meter's learned windows are in memory for 6 hours only, so a
+# restart or an expiry left every model on the 128k default until a refetch.
+_windows: dict[str, dict[str, int]] = {}
 
 
 def preset(type_id: str):
@@ -51,7 +55,30 @@ def ensure_source(type_id: str) -> int:
     return _ensure_typed_source(type_id, preset(type_id).label, {})
 
 
+def _saved_windows(type_id: str) -> dict[str, int]:
+    """This provider's stored catalog windows, read from the DB once."""
+    if type_id not in _windows:
+        try:
+            row = db.fetchone("SELECT id FROM sources WHERE type=? ORDER BY id LIMIT 1", (type_id,))
+            stored = catalogs.load_detail(int(row["id"])) if row else None
+        except Exception:
+            return {}  # not remembered: the next lookup reads again
+        windows = (stored[1].get("windows") if stored else None) or {}
+        _windows[type_id] = {str(k): v for k, v in windows.items() if isinstance(v, int) and v > 0}
+    return _windows[type_id]
+
+
+def saved_window(type_id: str, model: str) -> int | None:
+    """The window this provider's catalog last gave the model (public or
+    upstream id), or None. window_for's fallback once the meter forgot it."""
+    if not preset(type_id):
+        return None
+    return _saved_windows(type_id).get(model)
+
+
 def clear_catalogs(source_id: int | None = None) -> None:
+    if source_id is None:
+        _windows.clear()
     for key in [k for k in _catalogs if source_id is None or k[0] == source_id]:
         _catalogs.pop(key, None)
 
@@ -158,6 +185,9 @@ def parse_catalog(p, data) -> list[str]:
         if context:
             ctxmod.remember_window(p.id, name, context)
             ctxmod.remember_window(p.id, mid, context)
+            window = ctxmod.cached_window(p.id, mid)
+            if window:
+                _saved_windows(p.id).update({name: window, mid: window})
         if name not in names:
             names.append(name)
     return names
@@ -272,6 +302,7 @@ class KeyedSource(OpenAICompatSource):
                 return list(stored["models"])
             if names is not None:
                 self.catalog_meta = {"etag": meta.get("etag"), "last_modified": meta.get("last_modified")}
+                self._store_windows()
                 return names
             if meta.get("status") not in (401, 403):
                 break  # an outage, not this key: the next key would fail the same way
@@ -295,8 +326,18 @@ class KeyedSource(OpenAICompatSource):
             names, ttl = (hit[1] if hit else []), FAILED_TTL
         else:
             ttl = CATALOG_TTL
+            self._store_windows()
         _catalogs[key] = (time.time() + ttl, names)
         return list(names)
+
+    def _store_windows(self) -> None:
+        windows = _saved_windows(self.type_id)
+        if not windows:
+            return
+        try:
+            catalogs.save_detail(self.source_id, self.type_id, {"windows": windows}, time.time())
+        except Exception:
+            logger.warning("Could not store catalog windows for %s source id=%s", self.type_id, self.source_id)
 
     def cached_models(self, user_id: int | None) -> list[str]:
         """This user's per-key catalog as last read, without a fetch."""

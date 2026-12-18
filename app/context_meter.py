@@ -261,6 +261,11 @@ def window_for(
         cached = cached_window(kind, mid)
         if cached:
             return cached
+        from .sources.keyed import saved_window
+
+        saved = saved_window(kind, mid)
+        if saved:
+            return _clamp_window(saved, cfg.default_window)
     elif learned := learned_window(mid):
         # Unknown backend: a window learned from whichever source served this
         # exact model name beats the generic default.
