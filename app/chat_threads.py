@@ -1288,7 +1288,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             chat_history.for_model(replay, new_model), model=new_model,
             override=state.get("window_override") or (
                 previous.get("limit")
-                if context_meter.type_id_for_model(new_model) is None and previous.get("model") == new_model
+                if context_meter.source_type_for_model(new_model) is None and previous.get("model") == new_model
                 else None
             ), prior=previous,
         )

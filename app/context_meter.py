@@ -7,6 +7,7 @@ change. Compaction (checkpoints, projection, strategies) lives in
 """
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import threading
@@ -50,6 +51,12 @@ KNOWN_WINDOWS = {
     "glm-5-2-1m": 1_000_000,
     "glm-5-turbo": 1_000_000,
     "glm-4.7": 200_000,
+    # docs.z.ai model pages; the glm- prefix below says 1M.
+    "glm-5.1": 200_000,
+    "glm-5": 200_000,
+    "glm-4.6": 200_000,
+    "glm-4.5": 128_000,
+    "glm-4.5-air": 128_000,
     "k3.1-pro": 262_144,
     "k3.1-pro-highspeed": 262_144,
     "k3": 262_144,
@@ -65,6 +72,7 @@ KNOWN_WINDOWS = {
 }
 
 TYPE_WINDOWS = {s.id: s.context_window for s in registry.specs() if s.context_window}
+_KEYED_PREFIXES = {s.keyed.public_prefix: s.id for s in registry.specs() if s.keyed}
 
 PREFIX_WINDOWS = (
     ("grok-", 500_000),
@@ -116,7 +124,7 @@ def config() -> CompactionConfig:
     if strategy not in STRATEGIES or strategy == "rolling":
         strategy = "summarize"
     return CompactionConfig(
-        default_window=_clamp_window(settings.context_default_window, 128_000),
+        default_window=_clamp_window(settings.context_default_window, MIN_WINDOW),
         warn_ratio=warn,
         auto_ratio=auto,
         auto=bool(settings.context_auto_compact),
@@ -186,11 +194,72 @@ def cached_window(type_id: str, model: str) -> int | None:
     return window
 
 
+# type id -> {model: window} as that provider's catalogs last stated them,
+# kept in the detail of its sources' provider_catalogs rows. The learned
+# windows above live in memory for a catalog TTL only, so a restart or an
+# expiry left every model on a guess until its catalog was fetched again.
+_STORED: dict[str, dict[str, int]] = {}
+
+
+def _stored(type_id: str) -> dict[str, int]:
+    if type_id not in _STORED:
+        from . import db
+        from .providers import catalogs
+
+        try:
+            ids = [int(r["id"]) for r in db.fetchall("SELECT id FROM sources WHERE type=?", (type_id,))]
+            details = [catalogs.load_detail(sid) for sid in ids]
+        except Exception:
+            return {}  # not remembered: the next lookup reads again
+        windows: dict[str, int] = {}
+        for detail in details:
+            saved = (detail[1].get("windows") if detail else None) or {}
+            for model, window in saved.items() if isinstance(saved, dict) else ():
+                if isinstance(window, int) and window >= MIN_WINDOW:
+                    windows[str(model)] = min(window, windows.get(str(model), window))
+        _STORED[type_id] = windows
+    return _STORED[type_id]
+
+
+def stored_window(type_id: str, model: str) -> int | None:
+    return _stored(type_id).get(str(model))
+
+
+def store_windows(type_id: str, windows: dict, source_id: int | None = None) -> None:
+    """Keep a catalog's windows (model -> tokens) past a restart and the
+    learned cache's expiry; window_for falls back to them. Saved beside the
+    source's catalog row (the type's first source when none is given).
+
+    shortcut: one window set per type; two sources of one type stating
+    different windows for a name keep the last. Store per source if a type
+    ever needs that."""
+    clean = {str(m): w for m, t in windows.items() if (w := _clamp_window(t, 0)) >= MIN_WINDOW}
+    stored = _stored(type_id)
+    if not clean or all(stored.get(m) == w for m, w in clean.items()):
+        return
+    stored.update(clean)
+    from . import db
+    from .providers import catalogs
+
+    try:
+        if source_id is None:
+            row = db.fetchone("SELECT id FROM sources WHERE type=? ORDER BY id LIMIT 1", (type_id,))
+            source_id = row["id"] if row else None
+        if source_id is not None:
+            catalogs.save_detail(int(source_id), type_id, {"windows": stored}, time.time())
+    except Exception:
+        pass  # the learned cache serves; the next fetch stores them
+
+
+def forget_stored() -> None:
+    _STORED.clear()
+
+
 def learned_window(model: str) -> int | None:
     """Most recently learned window for a model id with no known source type.
 
     A fresh thread on a local/generic model id (e.g. a llama.cpp name) has no
-    type prefix to resolve a window from, so its view would show the 128k
+    type prefix to resolve a window from, so its view would show the configured
     default until the first run persists a meter. If some source already
     served this exact model name and reported its window, use that.
     """
@@ -214,9 +283,10 @@ def source_type_for_model(model: str, prior: dict | None = None) -> str | None:
     """A resolved backend beats name-prefix guesses (e.g. Ollama gpt-oss)."""
     if (prior or {}).get("model") == model:
         kind = (prior or {}).get("source_type") or ((prior or {}).get("calibration") or {}).get("type_id")
-        if kind in TYPE_WINDOWS:
+        if isinstance(kind, str) and registry.get(kind):
             return kind
-    return type_id_for_model(model)
+    prefix, sep, _ = (model or "").strip().partition("/")
+    return _KEYED_PREFIXES.get(prefix + sep) or type_id_for_model(model)
 
 def _cached_openrouter_catalog() -> dict | None:
     try:
@@ -228,6 +298,21 @@ def _cached_openrouter_catalog() -> dict | None:
     except Exception:
         return None
 
+# Pools whose own catalog (or seeded table) knows each model's window: module.model_window.
+_PROVIDER_WINDOWS = {"kimi": "kimi", "cursor": "cursor", "chatgpt": "chatgpt_catalog",
+                     "antigravity": "antigravity", "claude": "claude"}
+
+
+def _provider_window(kind: str, mid: str) -> int | None:
+    module = _PROVIDER_WINDOWS.get(kind)
+    if not module:
+        return None
+    try:
+        return importlib.import_module(f"app.sources.{module}").model_window(mid)
+    except Exception:
+        return None
+
+
 def window_for(
     model: str,
     type_id: str | None = None,
@@ -235,11 +320,16 @@ def window_for(
     catalog: dict | None = None,
     override: int | None = None,
 ) -> int:
+    """Compaction always needs a budget, even if no limit is published."""
     if override:
         return _clamp_window(override, config().default_window)
+    return model_window(model, type_id, catalog=catalog) or config().default_window
+
+
+def model_window(model: str, type_id: str | None = None, *, catalog: dict | None = None) -> int | None:
+    """The model limit for display and export, without the compaction fallback."""
     mid = (model or "").strip()
-    cfg = config()
-    kind = type_id or type_id_for_model(mid)
+    kind = type_id or source_type_for_model(mid)
     if catalog is None and (kind == "openrouter" or mid.startswith("openrouter/")):
         catalog = _cached_openrouter_catalog()
     if catalog is None and kind == "nanogpt":
@@ -256,61 +346,29 @@ def window_for(
             for key in ("context_length", "context_window", "max_context"):
                 got = _positive_int(rec.get(key))
                 if got:
-                    return _clamp_window(got, cfg.default_window)
+                    return _clamp_window(got, MIN_WINDOW)
     if kind:
-        cached = cached_window(kind, mid)
+        # The provider's own catalog first: the runtime remembers each run's
+        # window, so a guess made before that catalog loaded must not stand in for it.
+        got = _provider_window(kind, mid)
+        if got:
+            return _clamp_window(got, MIN_WINDOW)
+        cached = cached_window(kind, mid) or stored_window(kind, mid)
         if cached:
             return cached
     elif learned := learned_window(mid):
         # Unknown backend: a window learned from whichever source served this
         # exact model name beats the generic default.
         return learned
-    # Local / generic OpenAI-compat backends must not inherit pool prefixes
-    # (gpt-oss on Ollama is not GPT-5.6).
-    if kind in ("llama", "ollama", "openai", "endpoint"):
-        return TYPE_WINDOWS.get(kind, cfg.default_window)
-    if kind == "kimi":
-        try:
-            from .sources.kimi import model_window
-
-            got = model_window(mid)
-            if got:
-                return _clamp_window(got, cfg.default_window)
-        except Exception:
-            pass
-    if kind == "cursor":
-        try:
-            from .sources.cursor import model_window as cursor_window
-
-            got = cursor_window(mid)
-            if got:
-                return _clamp_window(got, cfg.default_window)
-        except Exception:
-            pass
-    if kind == "chatgpt":
-        from .sources.chatgpt_catalog import model_window as chatgpt_window
-
-        got = chatgpt_window(mid)
-        if got:
-            return _clamp_window(got, cfg.default_window)
-    if kind == "antigravity":
-        try:
-            from .sources.antigravity import model_window as agy_window
-
-            got = agy_window(mid)
-            if got:
-                return _clamp_window(got, cfg.default_window)
-        except Exception:
-            pass
-    if kind == "claude":
-        try:
-            from .sources.claude import model_window as claude_window
-
-            got = claude_window(mid)
-            if got:
-                return _clamp_window(got, cfg.default_window)
-        except Exception:
-            pass
+    # Hosts with their own limits must not inherit a pool's prefix guesses.
+    if kind in ("openai", "ollama", "openrouter", "explabs", "nanogpt", "refuseless"):
+        return None
+    if kind in ("llama", "endpoint"):
+        return TYPE_WINDOWS[kind]
+    spec = registry.get(kind) if kind else None
+    if spec and spec.keyed:
+        # An API snapshot can have a different limit from the subscription model.
+        return spec.keyed.documented_window(mid) or KNOWN_WINDOWS.get(spec.keyed.upstream(mid))
     if mid in KNOWN_WINDOWS:
         return KNOWN_WINDOWS[mid]
     probe = mid[6:] if mid.startswith("devin/") else mid
@@ -322,30 +380,20 @@ def window_for(
             canon = canonical_upstream(mid)
             if canon:
                 candidates.append(canon)
+                # Devin dashes the version (gpt-5-4-mini); the tables are dotted.
+                dotted = re.sub(r"(?<=\d)-(?=\d)", ".", canon)
+                if dotted != canon:
+                    candidates.insert(0, dotted)
         except Exception:
             pass
     for candidate in candidates:
         if candidate and candidate in KNOWN_WINDOWS:
             return KNOWN_WINDOWS[candidate]
-    if mid.startswith("openrouter/"):
-        upstream = mid[len("openrouter/") :]
-        if catalog:
-            rec = (catalog.get("by_id") or {}).get(upstream)
-            got = _positive_int((rec or {}).get("context_length"))
-            if got:
-                return _clamp_window(got, cfg.default_window)
-    if kind in ("explabs", "nanogpt", "refuseless"):
-        # Never inherit a pool's window from the prefix heuristics below (an
-        # explabs model named glm-… or grok-… is not that pool's model); the
-        # remembered catalog window above already carried the real value.
-        return TYPE_WINDOWS[kind]
     for candidate in candidates:
         for prefix, tokens in PREFIX_WINDOWS:
             if candidate.startswith(prefix):
                 return tokens
-    if kind and kind in TYPE_WINDOWS:
-        return TYPE_WINDOWS[kind]
-    return cfg.default_window
+    return TYPE_WINDOWS.get(kind) if kind else None
 
 def _catalog_record(model: str, catalog: dict) -> dict | None:
     by_id = catalog.get("by_id") if isinstance(catalog, dict) else None

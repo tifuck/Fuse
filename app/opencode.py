@@ -60,20 +60,16 @@ def _entries(user_id: int, groups: list[dict], openrouter_catalog: dict | None, 
              explabs_catalog: dict | None) -> list[dict]:
     entries: list[dict] = []
     seen: set[str] = set()
-    # Other groups get the OpenRouter catalog for names once its group is listed.
-    after_openrouter = False
     for group in groups:
         if not group.get("models"):
             continue
-        if group["type"] == "openrouter":
-            after_openrouter = True
         if group["type"] == "explabs" and not explabs:
             continue
         catalog = (
             explabs_catalog if group["type"] == "explabs"
             else nanogpt_mod.cached_catalog() if group["type"] == "nanogpt"
             else refuseless_mod.cached_catalog() if group["type"] == "refuseless"
-            else openrouter_catalog if after_openrouter else None
+            else openrouter_catalog if group["type"] == "openrouter" else None
         )
         for model in group["models"]:
             mid = model
@@ -101,16 +97,15 @@ def _entries(user_id: int, groups: list[dict], openrouter_catalog: dict | None, 
                 efforts = record.get("reasoning_efforts") or []
                 config["reasoning"] = bool(efforts) or any(p in parameters for p in ("reasoning", "reasoning_effort"))
                 config["variants"] = {effort: {"reasoningEffort": effort} for effort in efforts}
-                window = ctxmod.window_for(mid, "explabs", catalog=catalog)
+            spec = registry.get(group["type"])
+            if group["type"] in ("explabs", "nanogpt", "refuseless", "openrouter") or (spec and spec.keyed):
+                window = ctxmod.model_window(mid, group["type"], catalog=catalog)
                 if window:
                     config["limit"] = {"context": window}
-            if group["type"] == "nanogpt":
-                config["limit"] = {"context": ctxmod.window_for(mid, "nanogpt", catalog=catalog)}
             if group["type"] == "refuseless":
                 record = refuseless_mod.catalog_record(mid) or {}
-                config["limit"] = {"context": ctxmod.window_for(mid, "refuseless", catalog=catalog)}
                 if record.get("max_output_tokens"):
-                    config["limit"]["output"] = record["max_output_tokens"]
+                    config.setdefault("limit", {})["output"] = record["max_output_tokens"]
             if image is not None:
                 config["modalities"] = {"input": ["text", "image"] if image else ["text"], "output": ["text"]}
             entries.append(

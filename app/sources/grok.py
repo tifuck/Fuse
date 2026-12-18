@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from ..providers import creds
-from .. import accounts, db, file_images, provider_errors
+from .. import accounts, context_meter, db, file_images, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
@@ -463,7 +463,14 @@ def _remember_models(names: list[str]) -> list[str]:
 
 def _catalog_ids(payload) -> list[str]:
     data = payload.get("data") if isinstance(payload, dict) else None
-    return [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] if isinstance(data, list) else []
+    ids = [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] if isinstance(data, list) else []
+    # xAI's /v1/models states each model's context_length.
+    windows = {m["id"]: m["context_length"] for m in data if isinstance(m, dict) and m.get("id") in ids
+               and m.get("context_length")} if ids else {}
+    for mid, window in windows.items():
+        context_meter.remember_window("grok", mid, window)
+    context_meter.store_windows("grok", windows)
+    return ids
 
 
 async def fetch_catalog(token: str) -> list[str]:

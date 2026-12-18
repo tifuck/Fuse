@@ -9,6 +9,7 @@ keys first, then site keys.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -136,9 +137,36 @@ def catalog_url(p, region: str = "") -> str:
     return p.catalog if p.catalog.startswith("https://") else p.base(region).rstrip("/") + p.catalog
 
 
-def parse_catalog(p, data) -> list[str]:
+def catalog_window(item: dict) -> int | None:
+    """The context window a catalog row states, under its provider's field:
+    OpenCode limit.context, Anthropic max_input_tokens, DeepSeek and Groq
+    context_window, Mistral max_context_length, DeepInfra metadata, the
+    Hugging Face router per host, others context_length; in the windows
+    lists, Gemini inputTokenLimit, Cerebras limits, Fireworks contextLength."""
+    limit = item.get("limit") if isinstance(item.get("limit"), dict) else {}
+    limits = item.get("limits") if isinstance(item.get("limits"), dict) else {}
+    meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+    # The router may send a request to any listed host: the smallest fits them all.
+    providers = item.get("providers") if isinstance(item.get("providers"), list) else []
+    hosts = [h.get("context_length") for h in providers if isinstance(h, dict)]
+    hosts = [n for n in hosts if isinstance(n, (int, float)) and n >= ctxmod.MIN_WINDOW]
+    value = (limit.get("context") or item.get("context_length") or item.get("max_input_tokens")
+             or item.get("context_window") or item.get("max_context_length") or meta.get("context_length")
+             or min(hosts, default=None) or item.get("inputTokenLimit") or limits.get("max_context_length")
+             or item.get("contextLength"))
+    if value is None:
+        return None
+    try:
+        window = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return window if window >= ctxmod.MIN_WINDOW else None
+
+
+def parse_catalog(p, data, *, missing: set[str] | None = None) -> list[str]:
     items = data.get("data") if isinstance(data, dict) else data
     names: list[str] = []
+    windows: dict[str, int] = {}
     for item in items if isinstance(items, list) else []:
         mid = item.get("id") if isinstance(item, dict) else None
         if not isinstance(mid, str) or not mid.strip():
@@ -151,15 +179,16 @@ def parse_catalog(p, data) -> list[str]:
         if p.types and item.get("type") not in p.types:
             continue
         name = p.public_prefix + mid
-        # OpenCode's catalogs give each model's window as limit.context.
-        # OpenAI-style catalogs (Lyber) give it as context_length.
-        limit = item.get("limit") if isinstance(item.get("limit"), dict) else {}
-        context = limit.get("context") or item.get("context_length")
+        context = catalog_window(item)
         if context:
             ctxmod.remember_window(p.id, name, context)
             ctxmod.remember_window(p.id, mid, context)
+            windows.update({name: context, mid: context})
+        elif missing is not None:
+            missing.add(mid)
         if name not in names:
             names.append(name)
+    ctxmod.store_windows(p.id, windows)
     return names
 
 
@@ -171,9 +200,10 @@ async def fetch_models(p, key: str, region: str = "", *, etag: str | None = None
     conditional: a 304 returns NOT_MODIFIED. meta (when given) receives the
     validators of a 200 answer and its HTTP status."""
     headers = auth_headers(p, key)
-    if etag:
+    # A validator for the ID list says nothing about the separate limits list.
+    if etag and not p.windows:
         headers["If-None-Match"] = etag
-    if last_modified:
+    if last_modified and not p.windows:
         headers["If-Modified-Since"] = last_modified
     try:
         async with httpx.AsyncClient(timeout=30) as client:
@@ -186,12 +216,55 @@ async def fetch_models(p, key: str, region: str = "", *, etag: str | None = None
             return NOT_MODIFIED
         if r.status_code != 200:
             return None
-        names = parse_catalog(p, r.json())
+        missing = set() if p.windows else None
+        names = parse_catalog(p, r.json(), missing=missing)
         if meta is not None:
             meta.update(etag=r.headers.get("etag"), last_modified=r.headers.get("last-modified"))
-        return names
     except (httpx.HTTPError, ValueError):
         return None
+    if missing:
+        await _learn_listed_windows(p, key, missing)
+    return names
+
+
+async def _learn_listed_windows(p, key: str, missing: set[str]) -> None:
+    """Enrich only callable IDs. A metadata outage must not hide any models."""
+    headers = {}
+    if p.windows_key == "Authorization":
+        headers = auth_headers(p, key)
+    elif p.windows_key:
+        headers[p.windows_key] = key
+    found: dict[str, int] = {}
+    url = httpx.URL(p.windows)
+    seen = set()
+    try:
+        async with asyncio.timeout(10), httpx.AsyncClient() as client:
+            while missing and len(seen) < 10:
+                r = await client.get(url, headers=headers)
+                if r.status_code != 200:
+                    break
+                data = r.json()
+                items = (data.get("models") or data.get("data")) if isinstance(data, dict) else None
+                if not isinstance(items, list):
+                    break
+                for item in items:
+                    mid = (item.get("id") or item.get("name")) if isinstance(item, dict) else None
+                    if not isinstance(mid, str):
+                        continue
+                    mid = mid.removeprefix(p.id_strip)
+                    if mid in missing and (window := catalog_window(item)):
+                        found.update({p.public_prefix + mid: window, mid: window})
+                        missing.remove(mid)
+                token = data.get("nextPageToken")
+                if not isinstance(token, str) or not token or token in seen:
+                    break
+                seen.add(token)
+                url = url.copy_set_param("pageToken", token)
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        pass
+    for model, window in found.items():
+        ctxmod.remember_window(p.id, model, window)
+    ctxmod.store_windows(p.id, found)
 
 
 # fetch_models' answer to a conditional request the provider says is unchanged.

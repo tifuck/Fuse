@@ -8,7 +8,7 @@ import time
 from typing import Callable
 
 from ..providers.spec import CATALOG_TTL, catalog_forced
-from .. import db
+from .. import context_meter, db
 from ..config import settings
 from ..providers import registry
 from ..providers.access import Access
@@ -502,6 +502,7 @@ def invalidate_model_cache(source_type: str | None = None) -> None:
         ollama_mod._own_tags.clear()
         ollama_access.forget()
         keyed_mod.clear_catalogs()
+        context_meter.forget_stored()
         _forget_stored(None)
         return
     sids = [s.source_id for s in all_enabled() if s.type_id == source_type]

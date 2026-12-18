@@ -191,7 +191,7 @@ export function createContext(ctx) {
 
     function modelWindow() {
     const model = currentModel();
-    return (model && model.contextWindow) || Number(S.compactCfg.default_window) || 128000;
+    return (model && model.contextWindow) || Number(S.compactCfg.default_window) || 0;
   }
 
     function localOccupancy() {

@@ -314,7 +314,7 @@ def _model_rows(type_id: str, names: list[str], catalog: dict | None = None) -> 
                 else openrouter_mod.upstream_id(name) if type_id == "openrouter" else name
             ),
             "name": _model_display_name(name, type_id, catalog),
-            "context_window": ctxmod.window_for(name, type_id, catalog=catalog),
+            "context_window": ctxmod.model_window(name, type_id, catalog=catalog),
         }
         for name in names
     ]
@@ -363,7 +363,7 @@ def _family_catalog(type_id: str, openrouter_catalog: dict | None, explabs_catal
         return nanogpt_mod.cached_catalog()
     if type_id == "refuseless":
         return refuseless_mod.cached_catalog()
-    return openrouter_catalog
+    return openrouter_catalog if type_id == "openrouter" else None
 
 
 def _openrouter_locked_models(catalog: dict) -> list[str]:

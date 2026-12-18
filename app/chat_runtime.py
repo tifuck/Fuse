@@ -1701,11 +1701,12 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         from .sources.explabs import cached_catalog
 
                         catalog = await asyncio.to_thread(cached_catalog, user["id"])
-                    resolved_window = context_meter.window_for(upstream or model, src_type, catalog=catalog)
-                # These sources learn their real windows from the server; a
-                # guess stored here would stand in for it.
-                if not window_override and src_type not in ("explabs", "llama", "ollama", "endpoint"):
-                    context_meter.remember_window(src_type, model, resolved_window)
+                    resolved_window = context_meter.model_window(upstream or model, src_type, catalog=catalog)
+                    # A route alias can inherit the upstream limit, never the fallback budget.
+                    if (resolved_window and not window_override and upstream and upstream != model
+                            and src_type not in ("explabs", "llama", "ollama", "openai", "endpoint")):
+                        context_meter.remember_window(src_type, model, resolved_window)
+                    resolved_window = resolved_window or context_meter.config().default_window
                 msg = api._error_message(result.body) if result.status != 200 else ""
                 if result.status != 400:
                     break

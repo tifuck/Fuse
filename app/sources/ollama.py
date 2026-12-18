@@ -395,6 +395,7 @@ class OllamaSource:
                 raise ValueError("ollama catalog returned no models")
 
             slots = asyncio.Semaphore(8)
+            windows: dict[str, int] = {}
 
             async def capability(name):
                 try:
@@ -417,10 +418,12 @@ class OllamaSource:
                         ctx = next((v for k, v in info.items() if k.endswith(".context_length")), 0) or params.get("num_ctx", 0)
                         if ctx:
                             context_meter.remember_window(self.type_id, name, ctx, source_id=self.source_id)
+                            windows[name] = ctx
                 except (httpx.HTTPError, ValueError):
                     pass
 
             await asyncio.gather(*(capability(name) for name in names))
+            context_meter.store_windows(self.type_id, windows, self.source_id)
         cache[cache_key] = (time.time(), names)
         return names
 
