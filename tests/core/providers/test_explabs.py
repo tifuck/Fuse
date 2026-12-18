@@ -317,3 +317,17 @@ def test_provider_pins_survive_removing_the_key_and_linking_one_again(lab, upstr
 
     _add(sid, a, "xl-key-new")
     assert explabs.provider_pins(a) == {"alpha": ["p1"]}
+
+
+def test_a_window_survives_metadata_without_one_and_a_restart(lab, upstream, monkeypatch):
+    from app import context_meter
+
+    sid, a, _b = lab
+    upstream.on("GET", "/v1/models", httpx.Response(200, json={"data": [{"id": "alpha", "context_length": 131072}]}))
+    upstream.on("GET", "/api/models", httpx.Response(200, json={"models": [{"model": {"slug": "alpha"}}]}))
+    _add(sid, a, "xl-key-a")
+    assert explabs.cached_catalog(a)["by_id"]["alpha"]["context_length"] == 131072
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    monkeypatch.setattr(context_meter, "_STORED", {})
+    assert context_meter.window_for("explabs/alpha", "explabs") == 131072

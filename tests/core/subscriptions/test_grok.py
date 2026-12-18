@@ -331,3 +331,17 @@ def test_usage_from_a_request_in_flight_at_the_last_reading_never_holds_the_acco
 def test_expired_account_without_refresh_token_is_not_due(fresh_db):
     cid = account("grok", user(), {"access_token": "test-access", "expires_at": iso(-60)})
     assert not run(grok.refresh_due([row(cid)]))
+
+
+def test_the_catalogs_context_length_is_each_models_window_after_a_restart(fresh_db, monkeypatch):
+    from app import context_meter
+
+    grok.ensure_grok_source()
+    monkeypatch.setattr(grok, "_models_cache", None)
+    with http(lambda request: httpx.Response(200, json={"data": [{"id": "grok-4.3", "context_length": 1000000}]}), monkeypatch):
+        run(grok.fetch_catalog("at"))
+    assert context_meter.window_for("grok-4.3", "grok") == 1_000_000
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    monkeypatch.setattr(context_meter, "_STORED", {})
+    assert context_meter.window_for("grok-4.3", "grok") == 1_000_000  # not the grok- prefix's 500k

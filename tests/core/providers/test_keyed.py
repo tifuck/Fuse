@@ -186,7 +186,7 @@ def test_catalog_windows_outlive_a_restart_and_the_meter_cache(fresh_db, upstrea
 
     # A restart (or the meter's 6-hour expiry) forgets every learned window.
     monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
-    monkeypatch.setattr(keyed, "_windows", {})
+    monkeypatch.setattr(context_meter, "_STORED", {})
     assert context_meter.window_for("opencode-go/kimi-k3.1-pro", "opencode_go") == 1_048_576
     assert context_meter.window_for("kimi-k3.1-pro", "opencode_go") == 1_048_576
 

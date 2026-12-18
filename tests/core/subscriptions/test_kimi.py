@@ -212,3 +212,13 @@ def test_a_streamed_usage_frame_counts_reasoning_inside_completion(fresh_db, mon
     usage = result.stream.usage
     # Kimi folds reasoning into completion_tokens (no total_tokens to say so).
     assert (usage["output_tokens"], usage["reasoning_tokens"], usage["total_tokens"]) == (30, 20, 40)
+
+
+def test_a_remembered_guess_never_beats_kimis_own_window(monkeypatch):
+    from app import context_meter
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    mid = next(m for m in kimi.KIMI_MODELS if (kimi.model_window(m) or 128_000) != 128_000)
+    # A run before the catalog loaded stored the default for this model.
+    context_meter.remember_window("kimi", mid, 128_000)
+    assert context_meter.window_for(mid, "kimi") == kimi.model_window(mid)

@@ -54,6 +54,7 @@ def _remember_windows(catalog: dict) -> None:
     (cold process, meter recompute) does not fall back to the type default."""
     from .. import context_meter as ctxmod
 
+    windows: dict[str, int] = {}
     for mid, rec in (catalog.get("by_id") or {}).items():
         window = rec.get("context_length")
         if isinstance(window, int) and not isinstance(window, bool) and window > 0:
@@ -61,6 +62,8 @@ def _remember_windows(catalog: dict) -> None:
             # either form depending on where the recompute happens.
             ctxmod.remember_window("explabs", public_id(mid), window)
             ctxmod.remember_window("explabs", mid, window)
+            windows.update({public_id(mid): window, mid: window})
+    ctxmod.store_windows("explabs", windows)
 
 
 def upstream_id(model: str) -> str:
@@ -171,7 +174,7 @@ async def _fetch(key: str) -> dict:
                             if rec is None:
                                 continue
                             rec["name"] = entry.get("display_name") or mid
-                            rec["context_length"] = entry.get("context_window")
+                            rec["context_length"] = entry.get("context_window") or rec.get("context_length")
                             rec["supported_parameters"] = entry.get("supported_params") or {}
                             inputs = entry.get("input_modalities")
                             if isinstance(inputs, list):

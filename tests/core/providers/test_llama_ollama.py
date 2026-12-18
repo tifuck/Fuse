@@ -296,3 +296,15 @@ def test_an_openai_compatible_server_teaches_its_models_windows(fresh_db, upstre
     assert asyncio.run(src.models()) == ["qwen4-35b", "plain"]
     assert context_meter.window_for("qwen4-35b", "openai") == 262144
     assert context_meter.window_for("plain", "openai") == 128_000
+
+
+def test_ollama_windows_outlive_a_restart(olla, upstream, monkeypatch):
+    src, _cid = olla
+    upstream.on("GET", "/api/tags", httpx.Response(200, json={"models": [{"name": "a"}]}))
+    upstream.on("POST", "/api/show", httpx.Response(200, json={"capabilities": ["completion"],
+                                                              "model_info": {"x.context_length": 32768}}))
+    assert asyncio.run(src._tags()) == ["a"]
+
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    monkeypatch.setattr(context_meter, "_STORED", {})
+    assert context_meter.window_for("a", "ollama") == 32768

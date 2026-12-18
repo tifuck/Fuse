@@ -201,3 +201,11 @@ def test_chats_start_one_background_quota_refresh_and_never_wait_for_it(fresh_db
         results = run(asyncio.wait_for(two_chats(), 5))
     assert [r.status for r in results] == [200, 200]
     assert started == [1]  # the second chat found the first refresh still in flight
+
+
+def test_older_glm_models_keep_their_documented_windows():
+    from app import context_meter
+
+    assert [context_meter.window_for(m, "zai") for m in ("glm-5.1", "glm-5", "glm-4.6", "glm-4.5")] == [
+        200_000, 200_000, 200_000, 128_000]
+    assert context_meter.window_for("glm-5.3", "zai") == 1_000_000
