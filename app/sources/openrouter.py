@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
@@ -164,7 +164,7 @@ def _empty_catalog() -> dict:
 async def fetch_catalog(*, force: bool = False) -> dict:
     global _catalog, _catalog_available
     now = time.time()
-    if not force and _catalog and now - _catalog[0] < CATALOG_TTL:
+    if not (force or catalog_forced.get()) and _catalog and now - _catalog[0] < CATALOG_TTL:
         return _catalog[1]
     catalog = _empty_catalog()
     try:

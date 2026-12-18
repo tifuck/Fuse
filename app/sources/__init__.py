@@ -7,7 +7,7 @@ import logging
 import time
 from typing import Callable
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import db
 from ..config import settings
 from ..providers import registry
@@ -952,18 +952,28 @@ async def refresh_due_catalogs(*, boot: bool = False) -> None:
         await asyncio.gather(*(asyncio.shield(t) for t in tasks), return_exceptions=True)
 
 
-def refresh_catalog_now(type_id: str) -> None:
-    """A first key for this provider: fetch its catalog now, in the background."""
+def refresh_catalog_now(type_id: str | None = None) -> None:
+    """Fetch this provider's shared catalog now (a first key for it), or every
+    provider's (an admin's refresh), in the background. Per-key lists read
+    again on their next use."""
     from ..providers import catalogs
 
     for s in all_enabled():
-        if s.type_id != type_id or not _can_fetch(s, registry.get(type_id)):
+        if type_id not in (None, s.type_id):
+            continue
+        keyed_mod.clear_catalogs(s.source_id)
+        if not _can_fetch(s, registry.get(s.type_id)):
             continue
         try:
             catalogs.mark_due(s.source_id)
         except Exception:
             pass
-        _schedule_model_refresh(s, None)
+        # The task copies this context: its fetch skips the source's own cache.
+        forced = catalog_forced.set(True)
+        try:
+            _schedule_model_refresh(s, None)
+        finally:
+            catalog_forced.reset(forced)
 
 
 async def stop_pools() -> None:

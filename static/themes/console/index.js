@@ -264,6 +264,7 @@ export function createConsoleTheme(runtime) {
     get consoleCommandHtml() { return theme.consoleCommandHtml; },
     get consoleFold() { return theme.consoleFold; },
     get consoleStatusHtml() { return theme.consoleStatusHtml; },
+    get consoleFileStatHtml() { return theme.consoleFileStatHtml; },
     get consoleTruncationNote() { return theme.consoleTruncationNote; },
     get consoleVerb() { return theme.consoleVerb; },
     get displayCommand() { return theme.displayCommand; },

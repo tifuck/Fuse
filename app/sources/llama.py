@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import accounts
 from ..proxy import openai_chat
 from . import http_pool
@@ -61,7 +61,7 @@ class LlamaSource(OpenAICompatSource):
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
         hit = _models_cache.get(self.source_id)
-        if hit and time.time() - hit[0] < _MODELS_TTL:
+        if hit and not catalog_forced.get() and time.time() - hit[0] < _MODELS_TTL:
             return list(hit[1])
         default = str(self.cfg.get("model") or "").strip()
         client = http_pool.client(8, verify=self._verify())

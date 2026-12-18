@@ -31,7 +31,14 @@
 {% endif %}
 
 <section class="panel" id="providers">
-  <h2>All sources</h2>
+  <div class="account-head">
+    <h2>All sources</h2>
+    <form method="post" action="/admin/sources/refresh-models" class="head-actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn ghost sm" type="submit">Refresh model lists</button>
+    </form>
+  </div>
+  <p class="aside">Live model lists refresh on their own every 6 hours.</p>
   <div class="table-wrap">
     <table class="log">
       <thead><tr><th>Provider</th><th>Takes</th><th class="tight">On</th><th class="tight"></th></tr></thead>

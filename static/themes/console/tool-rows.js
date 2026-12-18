@@ -191,15 +191,18 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       if (inner && noteLine) inner += noteLine;
       if (opts.part === "body") return inner;
       const expandable = !verbose && Boolean(fold.full || command);
+      // A finished write or edit is one line, as in Desktop and Tail:
+      // Update(path) +3 −1, Write(path) Created 412 bytes. Its diff opens under it.
+      const stat = !verbose && !running && !failed && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : "";
       const head = deps.toolHeadHtml({
-        ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose), title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
+        ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (stat ? `<span class="chat-console-took chat-console-stat"> ${stat}</span>` : ""), title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
         contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
       // A collapsed row's output (file bodies, long command output) is most of
       // a long reply's DOM: it is drawn when the row opens (fillLazyBody).
       const body = opts.lazy && !hangOpen && !verbose && trace.name !== "run_code" ? lazyBodyHtml(live) : inner;
-      const status = fold.status;
+      const status = stat ? "" : fold.status;
       // Opened, a command reads top to bottom: "$ command", its output, then
       // how it ended. The folded line says the last first. Any other call
       // that words its line differently opened keeps it on top.

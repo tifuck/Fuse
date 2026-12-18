@@ -22,7 +22,7 @@ import time
 
 import httpx
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from ..providers import creds
 from .. import accounts, db
 from ..crypto import DecryptionError, encrypt
@@ -188,6 +188,7 @@ async def fetch_catalog(*, force: bool = False) -> dict:
     An empty live catalog is the catalog; a failed read keeps the last one,
     or the documented lineup before any read has succeeded."""
     global _catalog, _catalog_ok, _catalog_lock
+    force = force or catalog_forced.get()
     if not force and _catalog and time.time() - _catalog[0] < CATALOG_TTL:
         return _catalog[1]
     if _catalog_lock is None:

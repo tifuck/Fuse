@@ -269,6 +269,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   color: color-mix(in srgb, var(--mist) 58%, var(--ink));
 }
 
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-plus { color: var(--diff-add); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-minus { color: var(--diff-del); }
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-console-expanded) .chat-step-label:has(> :is(.chat-console-took, .chat-tool-host)) {
   display: flex;
   align-items: baseline;
@@ -310,6 +313,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A file path gives way from its folders: the file name stays whole. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-val:has(> .chat-console-leaf) { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: bottom; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-dir { flex: 0 1000 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-leaf { flex: 0 0 auto; max-width: calc(100% - 2ch); max-width: round(down, 100% - 2ch, 1ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; position: relative; left: calc(0.05px - mod(100% + 0.05px, 1ch)); }
 
 /* A cut argument's box can end part-way into a character, which leaves a
    blank between its "…" and the ")": the ")" steps back over it. */

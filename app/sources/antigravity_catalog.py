@@ -350,9 +350,10 @@ def _remember_models(rows: list[dict]) -> list[str]:
     return names
 
 
-def catalog_read() -> bool:
-    """Whether a live fetchAvailableModels reply filled the catalog."""
-    return bool(_models_cache and _models_cache[1])
+def catalog_read(max_age: float | None = None) -> bool:
+    """Whether a live fetchAvailableModels reply filled the catalog (at most
+    max_age seconds ago, when given)."""
+    return bool(_models_cache and _models_cache[1] and (max_age is None or time.time() - _models_cache[0] < max_age))
 
 
 def cached_models() -> list[str]:

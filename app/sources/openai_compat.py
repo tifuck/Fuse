@@ -6,7 +6,7 @@ import time
 
 import httpx
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import accounts, db
 from ..proxy import UsageStream, openai_chat
 from . import http_pool
@@ -95,7 +95,7 @@ class OpenAICompatSource:
         if not self.creds:
             return []
         hit = _models_cache.get(self.source_id)
-        if hit and time.time() - hit[0] < _MODELS_TTL:
+        if hit and not catalog_forced.get() and time.time() - hit[0] < _MODELS_TTL:
             return list(hit[1])
         for cred in self._next_creds():
             key = accounts.cred_secret(cred)

@@ -6,7 +6,7 @@ import time
 import uuid
 import httpx
 
-from ..providers.spec import CATALOG_TTL
+from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import accounts, context_meter, db, model_caps
 from ..config import ROOT
 from ..proxy import UpstreamProtocolError, UsageStream, usage_from_obj
@@ -376,7 +376,7 @@ class OllamaSource:
             (_own_tags, (self.source_id, cred["id"])) if cred["donated_by"] is not None else (_tags_cache, self.source_id)
         )
         hit = cache.get(cache_key)
-        if hit and time.time() - hit[0] < _TAGS_TTL:
+        if hit and not catalog_forced.get() and time.time() - hit[0] < _TAGS_TTL:
             return list(hit[1])
         async with httpx.AsyncClient(timeout=20) as client:
             key = accounts.cred_secret(cred)

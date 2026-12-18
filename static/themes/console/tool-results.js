@@ -470,7 +470,8 @@ function consoleTreeCall(trace, live) {
     const p = deps.toolPresentation(trace, live);
     const state = consoleCallState(trace, p);
     const fold = p.running ? null : consoleFold(trace, p, false);
-    const metaHtml = p.running ? "running…" : fold.statusHtml ?? consoleStatusHtml(fold.status);
+    const stat = !p.running && !p.failed && !p.interrupted && ["search_replace", "write_file"].includes(trace.name) ? consoleFileStatHtml(fold.status) : "";
+    const metaHtml = p.running ? "running…" : stat || (fold.statusHtml ?? consoleStatusHtml(fold.status));
     const meta = p.running ? metaHtml : fold.status;
     // A failed call opens to its error once, whole and red, in place of the
     // one on its line, which a narrow screen cuts however short it is.
@@ -511,6 +512,17 @@ function consoleLooseSame(html, text) {
     // An image has no text, but is not empty.
     if (/<img\b/i.test(String(html || ""))) return false;
     return !body || (Boolean(line) && !String(html || "").replace(/<[^>]*>/g, "").trim().includes("\n") && line.includes(body));
+  }
+
+// A finished write or edit's result, short enough for its call's line:
+// "+3 −1", "Created 412 bytes".
+function consoleFileStatHtml(status) {
+    const text = String(status || "");
+    const edit = text.match(/^(?:Added (\d[\d,]*) lines?)?(?:, )?(?:[Rr]emoved (\d[\d,]*) lines?)?$/);
+    if (edit && (edit[1] || edit[2])) {
+      return [edit[1] && `<span class="chat-console-plus">+${edit[1]}</span>`, edit[2] && `<span class="chat-console-minus">−${edit[2]}</span>`].filter(Boolean).join(" ");
+    }
+    return text === "Updated" ? "" : deps.escapeHtml(text);
   }
 
 function consoleStatusHtml(text) {
@@ -658,14 +670,15 @@ function consoleResultLine(trace, presentation) {
       return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
-      const path = deps.compactPath(trace.path || ".", trace, 72);
+      // The row's own line names the file: this says only what happened to it.
       const n = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "").split("\n").length : 0;
-      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"} to ${path}`;
-      // The write receipt says whether the file was created and its size.
+      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"}`;
+      // The write receipt says whether the file was created or replaced, and its size.
       const receipt = typeof trace.output === "string"
-        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote) \S+ \((\d+) bytes\)$/) : null;
-      if (receipt) return `${receipt[1] === "created" ? "Created" : "Wrote"} ${path} (${receipt[2]}\u00a0bytes)`;
-      return path ? `Wrote ${path}` : "Wrote file";
+        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote|overwrote) .+ \((\d+) bytes(?:; was (\d+) bytes)?\)$/) : null;
+      if (!receipt) return "";
+      const verb = { created: "Created", wrote: "Wrote", overwrote: "Overwrote" }[receipt[1]];
+      return `${verb} ${deps.ccBytes(Number(receipt[2]))}${receipt[3] ? ` (was ${deps.ccBytes(Number(receipt[3]))})` : ""}`;
     }
     if (name === "search_replace") {
       const added = Number(trace.added ?? trace.lines_added);
@@ -792,5 +805,5 @@ function consoleResultLine(trace, presentation) {
     return preview && preview !== "still running" ? deps.shortToolText(preview.replace(/^[a-z]+$/, (word) => word[0].toUpperCase() + word.slice(1)), 80) : "Done";
   }
 
-  return { consoleCallState, consoleWithTruncNote, consoleTreeCall, consoleTreeCallHtml, consoleTreeRowHtml, consoleLooseSame, consoleCommandHtml, consoleCodeFold, consoleLastLine, consoleDiffHtml, consoleFileBody, consoleChangeText, consoleDiffCounts, consoleStdoutHtml, consoleTailHtml, consoleTruncationNote, ccTimeoutNote, consoleSameText, consoleFold, consoleStatusHtml, consoleDetailHtml, agentTraceWorkMs, consoleDurationLabel, consoleResultLine };
+  return { consoleCallState, consoleWithTruncNote, consoleTreeCall, consoleTreeCallHtml, consoleTreeRowHtml, consoleLooseSame, consoleCommandHtml, consoleCodeFold, consoleLastLine, consoleDiffHtml, consoleFileBody, consoleChangeText, consoleDiffCounts, consoleStdoutHtml, consoleTailHtml, consoleTruncationNote, ccTimeoutNote, consoleSameText, consoleFold, consoleStatusHtml, consoleFileStatHtml, consoleDetailHtml, agentTraceWorkMs, consoleDurationLabel, consoleResultLine };
 }
