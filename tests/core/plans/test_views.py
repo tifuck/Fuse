@@ -120,3 +120,20 @@ def test_an_upgraded_account_shows_the_capacity_of_its_current_plan(fresh_db):
     (acct,) = views.page(uid, False, 30)["accounts"]
     (win,) = acct["windows"]
     assert win["capacity"]["usd"] == 30.0
+
+
+def test_an_early_reset_is_bonus_quota_beside_the_plans_value(fresh_db):
+    uid, cred = account("chatgpt")
+    catalog.set_account(cred, plan_id=None, price_micros=20_000_000, period_months=1, fuse_only=False)
+    week = lambda pct, reset_minutes=7 * 24 * 60: [{"k": "7d", "span": 7 * 86400, "pct": pct, "reset": epoch(reset_minutes)}]
+    reading(cred, -60, week(90.0, 0))
+    event(uid, cred, 30, 5_000_000)
+    reading(cred, 60, week(50.0), invokes=1)
+    event(uid, cred, 150, 1_000_000)
+    reading(cred, 180, week(10.0, 120 + 7 * 24 * 60), invokes=2)
+    cycles.build(cred)
+    (acct,) = views.page(uid, False, 30)["accounts"]
+    m = acct["month"]
+    assert (m["bonus_resets"], m["bonus_usd"]) == (1, 5.0)
+    assert m["possible_usd"] == round(10.0 * views.MONTH / (7 * 86400), 4) and m["available_usd"] > m["possible_usd"]
+    assert m["utilization"] == round(m["realized_month_usd"] / m["available_usd"], 3)

@@ -4,7 +4,7 @@ import pytest
 
 from app import db
 from app.plan_usage import cycles, views
-from tests.core.plans._support import account, epoch, event, reading
+from tests.core.plans._support import account, at, epoch, event, reading
 
 H = 60
 
@@ -27,6 +27,7 @@ def test_a_fixed_window_starts_at_zero_and_prices_one_percent(fresh_db):
     cycles.build(cred)
     cycle = _cycles(cred)[-1]
     assert cycle["clean"] == 1 and cycle["pct_clean"] == 25.0 and cycle["cost_clean"] == 4_000_000
+    assert cycle["start_kind"] == "window" and cycle["reset_pct"] is None
     assert views.capacity([cycle])["usd"] == 16.0
 
 
@@ -132,6 +133,25 @@ def test_use_that_falls_before_its_reset_starts_a_new_cycle_and_both_count(fresh
     before, after = _cycles(cred)[-2:]
     assert (before["start_kind"], before["clean"], before["pct_clean"], before["cost_clean"]) == ("window", 1, 30.0, 3_000_000)
     assert (after["start_kind"], after["clean"], after["pct_clean"], after["cost_clean"]) == ("reset", 1, 20.0, 4_000_000)
+    assert before["closed"] == 1 and after["reset_pct"] == 30.0
+
+
+@pytest.mark.parametrize("after_pct", [10.0, 70.0])
+def test_a_reset_that_starts_a_full_window_early_is_an_early_reset_from_zero(fresh_db, after_pct):
+    # ChatGPT's granted reset moves the weekly reset a full span on from the
+    # moment it happens; use can pass the old percent before the next read.
+    uid, cred = account("chatgpt")
+    reading(cred, 0.1 * H, _week(0.0))
+    event(uid, cred, 0.5 * H, 3_000_000)
+    reading(cred, 1 * H, _week(60.0), invokes=1)
+    event(uid, cred, 1.5 * H, 9_000_000)
+    event(uid, cred, 2.5 * H, 1_000_000)
+    reading(cred, 3 * H, _week(after_pct, reset_minutes=2 * H + 7 * 24 * 60), invokes=3)
+    cycles.build(cred)
+    before, after = _cycles(cred)
+    assert (before["start_kind"], before["closed"], before["pct_clean"], before["cost_clean"]) == ("window", 1, 60.0, 3_000_000)
+    assert (after["start_kind"], after["reset_pct"], after["start_at"]) == ("reset", 60.0, at(2 * H))
+    assert (after["clean"], after["pct_clean"], after["cost_clean"]) == (1, after_pct, 1_000_000)
 
 
 def test_an_upgrade_in_the_same_window_splits_the_cycle_by_plan(fresh_db):

@@ -873,6 +873,7 @@ CREATE TABLE `quota_cycles` (
   `model_mix` longtext NOT NULL DEFAULT '{}',
   `computed_at` varchar(20) NOT NULL,
   `start_kind` varchar(16) NOT NULL DEFAULT 'window',
+  `reset_pct` double DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `quota_cycles_key` (`credential_id`,`k`,`reset_at`),
   KEY `quota_cycles_end` (`end_at`),

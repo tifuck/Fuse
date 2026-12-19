@@ -14,7 +14,12 @@ a little low. Use that falls back before its window's reset (a reset card, or an
 larger limit) ends the cycle at the last reading before the fall, and a new
 one starts at the first reading after it, keyed by when it began; a new plan
 name does the same. Both stay measurable; only the stretch between those two
-readings is lost; a fall of NOISE_PCT or less is noise. A cycle is clean, and counts toward capacity, when its percent
+readings is lost; a fall of NOISE_PCT or less is noise. A reset the provider
+grants can also move the reset time: ChatGPT's starts a full span from then.
+A new window that began before the old one was due, after its last reading,
+is that kind of reset too, measured from 0% at its start. Either way the
+cycle keeps the percent the reset gave back (reset_pct), so the Plans page
+can count that quota as a bonus rather than part of the plan. A cycle is clean, and counts toward capacity, when its percent
 never fell without a reset, its plan did not change (a finer name for the
 same plan, "max" then "max_5x", is no change), at most MAX_UNMETERED of its
 requests lack token counts (failed or cancelled requests still spend quota)
@@ -112,33 +117,50 @@ def _drifts(points: list[Point]) -> bool:
     return moved >= 3 and moved * 3 >= len(pairs)
 
 
+def _granted(group: list[Point], p: Point, span: int | None) -> bool:
+    """A new reset time whose window began after the old window's last
+    reading but before its reset was due, with use to give back. A provider's
+    slightly early natural reset (Google) is not one."""
+    old, last, span = group[0].reset, group[-1], p.span or span
+    if not (old and p.reset and span) or last.pct <= NOISE_PCT:
+        return False
+    return last.t < p.reset - span < old - max(SAME_RESET, span // 20)
+
+
 def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[dict]:
-    groups: list[tuple[str, list[Point]]] = []
+    groups: list[tuple[str, list[Point], float | None]] = []
     for p in points:
         group = groups[-1][1] if groups else None
         if not group or (group[-1].reset is None) != (p.reset is None) or (
                 abs(p.reset - group[0].reset) > SAME_RESET if p.reset is not None else p.pct < group[-1].pct - 0.5):
-            groups.append(("window", [p]))
+            granted = group is not None and same_plan(group[-1].plan, p.plan) and _granted(group, p, span)
+            groups.append(("reset", [p], group[-1].pct) if granted else ("window", [p], None))
         elif not same_plan(group[-1].plan, p.plan):
-            groups.append(("plan", [p]))
+            groups.append(("plan", [p], None))
         elif p.pct < group[-1].pct - NOISE_PCT:
-            groups.append(("reset", [p]))
+            groups.append(("reset", [p], group[-1].pct))
         else:
             group.append(p)
     out = []
-    for start, group in groups:
+    for i, (start, group, gave) in enumerate(groups):
         first, reset = group[0], group[0].reset
+        before = groups[i - 1][1][-1].t if i else watched_since
+        after = groups[i + 1][1][0].t if i + 1 < len(groups) else None
         # Later readings can supply the actual billing month where the first
         # reading only knew the approximate 30-day span.
         duration = group[-1].span or first.span or span
         # A window is at 0% where it started (reset minus span), but that start
         # counts only if Fuse was already reading the account then: before
-        # that, usage elsewhere may fill the gap unseen.
-        if start == "window" and reset and duration and watched_since < reset - duration < first.t:
+        # that, usage elsewhere may fill the gap unseen. A start before the
+        # last cycle's last reading is not one (an early reset that kept its time).
+        if start != "plan" and reset and duration and max(watched_since, before) < reset - duration < first.t:
             anchor = Point(reset - duration, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan, duration)
             group = [anchor, *group]
         key = reset if start == "window" and reset else first.t
-        out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": reset, "start": start, "span": duration})
+        # A cycle cut short by an early reset or a new plan is over.
+        ends = min(reset, after) if reset and after else reset
+        out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": ends, "start": start, "span": duration,
+                    "gave": gave})
     return out
 
 
@@ -148,6 +170,7 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
     limit = 0.0
     for p in points:
         cold = p.pct <= 1.0
+        gave = None
         if not current or p.t > limit:
             current = []
             if not cold:
@@ -156,9 +179,10 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
         elif not same_plan(current[-1].plan, p.plan):
             start = "plan"
         elif p.pct < current[-1].pct - NOISE_PCT:
-            start = "reset"
+            start, gave = "reset", current[-1].pct
         elif cold and len(current) == 1 and current[0].pct <= 1.0:
-            start = out.pop()["start"]
+            prior = out.pop()
+            start, gave = prior["start"], prior["gave"]
         else:
             current.append(p)
             continue
@@ -167,7 +191,8 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
         if cold:
             limit = p.t + span
         current = [p]
-        out.append({"reset_at": int(p.t + span), "points": current, "rolling": 1, "ends": int(limit), "start": start})
+        out.append({"reset_at": int(p.t + span), "points": current, "rolling": 1, "ends": int(limit), "start": start,
+                    "gave": gave})
     return out
 
 
@@ -261,7 +286,7 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
 _FIELDS = ("provider", "plan_id", "plan", "span", "start_at", "end_at", "readings", "closed", "rolling", "clean",
            "pct_total", "pct_clean", "used_total", "used_clean", "cost_total", "cost_clean", "tok_in", "tok_cache_read",
            "tok_cache_write", "tok_out", "tok_reasoning", "events", "unmetered", "offsite_pct", "peak_share", "model_mix",
-           "start_kind")
+           "start_kind", "reset_pct")
 _COLUMNS = ("credential_id", "k", "reset_at", *_FIELDS, "computed_at")
 
 
@@ -405,6 +430,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
         values.append({**measured, "credential_id": cred_id, "provider": provider, "k": cycle["k"][:64],
                        "reset_at": cycle["reset_at"], "span": cycle["span"], "rolling": cycle["rolling"],
                        "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0, "start_kind": cycle["start"],
+                       "reset_pct": cycle["gave"],
                        "computed_at": stamp})
     with db.tx() as conn:
         # A stalled price walk must not freeze every other account. Its

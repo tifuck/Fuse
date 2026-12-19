@@ -74,7 +74,11 @@ complete and pins routing with a golden table.
   0% only if the account was already watched then, a rolling one is measured
   from a cold start for one span. Use that falls before its reset (a reset
   card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
-  parts still count; an account's own capacity counts its current plan only,
+  parts still count; so does a new window that began before the old one was
+  due (ChatGPT's granted reset moves the reset a full span on), measured from
+  0% where it began. An early reset keeps the percent it gave back
+  (`reset_pct`): /plans values it at measured capacity as bonus quota, added
+  to what an account could use (utilization) but never to the plan's value; an account's own capacity counts its current plan only,
   older cycles stay with their tier. A fall of 2 points or less is noise.
   Antigravity is matched on its tier id (both Ultra tiers share one name),
   rereads it every 6 h and when use falls, and each of its metered groups

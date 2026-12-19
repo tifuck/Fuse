@@ -676,11 +676,12 @@
     if (num(a.offsite_share) > 0.05) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of quota use came from outside Fuse and is excluded from plan valuation.</p>`);
     if (m.unpriced) notes.push(`<p class="pl-note warn">Partial API value: ${plural(m.unpriced, "usage record")} without a price.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests lacked token counts.</p>`);
+    if (m.bonus_resets) notes.push(`<p class="pl-note">${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)} of quota in ${data.days}d. It counts as bonus use, not plan value.</p>`);
     const utilCaption = util === null
       ? ""
       : util > 1
-        ? `100%+ (~${share(util)} of ${perMonth(m.possible_usd)} avg)`
-        : `${share(util)} of ${perMonth(m.possible_usd)} possible`;
+        ? `100%+ (~${share(util)} of ${perMonth(m.available_usd)} avg)`
+        : `${share(util)} of ${perMonth(m.available_usd)} possible`;
     const badgeCls = util === null ? "is-none" : util >= 1 ? "is-best" : util >= 0.5 ? "is-good" : "is-low";
     const badge = `<span class="pl-mult ${badgeCls}" title="${esc(utilCaption || (num(m.possible_usd) === null ? "Full use not measured yet" : ""))}">${util === null ? "—" : util > 1 ? "100%+" : share(util)}</span>`;
     const actions = editable(a) ? `<div class="pl-acct-actions">
@@ -1006,7 +1007,7 @@
     const rows = shown
       .map((c) => {
         const notes = [
-          c.start_kind === "reset" ? "began on an early reset" : c.start_kind === "plan" ? "began on a plan change" : "",
+          c.start_kind === "reset" ? `began on an early reset${num(c.reset_pct) ? ` (${pct(c.reset_pct)} given back)` : ""}` : c.start_kind === "plan" ? "began on a plan change" : "",
           c.closed ? "" : "open",
           c.rolling ? "rolling" : "",
           c.clean && c.capacity_usd == null ? "too little clean usage" : c.clean ? "" : "not counted",
