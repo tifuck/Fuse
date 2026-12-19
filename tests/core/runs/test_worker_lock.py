@@ -64,6 +64,24 @@ def test_displaced_worker_does_not_reap_or_dispatch_from_an_open_tab(fresh_db, m
         asyncio.run(chat_tools.execute_tool("read_file", "{}", user_id=1, allowed_urls=set()))
 
 
+def test_release_marker_requires_consecutive_healthy_checks(monkeypatch):
+    samples = iter([True, False, True, True])
+    checks = []
+
+    async def state():
+        checks.append(next(samples))
+        return (checks[-1],)
+
+    record = Mock()
+    monkeypatch.setattr(main, "_health_state", state)
+    monkeypatch.setattr(main, "HEALTHY_AFTER", 0)
+    monkeypatch.setattr(main, "_REFRESH_INTERVAL", 0)
+    monkeypatch.setattr(main.changelog, "record_healthy", record)
+    asyncio.run(main._healthy_marker())
+    assert checks == [True, False, True, True]
+    record.assert_called_once_with()
+
+
 def test_readiness_requires_progress_and_live_schedulers():
     state = SimpleNamespace()
     for name in main._CRITICAL_LOOPS:

@@ -251,7 +251,7 @@ provision_local_mariadb() {
     # for a server this script installed; an existing one keeps its config.
     if [ -d /etc/mysql/mariadb.conf.d ]; then
       pool_mb=$(buffer_pool_mb)
-      printf '[mariadb]\ninnodb_flush_log_at_trx_commit = 2\ninnodb_buffer_pool_size = %sM\ninnodb_log_file_size = 512M\ninnodb_log_buffer_size = 64M\nmax_allowed_packet = 256M\n' \
+      printf '[mariadb]\ninnodb_flush_log_at_trx_commit = 1\ninnodb_buffer_pool_size = %sM\ninnodb_log_file_size = 512M\ninnodb_log_buffer_size = 64M\nmax_allowed_packet = 256M\n' \
         "$pool_mb" > /etc/mysql/mariadb.conf.d/90-fuse.cnf
     fi
     systemctl daemon-reload
@@ -353,7 +353,7 @@ EOF
   printf '  Logs:    docker compose logs -f fuse\n'
   printf '  Update:  git pull && docker compose up -d --build\n'
   printf '\nThe first account registered becomes the admin. Registering it needs the one-time setup\n'
-  printf 'token from the log (docker compose logs fuse | grep setup=) or docker compose exec fuse cat data/setup-token\n'
+  printf 'token from docker compose exec fuse cat data/setup-token\n'
 }
 
 install_system_service() {
@@ -572,4 +572,4 @@ printf '  Config:    %s/config.env (secrets: .env)\n' "$FUSE_HOME"
 printf '  Data:      %s/data\n' "$FUSE_HOME"
 printf '\n'
 printf 'The first account registered becomes the admin. Registering it needs the one-time setup\n'
-printf 'token in %s/data/setup-token (also in the service log; it is removed once used).\n' "$FUSE_HOME"
+printf 'token in %s/data/setup-token (removed once used).\n' "$FUSE_HOME"

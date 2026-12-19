@@ -201,17 +201,26 @@ async def _guard_worker(lock):
             raise SystemExit(1)
 
 
-# Up this long, the release counts as healthy: scripts/upgrade_db drops what no
-# code uses only once the release a rollback would restart was recorded so.
+# The upgrade cleanup guard needs sustained readiness, not just uptime.
 HEALTHY_AFTER = 600
 
 
 async def _healthy_marker():
-    await asyncio.sleep(HEALTHY_AFTER)
-    try:
-        await asyncio.to_thread(changelog.record_healthy)
-    except Exception:
-        logger.exception("Could not record this release as healthy")
+    since = None
+    while True:
+        healthy, *_ = await _health_state()
+        now = asyncio.get_running_loop().time()
+        if not healthy:
+            since = None
+        elif since is None:
+            since = now
+        elif now - since >= HEALTHY_AFTER:
+            try:
+                await asyncio.to_thread(changelog.record_healthy)
+                return
+            except Exception:
+                logger.exception("Could not record this release as healthy")
+        await asyncio.sleep(_REFRESH_INTERVAL)
 
 
 async def _resume_reprices():
@@ -387,14 +396,9 @@ async def lifespan(app: FastAPI):
                            "Configure at least 64 MiB for chat transcripts.", packet_limit)
         changelog.record_deploy()
         accounts.validate_credential_encryption()
-        setup_token = accounts.ensure_setup_token()
-        if setup_token:
-            base = (settings.public_base_url or "").rstrip("/") or "https://<this server>"
-            logger.warning(
-                "No account exists yet. Create the admin account at %s/register?setup=%s "
-                "(the token is also in %s and stops working once the first account exists)",
-                base, setup_token, accounts.SETUP_TOKEN_FILE,
-            )
+        if accounts.ensure_setup_token():
+            logger.warning("No account exists yet. Register the first admin using the token in %s.",
+                           accounts.SETUP_TOKEN_FILE)
         from .sources.token_store import claim_refresh_ownership
 
         claim_refresh_ownership()
@@ -742,8 +746,7 @@ def _database_health():
         return True, True
 
 
-@app.get("/v1/health")
-async def health(request: Request):
+async def _health_state():
     try:
         database_ok, owned = await asyncio.wait_for(asyncio.to_thread(_database_health), 5)
     except Exception:
@@ -763,6 +766,12 @@ async def health(request: Request):
         "healthy": task_running and refresh_ok and walk_ok,
         "last_cycle": getattr(app.state, "refresh_last_cycle", None),
     }
+    return healthy, database_ok, background, errors
+
+
+@app.get("/v1/health")
+async def health(request: Request):
+    healthy, database_ok, background, errors = await _health_state()
     # Failure detail (exception types, job names) is for signed-in admins;
     # everyone else gets a count so the health contract stays stable.
     viewer = None

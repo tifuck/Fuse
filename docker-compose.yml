@@ -8,7 +8,7 @@ services:
     # README: Database tuning. ./install.sh --docker sets DB_BUFFER_POOL in .env
     # to a quarter of the host's RAM.
     command:
-      - --innodb-flush-log-at-trx-commit=2
+      - --innodb-flush-log-at-trx-commit=1
       - --innodb-buffer-pool-size=${DB_BUFFER_POOL:-512M}
       - --innodb-log-file-size=512M
       - --innodb-log-buffer-size=64M

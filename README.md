@@ -273,8 +273,7 @@ your domain, builds the image (including the connector binaries), and starts
 Fuse, a bundled MariaDB, and Caddy if you chose a domain
 (`docker-compose.caddy.yml`, enabled through `COMPOSE_FILE` in `.env`). Open
 `https://your-domain` (or `https://localhost:8088`) and register the admin
-account with the one-time setup token (`docker compose exec fuse cat data/setup-token`,
-or the `register?setup=` link in `docker compose logs fuse`).
+account with the one-time setup token (`docker compose exec fuse cat data/setup-token`).
 
 - Logs: `docker compose logs -f fuse`
 - Update: `git pull && docker compose up -d --build`. The container reads the
@@ -354,7 +353,7 @@ server you brought yourself, add them to its config (for example
 
 ```ini
 [mariadb]
-innodb_flush_log_at_trx_commit = 2
+innodb_flush_log_at_trx_commit = 1
 innodb_buffer_pool_size = 1G
 innodb_log_file_size = 512M
 innodb_log_buffer_size = 64M
@@ -378,7 +377,7 @@ Check `SELECT @@max_allowed_packet;` on a new connection after changing it
 
 - **The first account to register becomes the admin.** Until it exists,
   `/register` asks for a one-time setup token: Fuse writes it to
-  `data/setup-token` (mode 0600) at startup and logs a `register?setup=` link,
+  `data/setup-token` (mode 0600) at startup,
   and removes it once the admin account is created. After that,
   registration is invite-only unless `ALLOW_REGISTER=true`; invite links
   expire after `INVITE_TTL_DAYS` (14).
