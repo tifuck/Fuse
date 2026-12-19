@@ -48,7 +48,7 @@ export const ANIMALS = {
     '.XXX..XXX..XXX.', '.XXX..XXX..XXX.', '.XXXXXXXXXXXXX.', '..XXXXXNXXXXX..', '...XXXXXXXXX...',
     '.....XXXXX.....', '......XXX......'],
     t: ['()     ()', ' ( {e}.{e} ) ', '  ( {m} )~ '], u: ['◖◗     ◖◗', ' ( {e}·{e} ) ', '  ╰ {m} ╯~'] },
-  frog: { keep: 1, e: [3, 10, 1], m: [7.5, 6.5, 5], c: ['#7fdc8c', '#4fb36a', '#ff9fc0'], g: [
+  frog: { keep: 1, a: { t: [7, 0] }, e: [3, 10, 1], m: [7.5, 6.5, 5], c: ['#7fdc8c', '#4fb36a', '#ff9fc0'], g: [
     '..XXX.....XXX..', '.XX..X...X..XX.', '.XX..XXXXX..XX.', 'XXXXXXXXXXXXXXX', 'XXXXXXXXXXXXXXX',
     'XIIXXXXXXXXXIIX', 'XXXXXXXXXXXXXXX', 'XXXXXXXXXXXXXXX', '.XXXXXXXXXXXXX.', '..XXXXXXXXXXX..',
     '.SS.........SS.'],
@@ -171,7 +171,7 @@ export const ANIMALS = {
 };
 
 export const ACCESSORIES = [
-  ['none', 'None'], ['beanie', 'Beanie'], ['cap', 'Cap'], ['crown', 'Crown'], ['bow', 'Bow'],
+  ['none', 'None'], ['beanie', 'Beanie'], ['cap', 'Propeller cap'], ['crown', 'Crown'], ['bow', 'Bow'],
   ['headphones', 'Headphones'], ['glasses', 'Glasses'], ['shades', 'Shades'], ['scarf', 'Scarf'],
   ['flower', 'Flower'], ['party', 'Party hat'],
 ];
@@ -181,7 +181,7 @@ export const ACCESSORIES = [
 // Codes: 1 accent, 2 accent dark, 3 white, 4 gold, 5 red, 6 pink, 7 ink.
 export const OVERLAYS = {
   beanie: { at: 't', dy: 0, g: ['....3....', '..11111..', '.1111111.', '212121212'], x: ['(_)', '◠'] },
-  cap: { at: 't', dy: 0, g: ['...1....', '.11111..', '1111111.', '222222222'], x: ['_n_', '◓'] },
+  cap: { at: 't', dy: 0, g: ['...4.....', '.11111...', '1112111..', '222222222'], x: ['_n_', '▂◓▂'] },
   crown: { at: 't', dy: -1, g: ['4..4..4', '44.4.44', '4444444', '4454544'], x: ['\\^/', '♛'] },
   party: { at: 't', dy: 0, g: ['..3..', '..1..', '.161.', '.616.', '16161', '61616'], x: ['/\\', '▲'] },
   bow: { at: 'n', dy: 1, g: ['11.11', '11211', '11.11'], x: ['><', '⋈'] },
