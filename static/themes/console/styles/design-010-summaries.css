@@ -96,7 +96,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
    for, cut at the edge. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree {
   display: grid;
-  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) auto auto;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) minmax(auto, 1fr) auto;
   column-gap: 0;
   width: fit-content;
   max-width: 100%;
@@ -114,6 +114,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   grid-template-columns: subgrid;
   min-width: 0;
 }
+
+/* Every cell keeps its own column, so a cell hidden on a phone leaves its
+   column empty instead of shifting the clock into it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-branch { grid-column: 1; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-name { grid-column: 2; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-type { grid-column: 3; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-stats { grid-column: 4; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-clock { grid-column: 5; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable { cursor: pointer; }
 
@@ -152,6 +160,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(:empty) { padding-left: 2ch; }
 
+/* Why a child failed stays on its line, cut at the edge (its title holds it
+   all); the names give way only down to the room it keeps. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason { min-width: 10ch; }
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-clock {
   padding-left: 2ch;
   text-align: right;
@@ -167,15 +179,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 @media (max-width: 600px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason),
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) .chat-console-agent-type { display: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason {
-    grid-column: 2 / -1;
-    grid-row: 2;
-    padding-left: 0;
-    max-width: none;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    color: var(--fault);
-  }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {

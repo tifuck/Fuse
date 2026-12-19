@@ -404,6 +404,11 @@ def agents_thread() -> list[dict]:
                  child_id="qa-child-recheck", background=True, summary="Background task started", status="interrupted",
                  execution_status="cancelled", agent_work_ms=21000, **spawn),
             tool("kill_subagent", child_id="qa-child-recheck", preview="stopped"),
+            # Refused before a child existed: the header says none started.
+            tool("spawn_subagent", status="error", error="prompt is required", call_duration_ms=0),
+            tool("spawn_subagent", status="error", error="prompt is required", call_duration_ms=0),
+            tool("spawn_subagent", status="error", description="Audit the Motor6D replication path end to end", call_duration_ms=1200,
+                 error="task_id 'motor6d-2750' matches no subagent in this chat; call list_subagents for ids.", kind="not_found"),
             "Both connectors had the same bug and both are fixed. I stopped the recheck: the tests already cover it.",
             minutes_ago=50, elapsed_s=318),
     ]

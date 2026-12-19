@@ -487,12 +487,18 @@ function ccAgentsGroupHtml(agents, live) {
     const running = rows.some((row) => row.presentation.running);
     const failed = rows.some((row) => row.presentation.failed);
     const stopped = rows.some((row) => row.presentation.interrupted);
-    const n = rows.length;
-    const resumed = rows.filter(({ trace }) => trace.resumed).length;
-    const noun = n === 1 ? "subagent" : "subagents";
-    const head = !resumed ? `<b>Spawned</b> ${n} ${noun}`
-      : resumed === n ? `<b>Resumed</b> ${n} ${noun}`
-      : `<b>Spawned</b> ${n - resumed}, <b>resumed</b> ${resumed} ${noun}`;
+    // A call refused before a child existed started nothing: the header
+    // counts it apart instead of as spawned.
+    const unstarted = rows.filter(({ trace, presentation }) => presentation.failed && !trace.child_id).length;
+    const n = rows.length - unstarted;
+    const resumed = rows.filter(({ trace, presentation }) => trace.resumed && !(presentation.failed && !trace.child_id)).length;
+    const noun = (k) => k === 1 ? "subagent" : "subagents";
+    const started = !n ? "" : !resumed ? `<b>Spawned</b> ${n} ${noun(n)}`
+      : resumed === n ? `<b>Resumed</b> ${n} ${noun(n)}`
+      : `<b>Spawned</b> ${n - resumed}, <b>resumed</b> ${resumed} ${noun(n)}`;
+    const head = !unstarted ? started
+      : n ? `${started}, <span class="chat-console-agent-outcome is-error">${unstarted} could not start</span>`
+      : `<b>Could not start</b> ${unstarted} ${noun(unstarted)}`;
     const items = rows.map(({ trace, presentation }, index) => {
       const name = deps.ccFlat(deps.agentSubject(trace) || trace.description || "") || "subagent";
       const type = String(trace.subagent_type || "").trim();
@@ -515,8 +521,9 @@ function ccAgentsGroupHtml(agents, live) {
         const uses = Number(trace.agent_tool_uses);
         const tokens = Number(trace.agent_tokens);
         // A child that never started has no counts: its line says why.
-        const reason = presentation.failed && !(uses > 0)
-          ? deps.ccClip(deps.ccFlat(deps.providerErrorLine(deps.ccFlat(trace.error || trace.summary)) || "").replace(/^subagent( failed)?:?\s*/i, ""), 90) : "";
+        const why = presentation.failed && !(uses > 0)
+          ? deps.ccFlat(deps.providerErrorLine(deps.ccFlat(trace.error || trace.summary)) || "").replace(/^subagent( failed)?:?\s*/i, "") : "";
+        const reason = why ? deps.ccClip(why, 90) : "";
         stats = reason ? deps.escapeHtml(reason) : [
           uses > 0 ? deps.escapeHtml(uses === 1 ? "1 tool use" : `${uses} tool uses`) : "",
           tokens > 0 ? `${deps.escapeHtml(deps.ccTokens(tokens))} tokens` : "",
@@ -526,7 +533,7 @@ function ccAgentsGroupHtml(agents, live) {
         const outcome = presentation.failed ? `<span class="chat-console-agent-outcome is-error">failed</span>`
           : presentation.interrupted ? `<span class="chat-console-agent-outcome is-stopped">stopped</span>` : "";
         clock = [outcome, took ? deps.escapeHtml(took) : ""].filter(Boolean).join(" ");
-        if (reason) stats = `<span class="chat-console-agent-reason">${stats}</span>`;
+        if (reason) stats = `<span class="chat-console-agent-reason" title="${deps.escapeHtml(why)}">${stats}</span>`;
       }
       // Where its report stands, once it has one to hand over.
       const wake = { held: "report waits for your next message", retrying: "report pending", dropped: "report not delivered" }[trace.wake_state];
