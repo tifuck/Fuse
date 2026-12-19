@@ -9,6 +9,7 @@ export const KINDS = {
   ask: { label: "needs your OK", tone: "wait" },
   question: { label: "asks you", tone: "info" },
   proposal: { label: "wants your OK", tone: "wait" },
+  followup: { label: "follow-up", tone: "wait" },
   failed: { label: "failed", tone: "err" },
   schedule: { label: "schedule failed", tone: "err" },
   unread: { label: "finished", tone: "ok" },
@@ -23,7 +24,7 @@ export const KINDS = {
 // no other panel claims; `keep` panels show while empty; `stat` ones get a
 // count in the at-a-glance strip, labelled `short`.
 export const PANELS = [
-  { id: "wait", label: "Waiting on you", short: "Waiting", tone: "wait", kinds: ["question", "proposal", "ask", "held"], keep: true, stat: true,
+  { id: "wait", label: "Waiting on you", short: "Waiting", tone: "wait", kinds: ["question", "proposal", "ask", "held", "followup"], keep: true, stat: true,
     empty: "Nothing waits on you. Asks and questions from your chats land here." },
   { id: "failed", label: "Failed", short: "Failed", tone: "err", kinds: ["failed", "schedule"], stat: true },
   { id: "run", label: "Running", short: "Running", tone: "run", kinds: null, work: true, keep: true, stat: true, empty: "No chats are running." },
@@ -46,13 +47,16 @@ export const INVOLVEMENTS = [
 ];
 
 export const FEATURES = [
-  { id: "brief", label: "Brief", line: "A short written summary when you open this page." },
+  { id: "brief", label: "Brief", line: "Request a written summary in Activity." },
   { id: "push", label: "Notifications", line: "Push notifications for chats and tasks on all subscribed devices." },
   { id: "answer_asks", label: "Answer permission asks", line: "Lets it allow or deny tool asks for you.", warn: "It can approve commands on your machines. Never secrets or denylisted commands." },
   { id: "memory", label: "Memory", line: "Remembers what you told it across days." },
 ];
 
-export const PROPOSAL_ACTIONS = ["send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask"];
+export const PROPOSAL_ACTIONS = [
+  "send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask", "create_project",
+  "set_machine_enabled", "rename_chat", "rename_project", "archive_chat", "archive_project",
+];
 
 const DESTRUCTIVE = /\b(?:rm|rmdir|del|delete|drop|truncate|kill|pkill|killall|shutdown|reboot|poweroff|mkfs|dd|wipe|destroy|purge|uninstall|format)\b|reset\s+--hard|push\s+(?:-f|--force)|clean\s+-\w*f/i;
 
@@ -95,7 +99,7 @@ export function actionRequest(item, action) {
   if (action === "resume" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/resume", body: null };
   if (action === "stop" && item.ref) return { url: "/chat/runs/" + enc(item.ref) + "/cancel", body: null };
   if (action === "dismiss" && item.fromChat && item.public_id) return { url: "/assistant/questions/" + enc(item.public_id) + "/dismiss", body: null };
-  if (action === "dismiss" && (item.kind === "failed" || item.kind === "schedule") && item.ack) return { url: "/assistant/acks", body: { ack: item.ack } };
+  if (action === "dismiss" && ["failed", "schedule", "followup"].includes(item.kind) && item.ack) return { url: "/assistant/acks", body: { ack: item.ack } };
   if (action === "dismiss" && item.ref != null) return { url: "/chat/notices/" + enc(item.ref) + "/dismiss", body: null };
   return null;
 }
@@ -221,6 +225,8 @@ export function briefFallback(needs, moving) {
   if (ps.length) out.push(ps.length === 1 ? "One thing of mine waits for your confirmation." : ps.length + " things of mine wait for your confirmation.");
   const failed = of(needs, "failed", "schedule");
   if (failed.length) out.push(names(failed) + (failed.length === 1 ? " failed." : " failed."));
+  const followups = of(needs, "followup");
+  if (followups.length) out.push("Follow up on " + names(followups) + ".");
   const held = of(needs, "held");
   if (held.length) out.push(names(held) + (held.length === 1 ? " has" : " have") + " messages on hold.");
   const done = of(needs, "unread");
@@ -268,13 +274,32 @@ export function askOf(trace) {
 }
 
 // A tool result that is a proposal: {id, action, summary, args, sig}, or null.
-export function proposalOf(trace) {
-  const out = parseJson(trace && trace.output);
-  const p = out && out.proposal;
+function validProposal(p) {
   if (!p || typeof p !== "object") return null;
   if (typeof p.id !== "string" || !p.id || typeof p.sig !== "string" || !p.sig) return null;
   if (!PROPOSAL_ACTIONS.includes(p.action) || typeof p.summary !== "string") return null;
-  return p;
+  return p.args && typeof p.args === "object" && !Array.isArray(p.args) ? p : null;
+}
+
+export function proposalOf(trace) {
+  return validProposal(parseJson(trace?.output)?.proposal);
+}
+
+// Only structured tool output can create cards or embed media.
+export function traceResults(trace) {
+  const out = parseJson(trace?.output);
+  const bundle = trace?.name === "run_code" ? out : null;
+  const list = (value) => Array.isArray(value) ? value : [];
+  return {
+    proposals: [out?.proposal, ...list(bundle?.proposals)].map(validProposal).filter(Boolean),
+    images: list(bundle?.images).filter((i) => typeof i?.url === "string" &&
+      /^\/(?:assistant\/media\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)?|chat\/runs\/[\w-]+\/images\/[\w-]+)(?:\?[\w%&=.+-]+)?$/.test(i.url)),
+    receipts: list(bundle?.receipts).filter((r) => typeof r === "string" && r.trim()),
+  };
+}
+
+export function proposalItem(p) {
+  return { kind: "proposal", ref: p.id, public_id: null, title: p.summary, detail: "", at: "", actions: [], proposal: p };
 }
 
 // A user row that is the person speaking, not Fuse's own wake or nudge.
@@ -305,12 +330,8 @@ export function openProposals(messages, settled) {
     const m = messages[i];
     if (isUserTurn(m)) break;
     if (m.role !== "assistant") continue;
-    for (const t of m.tools || []) {
-      const p = proposalOf(t);
-      if (!p) continue;
-      const st = settled && settled[p.id]?.state;
-      if (st !== "done" && st !== "dismissed") out.unshift(p);
-    }
+    const proposals = (m.tools || []).flatMap((t) => traceResults(t).proposals);
+    out.unshift(...proposals.filter((p) => !["done", "dismissed"].includes(settled?.[p.id]?.state)));
   }
   return out;
 }
@@ -322,7 +343,7 @@ export function threadNeeds(messages, settled) {
   const q = pendingQuestion(messages);
   if (q) out.push({ kind: "question", ref: q.id, public_id: q.chat, title: q.question, detail: "", at: "", actions: [], question: q });
   for (const p of openProposals(messages, settled)) {
-    out.push({ kind: "proposal", ref: p.id, public_id: null, title: p.summary, detail: "", at: "", actions: [], proposal: p });
+    out.push(proposalItem(p));
   }
   return out;
 }

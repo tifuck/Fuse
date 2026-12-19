@@ -17,8 +17,6 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as-who-t b { font-weight: 600; }
   & .as-back { font-size: 12px; }
 
-  & .as-board-in { margin: 0; }
-  & .as-board { padding-top: 22px; }
   & .as-greet { font-size: 20px; letter-spacing: 0; }
   & .as-since { font-size: 12px; }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
