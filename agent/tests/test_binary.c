@@ -12,7 +12,7 @@
 #include <pwd.h>
 
 int main(void) {
-    char dir[] = "/tmp/fuse/binary-XXXXXX";
+    char dir[] = "/tmp/fuse-binary-XXXXXX";
     assert(mkdtemp(dir));
     char path[PATH_MAX], fifo[PATH_MAX];
     snprintf(path, sizeof(path), "%s/image", dir);

@@ -4,8 +4,11 @@ CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE
 CPPFLAGS += -D_FILE_OFFSET_BITS=64 -Ithird_party -Isrc -DFUSE_AGENT_VERSION=\"$(VERSION)\" -include src/glibc_floor.h
 # Oldest glibc the Linux binaries may need: RHEL 9, Ubuntu 22.04, Debian 12.
 GLIBC_FLOOR := 2.34
-# Fails, and keeps the last good binary, if the build needs a newer glibc.
-glibc_check = max=$$(objdump -T $(1) | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1); \
+OBJDUMP ?= objdump
+# Check objdump separately: a pipeline would hide a failed inspection behind tail.
+glibc_check = symbols=$$($(OBJDUMP) -T $(1)) || { echo "cannot inspect $(1)" >&2; rm -f $(1); exit 1; }; \
+  max=$$(printf '%s\n' "$$symbols" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -uV | tail -1); \
+  if [ -z "$$max" ]; then echo "no glibc versions in $(1)" >&2; rm -f $(1); exit 1; fi; \
   if [ "$$(printf '%s\n%s\n' "$$max" $(GLIBC_FLOOR) | sort -V | tail -1)" != $(GLIBC_FLOOR) ]; then \
     echo "$(1) needs glibc $$max, floor is $(GLIBC_FLOOR)" >&2; rm -f $(1); exit 1; fi
 # Explicit, not the distro gcc's defaults: a binary that runs as root must

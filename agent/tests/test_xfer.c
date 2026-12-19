@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include <openssl/evp.h>
 
-static char dir[] = "/tmp/fuse/xfer-XXXXXX";
+static char dir[] = "/tmp/fuse-xfer-XXXXXX";
 
 static int end_during_write;
 ssize_t __real_pwrite64(int fd, const void *buf, size_t len, off_t offset);

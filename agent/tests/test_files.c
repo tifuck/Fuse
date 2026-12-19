@@ -80,7 +80,7 @@ static void linked_edits(const char *dir) {
 }
 
 int main(void) {
-    char dir[] = "/tmp/opencode/fuse-files-XXXXXX";
+    char dir[] = "/tmp/fuse-files-XXXXXX";
     assert(mkdtemp(dir));
     linked_edits(dir);
     char path[PATH_MAX], link[PATH_MAX], out[65536];
