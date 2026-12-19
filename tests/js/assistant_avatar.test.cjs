@@ -39,6 +39,7 @@ test('every animal grid is rectangular with 2x2 eye holes', async () => {
     const [l, r, y] = a.e;
     for (const c of [l, l + 1, r, r + 1]) for (const row of [y, y + 1]) assert.equal(a.g[row][c], '.', id + ' eye ' + c + ',' + row);
     assert.ok(a.t.length && a.u.length && a.c.length >= 3, id);
+    for (const lines of [a.t, a.u]) assert.equal(lines.join('').split('{e}').length - 1, 2, id + ' text eyes');
   }
 });
 
@@ -75,11 +76,14 @@ test('every style x animal x state renders a small, inert svg', async () => {
 
 test('every accessory, palette and motion renders in every style', async () => {
   const { render, catalog } = await avatar();
-  for (const style of catalog.ids.styles) for (const animal of ['cat', 'penguin', 'ghost', 'whale', 'lizard']) {
+  for (const style of catalog.ids.styles) for (const animal of ['cat', 'penguin', 'ghost', 'whale', 'lizard', 'robot']) {
+    const looks = new Set();
     for (const accessory of catalog.ids.accessories) {
-      const svg = render({ style, animal, accessory }, 'needs');
+      const svg = render({ style, animal, accessory }, 'needs', { uid: 'same' });
+      looks.add(svg);
       assert.ok(inert(svg) && svg.length < 12000, style + ' ' + animal + ' ' + accessory);
     }
+    assert.equal(looks.size, catalog.ids.accessories.length, style + ' ' + animal + ' distinct accessories');
     for (const palette of catalog.ids.palettes) {
       const svg = render({ style, animal, palette, body: '#336699', accent: '#ffcc00' }, 'idle');
       assert.ok(inert(svg), style + ' ' + palette);
