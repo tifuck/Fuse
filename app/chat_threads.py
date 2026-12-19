@@ -59,7 +59,7 @@ _THREAD_RUNNING_SQL = (
 # lock without the joins below, so it never locks a project, host or schedule.
 _THREAD_ROW_COLS = (
     "t.id, t.public_id, t.title, t.model, t.archived, t.created_at, t.updated_at, t.revision, "
-    "t.kind, t.host_id, t.project_id, t.schedule_id, t.bypass_permissions, t.auto_permissions, "
+    "t.kind, t.host_id, t.project_id, t.schedule_id, t.bypass_permissions, t.auto_permissions, t.memory_off, "
     "t.pinned, t.pin_order, t.unread, t.archived_at"
 )
 _THREAD_LIST_BASE_COLS = (
@@ -819,7 +819,7 @@ def create_thread(
                 raise ChatValidationError("project threads need host_id and project_id")
             proj = conn.execute(
                 "SELECT p.id, p.name, p.host_id, p.default_model, p.default_permissions, p.archived FROM user_projects p JOIN user_hosts h ON h.id=p.host_id "
-                "WHERE p.id=? AND p.user_id=? AND p.host_id=? AND h.user_id=?",
+                "WHERE p.id=? AND p.user_id=? AND p.host_id=? AND h.user_id=?" + db.for_update(conn),
                 (pid, user_id, hid, user_id),
             ).fetchone()
             if proj is None:
@@ -978,7 +978,7 @@ def _saved_view(conn, user_id: int, pk: int):
     from . import context_compact as ctxmod
 
     row = conn.execute(
-        f"""SELECT {_THREAD_LIST_COLS}, t.memory_off, t.context, t.tools, t.compaction
+        f"""SELECT {_THREAD_LIST_COLS}, t.context, t.tools, t.compaction
            FROM chat_threads t
            LEFT JOIN user_hosts h ON h.id=t.host_id
            LEFT JOIN user_projects p ON p.id=t.project_id
@@ -1546,7 +1546,7 @@ def _fork_rewriter(id_map: dict):
         return pattern.sub(lambda m: id_map.get(m.group(0), m.group(0)), text)
 
     return rewrite
-def _fork_request(text, rewrite, old_pk: int, new_pk: int, child: bool = False):
+def _fork_request(text, rewrite, old_pk: int, new_pk: int, child: bool, old_anchors, new_anchors, steer_ids):
     text = rewrite(text)
     try:
         req = json.loads(text)
@@ -1558,19 +1558,30 @@ def _fork_request(text, rewrite, old_pk: int, new_pk: int, child: bool = False):
     if req.get("thread_id") == old_pk:
         req["thread_id"] = new_pk
         changed = True
+    # A changed prefix must still fail Continue's edit check in the copy.
+    anchor = req.get("history_start_anchor")
+    if isinstance(anchor, list) and anchor == old_anchors[:len(anchor)]:
+        req["history_start_anchor"] = new_anchors[:len(anchor)]
+        changed = True
     agent = req.get("agent")
+    if isinstance(agent, dict) and steer_ids:
+        # Command receipts belong to the source. New ids make Continue use
+        # its validated retained-history fallback, as after receipt pruning.
+        for group, key in (("display_parts", "steer_id"), ("pending_steers", "id")):
+            for item in agent.get(group) or []:
+                if isinstance(item, dict) and item.get(key) in steer_ids:
+                    item[key] = steer_ids[item[key]]
+                    changed = True
     if child and isinstance(agent, dict) and not agent.get("wake_sent"):
         # The source chat delivers a finished child's report; a wake in the
         # fork would hand the same report over again.
         agent["wake_sent"] = True
         changed = True
     return json.dumps(req, ensure_ascii=False, separators=(",", ":")) if changed else text
-def _fork_retained(raw, rewrite, old_messages, new_messages) -> str:
+def _fork_retained(raw, rewrite, old_anchors, new_anchors) -> str:
     """Carry the provider-history cache over to the fork. Its anchors hash
     message ids, so re-anchor them to the new ids, but only when the cache
     was valid for the source; a stale cache is dropped and rebuilt on send."""
-    from . import chat_history
-
     try:
         memory = json.loads(rewrite(raw or "{}"))
         old_anchor = json.loads(raw or "{}").get("anchor") or []
@@ -1578,9 +1589,9 @@ def _fork_retained(raw, rewrite, old_messages, new_messages) -> str:
         return "{}"
     if not isinstance(memory, dict) or not old_anchor:
         return "{}"
-    if chat_history.anchors(chat_history._retained_display(old_messages))[:len(old_anchor)] != old_anchor:
+    if old_anchors[:len(old_anchor)] != old_anchor:
         return "{}"
-    memory["anchor"] = chat_history.anchors(chat_history._retained_display(new_messages))[:len(old_anchor)]
+    memory["anchor"] = new_anchors[:len(old_anchor)]
     return json.dumps(memory, ensure_ascii=False, separators=(",", ":"))
 def _copyable_columns(conn, table: str, names) -> list:
     """Row columns minus MariaDB generated ones, which refuse explicit values."""
@@ -1601,7 +1612,7 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
     messages, subagent runs (and their transcripts), command jobs, recaps,
     thread permission grants and artifact links. Every run, message and job
     id is new, so the fork and its source can run side by side."""
-    from . import chat_store as store
+    from . import chat_history, chat_store as store, chat_tx, chat_views
 
     with store.transaction() as conn:
         fingerprint, previous = store.command(conn, user_id, command_id, ["fork", thread_id, expected_revision])
@@ -1610,25 +1621,46 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
         pk = resolve_thread_pk(user_id, thread_id, conn)
         if pk is None:
             return None
-        src = conn.execute("SELECT * FROM chat_threads WHERE id=? AND user_id=?", (pk, user_id)).fetchone()
-        if src is None:
+        before = conn.execute("SELECT revision FROM chat_threads WHERE id=? AND user_id=?", (pk, user_id)).fetchone()
+        if before is None:
             return None
-        store.check_revision(int(src["revision"]), expected_revision)
-        # Decide from the runs that are copied: this read locks (MariaDB), so
-        # it sees a turn that committed after the snapshot; a COUNT(*) would not.
-        runs = conn.execute("SELECT * FROM chat_runs WHERE thread_id=? AND user_id=? ORDER BY created_at, id", (pk, user_id)).fetchall()
+        store.check_revision(before["revision"], expected_revision)
+        # Finalizers lock run then thread. A turn can settle between the first
+        # read and the locking run read; never pair its reply with a placeholder.
+        columns = chat_views.RUN_COLUMNS + ", message_version, display_legs"
+        runs = conn.execute(f"SELECT {columns}, provider_messages FROM chat_runs WHERE thread_id=? AND user_id=?"
+                            " ORDER BY created_at, id" + db.for_update(conn), (pk, user_id)).fetchall()
         if any(run["status"] in ("queued", "running") for run in runs):
             raise ChatValidationError("Wait for the running turn and its subagents to finish, or stop them, before forking.", 409)
+        src = conn.execute(
+            "SELECT revision, title, model, messages, context, tools, kind, host_id, project_id, compaction, loaded_tools,"
+            " retained_history, bypass_permissions, auto_permissions, recap_epoch, recap_start_id, memory_off"
+            " FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn), (pk, user_id),
+        ).fetchone()
+        if src is None:
+            return None
+        store.check_revision(src["revision"], before["revision"])
         has_jobs = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'").fetchone() is not None
-        jobs = conn.execute("SELECT * FROM command_jobs WHERE user_id=? AND thread_id=?", (user_id, pk)).fetchall() if has_jobs else []
+        jobs = conn.execute("SELECT * FROM command_jobs WHERE user_id=? AND thread_id=?" + db.for_update(conn),
+                            (user_id, pk)).fetchall() if has_jobs else []
         if any(job["status"] in ("queued", "running", "cancelling") for job in jobs):
             raise ChatValidationError("A background command in this chat is still running. Wait for it or stop it before forking.", 409)
         messages = parse_messages(src["messages"])
         id_map: dict[str, str] = {}
+        steer_ids = {}
         for msg in messages:
             if _FORK_UUID.fullmatch(str(msg.get("id") or "")):
                 id_map[str(msg["id"])] = str(uuid4())
         for run in runs:
+            if '"steer_id"' in run["request"]:
+                agent = (_stored_request(run["request"]) or {}).get("agent") or {}
+                for part in agent.get("display_parts") or []:
+                    steer = part.get("steer_id")
+                    if steer:
+                        # A command id can be an ordinary word: only rewrite
+                        # framed markers in the provider's transcript.
+                        steer_ids[steer] = str(uuid4())
+                        id_map[f"(steer:{chat_tx._json_needle(steer)})"] = f"(steer:{steer_ids[steer]})"
             id_map[str(run["id"])] = str(uuid4())
             if _FORK_UUID.fullmatch(str(run["message_id"] or "")) and str(run["message_id"]) not in id_map:
                 id_map[str(run["message_id"])] = str(uuid4())
@@ -1646,7 +1678,9 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
             return src[name] if name in keys and src[name] is not None else default
 
         new_messages_json = rewrite(src["messages"])
-        retained = _fork_retained(col("retained_history", "{}"), rewrite, messages, parse_messages(new_messages_json))
+        old_anchors = chat_history.anchors(chat_history._retained_display(messages))
+        new_anchors = chat_history.anchors(chat_history._retained_display(parse_messages(new_messages_json)))
+        retained = _fork_retained(col("retained_history", "{}"), rewrite, old_anchors, new_anchors)
 
         conn.execute(
             """INSERT INTO chat_threads (id, user_id, title, title_state, model, archived, messages, context, tools,
@@ -1668,13 +1702,10 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
             from . import hosts
 
             hosts.projects_changed(conn, user_id)
-        mapped = {"id", "thread_id", "parent_run_id", "root_run_id", "message_id", "request", "message", "provider_messages", "display_legs"}
-        run_columns = _copyable_columns(conn, "chat_runs", runs[0].keys()) if runs else []
-        if runs and "provider_messages" in runs[0].keys() and "provider_messages" not in run_columns:
-            # The transcript is virtual (provider_base + provider_tail): the
-            # copy stores the whole of it as its base.
-            run_columns = [*run_columns, db.provider_column(conn)]
-            mapped.add(db.provider_column(conn))
+        # Store the whole virtual transcript as the copy's base.
+        provider_column = db.provider_column(conn)
+        run_columns = [*columns.split(", "), provider_column]
+        mapped = {"message", provider_column, "display_legs"}
         job_columns = _copyable_columns(conn, "command_jobs", jobs[0].keys()) if jobs else []
         for run in runs:
             names = run_columns
@@ -1688,7 +1719,8 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
                 elif name in ("parent_run_id", "root_run_id", "message_id") and value:
                     value = id_map.get(str(value), value)
                 elif name == "request":
-                    value = _fork_request(value, rewrite, pk, tid, child=bool(run["parent_run_id"]))
+                    value = _fork_request(value, rewrite, pk, tid, bool(run["parent_run_id"]),
+                                          old_anchors, new_anchors, steer_ids)
                 elif name in mapped:
                     value = rewrite(value)
                 values.append(value)
@@ -1709,6 +1741,9 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
                     value = tid
                 elif name == "run_id" and value:
                     value = id_map.get(str(value), value)
+                elif name == "delivered":
+                    # A pending command result, like a child report, belongs only to the source.
+                    value = 1
                 values.append(value)
             conn.execute(
                 f"INSERT INTO command_jobs ({','.join(names)}) VALUES ({','.join('?' * len(names))})",
@@ -1898,7 +1933,12 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
         if not root or _temp_root(root):
             return None
         proj = _match_project_row(conn, user_id, hid, root)
-        if proj is None:
+        if proj is not None:
+            # A match from the snapshot may have moved to a different host or path.
+            if conn.execute("SELECT id FROM user_projects WHERE id=? AND user_id=? AND host_id=? AND remote_path=?"
+                            + db.for_update(conn), (proj["id"], user_id, hid, proj["remote_path"])).fetchone() is None:
+                return None
+        else:
             if existing_only or tool not in _FILE_PROMOTE_TOOLS or _generic_remote_root(root):
                 return None
             name = _unique_project_name(conn, user_id, hid, root.rsplit("/", 1)[-1] or host["alias"] or "project")
@@ -1957,21 +1997,21 @@ def move_thread_to_project(user_id: int, thread_id, host_id, project_id, *, expe
         if row["kind"] == ASSISTANT_KIND:
             raise ChatValidationError("the assistant's thread cannot join a project", 409)
         store.check_revision(row["revision"], expected_revision)
-        proj = None
-        if not detach:
-            proj = conn.execute(
-                "SELECT id, archived FROM user_projects WHERE id=? AND user_id=? AND host_id=?",
-                (pid, user_id, hid),
-            ).fetchone()
-            if proj is None:
-                raise ChatValidationError("project not found", 404)
         # A running turn keeps the folder it started with; moving it mid-run
         # would change its permission scope under it.
         if conn.execute("SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')", (pk,)).fetchone():
             raise ChatValidationError("Wait for the running turn and its subagents to finish, or stop them, before moving this chat.", 409)
-        # After the chat_runs read: run, then thread, the order finalizers use.
-        if expected_revision is not None:
-            _lock_revision(conn, "chat_threads", "revision", row["revision"], "id=? AND user_id=?", (pk, user_id))
+        # Run, thread, project: a project move locks in the same order. Check
+        # the host on the current project row, not the earlier snapshot.
+        _lock_revision(conn, "chat_threads", "revision", row["revision"], "id=? AND user_id=?", (pk, user_id))
+        proj = None
+        if not detach:
+            proj = conn.execute(
+                "SELECT id, archived FROM user_projects WHERE id=? AND user_id=? AND host_id=?" + db.for_update(conn),
+                (pid, user_id, hid),
+            ).fetchone()
+            if proj is None:
+                raise ChatValidationError("project not found", 404)
         ts = db.now()
         conn.execute(
             """UPDATE chat_threads
