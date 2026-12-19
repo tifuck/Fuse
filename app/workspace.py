@@ -3311,7 +3311,7 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
     if native:
         # Windows connector grep is native WalkDir; bash `command -v rg` is not.
         include = _scope_glob(include, path, _search_target(path, root, windows=True)[1], windows=True)
-        req = {"path": path, "pattern": ("(?i)" + regex) if ignore_case else regex, "include": include, "max_matches": max_matches}
+        req = {"path": path, "pattern": ("(?i)" + regex) if ignore_case else regex, "include": include, "max_matches": max_matches, "no_ignore": no_ignore}
         if mode != "content" or context:
             if not _connector_supports(user_id, host_id, "grep_modes"):
                 raise _outdated_connector(user_id, host_id, "grep output_mode/context")
@@ -3401,7 +3401,7 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False, c
     notes: list[str] = []
     if native:
         pattern = _scope_glob(pattern, path, _search_target(path, root, windows=True)[1], windows=True)
-        req = {"path": path, "pattern": pattern}
+        req = {"path": path, "pattern": pattern, "no_ignore": no_ignore}
         native_order = "path"
         if order == "modified":
             if _connector_supports(user_id, host_id, "glob_sort"):

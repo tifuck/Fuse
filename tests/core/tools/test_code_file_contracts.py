@@ -62,6 +62,13 @@ def windows_search(agent_host):
     return search
 
 
+@pytest.mark.parametrize("tool,pattern", [("grep", "match"), ("glob", "*.py")])
+def test_windows_search_forwards_ignore_choice(windows_search, tool, pattern):
+    for choice in (False, True):
+        _, _, req = windows_search(tool, "", pattern=pattern, no_ignore=choice)
+        assert req["no_ignore"] is choice
+
+
 def test_direct_windows_grep_literal_keeps_case_flag_and_original_pattern(windows_search):
     text, rec, req = windows_search("grep", "a:1:PRINT(\n", raw=False, pattern="print(", literal=True, case_insensitive=True)
     assert req["pattern"] == r"(?i)print\(" and rec["pattern"] == "print("
