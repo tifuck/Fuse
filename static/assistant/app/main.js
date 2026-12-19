@@ -21,6 +21,7 @@ try { back = backTarget(sessionStorage.getItem(FROM_KEY)); } catch (_) {}
 // The top bar's way back sits where the chat's header toggle sits.
 const backHref = back || "/chat";
 const fromChat = /[?&]t=/.test(back);
+const backLabel = fromChat ? "Back to chat" : "Chats";
 
 const app = {
   model: S.initialModel(config),
@@ -37,21 +38,18 @@ const app = {
 // ---- shell ----------------------------------------------------------------
 
 const mount = document.querySelector("[data-assistant]");
-mount.innerHTML = '<div class="as">' +
+mount.innerHTML = '<div class="as" data-mode="thread">' +
   '<header class="as-top">' +
-  '<a class="as-crumb" href="' + esc(backHref) + '">Chats</a>' +
-  '<span class="as-who"><button type="button" class="as-av is-sm" data-av="top" data-act="menu" aria-label="Assistant settings"></button><span class="as-who-t"><b data-name></b></span></span>' +
-  '<span class="as-spacer"></span>' +
-  '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
-  '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
-  '<a class="as-back" href="' + esc(backHref) + '" title="' + (fromChat ? "Back to the chat" : "Chats") + ' (Ctrl+J)">' + ICONS.chats +
-  '<span class="as-back-l">' + (fromChat ? "Back to chat" : "Chats") + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
-  "</header>" +
-  '<main class="as-scroll" data-scroll aria-label="Conversation" tabindex="0"><div class="as-column" data-column>' +
+  '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" title="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
+  '<div class="as-who"><button type="button" class="as-av" data-av="hero" data-act="pet"></button><b data-name></b></div>' +
+  '<div class="as-nav"><button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" title="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
+  '<a class="as-back" href="' + esc(backHref) + '" aria-label="' + backLabel + '" title="' + backLabel + ' (Ctrl+J)">' + ICONS.chats +
+  '<span class="as-back-l">' + backLabel + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
+  "</div></header>" +
+  '<div class="as-stage"><main class="as-scroll" data-scroll aria-label="Conversation" tabindex="0"><div class="as-column" data-column>' +
   '<button type="button" class="as-act is-ghost as-older" data-act="older" hidden>Earlier messages</button>' +
-  '<section class="as-intro" data-welcome hidden><span class="as-av is-lg" data-av="hero"></span>' +
-  '<h1 class="as-greet" data-greet></h1><div class="as-md" data-catchup></div>' +
-  '<button class="as-act" data-act="activity" aria-haspopup="dialog">View activity' + ICONS.next + '</button></section>' +
+  '<section class="as-intro" data-welcome hidden>' +
+  '<h1 class="as-greet" data-greet></h1><div class="as-md" data-catchup></div></section>' +
   '<div class="as-log" data-log role="log" aria-label="Messages"></div>' +
   '<p class="as-live" data-live role="status"></p></div></main>' +
   '<footer class="as-dock"><div class="as-column">' +
@@ -60,7 +58,7 @@ mount.innerHTML = '<div class="as">' +
   '<textarea rows="1" data-input aria-label="Message" enterkeyhint="send"></textarea>' +
   '<div class="as-tools"><button type="button" class="as-model" data-act="model" aria-haspopup="dialog"></button>' +
   '<span class="as-spacer"></span><button class="as-act is-pri as-send" data-send type="submit">' + ICONS.send + '</button></div>' +
-  '</form></div></footer>' +
+  '</form></div></footer></div>' +
   '<dialog class="as-sheet as-activity" data-activity aria-labelledby="as-activity-title"><div class="as-sheet-in">' +
   '<header class="as-sheet-head"><h2 id="as-activity-title">Activity</h2>' +
   '<button class="as-ib" data-act="close" aria-label="Close activity">' + ICONS.x + '</button></header>' +
@@ -77,7 +75,7 @@ mount.innerHTML = '<div class="as">' +
 const root = mount.firstElementChild;
 const $ = (sel) => root.querySelector(sel);
 const el = {
-  drawer: $("[data-activity]"), name: $("[data-name]"),
+  drawer: $("[data-activity]"), name: $("[data-name]"), who: $(".as-who"), avatar: $("[data-av]"),
   greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
   count: $("[data-count]"), welcome: $("[data-welcome]"), catchup: $("[data-catchup]"), written: $("[data-written]"),
   scroll: $("[data-scroll]"), log: $("[data-log]"), live: $("[data-live]"), older: $('[data-act="older"]'), latest: $('[data-act="latest"]'),
@@ -117,15 +115,16 @@ function avatarState(needs, moving) {
 
 // ---- paint ----------------------------------------------------------------
 
-function paintAvatars(state) {
-  const spec = app.model.profile.avatar;
-  const sig = JSON.stringify(spec) + state;
-  root.querySelectorAll("[data-av]").forEach((slot) => {
-    if (slot.dataset.sig === sig) return;
-    slot.dataset.sig = sig;
-    slot.innerHTML = avatarSvg(spec, state, { uid: "as-" + slot.dataset.av });
-    slot.dataset.state = state;
-  });
+function paintAvatar(state) {
+  const { name, avatar } = app.model.profile;
+  const slot = el.avatar;
+  const sig = JSON.stringify([avatar, state, name]);
+  if (slot.dataset.sig === sig) return;
+  slot.dataset.sig = sig;
+  slot.title = "Pet " + name;
+  slot.setAttribute("aria-label", slot.title);
+  slot.innerHTML = avatarSvg(avatar, state, { uid: "as-hero" });
+  slot.dataset.state = state;
 }
 
 const drawn = new WeakMap();
@@ -171,11 +170,12 @@ function jump(id) {
 
 let pinned = true;
 function follow() {
-  if (pinned) el.scroll.scrollTop = el.scroll.scrollHeight;
+  if (!el.welcome.hidden) pinned = true;
+  else if (pinned) el.scroll.scrollTop = el.scroll.scrollHeight;
   el.latest.hidden = pinned;
 }
 el.scroll.addEventListener("scroll", () => {
-  pinned = el.scroll.scrollHeight - el.scroll.clientHeight - el.scroll.scrollTop < 48;
+  pinned = !el.welcome.hidden || el.scroll.scrollHeight - el.scroll.clientHeight - el.scroll.scrollTop < 48;
   el.latest.hidden = pinned;
 });
 const observer = new ResizeObserver(follow);
@@ -232,7 +232,14 @@ function paintThread() {
     row.node.remove();
     rows.delete(id);
   }
-  el.welcome.hidden = !app.model.thread || running() || Boolean(el.log.querySelector("article:not([hidden])"));
+  const welcome = app.model.thread && !running() && !el.log.querySelector("article:not([hidden])");
+  const host = welcome ? el.welcome : el.who;
+  if (el.avatar.parentElement !== host) {
+    el.welcome.hidden = !welcome;
+    el.who.hidden = welcome;
+    root.dataset.mode = welcome ? "brief" : "thread";
+    host.prepend(el.avatar);
+  }
   el.older.hidden = !app.more || !visible.length;
   const status = { session: "Signed out. Refresh to sign in.", reconnecting: "Reconnecting…", offline: "Offline" }[app.status];
   const live = status || (!app.model.thread ? "Loading conversation…" : sending ? "Sending…" : running() ? "Working…" : "");
@@ -290,7 +297,7 @@ function paintNow() {
   el.count.parentElement.setAttribute("aria-label", "Activity: " + urgent.length + " important, " + routine.length + " routine, " + moving.length + " in progress");
   el.greet.textContent = S.greeting(now);
   const summary = renderMarkdown(S.briefFallback(needs, moving));
-  setHtml(el.catchup, urgent.length ? renderMarkdown(S.briefFallback(urgent.slice(0, 3), [])) : "<p>Ask about your projects, pick up a conversation or plan what’s next.</p>");
+  setHtml(el.catchup, urgent.length ? renderMarkdown(S.briefFallback(urgent.slice(0, 3), [])) : "");
   setHtml(el.btext, summary);
   const b = app.brief;
   el.brief.hidden = !app.model.profile.settings?.features?.brief;
@@ -300,7 +307,7 @@ function paintNow() {
   const panels = S.boardPanels([...urgent, ...routine], moving);
   setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
   if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
-  paintAvatars(avatarState(needs, moving));
+  paintAvatar(avatarState(needs, moving));
   paintThread();
 }
 
@@ -724,6 +731,7 @@ root.addEventListener("click", (e) => {
     el.input.focus({ preventScroll: true });
     return;
   }
+  if (a === "pet") return flash("done", 1100);
   if (a === "menu") return openSheet();
   if (a === "model") return openSheet("model");
   if (a === "jump") return jump(t.dataset.to);

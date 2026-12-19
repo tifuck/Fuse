@@ -9,17 +9,15 @@ html.is-assistant-root[data-chat-view="console"] {
   --a-r-pill: 0;
   --a-fs: 13px;
   --a-ctl: 28px;
-  --a-hero-av: 56px;
   --a-shadow: none;
   --a-surface: color-mix(in srgb, var(--mist) 5%, var(--ink));
   @media (pointer: coarse) { --a-ctl: 44px; }
 
   & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
-  & .as-who-t b { font-weight: 400; }
+  & .as-who b { font-weight: 400; }
   & .as-back { font-size: 12px; font-weight: 500; }
 
-  /* The page reads from the left edge, as the transcript does. */
-  & .as-greet { font-size: 20px; letter-spacing: 0; }
+  & .as-greet { font-size: clamp(22px, 4vw, 28px); letter-spacing: -0.025em; }
   & .as-since { font-size: 12px; }
   & .as-since::before { content: "\273b\00a0"; color: var(--a-accent); }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
@@ -53,7 +51,8 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-ct.is-big { font-size: 14px; }
   & .as-cd, & .as-answer { font-size: 12.5px; }
   & .as-cmd { background: var(--chat-code-bg, var(--a-bg)); border-left: 1px solid var(--a-line); }
-  & .as-act { padding: 0 10px; background: transparent; font-size: 12.5px; font-weight: 500; }
+  & .as-act { padding: 0 10px; font-size: 12.5px; font-weight: 500; }
+  & .as-act:not(.as-latest) { background: transparent; }
   & .as-act.is-pri { border-color: var(--a-accent); background: var(--a-accent); }
   & .as-act.is-ghost { border-color: transparent; }
 
