@@ -310,6 +310,37 @@ def test_purging_an_archived_chat_keeps_its_forks_and_other_accounts_images(fres
         assert chat_images.rehydrate(owner, ref)[0]["content"][0]["image_url"]["url"] == image_url(1)
 
 
+@pytest.mark.parametrize("target", ["runs", "threads"])
+def test_backfill_never_commits_images_from_a_superseded_row(fresh_db, monkeypatch, target):
+    from collections import Counter
+    from scripts import dehydrate_chat_images as backfill
+
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline")
+    tid = pk(uid, thread["id"])
+    inline = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": image_url()}}]}]
+    if target == "runs":
+        run = _turn(uid, thread)
+        db.execute("DELETE FROM chat_images WHERE thread_id=?", (tid,))
+        db.execute(f"UPDATE chat_runs SET {db.set_provider_sql()} WHERE id=?", (json.dumps(inline), run["id"]))
+    else:
+        db.execute("UPDATE chat_threads SET retained_history=? WHERE id=?", (json.dumps({"messages": inline}), tid))
+    save = chat_images.save
+
+    def changed(conn, *args):
+        if target == "runs":
+            db.execute(f"UPDATE chat_runs SET {db.set_provider_sql()} WHERE id=?", ("[]", run["id"]))
+        else:
+            db.execute("UPDATE chat_threads SET retained_history='{}' WHERE id=?", (tid,))
+        save(conn, *args)
+
+    monkeypatch.setattr(chat_images, "save", changed)
+    totals = Counter()
+    with db.tx() as conn:
+        (backfill._runs if target == "runs" else backfill._threads)(conn, True, 0, totals)
+    assert totals["skipped"] == 1 and _images(uid, thread) == 0
+
+
 def test_a_purge_cut_off_before_its_runs_were_stripped_runs_again(fresh_db, monkeypatch):
     uid = make_user()
     thread = chats.create_thread(uid, model="offline")
