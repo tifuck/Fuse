@@ -14,7 +14,8 @@ def test_ollama_balance_reads_the_monthly_credits_and_names_the_plan():
     parsed = keyed.parse_usage({"included": {"balance_usd": 75, "allowance_usd": 300,
                                              "period": {"from": "2026-12-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}},
                                 "purchased": {"balance_usd": 5}})
-    assert parsed == {"plan_type": "max", "windows": [{"label": "Monthly", "percent": 75.0, "resets_at": "2027-01-01T00:00:00Z"}]}
+    assert parsed == {"plan_type": "max", "windows": [{"label": "Monthly", "percent": 75.0,
+                                                       "starts_at": "2026-12-01T00:00:00Z", "resets_at": "2027-01-01T00:00:00Z"}]}
     legacy = keyed.parse_usage({"included": {"session": {"remaining_percent": 75, "resets_at": "x"},
                                              "weekly": {"remaining_percent": 40}}, "purchased": {"balance_usd": 0}})
     assert [(w["label"], w["percent"]) for w in legacy["windows"]] == [("5-hour", 25.0), ("Weekly", 60.0)]
@@ -34,7 +35,8 @@ def test_lyber_reads_its_monthly_credit_and_names_the_plan_by_its_rate_limit(fre
     credits = {"available_micro_usdc": 45_000_000, "spent_micro_usdc": 900_000_000}
     limits = {"month_start": "2026-12-01T00:00:00+00:00", "account": {"monthly_limit_micro": None, "committed_micro": 15_000_000}}
     usage = lyber.parse_usage(credits, limits, {"account": {"requests_per_minute": 500, "concurrent": 32}})
-    assert usage == {"plan_type": "max", "windows": [{"label": "Monthly", "percent": 25.0, "resets_at": "2027-01-01T00:00:00Z"}]}
+    assert usage == {"plan_type": "max", "windows": [{"label": "Monthly", "percent": 25.0,
+                                                      "starts_at": limits["month_start"], "resets_at": "2027-01-01T00:00:00Z"}]}
     assert lyber.parse_usage(credits, limits, None)["plan_type"] == ""  # unread limits: the owner picks the tier
     catalog.ensure_seed()
     _, cred = account("lyber")

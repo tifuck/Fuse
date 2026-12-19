@@ -55,13 +55,17 @@ def listed() -> list[str]:
 async def refresh_due() -> None:
     """Refresh-loop job: re-read the public prices once they age past
     CATALOG_TTL, while anyone has a Lyber key. A failed read retries next loop."""
-    global _prices
     if _prices and time.time() - _prices[0] < CATALOG_TTL:
         return
     has_key = await asyncio.to_thread(db.fetchone, "SELECT c.id FROM credentials c JOIN sources s ON s.id=c.source_id"
                                       " WHERE s.type='lyber' AND c.disabled=0 LIMIT 1")
-    if not has_key:
-        return
+    if has_key:
+        await fetch_prices()
+
+
+async def fetch_prices() -> None:
+    """Load public rates, also usable for history after the last key was removed."""
+    global _prices
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             r = await client.get(BASE_URL + "/catalog", headers={"Accept": "application/json"})
@@ -115,7 +119,7 @@ def parse_usage(credits, limits, serving) -> dict | None:
     return {
         "plan_type": PLANS.get(_rpm(serving) or 0, ""),
         "windows": [{"label": "Monthly", "percent": max(0.0, min(100.0, spent / total * 100)) if total > 0 else 100.0,
-                     "resets_at": _next_month(limits.get("month_start"))}],
+                     "starts_at": limits.get("month_start"), "resets_at": _next_month(limits.get("month_start"))}],
     }
 
 
