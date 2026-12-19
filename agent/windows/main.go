@@ -18,7 +18,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, "fuse-agent %s\n  run     [--url URL] [--code CODE] [--token TOK] [--config FILE]\n  install [--url URL] [--code CODE]\n  uninstall\n  update\n  service [--config FILE]\n  swap    (internal: commit helper)\n", version)
 }
 
-func parseArgs(args []string) (cmd string, cfg *agentConfig, headless bool) {
+func parseArgs(args []string) (cmd string, cfg *agentConfig, headless bool, err error) {
 	cmd = "run"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd = args[0]
@@ -33,7 +33,10 @@ func parseArgs(args []string) (cmd string, cfg *agentConfig, headless bool) {
 	fg := fs.Bool("foreground", false, "")
 	once := fs.Bool("once", false, "")
 	hl := fs.Bool("headless", false, "")
-	_ = fs.Parse(args)
+	fs.Usage = usage
+	if err := fs.Parse(args); err != nil {
+		return "", nil, false, err
+	}
 	for _, a := range fs.Args() {
 		if strings.HasPrefix(a, "fuse_") {
 			*code = a
@@ -41,7 +44,7 @@ func parseArgs(args []string) (cmd string, cfg *agentConfig, headless bool) {
 	}
 	cfg = &agentConfig{URL: *url, Token: *token, Code: *code, Path: *config, AutoUpdate: true}
 	headless = *hl || *fg || *once
-	return cmd, cfg, headless
+	return cmd, cfg, headless, nil
 }
 
 func main() {
@@ -52,8 +55,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "swap" {
 		os.Exit(doSwap(os.Args[2:]))
 	}
-	cmd, cfg, headless := parseArgs(os.Args[1:])
-	if cmd == "-h" || cmd == "--help" || cmd == "help" {
+	cmd, cfg, headless, err := parseArgs(os.Args[1:])
+	if err == flag.ErrHelp {
+		return
+	}
+	if err != nil {
+		os.Exit(2)
+	}
+	if cmd == "help" {
 		usage()
 		os.Exit(0)
 	}
