@@ -31,7 +31,7 @@ int g_qcount = 0;
 /* Workers start on demand up to MAX_JOBS: every command is an exec_stream,
  * and a fixed pool let a few long background commands queue even a quick
  * read behind them. Idle extras exit; WORKERS stay warm. */
-static int g_workers = 0, g_idle = 0;
+static int g_workers = 0, g_idle = 0, g_stopping = 0;
 
 int g_busy = 0;
 
@@ -69,6 +69,10 @@ struct job *job_reserve(const char *id) {
 int job_admit(const char *id) {
     if (!id || !id[0] || strlen(id) >= sizeof(g_jobs[0].id)) return 0;
     pthread_mutex_lock(&g_job_mu);
+    if (g_stopping) {
+        pthread_mutex_unlock(&g_job_mu);
+        return 0;
+    }
     int free_slot = -1;
     for (int i = 0; i < MAX_JOBS; i++) {
         if (g_jobs[i].id[0] && strcmp(g_jobs[i].id, id) == 0) {
@@ -114,18 +118,16 @@ static void *job_worker(void *arg) {
     pthread_mutex_lock(&g_job_mu);
     for (;;) {
         /* g_idle already counts this worker (its spawn, or its last job). */
-        while (g_qcount == 0) {
+        while (!g_stopping && g_qcount == 0) {
             struct timespec until;
             clock_gettime(CLOCK_REALTIME, &until);
             until.tv_sec += 60;
             if (pthread_cond_timedwait(&g_job_cv, &g_job_mu, &until) == ETIMEDOUT && g_qcount == 0 &&
                 g_workers > WORKERS) {
-                g_idle--;
-                g_workers--;
-                pthread_mutex_unlock(&g_job_mu);
-                return NULL;
+                goto finished;
             }
         }
+        if (g_stopping) break;
         g_idle--;
         cJSON *o = g_queue[g_qhead];
         g_queue[g_qhead] = NULL;
@@ -141,7 +143,33 @@ static void *job_worker(void *arg) {
         g_busy--;
         g_idle++;
     }
+finished:
+    g_idle--;
+    if (--g_workers == 0) pthread_cond_broadcast(&g_job_cv);
+    pthread_mutex_unlock(&g_job_mu);
     return NULL;
+}
+
+/* Permanent stop only: no network thread remains to drain results. A
+ * worker already publishing a file must finish its write or rollback. */
+void jobs_shutdown(void) {
+    pthread_mutex_lock(&g_job_mu);
+    g_stopping = 1;
+    while (g_qcount) {
+        cJSON_Delete(g_queue[g_qhead]);
+        g_queue[g_qhead] = NULL;
+        g_qhead = (g_qhead + 1) % MAX_QUEUE;
+        g_qcount--;
+    }
+    pthread_cond_broadcast(&g_job_cv);
+    pthread_mutex_unlock(&g_job_mu);
+    jobs_cancel(NULL);
+    xfer_abort_all();
+    out_shutdown();
+    pthread_mutex_lock(&g_job_mu);
+    while (g_workers) pthread_cond_wait(&g_job_cv, &g_job_mu);
+    memset(g_jobs, 0, sizeof(g_jobs));
+    pthread_mutex_unlock(&g_job_mu);
 }
 
 /* Caller holds g_job_mu: one idle worker per queued job. */
@@ -158,6 +186,11 @@ static void spawn_workers_locked(void) {
 /* Takes ownership of `owned` (a parsed job object); parses it exactly once. */
 void enqueue_job(struct tls *t, cJSON *owned) {
     pthread_mutex_lock(&g_job_mu);
+    if (g_stopping) {
+        pthread_mutex_unlock(&g_job_mu);
+        cJSON_Delete(owned);
+        return;
+    }
     if (g_qcount >= MAX_QUEUE || g_qcount + g_busy >= MAX_JOBS) {
         pthread_mutex_unlock(&g_job_mu);
         char id[16] = {0};
@@ -216,7 +249,7 @@ void handle_job(struct tls *t, cJSON *msg) {
     const char *id = json_cstr(msg, "id", "");
     struct job *job = job_reserve(id);
     pthread_mutex_lock(&g_job_mu);
-    int cancelled = job && job->cancel;
+    int cancelled = g_stopping || (job && job->cancel);
     pthread_mutex_unlock(&g_job_mu);
     if (!job) send_res(t, id, 0, 1, "", "", "agent is busy");
     else if (cancelled) send_res(t, id, 0, 1, "", "", "cancelled");

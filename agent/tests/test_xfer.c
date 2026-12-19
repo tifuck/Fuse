@@ -28,6 +28,17 @@ static void abort_all_hook(void) {
     xfer_abort_all();
 }
 
+static pthread_barrier_t opening;
+
+/* Hold the open worker between temp creation and registration until the
+ * last session frees the full queue. Only that worker can clean up. */
+static void stop_during_open(void) {
+    pthread_mutex_lock(&g_out_mu);
+    pthread_barrier_wait(&opening);
+    while (g_out_n == OUT_QMAX) pthread_cond_wait(&g_out_space, &g_out_mu);
+    pthread_mutex_unlock(&g_out_mu);
+}
+
 static cJSON *job_msg(const char *jid, const char *action, const char *tid, const char *fields) {
     char *buf = malloc(strlen(fields) + 256);
     sprintf(buf, "{\"id\":\"%s\",\"op\":\"write_binary\",\"action\":\"%s\",\"transfer\":\"%s\"%s%s}", jid, action,
@@ -438,6 +449,17 @@ int main(void) {
     assert(!part_exists(t1));
     open_file(t1, "late", 1);
     cJSON_Delete(expect_ok("abort", t1, ""));
+
+    for (int i = 0; i < OUT_QMAX; i++) assert(send_chunk("job", "out", "x", 1) == 0);
+    assert(!pthread_barrier_init(&opening, NULL, 2));
+    g_xfer_open_hook = stop_during_open;
+    assert(job_admit("final"));
+    enqueue_job(NULL, job_msg("final", "open", t1, f));
+    pthread_barrier_wait(&opening);
+    assert(part_exists(t1));
+    jobs_shutdown();
+    assert(!part_exists(t1) && agent_idle() && !job_admit("late"));
+    pthread_barrier_destroy(&opening);
 
     unlink(p);
     const char *names[] = {"new", "old", "link", "zero", "same", "ahead"};
