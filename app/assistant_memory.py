@@ -261,10 +261,9 @@ def as_built(state: dict, info: dict | None) -> dict:
 
 # --- folding ---
 
-def _plan(user_id, thread_id) -> dict | None:
+def _plan(user_id, thread_id, *, continuing=False) -> dict | None:
     """The next fold of an assistant thread, or None when its tail is short."""
-    from . import chats
-    from .context_compact import FOLD_INPUT_CHARS
+    from . import chats, context_compact as compact
 
     # Read the version first: an edit after this point must fail _save's version check.
     memory = db.fetchone("SELECT log,through_id,through_seq,version FROM assistant_memory WHERE thread_id=? AND user_id=?",
@@ -278,7 +277,8 @@ def _plan(user_id, thread_id) -> dict | None:
     with db.tx() as conn:
         through = fold_index(conn, thread_id, messages, memory)
     rows = messages[through + 1:] if through is not None else messages
-    if not _over(rows, TAIL_TOKENS_HIGH, TAIL_ROWS_HIGH):
+    limits = (TAIL_TOKENS_LOW, TAIL_ROWS_LOW) if continuing else (TAIL_TOKENS_HIGH, TAIL_ROWS_HIGH)
+    if not _over(rows, *limits):
         return None
     span = rows[:fold_cut(rows)]
     with db.tx() as conn:
@@ -287,11 +287,22 @@ def _plan(user_id, thread_id) -> dict | None:
     for index, row in enumerate(span):
         if row.get("role") == "user":
             end = index
-            if index and size > FOLD_INPUT_CHARS:
-                break
-        if _archivable(row) and row["id"] not in archived:
-            break  # not settled yet: its turn stays in the tail
-        size += len(archived[row["id"]]["text"]) if row["id"] in archived else 0
+        item = archived.get(row["id"])
+        if item is None:
+            if _archivable(row):
+                break  # not settled yet: its turn stays in the tail
+            continue
+        if item["seq"] <= through_seq:
+            continue
+        # Budget RollingStrategy.fold's actual lines, including separators.
+        # Its tail clip must never drop rows the new checkpoint would cover.
+        role = item["role"]
+        cap = compact._FOLD_USER_CHARS if role == "user" else compact._FOLD_REPLY_CHARS
+        text = compact._clip_line(item["text"].strip(), cap)
+        text = compact._CONVERSATION_CLOSE.sub(r"<\\/", text)
+        size += (1 if size else 0) + len(f"[{item['created_at'][:16]}] {role}: {text}")
+        if size > compact.FOLD_INPUT_CHARS:
+            break  # leave this whole exchange for the next batch
     else:
         end = len(span)
     if not end:
@@ -330,7 +341,7 @@ async def fold(user_id, thread_id, *, write=None) -> int:
             return await write_notes(user_id, system, text)
     done = 0
     for _ in range(MAX_FOLDS):
-        plan = await asyncio.to_thread(_plan, user_id, thread_id)
+        plan = await asyncio.to_thread(_plan, user_id, thread_id, continuing=bool(done))
         if plan is None:
             break
         log = await STRATEGIES["rolling"].fold(plan["rows"], log=plan["log"], write=write)
