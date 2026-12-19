@@ -734,12 +734,15 @@ def seal_steer_display(run_id, steer_ids):
             return
         delivered = {ident for index, ident in enumerate(ids) if row[f"d{index}"]}
         agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
+        end = None
         for part in agent.get("display_parts") or []:
             if not isinstance(part, dict):
                 continue
             if part.get("steer_id") in delivered:
                 part["awaiting_delivery"] = False
+                end = part["end"]
         conn.execute("UPDATE chat_runs SET request=? WHERE id=?", (chat_tx.dumps(request), run_id))
+        return end
 
 
 def mark_followup_display(run_id, followup_ids, message):

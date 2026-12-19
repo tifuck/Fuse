@@ -72,6 +72,8 @@ class Output:
         self.message = msg
         agent = run.get("request", {}).get("agent") if isinstance(run.get("request"), dict) else None
         self._is_child = bool(run.get("parent_run_id") or (agent.get("parent_run_id") if isinstance(agent, dict) else None))
+        parts = agent.get("display_parts") if isinstance(agent, dict) else None
+        self.steer_end = next((p["end"] for p in reversed(parts or []) if not p.get("awaiting_delivery")), None)
         # A child's pre-compaction bubbles, until a checkpoint freezes them
         # into display_legs (chat_checkpoint).
         self.folded: list[dict] = []
@@ -133,7 +135,7 @@ class Output:
                 added = "\n" + text
             segments[-1]["text"] += text
         else:
-            if kind == "content" and any(part.get("type") == "content" for part in segments):
+            if kind == "content" and len(self.message.get("content") or "") > (self.steer_end or {}).get("content", 0):
                 if not text.startswith("\n"):
                     added = "\n\n" + text
                     text = added
@@ -338,16 +340,24 @@ class Output:
             if any(snap.get(key) for key in ("content", "reasoning", "tools", "error")):
                 self.folded.append({"id": uuid4().hex[:12], "message": snap})
         msg = self.message
-        msg["content"] = ""
-        msg["reasoning"] = ""
-        msg["tools"] = []
+        if self.steer_end:
+            # Sealed steer offsets name earlier reply bubbles in this same
+            # aggregate. Drop only the current bubble, never their prefix.
+            from .chat_views import _display_slice
+
+            self._ensure_aggregates()
+            prefix = _display_slice(msg, {}, self.steer_end)
+            for field in ("content", "reasoning", "tools", "segments"):
+                msg[field] = prefix[field]
+        else:
+            msg.update(content="", reasoning="", tools=[], segments=[])
         msg["error"] = ""
-        msg["segments"] = [{
+        msg["segments"].append({
             "type": "marker",
             "kind": "compaction",
             "text": marker,
             "summary": str(summary or "")[:24_000],
-        }]
+        })
         self._think_inside = False
         self._think_pending = ""
         self._think_ready = True
@@ -356,8 +366,8 @@ class Output:
         self._last_source = None
         self._agg_dirty = False
         self._scrub_stable = 0
-        self._round_content = 0
-        self._round_reasoning = 0
+        self._round_content = len(msg["content"])
+        self._round_reasoning = len(msg["reasoning"])
         self._round_tool_chars = 0
         self._stream_out = 0
         self._round_chars = 0

@@ -1254,7 +1254,9 @@ async def _run(request, user, run):
                     delivery = obj.get("fuse")
                     if isinstance(delivery, dict) and delivery.get("event") == "steer.delivered":
                         await flush()
-                        await asyncio.to_thread(chat_store.seal_steer_display, ident, delivery.get("ids") or [])
+                        end = await durable_call(chat_store.seal_steer_display, ident, delivery.get("ids") or [])
+                        if end:
+                            output.steer_end = end
                         continue
                     if isinstance(delivery, dict) and delivery.get("event") == "followup.delivered":
                         await flush()
