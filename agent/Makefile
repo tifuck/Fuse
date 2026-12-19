@@ -78,7 +78,7 @@ tests/test_reconnect: tests/test_reconnect.c src/reconnect.c src/reconnect.h
 	$(CC) $(CFLAGS) -Isrc -o $@ tests/test_reconnect.c src/reconnect.c
 
 tests/test_files: tests/test_files.c $(LIB_SRC) $(HDRS)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -Wl,--wrap=ftell -o $@ tests/test_files.c $(LIB_SRC) $(LIBS)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Wl,--wrap=ftell,--wrap=fsync -o $@ tests/test_files.c $(LIB_SRC) $(LIBS)
 
 tests/test_lifecycle: tests/test_lifecycle.c $(LIB_SRC) $(HDRS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ tests/test_lifecycle.c $(LIB_SRC) $(LIBS)

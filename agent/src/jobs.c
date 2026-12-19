@@ -397,7 +397,7 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
         char *buf = NULL;
         size_t len = 0;
         char expanded[PATH_MAX];
-        struct stat before, after;
+        struct stat before;
         if (expand_home(path, expanded, sizeof(expanded)) != 0) {
             send_res(t, id, 0, 1, "", "", "invalid path");
             return;
@@ -453,15 +453,12 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
             }
             total += reps;
         }
-        if (lstat(expanded, &after) != 0 || before.st_dev != after.st_dev ||
-            before.st_ino != after.st_ino || before.st_size != after.st_size ||
-            before.st_mtim.tv_sec != after.st_mtim.tv_sec || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec) {
-            free(buf);
+        int wr = write_file_atomic_limit(path, buf, EDIT_FILE_MAX, &before);
+        free(buf);
+        if (wr == -1 && errno == ESTALE) {
             send_res(t, id, 0, 1, "", "", "file changed during edit; read it again");
             return;
         }
-        int wr = write_file_atomic_limit(path, buf, EDIT_FILE_MAX);
-        free(buf);
         if (wr != 0) {
             char why[288];
             if (wr == -2)

@@ -64,6 +64,17 @@ static char *read_all_fd(int fd, size_t *len) {
     return buf;
 }
 
+static int current_version(int dfd, const char *name, const struct stat *expected) {
+    if (!expected) return 1;
+    struct stat st;
+    if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_dev == expected->st_dev &&
+        st.st_ino == expected->st_ino && st.st_size == expected->st_size &&
+        st.st_mtim.tv_sec == expected->st_mtim.tv_sec && st.st_mtim.tv_nsec == expected->st_mtim.tv_nsec &&
+        st.st_ctim.tv_sec == expected->st_ctim.tv_sec && st.st_ctim.tv_nsec == expected->st_ctim.tv_nsec) return 1;
+    errno = ESTALE;
+    return 0;
+}
+
 /* Rewrite an existing regular file in place: same inode, so hard links,
  * owner, ACLs and xattrs are untouched. Not atomic; used only when a sibling
  * temp file would break a hard link or cannot be created at all. The new
@@ -71,7 +82,7 @@ static char *read_all_fd(int fd, size_t *len) {
  * bytes are kept so a failed write (ENOSPC, EIO) puts them back instead of
  * leaving the file truncated. A readable file whose copy cannot be taken is
  * not rewritten. */
-static int write_in_place(int dfd, const char *name, const char *content, size_t n) {
+static int write_in_place(int dfd, const char *name, const char *content, size_t n, const struct stat *expected) {
     char *orig = NULL;
     size_t olen = 0;
     int fd = openat(dfd, name, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
@@ -88,7 +99,7 @@ static int write_in_place(int dfd, const char *name, const char *content, size_t
         fd = openat(dfd, name, O_WRONLY | O_NOFOLLOW | O_CLOEXEC); /* write-only: no copy */
     }
     if (fd < 0) return -1;
-    if (lseek(fd, 0, SEEK_SET) < 0) {
+    if (lseek(fd, 0, SEEK_SET) < 0 || !current_version(dfd, name, expected)) {
         int e = errno;
         free(orig);
         close(fd);
@@ -140,7 +151,7 @@ static int temp_at(int dfd, char *name, size_t cap) {
     return -1;
 }
 
-int write_file_atomic_limit(const char *path, const char *content, long max) {
+int write_file_atomic_limit(const char *path, const char *content, long max, const struct stat *expected) {
     if (content && (long)strlen(content) > max) { errno = EFBIG; return -1; }
     char expanded[PATH_MAX];
     if (expand_home(path, expanded, sizeof(expanded)) != 0) return -1;
@@ -168,7 +179,7 @@ int write_file_atomic_limit(const char *path, const char *content, long max) {
     /* New files get what any editor would create (0666 minus the umask), not
      * mkstemp's 0600 that other service users cannot read. */
     mode_t mode = 0666 & ~current_umask();
-    if (lstat(path, &st) != 0) {
+    if (!expected && lstat(path, &st) != 0) {
         if (errno != ENOENT || mkdir_parents(dir) != 0) return -1;
     }
     /* Everything below goes through this one open of the parent: the check,
@@ -178,6 +189,7 @@ int write_file_atomic_limit(const char *path, const char *content, long max) {
     int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd < 0) return -1;
     int rc = -1;
+    if (!current_version(dfd, base, expected)) goto out;
     if (fstatat(dfd, base, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         if (!S_ISREG(st.st_mode)) {
             close(dfd);
@@ -188,7 +200,7 @@ int write_file_atomic_limit(const char *path, const char *content, long max) {
         mode = st.st_mode & 0777;
         /* A rename would split a hard-linked file into two copies. */
         if (st.st_nlink > 1) {
-            rc = write_in_place(dfd, base, content ? content : "", n);
+            rc = write_in_place(dfd, base, content ? content : "", n, expected);
             goto out;
         }
     } else if (errno != ENOENT) {
@@ -198,7 +210,7 @@ int write_file_atomic_limit(const char *path, const char *content, long max) {
     if (fd < 0) {
         /* Directory not writable but the file is: edit the file itself. */
         if (exists && (errno == EACCES || errno == EPERM))
-            rc = write_in_place(dfd, base, content ? content : "", n);
+            rc = write_in_place(dfd, base, content ? content : "", n, expected);
         goto out;
     }
     if (fchmod(fd, mode) != 0) {
@@ -219,8 +231,10 @@ int write_file_atomic_limit(const char *path, const char *content, long max) {
         unlinkat(dfd, tmp, 0);
         goto out;
     }
-    if (renameat(dfd, tmp, dfd, base) != 0) {
+    if (!current_version(dfd, base, expected) || renameat(dfd, tmp, dfd, base) != 0) {
+        int saved = errno;
         unlinkat(dfd, tmp, 0);
+        errno = saved;
         goto out;
     }
     /* Make the rename itself durable: fsync the parent directory. */
@@ -234,7 +248,7 @@ out:;
 }
 
 int write_file_atomic(const char *path, const char *content) {
-    return write_file_atomic_limit(path, content, WRITE_FILE_MAX);
+    return write_file_atomic_limit(path, content, WRITE_FILE_MAX, NULL);
 }
 
 int load_whole(const char *path, char **buf, size_t *len) {
