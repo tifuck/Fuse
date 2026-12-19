@@ -812,6 +812,10 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
                                                      cheap_reasoning):
             raise await asyncio.to_thread(_refusal, model, user["id"], access, routed)
         src, upstream = routed
+        if src.type_id == "endpoint":
+            # A direct call can precede the first listing of this revision.
+            # Resolve its aliases and image support before freezing admission.
+            await src.models(user_id=user["id"])
         requested = model
         body["model"] = upstream
         original = body["messages"]
@@ -846,7 +850,16 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
                 model=upstream,
             )
         if getattr(result, "attempts", None):
-            await asyncio.to_thread(_record_attempts, result, user, src, upstream, requested)
+            try:
+                await asyncio.to_thread(_record_attempts, result, user, src, upstream, requested)
+            except BaseException:
+                # A failover winner may already hold an upstream response and
+                # pool slot. No tap owns them until invoke_chat returns.
+                if result.stream is not None:
+                    await _settle_tap(result.stream, {}, "cancelled", user["id"], src.source_id,
+                                      result.credential_id, upstream, key_id=user.get("key_id"),
+                                      provider=src.type_id, requested_model=requested, source_name=getattr(src, "name", ""))
+                raise
         if result.status == 200 or not model_caps.image_refusal(result.status, _error_message(result.body)):
             break
         # The provider refused this many images or bytes: drop the older

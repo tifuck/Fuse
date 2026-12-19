@@ -230,7 +230,9 @@ async def _refresh_source_models(s: Source, user_id: int | None) -> list[str]:
         async with _fetch_slot():
             m = await s.models()
         stale_only = False
-        empty_ok = s.type_id in POOL_TYPES
+        # Without a site key, Ollama's shared catalog is intentionally empty.
+        # Personal keys have their own catalogs.
+        empty_ok = s.type_id in POOL_TYPES or (s.type_id == "ollama" and not s.creds)
         if s.type_id == "openrouter":
             from . import openrouter as openrouter_mod
 

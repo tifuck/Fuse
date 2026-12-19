@@ -303,7 +303,7 @@ def _model_display_name(model: str, type_id: str, openrouter_catalog: dict | Non
     return _MODEL_NAMES.get(model) or _humanize_model_id(model)
 
 
-def _model_rows(type_id: str, names: list[str], catalog: dict | None = None) -> list[dict]:
+def _model_rows(type_id: str, names: list[str], catalog: dict | None = None, *, user_id: int | None = None) -> list[dict]:
     return [
         {
             "id": name,
@@ -314,7 +314,7 @@ def _model_rows(type_id: str, names: list[str], catalog: dict | None = None) -> 
                 else openrouter_mod.upstream_id(name) if type_id == "openrouter" else name
             ),
             "name": _model_display_name(name, type_id, catalog),
-            "context_window": ctxmod.model_window(name, type_id, catalog=catalog),
+            "context_window": ctxmod.model_window(name, type_id, catalog=catalog, user_id=user_id),
         }
         for name in names
     ]
@@ -404,8 +404,6 @@ def _families(user, groups: list[dict], access: dict, or_state: dict, catalog: d
     available: list[dict] = []
     for group in groups:
         names = list(group.get("models") or [])
-        if not names and group["type"] in _POOL_FALLBACKS:
-            names = _pool_catalog(group["type"])
         if not names:
             continue
         available.append(
@@ -413,7 +411,8 @@ def _families(user, groups: list[dict], access: dict, or_state: dict, catalog: d
                 "type": group["type"],
                 "title": group.get("title") or _family_title(group),
                 "shared_by": group.get("shared_by", ""),
-                "models": _model_rows(group["type"], names, _family_catalog(group["type"], catalog, explabs_catalog)),
+                "models": _model_rows(group["type"], names, _family_catalog(group["type"], catalog, explabs_catalog),
+                                      user_id=user["id"]),
             }
         )
     have = {g["type"] for g in available}
