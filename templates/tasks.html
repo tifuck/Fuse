@@ -150,6 +150,7 @@
                 <span class="sched-amount">
                   <input name="check_n" type="number" min="1" step="1" value="5" inputmode="numeric" aria-labelledby="sched-check-label" data-f-check-n>
                   <select name="check_unit" aria-label="Unit" data-f-check-unit>
+                    <option value="1">seconds</option>
                     <option value="60" selected>minutes</option>
                     <option value="3600">hours</option>
                   </select>
@@ -174,6 +175,7 @@
                 <span class="sched-amount">
                   <input name="cool_n" type="number" min="1" step="1" value="15" inputmode="numeric" aria-labelledby="sched-cool-label" data-f-cool-n>
                   <select name="cool_unit" aria-label="Unit" data-f-cool-unit>
+                    <option value="1">seconds</option>
                     <option value="60" selected>minutes</option>
                     <option value="3600">hours</option>
                   </select>
@@ -220,6 +222,9 @@
         <p class="usage-sub" data-f-coding-note hidden>Scheduled runs cannot ask for permission: actions outside the allowed locations are denied until you accept them in that chat (or turn on Bypass there). First runs may report denied steps.</p>
         <label class="hosts-field">
           <span><input type="checkbox" data-f-fresh> New chat every run</span>
+        </label>
+        <label class="hosts-field" data-f-reactivate-wrap hidden>
+          <span><input type="checkbox" data-f-reactivate> Turn this ended task back on and reset its run count</span>
         </label>
         <p class="usage-sub" data-f-preview></p>
         <div class="sched-existing">

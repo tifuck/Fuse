@@ -124,7 +124,8 @@ def save(conn, schedule_id: int, user_id: int, spec: dict, *, reset: bool, wake:
     """Store a validated spec. reset clears the baseline and failure state
     (new or changed check); wake checks again now (resumed task)."""
     now = iso_utc(utcnow())
-    found = conn.execute("SELECT schedule_id FROM task_watches WHERE schedule_id=?", (schedule_id,)).fetchone()
+    found = conn.execute("SELECT every_seconds, last_check_at FROM task_watches WHERE schedule_id=?",
+                         (schedule_id,)).fetchone()
     cols = (spec["host_id"], spec["command"], spec["cwd"], spec["every_seconds"], spec["condition"],
             spec["pattern"], spec["cooldown_seconds"])
     if found is None:
@@ -147,8 +148,10 @@ def save(conn, schedule_id: int, user_id: int, spec: dict, *, reset: bool, wake:
                WHERE schedule_id=?""",
             (now, schedule_id),
         )
-    elif wake:
-        conn.execute("UPDATE task_watches SET next_check_at=? WHERE schedule_id=?", (now, schedule_id))
+    elif wake or spec["every_seconds"] != found["every_seconds"]:
+        last = parse_iso_utc(found["last_check_at"] or "")
+        due = now if wake or not last else max(now, iso_utc(last + timedelta(seconds=spec["every_seconds"])))
+        conn.execute("UPDATE task_watches SET next_check_at=? WHERE schedule_id=?", (due, schedule_id))
 
 
 def clip_output(text: str) -> str:
