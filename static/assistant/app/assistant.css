@@ -28,9 +28,7 @@
   --a-fs: 15px;
   --a-bar-h: 48px;
   --a-ctl: 32px;
-  --a-hero-av: 72px;
   --a-panel-bg: var(--a-surface);
-  --a-top-bg: var(--a-bg);
   /* One shared reading column for messages and the composer. */
   --a-gut: max(16px, var(--safe-left));
   --a-gut-r: max(16px, var(--safe-right));
@@ -50,8 +48,8 @@ html.is-assistant-root body {
   height: var(--app-h, 100dvh);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "top" "main" "dock";
+  grid-template-rows: auto minmax(0, 1fr);
+  container-type: size;
   background: var(--a-bg);
   color: var(--a-text);
   font: 400 var(--a-fs)/1.5 var(--a-font);
@@ -71,17 +69,13 @@ html.is-assistant-root body {
 
 /* ---- top bar ---- */
 .as-top {
-  grid-area: top;
-  position: relative;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: calc(var(--a-bar-h) + var(--safe-top));
-  padding: var(--safe-top) calc(var(--safe-right) + 16px) 0 calc(var(--safe-left) + 12px);
-  border-bottom: 1px solid color-mix(in srgb, var(--a-line) 70%, transparent);
-  background: var(--a-top-bg);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  padding: var(--safe-top) var(--a-gut-r) 0 var(--a-gut);
 }
+.as-toggle-activity { justify-self: start; margin-top: calc((var(--a-bar-h) - var(--a-ctl)) / 2); }
+.as-nav { grid-column: 3; justify-self: end; display: flex; align-items: center; min-height: var(--a-bar-h); }
 .as-ib {
   position: relative;
   flex: none;
@@ -102,7 +96,6 @@ html.is-assistant-root body {
 .as-set { display: inline-flex; align-items: center; width: auto; min-width: var(--a-ctl); gap: 6px; padding: 0 7px; color: var(--a-muted); font-size: 13px; }
 .as-set span { display: none; }
 @media (hover: hover) { .as-set:hover { color: var(--a-text); } }
-.as-crumb { display: none; }
 /* The way back sits where the chat's header toggle to this page sits (the
    end of the bar) with the same height and shape, so one spot flips
    between the two pages. */
@@ -131,20 +124,26 @@ html.is-assistant-root body {
   .as-back-l { display: none; }
   .as-back-s { display: inline; }
 }
-@media (pointer: coarse) { .as-back { height: 36px; } }
-/* The name. */
-.as-who { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 4px; }
-.as-who-t { display: flex; align-items: center; min-width: 0; gap: 10px; }
-.as-who-t b { flex: 0 1 auto; min-width: 3em; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .as-back { height: var(--a-ctl); } }
 .as-spacer { flex: 1; }
 
-/* ---- avatar slots ---- */
+/* A single companion, at the greeting or above the conversation. */
+.as-who { display: grid; justify-items: center; gap: 3px; padding-block: 8px 14px; }
+.as-who b { max-width: min(29vw, 18em); font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .as-av { display: block; flex: none; padding: 0; border: 0; background: none; line-height: 0; }
 .as-av svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.as-av.is-sm { width: 40px; height: 40px; }
 .as-av.is-md { width: 56px; height: 56px; }
-.as-av.is-lg { width: var(--a-hero-av); height: var(--a-hero-av); margin-left: -6px; border-radius: var(--a-r-l); }
-button.as-av { cursor: pointer; border-radius: 16px; }
+button.as-av {
+  width: min(28vw, clamp(56px, 13cqh, 128px));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+@media (hover: hover) { button.as-av:hover { background: radial-gradient(closest-side, var(--a-tint), transparent); } }
+@media (max-width: 400px) {
+  .as-back { min-width: var(--a-ctl); justify-content: center; padding: 0; margin-left: 2px; }
+  .as-back-s { display: none; }
+}
 
 /* ---- activity drawer ---- */
 .as-board {
@@ -406,20 +405,25 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-toast button { min-height: 32px; padding: 0 4px; border: 0; background: none; color: var(--a-bg); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---- conversation ---- */
-.as-scroll { grid-area: main; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; overflow-anchor: none; }
+.as-stage { min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+.as[data-mode="brief"] .as-stage { grid-template-rows: minmax(0, auto) auto; align-content: center; }
+.as-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; overflow-anchor: none; }
 .as-scroll:focus-visible { outline-offset: -2px; }
-.as-column { width: 100%; max-width: 800px; margin-inline: auto; padding-inline: var(--a-gut) var(--a-gut-r); }
-.as-scroll .as-column { min-height: 100%; display: flex; flex-direction: column; padding-block: 20px; }
-.as-older { align-self: center; margin-bottom: 16px; }
-.as-intro { margin: auto; display: grid; gap: 16px; max-width: 34em; justify-items: center; text-align: center; }
-.as-intro .as-md { color: var(--a-muted); line-height: 1.6; }
-.as-greet { font-size: clamp(22px, 4vw, 30px); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
+.as[data-mode="thread"] .as-scroll:not(:focus-within) { mask-image: linear-gradient(transparent, black 14px); }
+.as-column { width: 100%; max-width: 752px; margin-inline: auto; padding-inline: var(--a-gut) var(--a-gut-r); }
+.as-scroll .as-column { min-height: 100%; display: flex; flex-direction: column; padding-block: 16px 24px; }
+.as-older { align-self: center; margin-bottom: 8px; font-weight: 400; }
+.as-intro { margin: auto; display: grid; gap: 12px; max-width: min(100%, 32em); justify-items: center; text-align: center; }
+.as-intro .as-av { width: min(48vw, clamp(88px, 26cqh, 236px)); }
+.as-intro .as-md { color: var(--a-muted); line-height: 1.6; text-wrap: balance; }
+.as-intro .as-md:empty { display: none; }
+.as-greet { font-size: clamp(26px, 4vw, 36px); font-weight: 500; line-height: 1.2; letter-spacing: -0.035em; }
 .as-log { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
 .as-msg, .as-md, .as-sheet-id, .as-answer { min-width: 0; overflow-wrap: anywhere; }
 .as-msg { line-height: 1.65; }
 .as-msg[data-day]::before { content: attr(data-day); display: block; text-align: center; font-size: 12px; color: var(--a-muted); margin-bottom: 16px; }
 .as-msg > * + * { margin-top: 12px; }
-.as-bubble { width: fit-content; max-width: 88%; margin-left: auto; padding: 10px 16px; border-radius: var(--a-r-m); background: var(--a-raise); white-space: pre-wrap; }
+.as-bubble { width: fit-content; max-width: 85%; margin-left: auto; padding: 10px 16px; border-radius: var(--a-r-l) var(--a-r-l) var(--a-r-xs) var(--a-r-l); background: var(--a-raise); white-space: pre-wrap; }
 .as-args { font: 13px/1.55 var(--a-mono); margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--a-raise); border-radius: var(--a-r-xs); }
 .as-image { margin: 14px 0; }
 .as-image img { display: block; max-width: 100%; max-height: 58dvh; border-radius: var(--a-r-s); }
@@ -427,13 +431,13 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-origin { display: inline-flex; align-items: center; color: var(--a-accent); font-size: 13px; min-height: var(--a-ctl); white-space: nowrap; }
 .as-live { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--a-muted); }
 .as-live:not(:empty) { margin-top: 16px; }
-.as-dock { grid-area: dock; padding-block: 8px calc(18px + var(--safe-bottom)); }
+.as-dock { padding-block: 8px calc(24px + var(--safe-bottom)); }
 .as.is-keyboard .as-dock { padding-bottom: 6px; }
 .as-dock .as-column { position: relative; }
 .as-latest, .as-latest:active { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 12px); box-shadow: var(--a-shadow, var(--shadow-pop)); white-space: nowrap; }
-.as-composer { background: var(--a-surface); padding: 12px; border: 1px solid var(--a-line); border-radius: var(--a-r-l); }
+.as-composer { background: var(--a-surface); padding: 14px 14px 10px; border: 1px solid var(--a-line); border-radius: var(--a-r-l); }
 .as-composer:focus-within { border-color: color-mix(in srgb, var(--a-accent) 65%, var(--a-line)); }
-.as-composer textarea { display: block; width: 100%; min-height: 1.6em; max-height: min(26dvh, 200px); resize: none; margin: 0; padding: 0 4px; border: 0; background: transparent; color: inherit; font: inherit; line-height: 1.55; }
+.as-composer textarea { display: block; width: 100%; min-height: 1.6em; max-height: min(26cqh, 200px); resize: none; margin: 0; padding: 0 4px; border: 0; background: transparent; color: inherit; font: inherit; line-height: 1.55; }
 .as-composer textarea:focus-visible, .as-composer textarea:focus { outline: none; box-shadow: none; }
 .as-composer textarea::placeholder { color: var(--a-muted); }
 .as-tools { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
@@ -451,7 +455,8 @@ a.as-dr-l:hover { background: var(--a-raise); }
 @media (pointer: coarse) { .as-composer textarea { font-size: 16px; } }
 @media (max-width: 520px) {
   .as-top { padding-inline: max(6px, var(--safe-left)) max(8px, var(--safe-right)); gap: 0; }
-  .as-who { gap: 4px; }
+  .as-who { gap: 2px; }
+  .as-who b { font-size: 14px; }
   .as-dock { padding-bottom: calc(8px + var(--safe-bottom)); }
   .as-composer { padding: 10px; }
   .as-composer textarea { font-size: 16px; }
@@ -460,6 +465,18 @@ a.as-dr-l:hover { background: var(--a-raise); }
   .as-board { padding-inline: 10px; }
 }
 
+/* The visual viewport can be much shorter than the screen with a keyboard. */
+@container (max-height: 480px) {
+  .as-who { padding-block: 4px 8px; }
+  .as-who b { display: none; }
+  .as-intro { grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; text-align: left; justify-items: start; }
+  .as-intro .as-av { grid-row: 1 / 3; align-self: center; width: clamp(64px, 20cqh, 92px); }
+  .as-intro .as-greet { align-self: end; font-size: 21px; }
+  .as-intro .as-greet:has(+ .as-md:empty) { grid-row: 1 / 3; align-self: center; }
+  .as-intro .as-md { text-wrap: wrap; font-size: 14px; line-height: 1.4; }
+  .as-scroll .as-column { padding-block: 8px; }
+  .as-dock { padding-bottom: calc(6px + var(--safe-bottom)); }
+}
 @media (min-width: 640px) { .as-set span { display: inline; } }
 @media (min-width: 720px) { .as-activity .as-sheet-in { width: min(480px, 100%); } }
 
