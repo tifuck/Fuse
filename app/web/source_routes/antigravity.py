@@ -57,11 +57,11 @@ async def antigravity_complete(request: Request, code: str = Form("")):
         str(pending.get("verifier") or ""),
         str(pending.get("state") or ""),
         user["id"],
+        pending=pending,
     )
     if err or not cred_id:
         _pool_flash[user["id"]] = ("err", err or "Could not link this Antigravity account.", "antigravity")
         return RedirectResponse("/sources", status_code=303)
-    logins.drop(user["id"], "antigravity")
     invalidate_model_cache("antigravity")
     _pool_flash[user["id"]] = ("ok", "Antigravity account added to the pool.", "antigravity")
     return RedirectResponse("/sources", status_code=303)

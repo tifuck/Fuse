@@ -45,10 +45,10 @@ async def _body(request: Request) -> dict:
         return {}
 
 
-async def _run(fn, *args) -> JSONResponse | None:
+async def _run(fn, *args, **kwargs) -> JSONResponse | None:
     """Call a lifecycle function off the loop; None when it worked."""
     try:
-        await asyncio.to_thread(fn, *args)
+        await asyncio.to_thread(fn, *args, **kwargs)
     except LookupError:
         return _answer("Not found", 404)
     except endpoints.StaleReview as exc:
@@ -137,9 +137,12 @@ async def endpoint_terms(request: Request, source_id: int):
     user, fail = await _caller(request)
     if fail:
         return fail
-    body = await _body(request)
-    return await _run(endpoints.set_terms, user, source_id, body.get("cap_person"), body.get("cap_total"),
-                      body.get("models")) or JSONResponse({"ok": True})
+    body = await _json_object(request)
+    if not body or body.keys() - {"cap_person", "cap_total", "models"}:
+        return _answer("Invalid endpoint limits.")
+    if any(type(body[k]) not in (str, int) for k in ("cap_person", "cap_total") if k in body):
+        return _answer("Invalid daily limit.")
+    return await _run(endpoints.set_terms, user, source_id, **body) or JSONResponse({"ok": True})
 
 
 @router.post("/sources/endpoints/{source_id}/invite")

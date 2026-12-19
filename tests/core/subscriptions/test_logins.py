@@ -45,7 +45,7 @@ def test_device_code_answers(fresh_db):
     assert auth_flows.device_step(uid, "kimi", "Kimi", pending, {"error": "nope"})[0] == 502
     assert logins.get(uid, "kimi") is not None  # unknown errors keep polling
     for terminal in ("expired_token", "access_denied"):
-        logins.put(uid, "kimi", pending)
+        pending = logins.put(uid, "kimi", pending)
         assert auth_flows.device_step(uid, "kimi", "Kimi", pending, {"error": terminal}) == (
             400, {"error": "Kimi sign-in was denied or expired. Start again."})
         assert logins.get(uid, "kimi") is None

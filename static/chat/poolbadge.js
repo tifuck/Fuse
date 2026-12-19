@@ -513,7 +513,7 @@ function fillSharing(pool) {
     `<section class="chat-perms-group chat-pool-setting"><p><span class="chat-perms-host">Your requests use</span></p>` +
     segs("use", USE, prefs.use, (id) => id === "pool" && shared === "private") +
     `<p class="chat-perms-hint">${hint(USE, prefs.use)}</p></section>` +
-    (accounts.length > 1 ? group("Rotation", "first choice", accounts.map(pick).join("")) : "") +
+    (accounts.length > 1 || accounts.some((a) => skip.has(a.id)) ? group("Rotation", "first choice", accounts.map(pick).join("")) : "") +
     note + "</div>" +
     `<div class="chat-perms-foot chat-pool-foot"><button type="button" class="chat-pool-share" data-pool-back><span aria-hidden="true">‹</span> Usage</button><a class="chat-pool-manage" href="${MANAGE}">Manage sources</a></div>`;
 }
@@ -580,7 +580,7 @@ async function save(change) {
   }
   const primary = "primary" in change ? change.primary : prefs.primary;
   const body = new URLSearchParams({ share, use });
-  if (ids.length > 1) {
+  if (ids.length > 1 || change.skip) {
     body.set("accounts_listed", ids.join(","));
     ids.filter((id) => !skip.has(id)).forEach((id) => body.append("account", String(id)));
     body.set("primary", primary != null && !skip.has(primary) ? String(primary) : "");

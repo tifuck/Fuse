@@ -558,6 +558,9 @@ def set_lending(user_id: int, kind: str, rule: dict, accounts_: dict[int, dict])
         item = dict(old) if isinstance(old, dict) else {}
         terms = _stored_rule(rule)
         terms.pop("share")
+        # NanoGPT used this slot for routing before lending used it for a list.
+        if kind == "nanogpt" and isinstance(item.get("models"), dict):
+            item.setdefault("provider_prefs", item["models"])
         item.update(terms)
         item["accounts"] = {str(int(cid)): _stored_rule(own) for cid, own in accounts_.items()}
         prefs[kind] = item

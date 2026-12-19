@@ -25,7 +25,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from ..providers import creds
+from ..providers import creds, logins
 from .. import accounts, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
@@ -528,7 +528,8 @@ async def exchange_code(code: str, verifier: str, state: str) -> dict:
     return data
 
 
-async def complete_login(raw_code: str, verifier: str, expected_state: str, donated_by: int) -> tuple[int | None, str]:
+async def complete_login(raw_code: str, verifier: str, expected_state: str, donated_by: int, *,
+                         pending: dict | None = None) -> tuple[int | None, str]:
     code, state = parse_manual_code(raw_code)
     if not code or not state:
         return None, "Paste the full code Claude shows, including the part after #."
@@ -541,6 +542,8 @@ async def complete_login(raw_code: str, verifier: str, expected_state: str, dona
     except httpx.HTTPError:
         return None, "Could not reach Claude. Try again shortly."
     profile = await fetch_profile(str(tokens.get("access_token") or ""))
+    if pending is not None and not logins.claim(donated_by, "claude", pending):
+        return None, "That Claude sign-in expired, was cancelled or was replaced."
     sid = ensure_claude_source()
     cred_id = store_tokens(sid, tokens, donated_by, profile=profile if isinstance(profile, dict) else None)
     if profile:

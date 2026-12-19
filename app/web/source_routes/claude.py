@@ -49,11 +49,11 @@ async def claude_complete(request: Request, code: str = Form("")):
         str(pending.get("verifier") or ""),
         str(pending.get("state") or ""),
         user["id"],
+        pending=pending,
     )
     if err or not cred_id:
         _pool_flash[user["id"]] = ("err", err or "Could not link this Claude account.", "claude")
         return RedirectResponse("/sources", status_code=303)
-    logins.drop(user["id"], "claude")
     invalidate_model_cache("claude")
     _pool_flash[user["id"]] = ("ok", "Claude account added to the pool.", "claude")
     return RedirectResponse("/sources", status_code=303)

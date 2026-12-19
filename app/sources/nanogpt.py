@@ -228,16 +228,20 @@ def efforts_for(model: str | None) -> tuple[str, ...]:
 # --- Per-user model list ------------------------------------------------------
 #
 # Which models a user shows lives in app/providers/model_prefs.py (groups
-# "subscription", on by default, and "paid", off). Provider pins stay in
-# users.pool_prefs["nanogpt"]["models"]["providers"]. These keep the older API.
+# "subscription", on by default, and "paid", off). Pins and provider order
+# live in users.pool_prefs["nanogpt"]["provider_prefs"], apart from lending.
+
+def _provider_prefs(item) -> dict:
+    if not isinstance(item, dict):
+        return {}
+    raw = item.get("provider_prefs", item.get("models"))  # legacy routing dict, never the lending list
+    return raw if isinstance(raw, dict) else {}
+
 
 def model_prefs(user_id: int | None) -> dict:
     from ..providers import model_prefs as mprefs
 
-    raw = {}
-    if user_id:
-        item = pool_policy.user_prefs(int(user_id)).get("nanogpt")
-        raw = item.get("models") if isinstance(item, dict) and isinstance(item.get("models"), dict) else {}
+    raw = _provider_prefs(pool_policy.user_prefs(int(user_id)).get("nanogpt")) if user_id else {}
     pins = raw.get("providers") if isinstance(raw.get("providers"), dict) else {}
     steer = raw.get("routing") if isinstance(raw.get("routing"), dict) else {}
     prefs = mprefs.load(user_id, "nanogpt")
@@ -290,9 +294,7 @@ def _save_models_field(user_id: int, field: str, value) -> None:
             data = {}
         data = data if isinstance(data, dict) else {}
         item = dict(data.get("nanogpt")) if isinstance(data.get("nanogpt"), dict) else {}
-        models = dict(item.get("models")) if isinstance(item.get("models"), dict) else {}
-        models[field] = value
-        item["models"] = models
+        item["provider_prefs"] = {**_provider_prefs(item), field: value}
         data["nanogpt"] = item
         conn.execute("UPDATE users SET pool_prefs=? WHERE id=?", (json.dumps(data), uid))
 
@@ -959,8 +961,10 @@ class NanoGPTSource:
         return [public_id(mid) for mid in catalog["by_id"]]
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
-        upstream = upstream_id(str(body.get("model") or ""))
+        requested = str(body.get("model") or "")
         catalog = cached_catalog() or await fetch_catalog()
+        # pick() already resolved the public id. Some upstream ids themselves start with nanogpt/.
+        upstream = requested if requested in catalog["by_id"] else upstream_id(requested)
         rec = catalog["by_id"].get(upstream)
         if rec is None:
             return ChatResult(status=404, body={"error": {"message": "That model is not in NanoGPT's catalog."}}, model=upstream)

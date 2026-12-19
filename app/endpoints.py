@@ -392,17 +392,20 @@ def set_share(user, source_id: int, share: str) -> None:
     _invalidate(source_id)
 
 
-def set_terms(user, source_id: int, cap_person, cap_total, models) -> None:
-    """What others may run on it and how much: daily token caps (per person,
-    everyone together) and the models they may use (None: every one).
-    Terms only narrow what an approved endpoint does, so no new approval."""
+_UNSET = object()
+
+
+def set_terms(user, source_id: int, cap_person=_UNSET, cap_total=_UNSET, models=_UNSET) -> None:
+    """Update only the supplied terms. An empty cap clears that limit and
+    models=None allows every model. Changes require no new approval."""
     from .sources import pool_policy
 
     try:
-        caps = {"person": pool_policy.parse_tokens(cap_person), "total": pool_policy.parse_tokens(cap_total)}
+        caps = {key: pool_policy.parse_tokens(value) for key, value in (("person", cap_person), ("total", cap_total))
+                if value is not _UNSET}
     except ValueError as exc:
         raise EndpointError(str(exc)) from None
-    if models is not None:
+    if models is not _UNSET and models is not None:
         if not isinstance(models, list) or not all(isinstance(m, str) and m.strip() for m in models):
             raise EndpointError("Choose the models others may use.")
         models = list(dict.fromkeys(m.strip() for m in models))[: custom_endpoint.MAX_MODELS]
@@ -411,8 +414,10 @@ def set_terms(user, source_id: int, cap_person, cap_total, models) -> None:
     with db.tx() as conn:
         row = _own_row(conn, user["id"], source_id)
         cfg = _cfg(row)
-        cfg["caps"] = caps
-        cfg["models"] = models or []
+        if caps:
+            cfg["caps"] = {**custom_endpoint.caps(cfg), **caps}
+        if models is not _UNSET:
+            cfg["models"] = models or []
         conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(cfg), source_id))
     _invalidate(source_id)
 
