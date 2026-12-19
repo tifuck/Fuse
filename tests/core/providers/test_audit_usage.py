@@ -1,11 +1,13 @@
 """Stream and non-stream usage settles at the provider's final counts."""
 import asyncio
+import sys
 
 import httpx
 import pytest
 
-from app import api, db, proxy
+from app import api, db, pricing, proxy
 from app.sources import claude_stream
+from scripts import backfill_usage_costs
 from tests.core.helpers import quick_user
 from ._support import drain, events, source, sse, sse_response
 
@@ -57,3 +59,24 @@ def test_nonstream_claude_records_complete_counts_only_on_success(fresh_db):
         db.record_usage(uid, sid, None, "claude-sonnet-5", body.get("_fuse_usage") or body.get("usage") or {},
                         request_status="failed" if body.get("error") else "success")
     assert [row["usage_status"] for row in events()] == ["complete", "partial", "unknown"]
+
+
+def test_backfill_prices_historical_models_without_active_keys(fresh_db, upstream, monkeypatch):
+    uid = quick_user()
+    for provider in ("nanogpt", "lyber"):
+        db.record_usage(uid, None, None, "a/m", {"prompt_tokens": 1000, "billing_lane": "subscription"},
+                        at="2020-01-01T00:00:00Z", provider=provider)
+    monkeypatch.setattr(pricing, "_listed_pool_models", set)
+    monkeypatch.setattr(sys, "argv", ["backfill_usage_costs"])
+    backfill_usage_costs.main()
+    assert not upstream.requests
+    upstream.on("GET", "openrouter.ai/api/v1/models", httpx.Response(200, json={"data": [{"id": "other/model"}]}))
+    upstream.on("GET", "/subscription/v1/models", httpx.Response(200, json={"data": [{"id": "a/m"}]}))
+    upstream.on("GET", "/v1/models", httpx.Response(200, json={"data": [
+        {"id": "a/m", "pricing": {"prompt": 2, "completion": 6}}]}))
+    upstream.on("GET", "/v1/catalog", httpx.Response(200, json={"data": [
+        {"id": "a/m", "billing": {"input_micro_usdc_per_million_tokens": 4_000_000,
+                                  "output_micro_usdc_per_million_tokens": 15_000_000}}]}))
+    monkeypatch.setattr(sys, "argv", ["backfill_usage_costs", "--apply"])
+    backfill_usage_costs.main()
+    assert [row["estimated_cost_micros"] for row in events()] == [2000, 4000]
