@@ -312,7 +312,7 @@ function codeErrorShort(text) {
     if (shExit) return `exit ${shExit[1]}`;
     const shStatus = line.match(/^sh\s+[\s\S]*?:\s*ended with status (\S+)/i);
     if (shStatus) return shStatus[1] === "timed_out" ? "timed out" : shStatus[1].replaceAll("_", " ");
-    const toolLead = line.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|scratch|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
+    const toolLead = line.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
     if (toolLead) {
       const arg = toolLead[1].trim();
       line = toolLead[2].trim();
@@ -615,13 +615,6 @@ function consoleResultLine(trace, presentation) {
     if (name === "kill_subagent") {
       const already = preview.match(/^already (\w+)/);
       return already ? `Already ${already[1]}, nothing to stop` : "Subagent stopped";
-    }
-    if (name === "scratch") {
-      const read = preview.match(/^(\S+) \((\d+) chars\)$/);
-      if (read) return `Read ${read[1]} (${Number(read[2]).toLocaleString()} chars)`;
-      const slots = preview.match(/^(\d+) slots$/);
-      if (slots) return `Pad holds ${slots[1]} ${slots[1] === "1" ? "slot" : "slots"}`;
-      return preview || "done";
     }
     if (name === "spawn_subagent") {
       const took = consoleDurationLabel(trace);
