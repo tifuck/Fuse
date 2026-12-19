@@ -16,13 +16,9 @@ html.is-assistant-root[data-chat-view="console"] {
 
   & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
   & .as-who-t b { font-weight: 400; }
-  & .as-tag { padding: 0; background: none; font-size: 12px; }
   & .as-back { font-size: 12px; font-weight: 500; }
-  & .as-tag + .as-tag::before { content: "\00b7"; margin-right: 6px; color: var(--a-line); }
 
   /* The page reads from the left edge, as the transcript does. */
-  & .as-board-in { margin: 0; }
-  & .as-board { padding-top: 22px; }
   & .as-greet { font-size: 20px; letter-spacing: 0; }
   & .as-since { font-size: 12px; }
   & .as-since::before { content: "\273b\00a0"; color: var(--a-accent); }

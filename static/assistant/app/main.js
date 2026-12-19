@@ -1,20 +1,13 @@
-// The assistant page (docs/assistant.md › Page): a dashboard, with no
-// conversation. The brief, the at-a-glance counts and the panels of waiting
-// and moving work, kept current by the live socket. The assistant's thread
-// stays behind it: its open question and proposals show as waiting cards, and
-// answering one sends the answer there. Setup and the settings sheet load on
-// demand (setup.js, sheet.js).
+// The assistant's ongoing conversation and its live activity drawer.
 import { render as avatarSvg } from "../avatar/render.js";
 import * as S from "./state.js";
 import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
+import { mountAssistantVoice } from "./voice.js";
 import { chatUrl, esc, renderMarkdown } from "./md.js";
-import { ICONS, waitingCard, workRow } from "./cards.js";
+import { ICONS, messageBody, waitingCard, workRow } from "./cards.js";
 import { buzz, createToast, fitViewport, holdable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
-
-const SETTLED = "fuse.assistant.settled.v1";
-const BRIEF_WAIT_MS = 15000;
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
 setCsrf(config.csrf);
@@ -22,26 +15,19 @@ setCsrf(config.csrf);
 let turnModel = config.model || "";
 
 // The chat this tab came from (static/chat/assistant.js): Chats, Esc on the
-// brief and Ctrl/Cmd+J go back to it.
+// page and Ctrl/Cmd+J go back to it.
 let back = "";
 try { back = backTarget(sessionStorage.getItem(FROM_KEY)); } catch (_) {}
 // The top bar's way back sits where the chat's header toggle sits.
 const backHref = back || "/chat";
 const fromChat = /[?&]t=/.test(back);
 
-const store = {
-  get(key, fallback) {
-    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; }
-  },
-  set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
-  },
-};
-
 const app = {
   model: S.initialModel(config),
-  brief: { text: null, pending: true, loaded: false, since: Date.now() },
-  settled: store.get(SETTLED, {}),
+  brief: {},
+  settled: {},
+  older: [],
+  more: true,
   flash: null,
   status: "connecting",
   removed: new Map(),
@@ -54,29 +40,48 @@ const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as">' +
   '<header class="as-top">' +
   '<a class="as-crumb" href="' + esc(backHref) + '">Chats</a>' +
-  '<span class="as-who"><span class="as-who-t"><b data-name></b><span class="as-tags" data-tags></span></span></span>' +
+  '<span class="as-who"><button type="button" class="as-av is-sm" data-av="top" data-act="menu" aria-label="Assistant settings"></button><span class="as-who-t"><b data-name></b></span></span>' +
   '<span class="as-spacer"></span>' +
+  '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
   '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
   '<a class="as-back" href="' + esc(backHref) + '" title="' + (fromChat ? "Back to the chat" : "Chats") + ' (Ctrl+J)">' + ICONS.chats +
   '<span class="as-back-l">' + (fromChat ? "Back to chat" : "Chats") + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
   "</header>" +
-  '<div class="as-board" data-board role="region" aria-label="Overview"><div class="as-board-in">' +
-  '<section class="as-brief" data-brief aria-label="Brief">' +
-  '<div class="as-hero"><button type="button" class="as-av is-lg" data-av="hero" data-act="menu" aria-haspopup="dialog"></button>' +
-  '<div class="as-hero-t"><h1 class="as-greet" data-greet></h1><p class="as-since" data-since></p></div></div>' +
-  '<div class="as-btext as-md" data-btext aria-live="polite"></div></section>' +
+  '<main class="as-scroll" data-scroll aria-label="Conversation" tabindex="0"><div class="as-column" data-column>' +
+  '<button type="button" class="as-act is-ghost as-older" data-act="older" hidden>Earlier messages</button>' +
+  '<section class="as-welcome" data-welcome hidden><span class="as-av is-lg" data-av="hero"></span>' +
+  '<h1 class="as-greet" data-greet></h1><div class="as-md" data-catchup></div>' +
+  '<button class="as-act" data-act="activity" aria-haspopup="dialog">View activity' + ICONS.next + '</button></section>' +
+  '<div class="as-log" data-log role="log" aria-label="Messages"></div>' +
+  '<p class="as-live" data-live role="status"></p></div></main>' +
+  '<footer class="as-dock"><div class="as-column">' +
+  '<button class="as-act as-latest" data-act="latest" hidden>Latest messages ↓</button>' +
+  '<form class="as-composer" data-composer>' +
+  '<textarea rows="1" data-input aria-label="Message" enterkeyhint="send"></textarea>' +
+  '<div class="as-tools"><button type="button" class="as-model" data-act="model" aria-haspopup="dialog"></button>' +
+  '<span class="as-spacer"></span><button class="as-act is-pri as-send" data-send type="submit">' + ICONS.send + '</button></div>' +
+  '</form></div></footer>' +
+  '<dialog class="as-sheet as-activity" data-activity aria-labelledby="as-activity-title"><div class="as-sheet-in">' +
+  '<header class="as-sheet-head"><h2 id="as-activity-title">Activity</h2>' +
+  '<button class="as-ib" data-act="close" aria-label="Close activity">' + ICONS.x + '</button></header>' +
+  '<div class="as-board">' +
+  '<div class="as-btext as-md" data-btext></div>' +
+  '<div class="as-brief"><span class="as-since" data-since role="status"></span>' +
+  '<button class="as-act is-ghost" data-act="brief">Refresh brief</button></div>' +
+  '<div class="as-md as-written" data-written></div>' +
   '<nav class="as-stats" data-stats aria-label="At a glance"></nav>' +
-  '<div class="as-panels" data-panels></div>' +
-  "</div></div>" +
+  '<div class="as-panels" data-panels></div></div></div></dialog>' +
   '<div class="as-toast" data-toast role="status" aria-live="polite"></div>' +
   "</div>";
 
 const root = mount.firstElementChild;
 const $ = (sel) => root.querySelector(sel);
 const el = {
-  board: $("[data-board]"), name: $("[data-name]"), tags: $("[data-tags]"),
+  drawer: $("[data-activity]"), name: $("[data-name]"),
   greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
-  heroAv: $('[data-av="hero"]'),
+  count: $("[data-count]"), welcome: $("[data-welcome]"), catchup: $("[data-catchup]"), written: $("[data-written]"),
+  scroll: $("[data-scroll]"), log: $("[data-log]"), live: $("[data-live]"), older: $('[data-act="older"]'), latest: $('[data-act="latest"]'),
+  input: $("[data-input]"), form: $("[data-composer]"), send: $("[data-send]"), model: $('[data-act="model"]'), brief: $('[data-act="brief"]'),
 };
 const toast = createToast($("[data-toast]"));
 
@@ -110,17 +115,6 @@ function avatarState(needs, moving) {
   });
 }
 
-function briefMarkdown(needs, moving) {
-  const b = app.brief;
-  if (b.text) return b.text;
-  return S.briefFallback(needs, moving);
-}
-
-function briefWaiting() {
-  const b = app.brief;
-  return !b.text && (!b.loaded || (b.pending && Date.now() - b.since < BRIEF_WAIT_MS));
-}
-
 // ---- paint ----------------------------------------------------------------
 
 function paintAvatars(state) {
@@ -132,20 +126,6 @@ function paintAvatars(state) {
     slot.innerHTML = avatarSvg(spec, state, { uid: "as-" + slot.dataset.av });
     slot.dataset.state = state;
   });
-}
-
-function tagsHtml(needs, moving) {
-  const c = S.tagCounts(needs, moving);
-  let out = "";
-  if (c.waiting) out += '<span class="as-tag"><i class="as-dot is-wait"></i>' + c.waiting + " waiting</span>";
-  if (c.failed) out += '<span class="as-tag"><i class="as-dot is-err"></i>' + c.failed + " failed</span>";
-  if (c.asked) out += '<span class="as-tag"><i class="as-dot is-info"></i>' + c.asked + (c.asked === 1 ? " question" : " questions") + "</span>";
-  if (c.running) out += '<span class="as-tag"><i class="as-dot is-run"></i>' + c.running + " running</span>";
-  if (c.ready && !c.waiting) out += '<span class="as-tag"><i class="as-dot is-ok"></i>' + c.ready + " ready</span>";
-  if (app.status === "session") out += '<span class="as-tag is-off">Signed out</span>';
-  else if (app.status === "offline" || app.status === "reconnecting") out += '<span class="as-tag is-off">' + (app.status === "offline" ? "Offline" : "Reconnecting") + "</span>";
-  if (!out) out = '<span class="as-tag is-quiet">All clear</span>';
-  return out;
 }
 
 const drawn = new WeakMap();
@@ -176,7 +156,7 @@ function statHtml(p) {
 function panelHtml(p, now) {
   const body = !p.items.length ? '<p class="as-empty">' + ICONS.check + "<span>" + esc(p.empty || "") + "</span></p>"
     : p.work ? p.items.map((i) => workRow(i, now)).join("")
-    : p.items.map((i) => waitingCard(i, { now, settled: app.settled })).join("");
+    : p.items.map((i) => waitingCard(i, { now, settled: app.settled, priority: important(i) ? "Important" : "Routine" })).join("");
   return '<section class="as-panel is-' + p.id + '" data-panel="' + p.id + '" tabindex="-1" aria-labelledby="as-ph-' + p.id + '">' +
     '<header class="as-ph"><i class="as-dot is-' + p.tone + '"></i><h2 id="as-ph-' + p.id + '">' + esc(p.label) + '</h2><span class="as-count">' + (p.items.length || "") + "</span></header>" +
     '<div class="as-pb">' + body + "</div></section>";
@@ -189,33 +169,139 @@ function jump(id) {
   panel.focus({ preventScroll: true });
 }
 
+let pinned = true;
+function follow() {
+  if (pinned) el.scroll.scrollTop = el.scroll.scrollHeight;
+  el.latest.hidden = pinned;
+}
+el.scroll.addEventListener("scroll", () => {
+  pinned = el.scroll.scrollHeight - el.scroll.clientHeight - el.scroll.scrollTop < 48;
+  el.latest.hidden = pinned;
+});
+const observer = new ResizeObserver(follow);
+observer.observe(el.scroll);
+observer.observe($("[data-column]"));
+
+// Keep existing rows (selection, open details and focus) while the tail streams.
+const rows = new Map();
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+let shown = 40;
+function paintThread() {
+  const all = messages();
+  const pending = S.pendingQuestion(all);
+  const visible = [...app.older, ...all.slice(-shown)].filter((m) => !m.auto && (m.role === "assistant" || S.isUserTurn(m)));
+  let lastDay = "";
+  const keep = new Set();
+  let before = el.log.firstElementChild;
+  for (const m of visible) {
+    const id = m.id;
+    if (!id || keep.has(id)) continue;
+    keep.add(id);
+    let row = rows.get(id);
+    if (!row) {
+      const node = document.createElement("article");
+      node.className = "as-msg is-" + m.role;
+      node.dataset.message = id;
+      row = { node };
+      rows.set(id, row);
+    }
+    const { node } = row;
+    const active = app.model.thread?.run?.message_id === id;
+    const question = pending?.messageId === id ? pending.id : null;
+    if (row.message !== m || row.active || active || row.question !== question || row.settled !== app.settled) {
+      row.items = new Map();
+      const html = messageBody(m, { pending, settled: app.settled, items: row.items });
+      if (setHtml(node, html)) wire(node);
+      node.hidden = !html;
+      Object.assign(row, { message: m, active, question, settled: app.settled });
+    }
+    for (const [key, value] of row.items) app.items.set(key, value);
+    if (!node.hidden && m.created_at) {
+      const at = new Date(m.created_at);
+      const day = Number.isFinite(at.getTime()) ? dayFormat.format(at) : "";
+      if (day && day !== lastDay) node.dataset.day = day;
+      else delete node.dataset.day;
+      lastDay = day;
+    }
+    node.setAttribute("aria-label", m.role === "user" ? "You" : app.model.profile.name);
+    if (before !== node) el.log.insertBefore(node, before);
+    before = node.nextElementSibling;
+  }
+  for (const [id, row] of rows) {
+    if (keep.has(id)) continue;
+    row.node.remove();
+    rows.delete(id);
+  }
+  el.welcome.hidden = !app.model.thread || running() || Boolean(el.log.querySelector("article:not([hidden])"));
+  el.older.hidden = !app.more || !visible.length;
+  const status = { session: "Signed out. Refresh to sign in.", reconnecting: "Reconnecting…", offline: "Offline" }[app.status];
+  const live = status || (!app.model.thread ? "Loading conversation…" : sending ? "Sending…" : running() ? "Working…" : "");
+  setHtml(el.live, live ? '<i class="as-dot is-' + (status ? 'err' : 'run') + '"></i>' + live : "");
+  el.input.placeholder = (running() ? "Steer " : "Message ") + app.model.profile.name + "…";
+  const sendLabel = running() ? "Steer" : "Send";
+  el.send.title = sendLabel + " (Enter)";
+  el.send.setAttribute("aria-label", sendLabel);
+  el.send.disabled = sending || !el.input.value.trim();
+  const model = config.models?.flatMap((g) => g.models).find((m) => m.id === turnModel);
+  setHtml(el.model, '<span>' + esc(model?.name || turnModel || "Choose model") + '</span>' + ICONS.next);
+  follow();
+}
+
+async function loadOlder() {
+  if (el.older.disabled) return;
+  el.older.disabled = true;
+  try {
+    if (shown < messages().length) shown += 40;
+    else {
+      const first = app.older[0] || messages().find((m) => m.id && !m.auto);
+      if (!first) return;
+      const data = await api("/assistant/history?before=" + encodeURIComponent(first.id) + "&limit=40");
+      app.older.unshift(...data.messages);
+      app.more = data.more && data.messages.length > 0;
+      if (!data.messages.length) toast("Beginning of conversation");
+    }
+    const anchor = el.log.firstElementChild;
+    const top = anchor?.getBoundingClientRect().top;
+    pinned = false;
+    paintNow();
+    if (anchor) el.scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    el.older.disabled = false;
+  }
+}
+
+function important(item) {
+  const priority = item.priority || item.importance;
+  return item.important ?? (priority ? priority !== "routine" : !["notice", "unread"].includes(item.kind));
+}
+
 function paintNow() {
   const now = new Date();
   const { needs, moving } = lists();
+  const urgent = needs.filter(important);
+  const routine = needs.filter((i) => !important(i));
   app.items = new Map();
   for (const i of [...needs, ...moving]) app.items.set(S.itemKey(i), { item: i });
   el.name.textContent = app.model.profile.name;
-  el.heroAv.setAttribute("aria-label", "Settings for " + app.model.profile.name);
-  setHtml(el.tags, tagsHtml(needs, moving));
-
+  el.count.textContent = urgent.length || needs.length || moving.length || "";
+  el.count.classList.toggle("is-important", Boolean(urgent.length));
+  el.count.parentElement.setAttribute("aria-label", "Activity: " + urgent.length + " important, " + routine.length + " routine, " + moving.length + " in progress");
   el.greet.textContent = S.greeting(now);
+  const summary = renderMarkdown(S.briefFallback(needs, moving));
+  setHtml(el.catchup, needs.length || moving.length ? summary : "<p>Ask about your projects, pick up a conversation or plan what’s next.</p>");
+  setHtml(el.btext, summary);
   const b = app.brief;
-  el.since.textContent = app.status === "session" ? "Session ended. Refresh to sign in." : app.status === "offline" ? "Offline. This is what I knew last." : b.text && b.pending ? "Updating\u2026" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : briefWaiting() ? "Catching up\u2026" : "Live from your chats";
-  const skel = briefWaiting();
-  if (setHtml(el.btext, skel
-    ? '<p class="as-skel" aria-label="Writing your brief"><span></span><span></span><span></span></p>'
-    : renderMarkdown(briefMarkdown(needs, moving))) && !skel && el.btext.dataset.skel) {
-    // The written brief replaces the skeleton: let it settle in, not pop.
-    el.btext.classList.remove("is-in");
-    void el.btext.offsetWidth;
-    el.btext.classList.add("is-in");
-  }
-  el.btext.dataset.skel = skel ? "1" : "";
-
-  const panels = S.boardPanels(needs, moving);
+  el.brief.hidden = !app.model.profile.settings?.features?.brief;
+  el.brief.disabled = Boolean(b.pending);
+  el.since.textContent = b.pending ? "Writing brief…" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : "Live from your chats";
+  setHtml(el.written, !el.brief.hidden && b.text ? renderMarkdown(b.text) : "");
+  const panels = S.boardPanels([...urgent, ...routine], moving);
   setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
   if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
   paintAvatars(avatarState(needs, moving));
+  paintThread();
 }
 
 let frame = 0;
@@ -282,6 +368,8 @@ let streamStarted = false;
 function acceptThread(t) {
   if (!t || !Array.isArray(t.messages)) return;
   const prev = app.model.thread;
+  if (prev && t.revision < prev.revision) return;
+  if (prev) shown += Math.max(0, t.messages.length - prev.messages.length);
   const live = Boolean(t.run && ["queued", "running"].includes(t.run.status));
   const sameLive = streamStarted && live && prev && prev.run && ["queued", "running"].includes(prev.run.status) &&
     prev.run.id === t.run.id && Number(t.event_cursor) < stream.cursor;
@@ -319,23 +407,26 @@ function scheduleBoard(ms = 1200) {
 }
 
 let briefEpoch = 0;
-async function loadBrief(retry = true) {
+async function loadBrief() {
+  if (app.brief.pending) return;
   const epoch = ++briefEpoch;
+  app.brief.pending = true;
+  paint();
   try {
     const data = await api("/assistant/brief");
     if (epoch !== briefEpoch) return;
-    app.brief = { ...data, loaded: true, since: app.brief.since };
-    if (data.pending && !data.text) setTimeout(paint, BRIEF_WAIT_MS + 50);
-    // A failed write sends no event. Recheck once after the server's 30 s timeout.
+    app.brief = data;
     if (data.pending) setTimeout(() => {
       if (epoch !== briefEpoch) return;
-      if (retry) return loadBrief(false);
       app.brief.pending = false;
+      toast("Brief not ready. Try refreshing again.");
       paint();
     }, 35000);
-  } catch (_) {
+    else if (!data.text) toast("No written brief available.");
+  } catch (error) {
     if (epoch !== briefEpoch) return;
-    app.brief = { ...app.brief, pending: false, loaded: true };
+    app.brief.pending = false;
+    toast(error.message);
   }
   paint();
   markSeen();
@@ -344,7 +435,7 @@ async function loadBrief(retry = true) {
 let seenFor = null;
 function markSeen() {
   const fp = app.brief.fingerprint;
-  if (!fp || app.brief.pending || seenFor === fp || document.visibilityState !== "visible") return;
+  if (!el.drawer.open || !fp || app.brief.pending || seenFor === fp || document.visibilityState !== "visible") return;
   seenFor = fp;
   setTimeout(() => api("/assistant/seen", { method: "POST", body: { fingerprint: fp } }).catch(() => {}), 1500);
 }
@@ -359,7 +450,7 @@ async function handleEvents(events) {
       if (fx === "thread") loadThread();
       else if (fx === "brief") {
         briefEpoch += 1;
-        app.brief = { ...app.brief, text: p.text ?? null, fingerprint: p.fingerprint, generated_at: new Date().toISOString(), pending: false, loaded: true };
+        app.brief = { ...app.brief, text: p.text ?? null, fingerprint: p.fingerprint, generated_at: new Date().toISOString(), pending: false };
         markSeen();
       } else if (fx.startsWith("flash:")) flash(fx.slice(6));
     }
@@ -378,19 +469,44 @@ const stream = createStream({
   onStatus: (s) => {
     const was = app.status;
     app.status = s;
-    if (s === "live" && was !== "live" && was !== "connecting") scheduleBoard(0);
+    if (s === "live" && was !== "live" && was !== "connecting") {
+      scheduleBoard(0);
+      loadReceipts();
+    }
     paint();
   },
 });
 
 // ---- answers ----------------------------------------------------------------
 
-// An option on the assistant's question card goes to its thread as the user's turn.
+function fitInput() {
+  el.input.style.height = "auto";
+  el.input.style.height = el.input.scrollHeight + "px";
+  el.send.disabled = sending || !el.input.value.trim();
+}
+el.input.addEventListener("input", fitInput);
+el.input.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  if (!e.repeat) el.form.requestSubmit();
+});
+el.form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = el.input.value;
+  if (!text.trim()) return;
+  el.input.focus({ preventScroll: true });
+  if (await send(text.trim()) && el.input.value === text) {
+    el.input.value = "";
+    fitInput();
+  }
+});
+
 let sending = false;
 function send(text, btn) {
   if (sending) return;
-  if (!turnModel) {
+  if (!turnModel && !running()) {
     toast("Pick a model for " + app.model.profile.name + " in Settings");
+    if (el.drawer.open) el.drawer.close();
     openSheet("model");
     return;
   }
@@ -401,13 +517,13 @@ function send(text, btn) {
   buzz(8);
   return deliver({ cid: commandId(), text }).finally(() => {
     sending = false;
+    paint();
     if (btn) btn.disabled = false;
     if (scope) scope.classList.remove("is-busy");
   });
 }
 
 async function deliver(entry) {
-  entry.failed = "";
   paint();
   try {
     if (!app.model.thread) await loadThread();
@@ -417,8 +533,10 @@ async function deliver(entry) {
     const res = running()
       ? await api("/chat/threads/" + id + "/steer", { method: "POST", body: { text: entry.text, command_id: entry.cid } })
       : await api("/chat/threads/" + id + "/turns", { method: "POST", body: { text: entry.text, expected_revision: t.revision, command_id: entry.cid, model: turnModel } });
-    toast("Sent to " + app.model.profile.name);
+    pinned = true;
     acceptThread(res.thread);
+    if (el.drawer.open) el.drawer.close();
+    return true;
   } catch (error) {
     if (error.status === 409 && !entry.retried) {
       entry.retried = true;
@@ -499,7 +617,7 @@ async function act(action, key, btn) {
   if (action === "fill" && entry && entry.item.public_id) return fill(entry.item, btn.dataset.say, btn);
   if (action === "confirm" || action === "dismiss-proposal") {
     const p = entry && (entry.proposal || (entry.item && entry.item.proposal));
-    if (p) return action === "confirm" ? confirmProposal(p) : settle(p.id, { state: "dismissed" });
+    if (p) return resolveProposal(p, action === "confirm");
     return;
   }
   const item = entry && entry.item;
@@ -546,38 +664,65 @@ async function fill(item, text, btn) {
   }
 }
 
-function settle(id, value) {
-  if (value) app.settled[id] = value;
-  else delete app.settled[id];
-  const keep = Object.fromEntries(Object.entries(app.settled).filter(([, v]) => v.state === "done" || v.state === "dismissed").slice(-200));
-  store.set(SETTLED, keep);
-  paint();
-}
-
-async function confirmProposal(p) {
-  settle(p.id, { state: "busy" });
+async function loadReceipts() {
   try {
-    const res = await api("/assistant/actions", { method: "POST", body: { proposal: p } });
-    if (res && res.ok) {
-      buzz(14);
-      flash("done");
-      settle(p.id, { state: "done", text: res.result_text || "Done" });
-    } else if (res && res.error === "already done") settle(p.id, { state: "done", text: "Already done" });
-    else settle(p.id, { state: "failed", text: (res && res.error) || "That did not work." });
+    const { receipts } = await api("/assistant/receipts");
+    app.settled = { ...app.settled, ...receipts };
+    paint();
   } catch (error) {
-    settle(p.id, { state: "failed", text: error.status === 404 ? "Confirming is not available yet." : error.message });
+    toast("Could not load action results: " + error.message);
   }
 }
 
+async function resolveProposal(p, confirm) {
+  if (["busy", "done", "dismissed"].includes(app.settled[p.id]?.state)) return;
+  function settle(state, text) {
+    app.settled = { ...app.settled, [p.id]: { state, text } };
+    paint();
+  }
+  settle("busy");
+  try {
+    const res = await api(confirm ? "/assistant/actions" : "/assistant/receipts", { method: "POST", body: { proposal: p } });
+    if (res?.ok === false && res.error !== "already done") throw new Error(res.error || "That did not work.");
+    const done = confirm || res?.error === "already done";
+    settle(done ? "done" : "dismissed", res?.result_text || (done ? "Done" : "Dismissed"));
+    buzz(14);
+    if (done) flash("done");
+    scheduleBoard();
+  } catch (error) {
+    settle("failed", error.message);
+  }
+  loadReceipts();
+}
+
+// Keep the toast (including Later's undo) inside the active modal.
+const notice = $("[data-toast]");
+el.drawer.addEventListener("close", () => root.append(notice));
+
 root.addEventListener("click", (e) => {
   const t = e.target.closest("[data-act]");
+  if (e.target === el.drawer) return el.drawer.close();
   if (!t || t.hasAttribute("data-hold")) return;
   const a = t.dataset.act;
   if (a === "open") return;
+  if (a === "activity") {
+    el.drawer.append(notice);
+    el.drawer.showModal();
+    markSeen();
+    return;
+  }
+  if (a === "close") return el.drawer.close();
+  if (a === "brief") return loadBrief();
+  if (a === "older") return loadOlder();
+  if (a === "latest") {
+    pinned = true;
+    follow();
+    el.input.focus({ preventScroll: true });
+    return;
+  }
   if (a === "menu") return openSheet();
   if (a === "model") return openSheet("model");
   if (a === "jump") return jump(t.dataset.to);
-  if (a === "expand") return t.setAttribute("aria-expanded", String(t.classList.toggle("is-open")));
   act(a, t.dataset.key, t);
 });
 
@@ -589,11 +734,11 @@ document.addEventListener("keydown", (e) => {
     location.assign(back || "/chat");
     return;
   }
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches('[data-act="expand"]')) {
+  if (!typing && e.key === "/" && !(e.ctrlKey || e.metaKey || e.altKey)) {
     e.preventDefault();
-    e.target.click();
-    return;
+    el.input.focus({ preventScroll: true });
   }
+  if (e.key === "Escape" && e.target === el.input) el.input.blur();
   if (e.key === "Escape" && !typing && back) location.assign(back);
 });
 
@@ -603,10 +748,12 @@ const ctx = {
   api, toast,
   profile: () => app.model.profile,
   models: config.models || [],
+  projects: config.projects || [],
   model: () => turnModel,
   setModel(id) {
     boardEpoch += 1;
     turnModel = id || "";
+    paint();
   },
   setProfile(profile) {
     if (!profile) return;
@@ -639,15 +786,17 @@ window.addEventListener("pageswap", (e) => {
 });
 
 fitViewport(root);
+mountAssistantVoice({ input: el.input, form: el.form, config: config.speech });
 paintNow();
 loadThread();
-loadBrief();
+loadReceipts();
 if (!app.model.profile.setup_done) runSetup();
 setInterval(paint, 60000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     paint();
     markSeen();
+    loadReceipts();
   }
 });
 window.addEventListener("online", () => {
