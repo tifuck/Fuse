@@ -1,7 +1,7 @@
 // Attachments: pick, resize, render, drop.
 import { S } from '../state.js';
 import { escapeHtml } from '../core.js';
-import { draftKey, newSession } from '../state.js';
+import { currentDraftKey, draftKey, newSession } from '../state.js';
 
 // Console prints an ended background command or monitor as Claude Code's
 // notice: 'Background command "<description>" completed · 12s'.
@@ -37,11 +37,11 @@ function loadImage(url) {
   });
 }
 
-function isTextFile(file) {
-  const mime = (file.type || "").toLowerCase();
-  if (mime.startsWith("text/")) return true;
-  if (["application/json", "application/xml", "text/xml", "text/markdown", "text/csv"].includes(mime)) return true;
-  return TEXT_EXTS.test(file.name || "");
+// app/chat_schema.py accepts these exact types. Browsers label source files
+// differently across platforms, but we send their decoded text, not bytes.
+function textMime(file, mime) {
+  if (["text/plain", "text/markdown", "text/csv", "text/html", "application/json", "application/xml", "text/xml"].includes(mime)) return mime;
+  return mime.startsWith("text/") || TEXT_EXTS.test(file.name || "") ? "text/plain" : "";
 }
 
 export function createAttachments(ctx) {
@@ -148,10 +148,11 @@ export function createAttachments(ctx) {
       if (url.length > ATTACH_CHARS) throw new Error((name || "PDF") + " is too large (about 1 MB max)");
       return { id: newSession(), name, mime: "application/pdf", kind: "file", data: url };
     }
-    if (isTextFile(file)) {
+    const type = textMime(file, mime);
+    if (type) {
       const text = await file.text();
       if (text.length > 200000) throw new Error((name || "File") + " is too long");
-      return { id: newSession(), name, mime: mime || "text/plain", kind: "text", data: text };
+      return { id: newSession(), name, mime: type, kind: "text", data: text };
     }
     throw new Error("Attach an image, PDF, or text file.");
   }
@@ -162,12 +163,13 @@ export function createAttachments(ctx) {
     // Reading a file is async: the chat may change, and a second paste may
     // run concurrently. Resolve the target list and the limit after the await.
     // Keyed like every draft: an unsent project session is not the plain new chat.
-    const origin = draftKey();
+    const initial = draftKey();
     const gen = S.generation;
     const target = () => {
+      const origin = currentDraftKey(initial);
       const key = draftKey();
       // Same composer when the unsent chat became a thread without navigating.
-      const created = gen === S.generation && S.createdFrom?.key === origin && S.createdFrom.id === key;
+      const created = gen === S.generation && currentDraftKey(S.createdFrom?.key) === origin && S.createdFrom.id === key;
       if (origin === key || created) return S.pendingAttachments;
       if (!S.draftFiles.has(origin)) S.draftFiles.set(origin, []);
       return S.draftFiles.get(origin);

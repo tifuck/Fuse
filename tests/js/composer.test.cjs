@@ -42,8 +42,11 @@ test('a failed draft save is retried only while it is still the newest text', as
   fire();
   S.drafts.save('t1', 'newer');
   fire();
-  replies[1].resolve({});
+  assert.deepEqual(sent, ['old'], 'a second PUT cannot overtake the first');
   replies[0].reject(new Error('offline'));
+  await tick();
+  assert.deepEqual(sent, ['old', 'newer'], 'the pending edit follows even when the first PUT failed');
+  replies[1].resolve({});
   await tick();
   fire();
   assert.deepEqual(sent, ['old', 'newer'], 'an older failure is not retried over newer text');

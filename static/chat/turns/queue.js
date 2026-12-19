@@ -54,9 +54,12 @@ export function createQueue(ctx) {
     function mirror(origin, item, extra, after = null) {
     const body = JSON.stringify(queueBody(item, extra));
     // Mirroring on an idle chat can itself start a turn. As with a drain,
-    // wait for this chat's Cancels to land first.
-    const post = () => (pendingDeletes(origin).length ? {} :
-      net.api("/chat/threads/" + encodeURIComponent(origin) + "/queue", { method: "POST", body }));
+    // wait for this chat's Cancels and unconfirmed sends to settle first.
+    const post = () => {
+      const pending = origin === S.currentId ? S.pendingTurn : S.pendingTurns.get(String(origin));
+      if (pending || pendingDeletes(origin).length) return {};
+      return net.api("/chat/threads/" + encodeURIComponent(origin) + "/queue", { method: "POST", body });
+    };
     const write = Promise.resolve(after).then(post)
       .then((data) => {
         if (data.held) holdQueued(item.id, origin);
@@ -424,7 +427,34 @@ export function createQueue(ctx) {
     }
   }
 
+  function unconfirmed() {
+    if (!S.pendingTurn) return false;
+    picker.setHint("Retry or discard the unconfirmed send first.", "warn");
+    return true;
+  }
+
+  function editQueuedTurn(index) {
+    const item = S.queuedTurns[index];
+    if (!item || inFlight.has(item.id) || unconfirmed()) return;
+    // A queued item can start on the server even when this tab is closed.
+    // Editing is never permission to send the draft already in the box.
+    if (S.input.value || S.pendingAttachments.length) {
+      picker.setHint("Clear the message box and attachments before editing a queued message. Ctrl+S stashes the text.", "warn");
+      renderQueue();
+      return;
+    }
+    removeQueuedTurn(index);
+    S.input.value = item.text;
+    S.pendingAttachments = (item.attachments || []).slice();
+    composer.renderAttachList();
+    S.drafts.set(draftKey(), item.text);
+    S.input.focus();
+    composer.resizeInput();
+    composer.syncComposer();
+  }
+
     function queueIncomingTurn() {
+    if (unconfirmed()) return;
     const text = S.input.value.trim();
     const attachments = S.pendingAttachments.slice();
     if ((!text && !attachments.length) || !S.modelId) return;
@@ -437,6 +467,7 @@ export function createQueue(ctx) {
     window.fuseSound?.play("queue");
     S.input.value = "";
     S.drafts.delete(draftKey());
+    S.draftFiles.delete(draftKey());
     S.pendingAttachments = [];
     composer.renderAttachList();
     if (window.FuseComposerSpell) {
@@ -455,7 +486,7 @@ export function createQueue(ctx) {
   }
 
     async function sendQueuedNow(item) {
-    if (!item || inFlight.has(item.id)) return;
+    if (!item || inFlight.has(item.id) || unconfirmed()) return;
     window.fuseSound?.play("send");
     // Send now interrupts: the running reply is stopped outright (a wedged
     // worker is force-finished after the grace window), then this message
@@ -499,6 +530,7 @@ export function createQueue(ctx) {
     // queue order (one at a time, so a later one cannot start first), then
     // the queue drains as usual.
     async function resumeQueue() {
+    if (unconfirmed()) return;
     const ids = heldIds();
     if (!ids.size) return;
     const origin = S.currentId;
@@ -520,6 +552,7 @@ export function createQueue(ctx) {
   return {
     acknowledgeQueuedTurn,
     drainQueue,
+    editQueuedTurn,
     enqueueTurn,
     holdQueued,
     holdQueueForStop,
