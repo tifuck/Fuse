@@ -26,7 +26,7 @@ function baseState(overrides = {}) {
   localStorage.clear();
   Object.assign(S, {
     currentId: 't', generation: 1, sending: false, loading: false, streaming: false, activeRun: null, stoppingRunId: '',
-    queuedTurns: [], acceptedQueueCommands: new Set(), sendNowRuns: new Set(), locallyStoppedRuns: new Set(),
+    pendingTurns: new Map(), queuedTurns: [], acceptedQueueCommands: new Set(), sendNowRuns: new Set(), locallyStoppedRuns: new Set(),
     queueEl: null, queueListEl: null, agentsRows: [], modelId: 'offline',
   }, overrides);
 }

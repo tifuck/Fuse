@@ -142,12 +142,12 @@ test('project moves rekey dormant files and unsaved text, including a file still
     threads: [], archivedThreads: [], searchThreads: [], searchArchived: [], searchProjects: [] });
   const sent = [];
   const drafts = createDrafts(deps({ net: { api: async (_, opts) => { sent.push(JSON.parse(opts.body)); } } }));
-  const projects = createProjects(deps({ composer: stub(drafts), threads: { sessionProject: () => S.pendingProject } }));
+  const projects = createProjects(deps({ composer: stub(drafts), threads: stub({ sessionProject: () => S.pendingProject }) }));
   const files = [{ id: 'kept' }];
   S.draftFiles.set('p:1:3', files);
   S.drafts.set(draftKey(), 'unsaved');
   S.drafts.save(draftKey(), 'unsaved');
-  const attachments = createAttachments(deps());
+  const attachments = createAttachments(deps({ sync: { showFailure: (_, error) => { throw error; } } }));
   await attachments.addFiles([{ name: 'test.js', type: 'text/javascript', text: async () => {
     projects.acceptProjects([{ id: 2, host_id: 4 }, { id: 3, host_id: 5 }]);
     return 'source';
