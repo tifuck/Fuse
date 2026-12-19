@@ -179,6 +179,9 @@ choose_domain() {
     return 0
   fi
   [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$ ]] || die "invalid domain: $DOMAIN"
+  if [ "$DOCKER" -eq 1 ] && [ "$USE_CADDY" -eq 1 ] && [[ "$DOMAIN" == *:* && "$DOMAIN" != *:443 ]]; then
+    die "Docker Caddy publishes HTTPS on port 443 only. Use --no-caddy for a custom domain port."
+  fi
   getent hosts "${DOMAIN%%:*}" >/dev/null 2>&1 || warn "$DOMAIN does not resolve yet; point its DNS at this server"
   if [ -z "$current" ]; then
     printf '\nPUBLIC_BASE_URL=https://%s\n' "$DOMAIN" >> config.env

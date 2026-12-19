@@ -9,6 +9,12 @@ fi
 # APP_SECRET must come from the environment or .env. Never default it here —
 # pydantic-settings prefers process env over .env, so a fallback would hide a
 # strong file secret.
+mapfile -d '' -t launch < <(python -m scripts.launch_settings)
+if [ "${#launch[@]}" -ne 6 ]; then
+  echo "Could not load Fuse launch settings" >&2
+  exit 1
+fi
+export "${launch[@]}"
 SSL_CERT="${SSL_CERTFILE:-certs/server.crt}"
 SSL_KEY="${SSL_KEYFILE:-certs/server.key}"
 if [ ! -f "$SSL_CERT" ] || [ ! -f "$SSL_KEY" ]; then
