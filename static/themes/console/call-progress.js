@@ -529,7 +529,7 @@ function ccAgentsGroupHtml(agents, live) {
           tokens > 0 ? `${deps.escapeHtml(deps.ccTokens(tokens))} tokens` : "",
         ].filter(Boolean).join(", ");
         const ms = hasWork ? work : deps.toolBackground(trace) ? NaN : Number(trace.call_duration_ms ?? trace.duration_ms);
-        const took = Number.isFinite(ms) && ms >= 0 ? deps.ccDuration(Math.max(1000, ms)) : "";
+        const took = Number.isFinite(ms) && ms >= 0 && (trace.child_id || !presentation.failed) ? deps.ccDuration(Math.max(1000, ms)) : "";
         const outcome = presentation.failed ? `<span class="chat-console-agent-outcome is-error">failed</span>`
           : presentation.interrupted ? `<span class="chat-console-agent-outcome is-stopped">stopped</span>` : "";
         clock = [outcome, took ? deps.escapeHtml(took) : ""].filter(Boolean).join(" ");
