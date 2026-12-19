@@ -864,7 +864,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     # concurrently in the parent's TaskGroup now, so a long join is cheap
     # and the default is the full 600s cap.
     wait = subagent_join_wait_s(args)
-    deadline = time.monotonic() + wait
+    started = time.monotonic()
+    deadline = started + wait
     row = None
     misses = 0
     early = ""
@@ -897,7 +898,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
             status = "done" if row["status"] == "completed" else "error"
             if row["status"] in ("cancelled", "interrupted"):
                 status = "interrupted"
-            return text, {
+            waited = time.monotonic() - started
+            return f"Subagent {row['status']}; waited {waited:.0f}s.\n{text}", {
                 "name": "get_subagent_output",
                 "status": status,
                 "child_id": child_id,
@@ -916,7 +918,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
         )
     if row is None:
         return "subagent not found", {"name": "get_subagent_output", "status": "error", "error": "not found", "child_id": child_id}
-    text = _envelope(row, fallback_id=child_id, running=True)
+    waited = time.monotonic() - started
+    text = f"Subagent still running; waited {waited:.0f}s of {wait:.0f}s.\n{_envelope(row, fallback_id=child_id, running=True)}"
     if early:
         text = f"{run_inbox.EARLY_RETURN_NOTE}\n{text}"
     return text, {

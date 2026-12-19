@@ -229,7 +229,22 @@ def test_a_short_join_on_a_running_child_waits_the_floor(fresh_db, monkeypatch):
     text, trace = run_async(agents.get_output(user_id=uid, arguments=args, thread_id=thread["id"], parent_run_id=parent["id"]))
 
     assert trace["status"] == "done" and "Final report" in text
+    assert text.startswith("Subagent completed; waited ")
     assert len(waits) == 1 and waits[0] > SUBAGENT_JOIN_MIN_S - 1
+
+
+def test_a_join_that_ends_with_the_child_running_says_so_and_how_long_it_waited(fresh_db):
+    from app import agents
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    bg = child(uid, thread, parent, background=True)
+    chat_store.save_turn_progress(bg["id"], [{"role": "user", "content": "inspect"}])
+    args = json.dumps({"id": bg["id"], "timeout_ms": 0})
+
+    text, trace = run_async(agents.get_output(user_id=uid, arguments=args, thread_id=thread["id"], parent_run_id=parent["id"]))
+    assert trace["status"] == "running"
+    assert text.startswith("Subagent still running; waited 0s of 0s.\n")
 
 
 def test_join_delivers_inline_and_acknowledges_with_the_parent_transcript(fresh_db):
@@ -246,7 +261,7 @@ def test_join_delivers_inline_and_acknowledges_with_the_parent_transcript(fresh_
     assert not agent_of(uid, done["id"]).get("wake_sent")
     # A second join neither acknowledges nor duplicates the pending receipt.
     run_async(agents.get_output(user_id=uid, arguments=args, thread_id=thread["id"], parent_run_id=parent["id"]))
-    assert chat_store.take_child_results(parent["id"]) == [text]
+    assert chat_store.take_child_results(parent["id"]) == [text.split("\n", 1)[1]]
 
     chat_store.save_turn_progress(parent["id"], [{"role": "tool", "tool_call_id": "join", "content": text}])
     assert agent_of(uid, done["id"])["wake_sent"] is True

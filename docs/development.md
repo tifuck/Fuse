@@ -492,7 +492,7 @@ that made no tool call (it only looked at more of data an earlier run kept: a
 round trip each), then each one after, `PAGE_TIPS` = 5 a turn; it never meets
 another tip. Calls the gate held back count for none of them. All are orders that
 name one action; advice and two-way choices changed little when measured.
-Measure any change to this wording with the tool-choice eval before and after
+When the user asks for an eval, measure a change to this wording with the tool-choice eval before and after
 (`./venv/bin/python -m scripts.qa.tool_choice`, `--app <worktree>` for a
 checkout that is not merged yet): it sends the prompt and schemas to GLM 5.3
 Flash (the QA login's Z.AI key; `--model` for another, such as the local one)
