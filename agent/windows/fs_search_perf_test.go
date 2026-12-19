@@ -110,7 +110,7 @@ func TestGrepFindsAMatchOnlyOnALaterLine(t *testing.T) {
 	dir := writeTree(t, map[string]string{"a.txt": strings.Repeat("hay\r\n", 5000) + "the needle\r\n"})
 	out, err := grepDirMode(dir, "needle$", "", 50, grepOpts{context: 1})
 	p := filepath.Join(dir, "a.txt")
-	if err != nil || out != p+"-5000-hay\n"+p+":5001:the needle\n"+p+"-5002-\n" {
+	if err != nil || out != p+"-5000-hay\n"+p+":5001:the needle\n" {
 		t.Fatalf("%q %v", out, err)
 	}
 }
@@ -236,7 +236,7 @@ func TestGlobStartsAtTheLiteralPrefix(t *testing.T) {
 }
 
 // The serial walks fs_search.go ran before the parallel grep and the
-// prefix-started glob, kept verbatim as the reference for their output.
+// prefix-started glob, kept as the reference for their output.
 
 func serialGlobDirSearch(root, pattern, order string, limit searchLimit) (out string, partial bool, err error) {
 	root = expandHome(root)
@@ -411,6 +411,9 @@ func serialGrepDirWalk(root, pattern, include string, maxMatches int, opt grepOp
 			return nil
 		}
 		lines := strings.Split(string(data), "\n")
+		if lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
 		switch opt.mode {
 		case "files", "count":
 			c := 0

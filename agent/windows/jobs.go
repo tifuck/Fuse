@@ -415,13 +415,15 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		}
 		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: js, TerminationConfirmed: true})
 	case "grep":
+		limit := searchBudget(jsonInt(msg, "timeout_s", 0), jobCancel(job))
+		limit.noIgnore = jsonFlag(msg, "no_ignore")
 		path := jsonStr(msg, "path", ".")
 		pattern := jsonStr(msg, "pattern", "")
 		out, partial, err := grepDirSearch(path, pattern, jsonStr(msg, "include", ""), jsonInt(msg, "max_matches", 200), grepOpts{
 			ignoreCase: jsonFlag(msg, "ignore_case"),
 			context:    jsonInt(msg, "context", 0),
 			mode:       jsonStr(msg, "mode", "content"),
-			limit:      searchBudget(jsonInt(msg, "timeout_s", 0), jobCancel(job)),
+			limit:      limit,
 		})
 		if err != nil {
 			msg := err.Error()
@@ -434,8 +436,9 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		// timeout: partial results, the walk stopped at its budget.
 		s.sendResFull(id, true, 0, out, "", "", partial, true)
 	case "glob":
-		out, partial, err := globDirSearch(jsonStr(msg, "path", "."), jsonStr(msg, "pattern", ""), jsonStr(msg, "sort", "path"),
-			searchBudget(jsonInt(msg, "timeout_s", 12), jobCancel(job)))
+		limit := searchBudget(jsonInt(msg, "timeout_s", 12), jobCancel(job))
+		limit.noIgnore = jsonFlag(msg, "no_ignore")
+		out, partial, err := globDirSearch(jsonStr(msg, "path", "."), jsonStr(msg, "pattern", ""), jsonStr(msg, "sort", "path"), limit)
 		if err != nil {
 			msg := err.Error()
 			if msg == "" {
