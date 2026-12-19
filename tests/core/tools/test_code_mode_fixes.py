@@ -414,7 +414,7 @@ def test_one_users_kept_results_do_not_evict_anothers(monkeypatch):
 def test_a_kept_value_the_worker_cut_is_named_as_its_first_part(monkeypatch):
     monkeypatch.setattr(code_mode, "_kept", collections.OrderedDict())
     monkeypatch.setattr(code_mode, "_kept_chars", 0)
-    one = SimpleNamespace(done=[], web=False, k=SimpleNamespace(web=False), owner=(1, 1), detached=False)
+    one = SimpleNamespace(done=[], web=False, k=SimpleNamespace(web=False), owner=(1, 1), detached=False, assistant=False)
     outcome = {"ok": True, "value": "v", "full": "x" * 10}
     text, _ = code_mode._result("1", {"name": "run_code"}, {**outcome, "full_cut": True}, "", one, [])
     assert f"The first {code_mode.RESULT_CHARS:,} characters of the value: " in text

@@ -1955,7 +1955,10 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                         "or `return …` next time.]\n" + value)
             else:
                 text = f"<result>\n{value}\n</result>\n{console}" if console else value
-            if isinstance(outcome.get("full"), str) and one.owner:
+            if one.assistant and isinstance(outcome.get("full"), str):
+                # Workspace snippets are stateless: no read_result helper or affinity to this worker.
+                text += "\n[Fuse: result clipped. Narrow your workspace query or return a smaller selection.]"
+            elif isinstance(outcome.get("full"), str) and one.owner:
                 ident = keep(one.owner, outcome["full"])
                 # full_cut: the worker kept only the first RESULT_CHARS of it.
                 whole = f"The first {RESULT_CHARS:,} characters of the value" if outcome.get("full_cut") else "The whole value"

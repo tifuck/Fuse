@@ -46,9 +46,10 @@ Animals (about 30): cat, fox, bear, panda, pup, mouse, frog, penguin, ghost,
 robot, chick, owl, bunny, cow, pig, octopus, bat, lizard, snake, koala,
 raccoon, tiger, lion, monkey, sheep, duck, whale, turtle, dino, axolotl.
 
-Accessories (about 10, drawn as small grid overlays at anchors so every grid
-style gets them; typeset/unicode show a text glyph or nothing): none, beanie,
-cap, crown, bow, headphones, glasses, shades, scarf, flower, party hat.
+Accessories: none, beanie, propeller cap (cap), crown, bow, headphones,
+glasses, shades, scarf, flower, party hat. The rotor and accessory accents
+animate independently. All nine styles blink and glance when awake. Still
+motion and prefers-reduced-motion disable animations.
 
 Palettes (about 10 presets): each sets body, secondary, inner, accent.
 
@@ -66,8 +67,8 @@ transparent background, nothing behind the character.
 | bitpunk | bit + black pixel outline + hard pixel shadow | steps |
 | punk | rounded cells merged into a sticker: thick outline, hard shadow (SVG filter) | squash and bounce |
 | ansi | block characters, two per cell, as text | line flicker |
-| typeset | the animal's ASCII lines, eyes and mouth swapped per state, blinking cursor | characters swap |
-| unicode | the unicode lines, same mechanics | characters swap |
+| typeset | the animal's ASCII lines, eyes and mouth swapped per state, blinking cursor | eye movement |
+| unicode | the unicode lines, same mechanics | eye movement |
 
 ### States
 
@@ -369,6 +370,20 @@ The assistant is a relay and a steward, not a second user.
   operations. The parent rejects all other helpers before dispatch. One change
   can be staged; it is checked after all reads finish and only applied if the
   snippet succeeded. Failures carry operation, kind, message and hint.
+- For pending work, pair `list_work` with `search_chats` in one run_code.
+  `await workspace("search_chats", {hours:48, query:"checkout"})` searches
+  open chats updated in the last 48 hours. All fields are optional: hours
+  defaults to 72, project takes an ID, query matches up to eight words across
+  the title, project name and visible message text. Omit query to check latest
+  messages for unfinished work. `next_offset` pages 16 readable chats at a
+  time, newest first. `limited` counts incomplete reads: keyword searches
+  fall back to the last message above 256 KiB; oversized rows are skipped.
+  The operation requires read reach and triggers the same confirmation rule
+  as read_chat. Search does not run in the background or mark chats read.
+- JS working state is per snippet, in memory, with no connected host or
+  temporary workspace. Oversize results must be narrowed, not fetched from
+  a process-local handle. Durable conversations, rolling notes, saved memory
+  and action receipts use MariaDB, never a connector filesystem.
 - list_work, find_chat, read_chat and recall_conversation reuse the existing
   implementations. Use recent_images for up to five saved images and
   present_images for the selected ids. GET /assistant/media/{chat}/{id}
@@ -433,12 +448,13 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   `static/themes/<id>/styles/assistant-page.css` retunes them and adds its
   own touches, never moving a control: Console square, flat hairline boxes
   with bracketed counts; Tail raised boxes with tick marks; Desktop rounded
-  panels and the "Chats / name" breadcrumb. The top bar is the chat's
-  height, so the two line up.
+  panels. A single avatar moves from the greeting to the top of an active
+  conversation. Clicking, tapping or activating it by keyboard triggers a
+  short happy reaction without a server request or a new message.
 - From a chat and back: a cross-document view transition
   (`static/assistant/page-transition.css`, opted into by both pages and
   skipped for any other navigation) keeps the top bar in place and flies the
-  header avatar into the brief. `main.js` is render-blocking with its
+  header avatar into the assistant page. `main.js` is render-blocking with its
   module graph preloaded, so the page's first frame is drawn whole.
 
 ## Memory

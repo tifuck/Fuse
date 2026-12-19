@@ -6,8 +6,8 @@ import hashlib
 import json
 import logging
 
-from . import (assistant, assistant_actions, assistant_brain, assistant_management, assistant_media,
-               assistant_tools, chat_schema, code_mode, memory)
+from . import (assistant, assistant_actions, assistant_attention, assistant_brain, assistant_management,
+               assistant_media, assistant_tools, chat_schema, code_mode, memory)
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,9 @@ def operations(settings, mode):
     ops = {name: _signature(assistant_tools.SCHEMAS[name]) for name in assistant_tools.offered(settings)
            if name != "ask_user"}
     if "read_chat" in ops:
+        ops["search_chats"] = ("{hours?:1..8760, query?:string, project?:id, offset?:integer} "
+                               "open chats updated in last hours (default 72), optional message keywords; "
+                               "returns {matches,scanned,limited,next_offset}")
         ops.update(recent_images="{chat:string, limit?:1..5}", present_images="{chat:string, ids:string[]}")
     if assistant_brain.reaches(settings["level"], "see"):
         ops["machines"] = "{}"
@@ -141,9 +144,11 @@ class Batch:
             if args:
                 raise ValueError("machines accepts no arguments")
             return await asyncio.to_thread(assistant_management.machines, self.uid, settings)
-        if name in ("recent_images", "present_images"):
+        if name in ("search_chats", "recent_images", "present_images"):
             self.session["assistant_tainted"] = True
             await asyncio.to_thread(assistant_tools._persist_taint, self.session.get("run_id"))
+            if name == "search_chats":
+                return await asyncio.to_thread(assistant_attention.search_chats, self.uid, settings, args)
             chat = args.get("chat")
             if name == "recent_images":
                 limit = args.get("limit", 5)

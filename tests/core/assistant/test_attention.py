@@ -91,6 +91,58 @@ def test_only_readable_idle_chats_surface_partial_work(adb):
     assert not assistant.board(uid)["needs"]
 
 
+def test_search_matches_body_not_tool_output_and_respects_time_range(adb):
+    uid = quick_user()
+    settings = assistant.default_settings()
+    _, target = chat(uid, "Staging", messages=[{"role": "user", "content": "Check duplicate checkout orders"},
+                                              {"role": "assistant", "content": "Done."}])
+    old, _ = chat(uid, "Staging checkout")
+    _reply(uid, old, days=5)
+    chat(uid, "Staging", messages=[{"role": "assistant", "content": "All good.",
+                                   "tools": [{"name": "read_file", "status": "done", "output": "checkout"}]}])
+    result = assistant_attention.search_chats(uid, settings, {"query": "staging CHECKOUT", "hours": 48})
+    assert result["scanned"] == 2 and result["limited"] == 0
+    [match] = result["matches"]
+    assert match["chat"] == target and "duplicate checkout" in match["match"]
+    assert match["latest"] == {"role": "assistant", "text": "Done."} and "unfinished" not in match
+    for bad in ({"hours": False}, {"hours": 0}, {"project": "no"}, {"offset": -1}, {"query": []}, {"other": 1}):
+        with pytest.raises(ValueError):
+            assistant_attention.search_chats(uid, settings, bad)
+
+
+def test_recent_search_respects_later_and_reports_incomplete_coverage(adb, monkeypatch):
+    uid = quick_user()
+    settings = assistant.default_settings()
+    tid, _ = chat(uid, "Release", messages=[{"role": "user", "content": "Earlier discussion " * 100},
+                                           {"role": "assistant", "content": "Next step: Verify staging."}])
+    monkeypatch.setattr(assistant_attention, "_SEARCH_BYTES", 512)
+    result = assistant_attention.search_chats(uid, settings, {"query": "staging"})
+    assert result["limited"] == 1 and result["matches"][0]["unfinished"] == "Next step: Verify staging."
+    assistant.acknowledge(uid, f"followup:{tid}@{result['matches'][0]['updated_at']}", later=True)
+    [item] = assistant_attention.search_chats(uid, settings, {})["matches"]
+    assert item["dismissed_or_deferred"] and "unfinished" not in item
+
+
+def test_search_applies_ownership_and_reach_before_paging(adb, monkeypatch):
+    uid = quick_user()
+    other = quick_user("other@core.test")
+    assistant.ensure_thread(uid)
+    _, first = chat(uid, "one")
+    _, second = chat(uid, "two")
+    project, _, private = project_chat(uid)
+    chat(other, "other user")
+    monkeypatch.setattr(assistant_attention, "_SEARCH_PAGE", 1)
+    settings = set_settings(uid, level="read", projects={str(project): "see"})
+    a = assistant_attention.search_chats(uid, settings, {})
+    b = assistant_attention.search_chats(uid, settings, {"offset": a["next_offset"]})
+    assert [a["matches"][0]["chat"], b["matches"][0]["chat"]] == [second, first]
+    assert b["next_offset"] is None
+    assert not assistant_attention.search_chats(uid, settings, {"project": project})["matches"]
+    settings = set_settings(uid, level="off", projects={str(project): "read"})
+    result = assistant_attention.search_chats(uid, settings, {})
+    assert result["matches"][0]["chat"] == private and result["next_offset"] is None
+
+
 def test_involvement_filters_highlights_not_all_activity():
     ask = {"kind": "ask"}
     routine = {"kind": "question", "detail": "Use tabs or spaces?"}

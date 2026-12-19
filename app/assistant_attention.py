@@ -6,7 +6,7 @@ import re
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import chat_threads, chat_tx
+from . import chat_threads, chat_tx, db
 from .push import _redact_secrets
 
 
@@ -128,6 +128,108 @@ def _details(conn, uid, keys):
         while len(_cache) > 1024:
             _cache.pop(next(iter(_cache)))
     return details
+
+
+_SEARCH_PAGE = 16
+_SEARCH_BYTES = 256 * 1024
+
+
+def search_chats(uid, settings, args):
+    """A page of readable chats, not a scan of every thread on the account."""
+    from . import assistant_brain, chat_questions
+
+    hours, offset = args.get("hours", 72), args.get("offset", 0)
+    query, project = args.get("query", ""), args.get("project")
+    if set(args) - {"query", "hours", "offset", "project"}:
+        raise ValueError("expected only query, hours, project or offset")
+    if type(hours) is not int or not 1 <= hours <= 8760:
+        raise ValueError("hours must be a whole number from 1 to 8760")
+    if type(offset) is not int or not 0 <= offset <= db.SQLITE_INT_MAX - _SEARCH_PAGE:
+        raise ValueError("use next_offset from the previous page")
+    if not isinstance(query, str) or len(query) > 200 or len(query.split()) > 8:
+        raise ValueError("query must be text of up to 8 words and 200 characters")
+    words = chat_threads.search_words(query)
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    where = ["t.user_id=?", "t.archived=0", chat_threads.LISTED_SQL, "t.updated_at>=?"]
+    params = [uid, cutoff]
+    if project is not None:
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", str(project)) or int(project) > db.SQLITE_INT_MAX:
+            raise ValueError("project must be a project id")
+        where.append("t.project_id=?")
+        params.append(int(project))
+    # Scope before LIMIT: private projects must not displace results or leak via page counts.
+    allowed = assistant_brain.reaches(settings["level"], "read")
+    exceptions = [int(pid) for pid, level in settings.get("projects", {}).items()
+                  if assistant_brain.reaches(level, "read") != allowed]
+    if exceptions:
+        slots = ",".join("?" for _ in exceptions)
+        where.append(f"(t.project_id IS NULL OR t.project_id NOT IN ({slots}))" if allowed
+                     else f"t.project_id IN ({slots})")
+        params.extend(exceptions)
+    elif not allowed:
+        raise ValueError("search_chats needs read access")
+
+    with db.tx() as conn:
+        conn.execute("BEGIN")
+        page = conn.execute(
+            f"""SELECT t.id,t.public_id,t.title,t.project_id,t.updated_at,p.name AS project_name,
+                       EXISTS(SELECT 1 FROM chat_runs r WHERE r.active_parent_thread=t.id) AS running,
+                       q.question, a.ack
+                FROM chat_threads t LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
+                LEFT JOIN chat_questions q ON q.thread_id=t.id AND q.user_id=t.user_id AND q.created_at>=?
+                LEFT JOIN attention_acks a ON a.user_id=t.user_id AND (a.until IS NULL OR a.until>?)
+                    AND a.ack=COALESCE(CONCAT('question:', t.id, '@', q.created_at), CONCAT('followup:', t.id, '@', t.updated_at))
+                WHERE {' AND '.join(where)} ORDER BY t.updated_at DESC,t.id DESC LIMIT ? OFFSET ?""",
+            ((datetime.now(timezone.utc) - timedelta(days=chat_questions.STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             db.now(), *params, _SEARCH_PAGE + 1, offset)).fetchall()
+        rows = page[:_SEARCH_PAGE]
+        if not rows:
+            return {"scanned": 0, "matches": [], "next_offset": None, "limited": 0}
+        # For a catch-up only read the last message. For keyword search, include
+        # earlier messages if bounded. Never send raw JSON or tool output to JS.
+        ids = [r["id"] for r in rows]
+        payloads = conn.native(
+            f"""SELECT id, LENGTH(messages) > {_SEARCH_BYTES} AS large,
+                       CASE WHEN %s AND LENGTH(messages) <= {_SEARCH_BYTES} THEN messages
+                            ELSE LEFT(JSON_EXTRACT(messages, '$[last]'), {_SEARCH_BYTES + 1}) END AS body
+                FROM chat_threads WHERE user_id=%s AND id IN ({','.join('%s' for _ in ids)}) AND JSON_VALID(messages)""",
+            (int(bool(words)), uid, *ids)).fetchall()
+    bodies = {r["id"]: r for r in payloads}
+    matches, limited = [], 0
+    for row in rows:
+        data = bodies.get(row["id"])
+        raw = data["body"] if data else None
+        if not data or (words and data["large"]) or (raw and len(raw) > _SEARCH_BYTES):
+            limited += 1
+        history = chat_threads._messages(raw) if raw and len(raw) <= _SEARCH_BYTES and raw.startswith("[") else []
+        if raw and raw.startswith("{") and len(raw) <= _SEARCH_BYTES:
+            history = [json.loads(raw)]
+        messages = [m for m in reversed(history) if isinstance(m, dict) and not m.get("auto")
+                    and m.get("role") in ("user", "assistant") and isinstance(m.get("content", ""), str)]
+        name = f"{row['title']} {row['project_name'] or ''}".lower()
+        needed = {word for word in words if word not in name}
+        found, snippet = chat_threads._scan_messages(messages, words, needed) if words else (set(), "")
+        if found != needed:
+            continue
+        item = {"chat": row["public_id"], "title": row["title"][:100], "updated_at": row["updated_at"],
+                "running": bool(row["running"])}
+        if row["project_id"]:
+            item.update(project=str(row["project_id"]), project_name=row["project_name"])
+        if snippet:
+            item["match"] = _redact_secrets(snippet)
+        if messages:
+            last = messages[0]
+            text = chat_threads._snippet_text((last.get("content") or "")[-2048:])
+            item["latest"] = {"role": last["role"], "text": _redact_secrets(text)[-400:]}
+            if row["ack"] or (not row["question"] and chat_questions.question_of(last)):
+                item["dismissed_or_deferred"] = True
+            elif not item["running"] and last["role"] == "assistant":
+                detail = row["question"] or _evidence(last)
+                if detail:
+                    item["unfinished"] = _redact_secrets(detail)[:200]
+        matches.append(item)
+    return {"scanned": len(rows), "matches": matches, "limited": limited,
+            "next_offset": offset + len(rows) if len(page) > len(rows) else None}
 
 
 def followups(conn, uid, settings, busy):

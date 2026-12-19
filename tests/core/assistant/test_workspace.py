@@ -36,6 +36,16 @@ def test_workspace_bridge_is_closed_even_to_raw_worker_calls():
     assert not called
 
 
+def test_oversize_assistant_result_needs_no_worker_local_handle(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("cannot depend on worker-local paging")
+
+    monkeypatch.setattr(code_mode, "keep", unexpected)
+    request = {"description": "Return a long result", "code": "'a'.repeat(180000)"}
+    text, trace = run_async(code_mode.run(json.dumps(request), call=unexpected, owner=(1, 2), assistant=True))
+    assert trace["status"] == "done" and "result clipped" in text and "read_result" not in text
+
+
 def test_turn_batches_reads_and_returns_public_id(adb):
     uid = quick_user()
     _, target = chat(uid, "Release notes")
@@ -44,6 +54,20 @@ def test_turn_batches_reads_and_returns_public_id(adb):
     assert target in text and "Release notes" in text
     assert traces[0]["status"] == "done"
     assert target not in traces[0]["output"]
+
+
+def test_recent_search_returns_unfinished_work_through_js_and_requires_review(adb):
+    uid = quick_user()
+    set_settings(uid, level="act")
+    pk, target = chat(uid, "Checkout", messages=[{"role": "user", "content": "Fix duplicate orders"},
+                                            {"role": "assistant", "content": "Next step: Verify staging."}])
+    [text], traces = turn(uid, '''const page = await workspace('search_chats', {hours:24});
+      const [item] = page.matches;
+      await workspace('send_to_chat', {chat:item.chat, text:'Verify staging.'});
+      return {summary:item.unfinished, chat:item.chat, scanned:page.scanned}''')
+    assert target in text and "Verify staging" in text and "awaiting_confirmation" in text
+    assert json.loads(traces[0]["output"])["proposals"][0]["args"]["chat"] == target
+    assert user_texts(pk) == ["Fix duplicate orders"]
 
 
 def test_direct_actions_and_parallel_top_level_calls_never_execute(adb, monkeypatch):
