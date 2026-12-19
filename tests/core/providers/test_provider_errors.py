@@ -116,6 +116,18 @@ def test_messages_name_the_provider_window_and_reset_and_hide_secrets():
     assert "sk-abcdefghijk1234" not in info["message"] and "sk-***" in info["message"]
 
 
+def test_a_claude_model_that_needs_usage_credits_is_not_on_the_plan_and_names_no_reset():
+    info = provider_errors.classify(
+        "claude", 429, {"error": {"type": "rate_limit_error",
+                                  "message": "Claude request failed (429): Usage credits are required for this model."}},
+        {"anthropic-ratelimit-unified-status": "rejected",
+         "anthropic-ratelimit-unified-reset": str(int(NOW + 12 * 86400))}, now=NOW)
+    assert info["kind"] == "plan_required"
+    assert info["message"] == ("Claude: not included in this plan. "
+                               "Claude request failed (429): Usage credits are required for this model.")
+    assert provider_errors.cooldown(info, 60) == 60
+
+
 def test_openrouter_errors_carry_the_upstream_providers_words_and_retry_notices_show_them():
     raw = {"error": {"code": 429, "message": "Provider returned error", "metadata": {
         "provider_name": "Chutes", "provider_code": "rate_limited",
