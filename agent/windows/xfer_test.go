@@ -296,6 +296,37 @@ func TestWriteBinaryChunksAhead(t *testing.T) {
 	}
 }
 
+func TestWriteBinaryVerifiesThePart(t *testing.T) {
+	defer xferAbortAll(nil)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("abc"))
+	for _, truncate := range []bool{false, true} {
+		xferOK(t, "open", xferID, map[string]any{"path": target, "size": 3})
+		xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("abc")))
+		x := xferLock(nil, xferID)
+		var err error
+		want := "sha256 mismatch: the written file does not match the source"
+		if truncate {
+			err = x.f.Truncate(1)
+			want = "size mismatch: staged file changed"
+		} else {
+			_, err = x.f.WriteAt([]byte("x"), 1)
+		}
+		x.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		xferFails(t, "commit", xferID, map[string]any{"sha256": hex.EncodeToString(digest[:])}, want)
+		if got, err := os.ReadFile(target); err != nil || string(got) != "old" || partExists(dir, xferID) {
+			t.Fatal("target changed or part file left", string(got), err)
+		}
+	}
+}
+
 func TestWriteBinaryEdges(t *testing.T) {
 	defer xferAbortAll(nil)
 	dir := t.TempDir()

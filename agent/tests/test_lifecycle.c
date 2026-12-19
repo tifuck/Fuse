@@ -90,8 +90,10 @@ int main(void) {
     assert(agent_idle() == 1);
 
     /* --- update ownership and staging --- */
-    char self[] = "/tmp/fuse-lifecycle-bin";
-    char lp[PATH_MAX];
+    char dir[] = "/tmp/fuse-lifecycle-XXXXXX";
+    assert(mkdtemp(dir));
+    char self[PATH_MAX], lp[PATH_MAX];
+    snprintf(self, sizeof(self), "%s/bin", dir);
     int l1 = update_lock_acquire(self, lp, sizeof(lp));
     assert(l1 >= 0);
     assert(update_lock_acquire(self, lp, sizeof(lp)) < 0); /* second owner refused */
@@ -138,8 +140,7 @@ int main(void) {
     assert(reconnect_backoff_ms(1, 0) == 500);
     assert(reconnect_backoff_ms(99, 0) == BACKOFF_CAP_MS);
 
-    unlink(self);
-    unlink("/tmp/fuse-lifecycle-bin.update.lock");
+    assert(rmdir(dir) == 0);
     printf("test_lifecycle: OK\n");
     return 0;
 }

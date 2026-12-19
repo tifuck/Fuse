@@ -96,7 +96,7 @@ int main(void) {
     put("url=https://a.test\ntoken=fa_one\nauto_update=1\n");
     assert(config_read(conf, &ps) == 0 && ps.n == 1 && ps.auto_update == 1);
     assert(!strcmp(ps.p[0].url, "https://a.test") && !strcmp(ps.p[0].token, "fa_one"));
-    assert(load_config(conf) == 0 && !strcmp(g_url, "https://a.test") && !strcmp(g_token, "fa_one"));
+    assert(load_config(conf, 0) == 0 && !strcmp(g_url, "https://a.test") && !strcmp(g_token, "fa_one"));
     /* Rewriting it keeps exactly the legacy layout older binaries read. */
     assert(config_update(conf, NULL, NULL, NULL, 0, -1) == 0);
     expect_file("url=https://a.test\ntoken=fa_one\nauto_update=1\n");
@@ -110,6 +110,19 @@ int main(void) {
     assert(config_update(conf, NULL, NULL, NULL, 0, 1) == 0);
     expect_file("url=https://a.test\ntoken=fa_one\nauto_update=1\n"
                 "extra=https://a.test fa_two\nextra=https://b.test/ fa_three\n");
+
+    /* Explicit credentials win, and a URL alone can only use that server's profile. */
+    strcpy(g_url, "https://b.test");
+    strcpy(g_token, "fa_cli");
+    assert(load_config(conf, 1) == 0 && !strcmp(g_url, "https://b.test") && !strcmp(g_token, "fa_cli"));
+    g_token[0] = 0;
+    strcpy(g_code, "fuse_code");
+    assert(load_config(conf, 1) == 0 && !g_token[0] && !strcmp(g_url, "https://b.test"));
+    g_code[0] = 0;
+    assert(load_config(conf, 1) == 0 && !strcmp(g_token, "fa_three"));
+    strcpy(g_url, "https://other.test");
+    g_token[0] = 0;
+    assert(load_config(conf, 1) == 0 && !g_token[0]);
 
     /* Add: a held token adds nothing, a new one is appended; drops apply first. */
     assert(config_update(conf, "https://b.test", "fa_two", NULL, 0, -1) == 0);
@@ -125,7 +138,7 @@ int main(void) {
     expect_file("url=https://c.test\ntoken=\nauto_update=1\n");
     assert(config_read(conf, &ps) == 0 && ps.n == 0 && !strcmp(ps.url, "https://c.test"));
     g_token[0] = 0;
-    assert(load_config(conf) == 0 && !strcmp(g_url, "https://c.test") && !g_token[0]);
+    assert(load_config(conf, 0) == 0 && !strcmp(g_url, "https://c.test") && !g_token[0]);
 
     /* Empty token= with extras: the first extra becomes profile 0. */
     put("url=https://a.test\ntoken=\nextra=https://b.test fa_b\n");

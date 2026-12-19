@@ -40,6 +40,7 @@ int out_enqueue(int opcode, const unsigned char *data, size_t n);
 int out_push_text(char *s);
 /* Wakes the session loop to flush. */
 void out_wake(void);
+void out_shutdown(void);
 /* One bounded pass: up to OUT_FLUSH_BUDGET bytes of WebSocket frames, given
  * to send one buffer at a time. A frame leaves the queue only once the
  * send that holds it succeeded. */

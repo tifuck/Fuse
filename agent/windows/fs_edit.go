@@ -21,7 +21,21 @@ const editFileMax = 64 << 20
 // write op content ceiling (the server pre-checks 400000; transport-bounded).
 const writeFileMax = 400000
 
-func writeFileAtomicLimit(path, content string, max int) error {
+func sameVersion(expected, current os.FileInfo) bool {
+	return current != nil && current.Mode().IsRegular() && expected.Size() == current.Size() &&
+		expected.ModTime().Equal(current.ModTime()) && os.SameFile(expected, current)
+}
+
+func checkEditVersion(path string, expected os.FileInfo) error {
+	if expected != nil {
+		if current, err := os.Lstat(path); err != nil || !sameVersion(expected, current) {
+			return fmt.Errorf("file changed during edit; read it again")
+		}
+	}
+	return nil
+}
+
+func writeFileAtomicLimit(path, content string, max int, expected os.FileInfo) error {
 	if len(content) > max || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 		return fmt.Errorf("content must be UTF-8 text without NUL, maximum %d bytes", max)
 	}
@@ -40,6 +54,9 @@ func writeFileAtomicLimit(path, content string, max int) error {
 		return err
 	}
 	dir := filepath.Dir(path)
+	if expected != nil && !sameVersion(expected, original) {
+		return fmt.Errorf("file changed during edit; read it again")
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -58,7 +75,7 @@ func writeFileAtomicLimit(path, content string, max int) error {
 	if err != nil {
 		// Directory not writable but the file is: rewrite the file itself.
 		if original != nil && os.IsPermission(err) {
-			return writeInPlace(path, content, max)
+			return writeInPlace(path, content, max, expected)
 		}
 		return err
 	}
@@ -81,7 +98,7 @@ func writeFileAtomicLimit(path, content string, max int) error {
 			os.Remove(tmpName)
 			// Cannot carry the original's access over: rewrite the file
 			// itself, which keeps its security descriptor.
-			return writeInPlace(path, content, max)
+			return writeInPlace(path, content, max, expected)
 		}
 	}
 	if _, err := tmp.WriteString(content); err != nil {
@@ -90,6 +107,11 @@ func writeFileAtomicLimit(path, content string, max int) error {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := checkEditVersion(path, expected); err != nil {
 		tmp.Close()
 		os.Remove(tmpName)
 		return err
@@ -106,6 +128,10 @@ func writeFileAtomicLimit(path, content string, max int) error {
 			return err
 		}
 		tmp.Close()
+		if err := checkEditVersion(path, expected); err != nil {
+			os.Remove(tmpName)
+			return err
+		}
 		if err := os.Rename(tmpName, path); err != nil {
 			os.Remove(tmpName)
 			return err
@@ -134,7 +160,7 @@ var openInPlaceFile = func(path string) (inPlaceFile, error) {
 // is never truncated before the new bytes land, and a failed write puts the
 // old body back (when it fit the caller's ceiling), so a partial write cannot
 // destroy the original.
-func writeInPlace(path, content string, max int) error {
+func writeInPlace(path, content string, max int, expected os.FileInfo) error {
 	var orig []byte
 	restorable := false
 	if rf, err := os.Open(path); err == nil {
@@ -166,6 +192,10 @@ func writeInPlace(path, content string, max int) error {
 		}
 		return err
 	}
+	if err := checkEditVersion(path, expected); err != nil {
+		f.Close()
+		return err
+	}
 	if _, err := f.WriteString(content); err != nil {
 		return fail(err)
 	}
@@ -179,7 +209,7 @@ func writeInPlace(path, content string, max int) error {
 }
 
 func writeFileAtomic(path, content string) error {
-	return writeFileAtomicLimit(path, content, writeFileMax)
+	return writeFileAtomicLimit(path, content, writeFileMax, nil)
 }
 
 // fileEdit is one exact replacement; replaceEdits applies a list in order to
@@ -357,6 +387,13 @@ func replaceEdits(path string, edits []fileEdit) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// File.Stat captures the file ID from this handle, not a later lookup
+	// of a Windows path that may already name a replacement.
+	opened, err := f.Stat()
+	if err != nil || !sameVersion(before, opened) {
+		f.Close()
+		return "", fmt.Errorf("file changed during edit; read it again")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, editFileMax+1))
 	// Close before publishing: Go opens files on Windows without
 	// FILE_SHARE_DELETE, so renaming the new content over a file this
@@ -387,14 +424,7 @@ func replaceEdits(path string, edits []fileEdit) (string, error) {
 		text = next
 		total += count
 	}
-	after, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return "", fmt.Errorf("file changed during edit; read it again")
-	}
-	if err := writeFileAtomicLimit(path, text, editFileMax); err != nil {
+	if err := writeFileAtomicLimit(path, text, editFileMax, opened); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%d replacement(s)", total), nil

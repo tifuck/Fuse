@@ -29,6 +29,17 @@ static int valid_utf8(const unsigned char *s, size_t n) {
     return 1;
 }
 
+static const char *save_on_sync;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) {
+    if (save_on_sync) {
+        FILE *editor = fopen(save_on_sync, "w");
+        assert(editor && fputs("editor save", editor) >= 0 && fclose(editor) == 0);
+        save_on_sync = NULL;
+    }
+    return __real_fsync(fd);
+}
+
 static const char *grow_after_ftell;
 long __real_ftell(FILE *f);
 long __wrap_ftell(FILE *f) {
@@ -69,12 +80,19 @@ static void linked_edits(const char *dir) {
 }
 
 int main(void) {
-    char dir[] = "/tmp/opencode/fuse-files-XXXXXX";
+    char dir[] = "/tmp/fuse-files-XXXXXX";
     assert(mkdtemp(dir));
     linked_edits(dir);
     char path[PATH_MAX], link[PATH_MAX], out[65536];
     snprintf(path, sizeof(path), "%s/file", dir);
     snprintf(link, sizeof(link), "%s/link", dir);
+    assert(write_file_atomic(path, "original") == 0);
+    struct stat original;
+    assert(lstat(path, &original) == 0);
+    save_on_sync = path;
+    assert(write_file_atomic_limit(path, "stale", EDIT_FILE_MAX, &original) == -1 && errno == ESTALE);
+    assert(!save_on_sync && read_file_slice(path, 1, 1, out, sizeof(out)) == 0 && !strcmp(out, "editor save"));
+    assert(unlink(path) == 0);
     assert(write_file_atomic(path, "alpha\r\nbeta\r\n") == 0);
     {
         /* A new file gets 0666 minus the umask, which is read once. */
@@ -419,7 +437,7 @@ int main(void) {
         assert(setrlimit(RLIMIT_FSIZE, &old) == 0);
         assert(read_file_slice(hard, 1, 10, back, sizeof(back)) == 0 && strcmp(back, "abc") == 0);
         g_token[0] = 0;
-        assert(load_config(conf) == 0 && strcmp(g_token, "fa_token") == 0);
+        assert(load_config(conf, 0) == 0 && strcmp(g_token, "fa_token") == 0);
         char lock[PATH_MAX + 8];
         snprintf(lock, sizeof(lock), "%s.lock", conf);
         assert(unlink(twin) == 0 && unlink(hard) == 0 && unlink(conf) == 0 && unlink(lock) == 0);

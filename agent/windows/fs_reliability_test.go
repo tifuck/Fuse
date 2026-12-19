@@ -161,6 +161,28 @@ func TestGrepIncludeRejectsEscapes(t *testing.T) {
 	}
 }
 
+func TestEditRejectsSaveBeforePublication(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(p, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("editor save"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range []func(string, string, int, os.FileInfo) error{writeFileAtomicLimit, writeInPlace} {
+		if err := write(p, "stale", editFileMax, before); err == nil || !strings.Contains(err.Error(), "changed during edit") {
+			t.Fatalf("stale edit: %v", err)
+		}
+		if got, err := os.ReadFile(p); err != nil || string(got) != "editor save" {
+			t.Fatal(string(got), err)
+		}
+	}
+}
+
 func TestWriteInPlaceRestoresOnWriteFailure(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "f.txt")
 	if err := os.WriteFile(p, []byte("original content"), 0600); err != nil {
@@ -172,7 +194,7 @@ func TestWriteInPlaceRestoresOnWriteFailure(t *testing.T) {
 		return failingFile{f}, err
 	}
 	defer func() { openInPlaceFile = saved }()
-	if err := writeInPlace(p, "new body that is longer", 400000); err == nil {
+	if err := writeInPlace(p, "new body that is longer", 400000, nil); err == nil {
 		t.Fatal("expected write failure")
 	} else if err != io.ErrShortWrite {
 		t.Fatalf("expected a partial write and successful restore, got %v", err)
@@ -198,7 +220,7 @@ func TestWriteTruncatesTailOfShorterContent(t *testing.T) {
 	if err := os.WriteFile(p, []byte("long original body"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeInPlace(p, "short", 400000); err != nil {
+	if err := writeInPlace(p, "short", 400000, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "short" {

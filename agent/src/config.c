@@ -104,11 +104,21 @@ int config_read(const char *path, struct profiles *ps) {
     return 0;
 }
 
-int load_config(const char *path) {
+int load_config(const char *path, int cli) {
     struct profiles ps;
     if (config_read(path, &ps) == -1) return -1;
-    if (ps.url[0]) snprintf(g_url, sizeof(g_url), "%s", ps.url);
-    if (ps.n) snprintf(g_token, sizeof(g_token), "%s", ps.p[0].token);
+    if (!cli || !g_url[0]) snprintf(g_url, sizeof(g_url), "%s", ps.url);
+    if (!cli) g_token[0] = 0;
+    /* An explicit code or token starts a single session. Never mix a
+     * stored credential with an unrelated command-line URL. */
+    if (!g_code[0] && !g_token[0]) {
+        for (int i = 0; i < ps.n; i++) {
+            if (url_same(g_url, ps.p[i].url)) {
+                snprintf(g_token, sizeof(g_token), "%s", ps.p[i].token);
+                break;
+            }
+        }
+    }
     g_auto_update = ps.auto_update;
     return 0;
 }

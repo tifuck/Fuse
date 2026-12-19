@@ -181,7 +181,7 @@ static int xfer_open(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char
     }
     char tmp[64];
     snprintf(tmp, sizeof(tmp), ".fuse-copy-%.16s.part", tid);
-    int fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int fd = openat(dfd, tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         fail(why, cap, strerror(errno));
         close(dfd);
@@ -324,6 +324,26 @@ static int xfer_chunk(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, cha
     return rc;
 }
 
+/* Check the synced part, not just the bytes handed to pwrite. The stream
+ * digest is also our reference for older clients that send no sha256. */
+static int verify_part(struct xfer *x, const unsigned char *expected, struct stat *part, char *why, size_t cap) {
+    if (fstat(x->fd, part) != 0) return fail(why, cap, strerror(errno));
+    if (part->st_size != x->size) return fail(why, cap, "size mismatch: staged file changed");
+    if (EVP_DigestInit_ex(x->sha, EVP_sha256(), NULL) != 1) return fail(why, cap, "sha256 failed");
+    unsigned char buf[65536], actual[EVP_MAX_MD_SIZE];
+    for (int64_t off = 0; off < x->size;) {
+        if (x->gen != xfer_generation()) return fail(why, cap, "transfer not found");
+        ssize_t n = pread(x->fd, buf, sizeof(buf), off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return fail(why, cap, strerror(n < 0 ? errno : EIO));
+        if (EVP_DigestUpdate(x->sha, buf, (size_t)n) != 1) return fail(why, cap, "sha256 failed");
+        off += n;
+    }
+    if (EVP_DigestFinal_ex(x->sha, actual, NULL) != 1) return fail(why, cap, "sha256 failed");
+    if (memcmp(expected, actual, 32) != 0) return fail(why, cap, "sha256 mismatch: the written file does not match the source");
+    return 0;
+}
+
 static int xfer_commit(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char *why, size_t cap) {
     const char *want = json_cstr(msg, "sha256", NULL);
     struct xfer *x = xfer_lock(tid, gen);
@@ -359,6 +379,8 @@ static int xfer_commit(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, ch
         fail(why, cap, strerror(errno));
         goto out;
     }
+    struct stat part;
+    if (verify_part(x, md, &part, why, cap) != 0) goto out;
     int closed = close(x->fd);
     x->fd = -1;
     if (closed != 0) {
@@ -377,6 +399,10 @@ static int xfer_commit(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, ch
     pthread_mutex_unlock(&g_xfer_mu);
     if (ended) {
         fail(why, cap, "transfer not found");
+        goto out;
+    }
+    if (!file_version_matches_at(x->dfd, x->tmp, &part)) {
+        fail(why, cap, "staged file changed during verification");
         goto out;
     }
     if (renameat(x->dfd, x->tmp, x->dfd, x->base) != 0) {

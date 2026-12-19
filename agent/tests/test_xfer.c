@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include <openssl/evp.h>
 
-static char dir[] = "/tmp/fuse/xfer-XXXXXX";
+static char dir[] = "/tmp/fuse-xfer-XXXXXX";
 
 static int end_during_write;
 ssize_t __real_pwrite64(int fd, const void *buf, size_t len, off_t offset);
@@ -26,6 +26,17 @@ ssize_t __wrap_pwrite64(int fd, const void *buf, size_t len, off_t offset) {
 
 static void abort_all_hook(void) {
     xfer_abort_all();
+}
+
+static pthread_barrier_t opening;
+
+/* Hold the open worker between temp creation and registration until the
+ * last session frees the full queue. Only that worker can clean up. */
+static void stop_during_open(void) {
+    pthread_mutex_lock(&g_out_mu);
+    pthread_barrier_wait(&opening);
+    while (g_out_n == OUT_QMAX) pthread_cond_wait(&g_out_space, &g_out_mu);
+    pthread_mutex_unlock(&g_out_mu);
 }
 
 static cJSON *job_msg(const char *jid, const char *action, const char *tid, const char *fields) {
@@ -217,6 +228,24 @@ int main(void) {
     read_whole("old", back, 5);
     assert(!memcmp(back, "hello", 5));
     assert(stat(p, &st2) == 0 && (st2.st_mode & 0777) == 0640 && st2.st_ino != st.st_ino);
+
+    /* A correct digest of incoming bytes must not publish an altered part. */
+    for (int cut = 0; cut < 2; cut++) {
+        open_file(t1, "old", 5);
+        assert(chunk(t1, 0, (const unsigned char *)"hello", 5) == 5);
+        char part[PATH_MAX];
+        snprintf(part, sizeof(part), "%s/.fuse-copy-%.16s.part", dir, t1);
+        int alter = open(part, O_WRONLY);
+        assert(alter >= 0);
+        if (cut) assert(ftruncate(alter, 2) == 0);
+        else assert(write(alter, "x", 1) == 1);
+        close(alter);
+        expect_error("commit", t1, f, cut ? "size mismatch: staged file changed" :
+                     "sha256 mismatch: the written file does not match the source");
+        assert(!part_exists(t1));
+        read_whole("old", back, 5);
+        assert(!memcmp(back, "hello", 5));
+    }
 
     /* A sha256 mismatch: the temp goes, the target is untouched. */
     snprintf(f, sizeof(f), "\"path\":\"%s/old\",\"size\":3", dir);
@@ -420,6 +449,17 @@ int main(void) {
     assert(!part_exists(t1));
     open_file(t1, "late", 1);
     cJSON_Delete(expect_ok("abort", t1, ""));
+
+    for (int i = 0; i < OUT_QMAX; i++) assert(send_chunk("job", "out", "x", 1) == 0);
+    assert(!pthread_barrier_init(&opening, NULL, 2));
+    g_xfer_open_hook = stop_during_open;
+    assert(job_admit("final"));
+    enqueue_job(NULL, job_msg("final", "open", t1, f));
+    pthread_barrier_wait(&opening);
+    assert(part_exists(t1));
+    jobs_shutdown();
+    assert(!part_exists(t1) && agent_idle() && !job_admit("late"));
+    pthread_barrier_destroy(&opening);
 
     unlink(p);
     const char *names[] = {"new", "old", "link", "zero", "same", "ahead"};

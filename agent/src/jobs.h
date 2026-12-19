@@ -28,6 +28,7 @@ int job_admit(const char *id);
 int job_cancelled(struct job *j);
 /* NULL cancels the entire profile's jobs, including queued and PTY jobs. */
 void jobs_cancel(const char *id);
+void jobs_shutdown(void);
 void enqueue_job(struct tls *t, cJSON *owned);
 void handle_job(struct tls *t, cJSON *msg);
 pthread_mutex_t *mutation_lock(const char *path);

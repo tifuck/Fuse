@@ -1,10 +1,21 @@
 package main
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestHelpAndInvalidFlagsNeverStartASession(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"run", "--help"}, {"--invalid"}, {"run", "--code"}} {
+		cmd, cfg, _, err := parseArgs(args)
+		help := args[len(args)-1] == "--help" || args[len(args)-1] == "-h"
+		if err == nil || (err == flag.ErrHelp) != help || cmd == "run" || cfg != nil {
+			t.Fatalf("%v: cmd %q, config %v, err %v", args, cmd, cfg, err)
+		}
+	}
+}
 
 func TestConfigProfilesRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.conf")
