@@ -61,10 +61,11 @@ def _decode_json(raw, default):
     return value if isinstance(value, type(default)) else default
 
 
-def link(user_id: int) -> dict | None:
-    """The user's ZCode account: {jwt, zcode_user_id, email, expires_at,
+def link(user_id: int, *, conn=None) -> dict | None:
+    """The user's ZCode account: {jwt, zcode_user_id, linked_at, email, expires_at,
     expired, balance, balance_at, claimable, error}; None when not linked."""
-    row = db.fetchone("SELECT * FROM zai_links WHERE user_id=?", (int(user_id),))
+    sql, args = "SELECT * FROM zai_links WHERE user_id=?", (int(user_id),)
+    row = conn.execute(sql, args).fetchone() if conn is not None else db.fetchone(sql, args)
     if not row:
         return None
     try:
@@ -76,6 +77,7 @@ def link(user_id: int) -> dict | None:
     return {
         "jwt": "" if expired else jwt,
         "zcode_user_id": row["zcode_user_id"],
+        "linked_at": row["linked_at"],
         "email": row["email"] or "",
         "expires_at": exp,
         "expired": expired,
@@ -89,35 +91,59 @@ def link(user_id: int) -> dict | None:
 def save_link(user_id: int, ready: dict) -> None:
     """Keeps the account a finished sign-in returned (poll_flow ready)."""
     jwt = ready["jwt"]
-    db.execute(
-        "INSERT INTO zai_links (user_id, zcode_user_id, email, jwt, jwt_expires_at, balance, balance_at, claimable,"
-        " linked_at, error) VALUES (?,?,?,?,?,NULL,NULL,NULL,?, '') ON CONFLICT(user_id) DO UPDATE SET"
-        " zcode_user_id=excluded.zcode_user_id, email=excluded.email, jwt=excluded.jwt,"
-        " jwt_expires_at=excluded.jwt_expires_at, balance=NULL, balance_at=NULL, claimable=NULL,"
-        " linked_at=excluded.linked_at, error=''",
-        (int(user_id), ready["zcode_user_id"], ready.get("email") or ready.get("name") or "", encrypt(jwt),
-         zcode.jwt_expiry(jwt), time.time()),
-    )
-
-
-def save_claimable(user_id: int, plans: list[dict]) -> None:
-    """The plan ids this account's billing/preview lists now."""
-    db.execute("UPDATE zai_links SET claimable=? WHERE user_id=?", (json.dumps([p["plan_id"] for p in plans]), int(user_id)))
+    with db.tx() as conn:
+        old = conn.execute("SELECT zcode_user_id FROM zai_links WHERE user_id=?" + db.for_update(conn),
+                           (int(user_id),)).fetchone()
+        conn.execute(
+            "INSERT INTO zai_links (user_id, zcode_user_id, email, jwt, jwt_expires_at, balance, balance_at, claimable,"
+            " linked_at, error) VALUES (?,?,?,?,?,NULL,NULL,NULL,?, '') ON CONFLICT(user_id) DO UPDATE SET"
+            " zcode_user_id=excluded.zcode_user_id, email=excluded.email, jwt=excluded.jwt,"
+            " jwt_expires_at=excluded.jwt_expires_at, balance=NULL, balance_at=NULL, claimable=NULL,"
+            " linked_at=excluded.linked_at, error=''",
+            (int(user_id), ready["zcode_user_id"], ready.get("email") or ready.get("name") or "", encrypt(jwt),
+             zcode.jwt_expiry(jwt), time.time()),
+        )
+        if not old or old["zcode_user_id"] != ready["zcode_user_id"]:
+            conn.execute("DELETE FROM zai_claims WHERE user_id=?", (int(user_id),))
+    _discovered.pop(int(user_id), None)
 
 
 def unlink(user_id: int) -> None:
-    db.execute("DELETE FROM zai_links WHERE user_id=?", (int(user_id),))
+    with db.tx() as conn:
+        conn.execute("DELETE FROM zai_links WHERE user_id=?", (int(user_id),))
+        conn.execute("DELETE FROM zai_claims WHERE user_id=?", (int(user_id),))
+    _discovered.pop(int(user_id), None)
 
 
-def mark_expired(user_id: int) -> None:
+def _link_match(user_id: int, acct: dict | None) -> tuple[str, tuple]:
+    """A reply from ZCode belongs only to the sign-in that sent the request."""
+    if acct is None:
+        return "user_id=?", (int(user_id),)
+    return "user_id=? AND zcode_user_id=? AND linked_at=?", (int(user_id), acct["zcode_user_id"], acct["linked_at"])
+
+
+def save_claimable(user_id: int, plans: list[dict], acct: dict | None = None) -> None:
+    """The plan ids this account's billing/preview lists now."""
+    where, args = _link_match(user_id, acct)
+    db.execute("UPDATE zai_links SET claimable=? WHERE " + where, (json.dumps([p["plan_id"] for p in plans]), *args))
+
+
+def mark_expired(user_id: int, acct: dict | None = None) -> None:
     """Z.ai refused the JWT: the user signs in again (no refresh exists)."""
-    db.execute("UPDATE zai_links SET jwt_expires_at=0, error=? WHERE user_id=?",
-               ("Your Z.ai sign-in expired. Sign in again.", int(user_id)))
+    where, args = _link_match(user_id, acct)
+    db.execute("UPDATE zai_links SET jwt_expires_at=0, error=? WHERE " + where,
+               ("Your Z.ai sign-in expired. Sign in again.", *args))
 
 
-def _save_balance(user_id: int, snapshot: dict) -> None:
-    db.execute("UPDATE zai_links SET balance=?, balance_at=?, error='' WHERE user_id=?",
-               (json.dumps(snapshot), time.time(), int(user_id)))
+def _save_balance(user_id: int, snapshot: dict, acct: dict | None = None) -> bool:
+    where, args = _link_match(user_id, acct)
+    with db.tx() as conn:
+        saved = conn.execute("UPDATE zai_links SET balance=?, balance_at=?, error='' WHERE " + where,
+                             (json.dumps(snapshot), time.time(), *args))
+        if not saved.rowcount:
+            return False
+        _mark_owned_claims(user_id, snapshot, conn=conn)
+        return True
 
 
 async def refresh_balance(user_id: int, *, force: bool = False) -> dict | None:
@@ -128,17 +154,19 @@ async def refresh_balance(user_id: int, *, force: bool = False) -> dict | None:
         return None
     if not force and acct["balance_at"] and time.time() - acct["balance_at"] < BALANCE_TTL:
         return acct["balance"]
+    return await _read_balance(user_id, acct)
+
+
+async def _read_balance(user_id: int, acct: dict, *, allow_cached: bool = True) -> dict | None:
     try:
         snapshot = await zcode.balance(acct["jwt"], int(user_id))
     except zcode.ZCodeError as exc:
         if exc.status == 401:
-            await asyncio.to_thread(mark_expired, user_id)
+            await asyncio.to_thread(mark_expired, user_id, acct)
             return None
         logger.info("Z.ai Start Plan balance read failed for user %s: %s", user_id, exc)
-        return acct["balance"]
-    await asyncio.to_thread(_save_balance, user_id, snapshot)
-    _mark_owned_claims(user_id, snapshot)
-    return snapshot
+        return acct["balance"] if allow_cached else None
+    return snapshot if await asyncio.to_thread(_save_balance, user_id, snapshot, acct) else None
 
 
 def _owns(active: set[str], plan_id: str) -> bool:
@@ -147,17 +175,21 @@ def _owns(active: set[str], plan_id: str) -> bool:
     return any(have == plan_id or have.startswith(plan_id + "-") for have in active)
 
 
-def _mark_owned_claims(user_id: int, snapshot: dict) -> None:
+def _active_plans(snapshot: dict | None) -> set[str]:
+    return {str(p["plan_id"]) for p in (snapshot or {}).get("plans") or []
+            if p.get("plan_id") and str(p.get("status") or "active").lower() == "active"}
+
+
+def _mark_owned_claims(user_id: int, snapshot: dict, *, conn=db) -> None:
     """A plan already active on the account counts as claimed (in ZCode or here)."""
-    active = {str(p.get("plan_id") or "") for p in snapshot.get("plans") or []
-              if p.get("plan_id") and str(p.get("status") or "active").lower() == "active"}
+    active = _active_plans(snapshot)
     if not active:
         return
-    known = [p["plan_id"] for p in db.fetchall("SELECT plan_id FROM zai_promos")]
+    known = [p["plan_id"] for p in conn.execute("SELECT plan_id FROM zai_promos").fetchall()]
     for plan_id in sorted(active | {k for k in known if _owns(active, k)}):
-        if not db.fetchone("SELECT 1 FROM zai_claims WHERE user_id=? AND plan_id=? AND status IN ('claimed','already')",
-                           (int(user_id), plan_id)):
-            _record(user_id, plan_id, "already")
+        if not conn.execute("SELECT 1 FROM zai_claims WHERE user_id=? AND plan_id=? AND status IN ('claimed','already')",
+                            (int(user_id), plan_id)).fetchone():
+            _record(user_id, plan_id, "already", conn=conn)
 
 
 def start_plan_auth(user_id: int | None, model: str) -> tuple[str, dict] | None:
@@ -297,11 +329,11 @@ async def discover(user_id: int, *, force: bool = False) -> None:
     found: dict[str, dict] = {}
     try:
         plans = await zcode.claimable(acct["jwt"], int(user_id))
-        await asyncio.to_thread(save_claimable, user_id, plans)
+        await asyncio.to_thread(save_claimable, user_id, plans, acct)
         found.update((p["plan_id"], p) for p in plans)
     except zcode.ZCodeError as exc:
         if exc.status == 401:
-            await asyncio.to_thread(mark_expired, user_id)
+            await asyncio.to_thread(mark_expired, user_id, acct)
             return
     try:
         for plan in await zcode.campaigns(acct["jwt"], int(user_id)):
@@ -355,13 +387,13 @@ async def check() -> dict:
                 plans = await zcode.claimable(acct["jwt"], user_id)
             except zcode.ZCodeError as exc:
                 if exc.status == 401:
-                    await asyncio.to_thread(mark_expired, user_id)
+                    await asyncio.to_thread(mark_expired, user_id, acct)
                 return 0
             for plan in plans:
                 # A preview names the plan with its grants: it wins over a bare id.
                 if plan["plan_id"] not in seen or not seen[plan["plan_id"]].get("entitlements"):
                     seen[plan["plan_id"]] = plan
-            await asyncio.to_thread(save_claimable, user_id, plans)
+            await asyncio.to_thread(save_claimable, user_id, plans, acct)
             await refresh_balance(user_id, force=True)
             return 1
 
@@ -413,8 +445,9 @@ def _own_key_users() -> list[int]:
     return [int(r["donated_by"]) for r in rows if own_key(int(r["donated_by"]))]
 
 
-def claims(user_id: int) -> dict[str, dict]:
-    rows = db.fetchall("SELECT plan_id, status, message, created_at FROM zai_claims WHERE user_id=?", (int(user_id),))
+def claims(user_id: int, *, conn=None) -> dict[str, dict]:
+    sql, args = "SELECT plan_id, status, message, created_at FROM zai_claims WHERE user_id=?", (int(user_id),)
+    rows = conn.execute(sql, args).fetchall() if conn is not None else db.fetchall(sql, args)
     return {r["plan_id"]: {"status": r["status"], "message": r["message"] or "", "at": float(r["created_at"])} for r in rows}
 
 
@@ -422,10 +455,14 @@ def open_promos(user_id: int) -> list[dict]:
     """Active promos this user has not claimed (nor failed in this batch).
     A linked account whose preview no longer lists a plan cannot claim it."""
     active = _active_promos()
-    if not active:
-        return []
-    done = claims(user_id)
-    acct = link(user_id)
+    return _account_promos(user_id, active)[2] if active else []
+
+
+def _account_promos(user_id: int, active: list[dict]) -> tuple[dict | None, dict, list[dict]]:
+    # A relink must not pair the new account with the previous account's claims.
+    with db.tx() as conn:
+        acct = link(user_id, conn=conn)
+        done = claims(user_id, conn=conn)
     listed = set(acct["claimable"]) if acct and not acct["expired"] and acct["claimable"] is not None else None
     out = []
     for promo in active:
@@ -434,7 +471,7 @@ def open_promos(user_id: int) -> list[dict]:
         if listed is not None and promo["source"] == "preview" and promo["plan_id"] not in listed:
             continue
         out.append(promo)
-    return out
+    return acct, done, out
 
 
 def _tokens(n: int) -> str:
@@ -476,52 +513,62 @@ def announce(user_id: int) -> None:
 # ------------------------------------------------------------------- claim
 
 
-def _record(user_id: int, plan_id: str, status: str, message: str = "") -> None:
-    db.execute("INSERT INTO zai_claims (user_id, plan_id, status, message, created_at) VALUES (?,?,?,?,?)"
-               " ON CONFLICT(user_id, plan_id) DO UPDATE SET status=excluded.status, message=excluded.message,"
-               " created_at=excluded.created_at", (int(user_id), plan_id, status, message[:500], time.time()))
+def _record(user_id: int, plan_id: str, status: str, message: str = "", *, conn=db) -> None:
+    conn.execute("INSERT INTO zai_claims (user_id, plan_id, status, message, created_at) VALUES (?,?,?,?,?)"
+                 " ON CONFLICT(user_id, plan_id) DO UPDATE SET status=excluded.status, message=excluded.message,"
+                 " created_at=excluded.created_at", (int(user_id), plan_id, status, message[:500], time.time()))
+
+
+def _record_result(user_id: int, acct: dict, plan_id: str, status: str, message: str) -> bool:
+    where, args = _link_match(user_id, acct)
+    with db.tx() as conn:
+        if not conn.execute("SELECT 1 FROM zai_links WHERE " + where + db.for_update(conn), args).fetchone():
+            return False
+        _record(user_id, plan_id, status, message, conn=conn)
+        return True
 
 
 def _already(exc: zcode.ZCodeError) -> bool:
     return str(exc.code) == "1003" or "already" in str(exc).lower()
 
 
-async def claim(user_id: int, plan_id: str, captcha_param: str) -> dict:
+async def claim(user_id: int, plan_id: str, captcha_param: str, *, linked_at: float | None = None) -> dict:
     """Claims plan_id for the user's account with a captcha proof. Returns
     {ok, status, message, plan?, balance?}; status names what to show:
-    claimed, already, failed, signin (sign in again) or captcha (solve again)."""
+    claimed, already, failed, retry, signin (sign in again) or captcha (solve again)."""
     acct = await asyncio.to_thread(link, user_id)
     if not acct or acct["expired"]:
         return {"ok": False, "status": "signin", "message": "Sign in to Z.ai first."}
+    changed = {"ok": False, "status": "signin", "message": "Your linked Z.ai account changed. Check the account again."}
+    if linked_at is not None and linked_at != acct["linked_at"]:
+        return changed
     cap = await captcha_config()
+    status, message = "claimed", ""
+    plan = balance = None
     try:
         plan = await zcode.claim(acct["jwt"], int(user_id), plan_id, captcha_param, (cap or {}).get("region", ""))
     except zcode.ZCodeError as exc:
         if exc.status == 401:
-            await asyncio.to_thread(mark_expired, user_id)
+            await asyncio.to_thread(mark_expired, user_id, acct)
             return {"ok": False, "status": "signin", "message": "Your Z.ai sign-in expired. Sign in again."}
-        if str(exc.code) in ("3007",) or "verification" in str(exc).lower():
+        if exc.retryable_claim():
+            # The POST may have worked. Check a fresh balance, never replay a one-use proof.
+            balance = await _read_balance(user_id, acct, allow_cached=False)
+            if not _owns(_active_plans(balance), plan_id):
+                return {"ok": False, "status": "retry", "message": "Z.ai did not confirm the claim. Try again."}
+        elif str(exc.code) == "3007" or "verification" in str(exc).lower():
             return {"ok": False, "status": "captcha", "message": str(exc) or "The security check failed. Try again."}
-        if _already(exc):
-            await asyncio.to_thread(_record, user_id, plan_id, "already", str(exc))
-            balance = await refresh_balance(user_id, force=True)
-            await asyncio.to_thread(_settle_notice, user_id)
-            return {"ok": True, "status": "already", "message": str(exc), "balance": balance}
-        if exc.status == 0 and "unreachable" in str(exc):
-            # The claim may have gone through: the balance says.
-            balance = await refresh_balance(user_id, force=True)
-            if balance and any(p.get("plan_id") == plan_id for p in balance.get("plans") or []):
-                await asyncio.to_thread(_record, user_id, plan_id, "claimed")
-                await asyncio.to_thread(_settle_notice, user_id)
-                return {"ok": True, "status": "claimed", "message": "", "balance": balance}
-            return {"ok": False, "status": "retry", "message": "Z.ai could not be reached. Try again."}
-        await asyncio.to_thread(_record, user_id, plan_id, "failed", str(exc))
-        await asyncio.to_thread(_settle_notice, user_id)
-        return {"ok": False, "status": "failed", "message": str(exc)}
-    await asyncio.to_thread(_record, user_id, plan_id, "claimed")
-    balance = await refresh_balance(user_id, force=True)
+        else:
+            status, message = ("already" if _already(exc) else "failed"), str(exc)
+    if not await asyncio.to_thread(_record_result, user_id, acct, plan_id, status, message):
+        return changed
+    result = {"ok": status != "failed", "status": status, "message": message}
+    if plan is not None:
+        result["plan"] = plan
+    if result["ok"]:
+        result["balance"] = balance if balance is not None else await _read_balance(user_id, acct)
     await asyncio.to_thread(_settle_notice, user_id)
-    return {"ok": True, "status": "claimed", "message": "", "plan": plan, "balance": balance}
+    return result
 
 
 def _settle_notice(user_id: int) -> None:
@@ -546,16 +593,16 @@ async def state(user_id: int) -> dict:
     acct = await asyncio.to_thread(link, user_id)
     if acct and not acct["expired"]:
         await discover(user_id)
-    balance = await refresh_balance(user_id) if acct and not acct["expired"] else None
-    acct = await asyncio.to_thread(link, user_id) if acct else None
-    done = await asyncio.to_thread(claims, user_id)
-    open_ids = {p["plan_id"] for p in await asyncio.to_thread(open_promos, user_id)}
+        await refresh_balance(user_id)
     listed = await asyncio.to_thread(promos)
+    acct, done, opened = await asyncio.to_thread(_account_promos, user_id, listed)
+    open_ids = {p["plan_id"] for p in opened}
+    balance = acct["balance"] if acct and not acct["expired"] else None
     return {
         "enabled": enabled(),
         "own_key": await asyncio.to_thread(own_key, user_id),
         "linked": {"email": acct["email"], "expired": acct["expired"], "expires_at": acct["expires_at"],
-                   "error": acct["error"]} if acct else None,
+                   "linked_at": acct["linked_at"], "error": acct["error"]} if acct else None,
         "promos": [{"plan_id": p["plan_id"], "name": p["name"], "description": p["description"],
                     "summary": summary(p), "entitlements": p["entitlements"], "open": p["plan_id"] in open_ids,
                     "claim": done.get(p["plan_id"])} for p in listed],
