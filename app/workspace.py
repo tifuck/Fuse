@@ -43,7 +43,9 @@ from .workspace_ops.common import (
     join_wait_s,
 )
 from .workspace_ops.instructions import (
+    AGENTS_FILENAMES,
     AGENTS_MAX,
+    _AGENTS_BASENAMES,
     _agents_cache,
     _agents_cache_put,
     _agents_fail,
@@ -210,6 +212,9 @@ _DENY_WIN = re.compile(
 )
 _exec_times: dict[tuple[int, int], list[float]] = {}
 _SSH_OUT_MAX = 65_536
+_SFTP_MUTATION_S = 120
+_SFTP_REWRITE_S = 45
+_SFTP_CLOSE_S = 5
 # OpenCode read tool: 2000 lines, 50KB, lines longer than 2000 chars truncated in place.
 _READ_DEFAULT_LIMIT = 2000
 _READ_MAX_LINES = 2000
@@ -2420,7 +2425,18 @@ def _changed_during_edit(path: str) -> WorkspaceError:
                           "written. Retry the edit against its current content.")
 
 
-async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None):
+@contextlib.asynccontextmanager
+async def _sftp_handle(sftp, path, mode, **kwargs):
+    """A stalled close must not outlive a read/write whose deadline already fired."""
+    handle = await sftp.open(path, mode, **kwargs)
+    try:
+        yield handle
+    finally:
+        async with asyncio.timeout(_SFTP_CLOSE_S):
+            await handle.close()
+
+
+async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, prior=None):
     """Publish a complete sibling temp file, never unlink the destination first.
 
     Existing files keep their mode (re-applied after create so the umask
@@ -2443,11 +2459,11 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None):
     tmp = path + f".fuse-tmp.{uuid4().hex}"
     try:
         try:
-            async with sftp.open(tmp, "xb", attrs=asyncssh.SFTPAttrs(permissions=mode)) as handle:
+            async with _sftp_handle(sftp, tmp, "xb", attrs=asyncssh.SFTPAttrs(permissions=mode)) as handle:
                 await handle.write(content)
         except Exception as exc:
             if attrs is not None and _sftp_denied(exc):
-                await _sftp_write_in_place(sftp, path, content, expected=expected)
+                await _sftp_write_in_place(sftp, path, content, expected=expected, prior=prior)
                 return
             if isinstance(exc, WorkspaceError):
                 raise
@@ -2473,6 +2489,17 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None):
                 raise _sftp_error(exc, path, "write") from exc
             if _sftp_version(current) != expected:
                 raise _changed_during_edit(path)
+            # SFTP v3 mtime has only whole seconds. Same-length changes can
+            # have identical attributes, so compare the actual edit base too.
+            if prior is not None:
+                async with _sftp_handle(sftp, path, "rb") as handle:
+                    offset = 0
+                    while block := await handle.read(512 * 1024):
+                        if not prior.startswith(block, offset):
+                            raise _changed_during_edit(path)
+                        offset += len(block)
+                if offset != len(prior) or _sftp_version(await sftp.lstat(path)) != expected:
+                    raise _changed_during_edit(path)
         try:
             try:
                 await sftp.posix_rename(tmp, path)
@@ -2485,7 +2512,7 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None):
                 raise
             raise _sftp_error(exc, path, "write") from exc
     finally:
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception), asyncio.timeout(_SFTP_CLOSE_S):
             await sftp.remove(tmp)
 
 
@@ -2506,17 +2533,17 @@ async def _ssh_link_count(user_id, host_id, path: str) -> int:
         return 1
 
 
-async def _sftp_publish(user_id, host_id, sftp, path: str, content: bytes, *, attrs=None, expected=None) -> None:
+async def _sftp_publish(user_id, host_id, sftp, path: str, content: bytes, *, attrs=None, expected=None, prior=None) -> None:
     """Write through SFTP. An existing hard-linked file is rewritten in place
     (a rename would split it into two copies); everything else is published
     atomically via a sibling temp file."""
     if attrs is not None and await _ssh_link_count(user_id, host_id, path) > 1:
-        await _sftp_write_in_place(sftp, path, content, expected=expected)
+        await _sftp_write_in_place(sftp, path, content, expected=expected, prior=prior)
         return
-    await _sftp_atomic_write(sftp, path, content, expected=expected)
+    await _sftp_atomic_write(sftp, path, content, expected=expected, prior=prior)
 
 
-async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None) -> None:
+async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None, prior=None) -> None:
     """Directory not writable, file writable: truncate-and-write the file itself.
     Only for an existing regular file, never through a symlink; the version is
     re-checked first."""
@@ -2530,7 +2557,7 @@ async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None
         raise _changed_during_edit(path)
     # Truncation happens at open. Never start without a complete recovery copy.
     try:
-        async with sftp.open(path, "rb") as handle:
+        async with _sftp_handle(sftp, path, "rb") as handle:
             original = await handle.read(_REPLACE_FILE_MAX + 1)
         current = await sftp.lstat(path)
     except Exception as exc:
@@ -2541,27 +2568,36 @@ async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None
             f"which keeps a copy for recovery and is limited to {_REPLACE_FILE_MAX} bytes. "
             "Nothing was written; apply the change with run_terminal_command instead"
         )
-    if len(original) != attrs.size or _sftp_version(current) != _sftp_version(attrs):
+    if (len(original) != attrs.size or _sftp_version(current) != _sftp_version(attrs)
+            or (prior is not None and original != prior)):
         raise _changed_during_edit(path)
 
     async def rewrite():
         truncated = False
-        try:
-            async with sftp.open(path, "wb") as handle:
+
+        async def put(data):
+            nonlocal truncated
+            async with asyncio.timeout(_SFTP_REWRITE_S), _sftp_handle(sftp, path, "wb") as handle:
                 truncated = True
-                await handle.write(content)
+                await handle.write(data)
+
+        try:
+            await put(content)
             if cancelled:
                 raise asyncio.CancelledError
         except (Exception, asyncio.CancelledError) as exc:
             error = _sftp_error(exc, path, "write")
             if truncated:
                 try:
-                    async with sftp.open(path, "wb") as handle:
-                        await handle.write(original)
-                except Exception:
+                    await put(original)
+                except Exception as restore_error:
                     raise WorkspaceError(
-                        f"{error.detail}; {path} may now be truncated, so the outcome is unknown. Read it before retrying."
-                    ) from exc
+                        f"{error.detail}; recovery failed. {path} may now be truncated, so the outcome is unknown. "
+                        "Read it before retrying."
+                    ) from restore_error
+            elif isinstance(exc, TimeoutError) or _sftp_transport_error(exc):
+                raise WorkspaceError(f"{path}: no reply to the truncating open; the outcome is unknown. "
+                                     "Read it before retrying.") from exc
             if isinstance(exc, asyncio.CancelledError):
                 raise
             raise error from exc
@@ -2576,11 +2612,10 @@ async def _sftp_write_in_place(sftp, path: str, content: bytes, *, expected=None
             cancelled = True
         except Exception:
             break
-    try:
-        task.result()
-    finally:
-        if cancelled:
-            raise asyncio.CancelledError
+    # A failed restore must reach the caller even if Stop caused the restore.
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 async def _sftp_read_window(handle, offset: int, limit: int) -> tuple[bytes, bool]:
@@ -2817,7 +2852,7 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
         async with lease as sftp:
             try:
                 path = await _sftp_expand_home(sftp, path, int(host_id))
-                async with sftp.open(path, "rb") as handle:
+                async with _sftp_handle(sftp, path, "rb") as handle:
                     before = await handle.stat()
                     if not stat.S_ISREG(getattr(before, "permissions", 0) or 0):
                         raise WorkspaceError("image source must be a regular file")
@@ -2964,7 +2999,7 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
                     raise WorkspaceError("path is a directory; use list_dir to list it")
                 if not stat.S_ISREG(mode):
                     raise WorkspaceError("read target must be a regular file")
-                async with sftp.open(path, "rb") as handle:
+                async with _sftp_handle(sftp, path, "rb") as handle:
                     data, bytes_truncated = await _sftp_read_window(handle, offset, limit)
         except (WorkspaceError, TimeoutError):
             raise
@@ -3200,7 +3235,8 @@ async def _list(user_id, host_id, alias, args, root, *, windows: bool = False, r
             f"\n(showing {len(shown)} of {count} entries, alphabetically; "
             "use glob with a pattern to find specific files)"
         )
-    return _label(alias, listing), {"name": "list_dir", "status": "done", "host": alias, "path": path, "preview": listing[:800]}
+    return _label(alias, listing), {"name": "list_dir", "status": "done", "host": alias, "path": path,
+                                    "preview": listing[:800], "truncated": more or total > len(shown)}
 
 
 async def _tool_exec(user_id, host_id, cmd: str, cwd: str, seconds: int) -> dict:
@@ -3230,6 +3266,10 @@ async def _tool_exec(user_id, host_id, cmd: str, cwd: str, seconds: int) -> dict
 
     conn = await ssh_pool.connection(user_id, host_id)
     result = await _ssh_capped_run(conn, "bash -lc " + shlex.quote(_ssh_tool_script(cwd, cmd)), seconds + 5)
+    # Exit 1 means no matches only after the wrapper reached the command.
+    if result.exit_status == 1 and _SSH_BEGIN not in result.stdout:
+        detail = result.stderr.strip()[:300] or "working directory unavailable"
+        raise WorkspaceError(f"Could not start the command in {cwd or '~'}: {detail}")
     return {
         "exit": result.exit_status,
         "out": _strip_begin(result.stdout),
@@ -3428,17 +3468,47 @@ def _canonical_path(host_id, path: str, *, windows: bool) -> str:
     return path
 
 
+_instruction_writers: dict[tuple, asyncio.Task] = {}
+
+
+@contextlib.asynccontextmanager
+async def instruction_edit(user_id, host_id):
+    """The Context editor checks the revision before it knows which instruction
+    file to write. Hold one lock for all the host's instruction names, including
+    when the editor calls back into write_file in the same task."""
+    key = (user_id, host_id, None)
+    task = asyncio.current_task()
+    if _instruction_writers.get(key) is task:
+        yield
+        return
+    async with _mutation_locks.setdefault(key, asyncio.Lock()):
+        _instruction_writers[key] = task
+        try:
+            yield
+        finally:
+            _instruction_writers.pop(key, None)
+
+
+def _mutation_lock(user_id, host_id, path, *, windows):
+    if (ntpath if windows else posixpath).basename(path).lower() in _AGENTS_BASENAMES:
+        return instruction_edit(user_id, host_id)
+    key = (user_id, host_id, _canonical_path(host_id, path, windows=windows))
+    return _mutation_locks.setdefault(key, asyncio.Lock())
+
+
 def _serialize_file_mutation(fn):
     @functools.wraps(fn)
     async def wrapped(user_id, host_id, alias, args, root, *, windows=False, **kwargs):
         path = _confine(str(args.get("path") or ""), root, windows=windows)
-        key = (user_id, host_id, _canonical_path(host_id, path, windows=windows))
-        lock = _mutation_locks.get(key)
-        if lock is None:
-            lock = asyncio.Lock()
-            _mutation_locks[key] = lock
-        async with lock:
-            return await fn(user_id, host_id, alias, args, root, windows=windows, **kwargs)
+        async with _mutation_lock(user_id, host_id, path, windows=windows):
+            budget = None if _is_agent(user_id, host_id) else _SFTP_MUTATION_S
+            try:
+                async with asyncio.timeout(budget):
+                    return await fn(user_id, host_id, alias, args, root, windows=windows, **kwargs)
+            except TimeoutError as exc:
+                if budget is None:
+                    raise
+                raise WorkspaceError(f"{path}: SSH write timed out; outcome unknown. Read it before retrying.") from exc
     return wrapped
 
 
@@ -3734,7 +3804,7 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
             raise WorkspaceError(_too_large_edit())
         try:
             async with asyncio.timeout(30):
-                async with sftp.open(path, "rb") as handle:
+                async with _sftp_handle(sftp, path, "rb") as handle:
                     data = await handle.read(_REPLACE_FILE_MAX + 1)
         except TimeoutError:
             raise
@@ -3743,7 +3813,7 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                 raise
             raise _sftp_error(exc, path, "edit") from exc
         encoded, count, snippet, preview = await asyncio.to_thread(_prepare_ssh_edit, path, data, edits, kept, total)
-        await _sftp_publish(user_id, host_id, sftp, path, encoded, attrs=attrs, expected=expected)
+        await _sftp_publish(user_id, host_id, sftp, path, encoded, attrs=attrs, expected=expected, prior=data)
     label = f"updated {path} ({count} replacement{'s' if count != 1 else ''}"
     label += f" from {len(edits)} edits)" if len(edits) > 1 else ")"
     if snippet:
@@ -3758,6 +3828,30 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
         "path": path,
         "preview": preview,
     }
+
+
+async def _probe_instruction_names(user_id, host_id, root, windows):
+    """A capped listing cannot rule out any higher-priority instruction file."""
+    if _is_agent(user_id, host_id):
+        for name in AGENTS_FILENAMES:
+            path = (ntpath if windows else posixpath).join(root or "~", name)
+            info = await _agent_probe_file(user_id, host_id, path, windows=windows)
+            if not info:
+                raise WorkspaceError("could not verify project instructions")
+            if info["kind"] != "missing":
+                return name
+    else:
+        async with await _sftp(user_id, host_id) as sftp:
+            folder = await _sftp_expand_home(sftp, root or "~", int(host_id))
+            for name in AGENTS_FILENAMES:
+                try:
+                    await sftp.lstat(posixpath.join(folder, name))
+                except Exception as exc:
+                    if not _sftp_missing(exc):
+                        raise
+                else:
+                    return name
+    return ""
 
 
 async def load_project_agents(user_id, bound_host_id, bound_cwd: str = "", report: dict | None = None) -> tuple[str, str]:
@@ -3787,7 +3881,11 @@ async def load_project_agents(user_id, bound_host_id, bound_cwd: str = "", repor
     root = host_root(row, bound_host_id, bound_cwd)
     windows = _is_windows_row(row)
     try:
-        listing, rec = await _list(user_id, host_id, alias, {"path": "."}, root, windows=windows)
+        async with asyncio.timeout(15):
+            listing, rec = await _list(user_id, host_id, alias, {"path": "."}, root, windows=windows)
+            chosen = pick_agents_name(listing_names(listing, rec))
+            if rec.get("truncated") and chosen != AGENTS_FILENAMES[0]:
+                chosen = await _probe_instruction_names(user_id, host_id, root, windows) or chosen
     except VaultLocked:
         if report is not None:
             report["reason"] = "locked"
@@ -3803,7 +3901,6 @@ async def load_project_agents(user_id, bound_host_id, bound_cwd: str = "", repor
         if report is not None:
             report["reason"] = "host"
         return _agents_fail(key, now, "host")
-    chosen = pick_agents_name(listing_names(listing, listing_rec))
     if chosen:
         # This read bypasses the permission gate, so an instruction file that
         # is a symlink out of the project (e.g. to ~/.ssh/id_ed25519) is

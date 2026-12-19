@@ -242,5 +242,6 @@ def test_a_project_chat_opens_in_the_bound_folder_whatever_the_client_sends(ssh_
 
     s = run_async(body())
     assert (s.host_id, s.cwd, s.project_id) == (bound, "/srv/app", project)
-    assert ssh_ptys[0].command == "cd -- /srv/app 2>/dev/null; exec \"${SHELL:-/bin/sh}\" -l"
+    # The login shell must not start in $HOME if the bound folder is gone.
+    assert ssh_ptys[0].command == "cd -- /srv/app && exec \"${SHELL:-/bin/sh}\" -l"
     assert audit(s.id)["cwd"] == "/srv/app"
