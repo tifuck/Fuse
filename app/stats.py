@@ -774,15 +774,15 @@ def usage_analytics(
     by_bucket: dict[int, list] = {}
     by_hour: dict[int, list[int]] = {}
     billed = {"subscription": 0, "paid": 0, "free": 0}
-    # Cost per request reads only rows whose every request is priced: a failed
-    # attempt (count_request=0) is recorded on the same row as the request it
-    # retried, so its cost never counts without that request.
+    # Cost per request is what a delivered request cost, its failed attempts
+    # (count_request=0, on the same row) included. It reads only rows whose
+    # cost is fully known: every request and every attempt priced.
     priced_rows = {"cost": 0, "requests": 0}
     kinds: dict[tuple[str, str], str] = {}
     for item in rows:
         for key in _SUMMARY_KEYS:
             summary[key] += item[key]
-        if item["requests"] and item["priced"] >= item["requests"]:
+        if _cost_known(item):
             priced_rows["cost"] += item["cost"]
             priced_rows["requests"] += item["requests"]
         kind = kinds.get((item["provider"], item["model"]))

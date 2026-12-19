@@ -314,6 +314,19 @@ def test_cost_per_request_skips_an_attempt_whose_request_is_unpriced(fresh_db):
     assert (s["cost"], s["priced"], s["cost_per_request"]) == (4000, 1, 2000)
 
 
+def test_cost_per_request_leaves_out_a_request_whose_attempt_has_no_price(fresh_db):
+    uid = user()
+    db.save_model_price("zai", "glm-5.3", 2_000_000, None, 0, None)
+    _event(uid, _ago(hours=2), model="unpriced", prompt=9000, cached=0, output=0, status="failed", count=False)
+    _event(uid, _ago(hours=2), model="unpriced", prompt=1000, cached=0, output=0, cost_micros=6000)
+    _event(uid, _ago(hours=1), prompt=1000, cached=0, output=0)
+
+    s = stats.usage_analytics(uid, range_id="24h")["summary"]
+
+    # The attempt's cost is unknown, so the full cost of its request is too.
+    assert s["cost_per_request"] == 2000
+
+
 def test_pricing_coverage_never_reads_full_while_a_request_is_unpriced(fresh_db):
     uid = user()
     with db.tx() as conn:
