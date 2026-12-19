@@ -608,12 +608,15 @@
       return;
     }
     el.hidden = false;
-    const priced = accounts.filter((a) => a.month.cost_usd).length;
-    const measured = accounts.filter((a) => num(a.month.possible_usd) !== null);
+    // Totals leave disabled accounts out; the value used still counts them.
+    const active = accounts.filter((a) => !a.disabled);
+    const priced = active.filter((a) => a.month.cost_usd).length;
+    const measured = active.filter((a) => num(a.month.possible_usd) !== null);
     const possible = num(t.possible_usd);
     const util = num(t.utilization);
-    const utilText = util === null ? "" : util > 1 ? "100%+ of average capacity" : `${share(util)} of full capacity`;
-    const coverage = priced === accounts.length ? plural(priced, "account") : `${priced} of ${plural(accounts.length, "account")} priced`;
+    const utilText = util === null ? "" : `${util > 1 ? "100%+ of average capacity" : `${share(util)} of full capacity`}${measured.length < accounts.length ? ` on ${measured.length} measured` : ""}`;
+    const off = accounts.length - active.length;
+    const coverage = (priced === active.length ? plural(priced, "account") : `${priced} of ${plural(active.length, "account")} priced`) + (off ? ` · ${off} disabled left out` : "");
     el.innerHTML = `
       <div><dt>Monthly cost</dt><dd>${priced ? perMonth(t.cost_usd) : "No prices yet"}<small>${coverage}</small></dd></div>
       ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${measured.length} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)} on priced plans` : ""}</small></dd></div>` : ""}

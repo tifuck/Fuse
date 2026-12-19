@@ -137,3 +137,35 @@ def test_an_early_reset_is_bonus_quota_beside_the_plans_value(fresh_db):
     assert (m["bonus_resets"], m["bonus_usd"]) == (1, 5.0)
     assert m["possible_usd"] == round(10.0 * views.MONTH / (7 * 86400), 4) and m["available_usd"] > m["possible_usd"]
     assert m["utilization"] == round(m["realized_month_usd"] / m["available_usd"], 3)
+
+
+def test_a_second_limit_of_one_length_binds_instead_of_adding_a_group():
+    from app.plan_usage.windows import split_key
+
+    assert [split_key(k) for k in ("7d", "gemini:7d", "7d:other", "gemini:7d:other", "plan:other")] == [
+        ("", "7d"), ("gemini", "7d"), ("", "7d"), ("gemini", "7d"), ("", "plan")]
+    cap = lambda usd: {"usd": usd, "rolling": False, "confidence": "high", "tokens": {"input": 10}}
+    week = 7 * 86400
+    usd, _ = views._possible({"7d": cap(10.0), "7d:other": cap(5.0)}, {"7d": week, "7d:other": week})
+    assert usd == round(5.0 * 1e6 * views.MONTH / week)
+    assert views.by_window({"7d": cap(10.0), "7d:other": cap(5.0)})["7d"]["usd"] == 5.0
+
+
+def test_use_outside_fuse_is_never_more_than_all_of_it(fresh_db):
+    uid, cred = account()
+    week = lambda pct: [{"k": "7d", "span": 7 * 86400, "pct": pct, "reset": epoch(7 * 24 * 60)}]
+    for i, pct in enumerate((0.0, 10.0, 8.0, 10.0, 8.0, 10.0)):
+        reading(cred, 10 + 60 * i, week(pct))
+    cycles.build(cred)
+    (acct,) = views.page(uid, False, 30)["accounts"]
+    assert acct["offsite_share"] == 1.0
+
+
+def test_a_disabled_account_is_left_out_of_the_plan_totals(fresh_db):
+    uid = user("totals@core.test")
+    _, on = account(uid=uid)
+    _, off = account(uid=uid)
+    for cred in (on, off):
+        catalog.set_account(cred, plan_id=None, price_micros=20_000_000, period_months=1, fuse_only=False)
+    db.execute("UPDATE credentials SET disabled=1 WHERE id=?", (off,))
+    assert views.page(uid, False, 30)["totals"]["cost_usd"] == 20.0

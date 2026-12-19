@@ -39,7 +39,7 @@ from typing import NamedTuple
 
 from .. import db
 from . import changes
-from .windows import same_plan
+from .windows import same_plan, split_key
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +198,7 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
 
 def _meter(provider: str, key: str) -> str:
     if not key.startswith("m:"):
-        return key.rpartition(":")[0]
+        return split_key(key)[0]
     if provider == "claude" and key.startswith("m:seven_day_"):
         family = key.removeprefix("m:seven_day_")
         if family in ("fable", "opus", "sonnet", "haiku", "mythos"):

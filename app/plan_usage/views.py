@@ -20,7 +20,7 @@ import time
 from .. import accounts, db
 from . import catalog, changes, fetch, reports
 from .cycles import PLAN_USAGE, iso, ts
-from .windows import same_plan
+from .windows import same_plan, split_key
 
 MIN_CLEAN_PCT = 5.0
 MONTH = 30.44 * 86400
@@ -85,11 +85,14 @@ def capacity(cycles: list) -> dict | None:
 def by_window(caps: dict[str, dict]) -> dict[str, dict]:
     """100% of each window length, summed over separately metered groups
     (Antigravity's Gemini and Claude/GPT weeks): what plans compare on."""
-    out: dict[str, dict] = {}
+    tightest: dict[tuple[str, str], dict] = {}
     for k, cap in caps.items():
-        if k.startswith("m:"):
-            continue
-        base = k.rpartition(":")[2]
+        slot = split_key(k)
+        # Two limits of one length on the same meter: the tighter one binds.
+        if not k.startswith("m:") and (slot not in tightest or cap["usd"] < tightest[slot]["usd"]):
+            tightest[slot] = cap
+    out: dict[str, dict] = {}
+    for (_, base), cap in tightest.items():
         w = out.setdefault(base, {"label": window_label(base), "usd": 0.0, "tokens": dict.fromkeys(cap["tokens"], 0),
                                   "confidence": cap["confidence"], "rolling": False})
         w["usd"] = round(w["usd"] + cap["usd"], 4)
@@ -123,7 +126,7 @@ def _possible(windows: dict[str, dict], spans: dict[str, float]) -> tuple[int | 
         span = spans.get(k) or 0
         if cap is None or k.startswith("m:") or not span or cap.get("rolling"):
             continue
-        group = k.rpartition(":")[0]
+        group = split_key(k)[0]
         if span >= 7 * 86400:
             anchored.add(group)
         resets = MONTH / span
@@ -153,7 +156,7 @@ def _bonus(cycles: list, caps: dict[str, dict], spans: dict[str, float], since: 
         given = [c["reset_pct"] for c in cycles if c["k"] == k and c["start_kind"] == "reset" and c["reset_pct"]
                  and c["start_at"] >= since]
         value = round(sum(given) * cap["usd"] * 1e4)
-        group = k.rpartition(":")[0]
+        group = split_key(k)[0]
         if given and value > groups.get(group, (0, 0))[1]:
             groups[group] = (len(given), value)
     return sum(n for n, _ in groups.values()), sum(v for _, v in groups.values())
@@ -255,7 +258,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         resets, bonus = _bonus(own_cycles, caps, spans, since)
         # Bonus quota could be used on top of the plan's own.
         available = possible + round(bonus * scale) if possible is not None else None
-        moved = sum(c["pct_total"] for c in own_cycles)
+        # Rises outside Fuse are gross; small falls between them net out of pct_total.
+        moved = sum(max(c["pct_total"], c["offsite_pct"]) for c in own_cycles)
         out_accounts.append({
             "id": cid,
             "name": _account_name(row, extra),
@@ -324,9 +328,11 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
                 for key in _DONOR_FIELDS:
                     w.pop(key, None)
 
-    priced = [a for a in out_accounts if a["month"]["cost_usd"]]
+    # A disabled account is not part of what the subscriptions cost or could deliver now.
+    active = [a for a in out_accounts if not a["disabled"]]
+    priced = [a for a in active if a["month"]["cost_usd"]]
     both = [a for a in priced if a["month"]["possible_usd"] is not None]
-    measured = [a for a in out_accounts if a["month"]["possible_usd"] is not None]
+    measured = [a for a in active if a["month"]["possible_usd"] is not None]
     cost_all = sum(a["month"]["cost_usd"] for a in priced)
     return {
         "days": days,
