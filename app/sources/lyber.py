@@ -115,7 +115,7 @@ def parse_usage(credits, limits, serving) -> dict | None:
     return {
         "plan_type": PLANS.get(_rpm(serving) or 0, ""),
         "windows": [{"label": "Monthly", "percent": max(0.0, min(100.0, spent / total * 100)) if total > 0 else 100.0,
-                     "resets_at": _next_month(limits.get("month_start"))}],
+                     "starts_at": limits.get("month_start"), "resets_at": _next_month(limits.get("month_start"))}],
     }
 
 

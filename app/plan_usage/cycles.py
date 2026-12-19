@@ -128,7 +128,9 @@ def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[
     out = []
     for start, group in groups:
         first, reset = group[0], group[0].reset
-        duration = first.span or span
+        # Later readings can supply the actual billing month where the first
+        # reading only knew the approximate 30-day span.
+        duration = group[-1].span or first.span or span
         # A window is at 0% where it started (reset minus span), but that start
         # counts only if Fuse was already reading the account then: before
         # that, usage elsewhere may fill the gap unseen.
@@ -136,7 +138,7 @@ def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[
             anchor = Point(reset - duration, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan, duration)
             group = [anchor, *group]
         key = reset if start == "window" and reset else first.t
-        out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": reset, "start": start})
+        out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": reset, "start": start, "span": duration})
     return out
 
 
@@ -365,7 +367,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
             continue
         for cycle in _rolling(points, span) if rolling else _fixed(points, span, watched_since):
             if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
-                cycles.append({**cycle, "k": k, "span": cycle["points"][0].span or span})
+                cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
     events = []
     if cycles:
         lo = min(c["points"][0].t for c in cycles)
@@ -424,7 +426,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
 
 def build_due() -> int:
     """Rebuild the accounts with readings new since the last pass (all of
-    them, over every kept reading, once model prices changed), and drop
+    them, over every kept reading, once prices or past events changed), and drop
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")

@@ -820,10 +820,14 @@ def _reprice_history(provider: str, model: str, price) -> None:
         _walk_history(source_type, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
     with tx() as conn:
         conn.execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
-        # Invalidate plan estimates after the last batch, including deletions
-        # and same-second edits that MAX(model_prices.updated_at) misses.
-        conn.execute("""INSERT INTO schema_meta(key, value) VALUES ('reprice_completed', ?)
-                        ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (str(time.time_ns()),))
+        invalidate_plan_estimates(conn)
+
+
+def invalidate_plan_estimates(conn) -> None:
+    """Trigger a rebuild over all retained readings after usage history changes.
+    A new stamp survives a concurrent build that acknowledges the old one."""
+    conn.execute("""INSERT INTO schema_meta(key, value) VALUES ('reprice_completed', ?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (str(time.time_ns()),))
 
 
 def drop_reported_costs(provider: str, model: str) -> None:

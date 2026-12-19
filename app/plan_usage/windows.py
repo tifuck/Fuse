@@ -88,6 +88,11 @@ def _span(win: dict, short: str | None) -> int | None:
     seconds = num(win.get("seconds") or win.get("window_seconds"))
     if seconds and seconds > 0:
         return int(seconds)
+    if short == "30d":
+        # Keep the meter key stable while measuring the actual billing month.
+        start, end = epoch(win.get("starts_at")), epoch(win.get("resets_at"))
+        if start and end and end > start:
+            return end - start
     if short in SPANS:
         return SPANS[short]
     hours = re.fullmatch(r"(\d+)h", short or "")
