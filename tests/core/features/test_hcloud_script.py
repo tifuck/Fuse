@@ -97,6 +97,31 @@ def test_setup_and_background_launch_are_bounded(hcloud, monkeypatch, tmp_path):
     assert timeouts == [600, hcloud.LAUNCH_TIMEOUT]
 
 
+def test_resize_does_not_force_power_off_on_status_error(hcloud, monkeypatch):
+    actions = []
+    monkeypatch.setattr(hcloud, "find_server", lambda ref: server(1, None))
+    monkeypatch.setattr(hcloud, "quote", lambda *args: {})
+    monkeypatch.setattr(hcloud, "wait", lambda action: None)
+    monkeypatch.setattr(hcloud, "api", lambda method, path, *args: {"action": actions.append(path)})
+    monkeypatch.setattr(hcloud, "wait_status", lambda *args, **kw: hcloud.die("read failed"))
+    with pytest.raises(SystemExit):
+        hcloud.cmd_resize(SimpleNamespace(server="s1", type="small", upgrade_disk=False, yes=True))
+    assert actions == ["/servers/1/actions/shutdown"]
+
+
+def test_job_list_propagates_ssh_failure(hcloud, monkeypatch, capsys):
+    monkeypatch.setattr(hcloud, "find_server", lambda ref: server(1, None))
+    monkeypatch.setattr(hcloud, "remote", lambda *args, **kw: (255, b""))
+    with pytest.raises(SystemExit) as exc:
+        hcloud.cmd_jobs(SimpleNamespace(server="s1", json=True))
+    assert exc.value.code == 255 and not capsys.readouterr().out
+
+
+def test_requested_setup_requires_the_agent_key(hcloud):
+    with pytest.raises(SystemExit):
+        hcloud.cmd_create(SimpleNamespace(ttl="2h", label=[], setup="setup.sh", no_agent_key=True))
+
+
 def test_create_writes_the_root_password_to_a_private_file_not_the_output(hcloud, monkeypatch, capsys):
     created = server(7, "99999999999")
 

@@ -403,6 +403,9 @@ def cmd_create(a):
         if k in (MANAGED_KEY, EXPIRES_KEY):
             die(f"--label {k} is reserved for this tool (it decides when the server is reaped); use --ttl")
         labels[k] = v
+    if a.setup and a.no_agent_key:
+        die("--setup needs the agent SSH key; remove --no-agent-key")
+    setup = Path(a.setup).read_text() if a.setup else None
     q = quote(a.type, a.location, not a.no_ipv4)
     if not a.yes:
         emit(q, a.json)
@@ -439,9 +442,12 @@ def cmd_create(a):
     if not a.no_agent_key:
         out["ssh_ready"] = wait_ssh(s)
         out["ssh"] = " ".join(shlex.quote(x) for x in ssh_argv(s))
-        if a.setup and out["ssh_ready"]:
+        if setup is not None and not out["ssh_ready"]:
+            emit(out, a.json)
+            die("server created but SSH was not ready; setup did not run", 124)
+        if setup is not None:
             print("running setup hook...", file=sys.stderr)
-            rc, _ = remote(s, "exec 1>&2\ncloud-init status --wait >/dev/null 2>&1 || true\n" + Path(a.setup).read_text(),
+            rc, _ = remote(s, "exec 1>&2\ncloud-init status --wait >/dev/null 2>&1 || true\n" + setup,
                            timeout=a.setup_timeout)
             out["setup_exit"] = rc
     emit(out, a.json)
@@ -471,9 +477,13 @@ def cmd_run(a):
         sys.exit(remote(s, script, timeout=a.timeout)[0])
     job = time.strftime("%Y%m%d-%H%M%S-", time.gmtime()) + secrets.token_hex(2)
     d = f"{JOBS}/{job}"
-    launch = (f"set -e; mkdir -p {d}; cat > {d}/cmd <<'FUSE_EOF_{job}'\n{script}\nFUSE_EOF_{job}\n"
-              f"cd \"$HOME\"; setsid nohup bash -c 'bash {d}/cmd > {d}/log 2>&1; echo $? > {d}/exit' "
-              f">/dev/null 2>&1 < /dev/null & echo $! > {d}/pid; echo {job}")
+    runner = ('set -e; read -r stat < /proc/$$/stat; read -r boot < /proc/sys/kernel/random/boot_id; '
+              'set -- ${stat##*) }; echo "$$ $boot ${20}" > identity; echo $$ > pid; '
+              'cd "$HOME"; rc=0; '
+              f'bash {d}/cmd > {d}/log 2>&1 || rc=$?; echo "$rc" > {d}/exit')
+    launch = (f"set -e; umask 077; mkdir -p {JOBS}; mkdir {d}; cd {d}; cat > cmd <<'FUSE_EOF_{job}'\n{script}\nFUSE_EOF_{job}\n"
+              f"setsid nohup bash -c {shlex.quote(runner)} >/dev/null 2>&1 < /dev/null & "
+              f"for i in {{1..50}}; do if [ -s pid ]; then echo {job}; exit 0; fi; sleep .1; done; exit 125")
     rc, outp = remote(s, launch, timeout=LAUNCH_TIMEOUT, capture=True)
     if rc:
         die(f"failed to start job (exit {rc})")
@@ -494,6 +504,8 @@ def cmd_jobs(a):
               "elif kill -0 \"$(cat \"$d/pid\" 2>/dev/null)\" 2>/dev/null; then st=running; else st=lost; fi; "
               "printf '%s\\t%s\\t%s\\n' \"$j\" \"$st\" \"$(head -c 80 \"$d/cmd\" | head -n1)\"; done")
     rc, outp = remote(s, script, capture=True)
+    if rc:
+        die(f"could not list jobs (exit {rc})", rc)
     rows = [dict(zip(("job", "status", "command"), l.split("\t", 2)))
             for l in outp.decode().splitlines() if l.count("\t") == 2]
     emit(rows, a.json)
@@ -524,7 +536,27 @@ def cmd_wait(a):
 def cmd_kill(a):
     s = find_server(a.server)
     d = job_dir(a)
-    sys.exit(remote(s, f"kill -TERM -- -\"$(cat {d}/pid)\" && echo 143 > {d}/exit && echo killed")[0])
+    script = f'cd {d} || exit 127\n' + r'''
+[ ! -f exit ] || { echo 'job already finished' >&2; exit 1; }
+read -r pid boot start < identity || exit 125
+[[ $pid =~ ^[1-9][0-9]+$ && $pid -gt 1 ]] || exit 125
+read -r current_boot < /proc/sys/kernel/random/boot_id || exit 125
+read -r stat < /proc/"$pid"/stat || exit 125
+set -- ${stat##*) }
+[[ $current_boot == "$boot" && ${20} == "$start" && $3 == "$pid" && $4 == "$pid" ]] || exit 125
+kill -TERM -- "-$pid" || exit 125
+for i in {1..100}; do
+    if ! kill -0 -- "-$pid" 2>/dev/null; then
+        [ -f exit ] || echo 143 > exit || exit 125
+        echo killed
+        exit 0
+    fi
+    sleep .1
+done
+echo 'termination unconfirmed' >&2
+exit 124
+'''
+    sys.exit(remote(s, script, timeout=20)[0])
 
 
 def cmd_cp(a):
@@ -581,15 +613,17 @@ def cmd_resize(a):
     was_running = s["status"] == "running"
     if s["status"] != "off":
         wait(api("POST", f"/servers/{s['id']}/actions/shutdown")["action"])
-        try:
-            wait_status(s["id"], "off", timeout=120)
-        except SystemExit:
-            wait(api("POST", f"/servers/{s['id']}/actions/poweroff")["action"])
-            wait_status(s["id"], "off")
-    wait(api("POST", f"/servers/{s['id']}/actions/change_type",
-             {"server_type": a.type, "upgrade_disk": a.upgrade_disk})["action"])
-    if was_running:
-        wait(api("POST", f"/servers/{s['id']}/actions/poweron")["action"])
+        wait_status(s["id"], "off", timeout=120)
+    try:
+        wait(api("POST", f"/servers/{s['id']}/actions/change_type",
+                 {"server_type": a.type, "upgrade_disk": a.upgrade_disk})["action"])
+    finally:
+        if was_running:
+            current = api("GET", f"/servers/{s['id']}")["server"]
+            if current["status"] == "off" and not current.get("locked"):
+                wait(api("POST", f"/servers/{s['id']}/actions/poweron")["action"])
+            elif current["status"] != "running":
+                die("could not confirm it is safe to restart the server; check its power state")
     emit(server_row(api("GET", f"/servers/{s['id']}")["server"]), a.json)
 
 

@@ -28,17 +28,17 @@ Script: `scripts/hcloud.py` (Python 3.8+, stdlib, plus the system `ssh`/`scp`/`s
 - Background (survives disconnects): `H --json run N --bg --script job.sh` returns `{"job": ID}`. Then:
   - `H logs N ID [--follow | --tail 200]`: `--follow` streams output until the job ends.
   - `H wait N ID [--timeout 3600]`: blocks, then exits with the job's exit code. Exit 124 means still running, 125 means the job was lost.
-  - `H jobs N` lists jobs as running, `exit=N` or lost. `H kill N ID` stops the job and its children (exit 143).
+  - `H jobs N` lists jobs as running, `exit=N` or lost. `H kill N ID` checks the job identity, signals its group and waits for exit. Exit 124 means termination was not confirmed; 125 means identity could not be verified.
   - For long jobs in Fuse: start the job with `--bg`, then run `H wait N ID` as a `background: true` terminal command, so you get notified when it ends. To act on log lines, `monitor` the `H logs N ID --follow` output.
 - Files: `H cp ./local N:/remote` and `H cp N:/remote ./local` (`-r` for directories).
 - Raw shell: `H ssh N -- cmd`. Repeat calls share one connection, which stays open 10 min.
-- Jobs live in `~/.fuse-jobs/<id>/{cmd,log,exit,pid}` on the server.
+- Jobs live in `~/.fuse-jobs/<id>/{cmd,log,exit,pid,identity}` on the server.
 
 ## Manage
 - `H list` shows servers this tool created (`--all` for every server). `H show N` shows one.
 - `H extend N --ttl 4h` resets the expiry to now + 4h. Extend before long work, not after.
 - `H power N on|off|shutdown|reboot|reset`.
-- `H resize N --type T [--upgrade-disk] --yes` shuts down, changes the type, and powers back on if it was running.
+- `H resize N --type T [--upgrade-disk] --yes` shuts down, changes the type, and powers back on if it was running. A failed shutdown never forces a power-off.
 - `H delete N --yes` deletes the server; ask the user first unless they asked for it. Its auto-created IPs go with it.
 - Expired servers are deleted automatically whenever `create` or `list` runs, or when you run `H reap --yes`. For deletion even when no agent is active, the user can add a cron line: `*/10 * * * * python3 <folder>/scripts/hcloud.py reap --yes`.
 
