@@ -3,11 +3,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app import chat_runs, chat_store, chats, db, schedules, task_watches
+from app import (artifacts, chat_runs, chat_store, chats, db, schedules, skill_install, skill_proposals, skills,
+                 task_proposals, task_watches)
 from tests.core.helpers import quick_user, run_async
 
 from ._support import add_fire, at, clock, fire_row, make_host, make_project, make_schedule, stored, unlock_vault
 from .test_schedule_fires import SLOT, T0, picked
+from .test_task_proposals import draft, thread
 from .test_task_watches import checked, make_watch
 
 
@@ -61,3 +63,61 @@ def test_ended_once_needs_a_new_instant_to_reactivate(fresh_db):
         future = "2030-03-05T07:00:00Z"
         revived = schedules.patch_schedule(uid, item["id"], {"enabled": True, "once_at": future})
     assert revived["next_fire_at"] == future and revived["enabled"]
+
+
+def test_archive_during_artifact_validation_prevents_publication(fresh_db, monkeypatch):
+    uid = quick_user()
+    ident = artifacts.create(uid, title="Page", html="first")["identifier"]
+    validate = artifacts._check_content
+
+    def archive(*args, **kwargs):
+        artifacts.set_archived(uid, ident, True)
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(artifacts, "_check_content", archive)
+    with pytest.raises(artifacts.ArtifactError, match="archived"):
+        artifacts.update(uid, ident, html="second")
+    assert artifacts.get_owned(uid, ident)["current_version"] == 1
+
+
+def test_first_install_without_a_committed_row_can_be_retried(fresh_db, skills_dir):
+    uid = quick_user()
+    files = {"SKILL.md": b"---\nname: sample\ndescription: Sample\n---\nBody\n"}
+    skill_install.persist_tree(uid, "sample", files)
+
+    def sweep():
+        return skill_install.sweep_partial_swaps(
+            skills_dir, lambda user, slug: (skills.get_row(user, slug) or {}).get("content_hash"))
+
+    assert sweep() == [f"{uid}/sample"]
+    skills.install_files(uid, files, origin="github", source="example/sample", replace=False)
+    assert not sweep()
+    assert "Body" in skills.load(uid, "sample")
+
+
+def test_projection_reconciles_cards_decided_before_the_reply_is_stored(fresh_db, skills_dir):
+    uid = quick_user()
+    tid = thread(uid)
+    task = draft(uid, tid)
+    item = skill_proposals.create(uid, thread_id=tid, name="sample", description="Before", body="Instructions")
+    discarded = draft(uid, tid)
+    messages = [{"permissions": [task, skill_proposals.public_card(item), discarded]}]
+    saved = task_proposals.confirm(uid, task["id"])
+    skill_proposals.confirm_proposal(uid, item["id"], {"description": "After", "enable": False})
+    task_proposals.reject(uid, discarded["id"])
+    with db.tx() as conn:
+        skill_proposals.settle_cards(conn, uid, tid, messages)
+    task, skill, discarded = messages[0]["permissions"]
+    assert (task["status"], task["schedule_id"]) == ("saved", saved["schedule_id"])
+    assert (skill["status"], skill["description"], skill["enable"]) == ("saved", "After", False)
+    assert discarded["status"] == "rejected"
+
+
+def test_projection_recognizes_expiry_without_a_prior_draft_lookup(fresh_db):
+    uid = quick_user()
+    tid = thread(uid)
+    card = draft(uid, tid)
+    db.execute("UPDATE task_proposals SET created_at='2020-01-01T00:00:00Z' WHERE id=?", (card["id"],))
+    with db.tx() as conn:
+        skill_proposals.settle_cards(conn, uid, tid, [{"permissions": [card]}])
+    assert card["status"] == "expired"

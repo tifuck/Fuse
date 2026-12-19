@@ -998,13 +998,16 @@ def update(
         # fully before this one reads, so neither is lost and current_version
         # can never regress. A plain read would be a snapshot that misses it.
         fresh = conn.execute(
-            "SELECT title, visibility, current_version, share_token, shared_version, expired_at FROM artifacts WHERE id=? AND user_id=?"
+            "SELECT title, visibility, current_version, share_token, shared_version, expired_at, archived"
+            " FROM artifacts WHERE id=? AND user_id=?"
             + db.for_update(conn),
             (row["id"], user_id),
         ).fetchone()
         if fresh is None:
             raise ArtifactError("artifact not found", 404)
         _live(fresh)
+        if fresh["archived"]:
+            raise ArtifactError("artifact is archived", 409)
         current = int(fresh["current_version"])
         if base_version is not None and int(base_version) != current:
             # Claude Code's stale-copy refusal: the change was made against

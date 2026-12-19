@@ -231,11 +231,9 @@ def sweep_partial_swaps(base_dir=None, row_hash=None) -> list[str]:
     """Recover from a crash mid-swap: restore the newest .old-* when the live
     dir is missing, and clear stale .tmp-* staging dirs. Returns recovered slugs.
 
-    row_hash(user_id, slug) gives the committed user_skills.content_hash (falsy
-    without a row). With it, a crash between moving a directory and committing
-    its row rolls the files back to what the row says: an install whose row
-    never committed gets the previous tree back, a delete whose row is still
-    there gets its tree back."""
+    row_hash(user_id, slug) gives the committed user_skills.content_hash (None
+    without a row). An interrupted replacement or deletion gets its previous
+    tree back. A first install without a row is set aside for a clean retry."""
     root = Path(base_dir) if base_dir else data_dir()
     recovered: list[str] = []
     if not root.is_dir():
@@ -260,6 +258,12 @@ def sweep_partial_swaps(base_dir=None, row_hash=None) -> list[str]:
                 shutil.rmtree(entry, ignore_errors=True)
             elif name.startswith(".old-"):
                 by_slug.setdefault(name[len(".old-"):].rsplit("-", 1)[0], []).append(entry)
+            elif (row_hash and uid is not None and NAME_RE.fullmatch(name) and (entry / "SKILL.md").is_file()
+                  and committed(name) is None):
+                # No .old-* exists for a first install. Keep the orphan's
+                # files, but free the slug that replace=False checks.
+                entry.rename(user_path / f".orphan-{name}-{secrets.token_hex(8)}")
+                recovered.append(f"{user_path.name}/{name}")
         for slug, trash in deleting.items():
             if not (user_path / slug).exists() and committed(slug):
                 _restore_aside(trash, user_path / slug)
