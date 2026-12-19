@@ -193,8 +193,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-why b { font-weight: 400; color: var(--mist); }
 
 @media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason),
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) .chat-console-agent-type { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {

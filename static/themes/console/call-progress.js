@@ -118,6 +118,18 @@ function ccAgentProgressHtml(trace) {
       (hidden > 0 ? `<div class="chat-console-more">… +${hidden} ${hidden === 1 ? "tool use" : "tool uses"}</div>` : "") + `</div>`;
   }
 
+// What a spawn says on its row: started or resumed, and on which provider
+// and model. How the child is doing shows in the agents strip, not here.
+function ccSpawnModel(trace) {
+    const model = deps.agentModelParts(trace);
+    return model ? [model.provider, model.name].filter(Boolean).join(" · ") : "";
+  }
+
+function ccSpawnLine(trace) {
+    const model = ccSpawnModel(trace);
+    return `${trace.resumed ? "Resumed" : "Spawned"}${model ? ` on ${model}` : ""}`;
+  }
+
 function ccAgentType(trace) {
     const type = String((trace && trace.subagent_type) || "").trim();
     if (!type || type === "general-purpose") return "Agent";
@@ -203,17 +215,11 @@ function consoleOnlyFold(trace, presentation, verbose) {
       return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, full: "" };
     }
     if (name === "spawn_subagent") {
-      const background = deps.toolBackground(trace);
-      if (running) {
-        if (background) return { status: "Backgrounded agent", preview: "", full: "" };
-        return { status: ccAgentLastCall(trace.agent_recent) || "Initializing…", preview: "", full: ccAgentProgressHtml(trace) };
-      }
-      if (failed) {
-        const fold = deps.ccErrorFold(String(trace.error || trace.summary || "Subagent failed").split("\n"));
-        return { ...fold, full: ccAgentProgressHtml(trace) + fold.full };
-      }
-      const report = deps.consoleDetailHtml(trace, false, false);
-      return { status: ccAgentDoneText(trace), preview: "", full: deps.consoleSameText(report, "") ? "" : report };
+      // Failed here means refused: no child exists (rowPresentation).
+      if (failed) return deps.ccErrorFold(String(trace.error || trace.summary || "Subagent failed").split("\n"));
+      // A foreground child's report is the call's result; it opens under the row.
+      const report = running || deps.toolBackground(trace) ? "" : deps.consoleDetailHtml(trace, false, false);
+      return { status: ccSpawnLine(trace), preview: "", full: !report || deps.consoleSameText(report, "") ? "" : report };
     }
     if (name === "run_terminal_command") {
       if (deps.toolBackground(trace)) {
@@ -478,9 +484,9 @@ function consoleAutoStepsHtml(msg) {
   }
 
 // Subagents started together (or one on its own): "Spawned N subagents"
-// ("Resumed" for task_id calls), then one line per child: its name, and in
-// aligned columns its type, its counts once it settles and its clock
-// (ticking while it runs). Calls that started nothing share one last row,
+// ("Resumed" for task_id calls), then one line per child: its name, then in
+// an aligned column its type and the provider and model it runs on. How a
+// child is doing shows in the agents strip. Calls that started nothing share one last row,
 // which a tap opens to each call and the whole of why it failed.
 // What a running child is doing shows in the agents strip, not here.
 function ccAgentsGroupHtml(agents, live, stepOpen) {
@@ -505,52 +511,15 @@ function ccAgentsGroupHtml(agents, live, stepOpen) {
     const head = !unstarted ? started
       : n ? `${started}, <span class="chat-console-agent-outcome is-error">${unstarted} could not start</span>`
       : `<b>Could not start</b> ${unstarted} ${noun(unstarted)}`;
-    const items = rows.filter((row) => !refused(row)).map(({ trace, presentation }, index) => {
-      const name = nameOf(trace);
+    const items = rows.filter((row) => !refused(row)).map(({ trace }, index) => {
       const type = String(trace.subagent_type || "").trim();
-      const tags = [type && type !== "general-purpose" ? type : "", deps.ccFlat(trace.model)].filter(Boolean).join(", ");
-      const work = Number(trace.agent_work_ms);
-      const hasWork = trace.agent_work_ms != null && Number.isFinite(work) && work >= 0;
-      let stats = "";
-      let clock = "";
-      if (presentation.running) {
-        // (agent_work_ms, _workSnap) tick together from the last poll; with
-        // no work reported yet the clock runs from the spawn call's start. A
-        // child with no live leg holds its clock.
-        const base = hasWork ? Math.round(work) : 0;
-        const since = hasWork ? trace._workSnap || Date.now() : deps.ccSince(trace);
-        const state = ["Queued", "Stopping"].includes(presentation.statusLabel) ? `${presentation.statusLabel.toLowerCase()} ` : "";
-        clock = hasWork && trace.agent_work_live === false
-          ? `${state}${deps.ccDuration(Math.max(1000, base))}`
-          : `${state}<span data-cc-clock="work" data-base="${base}" data-since="${since}">${deps.ccDuration(Math.max(1000, base + Date.now() - since))}</span>`;
-      } else {
-        const uses = Number(trace.agent_tool_uses);
-        const tokens = Number(trace.agent_tokens);
-        // A child that never started has no counts: its line says why.
-        const why = presentation.failed && !(uses > 0) ? whyOf(trace) : "";
-        const reason = why ? deps.ccClip(why, 90) : "";
-        stats = reason ? deps.escapeHtml(reason) : [
-          uses > 0 ? deps.escapeHtml(uses === 1 ? "1 tool use" : `${uses} tool uses`) : "",
-          tokens > 0 ? `${deps.escapeHtml(deps.ccTokens(tokens))} tokens` : "",
-        ].filter(Boolean).join(", ");
-        const ms = hasWork ? work : deps.toolBackground(trace) ? NaN : Number(trace.call_duration_ms ?? trace.duration_ms);
-        const took = Number.isFinite(ms) && ms >= 0 ? deps.ccDuration(Math.max(1000, ms)) : "";
-        const outcome = presentation.failed ? `<span class="chat-console-agent-outcome is-error">failed</span>`
-          : presentation.interrupted ? `<span class="chat-console-agent-outcome is-stopped">stopped</span>` : "";
-        clock = [outcome, took ? deps.escapeHtml(took) : ""].filter(Boolean).join(" ");
-        if (reason) stats = `<span class="chat-console-agent-reason" title="${deps.escapeHtml(why)}">${stats}</span>`;
-      }
-      // Where its report stands, once it has one to hand over.
-      const wake = { held: "report waits for your next message", retrying: "report pending", dropped: "report not delivered" }[trace.wake_state];
-      if (wake) stats = [stats, `<span class="chat-console-agent-wake is-${deps.escapeHtml(trace.wake_state)}">${wake}</span>`].filter(Boolean).join(", ");
+      const tags = [trace.resumed ? "resumed" : "", type && type !== "general-purpose" ? type : "", ccSpawnModel(trace)].filter(Boolean).join(" · ");
       const id = deps.escapeHtml(trace.child_id || "");
       return (
-        `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
+        `<li class="chat-console-agent${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
         `<span class="chat-console-branch" aria-hidden="true">${index === last ? "└" : "├"}</span>` +
-        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(name)}</span></span>` +
-        `<span class="chat-console-agent-type">${deps.escapeHtml(tags)}</span>` +
-        `<span class="chat-console-agent-stats${stats.includes("chat-console-agent-reason") ? " is-reason" : ""}">${stats}</span>` +
-        `<span class="chat-console-agent-clock">${clock}</span></li>`
+        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(nameOf(trace))}</span></span>` +
+        `<span class="chat-console-agent-type">${deps.escapeHtml(tags)}</span></li>`
       );
     }).join("") + (unstarted ? (() => {
       // Each reason once, with how many calls gave it.
