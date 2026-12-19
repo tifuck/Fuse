@@ -350,6 +350,7 @@ export function createConsoleTheme(runtime) {
     get agentSubject() { return theme.agentSubject; },
     get agentsRows() { return runtime.agentsRows; },
     get ccClip() { return theme.ccClip; },
+    get stepOpenAt() { return theme.stepOpenAt; },
     get ccDuration() { return theme.ccDuration; },
     get ccElapsedText() { return theme.ccElapsedText; },
     get ccErrorFold() { return theme.ccErrorFold; },
