@@ -208,6 +208,30 @@ def test_mark_wake_sent_never_acknowledges_a_child_running_a_new_leg(fresh_db):
     assert int(agent.get("wake_attempts") or 0) == 0
 
 
+def test_a_short_join_on_a_running_child_waits_the_floor(fresh_db, monkeypatch):
+    from app import agents, run_inbox
+    from app.workspace_ops.common import SUBAGENT_JOIN_MIN_S
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    bg = child(uid, thread, parent, background=True)
+    chat_store.save_turn_progress(bg["id"], [{"role": "user", "content": "inspect"}])
+    waits = []
+
+    async def finish_during_wait(awaitable, timeout, run_id, *, ignore=()):
+        awaitable.close()
+        waits.append(timeout)
+        chat_store.finish_run(bg["id"], {"content": "Final report"}, "completed")
+        return True, ""
+
+    monkeypatch.setattr(run_inbox, "wait_or_arrival", finish_during_wait)
+    args = json.dumps({"id": bg["id"], "timeout_ms": 1000})
+    text, trace = run_async(agents.get_output(user_id=uid, arguments=args, thread_id=thread["id"], parent_run_id=parent["id"]))
+
+    assert trace["status"] == "done" and "Final report" in text
+    assert len(waits) == 1 and waits[0] > SUBAGENT_JOIN_MIN_S - 1
+
+
 def test_join_delivers_inline_and_acknowledges_with_the_parent_transcript(fresh_db):
     from app import agents
 

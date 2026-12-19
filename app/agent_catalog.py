@@ -1040,7 +1040,7 @@ SCHEMAS = {
                 "type": "object",
                 "properties": {
                     "id": {"type": "string"},
-                    "timeout_ms": {"type": "integer", "description": "Maximum wait in milliseconds, 0-600000; default 600000 (the tool blocks until the child finishes or this budget ends, and returns early when other background results or a user message arrive). Either way the child keeps running."},
+                    "timeout_ms": {"type": "integer", "description": "Maximum wait in milliseconds, 60000-600000 (shorter waits 60000; 0 checks without waiting); default 600000 (the tool blocks until the child finishes or this budget ends, and returns early when other background results or a user message arrive). Either way the child keeps running."},
                 },
                 "required": ["id"],
                 "additionalProperties": False,

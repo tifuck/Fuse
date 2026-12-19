@@ -62,6 +62,17 @@ def join_wait_s(args: dict) -> float:
         return 600
 
 
+# A model that joins a running subagent with a few-second timeout polls it in a
+# loop, one step per poll; 0 still checks without waiting.
+SUBAGENT_JOIN_MIN_S = 60
+
+
+def subagent_join_wait_s(args: dict) -> float:
+    """join_wait_s for get_subagent_output: a short positive wait becomes SUBAGENT_JOIN_MIN_S."""
+    wait = join_wait_s(args)
+    return max(wait, SUBAGENT_JOIN_MIN_S) if wait > 0 else 0
+
+
 def _int_arg(args: dict, key: str, default: int, lo: int, hi: int) -> int:
     raw = args.get(key)
     if raw is None or raw == "":

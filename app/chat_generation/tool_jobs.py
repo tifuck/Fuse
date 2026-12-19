@@ -788,7 +788,11 @@ def _running_event(job: ToolJob) -> dict:
 
             kill_ms, wait_ms = _command_timeouts(parsed, bool(event.get("background")))
             event["timeout_ms"] = wait_ms or kill_ms
-        elif job.name in ("get_command_output", "get_subagent_output"):
+        elif job.name == "get_subagent_output":
+            from ..workspace_ops.common import subagent_join_wait_s
+
+            event["timeout_ms"] = int(subagent_join_wait_s(parsed) * 1000)
+        elif job.name == "get_command_output":
             raw = parsed.get("timeout_ms")
             try:
                 event["timeout_ms"] = min(max(int(raw), 0), 600_000) if raw is not None else 600_000

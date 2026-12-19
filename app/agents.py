@@ -13,7 +13,7 @@ from .providers import registry
 from .chat_store import SpawnCapError
 from .hosts import host_by_alias
 from .workspace import RESERVED
-from .workspace_ops.common import join_wait_s
+from .workspace_ops.common import subagent_join_wait_s
 
 logger = logging.getLogger(__name__)
 
@@ -863,7 +863,7 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     # model into a re-poll loop against long background agents; tools run
     # concurrently in the parent's TaskGroup now, so a long join is cheap
     # and the default is the full 600s cap.
-    wait = join_wait_s(args)
+    wait = subagent_join_wait_s(args)
     deadline = time.monotonic() + wait
     row = None
     misses = 0
