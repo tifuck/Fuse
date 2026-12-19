@@ -477,9 +477,10 @@ function consoleAutoStepsHtml(msg) {
     return out.join("");
   }
 
-// Subagents started together (or one on its own): "Spawned N subagents",
-// then one line per child: its name and type, and in aligned columns on the
-// right its counts once it settles and its clock (ticking while it runs).
+// Subagents started together (or one on its own): "Spawned N subagents"
+// ("Resumed" for task_id calls), then one line per child: its name, and in
+// aligned columns its type, its counts once it settles and its clock
+// (ticking while it runs).
 // What a running child is doing shows in the agents strip, not here.
 function ccAgentsGroupHtml(agents, live) {
     const rows = agents.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
@@ -487,7 +488,11 @@ function ccAgentsGroupHtml(agents, live) {
     const failed = rows.some((row) => row.presentation.failed);
     const stopped = rows.some((row) => row.presentation.interrupted);
     const n = rows.length;
-    const head = `<b>Spawned</b> ${n} ${n === 1 ? "subagent" : "subagents"}`;
+    const resumed = rows.filter(({ trace }) => trace.resumed).length;
+    const noun = n === 1 ? "subagent" : "subagents";
+    const head = !resumed ? `<b>Spawned</b> ${n} ${noun}`
+      : resumed === n ? `<b>Resumed</b> ${n} ${noun}`
+      : `<b>Spawned</b> ${n - resumed}, <b>resumed</b> ${resumed} ${noun}`;
     const items = rows.map(({ trace, presentation }, index) => {
       const name = deps.ccFlat(deps.agentSubject(trace) || trace.description || "") || "subagent";
       const type = String(trace.subagent_type || "").trim();
@@ -530,7 +535,8 @@ function ccAgentsGroupHtml(agents, live) {
       return (
         `<li class="chat-console-agent${presentation.running ? " is-running" : ""}${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
         `<span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
-        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(name)}</span>${tags ? `<span class="chat-console-agent-type"> · ${deps.escapeHtml(tags)}</span>` : ""}</span>` +
+        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(name)}</span></span>` +
+        `<span class="chat-console-agent-type">${deps.escapeHtml(tags)}</span>` +
         `<span class="chat-console-agent-stats${stats.includes("chat-console-agent-reason") ? " is-reason" : ""}">${stats}</span>` +
         `<span class="chat-console-agent-clock">${clock}</span></li>`
       );

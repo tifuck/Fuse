@@ -2,10 +2,10 @@
    on screen, one dense block under the header. Every row is one thin mono
    line on the composer's surface, like Claude Code's agent and task lists:
    no headings, the main row and the `$` prompt say what each group is.
-   Every row is main's height: tall enough to tap, since main folds the
-   tree and leads back from a subagent. */
+   Every row is main's height and the transcript's line pitch, so the tree
+   reads like the transcript's agent tree. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work {
-  --work-row: max(var(--console-row), 1.1rem);
+  --work-row: var(--console-row);
   --work-main: var(--work-row);
   padding: 0;
   background: color-mix(in srgb, var(--ink) 92%, var(--panel));

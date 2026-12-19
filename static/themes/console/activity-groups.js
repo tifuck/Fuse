@@ -492,8 +492,9 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     });
   }
 
-// Skills loaded together: one call row, Skill(N skills), with a └
-// line per skill: its name, then what it is for (or why it failed).
+// Skills loaded together: one call row, Skill(N skills), then a tree like
+// the subagents': a line per skill, its name, then in an aligned column
+// what it is for (or why it failed).
 function ccSkillsGroupHtml(skills, key, live) {
     const rows = skills.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
     const lead = rows.find((row) => row.presentation.running) || rows.find((row) => row.presentation.failed)
@@ -502,17 +503,18 @@ function ccSkillsGroupHtml(skills, key, live) {
     const line = `<span class="chat-console-call"><span class="chat-tool-action">Skill</span><span class="chat-console-paren">(</span>` +
       `<span class="chat-console-val">${rows.length} skills</span><span class="chat-console-paren">)</span></span>`;
     const head = deps.toolHeadHtml({ ...presentation, line, title: rows.map(({ trace }) => deps.ccFlat(trace.preview)).join(", "), expandable: false, contextHost: "" });
-    const hangs = rows.map(({ trace, presentation: own }) => {
+    const items = rows.map(({ trace, presentation: own }, index) => {
       const about = own.failed ? deps.ccFlat(trace.error) || "failed" : deps.ccFlat(trace.summary);
-      return `<div class="chat-console-hang${own.running ? " is-running" : ""}${own.failed ? " is-error" : ""}"><span class="chat-console-branch" aria-hidden="true">└</span>` +
-        `<div class="chat-console-hang-body"><span class="chat-console-result-text"><b>${deps.escapeHtml(deps.ccFlat(trace.preview) || "skill")}</b>` +
-        `${about ? `&nbsp; ${deps.escapeHtml(about)}` : ""}</span></div></div>`;
+      return `<li class="chat-console-agent${own.running ? " is-running" : ""}${own.failed ? " is-error" : ""}">` +
+        `<span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
+        `<span class="chat-console-agent-name"><b class="chat-console-agent-label">${deps.escapeHtml(deps.ccFlat(trace.preview) || "skill")}</b></span>` +
+        `<span class="chat-console-agent-type">${deps.escapeHtml(about)}</span></li>`;
     }).join("");
     const icon = presentation.failed ? deps.STEP_ICONS.error : presentation.interrupted ? deps.STEP_ICONS.stop : deps.toolIcon("load_skill", false, false);
     return (
-      `<li class="chat-step is-console-call is-skill is-skills is-${deps.consoleCallState(lead.trace, presentation)}" style="--console-hang: 6ch" data-tool="load_skill" data-state="${presentation.state}" data-step="${deps.escapeHtml(key)}">` +
+      `<li class="chat-step is-console-call is-skill is-skills is-${deps.consoleCallState(lead.trace, presentation)}" data-tool="load_skill" data-state="${presentation.state}" data-step="${deps.escapeHtml(key)}">` +
       `<span class="chat-step-node" aria-hidden="true">${icon}</span>` +
-      `<div class="chat-step-main">${head}<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner">${hangs}</div></div></div></li>`
+      `<div class="chat-step-main">${head}<ul class="chat-console-agent-tree is-skills">${items}</ul></div></li>`
     );
   }
 

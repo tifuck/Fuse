@@ -1047,6 +1047,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "exit_code",
             "pattern",
             "background",
+            "resumed",
             "output", "output_chars", "output_bytes", "output_lines", "match_count", "truncated", "kind", "suggestion", "job_id", "execution_status",
             "command_id", "state", "termination_confirmed", "output_chars_exact", "output_retained_chars", "output_mode", "output_start",
             "project_root", "platform", "offset", "limit", "include", "max_matches", "call_duration_ms", "execution_duration_ms",
@@ -1178,6 +1179,8 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
                     rec[key] = _legacy_text(item[key], limit)
         if "background" in item:
             rec["background"] = bool(item["background"])
+        if isinstance(item.get("resumed"), bool):
+            rec["resumed"] = item["resumed"]
         if name == "ask_user":
             if isinstance(item.get("question"), str):
                 rec["question"] = item["question"][:400]

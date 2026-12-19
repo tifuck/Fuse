@@ -554,7 +554,8 @@ async def spawn(
         # The child uses that host's own default working directory.
         cwd = ""
     background = bool(args.get("background"))
-    if existing and not description:
+    if existing:
+        # A resume keeps the child's title; a new description would rename it.
         existing_agent = (existing.get("request") or {}).get("agent") or {}
         description = str(existing_agent.get("description") or "subagent").strip()[:200] or "subagent"
     if existing:
@@ -625,6 +626,7 @@ async def spawn(
                 "preview": description,
                 "summary": "Follow-up delivered",
                 "background": True,
+                "resumed": True,
             }
             existing_model = str((existing.get("request") or {}).get("model") or "")
             if existing_model:
@@ -722,6 +724,8 @@ async def spawn(
             "subagent_type": spawn_kind,
             **extra,
         }
+        if existing:
+            rec["resumed"] = True
         if model:
             rec["model"] = model
         return rec

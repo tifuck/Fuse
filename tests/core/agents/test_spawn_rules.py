@@ -385,6 +385,17 @@ def test_unknown_spawn_arguments_are_refused_but_legacy_resume_from_still_resume
     assert trace["child_id"] == worker["id"] and _child_count(uid, parent["thread_id"]) == 1
 
 
+def test_a_resume_keeps_the_childs_title_and_is_marked_resumed(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = _finished_with_transcript(uid, thread, parent, status="failed", description="Map the parser")
+    _, trace = _spawn(uid, thread, parent, task_id=worker["id"], description="Resume parser map", prompt="continue", background=True)
+    assert trace["description"] == "Map the parser" and trace["resumed"] is True
+    assert agent_of(uid, worker["id"])["description"] == "Map the parser"
+    _, fresh = _spawn(uid, thread, parent, background=True)
+    assert "resumed" not in fresh
+
+
 def test_task_id_is_trimmed_and_resolved_and_an_unknown_one_is_named(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)

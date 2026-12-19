@@ -23,12 +23,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   overflow-wrap: anywhere;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-full { display: none; }
-/* Skills loaded together: a line per skill, cut at the edge like a folded call's. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-skills:not(:has(> .chat-step-main > .chat-step-head [data-step-toggle])) .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang:not(.is-expanded) { cursor: pointer; }
 
 /* A running call's line says what it is doing, quieter than a result. */
