@@ -60,9 +60,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     color: var(--mute); font-weight: 400 !important; white-space: nowrap; text-indent: 0 !important;
   }
   & .tail-agents-head .tail-ticks { flex: none; padding-right: 0.85rem; }
-  & .tail-agents-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); }
+  & .tail-agents-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); }
   & .tail-agents-count b { font-weight: 500; color: var(--mist); }
-  & .tail-agents-stat { flex: none; margin-left: auto; padding-left: 0.9rem; font-variant-numeric: tabular-nums; }
+  & .tail-agents-stat { flex: 0 1 auto; min-width: 0; margin-left: auto; padding-left: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   & .tail-agents { position: relative; display: block !important; margin: 0 !important; padding: 0 !important; list-style: none !important; }
   /* A hairline down the gutter says these rows belong to the line above. */
   & .tail-agents::before { content: ""; position: absolute; left: calc(var(--tl-g) / 2); top: 0.3rem; bottom: 0.3rem; border-left: 1px solid var(--line); pointer-events: none; }

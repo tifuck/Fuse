@@ -238,6 +238,7 @@ export function createConsoleTheme(runtime) {
     get toolImageHtml() { return theme.toolImageHtml; },
     get toolImageInfo() { return theme.toolImageInfo; },
     get toolPresentation() { return rowPresentation; },
+    get ccSpawnLine() { return theme.ccSpawnLine; },
     get toolText() { return theme.toolText; },
     get transcriptRange() { return theme.transcriptRange; },
     get webResultsHtml() { return theme.webResultsHtml; },
