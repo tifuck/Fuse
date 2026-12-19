@@ -97,7 +97,10 @@
     try {
       const res = await request("/zai/start/state");
       if (seq !== loadSeq) return;
-      if (res.ok) state = res.data;
+      if (res.ok) {
+        if (state.linked?.linked_at !== res.data.linked?.linked_at) clearResults();
+        state = res.data;
+      }
     } catch (_) {}
     if (seq === loadSeq) render();
   }
@@ -131,13 +134,17 @@
     if (link) return;
     // Opened inside the click, or a popup blocker stops it; pointed at Z.ai below.
     const tab = window.open("about:blank", "_blank");
-    link = { tab, attempt: null, url: "", interval: 5, deadline: 0, timer: 0 };
+    const current = { tab, attempt: null, url: "", interval: 5, deadline: 0, timer: 0 };
+    link = current;
     setStatus("account-status", "");
     render();
     let res = null;
     try { res = await request("/zai/start/link", {}); } catch (_) {}
-    if (!link) return;
-    if (!res || !res.ok || !res.data.authorize_url) {
+    if (link !== current) {
+      cancelAttempt(res?.data?.attempt);
+      return;
+    }
+    if (!res || !res.ok || !res.data.authorize_url || !res.data.attempt) {
       tab?.close();
       link = null;
       setStatus("account-status", res?.data?.error || NETWORK, "err");
@@ -146,7 +153,7 @@
     }
     const data = res.data;
     Object.assign(link, {
-      attempt: data.attempt ?? null,
+      attempt: data.attempt,
       url: data.authorize_url,
       interval: Number(data.interval) || 5,
       deadline: Date.now() + (Number(data.expires_in) || 900) * 1000,
@@ -197,12 +204,16 @@
     render();
   }
 
+  function cancelAttempt(attempt) {
+    if (attempt) request("/zai/start/link/cancel", { attempt }).catch(() => {});
+  }
+
   function cancelLink() {
     const current = link;
     if (!current) return;
     current.tab?.close();
     endLink("Sign-in cancelled.");
-    request("/zai/start/link/cancel", { attempt: current.attempt }).catch(() => {});
+    cancelAttempt(current.attempt);
   }
 
   async function signOut() {
@@ -299,6 +310,7 @@
   // A proof works once, so every claim starts a fresh check: a new trigger
   // button (dropping the last one's listeners) bound by a new init.
   async function runCaptcha(planId) {
+    const linkedAt = state.linked.linked_at;
     await loadCaptcha();
     const cfg = state.captcha;
     const old = document.getElementById(CAPTCHA_BUTTON);
@@ -323,7 +335,7 @@
           window.clearTimeout(timer);
           resolve();
         },
-        success(param) { send(planId, param); },
+        success(param) { send(planId, param, linkedAt); },
         // A failed invisible check is followed by the slider popup: the
         // attempt goes on; onClose or onError ends it.
         fail() {},
@@ -353,21 +365,27 @@
     }
   }
 
-  async function send(planId, captcha) {
-    busy = planId;
+  async function send(planId, captcha, linkedAt) {
+    if (busy !== planId || sending) return;
     sending = true;
     render();
     let res = null;
-    try { res = await request("/zai/start/claim", { plan_id: planId, captcha }); } catch (_) {}
+    try { res = await request("/zai/start/claim", { plan_id: planId, captcha, linked_at: linkedAt }); } catch (_) {}
     sending = false;
+    if (state.linked?.linked_at !== linkedAt) {
+      busy = "";
+      render();
+      return;
+    }
     finish(planId, res?.data?.status ? res.data : { status: "retry" });
   }
 
   function finish(planId, data) {
     busy = "";
-    const [kind, text] = data.status === "failed"
-      ? ["err", data.message || "Z.ai refused the claim."]
+    const [kind, fallback] = data.status === "failed"
+      ? ["err", "Z.ai refused the claim."]
       : CLAIM_TEXT[data.status] || CLAIM_TEXT.retry;
+    const text = kind === "err" && data.message ? data.message : fallback;
     results[planId] = { kind, text };
     if (data.balance) state.balance = data.balance;
     window.fuseAnnounce?.(text, kind === "err");
