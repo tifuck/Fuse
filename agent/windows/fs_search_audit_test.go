@@ -10,8 +10,9 @@ import (
 func TestNativeSearchHonorsIgnoreRulesAndOverride(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		".git/HEAD":             "synthetic",
-		".gitignore":            "# rules\n*.tmp\n/out/\n**/generated/\n",
+		".gitignore":            "# rules\n*.tmp\n/out/\n/exported/\n**/generated/\n",
 		"out/skip.go":           "match",
+		"exported/skip.go":      "match",
 		"src/.gitignore":        "!keep.tmp\n/local.go\n",
 		"src/keep.tmp":          "match",
 		"src/skip.tmp":          "match",
@@ -32,10 +33,10 @@ func TestNativeSearchHonorsIgnoreRulesAndOverride(t *testing.T) {
 				t.Fatal(s.results)
 			}
 			out := filepath.ToSlash(s.results[0].Out)
-			if !strings.Contains(out, "src/keep.tmp") || !strings.Contains(out, "src/sub/local.go") || strings.Contains(out, "never.go") {
+			if !strings.Contains(out, "src/keep.tmp") || !strings.Contains(out, "src/sub/local.go") || strings.Contains(out, "never.go") || strings.Contains(out, "out/skip.go") {
 				t.Fatalf("%s no_ignore=%v: %q", op, noIgnore, out)
 			}
-			for _, name := range []string{"src/skip.tmp", "src/local.go", "out/skip.go", "generated/hide.go"} {
+			for _, name := range []string{"src/skip.tmp", "src/local.go", "exported/skip.go", "generated/hide.go"} {
 				if strings.Contains(out, name) != noIgnore {
 					t.Fatalf("%s no_ignore=%v: %s in %q", op, noIgnore, name, out)
 				}
