@@ -343,7 +343,9 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
             merged[key] = max(0, _int(merged.get(key)), _int(value))
             continue
         if key == "cost_micros":
-            if merged.get(key) is None and value is not None:
+            # Charges are cumulative snapshots too. A later explicit zero
+            # can correct a preliminary charge; an absent cost cannot.
+            if value is not None:
                 merged[key] = value
             continue
         if key == "usage_status":
@@ -358,6 +360,20 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
             continue
         if value and not merged.get(key):
             merged[key] = value
+    prompt = _int(merged.get("prompt_tokens"))
+    if prompt and "total_tokens" in merged:
+        # A frame without a prompt can mistake the entire cumulative total
+        # for output. Infer the remainder only against the combined prompt.
+        total = _int(merged["total_tokens"])
+        output = max(0, total - prompt)
+        for row in (parsed, extra):
+            generated = _int(row.get("output_tokens"))
+            completion, reasoning = _int(row.get("completion_tokens")), _int(row.get("reasoning_tokens"))
+            if not row.get("prompt_tokens") and generated > completion + reasoning:
+                generated = max(completion, reasoning)
+            output = max(output, generated, completion, reasoning)
+        merged["output_tokens"] = output
+        merged["total_tokens"] = max(total, min(_MAX_USAGE_VALUE, prompt + output))
     return merged
 
 
