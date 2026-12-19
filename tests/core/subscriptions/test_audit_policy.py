@@ -1,13 +1,15 @@
-"""Delayed provider replies must not supersede a user's new sign-in."""
+"""Stale sign-in replies and replay of interrupted pool requests."""
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from app.providers import auth_flows, logins
-from app.sources import antigravity, claude
+from app.sources import antigravity, claude, pool_pick
 from tests.core.auth._support import sign_in, web_client
 
-from ._support import user
+from ._support import account, http, user
+from .test_antigravity import agy_sse, chat, ok_stream, pool
 
 
 @pytest.mark.parametrize("kind,provider", [("claude", claude), ("antigravity", antigravity)])
@@ -43,3 +45,39 @@ def test_terminal_poll_does_not_remove_a_new_device_attempt(fresh_db):
     new = logins.put(uid, "kimi", {"device_code": "second"})
     auth_flows.device_step(uid, "kimi", "Kimi", old, {"error": "expired_token"})
     assert logins.get(uid, "kimi") == new
+
+
+@pytest.mark.parametrize("failure", ["eof", "read", "sent", "connect"])
+def test_antigravity_fails_over_only_before_send(pool, monkeypatch, failure):
+    owner, first, _ = pool
+    second = account("antigravity", owner, {"access_token": "at-2", "project_id": "p2"})
+    calls = []
+
+    async def interrupted():
+        yield agy_sse({"response": {"candidates": [{"content": {"parts": [{"text": "partial"}]}}],
+                                    "usageMetadata": {"promptTokenCount": 17}}}).encode()
+        if failure == "read":
+            raise httpx.ReadError("interrupted")
+
+    def upstream(request):
+        if "streamGenerateContent" not in request.url.path:
+            return httpx.Response(200, json={})
+        calls.append(request)
+        if len(calls) > 1:
+            return ok_stream()
+        if failure == "connect":
+            raise httpx.ConnectTimeout("offline")
+        if failure == "sent":
+            raise httpx.RemoteProtocolError("lost headers")
+        return httpx.Response(200, content=interrupted())
+
+    with http(upstream, monkeypatch):
+        result, _ = chat(pool, {"messages": [{"role": "user", "content": "hi"}], "stream": False})
+    assert not pool_pick.in_flight(first) and not pool_pick.in_flight(second)
+    if failure == "connect":
+        assert len(calls) == 2 and result.status == 200 and result.credential_id == second
+    else:
+        assert len(calls) == 1 and result.status == 502 and result.credential_id == first and not result.attempts
+        assert result.usage["failure_phase"] == ("request_sent" if failure == "sent" else "response_received")
+        if failure == "eof":
+            assert result.usage["prompt_tokens"] == 17 and result.usage["usage_status"] == "partial"

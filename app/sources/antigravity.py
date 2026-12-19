@@ -32,7 +32,7 @@ from ..config import settings
 from ..crypto import encrypt
 from ..providers import auth_flows, creds, logins
 from ..providers.spec import catalog_forced
-from ..proxy import UsageStream
+from ..proxy import UsageStream, interrupted_usage, transport_phase
 from . import http_pool, pool_policy, pool_refresh
 from .antigravity_catalog import (
     ANTIGRAVITY_MODELS,
@@ -1307,15 +1307,14 @@ class AntigravitySource:
                     failover.served()
                     return self._stream_result(stream, collected, reply, cred, session_id, public_id, attempts)
 
-                agg_status, agg_body, agg_usage = await _aggregate(resp, upstream, reply, public_id=public_id)
-                await resp.aclose()
+                try:
+                    agg_status, agg_body, agg_usage = await _aggregate(resp, upstream, reply, public_id=public_id)
+                finally:
+                    await resp.aclose()
                 if agg_status != 200:
-                    last = ChatResult(status=502, body=agg_body, usage=agg_usage, credential_id=cid, model=public_id)
-                    if failover.server_error(cid, 502, 60):
-                        attempts.append({"credential_id": cid, "status": 502, "usage": agg_usage})
-                        continue
-                    last.attempts = attempts
-                    return last
+                    # Even a malformed or truncated 200 may have generated on this account.
+                    return ChatResult(status=agg_status, body=agg_body, usage=interrupted_usage(agg_usage),
+                                      credential_id=cid, model=public_id, attempts=attempts)
                 failover.served()
                 await asyncio.to_thread(bind, "antigravity", session_id, cid)
                 _turn_done(cid, reply)
@@ -1324,22 +1323,16 @@ class AntigravitySource:
                 return last
             except httpx.HTTPError as exc:
                 failed = 504 if isinstance(exc, httpx.TimeoutException) else 502
-                retry = failover.server_error(cid, failed, 15)
-                if retry:
-                    attempts.append({"credential_id": cid, "status": failed, "usage": {}})
-                last = ChatResult(
-                    status=failed,
-                    body={"error": {"message": f"Antigravity request failed ({type(exc).__name__})"}},
-                    credential_id=cid,
-                    model=public_id,
-                )
-                last.attempts = attempts
+                phase = "response_received" if resp is not None and resp.status_code == 200 else transport_phase(exc)
                 if resp is not None:
                     try:
                         await resp.aclose()
                     except Exception:
                         pass
-                if retry:
+                last = ChatResult(status=failed, body={"error": {"message": f"Antigravity request failed ({type(exc).__name__})"}},
+                                  usage={"failure_phase": phase}, credential_id=cid, model=public_id, attempts=attempts)
+                if phase == "pre_generation" and failover.server_error(cid, failed, 15, phase=phase):
+                    attempts.append({"credential_id": cid, "status": failed, "usage": last.usage})
                     continue
                 return last
             finally:
