@@ -555,7 +555,7 @@ export function createStream(ctx) {
         S.historyLoaded = true;
         S.threads = data.threads.filter((item) => !item.archived);
         sidebar.noteServerRunning(data.threads);
-        if (Array.isArray(data.projects)) S.projects = data.projects;
+        if (Array.isArray(data.projects)) sidebar.acceptProjects(data.projects, { silent: true });
         panels.syncProjectAgents();
         apply.acceptContext(data.context);
         composer.acceptDrafts(data.drafts, asked);

@@ -224,7 +224,7 @@ export function createProjects(ctx) {
   // their own copy of the project's machine, name, color and logo, so those
   // are rewritten too: the rows, the chat's project chip and choices cards
   // all show the change at once instead of after a reload.
-  function acceptProjects(list) {
+  function acceptProjects(list, { silent = false } = {}) {
     const before = threads.sessionProject();
     S.projects = list;
     const byId = new Map(list.map((item) => [Number(item.id), item]));
@@ -246,10 +246,12 @@ export function createProjects(ctx) {
         project_name: pending.name, remote_path: pending.remote_path, permission_mode: pending.permission_mode,
         color: pending.color, logo_url: pending.logo_url };
     }
+    composer.moveProjectDrafts();
     const after = threads.sessionProject();
     if (before && after && (String(before.host_id) !== String(after.host_id) || before.remote_path !== after.remote_path)) {
       composer.refreshProjectListing();
     }
+    if (silent) return;
     threads.syncTitle();
     render.renderHistory();
     artifacts.refreshChoices();
@@ -284,6 +286,7 @@ export function createProjects(ctx) {
         project_name: saved.name, remote_path: saved.remote_path,
         permission_mode: saved.permission_mode, color: saved.color, logo_url: saved.logo_url };
       if (String(before.host_id) !== String(S.pendingProject.host_id) || before.remote_path !== S.pendingProject.remote_path) {
+        composer.moveProjectDrafts();
         composer.refreshProjectListing();
       }
     }

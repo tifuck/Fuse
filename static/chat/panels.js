@@ -390,6 +390,7 @@ export function createPanels(ctx) {
   }
 
     function queueMemorySave() {
+    S.contextConflict = false;
     S.memoryDirty = true;
     S.contextEdit += 1;
     sync.syncStatus();
@@ -407,46 +408,50 @@ export function createPanels(ctx) {
       net.markDisconnected();
       return;
     }
-    const edit = S.contextEdit;
-    if (!S.pendingContext || S.pendingContext.revision !== S.contextRevision) {
-      S.pendingContext = { revision: S.contextRevision, command_id: newSession() };
-    }
-    S.contextSaving = net.api("/chat/context", {
-      method: "PUT",
-      body: JSON.stringify({
-        instructions: S.instructions,
-        profile: S.profile,
-        expected_revision: S.contextRevision,
-        command_id: S.pendingContext.command_id,
-      }),
-    });
+    S.contextSaving = writeMemory();
     try {
-      const data = await S.contextSaving;
-      S.contextRevision = data.revision;
-      S.pendingContext = null;
-      if (edit === S.contextEdit) {
-        S.memoryDirty = false;
-        S.instructions = data.instructions;
-        S.profile = data.profile;
-        syncMemoryUi();
-      }
-      sync.syncStatus();
+      await S.contextSaving;
     } catch (error) {
-      if (error.status === 409) {
-        S.pendingContext = null;
-        S.memoryDirty = false;
-        try {
-          sync.acceptContext(await net.api("/chat/context"));
-        } catch (_) {
-          // The edit lost the conflict and the winner could not be shown: say so.
-          throw error;
-        }
-        return;
-      }
-      if (net.isTransportError(error)) net.markDisconnected();
+      if (!S.contextConflict && net.isTransportError(error)) net.markDisconnected();
       sync.syncStatus();
       throw error;
     } finally { S.contextSaving = null; }
+  }
+
+  async function writeMemory(retried = false) {
+    if (S.contextConflict) throw new Error("Context changed elsewhere. Your text is still here. Review it and edit again to save.");
+    const edit = S.contextEdit;
+    if (!S.pendingContext || S.pendingContext.revision !== S.contextRevision || S.pendingContext.edit !== edit) {
+      S.pendingContext = { revision: S.contextRevision, edit, command_id: newSession() };
+    }
+    let data;
+    try {
+      data = await net.api("/chat/context", {
+        method: "PUT",
+        body: JSON.stringify({
+          instructions: S.instructions,
+          profile: S.profile,
+          expected_revision: S.contextRevision,
+          command_id: S.pendingContext.command_id,
+        }),
+      });
+    } catch (error) {
+      if (error.status !== 409 || retried) throw error;
+      S.pendingContext = null;
+      sync.acceptContext(await net.api("/chat/context"));
+      return writeMemory(true);
+    }
+    if (data.revision < S.contextRevision) return;
+    S.contextRevision = data.revision;
+    S.contextBase = { instructions: data.instructions, profile: data.profile };
+    S.pendingContext = null;
+    if (edit === S.contextEdit) {
+      S.memoryDirty = false;
+      S.instructions = data.instructions;
+      S.profile = data.profile;
+      syncMemoryUi();
+    }
+    sync.syncStatus();
   }
 
     // This chat's memory switch: saved like the permission mode, one write

@@ -382,7 +382,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     agents: { agentLive: (...args) => agents.agentLive(...args), refreshAgents: (...args) => agents.refreshAgents(...args), refreshJobs: (...args) => agents.refreshJobs(...args), resetAgents: (...args) => agents.resetAgents(...args), setAgentsOpen: (...args) => agents.setAgentsOpen(...args) },
     artifacts,
     chatApi,
-    composer: { closeSlash: (...args) => composer.closeSlash(...args), forgetDraft: (...args) => composer.forgetDraft(...args), persist: (...args) => composer.persist(...args), refreshProjectListing: (...args) => composer.refreshProjectListing(...args), renderAttachList: (...args) => composer.renderAttachList(...args), resizeInput: (...args) => composer.resizeInput(...args), scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args), syncComposer: (...args) => composer.syncComposer(...args), syncEmptyComposer: (...args) => composer.syncEmptyComposer(...args) },
+    composer: { closeSlash: (...args) => composer.closeSlash(...args), forgetDraft: (...args) => composer.forgetDraft(...args), moveProjectDrafts: () => composer.moveProjectDrafts(), persist: (...args) => composer.persist(...args), refreshProjectListing: (...args) => composer.refreshProjectListing(...args), renderAttachList: (...args) => composer.renderAttachList(...args), resizeInput: (...args) => composer.resizeInput(...args), scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args), syncComposer: (...args) => composer.syncComposer(...args), syncEmptyComposer: (...args) => composer.syncEmptyComposer(...args) },
     context,
     hostStats,
     net,
@@ -627,6 +627,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       }
       sync.setPendingTurn(S.pendingTurn);
       sync.syncStatus();
+      if (!S.pendingTurn && S.queuedTurns.length) turns.loadQueue();
     });
     S.root.querySelector('[data-sync-state]')?.append(discardPending);
 
@@ -638,7 +639,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !net.isLive()) sync.connectSync(); });
 
-    const unsaved = () => !S.signingIn && Boolean(S.dirty || S.memoryDirty || S.pendingTurns.size || S.pendingCreate);
+    const unsaved = () => !S.signingIn && Boolean(S.dirty || S.memoryDirty || S.pendingTurns.size || S.pendingCreate || composer.hasUnsavedDrafts());
 
     window.addEventListener("beforeunload", (event) => {
     if (!window.fuseSigningOut && unsaved()) { event.preventDefault(); event.returnValue = ""; }
@@ -1102,23 +1103,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         return;
       }
       if (editBtnEl) {
-        const index = Number(editBtnEl.getAttribute("data-queue-edit"));
-        const item = S.queuedTurns[index];
-        if (!item || turns.queueItemSending(item)) return;
-        // Queue what is in the box first: if that cannot be saved, editing
-        // would overwrite it with the queued text and lose it.
-        if ((S.input.value.trim() || S.pendingAttachments.length) && !turns.enqueueTurn(S.input.value, S.pendingAttachments)) {
-          picker.setHint("Could not queue the message in the box (browser storage is full or blocked).", true);
-          return;
-        }
-        turns.removeQueuedTurn(index);
-        S.input.value = item.text;
-        S.pendingAttachments = (item.attachments || []).slice();
-        composer.renderAttachList();
-        S.drafts.set(draftKey(), item.text);
-        S.input.focus();
-        composer.resizeInput();
-        composer.syncComposer();
+        turns.editQueuedTurn(Number(editBtnEl.getAttribute("data-queue-edit")));
         return;
       }
       if (undoBtnEl) {

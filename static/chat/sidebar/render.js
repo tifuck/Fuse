@@ -595,7 +595,7 @@ export function createRender(ctx) {
     S.archiveLoaded = true;
     spinners.noteServerRunning(S.threads);
     spinners.noteServerRunning(S.archivedThreads);
-    if (Array.isArray(data.projects)) S.projects = data.projects;
+    if (Array.isArray(data.projects)) projects.acceptProjects(data.projects, { silent: true });
     threads.syncTitle();
     renderHistory();
   }

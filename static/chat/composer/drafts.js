@@ -1,6 +1,6 @@
 // Per-thread drafts for text and attachments. Text syncs across the user's
 // devices (PUT /chat/drafts, draft.updated events); attachments stay here.
-import { S, draftKey, newSession } from '../state.js';
+import { S, draftKey, newSession, currentDraftKey } from '../state.js';
 
 const SAVE_MS = 600;
 // Stashed prompts share the draft rows; composer/slash.js owns them.
@@ -51,12 +51,16 @@ export function createDrafts(ctx) {
   // Server keys are strings: the plain new chat (null here) is "".
   const origin = S.draftOrigin = newSession();
   const pending = new Map();
+  const refused = new Map();
   const timers = new Map();
   const sends = new Map();
   // Wire -> number of its save still on the way: until it lands, a snapshot
   // or event can predate it.
   const inflight = new Map();
-  const saving = (wire) => pending.has(wire) || inflight.has(wire);
+  // A socket echo can acknowledge the write before its HTTP request ends.
+  // Only the request itself releases the next PUT for this key.
+  const writing = new Set();
+  const saving = (wire) => pending.has(wire) || inflight.has(wire) || refused.has(wire);
   // Wire -> when its last save came back (performance.now()): a snapshot
   // read begun before then can predate it.
   const landed = new Map();
@@ -73,7 +77,9 @@ export function createDrafts(ctx) {
   function flushDraft(wire, keepalive = false) {
     window.clearTimeout(timers.get(wire));
     timers.delete(wire);
-    if (!pending.has(wire)) return;
+    // The server applies writes in arrival order, not keystroke order.
+    if (!pending.has(wire) || writing.has(wire)) return;
+    writing.add(wire);
     const text = pending.get(wire);
     pending.delete(wire);
     if (wire === "") mirrorDraft(text, true);
@@ -81,13 +87,23 @@ export function createDrafts(ctx) {
     sends.set(wire, send);
     inflight.set(wire, send);
     unechoed.set(wire, text.trim() ? text : "");
-    net.api("/chat/drafts", { method: "PUT", keepalive, body: JSON.stringify({ key: wire, text, origin }) }).catch(() => {
-      // Offline or refused: retry unless newer text is queued or was sent
-      // since; resending this older text would overwrite it.
+    net.api("/chat/drafts", { method: "PUT", keepalive, body: JSON.stringify({ key: wire, text, origin }) }).catch((error) => {
       if (pending.has(wire) || sends.get(wire) !== send || inflight.get(wire) !== send) return;
+      // Retrying an unchanged draft over the account or size limit cannot
+      // help. Keep its text until an edit or a discard and warn before leaving.
+      if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) {
+        unechoed.delete(wire);
+        refused.set(wire, text);
+        sync.showFailure("Draft not saved. Keep this tab open or copy your text", error, "draft:" + wire);
+        return;
+      }
       pending.set(wire, text);
       timers.set(wire, window.setTimeout(() => flushDraft(wire), 5000));
-    }).finally(() => landedSave(wire, send));
+    }).finally(() => {
+      writing.delete(wire);
+      landedSave(wire, send);
+      if (pending.has(wire) && !timers.has(wire)) flushDraft(wire, keepalive);
+    });
   }
 
   function saveStash(wire, text) {
@@ -110,6 +126,7 @@ export function createDrafts(ctx) {
   if (S.drafts) {
     S.drafts.save = (key, text) => {
       const wire = key ?? "";
+      if (refused.delete(wire)) ctx.picker.releaseHint("draft:" + wire);
       pending.set(wire, text);
       window.clearTimeout(timers.get(wire));
       timers.set(wire, window.setTimeout(() => flushDraft(wire), SAVE_MS));
@@ -196,11 +213,49 @@ export function createDrafts(ctx) {
     window.clearTimeout(timers.get(wire));
     timers.delete(wire);
     pending.delete(wire);
+    inflight.delete(wire);
+    if (refused.delete(wire)) ctx.picker.releaseHint("draft:" + wire);
     unechoed.delete(wire);
     sends.set(wire, (sends.get(wire) || 0) + 1);
   }
 
+  function restoreRefusedDrafts(entries) {
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
+      const [wire, text] = entry;
+      const key = wire || null;
+      refused.set(wire, text);
+      S.drafts.remote(key, text);
+      showDraft(key);
+    }
+  }
+
+  // The server moves saved text with the project. Move this tab's files
+  // too, and redirect any newer, not-yet-saved edits to the new key.
+  function moveProjectDrafts() {
+    const keys = new Set([...S.drafts.keys(), ...S.draftFiles.keys(), ...pending.keys(), ...inflight.keys(), ...refused.keys()]);
+    for (const old of keys) {
+      const key = currentDraftKey(old);
+      if (key === old) continue;
+      if (S.draftFiles.has(old)) {
+        S.draftFiles.set(key, S.draftFiles.get(old));
+        S.draftFiles.delete(old);
+      }
+      const dirty = saving(old);
+      const text = pending.get(old) ?? refused.get(old) ?? S.drafts.get(old) ?? "";
+      forgetDraft(old);
+      S.drafts.remote(old, "");
+      if (dirty || !S.drafts.has(key)) S.drafts.remote(key, text);
+      if (dirty) S.drafts.save(key, text);
+      showDraft(key);
+    }
+  }
+
   return {
+    hasUnsavedDrafts: () => Boolean(pending.size || inflight.size || refused.size),
+    refusedDrafts: () => [...refused],
+    restoreRefusedDrafts,
+    moveProjectDrafts,
     acceptDrafts,
     applyRemoteDraft,
     forgetDraft,
