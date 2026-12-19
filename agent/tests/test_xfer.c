@@ -218,6 +218,24 @@ int main(void) {
     assert(!memcmp(back, "hello", 5));
     assert(stat(p, &st2) == 0 && (st2.st_mode & 0777) == 0640 && st2.st_ino != st.st_ino);
 
+    /* A correct digest of incoming bytes must not publish an altered part. */
+    for (int cut = 0; cut < 2; cut++) {
+        open_file(t1, "old", 5);
+        assert(chunk(t1, 0, (const unsigned char *)"hello", 5) == 5);
+        char part[PATH_MAX];
+        snprintf(part, sizeof(part), "%s/.fuse-copy-%.16s.part", dir, t1);
+        int alter = open(part, O_WRONLY);
+        assert(alter >= 0);
+        if (cut) assert(ftruncate(alter, 2) == 0);
+        else assert(write(alter, "x", 1) == 1);
+        close(alter);
+        expect_error("commit", t1, f, cut ? "size mismatch: staged file changed" :
+                     "sha256 mismatch: the written file does not match the source");
+        assert(!part_exists(t1));
+        read_whole("old", back, 5);
+        assert(!memcmp(back, "hello", 5));
+    }
+
     /* A sha256 mismatch: the temp goes, the target is untouched. */
     snprintf(f, sizeof(f), "\"path\":\"%s/old\",\"size\":3", dir);
     cJSON_Delete(expect_ok("open", t1, f));

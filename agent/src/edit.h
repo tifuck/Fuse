@@ -14,6 +14,7 @@
 int write_file_atomic(const char *path, const char *content);
 /* expected is the version read by replace, or NULL for a whole-file write. */
 int write_file_atomic_limit(const char *path, const char *content, long max, const struct stat *expected);
+int file_version_matches_at(int dfd, const char *name, const struct stat *expected);
 mode_t current_umask(void);
 int load_whole(const char *path, char **buf, size_t *len);
 char *crlf_expand(const char *s, size_t n);

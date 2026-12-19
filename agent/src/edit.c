@@ -64,7 +64,7 @@ static char *read_all_fd(int fd, size_t *len) {
     return buf;
 }
 
-static int current_version(int dfd, const char *name, const struct stat *expected) {
+int file_version_matches_at(int dfd, const char *name, const struct stat *expected) {
     if (!expected) return 1;
     struct stat st;
     if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_dev == expected->st_dev &&
@@ -99,7 +99,7 @@ static int write_in_place(int dfd, const char *name, const char *content, size_t
         fd = openat(dfd, name, O_WRONLY | O_NOFOLLOW | O_CLOEXEC); /* write-only: no copy */
     }
     if (fd < 0) return -1;
-    if (lseek(fd, 0, SEEK_SET) < 0 || !current_version(dfd, name, expected)) {
+    if (lseek(fd, 0, SEEK_SET) < 0 || !file_version_matches_at(dfd, name, expected)) {
         int e = errno;
         free(orig);
         close(fd);
@@ -189,7 +189,7 @@ int write_file_atomic_limit(const char *path, const char *content, long max, con
     int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd < 0) return -1;
     int rc = -1;
-    if (!current_version(dfd, base, expected)) goto out;
+    if (!file_version_matches_at(dfd, base, expected)) goto out;
     if (fstatat(dfd, base, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         if (!S_ISREG(st.st_mode)) {
             close(dfd);
@@ -231,7 +231,7 @@ int write_file_atomic_limit(const char *path, const char *content, long max, con
         unlinkat(dfd, tmp, 0);
         goto out;
     }
-    if (!current_version(dfd, base, expected) || renameat(dfd, tmp, dfd, base) != 0) {
+    if (!file_version_matches_at(dfd, base, expected) || renameat(dfd, tmp, dfd, base) != 0) {
         int saved = errno;
         unlinkat(dfd, tmp, 0);
         errno = saved;
