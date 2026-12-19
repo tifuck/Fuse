@@ -16,7 +16,7 @@ test('catalog.json is the same set of ids as the JS catalog', async () => {
   const json = catalogJson();
   assert.deepEqual(Object.keys(json), ['v', 'styles', 'animals', 'palettes', 'accessories', 'motions', 'favorites', 'names']);
   assert.equal(json.v, 1);
-  assert.deepEqual(json.styles, ['dot', 'cube', 'bit', 'bitpunk', 'punk', 'ansi', 'typeset', 'unicode']);
+  assert.deepEqual(json.styles, ['dot', 'cube', 'bit', 'bitpunk', 'punk', 'ansi', 'typeset', 'unicode', 'story']);
   for (const key of ['styles', 'animals', 'palettes', 'accessories', 'motions']) assert.deepEqual(json[key], catalog.ids[key], key);
   assert.deepEqual(json.motions, ['lively', 'calm', 'still']);
   assert.equal(json.accessories[0], 'none');
@@ -88,6 +88,23 @@ test('every accessory, palette and motion renders in every style', async () => {
   assert.match(render({ motion: 'calm' }, 'idle'), /class="av av-dot st-idle mo-calm"/);
   assert.match(render({ style: 'bit', palette: 'custom', body: '#336699' }, 'idle'), /#336699/);
   assert.doesNotMatch(render({ style: 'bit', palette: 'mint', body: '#336699' }, 'idle'), /#336699/);
+});
+
+test('a new companion preserves motion and saves together with only changed preferences', async () => {
+  const { catalog } = await avatar();
+  const { startFlow, finishPatch, shuffleLook } = await import('../../static/assistant/app/setup-flow.js');
+  const flow = startFlow({ name: 'Bean', avatar: { style: 'cube', animal: 'owl', motion: 'still' },
+    settings: { level: 'read', involvement: 'important', features: { brief: true, push: false } } });
+  assert.deepEqual(finishPatch(flow), { profile: { setup_done: true } });
+  const next = shuffleLook(catalog, flow.draft.avatar, () => .1);
+  assert.equal(next.style, 'story');
+  assert.equal(next.motion, 'still');
+  flow.draft.avatar = next;
+  flow.draft.name = '  Moon ';
+  flow.draft.settings.features.push = true;
+  flow.draft.settings.level = 'see';
+  assert.deepEqual(finishPatch(flow), { avatar: next, profile: { setup_done: true, name: 'Moon',
+    settings: { level: 'see', features: { push: true } } } });
 });
 
 test('render ids come from opts.uid, sanitized, and bad input falls back', async () => {

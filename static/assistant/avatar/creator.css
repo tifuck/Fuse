@@ -1,0 +1,113 @@
+/* Shared by the settings sheet and first run. Keep controls within reach
+   as the gallery scrolls by, even on short phone screens. */
+.as-studio { --studio-bg: var(--a-bg); container-type: inline-size; }
+.as-sheet .as-studio { --studio-bg: var(--a-surface); }
+.as-studio-head {
+  position: sticky;
+  top: -4px;
+  z-index: 2;
+  display: grid;
+  gap: 10px;
+  padding: 6px 0;
+  background: var(--studio-bg);
+}
+.as-studio.as-pick .as-pick-top {
+  position: relative;
+  top: auto;
+  flex-direction: row;
+  justify-content: center;
+  gap: clamp(12px, 6cqi, 34px);
+  padding: 8px 2px;
+  border-radius: var(--a-r-l);
+  background: radial-gradient(circle at 30% 45%, var(--a-tint), transparent 65%),
+    radial-gradient(color-mix(in srgb, var(--a-accent) 16%, transparent) 1px, transparent 1px) center / 15px 15px,
+    color-mix(in srgb, var(--a-accent) 5%, var(--studio-bg));
+}
+.as-studio .as-pick-prev {
+  width: min(49%, 170px);
+  height: auto;
+  aspect-ratio: 1;
+  max-height: 22dvh;
+  padding: 2px;
+  background: none;
+}
+.as-studio-tools { display: grid; justify-items: start; min-width: 110px; }
+.as-studio-tools b { font-size: 21px; letter-spacing: -.025em; }
+.as-studio-tools button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--a-r-s);
+  padding: 0;
+  background: none;
+  color: var(--a-accent);
+  font-size: 14px;
+  font-weight: 550;
+}
+.as-studio-tools [data-shuffle] {
+  margin-top: 4px;
+  padding: 0 12px;
+  color: var(--a-text);
+  background: var(--studio-bg);
+  border: 1px solid var(--a-line);
+}
+.as-studio .as-tabs button { padding: 0 4px; font-size: clamp(12px, 3.75cqi, 14px); }
+.as-studio .as-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.as-studio .as-tile {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  padding: 6px 2px 9px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.as-studio .as-tile svg { width: min(100%, 72px); height: auto; aspect-ratio: 1; }
+.as-studio .as-tile span { max-width: 100%; overflow-wrap: anywhere; }
+.as-studio .as-tile[aria-checked="true"] { background: var(--a-tint); border-color: var(--a-accent); }
+.as-studio .as-tile[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--a-accent);
+}
+.as-studio .as-custom:not([hidden]) { margin-top: 12px; }
+.as-studio .as-tile { scroll-margin-top: min(255px, 35dvh); }
+@container (min-width: 480px) { .as-studio .as-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@container (max-width: 350px) { .as-studio .as-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (hover: hover) {
+  .as-studio .as-tile[aria-checked="false"]:hover, .as-studio [data-shuffle]:hover { background: var(--a-raise); }
+}
+@media (max-height: 540px) { .as-studio-head { position: static; } }
+
+dialog.as-setup.as-welcome {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  box-sizing: border-box;
+}
+.as-welcome::backdrop { background: transparent; }
+.as-welcome .as-setup-top { justify-content: space-between; }
+.as-welcome .as-setup-top h2 { margin: 0; font-size: clamp(20px, 5.5vw, 24px); letter-spacing: -.025em; outline: none; }
+.as-welcome .as-skip { flex-shrink: 0; font-size: 14px; padding: 0 6px; }
+.as-welcome .as-setup-body { padding-top: 4px; }
+.as-welcome .as-step { gap: 12px; }
+.as-welcome .as-lede { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.as-welcome .as-namefield { max-width: none; flex-direction: row; align-items: center; gap: 16px; }
+.as-welcome .as-namefield input { flex: 1; min-width: 0; }
+.as-welcome .as-setup-foot button { padding: 0 12px; min-height: 46px; }
+.as-welcome .as-welcome-id { display: flex; align-items: center; gap: 16px; }
+.as-welcome-id svg { flex: none; width: 68px; height: 68px; }
+.as-welcome summary { padding-block: 14px; cursor: pointer; font-weight: 600; }
+.as-welcome details { border-top: 1px solid var(--a-line); }
+.as-welcome [data-error] { padding: 10px 18px; color: var(--a-err); }
+@media (min-width: 720px) { dialog.as-setup.as-welcome { padding: 20px; } }

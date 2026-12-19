@@ -13,7 +13,7 @@ const label = (list, id) => (list.find((x) => x.id === id) || {}).label || id;
 
 // settings.open_on: where /start (the installed app's start page) lands.
 const openOn = (name) => [
-  { id: "assistant", label: name, line: "The brief: what needs you and what is moving." },
+  { id: "assistant", label: name, line: "Your ongoing conversation and activity." },
   { id: "chat", label: "Chats", line: "Your chats and projects." },
 ];
 
@@ -58,6 +58,13 @@ function filterModels(scope, query) {
     });
     group.hidden = !shown;
   });
+}
+
+function projectFields(projects, overrides) {
+  if (!projects.length) return "";
+  return '<h3>Project overrides</h3><p class="as-lede">Default follows the reach above. An override replaces it for that project.</p>' +
+    projects.map(({ id, name }) => '<label class="as-project"><span>' + esc(name) + '</span><select data-project="' + esc(id) + '">' +
+      '<option value="">Default</option>' + LEVELS.map((l) => '<option value="' + l.id + '"' + (overrides?.[id] === l.id ? ' selected' : '') + '>' + l.label + '</option>').join('') + '</select></label>').join('');
 }
 
 function lookLine(avatar) {
@@ -174,11 +181,12 @@ export function openSheet(ctx, start = "root") {
         row("features", "Features", on.length ? on.join(", ") : "All off") +
         row("start", "Open Fuse on", label(openOn(p().name), s.open_on || "assistant")) +
         "</nav>" +
-        '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>';
+        '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>' +
+        '<button type="button" class="as-btn is-ghost is-wide" data-clear>Clear conversation history</button>';
     },
     look: () => '<label class="as-namefield"><span>Name</span><input data-name maxlength="40" autocomplete="off" spellcheck="false" value="' + esc(desiredName) + '"></label><div data-picker></div>',
     model: () => '<p class="as-lede">The model ' + esc(p().name) + " thinks and writes its brief with.</p>" + modelField(ctx.models, ctx.model()),
-    reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level),
+    reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level) + projectFields(ctx.projects, p().settings.projects),
     involve: () => '<p class="as-lede">When ' + esc(p().name) + " brings things to you.</p>" + involvementField(p().settings.involvement) + quietField(p().settings.quiet),
     features: () => featuresField(p().settings.features),
     start: () => '<p class="as-lede">Where the Fuse app opens when you launch it.</p>' + openOnField(p().name, p().settings.open_on || "assistant"),
@@ -207,7 +215,20 @@ export function openSheet(ctx, start = "root") {
     focus && focus.focus({ preventScroll: true });
   }
 
-  page.addEventListener("click", (e) => {
+  page.addEventListener("click", async (e) => {
+    const clear = e.target.closest("[data-clear]");
+    if (clear) {
+      if (!await window.fuseConfirm("Permanently clear your conversation with " + p().name + "? This cannot be undone.", { confirmLabel: "Clear history", danger: true, focusYes: false })) return;
+      clear.disabled = true;
+      try {
+        await ctx.api("/assistant/history", { method: "DELETE" });
+        location.reload();
+      } catch (error) {
+        clear.disabled = false;
+        status(error.message, true);
+      }
+      return;
+    }
     const go = e.target.closest("[data-go]");
     if (go) return show(go.dataset.go);
     if (e.target.closest("[data-setup]")) {
@@ -226,6 +247,14 @@ export function openSheet(ctx, start = "root") {
     nameTimer = setTimeout(flushName, 600);
   });
   page.addEventListener("change", (e) => {
+    if (e.target.matches("[data-project]")) {
+      const fields = [...page.querySelectorAll("[data-project]")];
+      const projects = Object.fromEntries(fields.filter((s) => s.value).map((s) => [s.dataset.project, s.value]));
+      fields.forEach((s) => s.disabled = true);
+      return patch("/assistant/profile", "PATCH", { settings: { projects } }, () => {
+        fields.forEach((s) => s.value = p().settings.projects?.[s.dataset.project] || "");
+      }).finally(() => fields.forEach((s) => s.disabled = false));
+    }
     if (!e.target.matches("input[type=radio], input[type=checkbox], input[type=time]")) return;
     if (e.target.name === "model") return patch("/assistant/profile", "PATCH", { model: e.target.value });
     if (e.target.name === "open_on") return patch("/assistant/profile", "PATCH", { settings: { open_on: e.target.value } });

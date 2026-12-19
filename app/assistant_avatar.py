@@ -74,10 +74,11 @@ def default_for(user_id) -> dict:
     """The avatar a new profile starts with, the same every time for a user."""
     cat = catalog()
     favorites = cat.get("favorites") or {}
+    style = _pick(user_id, "style", _ids(favorites.get("styles")))
     return normalize({
-        "style": _pick(user_id, "style", _ids(favorites.get("styles"))),
+        "style": style,
         "animal": _pick(user_id, "animal", _ids(favorites.get("animals"))),
-        "palette": _pick(user_id, "palette", _presets(cat)),
+        "palette": "natural" if style == "story" else _pick(user_id, "palette", _presets(cat)),
         "accessory": "none",
         "motion": "lively",
     })

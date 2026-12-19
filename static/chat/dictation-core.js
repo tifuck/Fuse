@@ -25,10 +25,22 @@ export function rms(chunk) {
   return Math.sqrt(sum / (chunk.length || 1)) / 32768;
 }
 
+// Only obvious hesitations and spaces before sentence punctuation. Don't
+// guess at words ("like", "so"), reformat numbers or edit quoted code.
+export function cleanTranscript(text) {
+  const words = text.trim().replace(/^(?:(?:[Uu]m+|[Uu]h+)[,.]?(?:[ \t]+|$))+/, "");
+  // Err on the side of leaving a technical or quoted phrase alone.
+  if (/[`"“”{}=$<>\n]|(?:^|\s)'|\b(?:git|npm|cd|ls|find)\s|\?[^?]*:/u.test(words)) return words;
+  return words
+    .replace(/, (?:um+|uh+), (?=\p{L})/gu, " ")
+    .replace(/\b(the|a|an|my|our|your|and|because|with|into|from)\. (?=[a-z])/g, "$1 ")
+    .replace(/(\p{L})[ \t]+([,.?!])(?=\s|$)/gu, "$1$2");
+}
+
 // The composer around the caret, with the dictated text spliced in between.
 export function splice(before, text, after) {
   const lead = before && text && !/\s$/.test(before) ? " " : "";
-  const tail = after && text && !/^\s/.test(after) ? " " : "";
+  const tail = after && text && !/^[\s,.?!;:]/.test(after) ? " " : "";
   const head = before + lead + text;
   return { value: head + tail + after, caret: head.length };
 }
@@ -93,5 +105,5 @@ export class Phrases {
 
   settled() { return this.list.every(p => p.done && p.sent >= p.samples); }
 
-  text() { return this.list.map(p => p.text).filter(Boolean).join(" "); }
+  text() { return this.list.map(p => cleanTranscript(p.text)).filter(Boolean).join(" "); }
 }

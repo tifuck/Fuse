@@ -14,7 +14,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import assistant_avatar, chat_questions, chat_threads, chat_tx, cron, db
+from . import assistant_attention, assistant_avatar, chat_questions, chat_threads, chat_tx, cron, db
 from .push import _redact_secrets
 
 ASSISTANT_LABEL = "Assistant"
@@ -32,14 +32,14 @@ BOARD_MAX = 50
 DETAIL_MAX = 200
 _HHMM = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _COLS = "user_id, name, avatar, settings, setup_done, thread_id, created_at, updated_at"
-# Board order: asks, failures, questions, unread, the rest.
-_RANK = {"ask": 0, "failed": 1, "schedule": 1, "question": 2, "unread": 3, "held": 4, "notice": 4}
+# Board order: asks, failures, questions, follow-ups, unread, the rest.
+_RANK = {"ask": 0, "failed": 1, "schedule": 1, "question": 2, "followup": 3, "unread": 4, "held": 5, "notice": 5}
 # An item's ack is "<kind>:<what it is about>"; a new failure, question or
 # fire gets a new one. Later hides it for LATER_S on every device; Dismiss
-# hides a failure for good. Both are rows of attention_acks.
+# hides a failure or follow-up for good. Both are rows of attention_acks.
 ACK_MAX = 255
 LATER_S = 2 * 3600
-DISMISSABLE = ("failed", "schedule")
+DISMISSABLE = ("failed", "schedule", "followup")
 # shortcut: no event fires when a Later ends; the item returns with the next
 # board change or page load. Add a timer if that proves too late.
 
@@ -308,18 +308,35 @@ def board(user_id) -> dict:
     """{needs, moving}: what waits on the user and the work in motion, across
     every thread but the assistant's own, from one read transaction. Each item
     is {kind, thread_id, public_id, project, title, detail, at, actions, ref}."""
+    return _snapshot(int(user_id), passive=False)["board"]
+
+
+def entry(user_id) -> dict:
+    """GET /assistant/entry: the chat badges, without opting in or creating a thread."""
+    from . import assistant_brain
+
     uid = int(user_id)
+    assistant_brain._profiles[uid] = (True, assistant_brain._clock())
+    return _snapshot(uid, passive=True)
+
+
+def _snapshot(uid: int, *, passive: bool) -> dict:
     now = db.now()
     with db.tx() as conn:
         conn.execute("BEGIN")
-        own = conn.execute("SELECT thread_id FROM assistant_profiles WHERE user_id=?", (uid,)).fetchone()
-        own = int(own["thread_id"]) if own and own["thread_id"] is not None else 0
+        row = _row(conn, uid)
+        own = int(row["thread_id"] or 0) if row else 0
+        view = _view(row) if row else {"name": assistant_avatar.random_name(uid), "avatar": assistant_avatar.default_for(uid),
+                                       "settings": default_settings(), "setup_done": False, "created_at": None, "updated_at": None}
+        # /chat needs kinds and dismissal keys, never commands, errors, or chat content.
+        ask_fields = "" if passive else ", tool, command, path"
         asks = conn.execute(
-            """SELECT id, thread_id, tool, host, command, path, created_at FROM chat_permission_asks
-               WHERE user_id=? AND status='pending' AND expires_at>?""", (uid, now)).fetchall()
+            f"""SELECT id, thread_id, created_at{ask_fields} FROM chat_permission_asks
+                WHERE user_id=? AND status='pending' AND expires_at>?""", (uid, now)).fetchall()
         # The latest root run of an open chat, when it failed or was cut off.
+        error = "" if passive else ", JSON_VALUE(r.message, '$.error') AS error"
         failed = conn.execute(
-            f"""SELECT r.id, r.thread_id, r.status, r.updated_at, JSON_VALUE(r.message, '$.error') AS error FROM chat_runs r
+            f"""SELECT r.id, r.thread_id, r.status, r.updated_at{error} FROM chat_runs r
                 JOIN chat_threads t ON t.id=r.thread_id AND t.archived=0
                 WHERE r.user_id=? AND r.status IN ('failed','interrupted') AND r.parent_run_id IS NULL
                   AND NOT EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
@@ -328,10 +345,11 @@ def board(user_id) -> dict:
         held = conn.execute(
             """SELECT thread_id, COUNT(*) AS n, MAX(updated_at) AS at FROM chat_queue
                WHERE held=1 AND user_id=? GROUP BY thread_id""", (uid,)).fetchall()
+        schedule_fields = "" if passive else ", name, last_error"
         schedules = conn.execute(
-            """SELECT public_id, name, thread_id, last_status, last_error, last_fire_at, updated_at FROM chat_schedules
-               WHERE user_id=? AND enabled=1 AND last_status IN ('failed','vault_locked')""", (uid,)).fetchall()
-        notes = conn.execute(
+            f"""SELECT public_id, thread_id, last_status, last_fire_at, updated_at{schedule_fields} FROM chat_schedules
+                WHERE user_id=? AND enabled=1 AND last_status IN ('failed','vault_locked')""", (uid,)).fetchall()
+        notes = [] if passive else conn.execute(
             """SELECT id, title, body, thread_id, updated_at FROM user_notices
                WHERE user_id=? AND dismissed_at IS NULL""", (uid,)).fetchall()
         unread = conn.execute(
@@ -340,7 +358,7 @@ def board(user_id) -> dict:
         runs = conn.execute(
             """SELECT id, thread_id, status, parent_run_id, created_at FROM chat_runs
                WHERE user_id=? AND status IN ('queued','running')""", (uid,)).fetchall()
-        jobs = conn.execute(
+        jobs = [] if passive else conn.execute(
             """SELECT id, thread_id, description, SUBSTRING(command, 1, 400) AS command, created_at FROM command_jobs
                WHERE user_id=? AND background=1 AND status IN ('running','cancelling')""", (uid,)).fetchall()
         questions = chat_questions.open_rows(conn, uid)
@@ -348,18 +366,26 @@ def board(user_id) -> dict:
             "SELECT ack FROM attention_acks WHERE user_id=? AND (until IS NULL OR until>?)", (uid, now)).fetchall()}
         # A chat that ends on a question waits on the user; it is not just finished.
         asked = {int(r["thread_id"]) for r in questions}
-        unread = [r for r in unread if int(r["id"]) not in asked]
-        ids = sorted({int(r["thread_id"]) for rows in (asks, failed, held, schedules, notes, runs, jobs, questions) for r in rows
-                      if r["thread_id"] is not None} | {int(r["id"]) for r in unread})
+        busy = {int(r["thread_id"]) for rows in (asks, failed, held, schedules, runs, jobs, questions) for r in rows
+                if r["thread_id"] is not None}
+        followups = [] if passive else assistant_attention.followups(conn, uid, view["settings"], busy)
+        following = {r["thread_id"] for r in followups}
+        waiting = asked | following
+        unread = [r for r in unread if int(r["id"]) not in waiting]
+        ids = sorted(busy | following | {r["id"] for r in unread} | {r["thread_id"] for r in notes if r["thread_id"] is not None})
+        fields = "" if passive else ", t.title, t.project_id, p.name AS project_name"
+        projects = "" if passive else "LEFT JOIN user_projects p ON p.id=t.project_id"
         threads = {int(r["id"]): r for r in conn.execute(
-            f"""SELECT t.id, t.public_id, t.title, t.project_id, p.name AS project_name FROM chat_threads t
-                LEFT JOIN user_projects p ON p.id=t.project_id
-                WHERE t.user_id=? AND t.id IN ({','.join('?' * len(ids))})""", (uid, *ids)).fetchall()} if ids else {}
+            f"""SELECT t.id, t.public_id{fields} FROM chat_threads t {projects}
+                WHERE t.user_id=? AND {chat_threads.LISTED_SQL} AND t.id IN ({','.join('?' * len(ids))})""",
+            (uid, *ids)).fetchall()} if ids else {}
 
     def item(kind, thread_id, title, detail, at, actions, ref=None, *, needs_thread=True, ack=None):
         thread = threads.get(int(thread_id)) if thread_id is not None and int(thread_id) != own else None
         if thread is None and (needs_thread or (thread_id is not None and int(thread_id) == own)):
             return None
+        if passive:
+            return {"kind": kind, "public_id": thread["public_id"] if thread else None, "ack": ack, "at": at or ""}
         project = None
         if thread is not None and thread["project_id"] is not None and thread["project_name"] is not None:
             project = {"id": int(thread["project_id"]), "name": thread["project_name"]}
@@ -377,19 +403,21 @@ def board(user_id) -> dict:
         }
 
     needs = [
-        *(item("ask", r["thread_id"], "", r["command"] or r["path"] or r["tool"], r["created_at"],
+        *(item("ask", r["thread_id"], "", r.get("command") or r.get("path") or r.get("tool"), r["created_at"],
                ["allow", "deny", "open"], r["id"], ack=f"ask:{r['id']}") for r in asks),
         *(item("failed", r["thread_id"], "",
-               _redact_secrets(r["error"] or "") or ("Interrupted" if r["status"] == "interrupted" else "Failed"),
+               _redact_secrets(r.get("error") or "") or ("Interrupted" if r["status"] == "interrupted" else "Failed"),
                r["updated_at"], ["resume", "dismiss", "open"] if r["status"] == "interrupted" else ["dismiss", "open"],
                r["id"], ack=f"failed:{r['id']}") for r in failed),
-        *(item("schedule", r["thread_id"], r["name"],
-               "Unlock your machines to run it" if r["last_status"] == "vault_locked" else r["last_error"] or "Last run failed",
+        *(item("schedule", r["thread_id"], r.get("name"),
+               "Unlock your machines to run it" if r["last_status"] == "vault_locked" else r.get("last_error") or "Last run failed",
                r["last_fire_at"] or r["updated_at"], ["dismiss", "open"], r["public_id"], needs_thread=False,
                ack=f"schedule:{r['public_id']}@{r['last_fire_at'] or r['updated_at']}") for r in schedules),
         *(_question(item("question", r["thread_id"], "", r["question"], r["created_at"], ["dismiss", "open"],
                          ack=f"question:{r['thread_id']}@{r['created_at']}"), r)
           for r in questions),
+        *(item("followup", r["thread_id"], "", r["detail"], r["at"], ["open", "later", "dismiss"],
+               ack=f"followup:{r['thread_id']}@{r['at']}") for r in followups),
         *(item("unread", r["id"], "", "Finished", r["updated_at"], ["open"], ack=f"unread:{r['id']}@{r['updated_at']}")
           for r in unread),
         *(item("held", r["thread_id"], "", f"{r['n']} queued message{'s' if r['n'] != 1 else ''} on hold", r["at"],
@@ -419,18 +447,25 @@ def board(user_id) -> dict:
                     needs_thread=False) for r in jobs]
     moving = [i for i in moving if i is not None]
     moving.sort(key=lambda i: i["at"], reverse=True)
-    return {"needs": needs[:BOARD_MAX], "moving": moving[:BOARD_MAX]}
+    board = {"needs": needs[:BOARD_MAX], "moving": moving[:BOARD_MAX]}
+    if passive:
+        for badge in board["needs"] + board["moving"]:
+            badge.pop("at")
+            if badge["kind"] not in ("question", "failed"):
+                badge.pop("ack")
+                badge.pop("public_id")
+    return {"profile": view, "board": board}
 
 
 def acknowledge(user_id, ack, *, later=False, undo=False) -> None:
     """POST /assistant/acks: hide one board item (Later: for LATER_S; else, a
-    failure only, for good), or show it again (undo)."""
+    failure or follow-up, for good), or show it again (undo)."""
     uid = int(user_id)
     kind = ack.split(":", 1)[0] if isinstance(ack, str) and ":" in ack else ""
     if kind not in _RANK or len(ack) > ACK_MAX:
         raise AssistantError("ack is not a board item")
     if not (later or undo) and kind not in DISMISSABLE:
-        raise AssistantError("only failures can be dismissed")
+        raise AssistantError("only failures and follow-ups can be dismissed")
     now = db.now()
     with db.tx() as conn:
         conn.execute("DELETE FROM attention_acks WHERE user_id=? AND (ack=? OR until<?)", (uid, ack, now))
@@ -442,7 +477,7 @@ def acknowledge(user_id, ack, *, later=False, undo=False) -> None:
 
 def _question(item, row):
     """A chat's open question: its answers ride along for one-tap replies."""
-    return item and {**item, "options": chat_questions.options_of(row)}
+    return {**item, "options": chat_questions.options_of(row)} if item and "actions" in item else item
 
 
 def state(user_id) -> dict:
@@ -451,5 +486,9 @@ def state(user_id) -> dict:
     from . import assistant_brain
 
     pk = ensure_thread(user_id)
-    return {"profile": profile(user_id), "board": board(user_id), "thread": {"id": chat_threads.public_id_for(pk)},
+    data = _snapshot(int(user_id), passive=False)
+    highlights = assistant_attention.prioritize(data["board"], data["profile"]["settings"])
+    for row in data["board"]["needs"]:
+        row["important"] = row in highlights["needs"]
+    return {**data, "thread": {"id": chat_threads.public_id_for(pk)},
             "model": assistant_brain.default_model(user_id)}

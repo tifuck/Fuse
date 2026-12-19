@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import (
-    accounts, artifacts, chat_images, chat_questions, chat_store, chats, db, endpoints, hosts, memory, notices, permissions, schedules,
-    skill_proposals, skills, vault,
+    accounts, artifacts, assistant, assistant_media, chat_images, chat_questions, chat_store, chats, db, endpoints,
+    hosts, memory, notices, permissions, schedules, skill_proposals, skills, vault,
 )
 from app.config import settings
 from app.sources import custom_endpoint, ensure_ollama_source, keyed
@@ -135,6 +135,7 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
     sha = hashlib.sha256(image_url(5).encode("ascii")).hexdigest()
     pixels = base64.b64decode(image_url(5).partition(",")[2])
     assert chat_images.attachment_image(alice, sha) == ("image/png", pixels)  # her cache is warm
+    [preview] = assistant_media.recent(alice, assistant.default_settings(), thread["id"])
     notices.post(alice, "alice-notice", title="Alice notice", body="private", kind="warn")
     [notice] = notices.list_open(alice)
     other = chats.create_thread(alice, model="offline", title="two")["id"]
@@ -147,6 +148,7 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
 
     sign_in(web, bob)
     assert web.get(f"/chat/images/{sha}").status_code == 404
+    assert web.get(preview["url"]).status_code == 404
     assert web.post(f"/chat/notices/{notice['id']}/dismiss").status_code == 200
     reordered = web.post("/chat/threads/pin-order", json={"ids": [other, thread["id"]], "command_id": "b1"})
     assert reordered.status_code == 200 and reordered.json()["threads"] == []
@@ -155,6 +157,8 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
 
     sign_in(web, alice)
     shown = web.get(f"/chat/images/{sha}")
+    assert shown.status_code == 200 and shown.content == pixels
+    shown = web.get(preview["url"])
     assert shown.status_code == 200 and shown.content == pixels
     assert web.post("/chat/threads/pin-order", json={"ids": [other, thread["id"]], "command_id": "a1"}).status_code == 200
     assert pins() == [1, 0]
@@ -618,7 +622,7 @@ ISOLATED = {
     ("GET", "/chat/runs/{run_id}/images/{event_id}"), ("POST", "/chat/runs/{run_id}/cancel"),
     ("POST", "/chat/runs/{run_id}/resume"), ("POST", "/chat/runs/{run_id}/message"),
     # test_chat_images_notices_and_pin_order_belong_to_their_owner
-    ("GET", "/chat/images/{sha}"), ("POST", "/chat/notices/{notice_id}/dismiss"),
+    ("GET", "/assistant/media/{path:path}"), ("GET", "/chat/images/{sha}"), ("POST", "/chat/notices/{notice_id}/dismiss"),
     # test_project_instructions_cannot_be_written_into_another_accounts_project
     ("PUT", "/chat/threads/{thread_id}/project-agents"),
     # test_hosts_and_projects_are_private_to_their_owner

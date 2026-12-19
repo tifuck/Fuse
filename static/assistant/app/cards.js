@@ -1,11 +1,13 @@
 // Markup for the page's cards: waiting cards (board items and the thread's
 // question and proposals) and the rows of work in motion. Behaviour
 // is wired by main.js through data-act hooks.
-import { cardActions, clip, itemKey, itemTitle, KINDS, relTime } from "./state.js";
-import { chatUrl, esc } from "./md.js";
+import { askOf, cardActions, clip, itemKey, itemTitle, KINDS, PROPOSAL_ACTIONS, proposalItem, relTime, traceResults } from "./state.js";
+import { CHAT_ID, chatUrl, esc, renderMarkdown } from "./md.js";
 
 const svg = (body, size = 20) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";
 export const ICONS = {
+  activity: svg('<path d="M2 12h5l3-8 4 16 3-8h5"/>', 18),
+  send: svg('<path d="M12 20V4m-7 7 7-7 7 7"/>'),
   chats: svg('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6.5A1.5 1.5 0 0 1 5 5Z"/>', 18),
   settings: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>', 18),
   stop: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
@@ -18,13 +20,13 @@ export const ICONS = {
   dice: svg('<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r=".6" fill="currentColor"/><circle cx="15" cy="15" r=".6" fill="currentColor"/><circle cx="15" cy="9" r=".6" fill="currentColor"/><circle cx="9" cy="15" r=".6" fill="currentColor"/>', 20),
 };
 
-function source(item, now) {
+function source(item, now, priority) {
   const k = KINDS[item.kind] || { label: item.kind, tone: "info" };
   // A chat's question names its chat; the assistant's own needs no place.
   const where = item.fromChat ? [item.project && item.project.name, itemTitle(item)].filter(Boolean).join(" \u00b7 ")
     : item.kind === "question" || item.kind === "proposal" ? "" : item.project ? item.project.name : "";
   const at = item.at ? relTime(item.at, now) : "";
-  return '<div class="as-src"><i class="as-dot is-' + k.tone + '"></i><span>' + esc([where, k.label].filter(Boolean).join(" \u00b7 ")) + "</span>" +
+  return '<div class="as-src"><i class="as-dot is-' + k.tone + '"></i><span>' + esc([priority, k.label, where].filter(Boolean).join(" \u00b7 ")) + "</span>" +
     (at ? '<time datetime="' + esc(item.at) + '">' + esc(at) + "</time>" : "") + "</div>";
 }
 
@@ -68,18 +70,18 @@ function questionActs(q, key, { answered, choice, act = "answer" } = {}) {
 }
 
 function proposalActs(p, key, settled) {
-  if (settled && settled.state === "dismissed") return '<p class="as-answer is-muted">' + ICONS.x + "<span>Dismissed</span></p>";
+  if (settled && settled.state === "dismissed") return '<p class="as-answer is-muted">' + ICONS.x + "<span>" + esc(settled.text || "Dismissed") + "</span></p>";
   if (settled && settled.state === "done") return '<p class="as-answer is-ok">' + ICONS.check + "<span>" + esc(settled.text || "Done") + "</span></p>";
   if (settled && settled.state === "busy") return '<p class="as-answer is-muted"><span class="as-spin"></span><span>Working on it\u2026</span></p>';
   const failed = settled && settled.state === "failed" ? '<p class="as-answer is-err">' + esc(settled.text || "That did not work.") + "</p>" : "";
-  const hold = p.action === "stop_run";
+  const hold = ["stop_run", "archive_chat", "archive_project", "set_machine_enabled"].includes(p.action);
   return failed + '<div class="as-acts">' + button({ id: "confirm", label: "Confirm", tone: "pri", hold }, key) + button({ id: "dismiss-proposal", label: "Dismiss" }, key) + "</div>";
 }
 
 // A waiting card in an overview panel: its own actions on the left, then
 // Open (when it has a chat and no Open of its own) and Later on the right,
 // all of them plain buttons that read the same with a mouse and a finger.
-export function waitingCard(item, { now, settled } = {}) {
+export function waitingCard(item, { now, settled, priority } = {}) {
   const key = itemKey(item);
   let acts;
   if (item.kind === "question" && item.fromChat) {
@@ -88,8 +90,13 @@ export function waitingCard(item, { now, settled } = {}) {
       '<button type="button" class="as-act is-ghost" data-act="later" data-key="' + esc(key) + '">' + ICONS.later + "<span>Later</span></button>" +
       '<button type="button" class="as-act is-ghost" data-act="dismiss" data-key="' + esc(key) + '">' + ICONS.x + "<span>Dismiss</span></button></span></div>";
   } else if (item.kind === "question") acts = questionActs(item.question, key);
-  else if (item.kind === "proposal") acts = proposalActs(item.proposal, key, settled && settled[item.proposal.id]);
-  else {
+  else if (item.kind === "proposal") {
+    const p = item.proposal;
+    const fields = Object.entries(p.args).filter(([name, value]) => value != null && !["target", "chats", "revision"].includes(name));
+    const preview = fields.map(([name, value]) => name === "text" ? "\n" + value : name.replaceAll("_", " ") + ": " + value).join("\n");
+    acts = '<pre class="as-args" dir="auto">' + esc(preview) + "</pre>" +
+      sourceChat(p.args.chat) + proposalActs(p, key, settled?.[p.id]);
+  } else {
     const list = cardActions(item);
     const own = list.map((a) => a.id === "open" ? openLink(item, "as-act is-pri", "<span>" + esc(a.label) + "</span>") : button(a, key)).join("");
     const open = list.some((a) => a.id === "open") ? "" : openLink(item, "as-act is-ghost", ICONS.open + "<span>Open</span>");
@@ -98,7 +105,43 @@ export function waitingCard(item, { now, settled } = {}) {
   }
   return '<div class="as-row" data-key="' + esc(key) + '">' +
     '<article class="as-card is-' + esc(item.kind) + '" data-key="' + esc(key) + '" aria-label="' + esc(itemTitle(item)) + '">' +
-    source(item, now) + headline(item) + acts + "</article></div>";
+    source(item, now, priority) + headline(item) + acts + "</article></div>";
+}
+
+function sourceChat(id) {
+  if (typeof id !== "string" || !CHAT_ID.test(id)) return "";
+  return '<a class="as-origin" href="' + esc(chatUrl(id)) + '">Open chat ' + ICONS.open + "</a>";
+}
+
+export function messageBody(msg, { pending, settled, items }) {
+  if (msg.role === "user") return '<div class="as-bubble" dir="auto">' + esc(msg.content) + "</div>";
+  let html = msg.content ? '<div class="as-md" dir="auto">' + renderMarkdown(msg.content) + "</div>" : "";
+  for (const tool of msg.tools || []) {
+    const q = askOf(tool);
+    if (q) {
+      const answered = pending?.messageId !== msg.id || pending?.id !== q.id;
+      html += '<div class="as-card"><p class="as-ct">' + esc(q.question) + '</p>' + sourceChat(q.chat) +
+        questionActs(q, q.id, { answered }) + '</div>';
+    }
+    const results = traceResults(tool);
+    if (PROPOSAL_ACTIONS.includes(tool.name) && !results.proposals.length) {
+      if (tool.status === "done" && tool.preview) results.receipts.push(tool.preview);
+      if (tool.error) html += '<p class="as-answer is-err">' + esc(tool.error) + '</p>';
+    }
+    for (const image of results.images) {
+      const url = esc(image.url), title = esc(image.title || "Image");
+      html += '<figure class="as-image"><a href="' + url + '" target="_blank" rel="noopener"><img loading="lazy" src="' + url + '" alt="' + title + '"></a>' +
+        '<figcaption>' + title + sourceChat(image.chat) + '</figcaption></figure>';
+    }
+    for (const text of results.receipts) html += '<p class="as-answer is-ok">' + ICONS.check + '<span>' + esc(text) + '</span></p>';
+    for (const proposal of results.proposals) {
+      const item = proposalItem(proposal);
+      items.set(itemKey(item), { item });
+      html += waitingCard(item, { settled });
+    }
+  }
+  if (msg.error) html += '<p class="as-answer is-err">' + esc(msg.error) + '</p>';
+  return html;
 }
 
 export function workRow(item, now) {

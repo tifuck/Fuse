@@ -119,5 +119,6 @@ def test_board_events_are_throttled(adb, monkeypatch):
     clock[0] += 0.7
     scheduled.pop()[1]()
 
-    boards = [e["payload"]["board"] for e in chat_store.events_after(uid, cursor) if e["type"] == "assistant.board"]
-    assert len(boards) == 2 and boards[-1]["needs"][0]["title"] == "Limit reached"
+    boards = [e["payload"] for e in chat_store.events_after(uid, cursor) if e["type"] == "assistant.board"]
+    assert boards == [{"invalidated": True}, {"invalidated": True}]
+    assert assistant.board(uid)["needs"][0]["title"] == "Limit reached"

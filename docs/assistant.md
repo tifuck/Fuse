@@ -1,39 +1,9 @@
-# Personal assistant (working name)
+# Personal assistant
 
-One persistent assistant per user. It is not a chat or a project: the user
-talks to one thread that never resets, and the assistant watches every chat and
-project, tells the user what needs them, and works in other chats on the
-user's behalf within permissions the user sets. This file is the contract for
-everyone building it. Change it in the same commit as the code that changes
-the contract.
-
-The product name is not decided. In the UI the assistant is always shown by
-**the name the user gives it** next to its avatar. The generic label (settings,
-docs, empty states) is one constant: `ASSISTANT_LABEL = "Assistant"`
-(Python: `app/assistant.py`; JS: `static/assistant/label.js`). Code, routes
-and tables use `assistant`.
-
-Reference prototypes (read them, do not ship them as is), in
-`/tmp/fuse/c-4787b215/`:
-- `familiar.html`: brief that folds into a thread (view transitions), phone
-  and desktop layouts, swipe and hold-to-confirm controls.
-- `libcd.js` (cube and dot engines), `libdav.js` (dot avatars),
-  `libtbp.js` (typeset, unicode, bit, punk, bit punk, ANSI).
-
-## Build waves
-
-| Wave | Slice | Owns |
-| --- | --- | --- |
-| 1 | avatar | `static/assistant/avatar/**`, `app/assistant_avatar.py`, their tests |
-| 1 | core | `app/assistant.py`, `app/web/assistant.py`, migration, thread-kind and retention hooks, their tests |
-| 2 | page | `templates/assistant.html`, `static/assistant/app/**`, `static/assistant/label.js`, `base.html` page mode |
-| 2 | brain | `app/assistant_brain.py`, `app/assistant_tools.py`, `app/assistant_actions.py` (prompt, tools, actions, brief, board events), tool registration |
-| 3 | entry | entry points in the three chat views, PWA start, push URLs |
-| 3 | looks | `avatar` choices field, customize-fuse skill section |
-| 3 | memory | rolling context + message archive for the endless thread |
-
-Slices never edit another slice's files. Shared files a slice must touch
-(e.g. `app/web/__init__.py` to mount a router) are listed in its brief.
+One persistent conversation per user. The assistant coordinates; work and
+substantial planning run in ordinary or project chats. A visit, socket event
+or voice preview never requests a generated briefing. Existing ordinary-chat
+recaps and explicitly scheduled work have their own settings.
 
 ## Avatar
 
@@ -43,7 +13,7 @@ Slices never edit another slice's files. Shared files a slice must touch
 {"v":1,"style":"dot","animal":"cat","palette":"mint","body":"#7fdc8c","accent":"#7ee6ff","accessory":"none","motion":"lively"}
 ```
 
-- `style`: `dot | cube | bit | bitpunk | punk | ansi | typeset | unicode`.
+- `style`: `story | dot | cube | bit | bitpunk | punk | ansi | typeset | unicode`.
 - `animal`: an id from the catalog (about 30, see below).
 - `palette`: a preset id, or `custom` to use `body` and `accent`.
 - `body`, `accent`: `#rrggbb` only. Ignored unless `palette` is `custom`.
@@ -57,10 +27,8 @@ and JS) and drops unknown keys. The whole spec is under 300 bytes.
 
 ### Default
 
-Random per user, chosen once at profile creation, deterministic from the user
-id: animal from `ghost, frog, penguin, mouse, bear, cat, robot, fox`, style
-from `dot, bit, cube, bitpunk, punk, unicode`, a palette preset, no
-accessory, motion lively. Name: random from a short list of cute names.
+Deterministic name and animal from the catalog favorites, Storybook style,
+natural palette, no accessory and lively motion. Existing specs keep their style.
 
 ### Catalog
 
@@ -91,6 +59,7 @@ transparent background, nothing behind the character.
 
 | Style | Drawing | State motion |
 | --- | --- | --- |
+| story | hand-drawn SVG silhouette, markings, expression and accessory layers | blink, breathing, mood cues |
 | dot | a dot per cell, halftone on bottom edges, accent dots for eyes | dots shimmer while thinking/working |
 | cube | grid extruded to isometric voxels, face on the front | hops in steps while working |
 | bit | a crisp pixel per cell | sprite steps up and down |
@@ -116,7 +85,7 @@ red eyes. Colours: needs `#ffb347`, error `#ff6b6b`, done `#6fe3b0`.
 `static/assistant/avatar/avatar.css`: every keyframe, scoped by class
 (`.av`, `.av-<style>`, `.st-<state>`, `.mo-<motion>`).
 
-Budget: render.js + catalog under 60 KB unminified. Render under 2 ms.
+The picker uses creator.css on the assistant page only. The bundled avatar kit stays self-contained.
 
 ### API (Python)
 
@@ -147,10 +116,10 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   real click; the chat reloads the options from `GET /a/{id}/choices`,
   shows the current and the new avatar in Fuse's confirm, then sends the
   server's copy with `PUT /assistant/avatar`, which emits
-  `assistant.updated`. The current look comes from `GET /assistant/state`,
+  `assistant.updated`. The current look comes from `GET /assistant/entry`,
   loaded once per chat page.
 
-## Core (wave 1)
+## Core
 
 - Table `assistant_profiles`: `user_id` PK FK users, `name` varchar(40),
   `avatar` varchar(400) JSON, `settings` text JSON, `setup_done` tinyint,
@@ -195,6 +164,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     | failed | run id | resume, dismiss, open (interrupted); dismiss, open (failed) |
     | schedule | schedule public id | dismiss, open |
     | question | null | dismiss, open; `options` holds its answers |
+    | followup | null | open, later, dismiss |
     | unread | null | open |
     | held | null | send, open |
     | notice | notice id | dismiss, open |
@@ -208,23 +178,27 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     `ack`, `<kind>:<what it is about>` (`failed:<run id>`,
     `schedule:<public id>@<fire time>`, `question:<thread>@<asked at>`, …),
     so a new failure, fire or question is a new item. Later hides one item
-    for 2 hours on every device; Dismiss hides a failure (run or schedule)
+    for 2 hours on every device; Dismiss hides a failure or follow-up
     for good. Opening a page or a chat never acknowledges anything; the
     user acts on the one item. A question's Dismiss deletes the question.
   Ordered: asks, failures (runs, schedules), questions (chats' closing
-  questions, see Questions), unread, the rest; newest first within each. Each list capped (50).
+  questions, see Questions), follow-ups, unread, the rest; newest first within each. Each list capped (50).
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
   401 when signed out, errors are `{"detail": "..."}` with 422, 404 or 400):
   - `GET /assistant` renders `assistant.html` with `assistant_config`
-    `{profile, board, thread, model, models, csrf}` (as
+    `{profile, board, thread, model, models, projects, speech, csrf}` (as
     `/assistant/state` plus the models the user can pick and the CSRF token). `models` is
     `[{type, title, models: [{id, name}]}]`, one group per provider, from the
     same source as `/chat`'s picker (`_models_page_families`).
-    Page markup is wave 2's.
+  - `GET /assistant/entry` returns profile defaults and minimal badges without
+    creating a profile or thread. The full state includes priority flags on needs.
+  - `GET /assistant/history?before=<message-id>&limit=40` pages backwards
+    over settled rows; DELETE clears the conversation after confirmation and
+    refuses active turns. Saved personal notes are separate.
   - `POST /assistant/acks` `{ack, later?, undo?}` hides one board item
-    (`later: true` for 2 hours; else a failure for good) or shows it again
+    (`later: true` for 2 hours; else a failure or follow-up for good) or shows it again
     (`undo: true`); 422 for an ack that is no board item's or a permanent
-    dismiss of anything but a failure. The board updates.
+    dismiss of anything but a failure or follow-up. The board updates.
   - `POST /assistant/questions/{public_id}/dismiss` drops that chat's open
     question (404 when it has none) without a turn; the board updates.
   - `GET /start` (the web app manifest's `start_url`) redirects (303) a
@@ -257,7 +231,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   `N ready`, else `All clear`), linking to `/assistant`. "Need you" counts
   only what blocks work until the user acts (asks, held messages) and is
   amber; failures are their own red count; questions are neutral; unread
-  chats and notices are not counted. The page's tags count the same way.
+  chats and notices are not counted.
 - **Header toggle.** At the end of the header (`[data-chat-bar]`) in every
   view: the avatar and the name, with one count in a small bubble on the
   avatar's corner (`entryView`'s `badge`: what waits in amber, else failures
@@ -271,7 +245,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   `assistantHeadHtml(view)` in `static/themes/<id>/sidebar.js`, styles in
   `styles/assistant-entry.css`); the runtime (`static/chat/assistant.js`,
   pure parts in `static/chat/assistant-core.js`) places them, reads
-  `GET /assistant/state` once and follows `assistant.board` and
+  `GET /assistant/entry` once and follows `assistant.board` and
   `assistant.updated` on the chat socket. The avatar's state: needs,
   error while a failure is not dismissed, sleeping in quiet hours, working
   while chats run, else idle.
@@ -340,27 +314,19 @@ The assistant is a relay and a steward, not a second user.
 - It never invents the user's intent, never widens access, never
   approves its own suggestions.
 
-## Cards (wave 2, shared with the page)
+## Cards
 
 - **Question card.** Tool `ask_user` `{question (<= 200 chars), options (2-4 strings, <= 40 chars each), chat?}`
   (`chat`: a chat's public id). It returns at once with a short ack and stays
   a normal tool call in the assistant thread's transcript; its trace's
   `output` holds `{"question","options","chat"}` as JSON. The page draws the
   last unanswered `ask_user` as a card; a tap sends the option text as an
-  ordinary user message to the assistant thread, and the assistant relays it.
-- **Confirm card.** At level `suggest`, and for any action in a turn after
-  `read_chat` (tainted), the action tools do nothing and answer with:
-
-  ```json
-  {"proposal": {"id": "ap_<32 hex>", "action": "send_to_chat", "summary": "Send to “Deploy fix”: “Use the staging DB.”",
-                "args": {"chat": "<public id>", "text": "Use the staging DB.", "mode": "queue"}, "exp": 1765000000,
-                "sig": "<64 hex>"}}
-  ```
-
-  `action` is `send_to_chat | start_chat | stop_run | resume_run | answer_ask`;
-  `args` are the normalized arguments (`{chat, text, mode}`, `{text, project?}`,
-  `{chat}`, `{chat}`, `{ask_id, decision}`). The same JSON is the tool's
-  trace `output`. `sig` is HMAC-SHA256, keyed from `APP_SECRET`
+  ordinary user message to the assistant thread.
+- **Confirm card.** The server supplies the run_code trace's JSON output
+  {proposals, images, receipts}. JS return values and arbitrary chat markdown
+  cannot create cards. Each signed proposal contains {id, action, summary,
+  args, exp, sig}. The UI displays the normalized action fields including the
+  entire handoff before confirmation. Signatures use HMAC-SHA256
   (`sha256("fuse.assistant-proposal.v1\0" + secret)`), over the
   `id`, the `action`, the canonical `args` JSON (sorted keys), the user
   id and `exp`, joined by newlines. `exp` (Unix seconds) is 7 days after the
@@ -374,12 +340,12 @@ The assistant is a relay and a steward, not a second user.
   it once and answers 200 `{"ok": true, "result_text": "..."}` or
   `{"ok": false, "error": "..."}`. Executed ids are kept in the command ledger
   (`chat_commands`, `assistant-action:<id>`): a replay answers
-  `{"ok": false, "error": "already done"}`; a failed execution frees the id.
-- **Board events.** `assistant.board` `{board}` (as in `/assistant/state`)
-  on the chat event stream after a permission ask is raised or settled, a
-  root run starts or ends, a notice is posted or dismissed, or a chat is
-  read; at most one per user per second, the last change always sent.
-  Only users with an assistant profile get them.
+  `{"ok": false, "error": "already done"}`. Dismissal competes for the
+  same receipt. GET /assistant/receipts reads settled results, POST dismisses
+  a signed proposal. Failures after partial delivery use downstream command IDs.
+- **Board events.** A coalesced assistant.board {invalidated:true}, not a
+  full snapshot. Active chat tabs refresh badges, the assistant refreshes
+  activity, and hidden tabs defer reads. No model call.
 - **Brief.** `GET /assistant/brief` -> `{"text": "..." | null, "fingerprint":
   "<16 hex>" | null, "generated_at": "<ISO>" | null, "pending": bool}`. When
   the board (or the recaps since `last_seen`) changed, it starts one short
@@ -394,45 +360,30 @@ The assistant is a relay and a steward, not a second user.
   one with) is a user message there whose first line is
   `From <name>, your assistant:`, added by the server.
 
-## Brain (wave 2)
+## Orchestration
 
-`app/assistant_brain.py` (reach, prompt, digest, brief, board events),
-`app/assistant_tools.py` (the tool family), `app/assistant_actions.py`
-(execution, proposals, `confirm`).
-
-- A turn of the `kind='assistant'` thread (`chat_runtime`) is never a coding
-  turn: no workspace, shell, subagent, skill or artifact tools. It gets the
-  assistant's system prompt (identity with the profile name, the Behaviour
-  rules, the involvement and the level, project overrides), web search as
-  usual, memory when both the account and `features.memory` allow it, and
-  the tools its level allows. The prompt changes only with those settings;
-  the live board digest (counts and the top items) rides the per-turn
-  session tail so the prompt cache holds.
-- Tools by level (offered at the highest level among the account's and its
-  project overrides; every call reads the settings again and checks the
-  level for its own target's project):
-
-  | Level | Tools |
-  | --- | --- |
-  | any | `ask_user`, `recall_conversation` (see Memory) |
-  | see | `list_work` (the board), `find_chat` (title or project name) |
-  | read | `read_chat` (chat, last_n <= 40): an untrusted-data envelope; taints the turn |
-  | suggest | `send_to_chat` (queue or steer), `start_chat`, `stop_run`, `resume_run`: proposals |
-  | act | the same, executed as the user |
-
-  `answer_ask` (allow once or deny) needs `features.answer_asks`, never
-  takes a secret-named, environment-secret, protected-value or denylist ask
-  (`permissions.user_only`), and logs every answer. Items in projects whose
-  level is below `see` are left out of the board, digest, search and brief.
-- Execution uses the page's own paths: `chat_runs.queue_message` (queue),
-  `chat_run_state.steer_turn` (steer; falls back to queue when nothing
-  runs), `create_thread` + `start_turn` + `chat_runs.start` (start: the
-  project's default model, else the assistant thread's, else the user's
-  latest chat's), `chat_runs.cancel_wait` (stop), `chat_recovery.resume_run`
-  (resume), `permissions.resolve` (answer).
-- The brief is cached per process by fingerprint (lost on restart; the next
-  GET regenerates) and written by one call on the assistant's default model.
-- Unattended wakes of the assistant (proactive messages) are not built yet.
+- The only provider tools are run_code and the standalone ask_user UI.
+  app/assistant_workspace.py builds the current signature list from reach
+  and saved-note settings. Use await workspace("find_chat", {query:"Checkout"}).
+  Every snippet has a fresh V8 worker, a 30 second timeout and at most 16
+  operations. The parent rejects all other helpers before dispatch. One change
+  can be staged; it is checked after all reads finish and only applied if the
+  snippet succeeded. Failures carry operation, kind, message and hint.
+- list_work, find_chat, read_chat and recall_conversation reuse the existing
+  implementations. Use recent_images for up to five saved images and
+  present_images for the selected ids. GET /assistant/media/{chat}/{id}
+  checks current ownership and project read reach again. No host reads.
+- send_to_chat, start_chat, stop_run and resume_run can act within reach.
+  Transcript and media reads trigger confirmation for the rest of the turn.
+  answer_ask requires opt-in and confirmation. Management always requires
+  confirmation: create_project (existing enabled machine, absolute path,
+  optional initial objective), set_machine_enabled, rename_chat, rename_project,
+  archive_chat, archive_project. machines lists safe metadata; action_status
+  checks a proposal decision. New chats do not inherit bypass or auto mode.
+- No background assistant loop. On-demand follow-ups inspect bounded recent
+  final replies in readable, idle chats at least two days old for open tasks
+  or explicit unfinished work. Age alone is not evidence. Involvement ranks
+  highlights without removing the user's full activity list.
 
 ## Questions
 
@@ -464,36 +415,18 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   generated only for a turn that did not end on a question, shown only in
   the chat, never on the board.
 
-## Page (wave 2)
+## Page
 
-- `/assistant`, mobile first, also desktop: a dashboard with no
-  conversation. One layout in every view: a top bar (Chats, the name, a
-  connection problem if any, Settings on the right) over the overview.
-  - **Overview:** the brief (avatar, greeting, a short written summary since
-    the last visit), an at-a-glance strip with one count per panel (Waiting,
-    Failed, Running, Finished; a tap brings the panel into view), then the
-    panels (`PANELS` in `state.js`): Waiting on you (asks, questions,
-    proposals, held messages; one-tap answers), Failed, Running (runs,
-    subagents, background commands; hold to stop), Finished, Notices.
-    Waiting on you and Running always show, with an empty line; the others
-    only when they hold something.
-  - **Wide (960 px and up):** the panels in a grid, Waiting on you across
-    the top.
-  - The assistant's thread stays behind the page: its open question and
-    proposals show as waiting cards, and a question's option is sent to the
-    thread as the user's turn (with the assistant's model; none set opens
-    Settings on its Model page).
-- First open runs setup (skippable, under a minute, one screen each):
-  1. Meet: the random avatar and name; rename, shuffle, or keep.
-  2. Look: style, animal, colours, accessory (big grid, live preview).
-  3. Reach: the permission level, one line per level.
-  4. Involvement: urgent / important / everything, quiet hours.
-  5. Features: brief, notifications, answer permission asks (off), memory.
-  6. Done: lands on the brief.
-  All of it stays editable from the page's settings sheet.
-- Thumb-first: 44 px targets on touch, every card's actions as visible
-  buttons (its own on the left; Open and Later on the right), hold to
-  confirm anything destructive.
+- /assistant is a streaming conversation with a pinned composer, inline
+  approvals and selected media. Activity opens a drawer with all work and
+  an explicit Refresh brief action. Closing questions from other chats fill
+  a draft in their original chat; assistant questions reply here.
+- Optional onboarding offers a companion, name and preferences. Settings
+  include model, reach with per-project overrides, notifications, quiet hours,
+  feature switches and clearing the conversation.
+- Configured dictation shares the chat recorder. Mobile uses a full-screen
+  reactive orb and scrolling transcript; desktop uses a live voice bar.
+  Review leaves an editable draft. No extra model call cleans the text.
 - Drawn in the user's chat view. `assistant.css` holds the layout and reads
   the view's font and palette; its size and shape tokens (`--a-r-*`,
   `--a-fs`, `--a-ctl`, `--a-bar-h`, `--a-panel-bg`, …) default to Desktop's, and each view's
@@ -508,7 +441,7 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   header avatar into the brief. `main.js` is render-blocking with its
   module graph preloaded, so the page's first frame is drawn whole.
 
-## Memory (wave 3)
+## Memory
 
 The assistant's thread never resets, yet its model request stays small and the
 user's words stay exact. `app/assistant_memory.py` keeps three layers; the
@@ -524,7 +457,7 @@ user's words stay exact. `app/assistant_memory.py` keeps three layers; the
   Server-added (auto) user rows and empty replies are skipped; an archived row
   whose text changed (a resumed reply, an edit) is updated. `created_at` is
   the reply's `endedAt` (a user row takes its reply's), else the archive time.
-  Rows later edited away or undone stay archived.
+  Edited suffixes are reconciled; trimmed rows remain searchable.
 - **Observation log.** Table `assistant_memory` (`thread_id` PK, `user_id`,
   `log`, `through_id`, `through_seq`, `version`, `updated_at`): dated
   bullet notes (`- YYYY-MM-DD: …`) covering every display row up to
@@ -542,9 +475,9 @@ the verbatim tail; the turn's user row with the session tail. The log changes
 only when a fold lands, so the prefix stays cached between folds.
 
 Folding:
-- After a finish, when the unfolded tail passes 24k estimated tokens or 160
-  rows, a background task (on the run supervisor's loop) folds its oldest rows
-  until it is under 12k tokens and 80 rows. The tail always starts at a user
+- When the unfolded tail passes half the model window (up to 128k tokens)
+  or 480 rows, a background fold targets 75% of that token threshold and
+  320 rows. The tail always starts at a user
   message and keeps at least the newest 4 user messages, whatever their size.
   Only archived rows fold; the fold reads their archived text and dates.
 - One model call per fold (`context_summarizer_model`, else the assistant's
@@ -557,15 +490,15 @@ Folding:
   (dates and the user's quotes kept, superseded notes dropped); if that fails,
   the oldest notes are dropped to fit (the archive still has them).
 - A turn whose own request overflows the window mid-run (auto compaction)
-  folds with the same strategy in memory only: the notes replace that run's
-  transcript for the rest of the run and nothing is persisted; the background
-  fold after it is the durable one.
+  keeps whole recent exchanges within a third of the window (up to 48k).
+  The current assistant prompt, allowed schemas and recent server outcomes
+  survive the handoff. A separate background fold maintains durable notes.
 
 Rolling window (kind `assistant` only): when a completed turn leaves more
 than 600 rows in the thread's `messages` blob (`MSG_MAX` is 2000),
-`finish_run` trims the oldest down to 400. The cut lands on a user row and
-never passes `through_id`, so only archived, folded rows leave and the active
-turn never does; a failed, stopped or interrupted turn never trims (its resume
+finish_run trims the oldest down toward 400. If folding falls behind,
+bounded notes are rebuilt from the archive before trimming. A cut is on a
+user boundary; a failed, stopped or interrupted turn never trims (its resume
 checks the history prefix). The run's history cutoffs shift by the cut before
 `chat_history.finalize` writes the retained envelope, so its anchors and
 boundaries name the trimmed rows, and the thread event carries a watermark so

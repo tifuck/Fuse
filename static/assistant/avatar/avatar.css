@@ -1,3 +1,4 @@
+
 /* Assistant avatar motion. render.js tags each svg with
    .av .av-<style> .st-<state> .mo-<motion>; everything moves through
    --av-a (amplitude) and --av-t (time scale). */
@@ -24,6 +25,13 @@
 .av.st-sleeping .z2{animation-delay:1s}
 
 /* per style */
+.av-story.st-idle .eyes{transform-box:fill-box;transform-origin:center;animation:av-wink calc(5.4s*var(--av-t)) ease-in-out infinite}
+.av-story.st-idle .tuft{transform-origin:60px 54px;animation:av-listen calc(5.4s*var(--av-t)) ease-in-out infinite}
+.av-story.st-working .pose{animation:av-nod calc(1.2s*var(--av-t)) ease-in-out infinite}
+.av-story.st-done .pose{animation-iteration-count:2}
+@keyframes av-wink{0%,78%,84%,100%{transform:scaleY(1)}81%{transform:scaleY(.08)}}
+@keyframes av-listen{0%,82%,95%,100%{transform:none}88%{transform:rotate(calc(4deg*var(--av-a)))}}
+@keyframes av-nod{0%,100%{transform:none}50%{transform:rotate(calc(2deg*var(--av-a))) scaleY(calc(1 - .04*var(--av-a)))}}
 .av-dot.st-thinking .dt,.av-dot.st-working .dt{animation:av-tw calc(1.6s*var(--av-t)) ease-in-out infinite}
 .av-dot .d1{animation-delay:.4s!important}.av-dot .d2{animation-delay:.8s!important}.av-dot .d3{animation-delay:1.2s!important}
 .av-cube.st-working .pose{animation:av-hops calc(.9s*var(--av-t)) steps(3,jump-none) infinite}

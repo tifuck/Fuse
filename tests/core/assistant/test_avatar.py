@@ -46,6 +46,16 @@ def test_default_avatar_and_name_are_deterministic_per_user(catalog):
     assert len({av.random_name(uid) for uid in range(40)}) > 1
 
 
+def test_storybook_starts_in_species_colours_without_changing_legacy_defaults(catalog, monkeypatch):
+    monkeypatch.setitem(catalog, "styles", [*catalog["styles"], "story"])
+    monkeypatch.setitem(catalog, "palettes", [*catalog["palettes"], "natural"])
+    monkeypatch.setitem(catalog["favorites"], "styles", ["story"])
+    new = av.default_for(42)
+    assert (new["style"], new["palette"]) == ("story", "natural")
+    assert av.normalize(new) == new
+    assert av.normalize({})["style"] == "dot"
+
+
 def test_stored_spec_is_compact_json():
     text = av.encode(av.normalize({"palette": "custom", "body": "#000000", "accent": "#ffffff"}))
     assert " " not in text and len(text) <= av.SPEC_MAX
