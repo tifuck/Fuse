@@ -338,6 +338,29 @@ class LineBatcher:
         self._emit()
 
 
+# A terminal monitor keeps its stderr tail beside the label, never in stdout
+# or the execution error. Stored labels are always one line, so the first
+# separator is unambiguous even for legacy rows and arbitrary stderr.
+_STDERR_SEPARATOR = "\n[fuse-monitor-stderr:v1]\n"
+
+
+def split_description(value) -> tuple[str, str]:
+    label, _, err = str(value or "").partition(_STDERR_SEPARATOR)
+    return label, err[-ERR_TAIL_CHARS:]
+
+
+def stored_description(rec: dict) -> str:
+    label = str(rec.get("description") or "")
+    if rec.get("kind") == "monitor" and rec.get("err"):
+        err = rec["err"][-ERR_TAIL_CHARS:].encode("utf-8", "replace").decode("utf-8")
+        return label + _STDERR_SEPARATOR + err
+    return label
+
+
+def stderr_tail(rec: dict) -> str:
+    return str(rec.get("err") or "")[-ERR_TAIL_CHARS:] or split_description(rec.get("description"))[1]
+
+
 def _description_line(rec: dict) -> list[str]:
     from .command_jobs import clean_description
 
@@ -388,7 +411,7 @@ def result_envelope(rec: dict) -> str:
         lines.append(f"duration_ms: {rec.get('duration_ms')}")
     if rec.get("error"):
         lines.append(f"error: {str(rec['error'])[:200]}")
-    err = str(rec.get("err") or "").strip()
+    err = stderr_tail(rec).strip()
     if err:
         lines.append("stderr: retained (not used as events)")
     out = str(rec.get("out") or "")

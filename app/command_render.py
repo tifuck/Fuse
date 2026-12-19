@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+from . import monitor
+
 
 # Model-visible body of a finished command: head + tail, under the runtime's
 # per-result clip (chat_runtime.TOOL_RESULT_CHARS).
@@ -46,7 +48,7 @@ def output_fields(rec: dict) -> dict:
     total = max(len(output), int(rec.get("out_chars") or 0))
     truncated = total > len(output)
     mode = "partial" if not known else ("tail" if truncated else "full")
-    return {
+    fields = {
         "output": output,
         "output_chars": total,
         "output_chars_exact": bool(known),
@@ -55,6 +57,9 @@ def output_fields(rec: dict) -> dict:
         "output_mode": mode,
         "output_start": total - len(output) if known else None,
     }
+    if _is_monitor(rec) and monitor.stderr_tail(rec):
+        fields["summary"] = f"{int(rec.get('event_count') or 0)} events · stderr retained"
+    return fields
 
 
 def _identity_fields(rec: dict) -> dict:
@@ -73,16 +78,13 @@ def _monitor_trace_fields(rec: dict) -> dict:
     source = str(rec.get("source") or ("ws" if rec.get("url") else "command"))
     url = str(rec.get("url") or "")[:2000]
     pattern = str(rec.get("pattern") or "")[:200]
-    extra = {
+    return {
         "source": source,
         "event_count": int(rec.get("event_count") or 0),
         "url": url,
         "pattern": pattern,
         "max_events": int(rec.get("max_events") or 1),
     }
-    if rec.get("err"):
-        extra["summary"] = f"{extra['event_count']} events · stderr retained"
-    return extra
 
 
 def _model_body(rec: dict, out: str) -> str:
@@ -156,7 +158,7 @@ def render(rec: dict, *, tool: str = "run_terminal_command", host_label: bool = 
             if rec.get("url"):
                 meta.append(f"url: {str(rec.get('url') or '')[:200]}")
         body = _model_body(rec, out)
-        err = str(rec.get("err") or "").strip()
+        err = monitor.stderr_tail(rec).strip()
         if _is_monitor(rec) and err:
             body = body + "\n\n[stderr]\n" + err[-800:]
         text = f"{head}{chr(10).join(meta)}\n\n{body}"
@@ -199,7 +201,7 @@ def render(rec: dict, *, tool: str = "run_terminal_command", host_label: bool = 
     text = f"{head}{chr(10).join(lines)}"
     if tail:
         text += f"\n\nrecent output:\n{tail}"
-    err = str(rec.get("err") or "").strip()
+    err = monitor.stderr_tail(rec).strip()
     if _is_monitor(rec) and err:
         text += f"\n\n[stderr]\n{err[-800:]}"
     if status == "cancelling":

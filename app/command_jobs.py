@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import db
+from . import db, monitor as monitor_mod
 from .async_work import durable_call
 
 logger = logging.getLogger(__name__)
@@ -138,10 +138,11 @@ def recover() -> None:
 def _prune() -> None:
     if len(_live) < JOB_CAP:
         return
-    # An unsaved terminal record is the only copy of the result: keep it.
-    done = [k for k, v in _live.items() if v.get("status") in TERMINAL and not v.get("unpersisted")]
+    # Keep the only copy of an unsaved result and the delivery barrier a join needs.
+    done = [k for k, v in _live.items() if v.get("status") in TERMINAL and not v.get("unpersisted")
+            and (v.get("future") is None or v["future"].done())]
     # Pending event envelopes, unlike results, live only in memory. Evict them last.
-    done.sort(key=lambda k: bool(_live[k].get("pending_events")))
+    done.sort(key=lambda k: bool(_live[k].get("pending_events") or _live[k].get("queued_events")))
     for key in done[: max(1, len(_live) - JOB_CAP + 1)]:
         _live.pop(key, None)
 
@@ -170,8 +171,6 @@ def _append_out(rec: dict, text: str) -> None:
 def _append_err(rec: dict, text: str) -> None:
     if not text:
         return
-    from . import monitor as monitor_mod
-
     buf = (rec.get("err") or "") + text
     rec["err"] = buf if len(buf) <= monitor_mod.ERR_TAIL_CHARS else buf[-monitor_mod.ERR_TAIL_CHARS:]
 
@@ -246,7 +245,8 @@ def _admit(kind: str, host_id: int, source: str, user_id: int) -> None:
 
 def clean_description(value) -> str:
     """The model's short label for a command: shown to the user, never run."""
-    text = " ".join(str(value or "").split())
+    label, _ = monitor_mod.split_description(value)
+    text = " ".join(label.split())
     return "".join(ch for ch in text if ch.isprintable())[:200]
 
 
@@ -373,8 +373,6 @@ def _set_monitor_notify(job_id: str) -> None:
 def _normalize_launch(
     *, kind: str, url: str, command: str, background: bool, max_events: int,
 ) -> tuple[str, str, bool, int]:
-    from . import monitor as monitor_mod
-
     # "code": a run_code that moved to the background (app/code_mode.py).
     kind = str(kind or "") if str(kind or "") in ("monitor", "code") else "command"
     if kind == "monitor":
@@ -529,8 +527,6 @@ def _persist_monitor_count(rec: dict) -> None:
 
 
 def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
-    from . import monitor as monitor_mod
-
     if rec.get("status") in TERMINAL or rec.get("status") == "cancelling":
         return
     cap = int(rec.get("max_events") or monitor_mod.DEFAULT_MAX_EVENTS)
@@ -573,8 +569,6 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
 
 
 def _wrap_monitor_sink(rec: dict, sink):
-    from . import monitor as monitor_mod
-
     rec["_pattern"] = monitor_mod.compile_pattern(rec.get("pattern") or "")
     batcher = monitor_mod.LineBatcher(rec, lambda lines, overflow=0: _on_monitor_batch(rec, lines, overflow))
     rec["batcher"] = batcher
@@ -680,14 +674,14 @@ async def _supervise(rec: dict, runner) -> None:
             if batcher is not None:
                 batcher.feed(combined)
                 await batcher.close()
+        # An automatic stop ends the watch, not necessarily the remote command.
+        if rec.get("_firehose") or rec.get("_max_events_hit"):
+            rec["termination_confirmed"] = code is not None and code >= 0
         if rec.get("_firehose"):
-            rec["termination_confirmed"] = True
             await finish(status="cancelled", exit_code=None, error=str(rec.get("error") or "monitor auto-stopped: too many events"))
             return
         if rec.get("_max_events_hit"):
-            rec["termination_confirmed"] = True
-            # The watch was cut, not the command finished: only a real exit is reported.
-            await finish(status="completed", exit_code=code if code is not None and code >= 0 else None,
+            await finish(status="completed", exit_code=code if rec["termination_confirmed"] else None,
                          error=str(rec.get("error") or ""))
             return
         if _is_monitor(rec) and rec.get("source") == "ws":
@@ -715,10 +709,8 @@ async def _supervise(rec: dict, runner) -> None:
         rec["output_incomplete"] = True
         error = str(rec.get("error") or "")
         if rec.get("_firehose"):
-            rec["termination_confirmed"] = True
             await finish(status="cancelled", exit_code=None, error=error or "monitor auto-stopped: too many events")
         elif rec.get("_max_events_hit"):
-            rec["termination_confirmed"] = True
             await finish(status="completed", exit_code=None, error=error)
         else:
             await finish(status="cancelled", exit_code=None,
@@ -792,7 +784,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
             conn.execute(
                 "UPDATE command_jobs SET status=?, exit_code=?, error=?, `out`=?, out_bytes=?,"
                 " duration_ms=?, finished_at=?, out_chars=?, output_incomplete=?, termination_confirmed=?,"
-                " event_count=?, max_events=?, background=?"
+                " event_count=?, max_events=?, background=?, description=?"
                 " WHERE id=? AND status IN ('running','cancelling','cancelled')",
                 (
                     status,
@@ -808,6 +800,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
                     int(rec.get("event_count") or 0),
                     int(rec.get("max_events") or 1),
                     int(bool(rec.get("background"))),
+                    monitor_mod.stored_description(rec),
                     rec["id"],
                 ),
             )
@@ -905,18 +898,6 @@ def _child_run_state(run_id) -> str | None:
     return "active" if row["status"] in ("queued", "running") else "finished"
 
 
-def _child_run_ids(run_ids) -> set[str]:
-    """The run ids among run_ids that _child_run_state calls a subagent's."""
-    ids = sorted({str(run_id) for run_id in run_ids if run_id})
-    if not ids:
-        return set()
-    return {str(row["id"]) for row in db.fetchall(
-        f"SELECT id FROM chat_runs WHERE id IN ({','.join('?' for _ in ids)})"
-        " AND parent_run_id IS NOT NULL AND parent_run_id<>''",
-        tuple(ids),
-    )}
-
-
 # A lock wait or deadlock on the parent's row is transient: retry before
 # treating the result as one its run cannot take.
 QUEUE_RETRY_DELAYS = (0.5, 2.0)
@@ -977,29 +958,43 @@ async def _deliver(rec: dict) -> None:
             logger.exception("Schedule command wake failed for job %s", rec["id"])
 
 
-async def _deliver_monitor_event(rec: dict, envelope: str, seq: int) -> None:
-    """Running-state, multi-fire delivery: each batched stdout event can wake the model.
+# The writer runs on the loop; a receipt prunes events on a worker thread.
+_events_lock = threading.Lock()
 
-    Live parent: stash on pending_child_results. Idle parent: keep the envelope
-    on the job until a wake turn embeds it. Never both — that would duplicate.
+
+def _keep_event(rec: dict, key: str, event: dict) -> None:
+    pending = rec.setdefault(key, [])
+    pending.append(event)
+    if len(pending) > monitor_mod.MAX_PENDING_EVENTS:
+        rec[key] = pending[-monitor_mod.MAX_PENDING_EVENTS:]
+
+
+async def _deliver_monitor_event(rec: dict, envelope: str, seq: int) -> None:
+    """Keep a live parent's queued batches in reserve until transcript receipt.
+
+    A reply can finish without another inbox drain. Only then may a wake take
+    those batches, ahead of the watch's terminal result.
     """
     if rec.get("status") in TERMINAL:
         return
-    from . import monitor as monitor_mod
-
     run_id = rec.get("run_id")
-    queued = False
+    event = {"seq": int(seq), "envelope": envelope}
     if run_id:
-        queued = await _queue_result(rec, envelope, monitor_mod.event_receipt_id(rec["id"], seq))
-    if queued:
-        return
-    if await asyncio.to_thread(_child_run_state, run_id) is not None:
-        # A finished subagent's watch has no reader; never wake the main agent.
-        return
-    pending = rec.setdefault("pending_events", [])
-    pending.append({"seq": int(seq), "envelope": envelope})
-    if len(pending) > monitor_mod.MAX_PENDING_EVENTS:
-        rec["pending_events"] = pending[-monitor_mod.MAX_PENDING_EVENTS:]
+        # Reserve before publishing: both a receipt and the parent's final
+        # wake can race the return from the queue write.
+        with _events_lock:
+            _keep_event(rec, "queued_events", event)
+        if await _queue_result(rec, envelope, monitor_mod.event_receipt_id(rec["id"], seq)):
+            return
+        child = await asyncio.to_thread(_child_run_state, run_id)
+    with _events_lock:
+        if run_id:
+            if event not in rec["queued_events"]:
+                return  # already receipted
+            rec["queued_events"].remove(event)
+            if child is not None:
+                return  # never wake the main agent for a subagent's watch
+        _keep_event(rec, "pending_events", event)
     thread_id = rec.get("thread_id")
     if thread_id:
         try:
@@ -1016,16 +1011,14 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
     early, a rolled-back receipt would drop events no wake ever delivers.
     scope (user_id, thread_id) limits it to that thread's jobs: receipt ids
     from a transcript must never acknowledge another user's job."""
-    from . import monitor as monitor_mod
-
     jobs: list[str] = []
-    events: dict[str, int] = {}
+    events: dict[str, set[int]] = {}
     for raw in ids or []:
         ident = str(raw or "")
         parsed = monitor_mod.parse_event_receipt(ident)
         if parsed:
             job_id, seq = parsed
-            events[job_id] = max(events.get(job_id, 0), seq)
+            events.setdefault(job_id, set()).add(seq)
         elif ident:
             jobs.append(ident)
     where, args = ("", ()) if scope is None else (" AND user_id=? AND thread_id=?", tuple(scope))
@@ -1033,24 +1026,26 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
         conn.executemany(
             "UPDATE command_jobs SET delivered=1 WHERE id=?" + where, [(i, *args) for i in jobs]
         )
-    for job_id, seq in events.items():
+    for job_id, sequences in events.items():
+        seq = max(sequences)
         conn.execute(
             "UPDATE command_jobs SET delivered_event_seq=? WHERE id=? AND delivered_event_seq<?" + where,
             (int(seq), job_id, int(seq), *args),
         )
 
     def settle():
-        for job_id, seq in events.items():
+        for job_id, sequences in events.items():
             rec = _live.get(job_id)
             if rec is None:
                 continue
             if scope is not None and (rec.get("user_id"), rec.get("thread_id")) != scope:
                 continue
-            rec["delivered_event_seq"] = max(int(rec.get("delivered_event_seq") or 0), int(seq))
-            rec["pending_events"] = [
-                item for item in rec.get("pending_events") or []
-                if not (isinstance(item, dict) and int(item.get("seq") or 0) <= seq)
-            ]
+            with _events_lock:
+                rec["delivered_event_seq"] = max(int(rec.get("delivered_event_seq") or 0), max(sequences))
+                # A wake can fit a later, shorter batch but not an earlier one.
+                for key in ("queued_events", "pending_events"):
+                    if rec.get(key):
+                        rec[key] = [item for item in rec[key] if item["seq"] not in sequences]
 
     return settle
 
@@ -1080,8 +1075,6 @@ def mark_delivered(ids: list[str], conn=None, *, user_id: int, thread_id: int) -
 
 def notification(rec: dict) -> str:
     if _is_monitor(rec):
-        from . import monitor as monitor_mod
-
         return monitor_mod.result_envelope(rec)
     status = str(rec.get("status") or "")
     lines = [f'<command_result id="{rec["id"]}" state="{status}">']
@@ -1123,6 +1116,27 @@ def cancel_orphans() -> None:
             _kill_from_anywhere(rec)
 
 
+def _pending_monitor_events(user_id=None, thread_id=None):
+    """Snapshot the wakeable batches. Queued batches belong to the live run first."""
+    live = [rec for rec in list(_live.values())
+            if rec.get("thread_id") and _is_monitor(rec) and (rec.get("pending_events") or rec.get("queued_events"))
+            and (user_id is None or (rec.get("user_id"), rec.get("thread_id")) == (user_id, thread_id))]
+    ids = sorted({str(rec["run_id"]) for rec in live if rec.get("run_id")})
+    owners = {row["id"]: row for row in db.fetchall(
+        f"SELECT id,parent_run_id,status FROM chat_runs WHERE id IN ({','.join('?' for _ in ids)})", tuple(ids),
+    )} if ids else {}
+    for rec in live:
+        owner = owners.get(rec.get("run_id"))
+        if owner and owner["parent_run_id"]:
+            continue
+        with _events_lock:
+            pending = list(rec.get("pending_events") or [])
+            if owner and owner["status"] not in ("queued", "running"):
+                pending.extend(rec.get("queued_events") or [])
+        if pending:
+            yield rec, sorted(pending, key=lambda item: item["seq"])
+
+
 def pending_wake_threads() -> list[dict]:
     """Lightweight discovery for command-only capacity-deferred wakes."""
     ensure_schema()
@@ -1131,15 +1145,8 @@ def pending_wake_threads() -> list[dict]:
         " AND delivered=0 AND status IN ('completed','timed_out','cancelled','interrupted','lost')"
         " AND NOT EXISTS (SELECT 1 FROM chat_runs r WHERE r.id=command_jobs.run_id AND r.parent_run_id IS NOT NULL)"
     )}
-    live = [rec for rec in list(_live.values())
-            if rec.get("thread_id") and _is_monitor(rec) and rec.get("pending_events")]
-    children = _child_run_ids(rec.get("run_id") for rec in live)
-    for rec in live:
-        if rec.get("run_id") and str(rec["run_id"]) in children:
-            continue
-        acked = int(rec.get("delivered_event_seq") or 0)
-        if any(not isinstance(item, dict) or int(item.get("seq") or 0) > acked for item in rec.get("pending_events") or []):
-            threads.add((rec["user_id"], rec["thread_id"]))
+    for rec, _ in _pending_monitor_events():
+        threads.add((rec["user_id"], rec["thread_id"]))
     return [{"user_id": uid, "thread_id": tid, "resumed_at": ""} for uid, tid in threads]
 
 
@@ -1163,31 +1170,11 @@ def pending_envelopes(user_id: int, thread_id: int) -> list[dict]:
             monitors.append(item)
         else:
             commands.append(item)
-    # A copy: this runs in worker threads (wake, inbox drain) and reads the
-    # database, while the loop adds and prunes jobs.
-    live = [rec for rec in list(_live.values())
-            if rec.get("user_id") == int(user_id) and rec.get("thread_id") == int(thread_id)
-            and _is_monitor(rec) and rec.get("pending_events")]
-    children = _child_run_ids(rec.get("run_id") for rec in live)
-    for rec in live:
-        if rec.get("run_id") and str(rec["run_id"]) in children:
-            continue
-        acked = int(rec.get("delivered_event_seq") or 0)
-        pending = list(rec.get("pending_events") or [])
+    for rec, pending in _pending_monitor_events(int(user_id), int(thread_id)):
         for item in pending:
-            if isinstance(item, dict):
-                seq = int(item.get("seq") or 0)
-                envelope = str(item.get("envelope") or "")
-            else:
-                envelope = str(item)
-                seq = 0
-            if not envelope or seq <= acked:
-                continue
-            from . import monitor as monitor_mod
-
             events.append({
-                "id": monitor_mod.event_receipt_id(rec["id"], seq),
-                "envelope": envelope,
+                "id": monitor_mod.event_receipt_id(rec["id"], item["seq"]),
+                "envelope": item["envelope"],
                 "result": render(rec, tool="monitor")[1],
             })
     # A fast watch can finish before its first wake. Its matches must precede
@@ -1321,8 +1308,12 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
                 asyncio.shield(fut), wait_for, run_id, ignore={str(rec["id"])}
             )
     if rec.get("status") in TERMINAL:
-        # An explicit join is a delivery; suppress the automatic notification.
+        # A join can find a terminal record while its write or notification is
+        # still in flight. Don't drop an empty queue just before delivery.
         if rec.get("notify"):
+            fut = rec.get("future")
+            if fut is not None and not fut.done():
+                await asyncio.shield(fut)
             await asyncio.to_thread(_acknowledge, rec)
         return render(rec, tool="get_command_output")
     text, trace = render(rec, tool="get_command_output")
@@ -1517,7 +1508,10 @@ def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dic
     rec = _get(job_id, user_id)
     if rec is None or rec.get("thread_id") != thread_id or not rec.get("background"):
         return None
-    if rec.get("status") not in TERMINAL and rec.get("status") != "cancelling":
+    if rec.get("status") in TERMINAL:
+        # The dashboard returns only the status, not a receipt for the result.
+        return render(rec, tool="kill_command")
+    if rec.get("status") != "cancelling":
         rec["user_cancelled"] = True
         mark_notified(rec)
     return kill(job_id, user_id)
