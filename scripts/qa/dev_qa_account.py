@@ -924,6 +924,9 @@ def code_thread() -> list[dict]:
         tool("search_replace", parent=run["id"], path=f"{PROJECT}/services/a.json", preview=RETRY_DIFF, lines_added=1, lines_removed=1),
         tool("run_terminal_command", parent=run["id"], command="make check", description="Run the checks", cwd=PROJECT,
              exit_code=0, execution_duration_ms=900, output="lint ok\nunit ok"),
+        tool("spawn_subagent", parent=run["id"], description="Review the lowered retries", preview="Review the lowered retries",
+             child_id="qa-code-review", model="qa/fixture-small", agent_tool_uses=4, agent_tokens=9100, agent_work_ms=31000,
+             summary="The lowered retries look safe: every caller already handles a failed call."),
     ]
     bulk = tool("run_code", description="Count TODOs in every module", duration_ms=3100,
                 output='17\n[Fuse: 41 calls: glob×1, read_file×40]',

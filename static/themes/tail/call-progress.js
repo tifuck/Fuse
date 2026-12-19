@@ -438,12 +438,11 @@ function ccAgentsGroupHtml(agents, live) {
     const items = rows.map((row) => {
       const { trace } = row;
       const description = deps.ccFlat(deps.agentSubject(trace) || trace.description || "");
-      const meta = row.refused ? "" : [trace.resumed ? "resumed" : "", ccSpawnModel(trace)].filter(Boolean).join(" · ");
-      const result = row.refused ? "could not start" : "";
+      const result = row.refused ? "could not start" : deps.escapeHtml([trace.resumed ? "resumed" : "", ccSpawnModel(trace)].filter(Boolean).join(" · "));
       return (
         `<li class="chat-console-agent${row.refused ? " is-error" : ""}"${trace.child_id ? ` data-open-agent="${deps.escapeHtml(trace.child_id)}" role="button" tabindex="0" title="Open subagent"` : row.refused ? ` title="${deps.escapeHtml(deps.ccFlat(trace.error || trace.summary))}"` : ""}>` +
         `<div class="tail-agent-row"><span class="tail-note-call"><span class="tail-note-verb">${deps.escapeHtml(row.type.toLowerCase())}</span>` +
-        `<span class="tail-note-subject">${deps.escapeHtml(description || row.type)}</span>${meta ? `<span class="tail-note-meta">${deps.escapeHtml(meta)}</span>` : ""}</span>` +
+        `<span class="tail-note-subject">${deps.escapeHtml(description || row.type)}</span></span>` +
         (result ? `<span class="tail-note-leader" aria-hidden="true"></span><span class="tail-note-result">${result}</span>` : "") + `</div></li>`
       );
     }).join("");
@@ -503,5 +502,5 @@ const CC_CALL_NAMES = {
 
 const CC_TURN_VERBS = ["Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked"];
 
-  return { ccCallClockHtml, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, ccCleanBackgroundEnd, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
+  return { ccCallClockHtml, ccSpawnLine, ccSpawnModel, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, ccCleanBackgroundEnd, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
 }

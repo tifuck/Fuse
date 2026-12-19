@@ -194,6 +194,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 @media (max-width: 600px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
+  /* The task keeps the room; the model gives way first, and a failure's
+     reason opens from its row instead. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) { grid-template-columns: auto minmax(min(20ch, 50vw), max-content) minmax(0, max-content) minmax(auto, 1fr) auto; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason { display: none; }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {

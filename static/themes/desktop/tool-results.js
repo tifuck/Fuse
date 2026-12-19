@@ -474,11 +474,7 @@ function consoleResultLine(trace, presentation) {
       const already = preview.match(/^already (\w+)/);
       return already ? `Already ${already[1]} · nothing to stop` : "Subagent stopped";
     }
-    if (name === "spawn_subagent") {
-      const took = consoleDurationLabel(trace);
-      if (took) return `finished · ${took}`;
-      return preview && preview !== "still running" ? deps.shortToolText(preview, 100) : "finished";
-    }
+    if (name === "spawn_subagent") return deps.ccSpawnLine(trace).replace(/^./, (c) => c.toLowerCase());
     // A loaded skill reads as what it is for: its description, else the
     // body's first line of prose. The whole body opens below.
     if (name === "load_skill") return "";
