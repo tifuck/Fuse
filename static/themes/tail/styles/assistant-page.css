@@ -9,17 +9,13 @@ html.is-assistant-root[data-chat-view="tail"] {
   --a-r-pill: 6px;
   --a-fs: 13px;
   --a-ctl: 28px;
-  --a-hero-av: 56px;
   --a-shadow: none;
   @media (pointer: coarse) { --a-ctl: 44px; }
 
   & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
-  & .as-who-t b { font-weight: 600; }
   & .as-back { font-size: 12px; }
 
-  & .as-board-in { margin: 0; }
-  & .as-board { padding-top: 22px; }
-  & .as-greet { font-size: 20px; letter-spacing: 0; }
+  & .as-greet { font-size: clamp(22px, 4vw, 28px); letter-spacing: -0.025em; }
   & .as-since { font-size: 12px; }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
   & .as-md a.as-link, & .as-btext a { background: none; color: var(--a-accent); text-decoration: none; }
@@ -44,7 +40,7 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as-ct.is-big { font-size: 14px; }
   & .as-cd, & .as-answer { font-size: 12.5px; }
   & .as-act { padding: 0 10px; font-size: 12.5px; }
-  & .as-act:not(.is-pri) { background: transparent; }
+  & .as-act:not(.is-pri, .as-latest) { background: transparent; }
 
   & .as-dr-t small { font-size: 12px; }
   & .as-dr-t b { font-size: 12.5px; }

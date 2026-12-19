@@ -115,6 +115,18 @@ function ccAgentProgressHtml(trace) {
       (hidden > 0 ? `<div class="chat-console-more">… +${hidden} ${hidden === 1 ? "tool use" : "tool uses"}</div>` : "") + `</div>`;
   }
 
+// What a spawn says on its row: started or resumed, and on which provider
+// and model. How the child is doing shows in the agents strip, not here.
+function ccSpawnModel(trace) {
+    const model = deps.agentModelParts(trace);
+    return model ? [model.provider, model.name].filter(Boolean).join(" · ") : "";
+  }
+
+function ccSpawnLine(trace) {
+    const model = ccSpawnModel(trace);
+    return `${trace.resumed ? "Resumed" : "Spawned"}${model ? ` on ${model}` : ""}`;
+  }
+
 function ccAgentType(trace) {
     const type = String((trace && trace.subagent_type) || "").trim();
     if (!type || type === "general-purpose") return "Agent";
@@ -155,18 +167,9 @@ function consoleOnlyFold(trace, presentation, verbose) {
       return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, full: "" };
     }
     if (name === "spawn_subagent") {
-      const background = deps.toolBackground(trace);
-      if (running) {
-        if (background) return { status: "Backgrounded agent", preview: "", full: "" };
-        const progress = ccAgentProgressHtml(trace);
-        return progress ? { status: "", preview: progress, full: "" } : { status: "Initializing…", preview: "", full: "" };
-      }
-      if (failed) {
-        const fold = deps.ccErrorFold(String(trace.error || trace.summary || "Subagent failed").split("\n"));
-        const progress = ccAgentProgressHtml(trace);
-        return { ...fold, preview: progress + fold.preview };
-      }
-      return { status: ccAgentDoneText(trace), preview: "", full: "" };
+      // Failed here means refused: no child exists (rowPresentation).
+      if (failed) return deps.ccErrorFold(String(trace.error || trace.summary || "Subagent failed").split("\n"));
+      return { status: ccSpawnLine(trace), preview: "", full: "" };
     }
     if (name === "run_terminal_command") {
       if (deps.toolBackground(trace)) {
@@ -575,5 +578,5 @@ const CC_CALL_NAMES = {
     read_transcript: "Transcript",
   };
 
-  return { ccCallClockHtml, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
+  return { ccCallClockHtml, ccSpawnLine, ccSpawnModel, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
 }

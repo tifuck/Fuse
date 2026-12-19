@@ -1,3 +1,5 @@
+@import url("../../../assistant/app/voice.css");
+
 /* Dictation: the live row on top of the composer. One layout at every
    width: Cancel at its left edge, Done at its right, and between them,
    centred, a recording dot in the theme's accent, a fine voice meter and the
@@ -116,7 +118,7 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn:hover {
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn.is-done { background: color-mix(in srgb, var(--dk-text) 10%, transparent); color: var(--dk-text); }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn.is-done:hover { background: color-mix(in srgb, var(--dk-text) 16%, transparent); }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 1px; }
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation.is-finishing .dictation-btn { pointer-events: none; opacity: 0.35; }
+html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation.is-finishing .dictation-btn.is-done { pointer-events: none; opacity: 0.35; }
 
 @keyframes dictation-in-desktop {
   from { opacity: 0; transform: translateY(4px); }
@@ -127,16 +129,6 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation.is-finishin
 @keyframes dictation-wait-desktop {
   0%, 100% { transform: scaleY(0.12); }
   50% { transform: scaleY(0.38); }
-}
-
-/* A phone: the same row, keys a little taller for thumbs and no keycaps. */
-@media (max-width: 800px) {
-  html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation { font-size: 0.875rem; animation-name: dictation-up-desktop; }
-  html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn { height: 34px; padding: 0 12px; touch-action: manipulation; }
-  html[data-chat-view="desktop"] .chat[data-view="desktop"] .dictation-btn kbd { display: none; }
-}
-@keyframes dictation-up-desktop {
-  from { opacity: 0; transform: translateY(8px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

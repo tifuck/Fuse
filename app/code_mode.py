@@ -695,7 +695,7 @@ def _value(name: str, text: str, trace: dict):
 _NOT_HERE = frozenset({
     "require", "module", "exports", "process", "Buffer", "__dirname", "__filename", "fs", "path", "os",
     "child_process", "fetch", "setTimeout", "setInterval", "monitor", "get_command_output", "kill_command",
-    "todo_write", "scratch", "load_skill", "search_tools", "propose_skill", "propose_task", "search_models", "list_subagents",
+    "todo_write", "load_skill", "search_tools", "propose_skill", "propose_task", "search_models", "list_subagents",
     "kill_subagent", "create_artifact", "update_artifact", "read_artifact", "edit_artifact", "remember", "recall",
     "forget", "run_code",
 })
@@ -738,6 +738,12 @@ def _schema(name: str) -> dict:
 
         found = SCHEMAS.get(name)
     return found or {}
+
+
+def spawn_size_hint() -> str:
+    from .agent_catalog import SPAWN_PROMPT_HINT
+
+    return f"spawn_subagent accepts at most {ARG_CHARS:,} JSON argument characters. {SPAWN_PROMPT_HINT}"
 
 
 def _bad_args(name: str, args: dict) -> str:
@@ -1336,6 +1342,7 @@ class _Run:
         self.t0 = time.monotonic()
         # The agent is code-only: what it is told when the kernel dies under it (_instead).
         self.only = only
+        self.assistant = False
         kernel.count += 1
         self.n = kernel.count
         kernel.runs[self.n] = self
@@ -1407,6 +1414,23 @@ class _Run:
             self.settle({"ok": False, "error": f"the code made over {2 * MAX_CALLS} tool calls, most of them refused."})
             tool_stats.note("run_code", "runaway", **self.ctx)
             self.k.kill("its code made too many tool calls")
+        elif self.assistant:
+            # Check the raw bridge before any helper, including read_result or a probe.
+            if name != "workspace":
+                self.done.append({"name": "workspace", "status": "error", "subject": "unavailable helper"})
+                self.refuse(n, 'Assistant calls only workspace("operation", {...}). Delegate work to a chat.')
+            elif self.started >= 16 or self.received >= RESULT_BUDGET:
+                self.refuse(n, "Workspace batch full. Return your results; start another snippet for remaining reads.")
+            else:
+                try:
+                    args = json.loads(raw) if len(raw) <= 32000 and not msg.get("oversized") else None
+                except (ValueError, RecursionError):
+                    args = None
+                if not isinstance(args, dict):
+                    self.refuse(n, "workspace needs an operation name and a small object (32,000 characters max).")
+                    return
+                self.started += 1
+                self._spawn(self._answer(n, name, args, [], [], self.call, False), "workspace")
         elif probe and not raw:
             self.refuse(n, "exists() takes a path: file(path).exists().", "bad_args", "exists", "takes a path")
         elif name == "read_result":
@@ -1442,8 +1466,9 @@ class _Run:
                 # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
                 self.nothrow.add(n)
             if oversized:
-                self.refuse(n, f"{name}'s arguments are over {ARG_CHARS} characters; split the work (for example, "
-                               "write the file in parts).", "args_too_big", name, host=host)
+                message = ("Nothing sent. " + spawn_size_hint() if name == "spawn_subagent" else
+                           f"{name}'s arguments are over {ARG_CHARS} characters; split the work (for example, write the file in parts).")
+                self.refuse(n, message, "args_too_big", name, host=host)
             elif not isinstance(call_args, dict):
                 self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
                             name, host=host)
@@ -1601,7 +1626,7 @@ def _unfenced(code: str) -> str | None:
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
               background: Background | None = None, shells: dict | None = None,
               detach_s: float | None = None, bound: str = "", only: bool = False, model: str = "",
-              stats: dict | None = None) -> tuple[str, dict]:
+              stats: dict | None = None, assistant: bool = False) -> tuple[str, dict]:
     """One run_code call. call(name, args) -> (text, trace) runs a nested tool
     call as a job of this round and returns its finished result; paused() is
     true while a permission prompt waits, which stops the deadline's clock;
@@ -1657,6 +1682,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
             "it defines are not kept for your next run_code.]")]))
     one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only, model=model,
                stats=stats)
+    one.assistant = assistant
     one.fenced = fenced_code
     one.restart = _ended_kind(lost[0]) if lost else ""
     wait = _timeout_ms(args.get("timeout")) / 1000
@@ -1679,7 +1705,8 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         # Its calls go to the background from the first; the run moves there once its code parsed.
         own = one.call, one.paused
         _lane(one, background)
-    one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells})
+    one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells,
+                **({"assistant": True} if one.assistant else {})})
     aborted = asyncio.ensure_future(one.abort.wait())
     left = 0 if start_there else timeout_s
     try:
@@ -1729,6 +1756,9 @@ async def _settled(one: _Run, code: str, rec: dict, note: str) -> tuple[str, dic
         raise one.crashed[0]
     stopped = await one.wind_down()
     outcome, kind = one.outcome.result()
+    if one.assistant and (stopped or one.messages != len(one.done)):
+        outcome = {"ok": False, "error": "Unfinished or refused workspace call. Await every operation before returning."}
+        kind = "invalid_arguments"
     return _result(code, rec, outcome, kind, one, stopped, note)
 
 
@@ -1925,7 +1955,10 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                         "or `return …` next time.]\n" + value)
             else:
                 text = f"<result>\n{value}\n</result>\n{console}" if console else value
-            if isinstance(outcome.get("full"), str) and one.owner:
+            if one.assistant and isinstance(outcome.get("full"), str):
+                # Workspace snippets are stateless: no read_result helper or affinity to this worker.
+                text += "\n[Fuse: result clipped. Narrow your workspace query or return a smaller selection.]"
+            elif isinstance(outcome.get("full"), str) and one.owner:
                 ident = keep(one.owner, outcome["full"])
                 # full_cut: the worker kept only the first RESULT_CHARS of it.
                 whole = f"The first {RESULT_CHARS:,} characters of the value" if outcome.get("full_cut") else "The whole value"

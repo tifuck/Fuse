@@ -37,7 +37,6 @@ function baseVerb(name, trace) {
     if (name === "grep") return "Grep";
     if (name === "glob") return "Glob";
     if (name === "todo_write") return "Update Todos";
-    if (name === "scratch") return "Scratch";
     if (name === "remember") return "Remember";
     if (name === "recall") return "Recall";
     if (name === "forget") return "Forget";

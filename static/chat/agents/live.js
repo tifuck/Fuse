@@ -59,7 +59,6 @@ const AGENT_ACTIVITY_LABELS = {
   search_models: "models",
   load_skill: "skill",
   todo_write: "todo",
-  scratch: "scratch",
   remember: "memory",
   recall: "memory",
   forget: "memory",

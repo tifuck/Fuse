@@ -461,33 +461,37 @@ async def spawn(
             args = {}
     except json.JSONDecodeError:
         args = {}
+
+    def invalid(msg):
+        return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "invalid_args"}
+
     extra = set(args) - _SPAWN_ARGS
     if extra:
-        msg = f"unknown argument(s): {', '.join(sorted(extra))}; to resume an existing subagent, pass task_id"
-        return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "invalid_args"}
-    prompt = str(args.get("prompt") or "").strip()
-    scratch_name = str(args.get("scratch") or "").strip() if isinstance(args.get("scratch"), str) else ""
-    description = str(args.get("description") or "").strip()[:200]
-    followup = any(isinstance(args.get(key), str) and args.get(key).strip() for key in ("task_id", "resume_from"))
-    if not description and not followup:
-        # Claude Code's Agent tool requires it: the label is the row's title.
-        msg = "description is required: a short (3-5 word) description of the task"
-        return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "invalid_args"}
-    raw_model = args.get("model")
-    requested_model = str(raw_model).strip() if isinstance(raw_model, str) else ""
+        return invalid(f"unknown argument(s): {', '.join(sorted(extra))}; pass description and prompt to start, task_id and prompt to continue")
+    for key, value in args.items():
+        if key == "background":
+            if not isinstance(value, bool):
+                return invalid("background must be a boolean")
+        elif not isinstance(value, str):
+            return invalid(f"{key} must be a string")
+    prompt = args.get("prompt", "")
+    if len(prompt) > agent_catalog.CONTENT_MAX:
+        return invalid(f"Prompt too long ({len(prompt):,} characters); nothing sent. {agent_catalog.SPAWN_PROMPT_HINT}")
+    prompt = prompt.strip()
+    if not prompt:
+        return invalid("prompt is required: " + agent_catalog.SPAWN_PROMPT_HINT)
+    raw_resume = args.get("task_id", "").strip() or args.get("resume_from", "").strip()
+    if not raw_resume and ("task_id" in args or "resume_from" in args):
+        return invalid("task_id must identify an existing child; omit it to start a new one")
+    description = args.get("description", "").strip()[:200]
+    if not description and not raw_resume:
+        return invalid("description is required: a short (3-5 word) description of the task")
+    if "subagent_type" in args and args["subagent_type"] not in agent_catalog.SUBAGENT_TYPES:
+        return invalid("subagent_type must be one of: " + ", ".join(agent_catalog.SUBAGENT_TYPES))
+    requested_model = args.get("model", "").strip()
     parent = await asyncio.to_thread(chat_store.get_run, user["id"], parent_run_id)
     if parent is None:
         return "parent run is not active", {"name": "spawn_subagent", "status": "error", "error": "parent run is not active"}
-    if scratch_name:
-        # The slot is the prompt. A failed spawn leaves it in place, so the
-        # same call can be retried without the model re-sending the text.
-        stored = await asyncio.to_thread(chat_store.scratch_read, parent_run_id, scratch_name)
-        if stored is None:
-            msg = f"scratch slot {scratch_name!r} not found; write it with the scratch tool first."
-            return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "not_found", "description": description}
-        prompt = stored.strip()
-    if not prompt:
-        return "prompt is required", {"name": "spawn_subagent", "status": "error", "error": "prompt is required", "description": description}
     pagent = (parent.get("request") or {}).get("agent") if isinstance(parent.get("request"), dict) else {}
     pagent = pagent if isinstance(pagent, dict) else {}
     if binding is not None:
@@ -503,7 +507,7 @@ async def spawn(
     # Children get a full turn budget (same 8h safety cap as the parent).
     remaining = float(chat_store.DEFAULT_REMAINING_SECONDS)
     host_id = pagent.get("bound_host_id")
-    alias = args.get("host") if isinstance(args.get("host"), str) else ""
+    alias = args.get("host", "").strip()
     if alias:
         if alias.strip().lower() in RESERVED:
             return "host alias is not allowed", {"name": "spawn_subagent", "status": "error", "error": "host alias is not allowed", "description": description}
@@ -511,9 +515,7 @@ async def spawn(
         if row is None:
             return "unknown host alias", {"name": "spawn_subagent", "status": "error", "error": "unknown host alias", "description": description}
         host_id = row["id"]
-    explicit_cwd = str(args.get("cwd") or "").strip() if isinstance(args.get("cwd"), str) else ""
-    raw_resume = next((args[key].strip() for key in ("task_id", "resume_from")
-                       if isinstance(args.get(key), str) and args[key].strip()), "")
+    explicit_cwd = args.get("cwd", "").strip()
     resume_from = None
     existing = None
     if raw_resume:
@@ -529,6 +531,8 @@ async def spawn(
                 "error": "task_id is not a child of this session.",
                 "description": description,
             }
+        if existing.get("status") in chat_store.ACTIVE and (alias or explicit_cwd or "subagent_type" in args):
+            return invalid("Cannot change host, cwd or subagent_type on a live follow-up; send task_id and prompt only.")
         resume_from = existing["id"]
     if existing and not alias and not explicit_cwd:
         # A finished child resumes on its own host and folder, not the
@@ -553,7 +557,7 @@ async def spawn(
         # Another host: the parent's folder is a path on a different machine.
         # The child uses that host's own default working directory.
         cwd = ""
-    background = bool(args.get("background"))
+    background = args.get("background", False)
     if existing:
         # A resume keeps the child's title; a new description would rename it.
         existing_agent = (existing.get("request") or {}).get("agent") or {}
@@ -638,14 +642,8 @@ async def spawn(
     if parent_kind in ("explore", "plan"):
         spawn_kind = parent_kind
     else:
-        spawn_kind = str(args.get("subagent_type") or "").strip()
-        if spawn_kind not in ("general-purpose", "explore", "plan"):
-            # Omitted on resume: keep the session's type (an explore auditor
-            # stays read-only unless the parent explicitly promotes it).
-            spawn_kind = "general-purpose"
-            if existing:
-                resume_agent = (existing.get("request") or {}).get("agent")
-                spawn_kind = str((resume_agent or {}).get("subagent_type") or "") or spawn_kind
+        # A resumed auditor stays read-only unless explicitly promoted.
+        spawn_kind = args.get("subagent_type") or (existing_agent.get("subagent_type") if existing else None) or "general-purpose"
     model, model_error = await resolve_spawn_model(
         user_id=user["id"],
         slug=requested_model,

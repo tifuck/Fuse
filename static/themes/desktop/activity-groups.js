@@ -525,7 +525,7 @@ function scriptRowHtml(item, live, openMap) {
       : shStatus ? (shStatus[1] === "timed_out" ? "timed out" : shStatus[1].replaceAll("_", " "))
       : error;
     if (!at && !shExit && !shStatus) {
-      const toolLead = why.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|scratch|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
+      const toolLead = why.match(/^(?:[a-z]+_[a-z_]+|grep|glob|edit|write|file|monitor|remember|recall|forget)\s+([^:]+):\s*(.+)$/);
       if (toolLead) {
         const arg = toolLead[1].trim();
         why = toolLead[2].trim();
@@ -675,7 +675,7 @@ const AGENT_TOOLS = new Set(["spawn_subagent", "get_subagent_output", "kill_suba
 const OTHER_KIND = {
     fetch_url: "fetch", monitor: "monitor", get_command_output: "wait", kill_command: "stop", load_skill: "skill",
     propose_skill: "draft", propose_task: "draft", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
-    read_artifact: "artifact-read", remember: "remember", recall: "recall", forget: "forget", scratch: "scratch",
+    read_artifact: "artifact-read", remember: "remember", recall: "recall", forget: "forget",
     read_transcript: "transcript", search_models: "models", run_code: "script", copy_file: "copy",
   };
 const OTHER_WORDS = {
@@ -685,7 +685,7 @@ const OTHER_WORDS = {
     draft: ["drafted", "drafting", "skill", "skills"], artifact: ["built", "building", "artifact", "artifacts"],
     "artifact-read": ["read", "reading", "artifact", "artifacts"], remember: ["saved", "saving", "memory", "memories"],
     recall: ["recalled", "recalling", "memory", "memories"], forget: ["forgot", "forgetting", "memory", "memories"],
-    scratch: ["used", "using", "scratch note", "scratch notes"], transcript: ["read", "reading", "transcript", "transcripts"],
+    transcript: ["read", "reading", "transcript", "transcripts"],
     models: ["searched", "searching", "model list", "model lists"], script: ["ran", "running", "script", "scripts"],
     copy: ["copied", "copying", "file", "files"], tool: ["used", "using", "tool", "tools"],
   };

@@ -75,7 +75,7 @@ Constraints: do not spawn subagents; do not commit, push, deploy or restart serv
 Return: the worker report below
 ```
 
-Thin briefs cause duplicate work and gaps: two workers search the same thing, or both skip the same corner. Pass the decisions, not the history. Don't paste other slices' full results; pass only the interfaces or conclusions this slice depends on. Keep a long brief you may resend in a file or scratch note and reference it.
+Thin briefs cause duplicate work and gaps: two workers search the same thing, or both skip the same corner. Pass the decisions, not the history. Don't paste other slices' full results; pass only the interfaces or conclusions this slice depends on. Send the brief directly in `prompt`. Reference large inputs by accessible path and line range. For an existing worker, send `task_id` and only the new instruction in `prompt`.
 
 ## Worker report
 
@@ -113,7 +113,7 @@ Two workers in conflict means the slices overlapped: re-slice rather than resend
 
 ## Keep a record
 
-Track each slice's status (pending, running, done, failed) in the todo list or a scratch note. Compaction drops conversation memory, and re-dispatching finished work is the most expensive orchestration mistake. After compaction, trust the record and `git log` over recollection.
+Track each slice's status (pending, running, done, failed) in the todo list. Compaction drops conversation memory, and re-dispatching finished work is the most expensive orchestration mistake. After compaction, trust the record and `git log` over recollection.
 
 ## Audit wave
 

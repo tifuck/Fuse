@@ -308,8 +308,11 @@ a run's reads past the first 40 draw no row, and the failure log records the
 calls a snippet made with phase `code`. The deadline stops while a permission
 prompt waits. The helpers are the file and shell tools, `web_search`,
 `fetch_url` (the value then opens with an untrusted-web line),
-`spawn_subagent` and `get_subagent_output`, each taking its argument object or
-a string (the path, pattern, command, query, url, prompt or id) and an
+`spawn_subagent` and `get_subagent_output`. Spawning takes one object: `prompt`
+(up to 100,000 characters) with `description` to start or `task_id` to continue.
+The 400,000-character JSON argument cap applies separately to the snippet and
+each call. Other helpers take an argument object or a string (the path,
+pattern, command, query, url or id) and an
 optional options object, merged as `sh` merges them; and on top of them `$`
 (a tagged template that quotes each `${}` value for the host's shell, bash or
 PowerShell from `code_mode.shells`, or escapes it for the quotes it sits in;
@@ -471,7 +474,7 @@ snippet when the next calls are already known or only part of a result is
 wanted, a direct call when a result must be read before the next step, one
 step (direct calls or a snippet with `sh`) for calls that only need the one
 before to have worked, and a call whose result is not needed (todo_write,
-scratch, an edit) sent with the next. The Tools rules (`_BATCH`, `_BATCH_CODE`)
+an edit) sent with the next. The Tools rules (`_BATCH`, `_BATCH_CODE`)
 state the gate, and `|| true` for a non-zero exit that is no failure. Three
 tips in `chat_generation/tool_jobs.py` correct a turn that drifts, on its next
 tool result: `wrap_tip` from the first run_code call that only passed one call
@@ -479,7 +482,7 @@ through (one call, three lines or fewer, nothing done to its result; one is enou
 turn at most; a wrapped `sh` is still one, without the exit-code claim, which
 is made only when the code returned a command's `.output`, and a failed run
 leaves the count alone); `ack_tip` from the second step of a turn
-that was one call whose result the next did not need (todo_write or scratch,
+that was one call whose result the next did not need (todo_write,
 an edit or write that worked, a command that exited 0 with under 120
 characters of output; never run_code), capped at `ACK_TIPS` = 2 per turn; and `add_code_tip` after three steps in a row that were each
 one file call or one shell command that only reads (`code_mode.shell_reads`:

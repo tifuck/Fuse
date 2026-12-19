@@ -2349,7 +2349,7 @@ async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResul
         queries = args.get("queries") if isinstance(args.get("queries"), list) else []
         target = "; ".join(str(q) for q in [*queries, args.get("query")] if q)
     elif tool == "spawn_subagent":
-        target = str(args.get("prompt") or args.get("scratch") or args.get("description") or "")
+        target = str(args.get("prompt") or args.get("description") or "")
     else:
         target = str(args.get("url") or "")
     label = target[:200] or tool

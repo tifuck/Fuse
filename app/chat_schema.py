@@ -1081,7 +1081,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "search_tools",
             "load_skill",
             "todo_write",
-            "scratch",
+            "scratch",  # Retired; accept historical tool traces in saved chats.
             "read_file",
             "list_dir",
             "grep",

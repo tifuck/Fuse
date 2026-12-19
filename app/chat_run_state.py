@@ -9,7 +9,7 @@ import json
 import time
 from uuid import uuid4
 
-from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, chat_scratch, memory, run_inbox
+from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, memory, run_inbox
 
 logger = logging.getLogger(__name__)
 
@@ -452,9 +452,6 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 "spawns_used": 0,
                 "vault_unlocked": vault_ok,
             }
-            carried = chat_scratch._carried_scratch(conn, thread_id, messages)
-            if carried:
-                request["agent"]["scratch"] = carried
             if auto or scheduled:
                 request["agent"]["auto"] = True
             if scheduled:

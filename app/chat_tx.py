@@ -11,6 +11,18 @@ from . import db
 from .database_errors import IntegrityError, PacketTooLarge
 
 
+def _stored_request(raw) -> dict | None:
+    """A run's stored JSON object (request or message), or None when it cannot
+    be parsed. Callers then refuse to write it back: a {} stand-in erased the
+    live run's model, messages and tools."""
+    try:
+        value = json.loads(raw or "{}")
+    except (json.JSONDecodeError, TypeError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+
 ACTIVE = ("queued", "running")
 TERMINAL = {"completed", "cancelled", "failed", "interrupted"}
 _writes = threading.local()
@@ -350,7 +362,7 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
                        (user_id, type, thread_id, dumps(payload if payload is not None else {}), db.now())).lastrowid
     if not grouped:
         advance_cursor(conn, user_id, eid)
-    if type in _BOARD_EVENTS:
+    if type in _BOARD_EVENTS or (type == "thread.updated" and payload and payload.get("transcript_changed")):
         _board_changed(user_id)
     if getattr(_writes, "users", None) is not None:
         _writes.users.add(user_id)
@@ -367,8 +379,9 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
 
 # Writes that change the personal assistant's board (app/assistant_brain.py
 # sends 'assistant.board', throttled, once they commit).
-_BOARD_EVENTS = frozenset({"run.started", "run.completed", "run.failed", "run.cancelled", "run.interrupted",
-                           "notice.updated", "notice.dismissed"})
+_BOARD_EVENTS = frozenset({"run.started", "run.resumed", "run.completed", "run.failed", "run.cancelled", "run.interrupted",
+                           "agent.started", "agent.resumed", "agent.completed", "agent.failed", "agent.cancelled", "agent.interrupted",
+                           "notice.updated", "notice.dismissed", "thread.deleted"})
 
 
 def _board_changed(user_id) -> None:

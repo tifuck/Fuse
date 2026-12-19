@@ -105,7 +105,7 @@ function toolAction(trace) {
     const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
       run_terminal_command: "Shell", get_command_output: "Output", kill_command: "Stop", monitor: "Watch", spawn_subagent: "Agent",
       get_subagent_output: "Result", kill_subagent: "Stop", list_subagents: "Agents", search_models: "Models", search_tools: "Tools", run_code: "Code",
-      load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", scratch: "Scratch", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", fetch_url: "Page", web_search: "Search", search: "Search",
+      load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", fetch_url: "Page", web_search: "Search", search: "Search",
       create_artifact: "Create", update_artifact: "Update", edit_artifact: "Edit", read_artifact: "Read", "fuse-steer": "Notice" };
     return labels[trace.name] || String(trace.name || "Tool").replaceAll("_", " ");
   }
@@ -246,11 +246,6 @@ function structuredToolHtml(trace, output) {
       const loaded = [...(data.loaded || []), ...(data.already_loaded || [])];
       return loaded.length ? kvListHtml(loaded.map((tool) => ({ title: tool }))) : `<p class="chat-tool-note">No tools loaded.</p>`;
     }
-    if (name === "scratch") {
-      const data = json();
-      if (!data || typeof data.slots !== "object" || !data.slots) return null;
-      return kvListHtml(Object.entries(data.slots).map(([key, size]) => ({ title: key, detail: `${Number(size).toLocaleString()} chars` })));
-    }
     // The list lives in the todo section; the row is its two lines.
     if (name === "todo_write") return "";
     if (name === "load_skill") {
@@ -327,7 +322,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     // "in src" after a pattern: where it searched, quieter than the pattern.
     let tail = "";
     // A subject written as words (a description, a title) reads in prose type.
-    let prose = ["spawn_subagent", "get_subagent_output", "kill_subagent", "scratch", "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "read_transcript", "remember", "recall", "forget"].includes(name);
+    let prose = ["spawn_subagent", "get_subagent_output", "kill_subagent", "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "read_transcript", "remember", "recall", "forget"].includes(name);
     // A wrapped path or command breaks after a slash, never inside a name.
     const path = ["read_file", "write_file", "search_replace", "list_dir", "run_terminal_command", "get_command_output"].includes(name);
     if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
@@ -369,8 +364,6 @@ function consoleCallHtml(trace, presentation, full = false) {
       inner = consoleArgText(agentSubject(trace) || "subagent", 90);
     } else if (name === "kill_subagent") {
       inner = consoleArgText(agentDescriptionFor(trace) || trace.child_id || "subagent", 90);
-    } else if (name === "scratch") {
-      inner = consoleArgText(scratchSaid(trace)[1], 90);
     } else if (["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(name)) {
       inner = consoleArgText(trace.title || "artifact", 80);
     } else if (name === "read_transcript") {
@@ -389,7 +382,8 @@ function consoleCallHtml(trace, presentation, full = false) {
     } else if (unknownTool(trace, presentation)) {
       inner = consoleArgText(name, 90);
     } else {
-      inner = consoleArgText(toolSubject(trace), 90);
+      const subject = toolSubject(trace);
+      if (verb !== name || subject !== trace.preview) inner = consoleArgText(subject, 90);
     }
     // A file reads name first, then its folder ("config.py in app"), so a
     // narrow row cuts the folder and keeps the name.
@@ -444,7 +438,6 @@ function sentenceVerb(verb, name, presentation, trace) {
       if (name === "load_skill" && trace.path) return "Read";
     }
     if (name === "load_skill" && trace?.path) return "Reading";
-    if (name === "scratch") return scratchSaid(trace, running)[0];
     const forms = artifact ? ARTIFACT_FORMS[artifact] : VERB_FORMS[verb];
     const word = !forms ? (artifact || verb) : forms[running ? 1 : 0];
     return artifact ? `${word} the artifact` : word;
@@ -517,20 +510,6 @@ function todoChangeText(before, now) {
     if (!parts.length) return "Updated todos";
     const text = parts.map(([n, verb, tail], index) => `${verb} ${n}${index ? "" : n === 1 ? " todo" : " todos"}${tail}`).join(", ");
     return text.charAt(0).toUpperCase() + text.slice(1);
-  }
-
-// A scratch call in plain words, from the server's receipt: "Wrote brief
-// (1,234 chars)" for one write, "brief (412 chars)" for a read, "2 slots"
-// for the list. [verb, the note's name].
-const SCRATCH_SAID = { Wrote: "Saved a note", "Appended to": "Added to its note", Edited: "Edited its note", Cleared: "Deleted its note", Changed: "Changed its note" };
-function scratchSaid(trace, running = false) {
-    const preview = String((trace && trace.preview) || "").trim();
-    const wrote = preview.match(/^(Wrote|Appended to|Edited|Cleared|Changed) (\S+?)(?: \([\d,]+ chars\))?$/);
-    if (wrote) return [SCRATCH_SAID[wrote[1]], wrote[2]];
-    const read = preview.match(/^(\S+) \([\d,]+ chars\)$/);
-    if (read) return ["Read its note", read[1]];
-    if (/^\d+ slots?$/.test(preview)) return ["Checked its notes", ""];
-    return [running ? "Updating its notes" : "Updated its notes", ""];
   }
 
 function consoleOutputText(trace, failed, running) {
@@ -652,7 +631,6 @@ const STEP_ICONS = {
     model: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.4l5 2.8v5.6l-5 2.8-5-2.8V5.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3.2 5.3L8 8l4.8-2.7M8 8v5.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
     todo: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.6 4.4l1.1 1.1 1.9-2.1M2.6 10.4l1.1 1.1 1.9-2.1M7.8 4.6h5.6M7.8 10.6h5.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     memory: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.2 2.6h7.6v11l-3.8-2.6-3.8 2.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
-    scratch: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.2" y="2.8" width="9.6" height="10.8" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 2v1.6M8 2v1.6M10.4 2v1.6M5.6 7h4.8M5.6 9.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
     steer: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 12.6V8.2c0-1.7 1.3-3 3-3h7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M10.4 2.6L13 5.2l-2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     error: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.8l5.1 8.9H2.9z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.4v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="11" r="0.55" fill="currentColor"/></svg>',
     stop: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="4.8" y="4.8" width="6.4" height="6.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
@@ -689,7 +667,6 @@ const TOOL_ICON = {
     propose_skill: "skill",
     propose_task: "watch",
     todo_write: "todo",
-    scratch: "scratch",
     remember: "memory",
     recall: "memory",
     forget: "memory",

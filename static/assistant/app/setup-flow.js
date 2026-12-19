@@ -1,13 +1,8 @@
-// First-run setup as a small state machine (docs/assistant.md › Page): six
-// steps, each saving what it changed. No DOM; setup.js draws it.
+// A companion and an optional preferences screen. No DOM; setup.js draws it.
 
 export const STEPS = [
   { id: "meet", title: "Meet" },
-  { id: "look", title: "Look" },
-  { id: "reach", title: "Reach" },
-  { id: "involve", title: "Involvement" },
-  { id: "features", title: "Features" },
-  { id: "done", title: "Done" },
+  { id: "done", title: "Preferences" },
 ];
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -36,7 +31,7 @@ export function go(flow, delta) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// What leaving a step saves: {avatar} for PUT /assistant/avatar and
+// Changes by group: {avatar} for PUT /assistant/avatar and
 // {profile} for PATCH /assistant/profile, each only when changed; null when
 // nothing did. The done step also sets setup_done.
 export function stepPatch(id, draft, saved) {
@@ -59,6 +54,18 @@ export function stepPatch(id, draft, saved) {
   return Object.keys(out).length ? out : null;
 }
 
+// Only send settings explicitly changed, even if the user revisits a screen.
+export function finishPatch({ draft, saved }) {
+  const patch = stepPatch("meet", draft, saved) || {};
+  const settings = {};
+  for (const group of ["reach", "involve", "features"]) {
+    Object.assign(settings, stepPatch(group, draft, saved)?.profile.settings);
+  }
+  patch.profile = { ...patch.profile, setup_done: true };
+  if (Object.keys(settings).length) patch.profile.settings = settings;
+  return patch;
+}
+
 // After a save the draft's fields count as saved.
 export function markSaved(flow, patch) {
   const saved = clone(flow.saved);
@@ -74,8 +81,7 @@ export function markSaved(flow, patch) {
   return { ...flow, saved };
 }
 
-// A random look from the catalog: a favourite animal and style (any, now and
-// then), a preset palette, sometimes an accessory.
+// A new companion with a preset palette, sometimes an accessory. Keep motion.
 export function shuffleLook(catalog, current, rand = Math.random) {
   const any = (list) => list[Math.floor(rand() * list.length)];
   const fav = catalog.favorites || {};
@@ -84,9 +90,9 @@ export function shuffleLook(catalog, current, rand = Math.random) {
   for (let i = 0; i < 8; i += 1) {
     look = {
       v: 1,
-      style: any(rand() < 0.75 && fav.styles ? fav.styles : catalog.ids.styles),
+      style: any(fav.styles || catalog.ids.styles),
       animal: any(rand() < 0.6 && fav.animals ? fav.animals : catalog.ids.animals),
-      palette: any(palettes),
+      palette: palettes.includes("natural") && rand() < .6 ? "natural" : any(palettes),
       accessory: rand() < 0.35 ? any(catalog.ids.accessories.filter((a) => a !== "none")) : "none",
       motion: (current && current.motion) || "lively",
     };

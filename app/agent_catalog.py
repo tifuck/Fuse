@@ -5,6 +5,13 @@ import json
 import re
 
 from . import code_mode
+from .chat_schema import CONTENT_MAX
+
+SUBAGENT_TYPES = ("general-purpose", "explore", "plan")
+SPAWN_PROMPT_HINT = (
+    f"Use a short, self-contained prompt (max {CONTENT_MAX:,} characters). "
+    "Reference large inputs by accessible file path and line range instead of pasting them."
+)
 
 # read_transcript is disabled, not removed: True re-advertises it and lets calls run.
 READ_TRANSCRIPT_ENABLED = False
@@ -12,7 +19,7 @@ READ_TRANSCRIPT_ENABLED = False
 # is on): the model takes the first file tool it sees as its default. Always
 # registered: whether it is offered is decided per turn (code_mode.available(),
 # which a failed sandbox turns off at runtime).
-ALWAYS_ON_CODING = ("run_code", "search_tools", "load_skill", "todo_write", "scratch",
+ALWAYS_ON_CODING = ("run_code", "search_tools", "load_skill", "todo_write",
                     *(("read_transcript",) if READ_TRANSCRIPT_ENABLED else ()))
 WORKSPACE_NAMES = (
     "read_file",
@@ -340,83 +347,6 @@ SCHEMAS = {
                     },
                 },
                 "required": ["todos"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "scratch": {
-        "type": "function",
-        "function": {
-            "name": "scratch",
-            "description": (
-                "Your private, persistent notepad of named text slots. It lasts for this whole chat: the "
-                "next user message and every automated wake (e.g. a subagent reporting back) see the same "
-                "slots, and a resumed subagent keeps its own. Each agent has its own pad; the user, other "
-                "chats, and your subagents never see it, and you never see theirs.\n"
-                "Use it for text you will reuse or refine across calls or turns: long spawn_subagent prompts "
-                "(pass scratch=<name> instead of repeating the text; a failed spawn keeps the slot, so retry "
-                "with the same name), a shared context block or the next wave of prompts you will send after "
-                "current subagents report, and a working plan or findings you will build on in later turns.\n"
-                "Do not use it for: anything the user should see (write it in your reply), files or code "
-                "that belong on a host (write the file), task tracking (todo_write), passing data to a "
-                "child (put it in the child's prompt), secrets or credentials, or dumping raw tool output. "
-                "Slots persist until you change them: clear slots you no longer need, and do not trust a "
-                "slot's contents over newer facts.\n"
-                "Call with only description to list slot names and sizes, add name to read one slot, or add "
-                "ops to change slots (each op names its slot; a top-level name fills ops that omit one). "
-                "All ops in one call apply together or not at all. Up to 32 slots, 20000 characters each. "
-                "Slot names: 1-64 characters, letters, digits, underscore and hyphen only, starting with a "
-                "letter or digit (no spaces, dots or slashes)."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "description": {
-                        "type": "string",
-                        "description": (
-                            "What this call is for, in 3-8 words; the user reads this instead of the call "
-                            "(\"Save wave-2 audit prompts\", \"Reload the review brief\"). Say why, not which "
-                            "op or slot: the row shows that already."
-                        ),
-                    },
-                    "name": {
-                        "type": "string",
-                        "description": "Slot to read; with ops, the default slot for ops that omit name. Omit both to list slots.",
-                    },
-                    "ops": {
-                        "type": "array",
-                        "description": (
-                            "Changes applied in order, all or nothing. put creates or overwrites a slot; append adds "
-                            "to its end (creating it if missing); edit replaces the one exact occurrence of old with "
-                            "new inside an existing slot; clear (alias delete) removes the slot."
-                        ),
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "op": {"type": "string", "enum": ["put", "append", "edit", "clear", "delete"]},
-                                "name": {
-                                    "type": "string",
-                                    "description": "Slot name, required on every op unless a top-level name is given: 1-64 chars, letters, digits, underscore, hyphen; first char a letter or digit.",
-                                },
-                                "text": {
-                                    "type": "string",
-                                    "description": "Required for put and append. A slot holds at most 20000 characters after the change.",
-                                },
-                                "old": {
-                                    "type": "string",
-                                    "description": "edit only: exact text to replace; must occur exactly once in the slot.",
-                                },
-                                "new": {
-                                    "type": "string",
-                                    "description": "edit only: replacement text (may be empty to delete old).",
-                                },
-                            },
-                            "required": ["op", "name"],
-                            "additionalProperties": False,
-                        },
-                    },
-                },
-                "required": ["description"],
                 "additionalProperties": False,
             },
         },
@@ -958,31 +888,19 @@ SCHEMAS = {
         "function": {
             "name": "spawn_subagent",
             "description": (
-                "Delegate a bounded task to a child with its own context and turn budget, not this transcript. "
-                "Tools remain subject to permissions and agent type. Children share host files: assign "
-                "non-overlapping ownership. Foreground waits up to 60 seconds, then returns a background task "
-                "id if still running; background:true returns immediately. Nested spawn is off unless enabled. "
-                "Omit model to clone this agent (preferred). "
-                "To use another model, call search_models and pass an exact returned slug."
+                "Start a child with description and prompt, or continue one with task_id and prompt. "
+                "A new child has its own context, not this transcript. Permissions still apply. "
+                "Foreground waits up to 60 seconds, then returns a background task id if still running. "
+                "Background children report automatically; do not poll."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "prompt": {
                         "type": "string",
-                        "description": (
-                            "The child's whole, self-contained task (it sees none of this chat); keep source material "
-                            "apart from instructions. Omit when scratch names a slot that already holds this text — "
-                            "required otherwise. A scratch slot wins when both are passed."
-                        ),
-                    },
-                    "scratch": {
-                        "type": "string",
-                        "description": (
-                            "Name of a slot in your scratch pad whose text is the prompt. Draft and edit it with the scratch "
-                            "tool first (in this turn or an earlier one); do not also paste that text into prompt. The slot "
-                            "is not cleared on success or failure, so a failed spawn retries with the same name."
-                        ),
+                        "minLength": 1,
+                        "maxLength": CONTENT_MAX,
+                        "description": SPAWN_PROMPT_HINT + " With task_id, send only the next instruction.",
                     },
                     "description": {
                         "type": "string",
@@ -993,37 +911,30 @@ SCHEMAS = {
                         "description": (
                             "Optional Fuse model slug from search_models. Omit to clone this agent. "
                             "Do not pass a nickname (grok, gpt); search_models first and pass an exact id. "
-                            "Ignored on a live follow-up (task_id of a running child)."
+                            "Omit on live follow-ups; a finished child keeps its model unless you change it."
                         ),
                     },
                     "subagent_type": {
                         "type": "string",
-                        "description": "general-purpose | explore | plan",
+                        "enum": list(SUBAGENT_TYPES),
+                        "description": "Default general-purpose. Explore is read-only; plan is read-only without shell. Omit to keep the child's type on resume.",
                     },
                     "background": {
                         "type": "boolean",
                         "description": "If true, return immediately. You are notified when it finishes. Do not poll.",
                     },
                     "host": _HOST,
-                    "cwd": {"type": "string", "description": "Child working directory; defaults to the parent's bound cwd, even when host is overridden; a resumed child keeps its own. Specify the correct directory when changing hosts or resuming elsewhere."},
+                    "cwd": {"type": "string", "description": "Defaults to the parent folder on the same host, or the destination host's default folder. Omit both host and cwd to resume in place."},
                     "task_id": {
                         "type": "string",
                         "description": (
-                        "Resume only — not a name, label, or description. Pass the id of an existing child "
-                        "(from list_subagents or an earlier spawn result) to continue that same session. "
-                        "Omit it to start a new child; do not invent an id, and a failed spawn that never "
-                        "returned an id has nothing to resume — retry that spawn (its scratch slot is still there). "
-                        "A finished child is resumed; a live child receives only this prompt as a follow-up, "
-                        "without rebinding host/cwd or changing type. A finished child keeps its transcript and "
-                        "model, and keeps its type unless you pass subagent_type to re-type it (e.g. resume an "
-                        "explore auditor as general-purpose so it can apply its own findings); host/cwd default "
-                        "to the child's own; pass them to move it. "
-                        "Pass model only to switch. On a follow-up, prompt (or scratch) is required; description is optional "
-                        "and defaults to the child's label."
+                            "Existing child id from a prior result or list_subagents. Omit for a new child. "
+                            "A live child queues the prompt; send only task_id and prompt. A finished child "
+                            "resumes its transcript and keeps its label. Never invent an id."
                         ),
                     },
                 },
-                "required": [],
+                "required": ["prompt"],
                 "additionalProperties": False,
             },
         },

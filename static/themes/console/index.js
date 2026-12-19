@@ -31,6 +31,15 @@ import { create as createTerminalDock } from './terminal.js';
 // Each renderer sees only its declared callbacks/state; nothing is published globally.
 export function createConsoleTheme(runtime) {
   const theme = {};
+  // A spawn's row says what was started and on which model, never how the
+  // child is doing (running, its clock, how it ended): the agents strip, or
+  // Desktop's inspector, shows that. A call refused before any child existed
+  // keeps its failure. Only the row drawers get this; live state reads the real one.
+  const rowPresentation = (trace, live) => {
+    const p = runtime.toolPresentation(trace, live);
+    return trace?.name === "spawn_subagent" && !(p.failed && !trace.child_id)
+      ? { ...p, running: false, failed: false, interrupted: false, warning: false, statusLabel: "Done", state: "done" } : p;
+  };
   Object.assign(theme, createProviderError({
     get escapeHtml() { return runtime.escapeHtml; },
   }));
@@ -176,7 +185,7 @@ export function createConsoleTheme(runtime) {
     get safeUrl() { return runtime.safeUrl; },
     get sessionProject() { return runtime.sessionProject; },
     get toolBackground() { return runtime.toolBackground; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
   }));
   Object.assign(theme, createToolResults({
     get ccStartedOnly() { return theme.ccStartedOnly; },
@@ -228,7 +237,8 @@ export function createConsoleTheme(runtime) {
     get toolImage() { return theme.toolImage; },
     get toolImageHtml() { return theme.toolImageHtml; },
     get toolImageInfo() { return theme.toolImageInfo; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
+    get ccSpawnLine() { return theme.ccSpawnLine; },
     get toolText() { return theme.toolText; },
     get transcriptRange() { return theme.transcriptRange; },
     get webResultsHtml() { return theme.webResultsHtml; },
@@ -295,7 +305,7 @@ export function createConsoleTheme(runtime) {
     get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolIcon() { return theme.toolIcon; },
     get toolKey() { return runtime.toolKey; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
     get toolSubject() { return theme.toolSubject; },
     get toolText() { return theme.toolText; },
     get webResultsHtml() { return theme.webResultsHtml; },
@@ -350,6 +360,7 @@ export function createConsoleTheme(runtime) {
     get agentSubject() { return theme.agentSubject; },
     get agentsRows() { return runtime.agentsRows; },
     get ccClip() { return theme.ccClip; },
+    get stepOpenAt() { return theme.stepOpenAt; },
     get ccDuration() { return theme.ccDuration; },
     get ccElapsedText() { return theme.ccElapsedText; },
     get ccErrorFold() { return theme.ccErrorFold; },
@@ -388,7 +399,8 @@ export function createConsoleTheme(runtime) {
     get renderAnsi() { return theme.renderAnsi; },
     get shellExitCode() { return runtime.shellExitCode; },
     get toolBackground() { return runtime.toolBackground; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
+    get agentModelParts() { return runtime.agentModelParts; },
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({

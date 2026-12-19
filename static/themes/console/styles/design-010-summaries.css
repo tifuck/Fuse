@@ -96,7 +96,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
    for, cut at the edge. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree {
   display: grid;
-  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) auto auto;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) minmax(auto, 1fr) auto;
   column-gap: 0;
   width: fit-content;
   max-width: 100%;
@@ -114,6 +114,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   grid-template-columns: subgrid;
   min-width: 0;
 }
+
+/* Every cell keeps its own column, so a cell hidden on a phone leaves its
+   column empty instead of shifting the clock into it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-branch { grid-column: 1; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-name { grid-column: 2; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-type { grid-column: 3; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-stats { grid-column: 4; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-clock { grid-column: 5; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable { cursor: pointer; }
 
@@ -152,6 +160,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(:empty) { padding-left: 2ch; }
 
+/* Why a child failed stays on its line, cut at the edge (its title holds it
+   all); the names give way only down to the room it keeps. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason { min-width: 10ch; }
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-clock {
   padding-left: 2ch;
   text-align: right;
@@ -164,18 +176,28 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable:hover .chat-console-agent-label { text-decoration: underline; text-underline-offset: 2px; }
 
+/* Spawns that started nothing: one row; a tap lists each call under it with
+   the whole of why, wrapped. Its lines add no width to the tree. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused { cursor: pointer; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused .chat-console-agent-clock::after { content: " ▸"; color: var(--mute); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused[aria-expanded="true"] .chat-console-agent-clock::after { content: " ▾"; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused:focus-visible { outline: var(--con-ring); outline-offset: -1px; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-why {
+  display: none;
+  grid-column: 2 / -1;
+  contain: inline-size;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open > .chat-console-agent-why { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-why b { font-weight: 400; color: var(--mist); }
+
 @media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason),
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) .chat-console-agent-type { display: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason {
-    grid-column: 2 / -1;
-    grid-row: 2;
-    padding-left: 0;
-    max-width: none;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    color: var(--fault);
-  }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
+  /* The task keeps the room; the model gives way first, and a failure's
+     reason opens from its row instead. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) { grid-template-columns: auto minmax(min(20ch, 50vw), max-content) minmax(0, max-content) minmax(auto, 1fr) auto; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason { display: none; }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {

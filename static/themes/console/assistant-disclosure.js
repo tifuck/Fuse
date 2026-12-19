@@ -122,6 +122,18 @@ function renderAssistant(msg, live) {
         deps.saveDisclosures(msg);
         return;
       }
+      // Spawns that started nothing share one row; a tap lists each and why.
+      const fails = event.target.closest("[data-spawn-fails]");
+      if (fails) {
+        event.preventDefault();
+        const open = fails.getAttribute("aria-expanded") !== "true";
+        fails.setAttribute("aria-expanded", String(open));
+        fails.closest(".chat-console-agent-tree").classList.toggle("is-fails-open", open);
+        if (!msg.stepOpen) msg.stepOpen = {};
+        msg.stepOpen[fails.dataset.spawnFails] = open;
+        deps.saveDisclosures(msg);
+        return;
+      }
       const sub = event.target.closest("[data-substep-toggle]");
       if (sub) {
         event.preventDefault();
@@ -214,9 +226,9 @@ function renderAssistant(msg, live) {
       if (open) tailConsoleOutput(li);
       deps.saveDisclosures(msg);
     });
-    // Agent tree rows are role=button: Enter and Space open the agent.
+    // Agent tree rows are role=button: Enter and Space open the agent (or the failed spawns).
     article.addEventListener("keydown", (event) => {
-      if ((event.key !== "Enter" && event.key !== " ") || !event.target.matches?.("li.chat-console-agent[data-open-agent]")) return;
+      if ((event.key !== "Enter" && event.key !== " ") || !event.target.matches?.("li.chat-console-agent:is([data-open-agent], [data-spawn-fails])")) return;
       event.preventDefault();
       event.target.click();
     });
