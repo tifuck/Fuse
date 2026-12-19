@@ -205,7 +205,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 attachments=None, reasoning_effort=None, auto_title=False, invoke_skill=None, auto=False,
                 scheduled=False, coding_override=None, command_receipt_ids=None, replace_from=None,
                 schedule_id=None, schedule_manual=False, schedule_slot=None, auto_resumed_at="", wake=None, _pinned=None,
-                _tail=False, schedule_snapshot=None, schedule_fire=None):
+                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None):
     from . import chats
 
     text = chats._text(text if text is not None else "", "text", chats.AUTO_CONTENT_MAX if auto else chats.CONTENT_MAX)
@@ -281,6 +281,11 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         row = chat_tx.lock_thread(conn, thread_id, user_id)
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
+        if queued_id is not None:
+            from . import chat_queue
+
+            if not chat_queue.eligible(conn, user_id, thread_id, queued_id):
+                return {"thread": None, "run": None, "skipped": True}
         from . import chat_questions
 
         # Any new turn answers or supersedes the chat's open question.
@@ -1198,7 +1203,15 @@ def _merge_thread_loaded(thread_row, run_row) -> list[str]:
     return sanitize_loaded(merged)
 
 
-def finish_run(run_id, message, status, folded=None):
+def stop_token(row):
+    """A Stop belongs to one leg. Continue clears the flag and increments
+    resume_count even when both clicks land in one clock second."""
+    if not row or not row["cancel_requested"]:
+        return None
+    return row["cancel_requested_at"], int(row["resume_count"] or 0), int(row["cancel_requested"])
+
+
+def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
     from . import chats
 
     if status not in chat_tx.TERMINAL:
@@ -1207,11 +1220,13 @@ def finish_run(run_id, message, status, folded=None):
         # provider_messages (the virtual concat of a possibly multi-MB
         # transcript) is read below only by the branches that use it.
         row = conn.execute(
-            """SELECT id,user_id,thread_id,status,request,frozen_prompt,message_id,cancel_requested,parent_run_id,root_run_id,loaded_tools
-               FROM chat_runs WHERE id=?""",
+            """SELECT id,user_id,thread_id,status,request,frozen_prompt,message_id,cancel_requested,cancel_requested_at,
+                      resume_count,parent_run_id,root_run_id,loaded_tools FROM chat_runs WHERE id=?""",
             (run_id,),
         ).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
+            return
+        if expected_stop is not None and stop_token(row) != expected_stop:
             return
         message = chat_views._message(message, row["message_id"])
         if row["cancel_requested"]:

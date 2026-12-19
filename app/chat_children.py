@@ -252,6 +252,10 @@ def message_child(user_id: int, run_id: str, text) -> str:
                 "This subagent is stopping or has too many undelivered messages; try again shortly.", 409)
     item = {"id": uuid4().hex[:12], "text": text, "user": True}
     with _child_admission_lock:
+        # An ancestor can have moved to another root since the first read.
+        row = db.fetchone(sql, (run_id, user_id))
+        if row is None:
+            raise chats.ChatValidationError("subagent not found", 404)
         _check_resume_admission(row, user_id, True)
         if not continue_child_with_followups(run_id, [item], by_user=True):
             raise chats.ChatValidationError("This subagent could not be continued; reload and try again.", 409)
@@ -293,12 +297,12 @@ def continue_child_with_followups(run_id: str, followups: list, *, by_user: bool
     from . import chats
     from .chat_recovery import _check_resume_admission
 
-    row = db.fetchone("SELECT id,user_id,parent_run_id,root_run_id FROM chat_runs WHERE id=?", (run_id,))
-    if row is None or not row["parent_run_id"]:
-        return False
     # Requeued, it generates again: the same live-run caps as a spawn or a
     # resume. Over them, the caller reports the follow-ups instead.
     with _child_admission_lock:
+        row = db.fetchone("SELECT id,user_id,parent_run_id,root_run_id FROM chat_runs WHERE id=?", (run_id,))
+        if row is None or not row["parent_run_id"]:
+            return False
         try:
             _check_resume_admission(row, row["user_id"], True)
         except chats.ChatValidationError:
@@ -324,7 +328,8 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         return False
     with chat_tx.transaction() as conn:
         row = conn.execute(
-            "SELECT * FROM chat_runs WHERE id=?", (run_id,)
+            """SELECT id,status,cancel_requested,user_id,thread_id,parent_run_id,request,provider_messages,
+                      message,message_id,display_legs FROM chat_runs WHERE id=?""", (run_id,)
         ).fetchone()
         if (
             row is None
@@ -380,14 +385,16 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
             "id": row["id"], "message_id": row["message_id"], "status": row["status"], "request": req,
             "message": finished_message if isinstance(finished_message, dict) else {},
             "provider_messages": row["provider_messages"], "display_legs": row["display_legs"]})
-        # The report this leg just wrote was never delivered (the run is
-        # continuing instead); carry it so the continuation's report leads
-        # with it rather than silently replacing it.
-        prior = chat_views.child_writeup({"id": row["id"], "status": row["status"],
-                               "message": finished_message if isinstance(finished_message, dict) else {},
-                               "request": req}, conn)
-        if prior:
-            agent["carried_report"] = prior
+        # A user can reopen a finished child long after its last report
+        # (including earlier carried reports) was acknowledged.
+        if agent.get("wake_sent"):
+            agent.pop("carried_report", None)
+        else:
+            prior = chat_views.child_writeup({"id": row["id"], "status": row["status"],
+                                   "message": finished_message if isinstance(finished_message, dict) else {},
+                                   "request": req}, conn)
+            if prior:
+                agent["carried_report"] = prior
         # The continuation starts a fresh message; bank this leg's work time.
         agent["work_ms_before"] = chat_run_state.row_work_ms(row)
         sealed = chat_run_state.seal_provider_messages(messages)
@@ -426,7 +433,7 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         )[0]
         updated = conn.execute(
             f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, {db.set_provider_sql(conn)},
-               display_legs=?, cancel_requested=0, updated_at=? WHERE id=? AND status=?""",
+               display_legs=?, cancel_requested=0, cancel_requested_at='', updated_at=? WHERE id=? AND status=?""",
             (chat_tx.dumps(req), chat_tx.dumps(assistant), chat_tx.dumps(sealed), chat_tx.dumps(display_legs),
              db.now(), run_id, row["status"]),
         )
@@ -1129,6 +1136,33 @@ def start_child_run(**kwargs):
                 time.sleep(random.uniform(0.02, 0.1) * attempt)
 
 
+def _move_descendants(conn, user_id, thread_id, run_id, root, depth):
+    """Finished descendants may be continued from their panels later.
+    Keep the indexed cancellation tree and their saved sessions together."""
+    frontier = [run_id]
+    seen = {run_id}
+    while frontier:
+        depth += 1
+        rows = conn.execute(
+            f"SELECT id,status,request FROM chat_runs WHERE parent_run_id IN ({','.join('?' for _ in frontier)})"
+            " AND user_id=? AND thread_id=?", (*frontier, user_id, thread_id),
+        ).fetchall()
+        frontier = []
+        for row in rows:
+            if row["id"] in seen:
+                raise SpawnCapError("Cannot reparent a cyclic subagent tree.")
+            seen.add(row["id"])
+            if row["status"] in chat_tx.ACTIVE:
+                raise SpawnCapError("Cannot reparent a subagent while its descendants are active.")
+            req = _stored_request(row["request"])
+            if req is None or not isinstance(req.get("agent"), dict):
+                raise SpawnCapError("Cannot reparent a subagent with unreadable descendants.")
+            req["agent"].update(root_run_id=root, depth=depth)
+            conn.execute("UPDATE chat_runs SET root_run_id=?,agent_depth=?,request=? WHERE id=?",
+                         (root, depth, chat_tx.dumps(req), row["id"]))
+            frontier.append(row["id"])
+
+
 def _start_child_run(
     *,
     user_id: int,
@@ -1250,21 +1284,11 @@ def _start_child_run(
                 ).fetchone()
                 if not below:
                     raise SpawnCapError("resume_from is not a descendant of this subagent.")
-            if (source["parent_run_id"] != parent_run_id or source["root_run_id"] != root
-                    or int(source["agent_depth"] or 0) != depth):
-                live_descendant = conn.execute(
-                    """WITH RECURSIVE descendants(id) AS (
-                           SELECT id FROM chat_runs WHERE parent_run_id=?
-                           UNION
-                           SELECT r.id FROM chat_runs r JOIN descendants d ON r.parent_run_id=d.id
-                       ) SELECT 1 FROM chat_runs WHERE id IN (SELECT id FROM descendants)
-                         AND status IN ('queued','running') LIMIT 1""",
-                    (source["id"],),
-                ).fetchone()
-                if live_descendant:
-                    raise SpawnCapError("Cannot reparent a subagent while its descendants are active.")
             if int(source["thread_id"] or 0) != int(thread_id):
                 raise SpawnCapError("resume_from is not a completed child in this session.")
+            if (source["parent_run_id"] != parent_run_id or source["root_run_id"] != root
+                    or int(source["agent_depth"] or 0) != depth):
+                _move_descendants(conn, user_id, thread_id, source["id"], root, depth)
             raw_pm = source["provider_messages"]
             if not raw_pm:
                 try:
@@ -1419,7 +1443,7 @@ def _start_child_run(
             conn.execute(
                 f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, cancel_requested=0,
                    {db.set_provider_sql(conn)}, loaded_tools=?, display_legs=?, parent_run_id=?, root_run_id=?, agent_depth=?,
-                   resume_count=0, updated_at=? WHERE id=? AND user_id=?""",
+                   resume_count=0, cancel_requested_at='', updated_at=? WHERE id=? AND user_id=?""",
                 (
                     chat_tx.dumps(child_request),
                     chat_tx.dumps(assistant),
