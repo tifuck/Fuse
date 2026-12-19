@@ -270,15 +270,18 @@ test('console: spawns that started nothing fold into one row that opens to each 
     ccTokens: (n) => String(n),
     escapeHtml: (text) => String(text),
     stepOpenAt: (open, key) => Boolean(open[key]),
+    agentModelParts: (trace) => trace.model ? { provider: 'zai', name: 'GLM 5.4' } : null,
   };
   const agents = [
-    { key: 'a', entry: { trace: { name: 'spawn_subagent', status: 'done', child_id: 'c1', description: 'Map', agent_work_ms: 2000 } } },
+    { key: 'a', entry: { trace: { name: 'spawn_subagent', status: 'running', child_id: 'c1', description: 'Map', model: 'zai/glm-5.4', agent_work_ms: 2000 } } },
     { key: 'b', entry: { trace: { name: 'spawn_subagent', status: 'error', error: 'prompt is required' } } },
     { key: 'c', entry: { trace: { name: 'spawn_subagent', status: 'error', error: 'prompt is required' } } },
   ];
   const { ccAgentsGroupHtml } = (await import('../../static/themes/console/call-progress.js')).create(deps);
   const html = ccAgentsGroupHtml(agents, false, { 'agents-a:fails': true });
   assert.ok(html.includes('<b>Spawned</b> 1 subagent, ') && html.includes('2 could not start'));
+  // A started child's row names its model, never its state or clock.
+  assert.ok(html.includes('zai · GLM 5.4') && !html.includes('data-cc-clock') && !html.includes('2s'));
   assert.equal((html.match(/data-spawn-fails=/g) || []).length, 1);
   assert.ok(html.includes('prompt is required ×2') && html.includes('is-fails-open'));
   assert.equal((html.match(/chat-console-agent-why/g) || []).length, 2);

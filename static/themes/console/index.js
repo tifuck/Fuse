@@ -176,7 +176,7 @@ export function createConsoleTheme(runtime) {
     get safeUrl() { return runtime.safeUrl; },
     get sessionProject() { return runtime.sessionProject; },
     get toolBackground() { return runtime.toolBackground; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
   }));
   Object.assign(theme, createToolResults({
     get ccStartedOnly() { return theme.ccStartedOnly; },
@@ -228,7 +228,7 @@ export function createConsoleTheme(runtime) {
     get toolImage() { return theme.toolImage; },
     get toolImageHtml() { return theme.toolImageHtml; },
     get toolImageInfo() { return theme.toolImageInfo; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
     get toolText() { return theme.toolText; },
     get transcriptRange() { return theme.transcriptRange; },
     get webResultsHtml() { return theme.webResultsHtml; },
@@ -295,7 +295,7 @@ export function createConsoleTheme(runtime) {
     get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolIcon() { return theme.toolIcon; },
     get toolKey() { return runtime.toolKey; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
     get toolSubject() { return theme.toolSubject; },
     get toolText() { return theme.toolText; },
     get webResultsHtml() { return theme.webResultsHtml; },
@@ -389,7 +389,8 @@ export function createConsoleTheme(runtime) {
     get renderAnsi() { return theme.renderAnsi; },
     get shellExitCode() { return runtime.shellExitCode; },
     get toolBackground() { return runtime.toolBackground; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
+    get agentModelParts() { return runtime.agentModelParts; },
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({

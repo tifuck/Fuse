@@ -843,7 +843,7 @@ def live_agents_thread() -> list[dict]:
                  timeout_ms=1800000),
             "Both are running. Starting the audit.\n\n",
             tool("spawn_subagent", status="running", description="Audit the Linux connector", preview="Audit the Linux connector",
-                 subagent_type="explore", child_id="qa-live-child", agent_tool_uses=6, agent_tokens=12100),
+                 subagent_type="explore", child_id="qa-live-child", model="qa/fixture-small", agent_tool_uses=6, agent_tokens=12100),
             live=True),
     ]
 
@@ -1218,6 +1218,13 @@ def live_code_thread() -> list[dict]:
                  preview="@@ -1,3 +1,3 @@\n-export async function fetchUser(id) {\n+export async function loadUser(id) {\n   return api.get(id);"),
             tool("run_terminal_command", parent=run["id"], status="running", command="npm test", description="Run the tests",
                  cwd=PROJECT, timeout_ms=120000, output="PASS src/api/users.test.js\nPASS src/ui/profile.test.js"),
+            # Spawned from the script: their rows say what started and on which model, never how it runs.
+            tool("spawn_subagent", parent=run["id"], status="running", description="Check the callers of loadUser",
+                 preview="Check the callers of loadUser", subagent_type="explore", child_id="qa-live-code-child",
+                 model="qa/fixture-small", agent_tool_uses=3, agent_work_ms=40000),
+            tool("spawn_subagent", parent=run["id"], status="running", description="Map the user cache", preview="Map the user cache",
+                 child_id="qa-live-code-cache", model="qa/fixture-small", resumed=True, background=True,
+                 summary="Background task started", execution_status="running"),
             live=True),
     ]
 

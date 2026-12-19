@@ -199,7 +199,7 @@ export function createDesktopTheme(runtime) {
     get sessionProject() { return runtime.sessionProject; },
     get shellExitCode() { return runtime.shellExitCode; },
     get toolBackground() { return runtime.toolBackground; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
   }));
   Object.assign(theme, createToolResults({
     get providerErrorLine() { return theme.providerErrorLine; },
@@ -241,7 +241,7 @@ export function createDesktopTheme(runtime) {
     get toolBackground() { return runtime.toolBackground; },
     get toolImageHtml() { return theme.toolImageHtml; },
     get toolImageInfo() { return theme.toolImageInfo; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
     get toolText() { return theme.toolText; },
     get transcriptRange() { return theme.transcriptRange; },
     get webResultsHtml() { return theme.webResultsHtml; },
@@ -305,7 +305,7 @@ export function createDesktopTheme(runtime) {
     get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolIcon() { return theme.toolIcon; },
     get toolKey() { return runtime.toolKey; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
     get toolSubject() { return theme.toolSubject; },
     get toolText() { return theme.toolText; },
     get webResultsHtml() { return theme.webResultsHtml; },
@@ -395,7 +395,8 @@ export function createDesktopTheme(runtime) {
     get shellExitCode() { return runtime.shellExitCode; },
     get stepOpenAt() { return theme.stepOpenAt; },
     get toolBackground() { return runtime.toolBackground; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
+    get agentModelParts() { return runtime.agentModelParts; },
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({
