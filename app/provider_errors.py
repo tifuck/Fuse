@@ -286,6 +286,10 @@ _PATTERNS = [
 
 _FUSE_AUTH = re.compile(r"rejected (?:the configured|this account)", re.I)
 
+# Claude: a model the plan bills only to usage credits (Fable on Pro). It
+# arrives as a rejected 429 like a spent window, but no reset brings it back.
+_CLAUDE_CREDITS_ONLY = re.compile(r"usage credits are required", re.I)
+
 # Fuse's own sentences for a provider stream it watched fail. Without these
 # the 502 they ride on read as the provider's "server error".
 _FUSE_STREAM = [
@@ -380,6 +384,8 @@ def keep_headers(headers) -> dict:
 def _structured(provider, err, code, etype, meta, h, message) -> str | None:
     # Claude subscriptions: the 429 body is a generic rate-limit sentence;
     # the unified headers say a 5-hour or weekly window rejected it.
+    if provider == "claude" and _CLAUDE_CREDITS_ONLY.search(message):
+        return "plan_required"
     if "rejected" in (h.get("anthropic-ratelimit-unified-status"), h.get("anthropic-ratelimit-unified-5h-status"),
                       h.get("anthropic-ratelimit-unified-7d-status")):
         return "usage_exhausted"
@@ -650,7 +656,7 @@ def classify(provider: str, status: int, body, headers=None, *, now: float | Non
         window = _window(err, h) if kind == "usage_exhausted" else ""
         if window:
             summary = f"{window} usage limit reached"
-        when = _when(reset_at, now) if reset_at and kind != "context_length" else ""
+        when = _when(reset_at, now) if reset_at and kind not in ("context_length", "plan_required") else ""
         text = f"{label}: {summary}" + (f"; {when}" if when else "") + "."
         if original and original.lower() not in text.lower():
             text = f"{text} {original}"

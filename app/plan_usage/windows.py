@@ -167,6 +167,21 @@ def detected_plan(reading: dict) -> str:
     return "" if plan in ("claude", "antigravity") else plan[:64]
 
 
+_BASE = re.compile(r"\d+[smhd]|plan")
+
+
+def split_key(k: str) -> tuple[str, str]:
+    """A window key's metered group and limit: "gemini:7d" is Gemini's weekly
+    limit, "7d:<label>" (normalize's name for a repeated key) a second weekly
+    limit on the account's own meter."""
+    head, _, tail = k.rpartition(":")
+    if head and not _BASE.fullmatch(tail):
+        group, _, base = head.rpartition(":")
+        if _BASE.fullmatch(base):
+            return group, base
+    return head, tail
+
+
 def same_plan(a: str, b: str) -> bool:
     """Two reported plan names for one plan: equal, either unknown, or one a
     finer name of the other ("max" then "max_5x"). "pro" then "promax" is an

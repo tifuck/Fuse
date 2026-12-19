@@ -4,7 +4,9 @@ Capacity is what 100% of a window is worth at the measured rate: the clean
 cycles' API-equivalent cost (and tokens) over the percent they moved, summed
 before dividing so small cycles weigh little. A plan's monthly value is its
 long windows' capacity times how often they reset in a month (the tightest
-one, summed over separately metered groups). Everyone sees tier figures, a
+one, summed over separately metered groups). Quota a provider gives back
+early (a reset card, ChatGPT's reset) is a bonus: valued apart, it widens
+what an account could have used, never the plan's value. Everyone sees tier figures, a
 property of the plan; accounts, what they used and what they cost, only
 their owner and admins.
 """
@@ -18,7 +20,7 @@ import time
 from .. import accounts, db
 from . import catalog, changes, fetch, reports
 from .cycles import PLAN_USAGE, iso, ts
-from .windows import same_plan
+from .windows import same_plan, split_key
 
 MIN_CLEAN_PCT = 5.0
 MONTH = 30.44 * 86400
@@ -83,11 +85,14 @@ def capacity(cycles: list) -> dict | None:
 def by_window(caps: dict[str, dict]) -> dict[str, dict]:
     """100% of each window length, summed over separately metered groups
     (Antigravity's Gemini and Claude/GPT weeks): what plans compare on."""
-    out: dict[str, dict] = {}
+    tightest: dict[tuple[str, str], dict] = {}
     for k, cap in caps.items():
-        if k.startswith("m:"):
-            continue
-        base = k.rpartition(":")[2]
+        slot = split_key(k)
+        # Two limits of one length on the same meter: the tighter one binds.
+        if not k.startswith("m:") and (slot not in tightest or cap["usd"] < tightest[slot]["usd"]):
+            tightest[slot] = cap
+    out: dict[str, dict] = {}
+    for (_, base), cap in tightest.items():
         w = out.setdefault(base, {"label": window_label(base), "usd": 0.0, "tokens": dict.fromkeys(cap["tokens"], 0),
                                   "confidence": cap["confidence"], "rolling": False})
         w["usd"] = round(w["usd"] + cap["usd"], 4)
@@ -121,7 +126,7 @@ def _possible(windows: dict[str, dict], spans: dict[str, float]) -> tuple[int | 
         span = spans.get(k) or 0
         if cap is None or k.startswith("m:") or not span or cap.get("rolling"):
             continue
-        group = k.rpartition(":")[0]
+        group = split_key(k)[0]
         if span >= 7 * 86400:
             anchored.add(group)
         resets = MONTH / span
@@ -140,6 +145,23 @@ def _possible(windows: dict[str, dict], spans: dict[str, float]) -> tuple[int | 
     return sum(value for value, _ in groups.values()), tokens
 
 
+def _bonus(cycles: list, caps: dict[str, dict], spans: dict[str, float], since: str) -> tuple[int, int]:
+    """Early resets since `since` and the quota they gave back (USD micros at
+    measured capacity), on the long fixed windows the monthly value uses. One
+    reset clears a group's windows together: count its largest."""
+    groups: dict[str, tuple[int, int]] = {}
+    for k, cap in caps.items():
+        if k.startswith("m:") or cap.get("rolling") or (spans.get(k) or 0) < 7 * 86400:
+            continue
+        given = [c["reset_pct"] for c in cycles if c["k"] == k and c["start_kind"] == "reset" and c["reset_pct"]
+                 and c["start_at"] >= since]
+        value = round(sum(given) * cap["usd"] * 1e4)
+        group = split_key(k)[0]
+        if given and value > groups.get(group, (0, 0))[1]:
+            groups[group] = (len(given), value)
+    return sum(n for n, _ in groups.values()), sum(v for _, v in groups.values())
+
+
 def _account_name(row, extra: dict) -> str:
     email = str(extra.get("email") or (extra.get("billing") or {}).get("email") or "").strip()
     return (email or str(row["label"] or "") or f"Account {row['id']}")[:120]
@@ -147,7 +169,7 @@ def _account_name(row, extra: dict) -> str:
 
 _CYCLE_COLUMNS = ("credential_id, provider, plan_id, plan, start_kind, k, reset_at, span, start_at, end_at, closed, rolling, clean, "
                   "pct_total, pct_clean, used_clean, cost_total, cost_clean, tok_in, tok_cache_read, tok_cache_write, "
-                  "tok_out, events, unmetered, offsite_pct, peak_share, model_mix")
+                  "tok_out, events, unmetered, offsite_pct, peak_share, model_mix, reset_pct")
 
 
 def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
@@ -231,8 +253,13 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         used = int(use["cost"] or 0) if use else 0
         # Use over the range as a monthly rate; an account added (or first used) since counts from then, a day at least.
         start = min(ts(row["created_at"]), ts(use["first"]) if use else math.inf)
-        used_month = round(used * MONTH / max(86400, min(days * 86400, time.time() - start)))
-        moved = sum(c["pct_total"] for c in own_cycles)
+        scale = MONTH / max(86400, min(days * 86400, time.time() - start))
+        used_month = round(used * scale)
+        resets, bonus = _bonus(own_cycles, caps, spans, since)
+        # Bonus quota could be used on top of the plan's own.
+        available = possible + round(bonus * scale) if possible is not None else None
+        # Rises outside Fuse are gross; small falls between them net out of pct_total.
+        moved = sum(max(c["pct_total"], c["offsite_pct"]) for c in own_cycles)
         out_accounts.append({
             "id": cid,
             "name": _account_name(row, extra),
@@ -261,7 +288,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
                 "unpriced": int(use["unpriced"]) if use else 0,
                 "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
                 "value_per_dollar": _ratio(possible, cost), "realized_month_usd": _usd(used_month),
-                "realized_per_dollar": _ratio(used_month, cost), "utilization": _ratio(used_month, possible),
+                "realized_per_dollar": _ratio(used_month, cost), "utilization": _ratio(used_month, available),
+                "available_usd": _usd(available), "bonus_resets": resets, "bonus_usd": _usd(bonus),
             },
             "offsite_share": _ratio(sum(c["offsite_pct"] for c in own_cycles), moved),
             "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
@@ -300,9 +328,11 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
                 for key in _DONOR_FIELDS:
                     w.pop(key, None)
 
-    priced = [a for a in out_accounts if a["month"]["cost_usd"]]
+    # A disabled account is not part of what the subscriptions cost or could deliver now.
+    active = [a for a in out_accounts if not a["disabled"]]
+    priced = [a for a in active if a["month"]["cost_usd"]]
     both = [a for a in priced if a["month"]["possible_usd"] is not None]
-    measured = [a for a in out_accounts if a["month"]["possible_usd"] is not None]
+    measured = [a for a in active if a["month"]["possible_usd"] is not None]
     cost_all = sum(a["month"]["cost_usd"] for a in priced)
     return {
         "days": days,
@@ -317,7 +347,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
                                        sum(a["month"]["cost_usd"] for a in both)),
             "realized_per_dollar": _ratio(sum(a["month"]["realized_month_usd"] for a in priced), cost_all),
             "utilization": _ratio(sum(a["month"]["realized_month_usd"] for a in measured),
-                                  sum(a["month"]["possible_usd"] for a in measured)),
+                                  sum(a["month"]["available_usd"] for a in measured)),
         },
         "catalog": [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
                      "monthly_usd": _usd(catalog.monthly_cost(None, p)), "confirmed": bool(p["confirmed"])}
@@ -361,7 +391,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
             "pct": c["pct_total"], "cost_usd": _usd(c["cost_total"]),
             "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] >= MIN_CLEAN_PCT else None,
             "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
-            "peak_share": c["peak_share"], "plan": c["plan"], "start_kind": c["start_kind"],
+            "peak_share": c["peak_share"], "plan": c["plan"], "start_kind": c["start_kind"], "reset_pct": c["reset_pct"],
         } for c in cycles],
         "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
                     for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],

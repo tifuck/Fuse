@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -59,7 +59,7 @@ def _day(raw: str | None, default: date) -> date:
 
 def _period(start_raw, end_raw) -> tuple[str, str]:
     """[start, end) as stored timestamps from inclusive YYYY-MM-DD days."""
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     end = _day(end_raw, today)
     if not date(1000, 1, 1) <= end < date.max:
         raise HTTPException(400, "Invalid date range")
