@@ -975,10 +975,12 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     frame = session_frame(project_session=project_session, bound_label=bound_label) if coding else ""
     # Chats frozen before the per-chat temp dir existed still name /tmp/fuse.
     temp_line = temp_frame(temp_dir, subagent=is_child) if coding else ""
-    if not (agent.get("resumed") or agent.get("followup_continuation")) and (
+    # Even a resumed leg must not advertise retired tools from its frozen prefix.
+    retired = any(s.get("function", {}).get("name") == "scratch" for s in schemas)
+    if retired or (fresh_leg and (
         schemas != candidate_schemas or prompt_snapshot.get("context") != prompt_context
         or (frame and frame not in system) or (temp_line and temp_line not in system)
-    ):
+    )):
         prompt_refreshed = "system" in prompt_snapshot
         # Explicit settings changes take effect on the next turn. Resumes keep
         # the exact prefix; incidental catalog changes wait until compaction.
@@ -2032,9 +2034,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             truncated_calls = [c for c in calls if calls_incomplete([c])]
             run_calls = [c for c in calls if not calls_incomplete([c])] if truncated_calls else calls
             incomplete_calls = truncated_calls and not run_calls
+            retry_call = _TOOL_CONTINUE
             for c in truncated_calls:
+                fn = c.get("function") or {}
+                if fn.get("name") == "spawn_subagent" or (fn.get("name") == "run_code" and "spawn_subagent" in str(fn.get("arguments"))):
+                    retry_call = ("[Fuse] A tool call was cut off mid-JSON and was NOT executed. "
+                                  "Retry the discarded call with a shorter brief, not a continuation fragment. "
+                                  + code_mode.spawn_size_hint() + " The model output limit may be lower.")
                 # Cut off inside its arguments: never ran, so no tool counted it.
-                tool_stats.count((c.get("function") or {}).get("name"), "error", kind="truncated_call", **stats)
+                tool_stats.count(fn.get("name"), "error", kind="truncated_call", **stats)
             length_cut = not calls and finish in ("length", "max_tokens")
             if extra_wrap and calls and not dropped_tools:
                 yield _sse(
@@ -2077,7 +2085,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # mid-string: the model would emit only the JSON tail and
                     # the executed fragments poison the transcript. Demand a
                     # full re-issue of the call instead.
-                    transcript.append({"role": "user", "content": _TOOL_CONTINUE})
+                    transcript.append({"role": "user", "content": retry_call})
                     notice = "A tool call came back truncated — asking the model to re-issue it in full."
                 else:
                     transcript.append({"role": "user", "content": _LENGTH_CONTINUE})
@@ -2242,7 +2250,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 if truncated_calls and run_calls:
                     # The truncated sibling was discarded before execution;
                     # the executor never saw it, so say so here.
-                    transcript.append({"role": "user", "content": _TOOL_CONTINUE})
+                    transcript.append({"role": "user", "content": retry_call})
                 agent["allowed_urls"] = list(allowed_urls)
                 agent["search_queries"] = budgets.get("search_queries", 0)
                 agent["fetches"] = budgets.get("fetches", 0)

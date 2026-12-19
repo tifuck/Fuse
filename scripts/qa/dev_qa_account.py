@@ -478,7 +478,7 @@ SKILL_BODY = "# Release checklist\n\nRun the checks, bump the version, tag, then
 
 
 def planning_thread(proposal: str) -> list[dict]:
-    """Planning and housekeeping calls: todos, scratch, tools, skills, models, transcript, memory.
+    """Planning and housekeeping calls: todos, tools, skills, models, transcript, memory.
     The pending skill draft is a real proposal the seed makes; it expires
     after 24 hours (reseed)."""
     return [
@@ -503,9 +503,6 @@ def planning_thread(proposal: str) -> list[dict]:
             tool("search_models", query="small", output=json.dumps({"models": [
                 {"id": "qa/fixture-small", "name": "Fixture Small", "provider": "qa"},
                 {"id": "qa/fixture-large", "name": "Fixture Large", "provider": "qa"}]})),
-            tool("scratch", description="Save the release plan", preview="Wrote release-plan (412 chars)"),
-            tool("scratch", preview="release-plan (412 chars)"),
-            tool("scratch", preview="2 slots", output=json.dumps({"slots": {"release-plan": 412, "wave-2-prompts": 3810}})),
             tool("read_transcript", preview="messages 1-40 of 120"),
             tool("remember", title="Prefers short replies", preview="saved"),
             tool("recall", title="release habits", preview="2 memories",

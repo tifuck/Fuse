@@ -40,7 +40,7 @@ HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replac
 # The argument a bare string stands for: read_file("a.py"), grep("TODO").
 _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob": "pattern",
                "run_terminal_command": "command", "web_search": "query", "fetch_url": "url",
-               "spawn_subagent": "prompt", "get_subagent_output": "id"}
+               "get_subagent_output": "id"}
 # Every name a run's code gets from its helpers. A top-level declaration of
 # one of these stays local to its run instead of replacing the helper for good.
 LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "self",

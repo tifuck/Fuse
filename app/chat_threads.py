@@ -16,7 +16,7 @@ import time
 from uuid import uuid4
 
 from . import chat_images, db
-from .chat_scratch import _stored_request
+from .chat_tx import _stored_request
 from .chat_tools import AVAILABLE, CODE_MODES, DEFAULT_TOOLS
 from .chat_schema import (
     CONTEXT_MAX,

@@ -131,17 +131,36 @@ def test_a_new_spawn_needs_a_description_and_a_prompt(fresh_db):
     assert _child_count(uid, parent["thread_id"]) == 0
 
 
-def test_a_scratch_slot_is_the_prompt_and_survives_a_failed_spawn(fresh_db):
+def test_spawn_rejects_retired_slots_and_mistyped_arguments_before_start(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)
-    text, trace = _spawn(uid, thread, parent, prompt="", scratch="brief")
-    assert trace["status"] == "error" and "not found" in text
-    chat_store.scratch_apply(parent["id"], [{"op": "put", "name": "brief", "text": "Inspect the auth module."}])
-    _, trace = _spawn(uid, thread, parent, prompt="", scratch="brief", background=True)
-    assert trace["status"] == "running"
-    seed = chat_store.get_run(uid, trace["child_id"])["request"]["messages"]
-    assert seed[0]["content"].startswith("Inspect the auth module.")
-    assert chat_store.scratch_read(parent["id"], "brief") == "Inspect the auth module."
+    for key, value in (("scratch", "brief"), ("prompt", {}), ("subagent_type", "explorer"),
+                       ("task_id", 123), ("task_id", " "), ("background", "false")):
+        text, trace = _spawn(uid, thread, parent, **{key: value})
+        assert trace["kind"] == "invalid_args" and key in text
+    assert _child_count(uid, parent["thread_id"]) == 0
+
+
+def test_prompt_limit_is_lossless_for_start_live_followup_and_resume(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    prompt = "é" * chats.CONTENT_MAX
+    finished = _finished_with_transcript(uid, thread, parent)
+    live = child(uid, thread, parent)
+    for args in ({}, {"task_id": live["id"]}, {"task_id": finished["id"]}):
+        text, trace = _spawn(uid, thread, parent, prompt=prompt + "!", background=True, **args)
+        assert trace["kind"] == "invalid_args" and "100,001" in text and "100,000" in text and "path" in text
+    assert _child_count(uid, parent["thread_id"]) == 2
+    assert not agent_of(uid, live["id"]).get("pending_followups")
+    assert chat_store.get_run(uid, finished["id"])["status"] == "completed"
+    for args in ({}, {"task_id": live["id"]}, {"task_id": finished["id"]}):
+        _, trace = _spawn(uid, thread, parent, prompt=prompt, background=True, **args)
+        assert trace["status"] == "running"
+        row = chat_store.get_run(uid, trace["child_id"])["request"]
+        if args.get("task_id") == live["id"]:
+            assert [m["text"] for m in row["agent"]["pending_followups"]] == [prompt]
+        else:
+            assert row["messages"][-1]["content"] == prompt
 
 
 def test_background_spawn_returns_running_at_once(fresh_db):

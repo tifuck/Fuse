@@ -940,7 +940,7 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
 
     # Code-only offers what a code-only turn does: every work tool but those it makes inside run_code.
     work = tuple(n for n in WORK if n not in code_mode.CODE_ONLY_HIDDEN) if code_only else WORK
-    names = ("run_code", "search_tools", "load_skill", "todo_write", "scratch", *work)
+    names = ("run_code", "search_tools", "load_skill", "todo_write", *work)
     tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
     for i, schema in enumerate(tools):
         name = schema["function"]["name"]

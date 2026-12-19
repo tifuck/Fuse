@@ -114,6 +114,16 @@ def test_calls_the_step_gate_held_back_do_not_count_as_failing_calls(fresh_db):
     assert len(results) == skipped + 1 and all(r.startswith("[Fuse] Not run:") for r in results[1:])
 
 
+def test_a_cut_off_spawn_asks_for_a_shorter_brief(fresh_db):
+    uid = quick_user()
+    cut = _raw_call_frames("c1", "spawn_subagent", '{"description":"Audit","prompt":"large')
+    with fake_tools() as tools, fake_provider(cut, text_frames("done")) as provider:
+        _, run = run_async(run_turn(uid, "go", thread=tool_thread(uid)))
+    assert run["status"] == "completed" and not tools.calls
+    retry = _last_user(provider.bodies[1])
+    assert "100,000" in retry and "400,000" in retry and "path" in retry and "NOT executed" in retry
+
+
 def test_a_tool_call_cut_off_every_time_fails_after_the_salvages(fresh_db):
     uid = quick_user()
     salvages = chat_runtime.MAX_LENGTH_SALVAGES

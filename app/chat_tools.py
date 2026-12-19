@@ -683,9 +683,6 @@ _SYNONYMS = {
     "todo_list": "todo_write",
     "update_todos": "todo_write",
     "todowrite": "todo_write",
-    "scratchpad": "scratch",
-    "scratch_pad": "scratch",
-    "notepad": "scratch",
     "load_skills": "load_skill",
     "use_skill": "load_skill",
     "save_skill": "propose_skill",
@@ -1040,39 +1037,6 @@ def _trace_from_results(queries: list[str], results: list[QueryResult], packed: 
     return rec
 
 
-_SCRATCH_VERBS = {
-    "put": ("Write", "Wrote"), "append": ("Append to", "Appended to"), "edit": ("Edit", "Edited"),
-    "clear": ("Clear", "Cleared"), "delete": ("Clear", "Cleared"),
-}
-
-
-def scratch_label(args: dict, done: bool = False) -> str:
-    """What a scratch call does: "Write brief", "Read notes", "List slots"; done=True
-    gives a write's result line ("Wrote brief")."""
-    ops = args.get("ops")
-    if isinstance(ops, str) and ops.strip():
-        try:
-            ops = json.loads(ops)
-        except (ValueError, RecursionError):
-            ops = None
-    if isinstance(ops, dict):
-        ops = [ops]
-    if isinstance(ops, list) and ops:
-        parts = []
-        for op in ops:
-            if not isinstance(op, dict):
-                continue
-            verb = _SCRATCH_VERBS.get(str(op.get("op") or "").strip().lower(), ("Change", "Changed"))[done]
-            parts.append(f"{verb} {str(op.get('name') or args.get('name') or '?').strip()[:64]}")
-        if len(parts) > 2:
-            parts = parts[:2] + [f"+{len(parts) - 2} more"]
-        return ", ".join(parts)[:200] or "Change slots"
-    slot = args.get("name")
-    if isinstance(slot, str) and slot.strip():
-        return f"Read {slot.strip()[:64]}"
-    return "List slots"
-
-
 _TODO_STATUSES = frozenset({"pending", "in_progress", "completed", "cancelled"})
 
 
@@ -1173,7 +1137,7 @@ async def execute_tool(
     # Artifacts are core chat tools: they are advertised unconditionally and
     # are not part of the per-turn enabled_tools toggle (parse_tool_names only
     # admits search ids), so they must not be gated on it.
-    if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "propose_task", "search_models",
+    if name in ("search_tools", "load_skill", "todo_write", "propose_skill", "propose_task", "search_models",
                 "read_transcript"):
         if not coding:
             return unknown_tool_reply(name, arguments, coding=False)
@@ -1501,59 +1465,6 @@ async def execute_tool(
                 "preview": task_name[:80],
                 "proposal_id": card.get("id") or "",
                 "card": card,
-            }
-        if name == "scratch":
-            from .async_work import durable_call
-            from .chat_store import ScratchError, scratch_apply, scratch_list, scratch_read
-
-            run_id = str((session or {}).get("run_id") or "")
-            if not run_id:
-                msg = "no active session"
-                return msg, {"name": "scratch", "status": "error", "kind": "no_session", "error": msg}
-            ops = args.get("ops")
-            if isinstance(ops, str) and ops.strip():
-                # Models often send the array as a JSON string.
-                try:
-                    ops = json.loads(ops)
-                except (ValueError, RecursionError):
-                    pass
-            if isinstance(ops, dict):
-                ops = [ops]
-            if ops is not None:
-                if not isinstance(ops, list):
-                    msg = "ops must be an array of {op, name, text} objects"
-                    return msg, {"name": "scratch", "status": "error", "kind": "invalid_arguments", "error": msg}
-                # Models often put the slot name next to ops instead of inside each op.
-                slot = args.get("name")
-                if isinstance(slot, str) and slot.strip():
-                    ops = [
-                        {**op, "name": slot} if isinstance(op, dict) and not str(op.get("name") or "").strip() else op
-                        for op in ops
-                    ]
-                try:
-                    pad = await durable_call(scratch_apply, run_id, ops)
-                except ScratchError as exc:
-                    msg = str(exc)
-                    return msg, {"name": "scratch", "status": "error", "kind": "invalid_arguments", "error": msg}
-                shown = {key: len(value) for key, value in pad.items()}
-                only = str(ops[0].get("name") or "").strip() if len(ops) == 1 and isinstance(ops[0], dict) else ""
-                return json.dumps({"slots": shown}, ensure_ascii=False), {
-                    "name": "scratch",
-                    "status": "done",
-                    "preview": scratch_label({"ops": ops}, done=True) + (f" ({len(pad[only]):,} chars)" if only in pad else ""),
-                }
-            slot = args.get("name")
-            if isinstance(slot, str) and slot.strip():
-                text = await asyncio.to_thread(scratch_read, run_id, slot.strip())
-                if text is None:
-                    msg = f"scratch slot {slot.strip()!r} not found"
-                    return msg, {"name": "scratch", "status": "error", "kind": "not_found", "error": msg}
-                return text, {"name": "scratch", "status": "done", "preview": f"{slot.strip()} ({len(text)} chars)"}
-            shown = {key: len(value) for key, value in (await asyncio.to_thread(scratch_list, run_id)).items()}
-            return json.dumps({"slots": shown}, ensure_ascii=False), {
-                "name": "scratch",
-                "status": "done",
-                "preview": f"{len(shown)} slots",
             }
         try:
             todos = _normalize_todos(args.get("todos"))

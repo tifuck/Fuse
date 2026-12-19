@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from . import db, chat_tx, chat_snapshots
-from .chat_scratch import _stored_request
+from .chat_tx import _stored_request
 
 logger = logging.getLogger(__name__)
 

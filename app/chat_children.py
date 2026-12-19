@@ -1,4 +1,4 @@
-"""Child-run admission and live-run messaging: results, follow-ups, steers, scratch."""
+"""Child-run admission and live-run messaging: results, follow-ups, steers."""
 from __future__ import annotations
 
 import logging
@@ -10,7 +10,7 @@ from uuid import uuid4
 import threading
 
 from . import db, chat_checkpoint, chat_images, chat_schema, chat_tx, chat_views, chat_run_state, run_inbox
-from .chat_scratch import _scratch_of, _stored_request
+from .chat_tx import _stored_request
 from .config import settings
 from .database_errors import is_lock_conflict
 
@@ -177,7 +177,7 @@ def take_child_results(parent_run_id: str) -> list[str]:
 def queue_followup(run_id: str, text: str, *, from_user: bool = False) -> bool:
     """Queue a parent follow-up onto a live child (Grok send_subagent_message).
     from_user: the user typed it into the child's view (USER_TAG framing)."""
-    if not run_id or not str(text or "").strip():
+    if not run_id or not isinstance(text, str) or not text.strip() or len(text) > chat_schema.CONTENT_MAX:
         return False
     with chat_tx.transaction() as conn:
         row = conn.execute(
@@ -200,12 +200,10 @@ def queue_followup(run_id: str, text: str, *, from_user: bool = False) -> bool:
         if len(pending) >= 8:
             # Reject instead of silently dropping the oldest follow-up.
             return False
-        from . import chats as chats_mod
-
         # A unique id marks delivery. Matching the text itself dropped any
         # follow-up whose words already appeared in the child's transcript
         # ("yes", a repeated "keep going") while telling the parent it was sent.
-        pending.append({"id": uuid4().hex[:12], "text": str(text)[: chats_mod.CONTENT_MAX], **({"user": True} if from_user else {})})
+        pending.append({"id": uuid4().hex[:12], "text": text, **({"user": True} if from_user else {})})
         agent["pending_followups"] = pending
         req["agent"] = agent
         conn.execute(
@@ -1253,7 +1251,6 @@ def _start_child_run(
         resume_loaded: list[str] = []
         resume_host_id = None
         resume_cwd = ""
-        resume_scratch: dict = {}
         retype = False
         if resume_from_id:
             source = conn.execute(
@@ -1340,7 +1337,6 @@ def _start_child_run(
             if src_agent.get("bound_host_id") is not None:
                 resume_host_id = src_agent.get("bound_host_id")
             resume_cwd = str(src_agent.get("bound_cwd") or "")
-            resume_scratch = _scratch_of(src_agent)
         if resume_messages:
             # OpenCode task_id: continue the prior transcript AND see the new prompt.
             seed = [*resume_messages, {"role": "user", "content": prompt}]
@@ -1428,7 +1424,6 @@ def _start_child_run(
                     # The fresh message restarts elapsedMs; earlier legs'
                     # active time carries over (idle time between them never).
                     "work_ms_before": chat_run_state.row_work_ms(source_row),
-                    **({"scratch": resume_scratch} if resume_scratch else {}),
                     **({"pending_child_results": src_agent["pending_child_results"]}
                        if isinstance(src_agent.get("pending_child_results"), list) and src_agent["pending_child_results"] else {}),
                     **({"pending_followups": undelivered} if undelivered else {}),

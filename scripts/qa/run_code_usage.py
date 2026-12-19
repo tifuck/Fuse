@@ -22,7 +22,7 @@ command_failed); the longest row of one-call runs in one reply;
 the share of steps that carry one call (a step is the calls whose trace ids
 share their ts_<round>_ prefix; calls with a parent are run_code's own);
 steps that were one call whose result the next call did not need (a
-todo_write or scratch, an edit or write that worked, a command that exited 0
+todo_write, an edit or write that worked, a command that exited 0
 with under 120 characters of output: what tool_jobs.ack_tip counts); calls the
 step gate held back (kind not_run); runs whose result came from the
 background (bg) and calls the permission gate refused inside runs (refsd); the
@@ -82,7 +82,7 @@ def acknowledged(t: dict) -> bool:
     """A step's one call whose result the next call did not need (tool_jobs._ack_call)."""
     if t.get("status") != "done":
         return False
-    if t.get("name") in ("todo_write", "scratch", "search_replace", "write_file"):
+    if t.get("name") in ("todo_write", "search_replace", "write_file"):
         return True
     chars = t.get("output_chars") if type(t.get("output_chars")) is int else len(str(t.get("output") or ""))
     return t.get("name") == "run_terminal_command" and t.get("exit_code") == 0 and chars < 120

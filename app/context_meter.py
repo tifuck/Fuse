@@ -564,7 +564,6 @@ _TOOL_FAMILY = {
     "search_tools": "catalog",
     "load_skill": "skills",
     "todo_write": "todos",
-    "scratch": "scratch",
     "read_transcript": "transcript",
     "remember": "memory",
     "recall": "memory",

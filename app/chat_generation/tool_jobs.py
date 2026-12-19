@@ -413,7 +413,7 @@ def wrap_tip(jobs: list[ToolJob], state: tuple[int, int] = (0, 0)) -> tuple[tupl
 
 
 # A step that is one call whose result the next call did not need (a
-# todo_write or scratch, an edit or write that worked, a command that exited 0
+# todo_write, an edit or write that worked, a command that exited 0
 # and printed next to nothing) costs a round trip for nothing: in production
 # (2026-11-17..27) over 1,700 of 20,000 steps were one, followed by more work.
 # Calls on a host run in order and stop at the first failure
@@ -433,7 +433,7 @@ def _ack_call(jobs: list[ToolJob]) -> str:
     if len(top) != 1 or top[0].trace.get("status") != "done":
         return ""
     j = top[0]
-    if j.name in ("todo_write", "scratch", "search_replace", "write_file", "copy_file"):
+    if j.name in ("todo_write", "search_replace", "write_file", "copy_file"):
         return j.name
     if j.name != "run_terminal_command" or type(j.trace.get("exit_code")) is not int or j.trace["exit_code"] != 0:
         return ""
@@ -811,10 +811,6 @@ def _running_event(job: ToolJob) -> dict:
             if skill_file:
                 event["path"] = skill_file[:400]
         desc = str(parsed.get("description") or "")
-        if job.name == "scratch" and not desc.strip():
-            from ..chat_tools import scratch_label
-
-            desc = scratch_label(parsed)
         if desc:
             event["description"] = desc[:200]
         if job.name in ("remember", "forget", "recall"):

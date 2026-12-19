@@ -45,7 +45,8 @@ def test_provider_snapshot_keeps_the_background_command_id(ssh_host, monkeypatch
     ([], ["code_none"], True),
     ([], ["code_mixed"], False),
 ])
-def test_child_resume_executes_the_mode_in_its_frozen_schema(fresh_db, monkeypatch, parent_tools, child_tools, followup):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_child_resume_executes_the_mode_in_its_frozen_schema(fresh_db, monkeypatch, parent_tools, child_tools, followup, legacy):
     uid = coding_user()
     thread = chats.create_thread(uid, model="offline", tools=parent_tools)
     parent = chat_store.start_turn(uid, thread["id"], "go", thread["revision"], None)["run"]
@@ -57,6 +58,9 @@ def test_child_resume_executes_the_mode_in_its_frozen_schema(fresh_db, monkeypat
 
     async def stream():
         raw = chat_store.get_run(uid, worker["id"])["request"]
+        if legacy and raw.get("prompt_snapshot"):
+            raw["prompt_snapshot"]["tools"].append({"type": "function", "function": {"name": "scratch"}})
+            raw["prompt_snapshot"]["system"] += "\nUse the retired `scratch` tool."
         response = await chat_runtime.stream_dashboard_chat(chat_runs.internal_request(uid), {"id": uid}, raw, frozen_context=raw)
         async for _ in response.body_iterator:
             pass
@@ -76,6 +80,7 @@ def test_child_resume_executes_the_mode_in_its_frozen_schema(fresh_db, monkeypat
     first, resumed, result = provider.bodies
     assert first["tools"] == resumed["tools"]
     names = tool_names(resumed)
+    assert "scratch" not in names and "`scratch`" not in resumed["messages"][0]["content"]
     assert ("run_code" in names) == ("code_none" not in child_tools)
     assert ("read_file" in names) == bool(child_tools)
     assert ("code ran" in tool_result(result, "c")) == ("run_code" in names)

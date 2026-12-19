@@ -157,17 +157,6 @@ from .chat_children import (
     take_followups,
     take_steers,
 )
-from .chat_scratch import (
-    SCRATCH_MAX_SLOTS,
-    SCRATCH_VALUE_MAX,
-    ScratchError,
-    _SCRATCH_ID,
-    _carried_scratch,
-    _scratch_of,
-    scratch_apply,
-    scratch_list,
-    scratch_read,
-)
 
 from .chat_run_state import (
     DEFAULT_REMAINING_SECONDS,

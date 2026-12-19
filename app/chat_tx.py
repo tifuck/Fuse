@@ -11,6 +11,18 @@ from . import db
 from .database_errors import IntegrityError, PacketTooLarge
 
 
+def _stored_request(raw) -> dict | None:
+    """A run's stored JSON object (request or message), or None when it cannot
+    be parsed. Callers then refuse to write it back: a {} stand-in erased the
+    live run's model, messages and tools."""
+    try:
+        value = json.loads(raw or "{}")
+    except (json.JSONDecodeError, TypeError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+
 ACTIVE = ("queued", "running")
 TERMINAL = {"completed", "cancelled", "failed", "interrupted"}
 _writes = threading.local()

@@ -63,7 +63,7 @@ def test_a_follow_up_reaches_a_live_child_at_its_next_tool_boundary(fresh_db):
 
     async def child_works(_body):
         await gate["release"].wait()
-        return tool_call_frames([("s1", "scratch", {})])
+        return tool_call_frames([("s1", "search_tools", {"query": "workspace"})])
 
     def child_reads_follow_up(body):
         last = body["messages"][-1]["content"]

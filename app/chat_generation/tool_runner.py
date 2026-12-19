@@ -424,7 +424,13 @@ async def run_tools(
                 # as an empty dict, so e.g. get_subagent_output ran with no id
                 # and the model kept retrying mid-JSON fragments forever.
                 # Refuse execution and hand the model a corrective signal.
-                if raw_args == _ARG_OVERFLOW:
+                oversized = raw_args == _ARG_OVERFLOW or len(raw_args) > _ARG_LIMIT_FILE
+                if oversized and job.name == "spawn_subagent":
+                    job.text = "[Fuse] Arguments too large; nothing sent. " + code_mode.spawn_size_hint()
+                elif oversized and job.name == "run_code" and session.get("allow_spawn"):
+                    job.text = (f"[Fuse] Snippet NOT executed: arguments exceeded {_ARG_LIMIT_FILE:,} JSON characters. "
+                                "Shorten the snippet or use a direct call. For delegation, " + code_mode.spawn_size_hint())
+                elif oversized:
                     split = (
                         "publish a smaller page, then grow it with edit_artifact calls"
                         if job.name in ARTIFACT_TOOL_IDS
@@ -823,7 +829,7 @@ async def run_tools(
             return "fetch"
         if name in ARTIFACT_TOOL_IDS:
             return "artifact"
-        if name in ("search_tools", "load_skill", "todo_write", "scratch", "propose_skill", "propose_task", "search_models",
+        if name in ("search_tools", "load_skill", "todo_write", "propose_skill", "propose_task", "search_models",
                     "read_transcript", "remember", "recall", "forget", *ASSISTANT_TOOL_IDS):
             return "meta"
         if name == "spawn_subagent":
