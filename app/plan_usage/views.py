@@ -295,17 +295,39 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
         })
 
-    tiers = []
-    for plan_id, tier_cycles in by_tier.items():
-        plan = plans.get(plan_id)
-        if plan is None:
-            continue
+    def tier_caps(tier_cycles: list) -> dict:
         caps = {}
         for k in dict.fromkeys(c["k"] for c in tier_cycles):
             mine = [c for c in tier_cycles if c["k"] == k]
             cap = capacity(mine)
             if cap is not None:
                 caps[k] = {**cap, "rolling": any(c["rolling"] for c in mine)}
+        return caps
+
+    # A tier nobody measured in the range (the plan an account upgraded from,
+    # a plan no account has any more) keeps its last measured stretch of the
+    # range's length, dated by its last cycle, so tiers stay comparable.
+    measured_through: dict[int, str] = {}
+    missing = [pid for pid in plans if not tier_caps(by_tier.get(pid, []))]
+    if missing:
+        older: dict[int, list] = {}
+        for c in db.fetchall(
+                f"""SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE end_at<? AND pct_clean>=?
+                    AND plan_id IN ({','.join('?' * len(missing))}) ORDER BY end_at DESC""",
+                (since, MIN_CLEAN_PCT, *missing)):
+            if plans[c["plan_id"]]["provider"] == c["provider"]:
+                older.setdefault(int(c["plan_id"]), []).append(c)
+        for plan_id, old in older.items():
+            start = iso(ts(old[0]["end_at"]) - days * 86400)
+            by_tier[plan_id] = [c for c in old if c["end_at"] >= start]
+            measured_through[plan_id] = old[0]["end_at"]
+
+    tiers = []
+    for plan_id, tier_cycles in by_tier.items():
+        plan = plans.get(plan_id)
+        if plan is None:
+            continue
+        caps = tier_caps(tier_cycles)
         cost = catalog.monthly_cost(None, plan)
         spans = _spans(tier_cycles)
         possible, possible_tokens = _possible(caps, spans)
@@ -318,7 +340,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "windows": {k: {**cap, "label": window_label(k), "span": spans.get(k)} for k, cap in caps.items()},
             "by_window": by_window(caps),
             "possible_usd": _usd(possible), "possible_tokens": possible_tokens, "value_per_dollar": _ratio(possible, cost),
-            "published": catalog.published(plan),
+            "published": catalog.published(plan), "measured_through": measured_through.get(plan_id),
         })
 
     if not is_admin:

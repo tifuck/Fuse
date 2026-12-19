@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from urllib.parse import urlencode
@@ -29,6 +30,7 @@ from ..providers import creds, logins
 from .. import accounts, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
+from ..plan_usage.cycles import restarted
 from ..crypto import encrypt
 from ..proxy import UsageStream, transport_phase
 from .base import ChatResult
@@ -83,7 +85,8 @@ from .claude_stream import (
 )
 
 USAGE_TTL = 300
-# The profile (plan, email) changes rarely: a usage read refreshes it at most this often.
+# The profile (plan, email) changes rarely: a usage read refreshes it at most this often,
+# and at once when use falls or starts over before its reset (an upgrade's new limit).
 PROFILE_TTL = 3600
 REFRESH_WINDOW = timedelta(minutes=5)
 _refresh_locks: dict[int, asyncio.Lock] = {}
@@ -475,6 +478,8 @@ async def _refresh_quota(cred, *, force: bool = False) -> dict | None:
             return _store_billing(row["id"], {**billing, "last_error": "missing key", "checked_at": db.now()})
         if creds.usage_fresh({"checked_at": billing.get("profile_at")}, PROFILE_TTL):
             profile, (parsed, err) = None, await fetch_usage(token)
+            if parsed is not None and restarted(billing, parsed, time.time()):
+                profile = await fetch_profile(token)
         else:
             profile, (parsed, err) = await asyncio.gather(fetch_profile(token), fetch_usage(token))
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

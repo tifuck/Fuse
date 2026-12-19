@@ -28,6 +28,7 @@
   const CYCLES_PREVIEW = 10;
   const DAY = 86400;
   const SHORT = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  const DATE = { month: "short", day: "numeric", year: "numeric" };
   const admin = root.dataset.admin === "1";
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -415,6 +416,7 @@
     const lows = wins.filter(([, w]) => w.min_tokens != null).map(([, w]) => `${w.label}: ${compact(w.min_tokens)}`);
     if (lows.length) extra.push(`<span>Lowest estimate per full window: <b>${esc(lows.join(" · "))}</b> (not guaranteed).</span>`);
     if (t.provider === "nanogpt" || t.provider === "opencode_go") extra.push("<span>Paid and included traffic can overlap here. Estimates may include both; change detection is off.</span>");
+    if (t.measured_through) extra.push(`<span>No account measured this tier in the selected range: these are its last ${data.days} days measured, through ${esc(when(t.measured_through, DATE))}.</span>`);
     if (t.inferred) extra.push("<span>Price tier inferred from the provider’s plan code.</span>");
     if (rough(t, "month")) extra.push(`<span>${ROUGH}.</span>`);
     if (!t.confirmed && num(t.monthly_usd) !== null) extra.push("<span>List price not checked by an admin yet.</span>");
@@ -505,6 +507,7 @@
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
             ${step ? `<span class="pl-step-up">${esc(step)}</span>` : ""}
+            ${t.measured_through ? `<span class="pl-dated">Data through ${esc(when(t.measured_through, DATE))}</span>` : ""}
           </span>
         </div>
         <div class="pl-item-bar">${barHtml(t, m, top)}</div>
@@ -593,6 +596,7 @@
     if (tiers.some((t) => rough(t, "month"))) notes.push('<span class="pl-key"><i class="pl-key-rough"></i>≈ Limited or variable data</span>');
     notes.push("<span>Estimates use the observed model and cache mix, not guaranteed limits. Tokens include cache reads and writes. Bars scale within each group.</span>");
     if (tiers.some((t) => t.inferred)) notes.push("<span>≈ before a price means the tier was inferred.</span>");
+    if (tiers.some((t) => t.measured_through)) notes.push("<span>“Data through” marks a tier with no measurements in this range, shown from its last measured stretch.</span>");
     if (rows.some((t) => !t.confirmed)) notes.push("<span>Some list prices are unconfirmed (editable in Admin › Pricing).</span>");
 
     el.innerHTML = `${sections}<footer class="pl-footer-notes">${notes.join("")}</footer>`;
@@ -664,6 +668,8 @@
         <label>Billed<select name="period_months">${PERIODS.map(([n, l]) => `<option value="${n}"${n === (p.period_months || 1) ? " selected" : ""}>${l}</option>`).join("")}</select></label>
       </div>
       <p class="pl-hint">Price covers one billing period. Leave empty to use the list price.</p>
+      <label>Plan changed on<input type="date" name="changed_on" max="${new Date().toISOString().slice(0, 10)}"></label>
+      <p class="pl-hint">Set it when you upgraded or downgraded and the provider does not name the plan: the old plan keeps its figures up to that day. Leave empty to correct the current plan.</p>
       <label class="check"><input type="checkbox" name="fuse_only"${a.fuse_only ? " checked" : ""}>Used only through Fuse</label>
       <p class="pl-msg" role="alert" data-pl-msg></p>
       <div class="pl-actions"><button type="submit" class="btn sm">Save</button><button type="button" class="btn ghost sm" data-pl-cancel="${a.id}">Cancel</button></div>
@@ -773,6 +779,7 @@
       price_usd: field("price_usd").value.trim(),
       period_months: Number(field("period_months").value) || 1,
       fuse_only: field("fuse_only").checked,
+      changed_on: field("changed_on").value || null,
     };
   }
   async function savePlan(form) {

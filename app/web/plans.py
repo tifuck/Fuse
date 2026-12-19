@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import db
 from ..database_errors import IntegrityError
-from ..plan_usage import catalog, fetch, reports, views
+from ..plan_usage import catalog, cycles, fetch, reports, views
 from ..sources import TYPES
 from .deps import _json_object, render, require_admin, require_user
 
@@ -121,8 +121,22 @@ async def plans_account_save(request: Request, cred_id: int):
     period = body.get("period_months") or 1
     if period not in (1, 3, 6, 12):
         raise HTTPException(400, "Billing period is 1, 3, 6 or 12 months")
-    await asyncio.to_thread(catalog.set_account, cred_id, plan_id=plan_id, price_micros=_micros(body.get("price_usd")),
-                            period_months=period, fuse_only=bool(body.get("fuse_only")))
+    changed_at = None
+    if body.get("changed_on"):
+        day = _day(body.get("changed_on"), date.today())
+        if day > datetime.now(timezone.utc).date():
+            raise HTTPException(400, "The plan change cannot be in the future")
+        if plan_id is None:
+            raise HTTPException(400, "Pick the plan it changed to")
+        changed_at = f"{day.isoformat()}T00:00:00Z"
+    try:
+        await asyncio.to_thread(catalog.set_account, cred_id, plan_id=plan_id, price_micros=_micros(body.get("price_usd")),
+                                period_months=period, fuse_only=bool(body.get("fuse_only")), changed_at=changed_at)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if changed_at:
+        # Split the cycles at the change now, not on the next refresh pass.
+        await asyncio.to_thread(cycles.build, cred_id, full=True)
     return JSONResponse({"ok": True})
 
 
