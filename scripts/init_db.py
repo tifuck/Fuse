@@ -58,8 +58,9 @@ def init(url):
             sql = statements(SCHEMA_SQL.read_text(encoding="utf-8"))
             meta = next(stmt for stmt in sql if stmt.startswith("CREATE TABLE `schema_meta`"))
             if "schema_meta" not in tables:
-                cur.execute(meta)
-                cur.execute("INSERT INTO schema_meta(`key`, value) VALUES (%s, '1')", (IN_PROGRESS,))
+                # DDL commits independently. Publish the table and its recovery
+                # marker in the same statement so an interrupted load can resume.
+                cur.execute(meta + " AS SELECT %s AS `key`, '1' AS `value`", (IN_PROGRESS,))
                 conn.commit()
             for stmt in sql:
                 name = stmt.split("`")[1] if stmt.startswith("CREATE TABLE") else None

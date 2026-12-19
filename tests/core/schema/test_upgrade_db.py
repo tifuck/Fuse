@@ -255,6 +255,15 @@ def test_plan_changes_nothing(capsys):
         assert _steps(url) == {}
 
 
+def test_plan_lists_each_index_once_including_those_waiting_for_a_step(capsys):
+    with old_database("2026-10-14") as (url, schema):
+        assert upgrade(url, "plan") == 0
+        out = capsys.readouterr().out
+        assert out.count("ADD KEY `artifacts_public_id_lookup`") == 1
+        assert out.count("ADD KEY `chat_runs_wake`") == 1
+        assert _steps(url) == {}
+
+
 def test_the_pre_phase_only_adds_and_still_lets_boot_fill_what_it_added():
     with old_database("2026-11-14") as (url, schema):
         seed(url, "artifacts", public_id="pub1", user_id=1, visibility="public")
