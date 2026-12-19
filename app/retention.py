@@ -16,7 +16,7 @@ archived, deleted or purged.
 
 Media and run transcripts have shorter clocks of their own, for every chat
 whatever its user chose: an archived chat, and one idle CHAT_MEDIA_IDLE_DAYS,
-loses its images and attached files (each becomes a short note), and a
+loses its images and binary files (text attachments remain part of the chat), and a
 finished run's stored provider transcript goes CHAT_AGENT_TRANSCRIPT_DAYS after a subagent ended, or
 CHAT_RUN_TRANSCRIPT_DAYS after a newer turn replaced a root run. The chat, its
 model history (retained_history) and each run's final message stay.
@@ -304,7 +304,8 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
             if not since or since >= delete_cutoff:
                 continue
             sessions = by_project.get(int(p["id"]), [])
-            if any(not t["archived"] or t["id"] in busy or t["schedule_id"] is not None or t["pinned"] for t in sessions):
+            if any(not t["archived"] or t["id"] in busy or t["schedule_id"] is not None or t["pinned"]
+                   or not ("" < (t["archived_at"] or t["updated_at"] or "") < delete_cutoff) for t in sessions):
                 continue
             # Recheck the snapshot and guards inside the delete transaction.
             expected = {t["id"]: t["revision"] for t in sessions}
@@ -639,7 +640,7 @@ def _strip_runs(user_id: int, thread_id: int) -> None:
 
 
 def purge_idle_media(*, now: datetime | None = None) -> dict:
-    """Delete the images and attached files of every chat or project session
+    """Delete images and binary attachments from every chat or project session
     that is archived, or idle CHAT_MEDIA_IDLE_DAYS (0 = archived ones only),
     pinned ones included; a busy one is in use. A thread purged since its
     last activity is skipped; used again, it is purged again once archived

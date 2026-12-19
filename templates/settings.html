@@ -341,7 +341,7 @@
   {% set hours = cleanup.archive_hours %}
   {% set in_days = hours and hours % 24 == 0 %}
   <div class="set-row" data-search="cleanup inactive old sidebar">
-    <div class="set-label"><strong>Auto-archive</strong><span>Archive after this long without activity. Archived chats lose their images and attached files. Restore any time.</span></div>
+    <div class="set-label"><strong>Auto-archive</strong><span>Archive after this long without activity. Archiving removes images and binary files. Text attachments stay in the chat.</span></div>
     <div class="set-control">
       <label class="check set-switch"><input type="checkbox" role="switch" name="archive_on" data-cleanup-toggle="archive"{% if hours %} checked{% endif %}> Archive inactive items</label>
       <div class="set-inline" data-cleanup-group="archive">
@@ -371,7 +371,7 @@
   {% endif %}
   {% if cleanup.limits.idle_days or cleanup.limits.media_days %}
   <p class="set-row set-note">For everyone on this server, pinned chats included:
-    {% if cleanup.limits.media_days %}images and attached files are deleted from chats inactive for {{ cleanup.limits.media_days }} day{{ "s" if cleanup.limits.media_days != 1 }}{% endif %}{% if cleanup.limits.idle_days and cleanup.limits.media_days %}, and {% endif %}{% if cleanup.limits.idle_days %}chats inactive for {{ cleanup.limits.idle_days }} days are deleted{% endif %}.</p>
+    {% if cleanup.limits.media_days %}images and binary files (not text attachments) are deleted from chats inactive for {{ cleanup.limits.media_days }} day{{ "s" if cleanup.limits.media_days != 1 }}{% endif %}{% if cleanup.limits.idle_days and cleanup.limits.media_days %}, and {% endif %}{% if cleanup.limits.idle_days %}chats inactive for {{ cleanup.limits.idle_days }} days are deleted{% endif %}.</p>
   {% endif %}
 </form>
 

@@ -129,7 +129,7 @@ class Settings(BaseSettings):
     # Drop an artifact's pages once nobody opened (in Fuse or by its share
     # link) or changed it for this many days; a small stub says so.
     artifact_max_idle_days: int = 7
-    # Media retention (0 = off). Delete a chat's images and attached files
+    # Media retention (0 = off). Delete a chat's images and binary files
     # once nothing happened in it for this many days, pinned ones included.
     # An archived chat loses them whatever this says.
     chat_media_idle_days: int = 3

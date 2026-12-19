@@ -172,6 +172,17 @@ def test_an_old_archived_project_deletes_with_its_sessions_and_one_at_the_cutoff
     assert _state(uid) == {"edge session": "archived"}
 
 
+def test_an_old_project_keeps_a_freshly_restored_session(fresh_db):
+    uid = make_user()
+    project = _project(uid, "restored", idle_days=90, archived_days=31)
+    db.execute("UPDATE chat_threads SET archived_at=?,active_at=? WHERE project_id=?", (_iso(0), _iso(0), project))
+
+    stats = retention.sweep_user(uid, PREFS, now=NOW)
+
+    assert stats["deleted_projects"] == stats["deleted_chats"] == 0
+    assert _state(uid) == {"restored session": "archived"}
+
+
 def test_a_chat_with_a_live_background_command_is_never_touched(fresh_db):
     uid = make_user()
     thread = _chat(uid, "watching", idle_days=60, archived_days=60)
