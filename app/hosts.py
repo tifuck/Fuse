@@ -586,7 +586,7 @@ def patch_host(user_id: int, host_id: int, raw: dict) -> dict:
 
 
 def delete_host(user_id: int, host_id: int, *, reopen_pairing: str | None = None) -> bool:
-    from . import chat_store as store
+    from . import chat_drafts, chat_store as store
 
     with store.transaction() as conn:
         row = conn.execute(
@@ -625,6 +625,7 @@ def delete_host(user_id: int, host_id: int, *, reopen_pairing: str | None = None
         for tid in tids:
             store.thread_event(conn, user_id, tid)
         projects_changed(conn, user_id)
+        chat_drafts.drop_project_drafts(conn, user_id, host_id=host_id)
     _evict_pool(user_id, host_id)
     _publish(user_id, {"type": "host_removed", "id": int(host_id)})
     return True
@@ -671,13 +672,14 @@ def patch_project(user_id: int, host_id: int, project_id: int, raw: dict) -> dic
     allowed = {"name", "remote_path", "notes", "default_model", "permission_mode", "default_permissions", "color", "archived", "host_id"}
     if set(raw) - allowed:
         raise HostError("unsupported project fields")
-    from . import chat_store as store
+    from . import chat_drafts, chat_store as store
 
     # A chat transaction: archive/restore emits thread events, and only this
     # one wakes other tabs and moves the watermarks after commit.
     with store.transaction() as conn:
+        moved = []
         if "archived" in raw or raw.get("host_id") is not None:
-            _lock_project_sessions(conn, user_id, project_id, lock_runs=raw.get("host_id") is not None)
+            moved = _lock_project_sessions(conn, user_id, project_id, lock_runs=raw.get("host_id") is not None)
         # Row-locked: the archive decision below compares against this read,
         # and a retention sweep may archive the project concurrently.
         row = conn.execute(
@@ -711,6 +713,12 @@ def patch_project(user_id: int, host_id: int, project_id: int, raw: dict) -> dic
                 raise HostError("host_id must be an integer")
             new_host = raw["host_id"]
         if new_host != host_id:
+            # Sessions may have joined or left while we waited for the project.
+            # Never move a partial set or rebind a chat that has since left.
+            current = conn.execute("SELECT id FROM chat_threads WHERE user_id=? AND project_id=?" + db.for_update(conn),
+                                   (user_id, project_id)).fetchall()
+            if set(moved) != {r["id"] for r in current}:
+                raise HostError("project sessions changed; retry the move", 409)
             if conn.execute("SELECT 1 FROM user_hosts WHERE id=? AND user_id=?", (new_host, user_id)).fetchone() is None:
                 raise HostError("host not found", 404)
             # A running turn keeps the machine it started on.
@@ -732,9 +740,6 @@ def patch_project(user_id: int, host_id: int, project_id: int, raw: dict) -> dic
             raise HostError("project already exists on this host", 409) from exc
         if new_host != host_id:
             # Sessions follow the project; their next turn runs on the new machine.
-            moved = [int(r["id"]) for r in conn.execute(
-                "SELECT id FROM chat_threads WHERE user_id=? AND project_id=?", (user_id, project_id)
-            ).fetchall()]
             if moved:
                 conn.execute(
                     f"UPDATE chat_threads SET host_id=?, revision=revision+1 WHERE id IN ({','.join('?' * len(moved))})",
@@ -745,6 +750,8 @@ def patch_project(user_id: int, host_id: int, project_id: int, raw: dict) -> dic
         if "archived" in raw and raw["archived"] != bool(_row_get(row, "archived") or 0):
             set_project_archived(conn, user_id, project_id, raw["archived"])
         projects_changed(conn, user_id)
+        if new_host != host_id:
+            chat_drafts.move_project_draft(conn, user_id, project_id, host_id, new_host)
         row = conn.execute("SELECT * FROM user_projects WHERE id=?", (project_id,)).fetchone()
         return _project_view(row)
 
@@ -898,7 +905,7 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
     archived since before that time and each session is still archived; a
     restore at any point stops the deletion (HostError 409) with nothing
     deleted."""
-    from . import chat_store as store, chat_threads
+    from . import chat_drafts, chat_store as store, chat_threads
 
     if sessions not in ("delete", "keep"):
         raise HostError("sessions must be delete or keep")
@@ -917,7 +924,7 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
         if project is None:
             return False
         threads = conn.execute(
-            "SELECT id, revision, public_id, archived, pinned, schedule_id FROM chat_threads"
+            "SELECT id, revision, public_id, archived, archived_at, updated_at, created_at, pinned, schedule_id FROM chat_threads"
             " WHERE user_id=? AND project_id=? AND kind='project'" + db.for_update(conn),
             (user_id, project_id),
         ).fetchall()
@@ -929,8 +936,11 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
             since = project["archived_at"] or project["updated_at"] or project["created_at"]
             if not project["archived"] or not since or since >= archived_before:
                 raise HostError("project was restored; nothing was deleted", 409)
-            if any(not t["archived"] or t["pinned"] or t["schedule_id"] is not None for t in threads):
-                raise HostError("project has a protected session; nothing was deleted", 409)
+            for thread in threads:
+                since = thread["archived_at"] or thread["updated_at"] or thread["created_at"]
+                if (not thread["archived"] or thread["pinned"] or thread["schedule_id"] is not None
+                        or not since or since >= archived_before):
+                    raise HostError("project has a protected session; nothing was deleted", 409)
         if sessions == "delete":
             if ids:
                 active = conn.execute(
@@ -964,6 +974,7 @@ def delete_project(user_id: int, host_id: int, project_id: int, *, sessions: str
         if not result.rowcount:
             raise HostError("project not found", 404)
         projects_changed(conn, user_id)
+        chat_drafts.drop_project_drafts(conn, user_id, project_id=project_id)
     # Wake live workers after the commit, as delete_thread does.
     from . import chat_runs, command_jobs
     from .vault import unpin_run
