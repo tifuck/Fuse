@@ -1,5 +1,5 @@
 // Avatar renderer: render(spec, state, {uid}) -> SVG string. No dependencies,
-// no DOM. Styles share one grid model per animal (models.js).
+// no DOM. Storybook uses freehand paths and shares the grid models' colours.
 import { STYLES, MOTIONS, ANIMALS, ACCESSORIES, OVERLAYS, PALETTES, FAVORITES, NAMES } from './models.js';
 
 export const STATES = ['idle', 'thinking', 'working', 'needs', 'done', 'error', 'sleeping'];
@@ -465,6 +465,192 @@ function textArt(Lo, st, P, style, acc) {
   return out;
 }
 
+// Storybook. A common eye line and collar let all thirty silhouettes wear
+// the same accessories. Draw one side of paired details, then reflect it.
+function story(s, st, P, uid) {
+  const animal = s.animal, id = 'coat' + uid;
+  const ink = '#302239', cream = '#fff6df', rose = '#ff8191', honey = '#ffb444';
+  const base = s.palette === 'ink' ? '#485269' : P.X;
+  const light = mix(base, '#fff6e4', .37), dark = mix(base, '#59264e', .29);
+  const trim = P.nat ? P.S : mix(base, ink, .43);
+  const accent = P.nat ? '#ff786a' : P.A;
+  const coat = `url(#${id})`;
+  const defs = `<linearGradient id="${id}" x1=".3" x2=".6" y2="1"><stop stop-color="${light}"/><stop offset=".56" stop-color="${base}"/><stop offset="1" stop-color="${dark}"/></linearGradient>`;
+  const path = (d, fill = coat, stroke = ink, w = 3.3) => `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${w}"/>`;
+  const line = (d, color = ink, w = 3) => path(d, 'none', color, w);
+  const spot = (x, y, rx, ry, fill, w = 0) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}" stroke="${ink}" stroke-width="${w}"/>`;
+  const pair = (part) => part + `<g transform="translate(120) scale(-1 1)">${part}</g>`;
+  const round = 'M60 24C92 24 106 42 106 70Q111 106 60 106Q9 106 14 70C14 42 28 24 60 24Z';
+  const paws = pair(path('M24 85Q16 108 34 110Q47 112 48 102', coat));
+  const belly = spot(60, 91, 23, 12, cream);
+  const mitts = pair(path('M23 80Q21 94 34 94Q45 92 36 81', coat, ink, 2.7));
+  const mask = path('M60 49C30 20 7 82 39 96Q60 106 81 96C113 82 90 20 60 49Z', cream, 'none');
+  const whiskers = pair(line('M23 68L6 66M23 74L9 79', ink, 2.7));
+  const ears = (r, inner) => pair(spot(25, 33, r, r, coat, 3.3) + spot(25, 33, r - 7, r - 7, inner));
+  const point = pair(path('M15 55Q10 29 16 13Q22 8 46 31') + path('M22 42L21 23L36 33Z', rose, 'none'));
+  let back = '', shape = path(round), detail = '', feet = paws, front = mitts;
+  let muzzle = '', nose = '', y = 59, fur = base;
+  switch (animal) {
+    case 'cat':
+      back = point;
+      detail = pair(path('M43 28Q48 42 51 26M16 55L27 58L15 61', trim, 'none')) + path('M55 26Q60 49 65 26', trim, 'none') + whiskers;
+      muzzle = 'kit'; break;
+    case 'fox':
+      back = pair(path('M19 53Q8 33 9 10Q27 11 46 34') + path('M15 34L11 12Q23 15 31 22L22 25Z', trim, 'none') + path('M21 45L18 25L37 37Z', cream, 'none'));
+      shape = path('M60 24Q92 24 102 56L112 65L104 68L112 76Q98 81 92 95Q60 116 28 95Q22 81 8 76L16 68L8 65L18 56Q28 24 60 24Z');
+      detail = path('M14 75Q38 58 60 69Q82 58 106 75Q96 79 90 94Q60 113 30 94Q24 79 14 75', cream, 'none') + pair(spot(39, 45, 6, 3, cream));
+      muzzle = 'kit'; break;
+    case 'bear': case 'panda': case 'tiger': case 'lion': case 'raccoon':
+      back = ears(17, rose);
+      if (animal === 'panda') {
+        back = pair(spot(26, 31, 18, 18, trim, 3));
+        detail = pair(path('M25 58C35 34 56 46 50 62C42 80 18 77 25 58', trim, 'none'));
+        fur = trim;
+      } else if (animal === 'tiger') {
+        detail = pair(path('M40 30L50 42L49 27M18 48L31 53L16 54M16 65L28 68L16 73', trim, 'none')) + path('M54 26L60 43L66 26', trim, 'none') + whiskers;
+      } else if (animal === 'lion') {
+        back = path('M60 13Q79 -1 88 21Q112 16 108 40Q128 49 109 66Q126 88 102 93Q101 115 79 104Q60 125 41 104Q19 115 18 93Q-6 88 11 66Q-8 49 12 40Q8 16 32 21Q41 -1 60 13Z', trim) + ears(12, rose);
+        shape = spot(60, 64, 42, 40, coat, 3);
+      } else if (animal === 'raccoon') {
+        back = point;
+        detail = path('M16 56Q41 34 60 57Q79 34 104 56Q81 86 60 67Q39 86 16 56', trim, 'none');
+        fur = trim;
+      }
+      detail += spot(60, 74, 16, 12, cream);
+      muzzle = 'kit'; break;
+    case 'pup':
+      detail = pair(path('M34 31C16 16 -3 65 12 74Q23 81 25 53L30 41', trim)) + spot(60, 74, 16, 13, cream);
+      muzzle = 'kit'; break;
+    case 'bunny': case 'mouse': case 'koala': case 'monkey':
+      if (animal === 'bunny') {
+        back = pair(path('M29 44C-2 -1 39 -13 47 35') + path('M35 37Q16 3 34 18L42 35', rose, 'none'));
+        shape = path('M60 32C92 32 109 58 106 77Q104 106 60 106Q16 106 14 77C11 58 28 32 60 32Z');
+      } else if (animal === 'monkey') {
+        back = pair(spot(18, 60, 15, 16, coat, 3) + spot(18, 60, 9, 9, rose));
+        detail = mask; fur = cream;
+      } else {
+        back = ears(22, animal === 'koala' ? cream : rose);
+        detail = animal === 'mouse' ? whiskers : pair(spot(39, 45, 6, 3, cream));
+      }
+      muzzle = 'kit'; break;
+    case 'sheep':
+      back = pair(path('M35 45Q-3 33 6 58Q16 70 35 45', trim));
+      shape = path('M60 19Q85 8 91 29Q113 26 105 51Q123 65 105 78Q111 100 85 100Q74 117 60 104Q46 117 35 100Q9 100 15 78Q-3 65 15 51Q7 26 29 29Q35 8 60 19Z');
+      detail = spot(60, 62, 36, 31, trim) + path('M30 33Q34 52 49 41Q58 57 72 41Q86 51 90 33', coat, ink, 2.5);
+      fur = trim; muzzle = 'kit'; break;
+    case 'cow': case 'pig':
+      back = pair(path('M41 32Q21 9 7 24Q8 48 30 44', trim));
+      if (animal === 'cow') {
+        back += pair(path('M43 31Q31 29 29 12Q15 31 33 39', honey));
+        detail = path('M30 35Q48 20 74 27Q69 42 55 39Q36 46 30 35', trim, 'none');
+      }
+      detail += spot(60, 70, animal === 'cow' ? 20 : 15, 11, '#ffabb5', 2.5) + pair(spot(54, 69, 2.7, 4, '#9d465e'));
+      muzzle = 'snout'; y = 55; break;
+    case 'penguin': case 'chick': case 'owl': case 'duck':
+      feet = pair(spot(38, 103, 14, 7, honey, 3));
+      front = pair(path('M18 68C-2 91 25 110 31 83', coat));
+      if (animal === 'owl') {
+        back = point;
+        detail = pair(spot(39, 58, 20, 20, cream, 2.5) + line('M44 84l5 4 5-4', trim));
+      } else if (animal === 'penguin') detail = mask;
+      else back = path('M55 33Q28 3 59 19Q85 6 66 32');
+      if (animal === 'penguin' || animal === 'owl') fur = cream;
+      muzzle = 'bill'; break;
+    case 'frog':
+      shape = path('M60 34C41 5 12 19 18 49Q-3 104 60 104Q123 104 102 49C108 19 79 5 60 34Z');
+      y = 42; fur = cream;
+      detail = pair(spot(39, y, 15, 16, cream)) + belly; break;
+    case 'bat':
+      back = point + pair(path('M34 65Q20 39 3 43Q12 63 5 85Q19 76 23 97L36 88Z', trim));
+      shape = spot(60, 65, 37, 40, coat, 3);
+      detail = pair(path('M50 75L54 84L58 75Z', cream, ink, 1.8)); break;
+    case 'robot':
+      back = line('M60 32V14', ink, 5) + spot(60, 13, 7, 7, accent, 3) + pair(spot(14, 61, 10, 16, accent, 3));
+      shape = path('M38 25H82Q107 25 107 50V75Q107 99 82 99H38Q13 99 13 75V50Q13 25 38 25Z');
+      detail = path('M45 40H75Q98 40 98 62T75 84H45Q22 84 22 62T45 40Z', ink) + pair(spot(53, 91, 3, 2, trim));
+      fur = ink; front = ''; break;
+    case 'ghost':
+      shape = path('M60 21C106 21 94 76 111 91Q111 111 90 99Q76 118 60 103Q32 120 29 97Q4 108 13 81C21 56 12 21 60 21Z');
+      feet = ''; front = pair(path('M24 79Q24 63 36 82', coat, ink, 2.6)); break;
+    case 'octopus':
+      shape = path('M60 20C103 20 106 55 98 80Q123 90 109 100Q97 107 89 94Q87 118 69 102Q59 121 49 102Q27 118 28 94Q12 112 5 97Q0 87 22 80C14 55 17 20 60 20Z');
+      feet = front = ''; detail = pair(spot(33, 42, 4, 3, light)); break;
+    case 'axolotl':
+      back = pair(path('M29 54C-10 34 14 10 25 45C4 6 34 4 33 42C40 21 52 39 34 56Z', trim));
+      shape = spot(60, 68, 47, 36, coat, 3.3); detail = belly; break;
+    case 'snake':
+      feet = path('M21 87Q101 70 109 92Q122 116 42 109Q-3 112 21 87Z');
+      shape = path('M60 24C108 24 122 75 76 84L85 97Q63 105 40 97L44 84C-2 75 12 24 60 24Z');
+      front = path('M60 72V85L54 90L60 86L66 90Z', rose, '#c93661', 2.8); break;
+    case 'whale':
+      back = path('M39 34Q17 15 30 12Q43 11 44 30Q53 1 64 16Q69 23 48 31', '#83dbfa', ink, 2.5) + path('M84 84Q108 76 96 48Q109 48 109 60Q119 52 117 69L95 90Z');
+      shape = path('M57 28C111 28 82 81 111 78Q102 107 57 107Q8 107 8 73Q8 28 57 28Z');
+      detail = path('M15 85Q49 96 101 89Q65 121 20 95Z', cream, 'none');
+      feet = front = ''; break;
+    case 'dino': case 'lizard': case 'turtle':
+      back = animal === 'turtle' ? spot(60, 78, 55, 28, trim, 3) + pair(line('M7 82L18 73L8 68', cream, 2))
+        : path('M88 74Q108 102 115 72Q123 114 69 102', coat);
+      if (animal === 'dino') back += path('M33 35L36 14L49 23L60 8L71 23L84 14L87 35Z', honey);
+      detail = belly + pair(spot(49, 39, 5, 4, trim) + spot(36, 45, 3, 2, trim));
+      if (animal === 'lizard') front = pair(line('M32 80L20 92M13 91L20 92L22 100M20 92L14 98', dark, 5));
+      break;
+  }
+  const faceInk = lum(fur) < .47 ? cream : ink;
+  if (muzzle === 'kit') {
+    const c = ['mouse', 'bunny', 'cat'].includes(animal) ? rose : ink;
+    nose = animal === 'koala' ? spot(60, 63, 8, 10, ink) : path('M55 67Q60 64 65 67Q66 70 60 73Q54 70 55 67', c, ink, 1.7);
+  }
+  const mouthInk = ['fox', 'bear', 'panda', 'tiger', 'lion', 'raccoon', 'pup'].includes(animal) ? ink : faceInk;
+  let mouth = line('M50 71Q60 81 70 71', mouthInk, 3.4);
+  if (muzzle === 'kit') mouth = line('M52 75Q55 80 60 74Q65 80 68 75', mouthInk, 2.6);
+  if (muzzle === 'snout') mouth = line('M55 83Q60 87 65 83', mouthInk, 2.6);
+  if (animal === 'frog') mouth = line('M40 63Q60 78 80 63', ink, 3.6);
+  if (st === 'thinking') mouth = line('M58 75Q64 72 67 75', mouthInk);
+  if (st === 'working') mouth = line('M54 74H66', mouthInk);
+  if (st === 'needs') mouth = spot(60, 76, 4.6, 5.2, mouthInk);
+  if (st === 'error') mouth = line('M52 78Q60 70 68 78', mouthInk, 3.5);
+  if (st === 'sleeping') mouth = spot(60, 76, 3, 3, mouthInk);
+  if (st === 'done') mouth = path('M51 72Q60 74 69 72Q68 83 60 83Q52 83 51 72Z', '#ed647e', ink, 2.6);
+  if (muzzle === 'bill') mouth = animal === 'duck' ? spot(60, 71, 17, 7, honey, 2.7) + line('M44 71Q60 74 76 71', '#a75439', 2)
+    : path('M50 67Q60 60 70 67L60 77Z', honey, ink, 2.4);
+  if (muzzle === 'snout' && st !== 'idle') mouth = '';
+  const eye = (x) => {
+    if (st === 'done') return line(`M${x - 7} ${y + 2}q7 -12 14 0`, faceInk, 4.4);
+    if (st === 'sleeping') return line(`M${x - 7} ${y}q7 7 14 0`, faceInk, 3.8);
+    const r = st === 'needs' ? 9 : 7;
+    const cx = st === 'thinking' ? x + 3 : x, cy = st === 'thinking' ? y - 3 : y;
+    let out = spot(cx, cy, r, r + 1.7, ink);
+    if (faceInk === cream) out = spot(cx, cy, r + 2, r + 3.5, cream) + out;
+    out += spot(cx - 2, cy - 3, 2.6, 2.6, '#fff') + spot(cx + 3, cy + 3.5, 1.4, 1.4, accent);
+    if (st === 'working' || st === 'error') {
+      const rise = (x < 60 ? 5 : -5) * (st === 'error' ? -1 : 1);
+      out += line(`M${x - 7} ${y - 11 - rise / 2}l14 ${rise}`, faceInk, 3.5);
+    }
+    return out;
+  };
+  const blush = pair(spot(29, y + 11, 7, 4, rose));
+  const eyes = `<g class="eyes">${eye(39)}${eye(81)}</g>`;
+  const shine = line('M42 34Q48 30 55 30', '#fff', 3.6);
+  let extra = '';
+  switch (s.accessory) {
+    case 'shades': case 'glasses': {
+      const shades = s.accessory === 'shades';
+      extra = pair(spot(39, y, 15, 14, shades ? ink : 'none', 3.4) + line(`M29 ${y - 3}l6 -6`, '#fff', 2.3)) + line(`M54 ${y}q6 -5 12 0`);
+      break;
+    }
+    case 'bow': extra = path('M60 94Q32 73 42 106L60 99L78 106Q88 73 60 94Z', accent) + spot(60, 96, 6, 6, accent, 2.6); break;
+    case 'scarf': extra = path('M78 92L92 112L103 104L91 86Z', accent) + path('M22 83Q60 95 98 83Q110 91 95 98Q60 109 25 98Q10 91 22 83Z', accent) + line('M69 91L73 102M76 90L80 101', cream, 3); break;
+    case 'flower': extra = path('M29 31C15 9 47 10 37 29C55 15 62 42 40 37C56 52 28 61 31 41C17 57 7 34 29 31Z', accent, ink, 2.6) + spot(33, 34, 6, 6, honey, 2); break;
+    case 'headphones': extra = line('M11 62C6 -2 114 -2 109 62', ink, 7) + pair(spot(14, 62, 10, 16, accent, 3)); break;
+    case 'party': extra = path('M44 30L58 8L76 30Z', accent) + line('M51 23L66 20', cream, 4) + spot(58, 8, 5, 5, honey, 2); break;
+    case 'beanie': extra = path('M31 36Q32 10 60 10T89 36Z', accent) + spot(60, 10, 7, 7, cream, 2.5) + path('M30 28Q60 19 90 28L90 37Q60 30 30 37Z', accent); break;
+    case 'cap': extra = path('M32 33Q35 11 60 11T88 33Z', accent) + path('M36 33Q69 15 100 32Q68 43 36 33Z', accent); break;
+    case 'crown': extra = path('M42 31L37 10L51 19L60 5L69 19L83 10L78 31Z', '#ffcf4d') + spot(60, 23, 4, 4, rose, 1.7); break;
+  }
+  const body = `<g stroke-linejoin="round" stroke-linecap="round"><g class="tuft">${back}</g>${feet}${shape}${detail}<g opacity=".52">${shine}</g>${front}${blush}${nose}${mouth}${eyes}${extra}</g>`;
+  return { defs, body };
+}
+
 // state extras: amber badge, sparkles, z, thinking dots
 function fx(st, a) {
   if (st === 'needs') return '<g class="bell"><circle cx="110" cy="10" r="8.5" fill="' + NEED + '"/><path d="M110 4.8v6" stroke="#3a2306" stroke-width="2.6" stroke-linecap="round"/><circle cx="110" cy="14.6" r="1.5" fill="#3a2306"/></g>';
@@ -480,7 +666,8 @@ export function render(spec, state, opts = {}) {
   const uid = String(opts.uid ?? 'a' + (++counter)).replace(/[^A-Za-z0-9_-]/g, '') || 'a';
   const model = ANIMALS[s.animal], P = colours(s, model, s.style === 'punk' || s.style === 'bitpunk');
   let defs = '', body;
-  if (s.style === 'typeset' || s.style === 'unicode') body = textArt({ model }, st, P, s.style, s.accessory);
+  if (s.style === 'story') ({ defs, body } = story(s, st, P, uid));
+  else if (s.style === 'typeset' || s.style === 'unicode') body = textArt({ model }, st, P, s.style, s.accessory);
   else {
     const Lo = layout(model, s.accessory);
     if (s.style === 'dot') body = dot(Lo, st, P);
