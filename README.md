@@ -440,7 +440,25 @@ an online SQL dump and its `.sha256` file to `backups/` on the host. Set
 different number of dumps (default 14). Use a separate directory per database;
 overlapping backups there fail rather than prune each other's files.
 
-Keep encrypted off-host copies of the pair, `.env` (especially `APP_SECRET`),
+**A SQL dump alone does not contain installed skills.** For a full backup, stop
+the Fuse app (leave MariaDB running), take the dump above and archive the
+matching skills directory before restarting. Set `dump` to the dump filename
+without `backups/`. These examples use the default `data/skills`; substitute
+`SKILLS_DIRECTORY` on both sides if configured, and mount it in Docker.
+
+```bash
+set -euo pipefail
+umask 077
+# Docker (run docker compose stop fuse before taking the dump):
+docker compose run --rm --no-deps -T fuse python -m scripts.check_skill_files
+docker compose run --rm --no-deps -T fuse sh -ec 'mkdir -p data/skills; tar -C data/skills -czf - .' > "backups/$dump.skills.tar.gz"
+# Bare metal instead of the two Docker commands:
+# ./venv/bin/python -m scripts.check_skill_files
+# mkdir -p data/skills && tar -C data/skills -czf "backups/$dump.skills.tar.gz" .
+(cd backups && sha256sum -- "$dump.skills.tar.gz" > "$dump.skills.tar.gz.sha256")
+```
+
+Keep encrypted off-host copies of the dump, skills archive, both checksums, `.env` (especially `APP_SECRET`),
 `config.env` if present and `data/vapid.json` if generated. With Docker, copy
 that file out with `docker compose cp fuse:/app/data/vapid.json backups/vapid.json`.
 Never commit or put backups in a Docker build context outside the excluded
@@ -454,25 +472,32 @@ to the filename (without `backups/`) of a trusted backup:
 
 ```bash
 set -euo pipefail
-(cd backups && sha256sum -c -- "${dump}.sha256" && gzip -t -- "$dump")
+(cd backups && sha256sum -c -- "${dump}.sha256" "$dump.skills.tar.gz.sha256" && gzip -t -- "$dump")
 docker compose up -d --wait db
 gzip -dc -- "backups/$dump" | docker compose exec -T db sh -eu -c '
   export MYSQL_PWD="$MARIADB_PASSWORD"
   count=$(mariadb -u "$MARIADB_USER" "$MARIADB_DATABASE" -Nse "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()")
   [ "$count" = 0 ] || { echo "Refusing to restore over existing tables" >&2; exit 1; }
   exec mariadb --max-allowed-packet=1G -u "$MARIADB_USER" "$MARIADB_DATABASE"'
+docker compose build fuse volumes-owner
+docker compose run --rm --no-deps -T volumes-owner
+docker compose run --rm --no-deps -T fuse sh -ec 'umask 077; mkdir -p data/skills; tar -C data/skills -xzf -' < "backups/$dump.skills.tar.gz"
+docker compose run --rm --no-deps -T fuse python -m scripts.check_skill_files
 if [ -f backups/vapid.json ]; then
-  docker compose build fuse volumes-owner
-  docker compose run --rm --no-deps -T volumes-owner
   docker compose run --rm --no-deps -T fuse sh -c 'umask 077; cat > data/vapid.json' < backups/vapid.json
 fi
 docker compose up -d --build
 ```
 
-If import fails, leave Fuse stopped. Retry with fresh volumes, not a partial
-restore. On bare metal, verify the pair the same way, then pipe the decompressed
-SQL to `mariadb --max-allowed-packet=1G` with an empty target database and a
-private client option file. Restore the matching settings and keys before startup.
+If import or verification fails, leave Fuse stopped. Retry with fresh volumes,
+not a partial restore. On bare metal, verify both checksums the same way,
+then pipe the decompressed SQL to `mariadb --max-allowed-packet=1G` with an
+empty target database and a private client option file. Restore the matching
+settings and keys, extract the trusted skills archive into the empty skills
+directory as the service user and run `./venv/bin/python -m scripts.check_skill_files`
+before startup. For older backups without an archive, recover that directory
+from the original host or a filesystem backup. A missing skill cannot be
+reconstructed from its database hash.
 
 ---
 

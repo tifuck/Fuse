@@ -29,6 +29,24 @@ def _previous(root, suffix, mtime):
     return path
 
 
+def test_restored_skill_files_must_match_the_database(tmp_path):
+    from app.skill_install import content_hash
+    from scripts.check_skill_files import verify
+
+    files = {"SKILL.md": b"instructions", "scripts/demo.py": b"original"}
+    rows = [(3, "demo", content_hash(files))]
+    with pytest.raises(ValueError, match="Missing"):
+        verify(tmp_path, rows)
+    for name, content in files.items():
+        path = tmp_path / "3" / "demo" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    verify(tmp_path, rows)
+    (tmp_path / "3/demo/scripts/demo.py").write_bytes(b"different")
+    with pytest.raises(ValueError, match="mismatched"):
+        verify(tmp_path, rows)
+
+
 def test_retention_keeps_this_dump_and_last_completed_not_uuid_order(tmp_path, monkeypatch, dump):
     monkeypatch.setenv("FUSE_BACKUP_RETAIN_DB", "2")
     old = _previous(tmp_path, "f", 2_000_000_000)
