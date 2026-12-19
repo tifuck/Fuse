@@ -373,7 +373,8 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
         for row in (parsed, extra):
             generated = _int(row.get("output_tokens"))
             completion, reasoning = _int(row.get("completion_tokens")), _int(row.get("reasoning_tokens"))
-            if not row.get("prompt_tokens") and generated > completion + reasoning:
+            if (not row.get("prompt_tokens") and row.get("completion_tokens") is not None
+                    and generated == row.get("total_tokens") and generated > completion + reasoning):
                 generated = max(completion, reasoning)
             output = max(output, generated, completion, reasoning)
         merged["output_tokens"] = output

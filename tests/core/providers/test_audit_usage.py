@@ -33,6 +33,12 @@ def test_split_usage_with_a_cumulative_total_bills_only_generated_output(fresh_d
     assert (row["output_tokens"], row["total_tokens"], row["estimated_cost_micros"]) == (7, 107, 114)
 
 
+def test_explicit_output_from_an_adapter_is_not_an_inferred_total():
+    start = proxy.usage_from_obj({"usage": {"prompt_tokens": 100}})
+    settled = proxy.merge_usage(start, {"output_tokens": 7, "usage_status": "partial"})
+    assert (settled["output_tokens"], settled["total_tokens"]) == (7, 107)
+
+
 @pytest.mark.parametrize("final", [3000, 0])
 def test_last_explicit_charge_wins_even_after_an_unpriced_frame(fresh_db, final):
     uid, sid = quick_user(), source("openrouter")
