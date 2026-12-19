@@ -1,9 +1,17 @@
 """Per-request billing follows the lane that paid for the request."""
-from app import db, pricing, proxy, stats
+from app import accounts, db, pricing, proxy, stats
 from app.plan_usage import cycles, reports, views
 from scripts import rebuild_usage_rollups
 from tests.core.plans._support import account, at, epoch, reading
-from ._support import api_key, cost_sums, rollup_drift
+from ._support import api_key, cost_sums, rollup_drift, source, user
+
+
+def test_credential_can_start_disabled_without_changing_the_default(fresh_db):
+    uid, sid = user(), source("zai")
+    accounts.add_credential(sid, "regular", "test", {}, uid)
+    accounts.add_credential(sid, "sample", "test", {}, uid, disabled=True)
+    rows = db.fetchall("SELECT label, disabled FROM credentials WHERE donated_by=? ORDER BY id", (uid,))
+    assert [(r["label"], r["disabled"]) for r in rows] == [("regular", 0), ("sample", 1)]
 
 
 def test_opencode_go_balance_is_paid_across_rollups_and_repricing(fresh_db, monkeypatch):

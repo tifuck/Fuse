@@ -534,12 +534,14 @@ def delete_user(user_id: int, *, actor_id: int) -> str:
     return email
 
 
-def add_credential(source_id: int, label: str, secret: str, extra: dict | None = None, donated_by: int | None = None) -> int:
+def add_credential(source_id: int, label: str, secret: str, extra: dict | None = None, donated_by: int | None = None,
+                   *, disabled: bool = False) -> int:
     with db.tx() as conn:
         conn.execute(
-            """INSERT INTO credentials (source_id, label, secret, extra, week_start, donated_by, created_at)
-               VALUES (?,?,?,?,?,?,?)""",
-            (source_id, label, encrypt(secret), encrypt(json.dumps(extra or {})), db.iso_week_start(), donated_by, db.now()),
+            """INSERT INTO credentials (source_id, label, secret, extra, week_start, donated_by, created_at, disabled)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (source_id, label, encrypt(secret), encrypt(json.dumps(extra or {})), db.iso_week_start(), donated_by, db.now(),
+             int(disabled)),
         )
         return db.last_id(conn)
 
