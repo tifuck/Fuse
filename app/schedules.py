@@ -293,13 +293,15 @@ def _when_label(item: dict) -> str:
 
 
 def span_label(seconds) -> str:
-    """90 -> '1 min', 5400 -> '1 hour 30 min', 172800 -> '2 days'."""
+    """90 -> '1 min 30 s', 5400 -> '1 hour 30 min', 172800 -> '2 days'."""
     rest = max(60, int(seconds or 0))
     parts = []
     for size, unit in ((86400, "day"), (3600, "hour"), (60, "min")):
         n, rest = divmod(rest, size)
         if n:
             parts.append(f"{n} {unit}{'s' if n != 1 and unit != 'min' else ''}")
+    if rest:
+        parts.append(f"{rest} s")
     return " ".join(parts)
 
 
@@ -507,6 +509,9 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
     fresh = _flag(raw.get("fresh_each_fire") if "fresh_each_fire" in raw else (existing or {}).get("fresh_each_fire", 0), "fresh_each_fire")
     enabled = _flag(raw.get("enabled") if "enabled" in raw else (existing or {}).get("enabled", 1), "enabled")
     paused = _flag(raw.get("paused") if "paused" in raw else (existing or {}).get("paused", 0), "paused")
+    reviving = existing and enabled and not existing["enabled"]
+    if reviving and recur_kind == "once" and parse_iso_utc(once_at) <= utcnow():
+        raise ScheduleError("once_at must be in the future")
     ends_at = raw.get("ends_at") if "ends_at" in raw else (existing or {}).get("ends_at")
     max_fires = raw.get("max_fires") if "max_fires" in raw else (existing or {}).get("max_fires")
     if recur_kind == "once":
@@ -518,7 +523,7 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
         if not parsed:
             raise ScheduleError("ends_at must be an ISO date and time")
         ends_at = iso_utc(parsed)
-        if ends_at != (existing or {}).get("ends_at") and parsed < utcnow():
+        if (reviving or ends_at != (existing or {}).get("ends_at")) and parsed < utcnow():
             raise ScheduleError("ends_at must be in the future")
     if max_fires in (None, ""):
         max_fires = None
@@ -1319,13 +1324,15 @@ def _record_fire(conn, schedule, fire, status, error, thread_id, run_id, *, cons
     slot = fire["slot_key"]
     manual = slot.startswith("manual:")
     event = slot.startswith("event:")
-    if status == "skipped_capacity" and schedule["recur_kind"] == "once" and fire.get("status") == "vault_locked":
+    locked_retry = schedule["recur_kind"] == "once" and fire.get("status") == "vault_locked"
+    if locked_retry and status in ("skipped_capacity", "skipped_overlap"):
         status = "vault_locked"
     prior = conn.execute(
         "SELECT run_id, status FROM schedule_fires WHERE schedule_id=? AND slot_key=?" + db.for_update(conn),
         (schedule["id"], slot),
     ).fetchone()
-    if admit and (not prior or prior["run_id"] or prior["status"] not in ("queued", "running")):
+    admissible = ("vault_locked",) if locked_retry else ("queued", "running")
+    if admit and (not prior or prior["run_id"] or prior["status"] not in admissible):
         raise chats.ChatValidationError("schedule fire already resolved", 409)
     if prior and prior["run_id"]:
         # Even an exception returning from start_turn may follow a commit.
@@ -1516,16 +1523,17 @@ def _claim_due():
                             left = RETRY_COOLDOWN_S - (utcnow() - started).total_seconds()
                             cooling = left if cooling is None else min(cooling, left)
                             continue
-                        conn.execute(
-                            """UPDATE schedule_fires SET status='queued', started_at=?, error=''
-                               WHERE id=?""",
-                            (db.now(), existing["id"]),
-                        )
                         fire_id = fire_d.get("fire_id") or fire_id
-                        # Keep the pre-retry status (e.g. vault_locked): _fire's
-                        # grace exemption for a locked one-shot depends on seeing
-                        # it, and the row was just overwritten to 'queued'.
                         fire_status = fire_d.get("status") or "queued"
+                        # A locked one-shot waits beyond grace, even if the
+                        # server restarts between this claim and admission.
+                        if fire_status == "vault_locked":
+                            conn.execute("UPDATE schedule_fires SET started_at=? WHERE id=?", (db.now(), existing["id"]))
+                        else:
+                            conn.execute(
+                                "UPDATE schedule_fires SET status='queued', started_at=?, error='' WHERE id=?",
+                                (db.now(), existing["id"]),
+                            )
                     else:
                         if fire_d.get("status") == "skipped_capacity":
                             dropped.append(item)

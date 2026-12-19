@@ -228,7 +228,12 @@ def update_profile(user_id, raw) -> dict:
             conn.execute("UPDATE chat_threads SET model=? WHERE id=? AND user_id=? AND kind=?",
                          (model, thread_id, user_id, chat_threads.ASSISTANT_KIND))
         if "settings" in raw:
-            sets["settings"] = _dumps(_merge_settings(conn, user_id, _settings(row["settings"]), raw["settings"]))
+            from . import assistant_brain
+
+            settings = _merge_settings(conn, user_id, _settings(row["settings"]), raw["settings"])
+            sets["settings"] = _dumps(settings)
+            if not assistant_brain.brief_enabled(settings):
+                chat_tx.after_commit(lambda: assistant_brain.clear_brief(user_id))
         sets["updated_at"] = db.now()
         conn.execute(f"UPDATE assistant_profiles SET {', '.join(f'{col}=?' for col in sets)} WHERE user_id=?",
                      (*sets.values(), user_id))
