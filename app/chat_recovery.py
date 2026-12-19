@@ -151,6 +151,9 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
                 "error": chats._legacy_text(payload.get("error"), chats.ERROR_MAX),
                 "stopped": True,
             }
+        from .skill_proposals import settle_cards
+
+        settle_cards(conn, row["user_id"], row["thread_id"], [stored])
         stored["stopped"] = True
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
         try:

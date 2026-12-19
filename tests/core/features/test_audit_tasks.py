@@ -113,6 +113,18 @@ def test_projection_reconciles_cards_decided_before_the_reply_is_stored(fresh_db
     assert discarded["status"] == "rejected"
 
 
+def test_resolved_live_card_stays_resolved_after_finalization(fresh_db):
+    uid = quick_user()
+    tid = thread(uid)
+    run = chat_store.start_turn(uid, tid, "make a task", None, None)["run"]
+    card = draft(uid, tid)
+    task_proposals.reject(uid, card["id"])
+    chat_store.finish_run(run["id"], {"content": "Here", "permissions": [card]}, "completed")
+    message = chats.get_thread(uid, tid)["messages"][-1]
+    assert message["permissions"][0]["status"] == "rejected"
+    assert chat_store.get_run(uid, run["id"])["message"]["permissions"][0]["status"] == "rejected"
+
+
 def test_projection_recognizes_expiry_without_a_prior_draft_lookup(fresh_db):
     uid = quick_user()
     tid = thread(uid)

@@ -394,15 +394,15 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if reasoning_effort is not None:
             request["reasoning_effort"] = reasoning_effort
         project_name = ""
-        if (row["kind"] if "kind" in row.keys() else "") == "project":
-            pid = row["project_id"] if "project_id" in row.keys() else None
-            if pid is not None:
-                prow = conn.execute(
-                    "SELECT name FROM user_projects WHERE id=? AND user_id=?",
-                    (pid, user_id),
-                ).fetchone()
-                if prow:
-                    project_name = prow["name"] or ""
+        project = None
+        if is_project:
+            project = conn.execute(
+                "SELECT name,remote_path,permission_mode FROM user_projects WHERE id=? AND user_id=? AND host_id=?"
+                + db.for_share(conn), (row["project_id"], user_id, row["host_id"]),
+            ).fetchone()
+            if project is None:
+                raise chats.ChatValidationError("project binding changed; reload the chat", 409)
+            project_name = project["name"] or ""
         title = row["title"] if str(row["title"] or "").strip() else "New chat"
         # Chat page turns show a short preview of the first request until
         # chat_titles (started alongside this turn) names the chat.
@@ -430,16 +430,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             bound_host_id = row["host_id"] if "host_id" in row.keys() else None
             bound_cwd = ""
             perm = settings_row.get("permission_mode") or "project"
-            if row["project_id"] if "project_id" in row.keys() else None:
-                proj = conn.execute(
-                    "SELECT remote_path, permission_mode FROM user_projects WHERE id=? AND user_id=?",
-                    (row["project_id"], user_id),
-                ).fetchone()
-                if proj:
-                    bound_cwd = proj["remote_path"] or ""
-                    proj_mode = proj["permission_mode"] if "permission_mode" in proj.keys() else None
-                    if proj_mode in ("project", "read_only"):
-                        perm = proj_mode
+            if project:
+                bound_cwd = project["remote_path"] or ""
+                if project["permission_mode"] in ("project", "read_only"):
+                    perm = project["permission_mode"]
             request["agent"] = {
                 "coding": True,
                 "project_session": is_project,
@@ -1229,6 +1223,9 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
         if expected_stop is not None and stop_token(row) != expected_stop:
             return
         message = chat_views._message(message, row["message_id"])
+        from .skill_proposals import settle_cards
+
+        settle_cards(conn, row["user_id"], row["thread_id"], [message])
         if row["cancel_requested"]:
             status = "cancelled"
             message.update(status=status, stopped=True)

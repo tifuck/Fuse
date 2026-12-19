@@ -33,6 +33,17 @@ def test_a_session_cannot_join_a_project_that_just_moved(fresh_db_fk, create):
     assert [(t["host_id"], t["project_id"]) for t in chats.list_threads(uid)] == [(None, None)]
 
 
+def test_admission_refuses_a_stale_project_machine_binding(fresh_db_fk):
+    uid = quick_user()
+    old, new = make_host(uid), make_host(uid, "second")
+    project = make_project(uid, old)
+    session = chats.create_thread(uid, model="offline", kind="project", host_id=old, project_id=project)
+    db.execute("UPDATE user_projects SET host_id=? WHERE id=?", (new, project))
+    with pytest.raises(chats.ChatValidationError, match="binding changed"):
+        chat_store.start_turn(uid, session["id"], "run", None, None)
+    assert not runs_of(uid, session["id"])
+
+
 def test_project_move_rechecks_sessions_added_after_its_snapshot(fresh_db_fk):
     uid = quick_user()
     old, new = make_host(uid), make_host(uid, "second")
