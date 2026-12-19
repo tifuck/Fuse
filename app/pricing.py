@@ -1043,7 +1043,7 @@ def auto_price(catalog: dict | None = None, *, since_days: int | None = 30) -> l
     since_days None looks at the whole history."""
     since = "" if since_days is None else (
         datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    providers = (*_AUTO_PROVIDERS, *db.NANOGPT_LANES)
+    providers = (*_AUTO_PROVIDERS, *db.USAGE_LANES)
     marks = ",".join("?" * len(providers))
     used = db.fetchall(
         f"""SELECT DISTINCT source_type, model FROM usage_events

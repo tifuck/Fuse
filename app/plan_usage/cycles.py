@@ -59,7 +59,8 @@ KEEP_DAYS = 180
 PRICES_KEY = "plan_usage_prices_at"
 # Legacy events have no routing lane. A positive NanoGPT bill still
 # identifies paid usage, even if today's catalog includes that model.
-PLAN_USAGE = "(source_type <> 'nanogpt:paid' AND (source_type <> 'nanogpt' OR COALESCE(reported_cost_micros, 0)=0))"
+PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid') "
+              "AND (source_type <> 'nanogpt' OR COALESCE(reported_cost_micros, 0)=0))")
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 _last_id = 0
 

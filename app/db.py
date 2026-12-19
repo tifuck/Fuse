@@ -327,19 +327,20 @@ def last_id(conn) -> int:
 _ROLLUP_KEY = ("user_id", "hour", "api_key_id", "source_type", "model")
 ROLLUP_MODEL_SQL = "SUBSTR(COALESCE(NULLIF(e.model, ''), 'Unknown'), 1, 512)"
 # Keep the billed lane in the event and hourly key, not the model (the two
-# lanes share a price). Plain 'nanogpt' predates per-request lane tracking.
-NANOGPT_LANES = {"nanogpt:paid": "paid", "nanogpt:subscription": "subscription"}
+# lanes share a price). Bare provider ids also cover pre-lane history.
+USAGE_LANES = {f"{provider}:{lane}": lane
+               for provider in ("nanogpt", "opencode_go") for lane in ("paid", "subscription")}
 _ROLLUP_PRICE = ("cost", "estimated_cost", "priced", "priced_tokens", "unpriced_events")
 ROLLUP_SUMS = ("tokens", "requests", "prompt", "completion", "output", "reasoning", "cached", "cache_write",
                "ok_requests", "failed", "cancelled") + _ROLLUP_PRICE
 
 
 def usage_sources(provider: str) -> tuple[str, ...]:
-    return (provider, *NANOGPT_LANES) if provider == "nanogpt" else (provider,)
+    return (provider, *(key for key in USAGE_LANES if key.startswith(provider + ":")))
 
 
 def usage_provider(source_type: str) -> str:
-    return "nanogpt" if source_type in NANOGPT_LANES else source_type
+    return source_type.partition(":")[0] if source_type in USAGE_LANES else source_type
 
 
 def record_usage(
@@ -425,13 +426,12 @@ def record_usage(
             reported_cost = None
         estimated_cost = _estimated_cost(price, pt, output, visible, rt, cached, cache_write) if price else 0
         effective_cost = reported_cost if reported_cost is not None else estimated_cost
-        source_type = provider
-        if provider == "nanogpt":
-            # A positive charge also catches a subscription-first key falling
-            # back to its balance after the quota runs out.
-            lane = "paid" if reported_cost else usage.get("billing_lane")
-            if lane in ("paid", "subscription"):
-                source_type = f"nanogpt:{lane}"
+        # Only NanoGPT's positive charge implies paid fallback: OpenCode Go
+        # also reports a positive list price for covered requests.
+        lane = "paid" if provider == "nanogpt" and reported_cost else usage.get("billing_lane")
+        source_type = f"{provider}:{lane}"
+        if source_type not in USAGE_LANES:
+            source_type = provider
         conn.execute(
             """INSERT INTO usage_events
                (user_id, api_key_id, source_id, source_type, source_name, credential_id,

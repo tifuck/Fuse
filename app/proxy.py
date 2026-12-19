@@ -224,9 +224,10 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
     # go, go-plus): the same subscription case. Its list_cost is that usage
     # at the model's price (peak hours and long context included).
     opencode = u.get("opencode")
-    if isinstance(opencode, dict) and str(opencode.get("billing_source") or "").startswith("go"):
+    source = str(opencode.get("billing_source") or "") if isinstance(opencode, dict) else ""
+    if source.startswith("go"):
         reported_cost = _cost_micros({"cost": opencode.get("list_cost")})
-    return {
+    usage = {
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "output_tokens": output,
@@ -241,6 +242,9 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
         "usage_status": "complete" if u else "unknown",
         "cache_usage_status": cache_status,
     }
+    if source == "balance" or source.startswith("go"):
+        usage["billing_lane"] = "paid" if source == "balance" else "subscription"
+    return usage
 
 
 def transport_phase(exc: httpx.HTTPError) -> str:
@@ -342,7 +346,7 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
             # These are cumulative snapshots, not additive billing deltas.
             merged[key] = max(0, _int(merged.get(key)), _int(value))
             continue
-        if key == "cost_micros":
+        if key in ("cost_micros", "billing_lane"):
             # Charges are cumulative snapshots too. A later explicit zero
             # can correct a preliminary charge; an absent cost cannot.
             if value is not None:
