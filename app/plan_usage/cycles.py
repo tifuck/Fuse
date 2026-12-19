@@ -39,7 +39,7 @@ from typing import NamedTuple
 
 from .. import db
 from . import changes
-from .windows import same_plan, split_key
+from .windows import normalize, same_plan, split_key
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,21 @@ def _series(rows) -> tuple[dict[str, list[Point]], dict[str, int]]:
     return series, spans
 
 
+def restarted(before: dict, after: dict, now: float) -> bool:
+    """Between two usage reads, a window whose use fell or that started over
+    before its reset was due: a reset card, or a plan change (an upgrade's
+    larger limit). A provider that reads the plan apart from usage reads it
+    again then, so the change dates from this read."""
+    old = {w["k"]: w for w in normalize(before)}
+    for win in normalize(after):
+        prev = old.get(win["k"])
+        if prev is None or not prev["reset"] or prev["reset"] <= now:
+            continue
+        if prev["pct"] - win["pct"] > NOISE_PCT or (win["reset"] and abs(win["reset"] - prev["reset"]) > SAME_RESET):
+            return True
+    return False
+
+
 def _drifts(points: list[Point]) -> bool:
     """Resets that keep moving before they are reached: a rolling window.
     One early reset (Google resets before the stated time) is not."""
@@ -127,14 +142,14 @@ def _granted(group: list[Point], p: Point, span: int | None) -> bool:
     return last.t < p.reset - span < old - max(SAME_RESET, span // 20)
 
 
-def _fixed(points: list[Point], span: int | None, watched_since: float) -> list[dict]:
+def _fixed(points: list[Point], span: int | None, watched_since: float, opening: str = "window") -> list[dict]:
     groups: list[tuple[str, list[Point], float | None]] = []
     for p in points:
         group = groups[-1][1] if groups else None
         if not group or (group[-1].reset is None) != (p.reset is None) or (
                 abs(p.reset - group[0].reset) > SAME_RESET if p.reset is not None else p.pct < group[-1].pct - 0.5):
             granted = group is not None and same_plan(group[-1].plan, p.plan) and _granted(group, p, span)
-            groups.append(("reset", [p], group[-1].pct) if granted else ("window", [p], None))
+            groups.append(("reset", [p], group[-1].pct) if granted else ("window" if group else opening, [p], None))
         elif not same_plan(group[-1].plan, p.plan):
             groups.append(("plan", [p], None))
         elif p.pct < group[-1].pct - NOISE_PCT:
@@ -383,6 +398,10 @@ def build(cred_id: int, *, full: bool = False) -> int:
         return 0
     provider = rows[-1]["provider"]
     watched_since = ts(db.fetchone("SELECT MIN(taken_at) AS t FROM quota_readings WHERE credential_id=?", (cred_id,))["t"])
+    # Each plan period after the first starts new cycles, also where the
+    # readings name no plan (a change the owner dated on /plans).
+    bounds = sorted({ts(p["started_at"]) for p in db.fetchall(
+        "SELECT started_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))[1:]})
     series, spans_by_key = _series(rows)
     cycles = []
     for k, points in series.items():
@@ -390,9 +409,20 @@ def build(cred_id: int, *, full: bool = False) -> int:
         rolling = (provider, k.rsplit(":", 1)[-1]) in ROLLING_HINT or _drifts(points)
         if rolling and not span:
             continue
-        for cycle in _rolling(points, span) if rolling else _fixed(points, span, watched_since):
-            if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
-                cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
+        parts: dict[int, list[Point]] = {}
+        for p in points:
+            parts.setdefault(bisect_right(bounds, p.t), []).append(p)
+        last = None
+        for part in parts.values():
+            # A period that begins inside the last one's window splits it, as a new plan name does.
+            same = last is not None and (last.reset is None or part[0].reset is None
+                                         or abs(part[0].reset - last.reset) <= SAME_RESET)
+            found = _rolling(part, span) if rolling else _fixed(
+                part, span, last.t if last else watched_since, "plan" if same else "window")
+            last = part[-1]
+            for cycle in found:
+                if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
+                    cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
     events = []
     if cycles:
         lo = min(c["points"][0].t for c in cycles)

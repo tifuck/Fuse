@@ -210,14 +210,24 @@ def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> 
 
 
 def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, period_months: int | None,
-                fuse_only: bool) -> None:
+                fuse_only: bool, changed_at: str | None = None) -> None:
     """The owner's settings for the account's current plan period. plan_id
-    None goes back to the tier its plan name maps to."""
+    None goes back to the tier its plan name maps to. changed_at, after the
+    period began, ends it there and starts a new one with these settings: an
+    upgrade or downgrade the provider's reads do not name. The old period
+    and its cycles keep their tier."""
     with db.tx() as conn:
         current = _open(conn, cred_id)
         if current is None:
             conn.execute("INSERT INTO credential_plans (credential_id, detected, started_at) VALUES (?,?,?)",
                          (cred_id, "", db.now()))
+            current = _open(conn, cred_id)
+        if changed_at:
+            if changed_at <= current["started_at"]:
+                raise ValueError(f"The current plan began {current['started_at'][:10]}: pick a later day.")
+            conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (changed_at, current["id"]))
+            conn.execute("INSERT INTO credential_plans (credential_id, plan_id, detected, started_at) VALUES (?,?,?,?)",
+                         (cred_id, current["plan_id"], current["detected"], changed_at))
             current = _open(conn, cred_id)
         if plan_id is None:
             provider = conn.execute("SELECT s.type FROM credentials c JOIN sources s ON s.id=c.source_id WHERE c.id=?",

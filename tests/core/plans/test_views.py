@@ -35,6 +35,21 @@ def test_users_see_their_own_accounts_and_every_tier(fresh_db):
     assert views.account(me, False, theirs, at(0), at(10_000)) is None
 
 
+def test_a_tier_nobody_measured_in_the_range_keeps_its_last_figures_dated(fresh_db):
+    catalog.ensure_seed()
+    me = user("me@core.test")
+    _, mine = account(uid=me)
+    _measured(me, mine, 1_000_000)
+    pro = db.fetchone("SELECT id FROM sub_plans WHERE provider='claude' AND tier='pro'")["id"]
+    db.execute("UPDATE quota_cycles SET plan_id=?", (pro,))
+    (recent,) = views.page(me, False, 30)["tiers"]
+    assert recent["measured_through"] is None
+    # The same cycles months back: an account that upgraded away from Pro long ago.
+    db.execute("UPDATE quota_cycles SET start_at='2026-01-01T00:00:00Z', end_at='2026-01-02T00:00:00Z'")
+    (dated,) = views.page(me, False, 30)["tiers"]
+    assert dated["measured_through"] == "2026-01-02T00:00:00Z" and dated["windows"] == recent["windows"]
+
+
 def test_tier_figures_carry_no_donor_usage_except_for_admins(fresh_db):
     catalog.ensure_seed()
     donor, theirs = account(uid=user("donor@core.test"))

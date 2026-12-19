@@ -3,7 +3,7 @@
 import pytest
 
 from app import db
-from app.plan_usage import cycles, views
+from app.plan_usage import catalog, cycles, views
 from tests.core.plans._support import account, at, epoch, event, reading
 
 H = 60
@@ -165,6 +165,28 @@ def test_an_upgrade_in_the_same_window_splits_the_cycle_by_plan(fresh_db):
     cycles.build(cred)
     got = [(c["plan"], c["start_kind"], c["clean"], c["pct_clean"]) for c in _cycles(cred)]
     assert got == [("pro", "window", 1, 20.0), ("promax", "plan", 1, 5.0)]
+
+
+def test_a_dated_plan_change_splits_a_cycle_whose_readings_name_no_plan(fresh_db):
+    catalog.ensure_seed()
+    tier = {r["tier"]: r["id"] for r in db.fetchall("SELECT id, tier FROM sub_plans WHERE provider='claude'")}
+    uid, cred = account()
+    db.execute("INSERT INTO credential_plans (credential_id, plan_id, detected, started_at) VALUES (?,?,?,?)",
+               (cred, tier["pro"], "", at(-2 * H)))
+    reading(cred, 0.1 * H, _week(0.0), plan="")
+    event(uid, cred, 0.5 * H, 1_000_000)
+    reading(cred, 1 * H, _week(20.0), plan="", invokes=1)
+    reading(cred, 2 * H, _week(20.0), plan="", invokes=1)
+    event(uid, cred, 2.5 * H, 1_000_000)
+    reading(cred, 3 * H, _week(25.0), plan="", invokes=2)
+    with pytest.raises(ValueError):
+        catalog.set_account(cred, plan_id=tier["max"], price_micros=None, period_months=None, fuse_only=False,
+                            changed_at=at(-3 * H))
+    catalog.set_account(cred, plan_id=tier["max"], price_micros=None, period_months=None, fuse_only=False,
+                        changed_at=at(1.5 * H))
+    cycles.build(cred)
+    got = [(c["plan_id"], c["start_kind"], c["clean"], c["pct_clean"]) for c in _cycles(cred)]
+    assert got == [(tier["pro"], "window", 1, 20.0), (tier["max"], "plan", 1, 5.0)]
 
 
 def test_a_rebuild_that_starts_between_a_reset_and_its_window_keeps_both_cycles(fresh_db):

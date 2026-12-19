@@ -80,6 +80,15 @@ complete and pins routing with a golden table.
   (`reset_pct`): /plans values it at measured capacity as bonus quota, added
   to what an account could use (utilization) but never to the plan's value; an account's own capacity counts its current plan only,
   older cycles stay with their tier. A fall of 2 points or less is noise.
+  Each plan period after the first starts new cycles. A new plan name opens
+  one (capture); Claude, which reads its plan apart from usage, reads it again
+  when use falls or starts over before its reset (`cycles.restarted`), so an
+  upgrade dates from its first read. For a change the reads do not name
+  (OpenCode Go, MiMo, seat types) the owner dates it under Edit plan › Plan
+  changed on (`set_account(changed_at=…)`): the old period and its cycles keep
+  their tier. A tier with no clean cycles in the range shows its last measured
+  stretch of the range's length, dated (`measured_through`), so a plan an
+  account upgraded from stays comparable.
   Antigravity is matched on its tier id (both Ultra tiers share one name),
   rereads it every 6 h and when use falls, and each of its metered groups
   counts only its own models' usage. `sub_plans` is the tier catalog

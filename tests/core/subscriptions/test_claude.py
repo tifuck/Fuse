@@ -402,6 +402,22 @@ def test_a_usage_read_fetches_the_profile_only_once_an_hour(fresh_db):
     assert extra_of(cred)["billing"]["plan_type"] == "max"
 
 
+def test_use_that_falls_before_its_reset_reads_the_plan_again(fresh_db):
+    # An upgrade's larger limit lowers the percent: the plan must date from that read, not an hour later.
+    before = {**claude.parse_usage_payload({"seven_day": {"utilization": 40.0, "resets_at": iso(3 * 86400)}}),
+              "fetched_at": iso(-600), "checked_at": iso(-600), "profile_at": iso(-600), "plan_type": "pro"}
+    cred = account("claude", user(), {"auth_kind": "oauth", "access_token": "at-1", "refresh_token": "rt-1",
+                                      "expires_at": iso(8 * 3600), "billing": before})
+    after = claude.parse_usage_payload({"seven_day": {"utilization": 8.0, "resets_at": iso(3 * 86400)}})
+    profile_body = {"account": {"email": "a@b.test"}, "organization": {"organization_type": "claude_max"}}
+    with patch.object(claude, "fetch_profile", AsyncMock(return_value=profile_body)) as profile, \
+            patch.object(claude, "fetch_usage", AsyncMock(return_value=(after, ""))):
+        run(claude.refresh_quota(row(cred), force=True))
+        run(claude.refresh_quota(row(cred), force=True))
+
+    assert profile.await_count == 1 and extra_of(cred)["billing"]["plan_type"] == "max"
+
+
 def test_a_403_usage_cap_fails_over_but_a_generic_403_does_not(pool, monkeypatch):
     owner, _cred, _source = pool
     account("claude", owner, {"auth_kind": "oauth", "access_token": "at-2", "expires_at": iso(8 * 3600)})
