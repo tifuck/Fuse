@@ -13,7 +13,7 @@ from .providers import registry
 from .chat_store import SpawnCapError
 from .hosts import host_by_alias
 from .workspace import RESERVED
-from .workspace_ops.common import join_wait_s
+from .workspace_ops.common import subagent_join_wait_s
 
 logger = logging.getLogger(__name__)
 
@@ -554,7 +554,8 @@ async def spawn(
         # The child uses that host's own default working directory.
         cwd = ""
     background = bool(args.get("background"))
-    if existing and not description:
+    if existing:
+        # A resume keeps the child's title; a new description would rename it.
         existing_agent = (existing.get("request") or {}).get("agent") or {}
         description = str(existing_agent.get("description") or "subagent").strip()[:200] or "subagent"
     if existing:
@@ -625,6 +626,7 @@ async def spawn(
                 "preview": description,
                 "summary": "Follow-up delivered",
                 "background": True,
+                "resumed": True,
             }
             existing_model = str((existing.get("request") or {}).get("model") or "")
             if existing_model:
@@ -722,6 +724,8 @@ async def spawn(
             "subagent_type": spawn_kind,
             **extra,
         }
+        if existing:
+            rec["resumed"] = True
         if model:
             rec["model"] = model
         return rec
@@ -863,8 +867,9 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     # model into a re-poll loop against long background agents; tools run
     # concurrently in the parent's TaskGroup now, so a long join is cheap
     # and the default is the full 600s cap.
-    wait = join_wait_s(args)
-    deadline = time.monotonic() + wait
+    wait = subagent_join_wait_s(args)
+    started = time.monotonic()
+    deadline = started + wait
     row = None
     misses = 0
     early = ""
@@ -897,7 +902,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
             status = "done" if row["status"] == "completed" else "error"
             if row["status"] in ("cancelled", "interrupted"):
                 status = "interrupted"
-            return text, {
+            waited = time.monotonic() - started
+            return f"Subagent {row['status']}; waited {waited:.0f}s.\n{text}", {
                 "name": "get_subagent_output",
                 "status": status,
                 "child_id": child_id,
@@ -916,7 +922,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
         )
     if row is None:
         return "subagent not found", {"name": "get_subagent_output", "status": "error", "error": "not found", "child_id": child_id}
-    text = _envelope(row, fallback_id=child_id, running=True)
+    waited = time.monotonic() - started
+    text = f"Subagent still running; waited {waited:.0f}s of {wait:.0f}s.\n{_envelope(row, fallback_id=child_id, running=True)}"
     if early:
         text = f"{run_inbox.EARLY_RETURN_NOTE}\n{text}"
     return text, {

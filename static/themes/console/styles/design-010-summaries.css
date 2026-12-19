@@ -90,11 +90,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-agents .chat-step-label { color: var(--mist); }
 
-/* One line per child; name, counts and clock line up in columns across the
-   lines, the clock right-aligned, the block only as wide as it needs. */
+/* One line per child; name, type, counts and clock line up in columns
+   across the lines, the clock right-aligned, the block only as wide as it
+   needs. Skills loaded together print the same tree: name, then what it is
+   for, cut at the edge. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree {
   display: grid;
-  grid-template-columns: auto minmax(0, max-content) auto auto;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) auto auto;
   column-gap: 0;
   width: fit-content;
   max-width: 100%;
@@ -128,6 +130,24 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-label { color: var(--mist); }
 
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-style: italic;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-type:not(:empty) { padding-left: 2ch; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-skills {
+  grid-template-columns: auto max-content minmax(0, 1fr);
+  width: auto;
+}
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-skills .chat-console-agent-name { overflow: visible; }
+
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-skills .chat-console-agent.is-error .chat-console-agent-type { color: var(--fault); }
+
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats { max-width: 48ch; overflow: hidden; text-overflow: ellipsis; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(:empty) { padding-left: 2ch; }
@@ -145,7 +165,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable:hover .chat-console-agent-label { text-decoration: underline; text-underline-offset: 2px; }
 
 @media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason),
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) .chat-console-agent-type { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason {
     grid-column: 2 / -1;
     grid-row: 2;
