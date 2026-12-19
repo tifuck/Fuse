@@ -474,13 +474,6 @@ function consoleResultLine(trace, presentation) {
       const already = preview.match(/^already (\w+)/);
       return already ? `Already ${already[1]} · nothing to stop` : "Subagent stopped";
     }
-    if (name === "scratch") {
-      // The row names the note; only the list and a call that changed
-      // several notes have more to say.
-      const slots = preview.match(/^(\d+) slots?$/);
-      if (slots) return `${slots[1]} saved`;
-      return preview.includes(", ") ? preview : "";
-    }
     if (name === "spawn_subagent") {
       const took = consoleDurationLabel(trace);
       if (took) return `finished · ${took}`;
