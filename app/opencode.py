@@ -99,7 +99,7 @@ def _entries(user_id: int, groups: list[dict], openrouter_catalog: dict | None, 
                 config["variants"] = {effort: {"reasoningEffort": effort} for effort in efforts}
             spec = registry.get(group["type"])
             if group["type"] in ("explabs", "nanogpt", "refuseless", "openrouter") or (spec and spec.keyed):
-                window = ctxmod.model_window(mid, group["type"], catalog=catalog)
+                window = ctxmod.model_window(mid, group["type"], catalog=catalog, user_id=user_id)
                 if window:
                     config["limit"] = {"context": window}
             if group["type"] == "refuseless":

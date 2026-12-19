@@ -555,6 +555,7 @@ def child_context_meter(run: dict) -> dict | None:
             override = None
     snap = context_meter.meter_from_messages(
         chat_history.for_model(rows, model),
+        user_id=run.get("user_id"),
         model=model,
         type_id=type_id,
         override=override,

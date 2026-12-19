@@ -374,7 +374,7 @@ def _view(row, *, include_messages: bool = False, coding: bool = False, conn=Non
                 retained=retained, model=model)
             preamble = any(isinstance(msg, dict) and ctxmod.is_compact_preamble(str(msg.get("content") or "")) for msg in replay)
             rebuilt = context_meter.standing_meter(
-                chat_history.for_model(replay, model),
+                chat_history.for_model(replay, model), user_id=row["user_id"],
                 model=model,
                 type_id=type_id,
                 override=state.get("window_override"),
@@ -1285,7 +1285,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         from . import chat_history
         replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state, kind=row["kind"])
         state["meter"] = context_meter.standing_meter(
-            chat_history.for_model(replay, new_model), model=new_model,
+            chat_history.for_model(replay, new_model), model=new_model, user_id=row["user_id"],
             override=state.get("window_override") or (
                 previous.get("limit")
                 if context_meter.source_type_for_model(new_model) is None and previous.get("model") == new_model

@@ -811,6 +811,7 @@ def save_meter(user_id, thread_id, meter):
         replay, _info = chat_history.build(conn, user_id, pk, messages, state)
         state["meter"] = context_meter.standing_meter(
             chat_history.for_model(replay, row["model"]), model=row["model"],
+            user_id=user_id,
             type_id=context_meter.source_type_for_model(row["model"], meter),
             override=state.get("window_override") or meter.get("limit"), prior=meter,
         )
@@ -884,6 +885,7 @@ def finish_compact(user_id, thread_id, checkpoint, *, command_id, fingerprint, e
         model = row["model"] or ""
         meter = context_meter.standing_meter(
             chat_history.for_model(projected, model),
+            user_id=user_id,
             model=model,
             type_id=context_meter.source_type_for_model(model, state.get("meter")),
             override=state.get("window_override"),
@@ -938,6 +940,7 @@ def undo_compact(user_id, thread_id, expected_revision=None):
         model = row["model"] or ""
         meter = context_meter.standing_meter(
             chat_history.for_model(projected, model),
+            user_id=user_id,
             model=model,
             type_id=context_meter.source_type_for_model(model, state.get("meter")),
             override=state.get("window_override"),

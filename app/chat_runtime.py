@@ -463,7 +463,7 @@ async def _compact_current(
 
     def _measure(messages):
         return context_meter.meter_from_messages(
-            chat_history.for_model(messages, model), model=model, type_id=type_id, tools=tools,
+            chat_history.for_model(messages, model), model=model, type_id=type_id, user_id=user["id"], tools=tools,
             override=override, calibration=calibration,
         )
 
@@ -592,9 +592,9 @@ def _generation_thread(user_id: int, thread_id: int, *, durable: bool) -> dict |
         if not override and source is None:
             override = prior.get("limit")
         elif not override and source in ("llama", "ollama", "openai", "endpoint"):
-            override = context_meter.cached_window(source, model) or prior.get("limit")
+            override = context_meter.cached_window(source, model, user_id=user_id) or prior.get("limit")
         state["meter"] = {**prior, "model": model, "source_type": source,
-                          "limit": context_meter.window_for(model, source, override=override)}
+                          "limit": context_meter.window_for(model, source, override=override, user_id=user_id)}
     return {
         "kind": row["kind"], "host_id": row["host_id"], "project_id": row["project_id"], "created_at": row["created_at"],
         "context": _legacy_text(row["context"], chats.CONTEXT_MAX), "tools": parse_thread_tools(row["tools"]),
@@ -1264,6 +1264,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 snap = context_meter.next_request_meter(
                     projected,
                     model=model,
+                    user_id=user["id"],
                     type_id=src_type or src_type_guess,
                     tools=current.get("tools"),
                     override=window_override or resolved_window,
@@ -1279,6 +1280,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 snap = context_meter.meter_from_messages(
                     projected,
                     model=model,
+                    user_id=user["id"],
                     type_id=src_type or src_type_guess,
                     extra_tokens=extra_tokens,
                     tools=current.get("tools"),
@@ -1293,13 +1295,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 projected = measured_last.pop("projected")
             else:
                 projected = chat_history.for_model(messages, model)
-            meter = context_meter.meter_from_messages(projected, model=model,
+            meter = context_meter.meter_from_messages(projected, model=model, user_id=user["id"],
                 type_id=src_type or src_type_guess, tools=tools, override=window_override or resolved_window)
             estimate = meter["used"]
             added = _anchored(projected)
             if added is not None:
                 meter = context_meter.next_request_meter(
-                    projected, model=model, type_id=src_type or src_type_guess,
+                    projected, model=model, user_id=user["id"], type_id=src_type or src_type_guess,
                     tools=tools, override=window_override or resolved_window,
                     anchor_prompt=anchor["prompt"], added=added, calibration=calibration,
                 )
@@ -1666,13 +1668,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         "of it. They remain in the chat.")}})
                 src_type = src.type_id
                 if not (src_type in ("llama", "ollama", "openai", "endpoint") and src_type == src_type_guess
-                        and resolved_window and not context_meter.cached_window(src_type, upstream or model)):
+                        and resolved_window and not context_meter.cached_window(src_type, upstream or model, user_id=user["id"])):
                     catalog = None
                     if src_type == "explabs":
                         from .sources.explabs import cached_catalog
 
                         catalog = await asyncio.to_thread(cached_catalog, user["id"])
-                    resolved_window = context_meter.model_window(upstream or model, src_type, catalog=catalog)
+                    resolved_window = context_meter.model_window(upstream or model, src_type, catalog=catalog, user_id=user["id"])
                     # A route alias can inherit the upstream limit, never the fallback budget.
                     if (resolved_window and not window_override and upstream and upstream != model
                             and src_type not in ("explabs", "llama", "ollama", "openai", "endpoint")):
