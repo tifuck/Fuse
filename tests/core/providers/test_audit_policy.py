@@ -55,3 +55,20 @@ def test_malformed_endpoint_limits_cannot_clear_saved_terms(people):
         for raw in (b'{', b'[]', b'{}', b'{"limit": "1k"}', b'{"cap_person": false}'):
             assert web.post(path, content=raw, headers={"Content-Type": "application/json"}).status_code == 400
         assert endpoints.page(owner)["own"][0]["terms"] == terms
+
+
+def test_partial_endpoint_limits_preserve_omissions_and_allow_explicit_clears(people):
+    owner, _, _ = people
+    sid = _create(owner)
+    path = f"/sources/endpoints/{sid}/terms"
+    models = ["ep/alice-gpu/qwen3"]
+    endpoints.set_terms(owner, sid, "1k", "2M", models)
+    with web_client() as web:
+        sign_in(web, owner["id"])
+        assert web.post(path, json={"cap_person": "3k"}).status_code == 200
+        assert endpoints.page(owner)["own"][0]["terms"] == {"cap_person": "3k", "cap_total": "2M", "models": models}
+        assert web.post(path, json={"cap_person": "", "models": []}).status_code == 400
+        assert web.post(path, json={"cap_total": ""}).status_code == 200
+        assert endpoints.page(owner)["own"][0]["terms"] == {"cap_person": "3k", "cap_total": "", "models": models}
+        assert web.post(path, json={"models": None}).status_code == 200
+        assert endpoints.page(owner)["own"][0]["terms"] == {"cap_person": "3k", "cap_total": "", "models": []}
