@@ -24,6 +24,7 @@ import random
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -62,8 +63,7 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
     if source is None:
         raise SystemExit(f"no {provider} source on this instance")
     email = label.lower().replace("qa plans · ", "qa-plans-").replace(" ", "-").replace(".", "") + "@dev.fuse.invalid"
-    cred = accounts.add_credential(source["id"], label, "qa-invalid", extra={"email": email}, donated_by=uid)
-    db.execute("UPDATE credentials SET disabled=1 WHERE id=?", (cred,))
+    cred = accounts.add_credential(source["id"], label, "qa-invalid", extra={"email": email}, donated_by=uid, disabled=True)
     rng = random.Random(label)
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     start = now - timedelta(days=DAYS)
@@ -159,7 +159,7 @@ def main() -> None:
     from app.config import settings
     from app.plan_usage import catalog, cycles
 
-    if "fuse_dev" not in str(settings.database_url):
+    if urlsplit(settings.database_url.strip()).path != "/fuse_dev":
         raise SystemExit("refusing: plans_seed runs only against fuse_dev")
     user = db.fetchone("SELECT id FROM users WHERE email=?", (EMAIL,))
     if user is None:

@@ -63,13 +63,20 @@ const shape = (opener) => opener.replace(/[A-Za-z_]+/g, "w").replace(/\d+/g, "N"
 const groups = new Map();
 let replies = 0;
 let off = 0;
-const input = args.includes("--stdin") ? process.stdin
-  : spawn("mysql", ["-N", "-B", "--raw", "--quick", "fuse_dev", "-e", "select id, messages from chat_threads"], { stdio: ["ignore", "pipe", "inherit"] }).stdout;
+let rejected = 0;
+const mysql = args.includes("--stdin") ? null
+  : spawn("mysql", ["-N", "-B", "--raw", "--quick", "fuse_dev", "-e", "select id, messages from chat_threads"], { stdio: ["ignore", "pipe", "inherit"] });
+const status = mysql && new Promise((resolve) => {
+  mysql.on("error", (error) => { console.error(error.message); resolve(1); });
+  mysql.on("close", (code) => resolve(code ?? 1));
+});
+const input = mysql ? mysql.stdout : process.stdin;
 for await (const row of createInterface({ input, crlfDelay: Infinity })) {
   const tab = row.indexOf("\t");
   let messages;
-  try { messages = JSON.parse(row.slice(tab + 1)); } catch { continue; }
-  for (const message of Array.isArray(messages) ? messages : []) {
+  try { messages = JSON.parse(row.slice(tab + 1)); } catch { rejected++; continue; }
+  if (tab < 1 || !Array.isArray(messages)) { rejected++; continue; }
+  for (const message of messages) {
     if (message.role !== "assistant" || typeof message.content !== "string" || !/`{3}|~{3}/.test(message.content)) continue;
     replies += 1;
     const ours = new Map();
@@ -84,10 +91,21 @@ for await (const row of createInterface({ input, crlfDelay: Infinity })) {
       if (all || group.samples.length < 3) group.samples.push(`thread ${row.slice(0, tab)}: ${fence.opener.slice(0, 120)}`);
       groups.set(shape(fence.opener), group);
     }
+    const extra = [...ours.values()].reduce((sum, n) => sum + n, 0);
+    if (extra) {
+      bad = true;
+      const key = "parser-only code";
+      const group = groups.get(key) || { n: 0, samples: [] };
+      group.n += extra;
+      if (all || group.samples.length < 3) group.samples.push(`thread ${row.slice(0, tab)}`);
+      groups.set(key, group);
+    }
     if (bad) off += 1;
   }
 }
 
+if (await status) throw new Error("Database read failed; fence audit incomplete");
+if (rejected) throw new Error(`Fence audit incomplete: ${rejected} unreadable rows`);
 console.log(`${replies} replies with fences, ${off} where the parser and CommonMark disagree`);
 for (const [key, group] of [...groups].sort((a, b) => b[1].n - a[1].n)) {
   console.log(`\n${group.n} x  ${key}`);
