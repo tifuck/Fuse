@@ -258,6 +258,33 @@ test('skills loaded together are one row; a skill file load stays apart', async 
   assert.deepEqual(tailRows.map((row) => row.key), ['skills-tool-a', 'tool-a', 'tool-b', 'tool-c']);
 });
 
+test('console: spawns that started nothing fold into one row that opens to each reason', async () => {
+  const deps = {
+    toolPresentation: (trace) => ({ running: false, failed: trace.status === 'error', interrupted: false, state: trace.status }),
+    toolBackground: () => false,
+    agentSubject: (trace) => trace.description || '',
+    providerErrorLine: (text) => text,
+    ccFlat: (text) => String(text || '').trim(),
+    ccClip: (text) => text,
+    ccDuration: (ms) => Math.round(ms / 1000) + 's',
+    ccTokens: (n) => String(n),
+    escapeHtml: (text) => String(text),
+    stepOpenAt: (open, key) => Boolean(open[key]),
+  };
+  const agents = [
+    { key: 'a', entry: { trace: { name: 'spawn_subagent', status: 'done', child_id: 'c1', description: 'Map', agent_work_ms: 2000 } } },
+    { key: 'b', entry: { trace: { name: 'spawn_subagent', status: 'error', error: 'prompt is required' } } },
+    { key: 'c', entry: { trace: { name: 'spawn_subagent', status: 'error', error: 'prompt is required' } } },
+  ];
+  const { ccAgentsGroupHtml } = (await import('../../static/themes/console/call-progress.js')).create(deps);
+  const html = ccAgentsGroupHtml(agents, false, { 'agents-a:fails': true });
+  assert.ok(html.includes('<b>Spawned</b> 1 subagent, ') && html.includes('2 could not start'));
+  assert.equal((html.match(/data-spawn-fails=/g) || []).length, 1);
+  assert.ok(html.includes('prompt is required ×2') && html.includes('is-fails-open'));
+  assert.equal((html.match(/chat-console-agent-why/g) || []).length, 2);
+  assert.ok(ccAgentsGroupHtml(agents.slice(1), false, {}).includes('<b>Could not start</b> 2 subagents'));
+});
+
 test('desktop: the Finished divider follows the family, not the row', async () => {
   const rows = [
     { id: 'p', status: 'running' },
