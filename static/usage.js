@@ -274,7 +274,7 @@
       chips.push(`<button type="button" class="uz-filter-chip" data-clear-provider title="Clear provider filter"><i class="uz-dot" style="background:${providerColor(state.provider)}"></i>${esc(provider)} ×</button>`);
     }
     if (data.include_paid === false) {
-      chips.push('<button type="button" class="uz-filter-chip" data-clear-billing title="Show paid API too">Subscriptions only ×</button>');
+      chips.push('<button type="button" class="uz-filter-chip" data-clear-billing title="Show all usage">Subscriptions only ×</button>');
     }
     el.innerHTML = `<span class="uz-ctx-text"><b>${esc(RANGE_TEXT[data.range.id] || "")}</b> · ${esc(who)} · ${tail}</span>${chips.length ? `<span class="uz-ctx-chips">${chips.join("")}</span>` : ""}`;
   }
@@ -685,11 +685,15 @@
       }),
     },
   };
+  // Models and sources are capped server-side; the summary holds their true counts.
+  function tabCounts() {
+    return { providers: (data.providers || []).length, models: data.summary.models_used, keys: data.summary.keys_used ?? (data.keys || []).length, accounts: (data.users || []).length };
+  }
   function renderTabs() {
     const accounts = root.querySelector('[data-tab="accounts"]');
     if (accounts) accounts.hidden = data.scope !== "all";
     if (state.tab === "accounts" && data.scope !== "all") selectTab("providers", false);
-    const counts = { providers: (data.providers || []).length, models: data.summary.models_used, keys: (data.keys || []).length, accounts: (data.users || []).length };
+    const counts = tabCounts();
     root.querySelectorAll("[data-tab]").forEach((b) => {
       b.querySelector("[data-tab-count]").textContent = counts[b.dataset.tab] ? intFmt.format(counts[b.dataset.tab]) : "";
     });
@@ -750,8 +754,10 @@
         </li>`;
       })
       .join("");
+    const total = tabCounts()[state.tab] || 0;
+    const cut = total > rows.length ? `top ${rows.length} of ${intFmt.format(total)}` : "";
     more.hidden = rows.length <= ROWS_PREVIEW;
-    more.textContent = state.all ? "Show fewer" : `Show all ${rows.length}`;
+    more.textContent = state.all ? (cut ? `Show fewer (${cut})` : "Show fewer") : cut ? `Show ${cut}` : `Show all ${rows.length}`;
     more.setAttribute("aria-expanded", state.all ? "true" : "false");
   }
   $("[data-rows]").addEventListener("click", (e) => {

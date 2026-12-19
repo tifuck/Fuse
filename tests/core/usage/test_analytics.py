@@ -250,13 +250,13 @@ def test_rates_describe_priced_traffic_only(fresh_db):
     s = data["summary"]
     # 2700 micros over the 6000 priced tokens, not all 15,000.
     assert (s["blended"], s["cost_per_request"]) == (0.45, 1350)
-    assert s["pricing_coverage"] == 67
+    assert s["pricing_coverage"] == 66
     models = {m["provider"]: m for m in data["models"]}
     assert (models["llama"]["cost_known"], models["zai"]["cost_known"], models["openrouter"]["cost_known"]) == (
         False, True, True)
 
 
-def test_subscription_only_hides_usage_billed_per_token_and_splits_the_cost(fresh_db):
+def test_subscription_only_hides_paid_and_free_usage_and_splits_the_cost(fresh_db):
     uid = user()
     db.save_model_price("zai", "glm-5.3", 2_000_000, None, 0, None)
     _event(uid, _ago(hours=1), prompt=1000, cached=0, output=0)
@@ -270,9 +270,10 @@ def test_subscription_only_hides_usage_billed_per_token_and_splits_the_cost(fres
 
     assert (both["summary"]["subscription_cost"], both["summary"]["paid_cost"], both["summary"]["cost"]) == (
         2000, 1000, 3000)
-    assert (subs["summary"]["paid_cost"], subs["summary"]["cost"], subs["summary"]["requests"]) == (0, 2000, 2)
-    assert {p["id"] for p in subs["providers"]} == {"zai", "llama"}
-    assert {r["provider"] for r in subs["recent"]} == {"zai", "llama"}
+    assert (subs["summary"]["paid_cost"], subs["summary"]["cost"], subs["summary"]["requests"]) == (0, 2000, 1)
+    assert {p["id"] for p in subs["providers"]} == {"zai"}
+    assert {r["provider"] for r in subs["recent"]} == {"zai"}
+    assert sum(tokens for _, tokens, _ in subs["activity"]) == 1000
     assert subs["include_paid"] is False
 
 
@@ -298,6 +299,42 @@ def test_an_unpriced_uncounted_attempt_makes_the_model_cost_incomplete(fresh_db)
     assert (model["tokens"], model["requests"], model["cost"]) == (10_000, 1, 2000)
     assert (model["cost_known"], model["per_million"]) == (False, None)
     assert data["providers"][0]["cost_known"] is False
+
+
+def test_cost_per_request_skips_an_attempt_whose_request_is_unpriced(fresh_db):
+    uid = user()
+    db.save_model_price("zai", "glm-5.3", 2_000_000, None, 0, None)
+    _event(uid, _ago(hours=2), prompt=1000, cached=0, output=0, status="failed", count=False)
+    _event(uid, _ago(hours=2), prompt=0, cached=0, output=0, usage_status="unknown")
+    _event(uid, _ago(hours=1), prompt=1000, cached=0, output=0)
+
+    s = stats.usage_analytics(uid, range_id="24h")["summary"]
+
+    # 4000 micros were spent, but the 2000 of the attempt belong to the unpriced request.
+    assert (s["cost"], s["priced"], s["cost_per_request"]) == (4000, 1, 2000)
+
+
+def test_pricing_coverage_never_reads_full_while_a_request_is_unpriced(fresh_db):
+    uid = user()
+    with db.tx() as conn:
+        conn.execute(
+            """INSERT INTO usage_rollup_hourly (user_id, hour, api_key_id, source_type, model, tokens, requests, priced,
+                                                priced_tokens, cost, first_at, last_at)
+               VALUES (?, ?, 0, 'zai', 'glm-5.3', 2000, 200, 199, 1990, 1990, ?, ?)""",
+            (uid, _ago(hours=3)[:13] + ":00:00Z", _ago(hours=3), _ago(hours=3)),
+        )
+
+    assert stats.usage_analytics(uid, range_id="24h")["summary"]["pricing_coverage"] == 99
+
+
+def test_sources_send_their_true_count_past_the_listed_keys(fresh_db):
+    uid = user()
+    for n in range(11):
+        _event(uid, _ago(hours=1), key=api_key(uid, f"key {n}"), prompt=100 + n)
+
+    data = stats.usage_analytics(uid, range_id="24h")
+
+    assert (len(data["keys"]), data["summary"]["keys_used"]) == (10, 11)
 
 
 def test_a_provider_filter_and_an_empty_range(fresh_db):

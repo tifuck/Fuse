@@ -617,20 +617,21 @@ _RECENT = 25
 
 def _recent_events(
     user_id: int, start: str, end_dt: datetime, provider: str, all_users: bool, subject_id: int | None,
-    hide: tuple = (), nano_models: tuple = (),
+    show: tuple = (), nano_models: tuple = (),
 ) -> list:
-    """The window's latest events. ORDER BY created_at sorts every matching row
-    (no index orders a LONGTEXT), so the last hour, day and week are tried
-    first: once a tail holds _RECENT rows, they are the window's latest."""
+    """The window's latest events (with show, of those providers only). ORDER
+    BY created_at sorts every matching row (no index orders a LONGTEXT), so the
+    last hour, day and week are tried first: once a tail holds _RECENT rows,
+    they are the window's latest."""
     end = _iso(end_dt)
     for tail in (timedelta(hours=1), timedelta(days=1), timedelta(days=7), None):
         tail_start = start if tail is None else _iso(end_dt - tail)
         if tail is not None and start and tail_start <= start:
             continue
         where, args = _window_filters(user_id, tail_start, end, provider, all_users, subject_id=subject_id)
-        if hide:
-            where += f" AND {_PROVIDER_SQL} NOT IN ({','.join('?' * len(hide))})"
-            args = [*args, *hide]
+        if show:
+            where += f" AND {_PROVIDER_SQL} IN ({','.join('?' * len(show))})"
+            args = [*args, *show]
             # Legacy NanoGPT events predate the per-request lane. Apply the
             # same model filter as the totals before taking the latest 25.
             if nano_models:
@@ -666,8 +667,8 @@ def _billing(source_type: str, model: str) -> str:
 
 
 def billing_filter(include_paid: bool):
-    """keep(row) for usage rows: None keeps everything; otherwise it drops
-    usage billed per token (registry.billing), so subscriptions remain."""
+    """keep(row) for usage rows: None keeps everything; otherwise it keeps
+    subscription usage only, dropping paid and free usage (registry.billing)."""
     if include_paid:
         return None
     kinds: dict[tuple[str, str], str] = {}
@@ -676,7 +677,7 @@ def billing_filter(include_paid: bool):
         key = (row["provider"], row["model"])
         if key not in kinds:
             kinds[key] = _billing(*key)
-        return kinds[key] != "paid"
+        return kinds[key] == "subscription"
 
     return keep
 
@@ -745,11 +746,12 @@ def usage_analytics(
     rows = [{**{key: row[key] for key in row.keys()}, **{key: int(row[key] or 0) for key in _METRICS}}
             for row in rows_job.result() if not keep or keep(row)]
     if not include_paid:
-        hide = tuple(s.id for s in registry.specs()
-                     if registry.billing(s.id) == "paid" and not any(group == "subscription" for group, *_ in s.model_groups))
+        show = tuple(s.id for s in registry.specs()
+                     if any(group == "subscription" for group, *_ in s.model_groups)
+                     or registry.billing(s.id) == "subscription")
         nano_models = tuple({row["model"] for row in rows if row["provider"] == "nanogpt"})
-        paid_lanes = (key for key, lane in db.USAGE_LANES.items() if lane == "paid")
-        recent_job = _SCANS.submit(_recent_events, *recent_args, (*hide, *paid_lanes), nano_models)
+        sub_lanes = (key for key, lane in db.USAGE_LANES.items() if lane == "subscription")
+        recent_job = _SCANS.submit(_recent_events, *recent_args, (*show, *sub_lanes), nano_models)
     wait([job for job in (previous_job, heat_job, recent_job) if job is not None])
     previous = previous_job.result() if previous_job else dict.fromkeys(_SUMMARY_KEYS, 0)
 
@@ -772,10 +774,17 @@ def usage_analytics(
     by_bucket: dict[int, list] = {}
     by_hour: dict[int, list[int]] = {}
     billed = {"subscription": 0, "paid": 0, "free": 0}
+    # Cost per request reads only rows whose every request is priced: a failed
+    # attempt (count_request=0) is recorded on the same row as the request it
+    # retried, so its cost never counts without that request.
+    priced_rows = {"cost": 0, "requests": 0}
     kinds: dict[tuple[str, str], str] = {}
     for item in rows:
         for key in _SUMMARY_KEYS:
             summary[key] += item[key]
+        if item["requests"] and item["priced"] >= item["requests"]:
+            priced_rows["cost"] += item["cost"]
+            priced_rows["requests"] += item["requests"]
         kind = kinds.get((item["provider"], item["model"]))
         if kind is None:
             kind = kinds[(item["provider"], item["model"])] = _billing(item["provider"], item["model"])
@@ -1009,7 +1018,8 @@ def usage_analytics(
             **summary,
             "cost_label": format_usd_micros(summary["cost"]),
             "estimated_cost_label": format_usd_micros(summary["estimated_cost"]),
-            "pricing_coverage": round((summary["priced"] * 100) / summary["requests"]) if summary["requests"] > 0 else 0,
+            # Floored: partly priced traffic never reads as 100%.
+            "pricing_coverage": summary["priced"] * 100 // summary["requests"] if summary["requests"] > 0 else 0,
             "subscription_cost": billed["subscription"],
             "paid_cost": billed["paid"],
             "token_change": _change(summary["tokens"], previous["tokens"]),
@@ -1023,12 +1033,13 @@ def usage_analytics(
             "success_change": round(success - prev_success, 1) if success is not None and prev_success is not None else None,
             "per_request": per_request,
             "per_request_change": _change(per_request, prev_per_request) if per_request is not None else None,
-            "cost_per_request": summary["cost"] / summary["priced"] if summary["priced"] else None,
+            "cost_per_request": priced_rows["cost"] / priced_rows["requests"] if priced_rows["requests"] else None,
             "cache_saved": saved,
             "cache_saved_known": saved_known,
             "peak_at": peak["at"] if peak and peak["tokens"] else None,
             "peak_tokens": peak["tokens"] if peak else 0,
             "models_used": len(ranked_models),
+            "keys_used": len(key_totals),
             "empty": not (summary["requests"] or summary["tokens"]),
         },
         "previous": {key: previous[key] for key in ("tokens", "requests", "cost")},
