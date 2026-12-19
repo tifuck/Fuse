@@ -7,6 +7,9 @@ Attachments stay in the tab that picked them.
 """
 from __future__ import annotations
 
+import re
+from uuid import uuid4
+
 from . import chat_tx, db
 from .chat_schema import CONTENT_MAX, ChatValidationError
 
@@ -32,6 +35,40 @@ def lock_drafts(conn, user_id: int) -> None:
                  " ON CONFLICT(user_id) DO UPDATE SET cursor=chat_event_cursors.cursor", (user_id,))
 
 
+def _announce(conn, user_id, key, text, origin=""):
+    chat_tx.event(conn, user_id, "draft.updated", payload={"key": key, "text": text, "origin": origin})
+
+
+def move_project_draft(conn, user_id: int, project_id: int, host_id: int, new_host: int) -> None:
+    """Called after projects.updated takes the draft lock and changes the page's active key."""
+    old, new = f"p:{host_id}:{project_id}", f"p:{new_host}:{project_id}"
+    drafts = {r["draft_key"]: r["text"] for r in conn.execute(
+        "SELECT draft_key,text FROM chat_drafts WHERE user_id=? AND draft_key IN (?,?)" + db.for_update(conn),
+        (user_id, old, new))}
+    if old not in drafts:
+        return
+    move = "UPDATE chat_drafts SET draft_key=? WHERE user_id=? AND draft_key=?"
+    if new in drafts:
+        # An earlier move could have stranded another draft on the destination.
+        stash = "stash:" + uuid4().hex
+        conn.execute(move, (stash, user_id, new))
+        _announce(conn, user_id, stash, drafts[new])
+    conn.execute(move, (new, user_id, old))
+    _announce(conn, user_id, old, "")
+    _announce(conn, user_id, new, drafts[old])
+
+
+def drop_project_drafts(conn, user_id: int, *, host_id=None, project_id=None) -> None:
+    """Remove unsent sessions on project deletion, including a host's cascade."""
+    pattern = f"p:%:{project_id}" if project_id is not None else f"p:{host_id}:%"
+    keys = conn.execute("SELECT draft_key FROM chat_drafts WHERE user_id=? AND draft_key LIKE ?" + db.for_update(conn),
+                        (user_id, pattern)).fetchall()
+    if keys:
+        conn.execute("DELETE FROM chat_drafts WHERE user_id=? AND draft_key LIKE ?", (user_id, pattern))
+        for row in keys:
+            _announce(conn, user_id, row["draft_key"], "")
+
+
 def set_draft(user_id: int, key, text, origin="", *, if_empty: bool = False) -> None:
     if not isinstance(key, str) or len(key) > KEY_MAX or any(ord(ch) < 32 for ch in key):
         raise ChatValidationError("invalid draft key")
@@ -40,6 +77,17 @@ def set_draft(user_id: int, key, text, origin="", *, if_empty: bool = False) -> 
     origin = str(origin or "")[:64]
     with chat_tx.transaction() as conn:
         lock_drafts(conn, user_id)
+        # A save sent before a move may arrive after it. Read after the cursor
+        # lock, never lock the project here: its writers take the cursor last.
+        project = re.fullmatch(r"p:[0-9]+:([0-9]+)", key)
+        if project:
+            row = conn.execute("SELECT id,host_id FROM user_projects WHERE user_id=? AND id=?",
+                               (user_id, project[1])).fetchone()
+            if row is None:
+                return
+            current = f"p:{row['host_id']}:{row['id']}"
+            if current != key:
+                key, origin = current, ""
         exists = conn.execute("SELECT 1 FROM chat_drafts WHERE user_id=? AND draft_key=?", (user_id, key)).fetchone()
         if if_empty and exists:
             raise ChatValidationError("a draft already exists", 409)
@@ -64,4 +112,4 @@ def set_draft(user_id: int, key, text, origin="", *, if_empty: bool = False) -> 
         else:
             text = ""
             conn.execute("DELETE FROM chat_drafts WHERE user_id=? AND draft_key=?", (user_id, key))
-        chat_tx.event(conn, user_id, "draft.updated", payload={"key": key, "text": text, "origin": origin})
+        _announce(conn, user_id, key, text, origin)

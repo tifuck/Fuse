@@ -662,7 +662,7 @@ _SCANS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="usage-scan")
 
 
 def _billing(source_type: str, model: str) -> str:
-    return db.NANOGPT_LANES.get(source_type) or registry.billing(source_type, model)
+    return db.USAGE_LANES.get(source_type) or registry.billing(source_type, model)
 
 
 def billing_filter(include_paid: bool):
@@ -748,7 +748,8 @@ def usage_analytics(
         hide = tuple(s.id for s in registry.specs()
                      if registry.billing(s.id) == "paid" and not any(group == "subscription" for group, *_ in s.model_groups))
         nano_models = tuple({row["model"] for row in rows if row["provider"] == "nanogpt"})
-        recent_job = _SCANS.submit(_recent_events, *recent_args, (*hide, "nanogpt:paid"), nano_models)
+        paid_lanes = (key for key, lane in db.USAGE_LANES.items() if lane == "paid")
+        recent_job = _SCANS.submit(_recent_events, *recent_args, (*hide, *paid_lanes), nano_models)
     wait([job for job in (previous_job, heat_job, recent_job) if job is not None])
     previous = previous_job.result() if previous_job else dict.fromkeys(_SUMMARY_KEYS, 0)
 

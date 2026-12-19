@@ -35,6 +35,9 @@ export function createBoot(ctx) {
   });
 
     const resume = takeResume();
+    if (resume?.uid === S.config.uid && Array.isArray(resume?.refusedDrafts)) {
+      composer.restoreRefusedDrafts(resume.refusedDrafts);
+    }
 
     // Terminal sessions outlive the page: an open dock reopens on its tabs.
     if (resume?.terminal) terminal.resume(resume.terminal);
@@ -46,6 +49,8 @@ export function createBoot(ctx) {
     const project = !S.currentId && S.pendingProject;
     const saved = {
       url: location.pathname + location.search,
+      uid: S.config.uid,
+      refusedDrafts: composer.refusedDrafts(),
       list: S.root.classList.contains("is-history"),
       project: project ? [project.host_id, project.project_id] : null,
       // Choose a model first: the unsent chat's pick.
@@ -70,7 +75,11 @@ export function createBoot(ctx) {
   });
 
     async function comeBack(saved) {
-    if (saved.project && !S.currentId) await sidebar.startProjectThread(...saved.project);
+    if (saved.project && !S.currentId) {
+      const [host, id] = saved.project;
+      const project = S.projects.find((item) => Number(item.id) === Number(id));
+      await sidebar.startProjectThread(project?.host_id ?? host, id);
+    }
     const model = !S.currentId && S.pickModel && resolveListedModel(saved.model);
     if (model) {
       S.modelId = model;
@@ -124,6 +133,10 @@ export function createBoot(ctx) {
     }
     const fillDraft = () => {
       if (!draft || !S.input || S.navigation !== initialNavigation || S.composerVersion > 0) return;
+      if (!S.syncInitialized || S.input.value || S.pendingAttachments.length) {
+        picker.setHint("Kept your draft. Start planning with an empty message box.", "warn");
+        return;
+      }
       S.input.value = draft;
       S.input.dispatchEvent(new Event("input", { bubbles: true }));
       S.input.focus();

@@ -88,6 +88,10 @@ async def link_start(request: Request):
                          "expires_in": int(flow["expires_at"] - time.time()), "attempt": data["_login"]})
 
 
+def _replaced() -> JSONResponse:
+    return JSONResponse({"error": "That sign-in was cancelled or replaced."}, status_code=409)
+
+
 @router.post("/zai/start/link/poll")
 async def link_poll(request: Request):
     """{"ok": true, "email"} once linked, {"pending": true, "retry_after"} while
@@ -98,20 +102,23 @@ async def link_poll(request: Request):
     pending = await asyncio.to_thread(logins.get, user["id"], zai_start.PROVIDER)
     if not pending:
         return JSONResponse({"error": "The sign-in expired. Start it again."}, status_code=410)
-    interval = max(2, int(pending.get("interval") or 2))
-    if float(pending.get("expires_at") or 0) < time.time():
-        await asyncio.to_thread(logins.drop, user["id"], zai_start.PROVIDER)
-        return JSONResponse({"error": "The sign-in expired. Start it again."}, status_code=410)
     if not limiter.allow(f"zai-start-poll:{user['id']}", 30, 60):
         return JSONResponse({"pending": True, "error": "Too many checks; slowing down.", "retry_after": 10}, status_code=429)
+    attempt = (await _json_object(request)).get("attempt")
+    if not attempt or attempt != pending.get("_login"):
+        return _replaced()
+    interval = max(2, int(pending.get("interval") or 2))
+    if float(pending.get("expires_at") or 0) < time.time():
+        if not await asyncio.to_thread(logins.claim, user["id"], zai_start.PROVIDER, pending):
+            return _replaced()
+        return JSONResponse({"error": "The sign-in expired. Start it again."}, status_code=410)
     result = await zcode.poll_flow(user["id"], pending["flow_id"], pending["poll_token"])
     if result["status"] == "pending":
         return JSONResponse({"pending": True, "retry_after": interval})
-    if result["status"] != "ready":
-        await asyncio.to_thread(logins.drop, user["id"], zai_start.PROVIDER)
-        return JSONResponse({"error": result.get("error") or "Z.ai did not finish the sign-in."}, status_code=400)
     if not await asyncio.to_thread(logins.claim, user["id"], zai_start.PROVIDER, pending):
-        return JSONResponse({"error": "That sign-in was cancelled or replaced."}, status_code=409)
+        return _replaced()
+    if result["status"] != "ready":
+        return JSONResponse({"error": result.get("error") or "Z.ai did not finish the sign-in."}, status_code=400)
     await asyncio.to_thread(zai_start.save_link, user["id"], result)
     await zai_start.discover(user["id"], force=True)
     await zai_start.refresh_balance(user["id"], force=True)
@@ -123,7 +130,11 @@ async def link_cancel(request: Request):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
-    await asyncio.to_thread(logins.drop, user["id"], zai_start.PROVIDER)
+    attempt = (await _json_object(request)).get("attempt")
+    if not isinstance(attempt, str) or not attempt:
+        return _replaced()
+    if not await asyncio.to_thread(logins.claim, user["id"], zai_start.PROVIDER, {"_login": attempt}):
+        return _replaced()
     return JSONResponse({"ok": True})
 
 
@@ -138,7 +149,7 @@ async def unlink(request: Request):
 
 @router.post("/zai/start/claim")
 async def claim(request: Request):
-    """Body {plan_id, captcha}: the captcha proof Aliyun's SDK handed the page."""
+    """Body {plan_id, captcha, linked_at}: the proof and the sign-in the page showed."""
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
@@ -153,7 +164,7 @@ async def claim(request: Request):
         return JSONResponse({"error": "Solve the security check first."}, status_code=422)
     if not limiter.allow(f"zai-start-claim:{user['id']}", 6, 60):
         return JSONResponse({"error": "Too many claim attempts. Wait a minute and try again."}, status_code=429)
-    result = await zai_start.claim(user["id"], plan_id, proof.strip())
+    result = await zai_start.claim(user["id"], plan_id, proof.strip(), linked_at=raw.get("linked_at"))
     result["balance"] = zai_start._public_balance(result.get("balance"))
     return JSONResponse(result)
 

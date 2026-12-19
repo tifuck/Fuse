@@ -367,6 +367,8 @@ function initState() {
   S.codeOpen = false;
   S.instructions = (S.config.context && S.config.context.instructions) || "";
   S.profile = (S.config.context && S.config.context.profile) || "";
+  S.contextBase = { instructions: S.instructions, profile: S.profile };
+  S.contextConflict = false;
   S.threadContext = "";
   S.memoryOpen = false;
   S.memoryTimer = 0;
@@ -543,6 +545,15 @@ function draftKey() {
   if (S.currentId) return S.currentId;
   const project = S.pendingProject;
   return project ? `p:${project.host_id}:${project.project_id}` : null;
+}
+
+// Captured keys (a file read, a reload) may predate a project move.
+export function currentDraftKey(key) {
+  const match = /^p:\d+:(\d+)$/.exec(key);
+  if (!match) return key;
+  const project = S.projects?.find((item) => Number(item.id) === Number(match[1]));
+  if (!project && Number(S.pendingProject?.project_id) === Number(match[1])) return `p:${S.pendingProject.host_id}:${match[1]}`;
+  return project ? `p:${project.host_id}:${project.id}` : key;
 }
 
     function pickInitialModel() {

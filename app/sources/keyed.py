@@ -477,7 +477,7 @@ def _ollama_balance(included: dict) -> dict:
         period = included.get("period") if isinstance(included.get("period"), dict) else {}
         return {"plan_type": _OLLAMA_PLANS.get(round(allowance), ""),
                 "windows": [{"label": "Monthly", "percent": max(0.0, min(100.0, (1 - left / allowance) * 100)),
-                             "resets_at": period.get("until")}]}
+                             "starts_at": period.get("from"), "resets_at": period.get("until")}]}
     windows = []
     for name, label in (("session", "5-hour"), ("weekly", "Weekly")):
         meter = included.get(name)

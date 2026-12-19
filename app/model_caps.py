@@ -65,6 +65,10 @@ def _bare(type_id: str, model: str) -> str:
 
 def image_input(type_id: str, model: str, *, user_id: int | None = None) -> bool | None:
     mid = _bare(type_id, model)
+    if type_id == "endpoint":
+        from .sources.custom_endpoint import cached_facts
+
+        return cached_facts(mid, user_id)[0]
     if type_id == "explabs":
         from .sources.explabs import cached_catalog
 

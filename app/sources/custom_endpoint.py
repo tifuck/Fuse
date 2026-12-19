@@ -49,8 +49,11 @@ _IDENTIFYING = ("user", "prompt_cache_key", "safety_identifier", "metadata")
 CATALOG_TIMEOUT = httpx.Timeout(15.0, connect=10.0)
 CHAT_TIMEOUT = httpx.Timeout(300.0, connect=15.0)
 
-# (source id, version) -> (fresh until, public ids, public id -> upstream id)
-_catalogs: dict[tuple[int, str], tuple[float, list[str], dict[str, str]]] = {}
+# Facts and aliases belong to the same revision, even when both versions
+# list an identical public id. Slugs are unique across endpoints.
+_Facts = tuple[bool | None, int | None]
+_slugs: dict[str, tuple[int, int]] = {}  # slug -> (source id, owner)
+_catalogs: dict[tuple[int, str], tuple[float, list[str], dict[str, str], dict[str, _Facts]]] = {}
 _catalog_tasks: dict[tuple[int, str], asyncio.Task] = {}
 _gates: dict[tuple[int, int], asyncio.Semaphore] = {}
 
@@ -63,14 +66,28 @@ def split(model: str) -> tuple[str, str]:
     return (slug, rest) if slug and rest else ("", "")
 
 
+def cached_facts(model: str, user_id: int | None) -> _Facts:
+    slug, _ = split(model)
+    source = _slugs.get(slug)
+    if source:
+        sid, owner = source
+        hit = _catalogs.get((sid, "latest" if user_id == owner else "approved"))
+        if hit:
+            return hit[3].get(model, (None, None))
+    return None, None
+
+
 def forget(source_id: int | None = None) -> None:
+    for slug, (sid, _) in list(_slugs.items()):
+        if source_id is None or sid == source_id:
+            _slugs.pop(slug, None)
     for key in [k for k in _catalogs if source_id is None or k[0] == source_id]:
         _catalogs.pop(key, None)
     for key in [k for k in _catalog_tasks if source_id is None or k[0] == source_id]:
         _catalog_tasks.pop(key)
 
 
-def catalog_facts(row: dict) -> tuple[bool | None, int | None]:
+def catalog_facts(row: dict) -> _Facts:
     """(vision, context window) a /models row states, where it states them:
     llama.cpp's architecture and n_ctx, vLLM's max_model_len, others'
     context_length."""
@@ -174,10 +191,8 @@ class EndpointSource:
         shared_by = str(self.cfg.get("owner_email") or "") if self.borrowed(user_id) else ""
         return {"title": f"{title} · shared by {shared_by}" if shared_by else title, "shared_by": shared_by}
 
-    async def fetch_catalog(self, which: str) -> tuple[list[str] | None, dict[str, str]]:
+    async def fetch_catalog(self, which: str, *, facts: dict[str, _Facts] | None = None) -> tuple[list[str] | None, dict[str, str]]:
         """(public ids, public id -> upstream id) from GET /models, (None, {}) on failure."""
-        from .. import context_meter, model_caps
-
         try:
             r = await endpoint_net.client(CATALOG_TIMEOUT, max_bytes=endpoint_net.CATALOG_BYTES).get(
                 self.base(which) + "/models", headers=self.headers(which))
@@ -202,11 +217,8 @@ class EndpointSource:
                 continue
             aliases[pid] = raw
             names.append(pid)
-            vision, window = catalog_facts(row)
-            if vision is not None:
-                model_caps.remember(TYPE, pid, vision)
-            if window:
-                context_meter.remember_window(TYPE, pid, window, source_id=self.source_id)
+            if facts is not None:
+                facts[pid] = catalog_facts(row)
             if len(names) >= MAX_MODELS:
                 break
         return names, aliases
@@ -227,17 +239,21 @@ class EndpointSource:
 
     async def _refresh_catalog(self, key, hit) -> list[str]:
         try:
+            facts: dict[str, _Facts] = {}
             try:
-                names, aliases = await asyncio.wait_for(self.fetch_catalog(key[1]), 20)
+                names, aliases = await asyncio.wait_for(self.fetch_catalog(key[1], facts=facts), 20)
             except asyncio.TimeoutError:
                 names, aliases = None, {}
             if names is None:
-                names, aliases = (hit[1], hit[2]) if hit else ([], {})
+                names = hit[1] if hit else []
+                catalog = hit[1:] if hit else (names, {}, {})
                 ttl = FAILED_TTL
             else:
+                catalog = (names, aliases, facts)
                 ttl = MODELS_TTL
             if _catalog_tasks.get(key) is asyncio.current_task():
-                _catalogs[key] = (time.time() + ttl, names, aliases)
+                _slugs[self.slug] = (self.source_id, self.owner)
+                _catalogs[key] = (time.time() + ttl, *catalog)
             return names
         finally:
             if _catalog_tasks.get(key) is asyncio.current_task():

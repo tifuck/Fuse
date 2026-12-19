@@ -224,9 +224,10 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
     # go, go-plus): the same subscription case. Its list_cost is that usage
     # at the model's price (peak hours and long context included).
     opencode = u.get("opencode")
-    if isinstance(opencode, dict) and str(opencode.get("billing_source") or "").startswith("go"):
+    source = str(opencode.get("billing_source") or "") if isinstance(opencode, dict) else ""
+    if source.startswith("go"):
         reported_cost = _cost_micros({"cost": opencode.get("list_cost")})
-    return {
+    usage = {
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "output_tokens": output,
@@ -241,6 +242,9 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
         "usage_status": "complete" if u else "unknown",
         "cache_usage_status": cache_status,
     }
+    if source == "balance" or source.startswith("go"):
+        usage["billing_lane"] = "paid" if source == "balance" else "subscription"
+    return usage
 
 
 def transport_phase(exc: httpx.HTTPError) -> str:
@@ -342,8 +346,10 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
             # These are cumulative snapshots, not additive billing deltas.
             merged[key] = max(0, _int(merged.get(key)), _int(value))
             continue
-        if key == "cost_micros":
-            if merged.get(key) is None and value is not None:
+        if key in ("cost_micros", "billing_lane"):
+            # Charges are cumulative snapshots too. A later explicit zero
+            # can correct a preliminary charge; an absent cost cannot.
+            if value is not None:
                 merged[key] = value
             continue
         if key == "usage_status":
@@ -358,6 +364,21 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
             continue
         if value and not merged.get(key):
             merged[key] = value
+    prompt = _int(merged.get("prompt_tokens"))
+    if prompt and "total_tokens" in merged:
+        # A frame without a prompt can mistake the entire cumulative total
+        # for output. Infer the remainder only against the combined prompt.
+        total = _int(merged["total_tokens"])
+        output = max(0, total - prompt)
+        for row in (parsed, extra):
+            generated = _int(row.get("output_tokens"))
+            completion, reasoning = _int(row.get("completion_tokens")), _int(row.get("reasoning_tokens"))
+            if (not row.get("prompt_tokens") and row.get("completion_tokens") is not None
+                    and generated == row.get("total_tokens") and generated > completion + reasoning):
+                generated = max(completion, reasoning)
+            output = max(output, generated, completion, reasoning)
+        merged["output_tokens"] = output
+        merged["total_tokens"] = max(total, min(_MAX_USAGE_VALUE, prompt + output))
     return merged
 
 

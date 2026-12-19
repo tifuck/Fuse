@@ -94,8 +94,8 @@ _WINDOW_CACHE: dict[tuple[str, str], tuple[float, int]] = {}
 # Per-source learned windows behind each (type, model) entry: two sources of
 # one type can serve the same model name with different n_ctx.
 _WINDOW_SOURCES: dict[tuple[str, str], dict[int, tuple[float, int]]] = {}
-# As long as the source catalogs that learn windows (llama n_ctx, Ollama,
-# endpoints): a cached catalog is not fetched again, so a shorter TTL dropped
+# As long as the source catalogs that learn windows (llama n_ctx, Ollama):
+# a cached catalog is not fetched again, so a shorter TTL dropped
 # the learned window to the type default until the next fetch.
 _WINDOW_TTL = CATALOG_TTL
 
@@ -184,7 +184,12 @@ def remember_window(type_id: str, model: str, tokens: int, source_id: int | None
     _WINDOW_CACHE[key] = (now, window)
 
 
-def cached_window(type_id: str, model: str) -> int | None:
+def cached_window(type_id: str, model: str, *, user_id: int | None = None) -> int | None:
+    if type_id == "endpoint":
+        from .sources.custom_endpoint import cached_facts
+
+        window = cached_facts(model, user_id)[1]
+        return _clamp_window(window, MIN_WINDOW) if window else None
     row = _WINDOW_CACHE.get((str(type_id), str(model)))
     if not row:
         return None
@@ -319,17 +324,21 @@ def window_for(
     *,
     catalog: dict | None = None,
     override: int | None = None,
+    user_id: int | None = None,
 ) -> int:
     """Compaction always needs a budget, even if no limit is published."""
     if override:
         return _clamp_window(override, config().default_window)
-    return model_window(model, type_id, catalog=catalog) or config().default_window
+    return model_window(model, type_id, catalog=catalog, user_id=user_id) or config().default_window
 
 
-def model_window(model: str, type_id: str | None = None, *, catalog: dict | None = None) -> int | None:
+def model_window(model: str, type_id: str | None = None, *, catalog: dict | None = None,
+                 user_id: int | None = None) -> int | None:
     """The model limit for display and export, without the compaction fallback."""
     mid = (model or "").strip()
     kind = type_id or source_type_for_model(mid)
+    if kind == "endpoint":
+        return cached_window(kind, mid, user_id=user_id) or TYPE_WINDOWS[kind]
     if catalog is None and (kind == "openrouter" or mid.startswith("openrouter/")):
         catalog = _cached_openrouter_catalog()
     if catalog is None and kind == "nanogpt":
@@ -363,7 +372,7 @@ def model_window(model: str, type_id: str | None = None, *, catalog: dict | None
     # Hosts with their own limits must not inherit a pool's prefix guesses.
     if kind in ("openai", "ollama", "openrouter", "explabs", "nanogpt", "refuseless"):
         return None
-    if kind in ("llama", "endpoint"):
+    if kind == "llama":
         return TYPE_WINDOWS[kind]
     spec = registry.get(kind) if kind else None
     if spec and spec.keyed:
@@ -804,14 +813,15 @@ def meter_from_messages(
     override: int | None = None,
     tools=None,
     calibration: dict | None = None,
+    user_id: int | None = None,
 ) -> dict:
-    limit = window_for(model, type_id, catalog=catalog, override=override)
+    limit = window_for(model, type_id, catalog=catalog, override=override, user_id=user_id)
     extra = max(0, extra_tokens)
     from_usage = used_from_usage(usage)
     if type_id:
         from . import model_caps
 
-        messages, _ = model_caps.prepare(messages, type_id, model)
+        messages, _ = model_caps.prepare(messages, type_id, model, user_id=user_id)
     parts = occupancy_parts(messages, tools=tools)
     if extra:
         parts["draft"] = extra
@@ -884,13 +894,14 @@ def next_request_meter(
     anchor_prompt: int,
     added: list | None = None,
     calibration: dict | None = None,
+    user_id: int | None = None,
 ) -> dict:
     """Tokens in the next request: last provider prompt plus new text only.
 
     The calibration ratio is not applied. New tool text is a char estimate of
     the suffix, so a shell result cannot inflate the whole history.
     """
-    limit = window_for(model, type_id, catalog=catalog, override=override)
+    limit = window_for(model, type_id, catalog=catalog, override=override, user_id=user_id)
     extra = estimate_messages(added or [])
     target = max(0, int(anchor_prompt or 0)) + extra
     raw = occupancy_parts(messages, tools=tools)
@@ -955,6 +966,7 @@ def standing_meter(
     override: int | None = None,
     tools=None,
     prior: dict | None = None,
+    user_id: int | None = None,
 ) -> dict:
     """Measure retained replay history, never summed billing or a stale floor.
 
@@ -966,7 +978,7 @@ def standing_meter(
     rows = [msg for msg in messages or [] if isinstance(msg, dict)]
     type_id = type_id or source_type_for_model(model, prior)
     if not override and type_id in ("llama", "ollama", "openai", "endpoint") and (prior or {}).get("model") == model:
-        override = cached_window(type_id, model) or (prior or {}).get("limit")
+        override = cached_window(type_id, model, user_id=user_id) or (prior or {}).get("limit")
     snap = meter_from_messages(
         rows,
         model=model,
@@ -975,6 +987,7 @@ def standing_meter(
         catalog=catalog,
         override=override,
         tools=tools,
+        user_id=user_id,
     )
     snap["estimated"] = True
     snap["standing"] = True

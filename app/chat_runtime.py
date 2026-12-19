@@ -342,9 +342,6 @@ def _compact_focus(instructions: str = "", *, is_child: bool = False, agent: dic
     return "\n\n".join(bits)
 
 
-_PENDING_CHECKPOINTS: dict = {}
-_CHECKPOINT_TASKS: set = set()
-CHECKPOINT_LATER_DELAYS = (2, 10, 30, 120)
 _METER_TASKS: set = set()
 _PUSH_TASKS: set = set()
 
@@ -360,32 +357,6 @@ async def _drain_meter_saves(saves: dict) -> None:
             cancelled = True
     if cancelled:
         raise asyncio.CancelledError
-
-
-async def _persist_checkpoint_later(key, apply, **kwargs) -> None:
-    """Keep retrying a paid summary the run could not persist, so the next
-    turn reuses it instead of paying to re-summarize."""
-    from . import chat_store as store
-
-    # In-process only: a restart before it lands costs one re-summary.
-    for delay in CHECKPOINT_LATER_DELAYS:
-        await asyncio.sleep(delay)
-        if _PENDING_CHECKPOINTS.get(key) is not apply:
-            return
-        try:
-            await asyncio.to_thread(store.apply_compaction_checkpoint, *apply, **kwargs)
-        except Exception as exc:
-            if getattr(exc, "status_code", None) == 404:
-                _PENDING_CHECKPOINTS.pop(key, None)
-                return
-            logger.warning("Compaction checkpoint retry failed for thread %s", key[1], exc_info=True)
-        else:
-            if _PENDING_CHECKPOINTS.get(key) is apply:
-                _PENDING_CHECKPOINTS.pop(key, None)
-            return
-    if _PENDING_CHECKPOINTS.get(key) is apply:
-        _PENDING_CHECKPOINTS.pop(key, None)
-        logger.error("Compaction checkpoint for thread %s was never persisted; the next turn re-summarizes", key[1])
 
 
 # Compaction summaries in flight, by (user id, thread pk): the user may cancel
@@ -421,8 +392,10 @@ async def cancellable_compaction(key, awaitable):
     CompactionCancelled for that cancel; any other cancellation propagates."""
     task = asyncio.ensure_future(awaitable)
     if key:
-        _COMPACTIONS[key] = task
-        _announce(key, True)
+        active = _COMPACTIONS.setdefault(key, set())
+        active.add(task)
+        if len(active) == 1:
+            _announce(key, True)
     try:
         return await task
     except asyncio.CancelledError:
@@ -430,23 +403,24 @@ async def cancellable_compaction(key, awaitable):
             raise CompactionCancelled from None
         raise
     finally:
-        if key and _COMPACTIONS.get(key) is task:
-            _COMPACTIONS.pop(key, None)
-            _announce(key, False)
+        if key:
+            active.discard(task)
+            if not active:
+                _COMPACTIONS.pop(key, None)
+                _announce(key, False)
 
 
 def compacting(user_id: int, pk: int | None) -> bool:
     """Whether a summary for this chat is being written now."""
-    task = _COMPACTIONS.get((user_id, pk))
-    return task is not None and not task.done()
+    return any(not task.done() for task in tuple(_COMPACTIONS.get((user_id, pk), ())))
 
 
 def cancel_compaction(user_id: int, pk: int) -> bool:
-    task = _COMPACTIONS.get((user_id, pk))
-    if task is None or task.done():
-        return False
-    task.cancel()
-    return True
+    cancelled = False
+    for task in tuple(_COMPACTIONS.get((user_id, pk), ())):
+        if task.cancel():
+            cancelled = True
+    return cancelled
 
 
 async def _compact_current(
@@ -489,7 +463,7 @@ async def _compact_current(
 
     def _measure(messages):
         return context_meter.meter_from_messages(
-            chat_history.for_model(messages, model), model=model, type_id=type_id, tools=tools,
+            chat_history.for_model(messages, model), model=model, type_id=type_id, user_id=user["id"], tools=tools,
             override=override, calibration=calibration,
         )
 
@@ -563,26 +537,20 @@ async def _compact_current(
         after["standing"] = True
         after["scope"] = "transcript"
         if persist_id:
-            key = (user["id"], persist_id)
-            # A newer summary supersedes one still waiting to be persisted.
-            _PENDING_CHECKPOINTS.pop(key, None)
-            apply = (
-                user["id"],
-                persist_id,
-                # A boot compact on a fresh turn summarizes exactly the
-                # durable rows; anchor the projection so later turns reuse
-                # this summary instead of re-summarizing every turn.
-                ctxmod.durable_checkpoint(durable_messages, checkpoint, held=len(kept)) or checkpoint,
-            )
+            from .async_work import durable_call
+
+            if agent is not None:
+                agent.pop("pending_compaction", None)
+            # A legacy boot compact can anchor to the durable rows.
+            saved = ctxmod.durable_checkpoint(durable_messages, checkpoint, held=len(kept)) or checkpoint
             try:
-                await asyncio.to_thread(store.apply_compaction_checkpoint, *apply, meter=after, run_id=run_id)
+                await durable_call(store.apply_compaction_checkpoint, user["id"], persist_id, saved, meter=after, run_id=run_id)
             except Exception:
-                logger.warning("Could not persist compaction checkpoint for thread %s; retrying later",
-                               persist_id, exc_info=True)
-                _PENDING_CHECKPOINTS[key] = apply
-                task = asyncio.create_task(_persist_checkpoint_later(key, apply, meter=after, run_id=run_id))
-                _CHECKPOINT_TASKS.add(task)
-                task.add_done_callback(_CHECKPOINT_TASKS.discard)
+                logger.warning("Could not persist compaction checkpoint for thread %s", persist_id, exc_info=True)
+                # A detached retry can land after finalization and invalidate
+                # retained_history. Retry with the handoff's transcript save.
+                if run_id and agent is not None:
+                    agent["pending_compaction"] = (saved, after)
         return rebuilt, after, checkpoint.get("strategy") or strategy
 
     # Not compactable. Never stub tool results that were already sent: that
@@ -624,9 +592,9 @@ def _generation_thread(user_id: int, thread_id: int, *, durable: bool) -> dict |
         if not override and source is None:
             override = prior.get("limit")
         elif not override and source in ("llama", "ollama", "openai", "endpoint"):
-            override = context_meter.cached_window(source, model) or prior.get("limit")
+            override = context_meter.cached_window(source, model, user_id=user_id) or prior.get("limit")
         state["meter"] = {**prior, "model": model, "source_type": source,
-                          "limit": context_meter.window_for(model, source, override=override)}
+                          "limit": context_meter.window_for(model, source, override=override, user_id=user_id)}
     return {
         "kind": row["kind"], "host_id": row["host_id"], "project_id": row["project_id"], "created_at": row["created_at"],
         "context": _legacy_text(row["context"], chats.CONTEXT_MAX), "tools": parse_thread_tools(row["tools"]),
@@ -1097,6 +1065,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     "command_delivery_ids": list(command_delivery_ids),
                     "prompt_snapshot": prompt_snapshot,
                 }
+                if agent.get("pending_compaction"):
+                    extra["pending_compaction"] = agent["pending_compaction"]
                 snapshot = _provider_snapshot(current_messages, jobs,
                     content=str((summary or {}).get("content") or "") if jobs else "",
                     reasoning=(summary or {}).get("reasoning") if jobs else "", model=model,
@@ -1120,6 +1090,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 try:
                     catalog = list(loaded_tools)
                     await durable_call(store.save_turn_progress, run_id, snapshot, loaded_tools=catalog, extra=extra)
+                    agent.pop("pending_compaction", None)
                     last_checkpoint = snapshot, catalog, extra
                     return
                 except Exception as exc:
@@ -1293,6 +1264,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 snap = context_meter.next_request_meter(
                     projected,
                     model=model,
+                    user_id=user["id"],
                     type_id=src_type or src_type_guess,
                     tools=current.get("tools"),
                     override=window_override or resolved_window,
@@ -1308,6 +1280,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 snap = context_meter.meter_from_messages(
                     projected,
                     model=model,
+                    user_id=user["id"],
                     type_id=src_type or src_type_guess,
                     extra_tokens=extra_tokens,
                     tools=current.get("tools"),
@@ -1322,13 +1295,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 projected = measured_last.pop("projected")
             else:
                 projected = chat_history.for_model(messages, model)
-            meter = context_meter.meter_from_messages(projected, model=model,
+            meter = context_meter.meter_from_messages(projected, model=model, user_id=user["id"],
                 type_id=src_type or src_type_guess, tools=tools, override=window_override or resolved_window)
             estimate = meter["used"]
             added = _anchored(projected)
             if added is not None:
                 meter = context_meter.next_request_meter(
-                    projected, model=model, type_id=src_type or src_type_guess,
+                    projected, model=model, user_id=user["id"], type_id=src_type or src_type_guess,
                     tools=tools, override=window_override or resolved_window,
                     anchor_prompt=anchor["prompt"], added=added, calibration=calibration,
                 )
@@ -1695,13 +1668,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         "of it. They remain in the chat.")}})
                 src_type = src.type_id
                 if not (src_type in ("llama", "ollama", "openai", "endpoint") and src_type == src_type_guess
-                        and resolved_window and not context_meter.cached_window(src_type, upstream or model)):
+                        and resolved_window and not context_meter.cached_window(src_type, upstream or model, user_id=user["id"])):
                     catalog = None
                     if src_type == "explabs":
                         from .sources.explabs import cached_catalog
 
                         catalog = await asyncio.to_thread(cached_catalog, user["id"])
-                    resolved_window = context_meter.model_window(upstream or model, src_type, catalog=catalog)
+                    resolved_window = context_meter.model_window(upstream or model, src_type, catalog=catalog, user_id=user["id"])
                     # A route alias can inherit the upstream limit, never the fallback budget.
                     if (resolved_window and not window_override and upstream and upstream != model
                             and src_type not in ("explabs", "llama", "ollama", "openai", "endpoint")):

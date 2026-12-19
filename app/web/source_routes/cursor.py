@@ -48,7 +48,7 @@ async def cursor_poll(request: Request):
         logger.warning("Cursor sign-in poll failed transiently", exc_info=True)
         return JSONResponse({"pending": True, "error": "Cursor could not be reached; retrying.", "retry_after": interval}, status_code=502)
     if data.get("error"):
-        logins.drop(user["id"], "cursor")
+        logins.claim(user["id"], "cursor", pending)
         return JSONResponse({"error": "Cursor sign-in was denied or expired. Start again."}, status_code=400)
     if data.get("pending"):
         return JSONResponse({"pending": True, "retry_after": interval})

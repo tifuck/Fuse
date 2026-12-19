@@ -100,7 +100,7 @@ async def register_post(request: Request, email: str = Form(), password: str = F
             "password": ("Password must be between 8 and 256 characters.", 400),
             "exists": ("An account with that email already exists.", 409),
             "closed": (_REGISTER_CLOSED, 403),
-            "setup": ("The setup token is wrong. It is in data/setup-token on the server and in its log.", 403),
+            "setup": ("The setup token is wrong. It is in data/setup-token on the server.", 403),
         }.get(str(exc))
         if mapped is None:
             raise

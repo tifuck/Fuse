@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -125,7 +126,7 @@ func writeBinary(owner *session, gen uint64, msg map[string]any) (map[string]any
 	case "chunk":
 		return xferChunk(owner, tid, msg)
 	case "commit":
-		return xferCommit(owner, tid, msg)
+		return xferCommit(owner, tid, gen, msg)
 	case "abort":
 		// Idempotent: an unknown transfer is already gone.
 		if x := xferLock(owner, tid); x != nil {
@@ -327,7 +328,48 @@ func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, 
 	return map[string]any{"ok": true, "written": x.written}, nil
 }
 
-func xferCommit(owner *session, tid string, msg map[string]any) (map[string]any, error) {
+// Hash what is on disk after Sync. A part file may have changed since a
+// chunk landed; matching the stream digest alone cannot detect that.
+func (x *xfer) verifyPart(gen uint64, sum string) error {
+	part, err := x.f.Stat()
+	if err != nil {
+		return err
+	}
+	if part.Size() != x.size {
+		return errors.New("size mismatch: staged file changed")
+	}
+	h := sha256.New()
+	r := io.NewSectionReader(x.f, 0, x.size)
+	buf := make([]byte, 64<<10)
+	for left := x.size; left > 0; {
+		if gen != xferEpoch(x.owner) {
+			return errors.New("session ended")
+		}
+		n, err := io.ReadFull(r, buf[:min(int64(len(buf)), left)])
+		if err != nil {
+			return err
+		}
+		h.Write(buf[:n])
+		left -= int64(n)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != sum {
+		return errors.New("sha256 mismatch: the written file does not match the source")
+	}
+	// Windows pins the name without FILE_SHARE_DELETE and renames the
+	// handle itself. POSIX renames by name, so check the directory entry.
+	var current os.FileInfo
+	if runtime.GOOS == "windows" {
+		current, err = x.f.Stat()
+	} else {
+		current, err = x.pin.lstat(x.tmp)
+	}
+	if err != nil || !sameVersion(part, current) {
+		return errors.New("staged file changed during verification")
+	}
+	return nil
+}
+
+func xferCommit(owner *session, tid string, gen uint64, msg map[string]any) (map[string]any, error) {
 	want, hasWant := msg["sha256"].(string)
 	x := xferLock(owner, tid)
 	if x == nil {
@@ -356,6 +398,9 @@ func xferCommit(owner *session, tid string, msg map[string]any) (map[string]any,
 	if err := x.f.Sync(); err != nil {
 		return fail(err)
 	}
+	if err := x.verifyPart(gen, sum); err != nil {
+		return fail(err)
+	}
 	// The target may have changed since open.
 	if st, err := x.pin.lstat(x.base); err == nil && st.IsDir() {
 		return fail(errors.New("is a directory"))
@@ -363,6 +408,9 @@ func xferCommit(owner *session, tid string, msg map[string]any) (map[string]any,
 		return fail(errors.New("write target must be a regular file"))
 	} else if err != nil && !os.IsNotExist(err) {
 		return fail(err)
+	}
+	if gen != xferEpoch(owner) {
+		return fail(errors.New("session ended"))
 	}
 	// Renamed through the still open handle: on Windows that handle is what
 	// carries the rename, relative to the pinned folder.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from . import db, skills
@@ -22,8 +23,6 @@ STATUSES = frozenset({"pending", "saved", "rejected", "expired", "error"})
 def expire_stale(user_id: int, conn=None) -> None:
     """Expire one user's stale drafts: every reader of skill_proposals is
     scoped to one user and calls this first."""
-    from datetime import datetime, timedelta, timezone
-
     now = datetime.now(timezone.utc)
     cutoff = (now - timedelta(hours=TTL_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stuck = (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -255,6 +254,52 @@ def _creating_agent(run_id: str) -> dict:
     return agent if isinstance(agent, dict) else {}
 
 
+def settle_cards(conn, user_id: int, thread_id: int, messages: list[dict]) -> list[dict]:
+    """Reconcile streamed task and skill cards at projection and finalization.
+
+    The proposal may have been decided before its card reached chat_threads.
+    A snapshot read also observes expiry without turning a view into a write.
+    """
+    pending = {}
+    for msg in messages:
+        for card in msg.get("permissions") or []:
+            kind = card.get("kind")
+            if kind in ("skill_save", "task_save") and card.get("status") == "pending" and card.get("id"):
+                pending.setdefault(kind, {}).setdefault(card["id"], []).append(card)
+    if not pending:
+        return messages
+    from . import task_proposals
+
+    now = datetime.now(timezone.utc)
+    for kind, cards in pending.items():
+        if kind == "task_save":
+            table, fields, ttl = "task_proposals", "schedule_id,error", task_proposals.TTL_HOURS
+        else:
+            table, fields, ttl = "skill_proposals", "slug,description,enable", TTL_HOURS
+        cutoff = (now - timedelta(hours=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ids = list(cards)
+        for start in range(0, len(ids), 400):
+            batch = ids[start:start + 400]
+            marks = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT id,status,created_at,{fields} FROM {table} WHERE user_id=? AND thread_id=? AND id IN ({marks})",
+                (user_id, thread_id, *batch),
+            ).fetchall()
+            for row in rows:
+                status = row["status"]
+                if status == "pending" and row["created_at"] < cutoff:
+                    status = "expired"
+                if status in ("pending", "resolving"):
+                    continue
+                for card in cards[row["id"]]:
+                    card["status"] = status
+                    if kind == "task_save":
+                        card.update(schedule_id=row["schedule_id"], error=row["error"])
+                    elif status == "saved":
+                        card.update(slug=row["slug"], description=row["description"], enable=bool(row["enable"]), overwrite=False)
+    return messages
+
+
 def _patch_permission(user_id: int, thread_id: int, proposal_id: str, status: str, extra: dict | None = None,
                       conn=None) -> None:
     """The proposal's card in the chat shows status, in conn's transaction
@@ -280,6 +325,9 @@ def _patch_permission(user_id: int, thread_id: int, proposal_id: str, status: st
                         perm.update({k: extra[k] for k in extra if k in perm or k in ("error", "slug", "description", "overwrite", "enable", "files", "origin_existing", "schedule_id")})
                     changed = True
         if not changed:
+            # The live reply is still projected from chat_runs. Invalidate the
+            # thread watermark so other tabs also fetch its settled card.
+            store.thread_event(conn, user_id, thread_id, transcript_changed=True)
             return
         payload = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
         ts = db.now()
@@ -386,14 +434,15 @@ def reject_proposal(user_id: int, proposal_id: str) -> dict:
         raise SkillError("unknown proposal", 404)
     if item["status"] != "pending":
         raise SkillError("proposal is not pending", 400)
-    with db.tx() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+    from . import chat_store as store
+
+    with store.transaction() as conn:
         cur = conn.execute(
             "UPDATE skill_proposals SET status='rejected', resolved_at=? WHERE id=? AND user_id=? AND status='pending'",
             (db.now(), proposal_id, user_id),
         )
-    if not cur.rowcount:
-        raise SkillError("proposal is not pending", 400)
+        if not cur.rowcount:
+            raise SkillError("proposal is not pending", 400)
+        _patch_permission(user_id, item["thread_id"], proposal_id, "rejected", conn=conn)
     item["status"] = "rejected"
-    _patch_permission(user_id, item["thread_id"], proposal_id, "rejected")
     return public_card(item)

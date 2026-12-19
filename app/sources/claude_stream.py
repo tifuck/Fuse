@@ -424,7 +424,7 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict | None = None
         "choices": [{"index": 0, "message": message, "finish_reason": translator.finish_reason()}],
     }
     if translator.usage:
-        body["usage"] = dict(translator.usage)
+        body["usage"] = {**translator.usage, "usage_status": "complete" if translator.usage["total_tokens"] else "unknown"}
     return body
 
 

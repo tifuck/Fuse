@@ -409,7 +409,7 @@ def attachment_image(user_id, sha):
 # What a stored message keeps of an image or file once its chat's media
 # retention ran out (retention.purge_idle_media).
 FILE_MISSING = "[File unavailable: Fuse no longer stores it.]"
-ATTACHMENT_REMOVED = "[Attachment removed: Fuse deletes images and files from chats left idle.]"
+ATTACHMENT_REMOVED = "[Attachment removed: Fuse removes images and binary files from idle chats.]"
 _MEDIA_KINDS = ("image", "file")
 
 

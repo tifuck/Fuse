@@ -375,17 +375,13 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "install") == 0) {
         /* Load an existing config so a re-install over a paired machine
          * reuses its token instead of demanding a fresh pairing code. */
-        char cli_url[sizeof(g_url)];
-        snprintf(cli_url, sizeof(cli_url), "%s", g_url);
-        load_config(g_config);
-        /* --url names the server to pair with; the config may hold others. */
-        if (cli_url[0]) snprintf(g_url, sizeof(g_url), "%s", cli_url);
+        load_config(g_config, 1);
         if (!g_url[0]) die("install requires --url");
         return install_service();
     }
     if (strcmp(cmd, "uninstall") == 0) return uninstall_service();
-    int cli_cred = g_code[0] || g_token[0];
-    int have_file = g_config[0] && load_config(g_config) == 0;
+    int cli_session = g_url[0] || g_code[0] || g_token[0];
+    int have_file = g_config[0] && load_config(g_config, cli_session) == 0;
     if (strcmp(cmd, "update") == 0) {
         g_auto_update = 1;
         /* A manual update stages the verified binary and never execs a
@@ -396,8 +392,8 @@ int main(int argc, char **argv) {
         usage();
         return 1;
     }
-    /* --code/--token on the command line: one session, as before profiles. */
-    const char *profile = cli_cred ? NULL : getenv(PROFILE_ENV);
+    /* An explicit connection starts one session, as before profiles. */
+    const char *profile = cli_session ? NULL : getenv(PROFILE_ENV);
     if (profile && !profile[0]) profile = NULL;
     /* Auto-update replaces only the binary. Refresh an existing root hook
      * on startup, including after a profile worker updates itself. */
@@ -406,14 +402,14 @@ int main(int argc, char **argv) {
     if (profile) {
         /* Its profile left the config (revoked, reinstalled): nothing to serve. */
         if (config_pick(g_config, profile) != 0) return EXIT_REVOKED;
-    } else if (!cli_cred && have_file) {
+    } else if (!cli_session && have_file) {
         struct profiles ps;
         config_read(g_config, &ps);
         if (ps.n > 1) return supervise(argv, &ps);
     }
     if (!g_url[0]) die("missing --url or config url");
     if (!g_token[0] && !g_code[0]) {
-        if (!have_file) die("missing --code/--token");
+        if (cli_session || !have_file) die("missing --code/--token");
         idle_until_stopped();
         return 0;
     }

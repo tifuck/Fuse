@@ -152,7 +152,7 @@ async def nanogpt_poll(request: Request):
     if data.get("pending"):
         return JSONResponse({"pending": True, "retry_after": interval})
     if data.get("error") or not data.get("key"):
-        logins.drop(user["id"], "nanogpt")
+        logins.claim(user["id"], "nanogpt", pending)
         return JSONResponse({"error": "NanoGPT sign-in expired or was already used. Start again."}, status_code=400)
     # Cancelled or restarted while NanoGPT answered: do not link it.
     if not logins.claim(user["id"], "nanogpt", pending):

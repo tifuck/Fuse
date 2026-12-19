@@ -47,6 +47,11 @@ class ZCodeError(Exception):
         self.status = status
         self.code = code
 
+    def retryable_claim(self) -> bool:
+        """No definitive refusal: transport, rate limit, busy service or malformed success."""
+        return (self.status in (408, 425, 429) or self.status >= 500
+                or (self.status < 400 and self.code is None) or str(self.code) in ("3008", "3009", "3010"))
+
 
 def device_mid(user_id: int | None = None) -> str:
     """ZCode's per-device id (X-Device-Mid), stable per Fuse user; the
@@ -313,8 +318,9 @@ async def claim(jwt: str, user_id: int, plan_id: str, captcha_param: str, captch
         except httpx.HTTPError as exc:
             raise ZCodeError(f"Z.ai unreachable: {type(exc).__name__}") from None
     body = _envelope(r)
-    plan = (body.get("data") or {}).get("plan")
-    if not isinstance(plan, dict):
+    data = body.get("data")
+    plan = data.get("plan") if isinstance(data, dict) else None
+    if not isinstance(plan, dict) or not plan:
         raise ZCodeError("Z.ai did not confirm the claim", status=r.status_code)
     return {"plan_id": str(plan.get("plan_id") or plan_id)[:128], "status": str(plan.get("status") or "")[:32],
             "starts_at": plan.get("starts_at") if isinstance(plan.get("starts_at"), (int, float)) else None,

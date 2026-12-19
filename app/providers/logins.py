@@ -64,13 +64,14 @@ def _decode(row) -> dict | None:
 def get(user_id: int, provider: str, *, clamp: bool = False) -> dict | None:
     """This user's live sign-in with a provider, or None (none, expired or
     unreadable). clamp: a device flow, whose interval is kept in bounds."""
-    row = db.fetchone("SELECT data, expires_at FROM provider_logins WHERE user_id=? AND provider=?",
+    row = db.fetchone("SELECT data, token, expires_at FROM provider_logins WHERE user_id=? AND provider=?",
                       (int(user_id), provider))
     if not row:
         return None
     data = _decode(row)
     if data is None or float(row["expires_at"]) < time.time():
-        drop(user_id, provider)
+        db.execute("DELETE FROM provider_logins WHERE user_id=? AND provider=? AND token=?",
+                   (int(user_id), provider, row["token"]))
         return None
     if clamp:
         clamp_interval(data)
@@ -86,10 +87,10 @@ def update(user_id: int, provider: str, data: dict) -> None:
 
 def claim(user_id: int, provider: str, data: dict) -> bool:
     """End this attempt to finish it: True only for the caller that removed
-    it while it was still current (not cancelled, replaced or claimed)."""
+    it while it was still current (not cancelled, expired, replaced or claimed)."""
     with db.tx() as conn:
-        cursor = conn.execute("DELETE FROM provider_logins WHERE user_id=? AND provider=? AND token=?",
-                              (int(user_id), provider, str(data.get("_login") or "")))
+        cursor = conn.execute("DELETE FROM provider_logins WHERE user_id=? AND provider=? AND token=? AND expires_at>=?",
+                              (int(user_id), provider, str(data.get("_login") or ""), time.time()))
         return bool(getattr(cursor, "rowcount", 0))
 
 

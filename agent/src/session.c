@@ -217,7 +217,7 @@ int session_loop(void) {
             if (revoked >= REVOKED_DROP_AFTER) {
                 /* A lone profile idles instead of exiting. Hang up its shells
                  * before even waiting on the config lock. */
-                jobs_cancel(NULL);
+                jobs_shutdown();
                 drop_revoked_profile();
                 return EXIT_REVOKED;
             }
@@ -428,8 +428,8 @@ int session_loop(void) {
         stats_reset(); /* the server asks again on the next session if someone still watches */
         tls_close(&t);
         /* The server forgets its transfers with the session: drop their part files. */
-        xfer_abort_all();
         if (!g_stop_main) {
+            xfer_abort_all();
             if (replaced) {
                 /* Another instance paired with the same token took over.
                    Retry slowly so two duplicates cannot kick each other. */
@@ -456,7 +456,7 @@ int session_loop(void) {
     /* KillMode=process leaves the unit's processes alone on stop: end the
      * jobs still running, as a cancel would (their process groups). What a
      * job detached into its own session (setsid) keeps running. */
-    jobs_cancel(NULL);
+    jobs_shutdown();
     return 0;
 }
 

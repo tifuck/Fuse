@@ -41,7 +41,7 @@ _announced: set[int] = set()
 def _git(*args, timeout=10) -> str | None:
     """stdout, or None when git is missing or the command failed."""
     try:
-        out = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=timeout,
+        out = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=timeout,
                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     except (OSError, subprocess.SubprocessError):
         return None

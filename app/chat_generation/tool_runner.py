@@ -779,8 +779,9 @@ async def run_tools(
                                                "error": "Tool failed."}
             trace = dict(trace)
             latency_ms = int((time.monotonic() - started) * 1000)
-            reported = trace.get("output_chars")
-            trace["output_chars"] = max(len(text or ""), reported if isinstance(reported, int) else 0)
+            # A command's envelope has text even when its output is empty.
+            if not isinstance(trace.get("output_chars"), int):
+                trace["output_chars"] = len(text or "")
             tool_stats.record(name, trace, phase="code_bg", os=await stats_os(child), **stats, latency_ms=latency_ms,
                               in_chars=len(child.arguments), probe=probe)
             # Nothing shows a picture once the turn has gone on.

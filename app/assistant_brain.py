@@ -364,8 +364,10 @@ async def _refresh_brief(user_id: int, fp: str, source: str, known: set[str]) ->
     except Exception:
         logger.warning("Assistant brief for user %s failed", user_id, exc_info=True)
         text = ""
-    if not text:
-        # Keep the last successful fingerprint so the next GET can retry.
+    wanted = _brief_wanted.get(user_id)
+    if not text or not wanted or wanted[0] != fp:
+        # A failed write stays retryable. A newer GET may already have
+        # answered with a cached brief, an empty board or the feature off.
         return
     _briefs[user_id] = {"fingerprint": fp, "text": text, "generated_at": db.now()}
     try:
@@ -376,21 +378,32 @@ async def _refresh_brief(user_id: int, fp: str, source: str, known: set[str]) ->
 
 def _brief_event(user_id: int, text: str, fp: str) -> None:
     with chat_tx.transaction() as conn:
-        chat_tx.event(conn, user_id, "assistant.brief", None, {"text": text, "fingerprint": fp})
+        if (_briefs.get(user_id) or {}).get("fingerprint") == fp:
+            chat_tx.event(conn, user_id, "assistant.brief", None, {"text": text, "fingerprint": fp})
 
 
 async def _refresh_briefs(user_id: int) -> None:
     """Write the wanted brief; a board that changed meanwhile gets its own."""
-    while True:
-        fp, source, known = _brief_wanted[user_id]
-        await _refresh_brief(user_id, fp, source, known)
-        if _brief_wanted[user_id][0] == fp:
+    while wanted := _brief_wanted.get(user_id):
+        await _refresh_brief(user_id, *wanted)
+        current = _brief_wanted.get(user_id)
+        if current and current[0] == wanted[0]:
+            _brief_wanted.pop(user_id, None)
             return
+
+
+def brief_enabled(settings: dict) -> bool:
+    return bool(settings["features"].get("brief")) and reaches(top_level(settings), "see")
+
+
+def clear_brief(user_id: int) -> None:
+    _brief_wanted.pop(user_id, None)
+    _briefs.pop(user_id, None)
 
 
 def _brief_inputs(user_id: int):
     settings = assistant.profile(user_id)["settings"]
-    if not settings["features"].get("brief") or not reaches(top_level(settings), "see"):
+    if not brief_enabled(settings):
         return None
     board = visible_board(user_id, settings)
     recaps = _recaps(user_id, settings)
@@ -407,6 +420,7 @@ async def brief(user_id) -> dict:
     uid = int(user_id)
     inputs = await asyncio.to_thread(_brief_inputs, uid)
     if inputs is None:
+        clear_brief(uid)
         return {"text": None, "fingerprint": None, "generated_at": None, "pending": False}
     board, recaps, known, last_seen = inputs
     fp = fingerprint(board, recaps)
@@ -414,6 +428,7 @@ async def brief(user_id) -> dict:
     if cached.get("fingerprint") != fp and not board["needs"] and not board["moving"] and not recaps:
         cached = _briefs[uid] = {"fingerprint": fp, "text": "Nothing needs you right now.", "generated_at": db.now()}
     if cached.get("fingerprint") == fp:
+        _brief_wanted.pop(uid, None)
         return {"text": cached.get("text"), "fingerprint": fp, "generated_at": cached.get("generated_at"),
                 "pending": False}
     _brief_wanted[uid] = (fp, _brief_source(board, recaps, last_seen), known)

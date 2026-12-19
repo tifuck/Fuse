@@ -48,6 +48,7 @@ func decodeUTF16(data []byte) []byte {
 type searchLimit struct {
 	deadline time.Time
 	cancel   <-chan struct{}
+	noIgnore bool
 }
 
 var errSearchStopped = errors.New("search stopped")
@@ -244,6 +245,7 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 	if err != nil {
 		return "", false, err
 	}
+	ignores := newIgnoreWalk(root, limit.noIgnore)
 	walk := func(p string, d os.DirEntry, err error) error {
 		if limit.reached() {
 			return errSearchStopped
@@ -254,8 +256,11 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 		if d.Name() == "." || d.Name() == ".." {
 			return nil
 		}
-		if skipSearchDir(root, p, d) {
-			return filepath.SkipDir
+		if skipSearchDir(root, p, d) || (p != root && ignores.ignored(p, d.IsDir())) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
@@ -382,6 +387,10 @@ func pathMatch(pattern, rel string) (bool, error) {
 	if !strings.Contains(pattern, "/") {
 		return slashpath.Match(pattern, slashpath.Base(rel))
 	}
+	return matchSegments(pattern, rel, false)
+}
+
+func matchSegments(pattern, rel string, gitIgnore bool) (bool, error) {
 	parts, names := strings.Split(pattern, "/"), strings.Split(rel, "/")
 	type state struct{ i, j int }
 	var seen map[state]bool
@@ -391,6 +400,9 @@ func pathMatch(pattern, rel string) (bool, error) {
 			return j == len(names), nil
 		}
 		if parts[i] == "**" {
+			if gitIgnore && i+1 == len(parts) {
+				return j < len(names), nil // dir/** ignores the contents, not dir itself
+			}
 			// Only ** branches; remembering where they failed keeps the
 			// match polynomial, and a pattern without ** allocates nothing.
 			key := state{i, j}
@@ -491,6 +503,7 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 	if include != "" && !includeOK(include) {
 		return "", fmt.Errorf("include must stay inside the searched path; use a glob like *.py")
 	}
+	ignores := newIgnoreWalk(root, opt.limit.noIgnore)
 	// A plain file name (no wildcards) that sits directly in root means
 	// "search that file", the same rule the Linux path applies.
 	if include != "" && !strings.ContainsAny(include, "*?[]{}") {
@@ -499,6 +512,9 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 			return "", fmt.Errorf("include must stay inside the searched path; use a glob like *.py")
 		}
 		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			if ignores.ignored(candidate, false) {
+				return "", nil
+			}
 			root, include = candidate, ""
 		}
 	}
@@ -527,7 +543,7 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 					if opt.limit.reached() {
 						f.err = errSearchStopped
 					} else {
-						f.hits = scan.hits(f.path, f.max)
+						f.hits = scan.hits(f)
 					}
 				}
 				close(f.done)
@@ -546,7 +562,7 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 				return walkError(root, p, err)
 			}
 			if d.IsDir() {
-				if skipSearchDir(root, p, d) {
+				if skipSearchDir(root, p, d) || (p != root && ignores.ignored(p, true)) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -554,7 +570,7 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 			// Links are not followed during a walk (rg does the same), but a
 			// symlink named as the search root itself is searched.
 			isRoot := filepath.Clean(p) == rootClean
-			if d.Type()&os.ModeSymlink != 0 && !isRoot {
+			if !isRoot && (d.Type()&os.ModeSymlink != 0 || ignores.ignored(p, false)) {
 				return nil
 			}
 			if include != "" {
@@ -663,13 +679,23 @@ type grepScan struct {
 // hits searches one file and returns what the walk prints for it: one entry
 // per match, or one for the file in files and count modes. It stops at
 // maxMatches entries or 64 KiB, past which the walk prints nothing more.
-func (s *grepScan) hits(p string, max int64) []string {
+func (s *grepScan) hits(file *grepFile) []string {
+	p := file.path
+	tooLarge := func(size int64) bool {
+		if size <= file.max {
+			return false
+		}
+		if file.max == editFileMax {
+			file.err = fmt.Errorf("%s: file too large to search (maximum %d bytes); use run_terminal_command", p, file.max)
+		}
+		return true
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return nil
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > max {
+	if err != nil || !info.Mode().IsRegular() || tooLarge(info.Size()) {
 		f.Close()
 		return nil
 	}
@@ -683,16 +709,16 @@ func (s *grepScan) hits(p string, max int64) []string {
 		}
 	}
 	buf := bytes.NewBuffer(make([]byte, 0, info.Size()+bytes.MinRead))
-	_, err = buf.ReadFrom(f)
+	_, err = buf.ReadFrom(io.LimitReader(f, file.max+1))
 	f.Close()
-	if err != nil {
+	if err != nil || tooLarge(int64(buf.Len())) {
 		return nil
 	}
 	data := decodeUTF16(buf.Bytes())
-	if !utf8.Valid(data) || !bytes.Contains(data, s.literal) {
+	if len(data) == 0 || !utf8.Valid(data) || !bytes.Contains(data, s.literal) {
 		return nil
 	}
-	lines := strings.Split(string(data), "\n")
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	var b strings.Builder
 	var hits []string
 	switch s.opt.mode {

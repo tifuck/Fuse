@@ -233,6 +233,7 @@ export function createSend(ctx) {
     const gen = S.generation;
     const origin = S.currentId;
     const originDraft = draftKey();
+    const retrying = Boolean(S.pendingTurn);
     const settings = { model: S.modelId, tools: panels.enabledTools(), context: S.threadContext };
     S.sending = true;
     // A queue drain starts its turn on its own; Send now played its own sound.
@@ -283,18 +284,19 @@ export function createSend(ctx) {
         S.pendingCreate ||= sidebar.bindCreatePayload({ ...settings, messages: [], command_id: newSession() });
         const created = await net.api("/chat/threads", { method: "POST", body: JSON.stringify(S.pendingCreate) });
         if (gen !== S.generation) return;
+        const createdDraft = draftKey();
         S.currentId = created.id;
         S.serverRevision = created.revision;
         S.pendingCreate = null;
         S.pendingProject = null;
         // Files still being read for that unsent chat follow it here.
-        S.createdFrom = { key: originDraft, id: created.id };
+        S.createdFrom = { key: createdDraft, id: created.id };
         // The thread exists, but its first turn can still be refused. Move
         // the draft now and clear it only once the turn is acknowledged.
         S.drafts.set(created.id, S.input.value);
         S.draftFiles.set(created.id, S.pendingAttachments);
-        S.drafts.delete(originDraft);
-        S.draftFiles.delete(originDraft);
+        S.drafts.delete(createdDraft);
+        S.draftFiles.delete(createdDraft);
         sidebar.upsertLocal(created);
         sync.setThreadUrl(S.currentId);
         await claimPoolChoice();
@@ -381,6 +383,7 @@ export function createSend(ctx) {
       // Run events that came before this reply come again from its cursor.
       if (S.sendRaced) { S.sendRaced = false; sync.replayGap(); }
       sidebar.rememberUndo(request.undoSnap || undoSnap);
+      if (retrying && gen === S.generation && S.queuedTurns?.length) queue.loadQueue();
       // The acknowledgment is a consistent snapshot. If the socket already
       // applied later progress of this run, acceptThread keeps that reply.
       return true;

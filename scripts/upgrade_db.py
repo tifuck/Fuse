@@ -87,7 +87,7 @@ def release_id() -> str | None:
     """This tree's commit (the release a rollback would return to is recorded
     by the app once it has run healthy), or None without git history."""
     try:
-        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+        out = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
                              timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -624,12 +624,17 @@ def _now(db) -> str:
 def _print_plan(ctx, records, steps, cleanups, actions_a, release, generation) -> int:
     expected = ctx.expected
     print("plan (read-only; nothing was changed):")
-    for table, sql in actions_a + additions_b(expected, ctx.live):
+    early = actions_a + additions_b(expected, ctx.live)
+    for table, sql in early:
         print(f"  {table}: {short(sql)}")
     for step in steps:
         if records.get(STEP_PREFIX + step.id, {}).get("state") == "pending":
             print(f"  step {step.id}: would run")
-    later = additions_d(expected, ctx.live) + orphan_defaults(expected, ctx.live)
+    # A and the named steps supply missing columns before D. Project that
+    # prerequisite without changing the live snapshot or running any DDL.
+    projected = {t: {**spec, "columns": expected[t]["columns"]} for t, spec in ctx.live.items() if t in expected}
+    later = [action for action in additions_d(expected, projected) if action not in early]
+    later += orphan_defaults(expected, ctx.live)
     for table, sql in later:
         print(f"  {table}: {short(sql)} (after the steps)")
     done = {k[len(CLEANUP_PREFIX):] for k in _meta(ctx.db, CLEANUP_PREFIX)}
@@ -638,7 +643,7 @@ def _print_plan(ctx, records, steps, cleanups, actions_a, release, generation) -
         if cleanup.needed(ctx):
             print(f"  cleanup {cleanup.id}: would run")
     pending = [s.id for s in steps if records.get(STEP_PREFIX + s.id, {}).get("state") == "pending"]
-    print(f"  {len(actions_a) + len(later)} schema change(s), {len(pending)} step(s); generation {generation}, "
+    print(f"  {len(early) + len(later)} schema change(s), {len(pending)} step(s); generation {generation}, "
           f"release {release or 'unknown'}")
     return 0
 

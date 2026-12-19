@@ -811,6 +811,7 @@ def save_meter(user_id, thread_id, meter):
         replay, _info = chat_history.build(conn, user_id, pk, messages, state)
         state["meter"] = context_meter.standing_meter(
             chat_history.for_model(replay, row["model"]), model=row["model"],
+            user_id=user_id,
             type_id=context_meter.source_type_for_model(row["model"], meter),
             override=state.get("window_override") or meter.get("limit"), prior=meter,
         )
@@ -884,6 +885,7 @@ def finish_compact(user_id, thread_id, checkpoint, *, command_id, fingerprint, e
         model = row["model"] or ""
         meter = context_meter.standing_meter(
             chat_history.for_model(projected, model),
+            user_id=user_id,
             model=model,
             type_id=context_meter.source_type_for_model(model, state.get("meter")),
             override=state.get("window_override"),
@@ -938,6 +940,7 @@ def undo_compact(user_id, thread_id, expected_revision=None):
         model = row["model"] or ""
         meter = context_meter.standing_meter(
             chat_history.for_model(projected, model),
+            user_id=user_id,
             model=model,
             type_id=context_meter.source_type_for_model(model, state.get("meter")),
             override=state.get("window_override"),
@@ -956,8 +959,28 @@ def undo_compact(user_id, thread_id, expected_revision=None):
         return view
 
 
+def _store_compaction(conn, user_id, pk, checkpoint, meter):
+    from . import context_compact as ctxmod
+
+    state = _locked_state(conn, pk, user_id)
+    if checkpoint and checkpoint.get("id") and any(item.get("id") == checkpoint["id"] for item in state["checkpoints"]):
+        return  # An earlier attempt committed but its caller saw an error.
+    if checkpoint:
+        state = ctxmod.append_checkpoint(state, checkpoint)
+    if meter:
+        state["meter"] = meter
+    ts = db.now()
+    conn.execute(
+        "UPDATE chat_threads SET compaction=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=?",
+        (ctxmod.dump_state(state), ts, pk, user_id),
+    )
+    view = chat_views.publish_thread_view(conn, user_id, pk)
+    chat_tx.event(conn, user_id, "compaction.done", pk, (view or {}).get("compaction") or {})
+    return view
+
+
 def apply_compaction_checkpoint(user_id, thread_id, checkpoint, *, meter=None, run_id=None):
-    from . import chats, context_compact as ctxmod, context_meter
+    from . import chats
 
     attempts = 5
     for attempt in range(attempts):
@@ -969,14 +992,16 @@ def apply_compaction_checkpoint(user_id, thread_id, checkpoint, *, meter=None, r
             pk, row = _compaction_row(conn, user_id, thread_id)
             if row is None:
                 raise chats.ChatValidationError("chat not found", 404)
-            if checkpoint and checkpoint.get("provider") and run_id:
+            if run_id:
                 # A turn's handoff summarizes up to that turn's reply row; an
                 # Undo, Retry or Edit after it keeps the handoff.
                 owner = conn.execute(
-                    "SELECT message_id FROM chat_runs WHERE id=? AND thread_id=? AND parent_run_id IS NULL",
+                    "SELECT message_id,status FROM chat_runs WHERE id=? AND thread_id=? AND parent_run_id IS NULL",
                     (run_id, pk),
                 ).fetchone()
-                if owner is not None and owner["message_id"]:
+                if owner is None or owner["status"] not in chat_tx.ACTIVE or _leg_disowned(run_id):
+                    return
+                if checkpoint and checkpoint.get("provider"):
                     checkpoint = {**checkpoint, "display_through_id": str(owner["message_id"])}
             # Moved since the read: retry from a fresh snapshot rather than
             # writing back state that lacks the other writer's change.
@@ -984,19 +1009,7 @@ def apply_compaction_checkpoint(user_id, thread_id, checkpoint, *, meter=None, r
                 if attempt == attempts - 1:
                     raise chats.ChatValidationError("revision conflict; reload the latest state", 409)
                 continue
-            state = _locked_state(conn, pk, user_id)
-            if checkpoint:
-                state = ctxmod.append_checkpoint(state, checkpoint)
-            if meter:
-                state["meter"] = meter
-            ts = db.now()
-            conn.execute(
-                "UPDATE chat_threads SET compaction=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=?",
-                (ctxmod.dump_state(state), ts, pk, user_id),
-            )
-            view = chat_views.publish_thread_view(conn, user_id, pk)
-            chat_tx.event(conn, user_id, "compaction.done", pk, (view or {}).get("compaction") or {})
-            return view
+            return _store_compaction(conn, user_id, pk, checkpoint, meter)
 
 
 def save_provider_messages(run_id, messages):
@@ -1260,6 +1273,13 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
             f"UPDATE chat_runs SET {', '.join(f'{column}=?' for column in changes)} WHERE id=?",
             (*changes.values(), run_id),
         )
+        if extra.get("pending_compaction"):
+            checkpoint, meter = extra["pending_compaction"]
+            owner = conn.execute("SELECT message_id FROM chat_runs WHERE id=? AND parent_run_id IS NULL", (run_id,)).fetchone()
+            if owner:
+                if checkpoint.get("provider"):
+                    checkpoint = {**checkpoint, "display_through_id": str(owner["message_id"])}
+                _store_compaction(conn, row["user_id"], row["thread_id"], checkpoint, meter)
         for cid in delivered_children:
             if not cid:
                 continue

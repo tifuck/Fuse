@@ -205,7 +205,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 attachments=None, reasoning_effort=None, auto_title=False, invoke_skill=None, auto=False,
                 scheduled=False, coding_override=None, command_receipt_ids=None, replace_from=None,
                 schedule_id=None, schedule_manual=False, schedule_slot=None, auto_resumed_at="", wake=None, _pinned=None,
-                _tail=False, schedule_snapshot=None, schedule_fire=None):
+                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None):
     from . import chats
 
     text = chats._text(text if text is not None else "", "text", chats.AUTO_CONTENT_MAX if auto else chats.CONTENT_MAX)
@@ -281,6 +281,11 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         row = chat_tx.lock_thread(conn, thread_id, user_id)
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
+        if queued_id is not None:
+            from . import chat_queue
+
+            if not chat_queue.eligible(conn, user_id, thread_id, queued_id):
+                return {"thread": None, "run": None, "skipped": True}
         from . import chat_questions
 
         # Any new turn answers or supersedes the chat's open question.
@@ -354,7 +359,8 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         # images go to chat_images once instead of riding along inline.
         request_messages = chat_images.store(conn, thread_id, user_id, request_messages)
         prompt_snapshot = history_info.pop("prompt_snapshot", None)
-        state["meter"] = context_meter.standing_meter(chat_history.for_model(request_messages, send_model), model=send_model, type_id=send_type_id,
+        state["meter"] = context_meter.standing_meter(chat_history.for_model(request_messages, send_model),
+            model=send_model, type_id=send_type_id, user_id=user_id,
             override=state.get("window_override") or ((prior_meter or {}).get("limit") if send_type_id is None and (prior_meter or {}).get("model") == send_model else None),
             prior=prior_meter if (prior_meter or {}).get("model") == send_model else None)
 
@@ -389,15 +395,15 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if reasoning_effort is not None:
             request["reasoning_effort"] = reasoning_effort
         project_name = ""
-        if (row["kind"] if "kind" in row.keys() else "") == "project":
-            pid = row["project_id"] if "project_id" in row.keys() else None
-            if pid is not None:
-                prow = conn.execute(
-                    "SELECT name FROM user_projects WHERE id=? AND user_id=?",
-                    (pid, user_id),
-                ).fetchone()
-                if prow:
-                    project_name = prow["name"] or ""
+        project = None
+        if is_project:
+            project = conn.execute(
+                "SELECT name,remote_path,permission_mode FROM user_projects WHERE id=? AND user_id=? AND host_id=?"
+                + db.for_share(conn), (row["project_id"], user_id, row["host_id"]),
+            ).fetchone()
+            if project is None:
+                raise chats.ChatValidationError("project binding changed; reload the chat", 409)
+            project_name = project["name"] or ""
         title = row["title"] if str(row["title"] or "").strip() else "New chat"
         # Chat page turns show a short preview of the first request until
         # chat_titles (started alongside this turn) names the chat.
@@ -425,16 +431,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             bound_host_id = row["host_id"] if "host_id" in row.keys() else None
             bound_cwd = ""
             perm = settings_row.get("permission_mode") or "project"
-            if row["project_id"] if "project_id" in row.keys() else None:
-                proj = conn.execute(
-                    "SELECT remote_path, permission_mode FROM user_projects WHERE id=? AND user_id=?",
-                    (row["project_id"], user_id),
-                ).fetchone()
-                if proj:
-                    bound_cwd = proj["remote_path"] or ""
-                    proj_mode = proj["permission_mode"] if "permission_mode" in proj.keys() else None
-                    if proj_mode in ("project", "read_only"):
-                        perm = proj_mode
+            if project:
+                bound_cwd = project["remote_path"] or ""
+                if project["permission_mode"] in ("project", "read_only"):
+                    perm = project["permission_mode"]
             request["agent"] = {
                 "coding": True,
                 "project_session": is_project,
@@ -1198,7 +1198,15 @@ def _merge_thread_loaded(thread_row, run_row) -> list[str]:
     return sanitize_loaded(merged)
 
 
-def finish_run(run_id, message, status, folded=None):
+def stop_token(row):
+    """A Stop belongs to one leg. Continue clears the flag and increments
+    resume_count even when both clicks land in one clock second."""
+    if not row or not row["cancel_requested"]:
+        return None
+    return row["cancel_requested_at"], int(row["resume_count"] or 0), int(row["cancel_requested"])
+
+
+def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
     from . import chats
 
     if status not in chat_tx.TERMINAL:
@@ -1207,13 +1215,18 @@ def finish_run(run_id, message, status, folded=None):
         # provider_messages (the virtual concat of a possibly multi-MB
         # transcript) is read below only by the branches that use it.
         row = conn.execute(
-            """SELECT id,user_id,thread_id,status,request,frozen_prompt,message_id,cancel_requested,parent_run_id,root_run_id,loaded_tools
-               FROM chat_runs WHERE id=?""",
+            """SELECT id,user_id,thread_id,status,request,frozen_prompt,message_id,cancel_requested,cancel_requested_at,
+                      resume_count,parent_run_id,root_run_id,loaded_tools FROM chat_runs WHERE id=?""",
             (run_id,),
         ).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return
+        if expected_stop is not None and stop_token(row) != expected_stop:
+            return
         message = chat_views._message(message, row["message_id"])
+        from .skill_proposals import settle_cards
+
+        settle_cards(conn, row["user_id"], row["thread_id"], [message])
         if row["cancel_requested"]:
             status = "cancelled"
             message.update(status=status, stopped=True)

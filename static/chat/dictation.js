@@ -1,7 +1,7 @@
 // Dictation: the composer's mic. Speech streams into the message box as it
 // is recognised (the open phrase is re-decoded about once a second, each
 // phrase once more when it ends), under a small live overlay.
-import { S, draftKey } from './state.js';
+import { S, currentDraftKey, draftKey } from './state.js';
 import { Phrases, splice, wav } from './dictation-core.js';
 
 const BANDS = 14;
@@ -51,7 +51,10 @@ export function createDictation({ picker }) {
 
   // Text goes to the chat dictation started in: the box while it is on
   // screen, its saved draft while another chat is.
-  function here(r = run) { return draftKey() === r.key; }
+  function here(r = run) {
+    r.key = currentDraftKey(r.key);
+    return draftKey() === r.key;
+  }
   function boxText() { return here() ? S.input.value : S.drafts.get(run.key) || ""; }
 
   function write(text) {

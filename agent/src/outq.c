@@ -14,6 +14,20 @@ int g_out_head = 0, g_out_tail = 0, g_out_n = 0;
 pthread_mutex_t g_out_mu = PTHREAD_MUTEX_INITIALIZER;
 
 pthread_cond_t g_out_space = PTHREAD_COND_INITIALIZER;
+static int stopped;
+
+void out_shutdown(void) {
+    pthread_mutex_lock(&g_out_mu);
+    stopped = 1;
+    while (g_out_n) {
+        free(g_outq[g_out_head].data);
+        g_outq[g_out_head].data = NULL;
+        g_out_head = (g_out_head + 1) % OUT_QMAX;
+        g_out_n--;
+    }
+    pthread_cond_broadcast(&g_out_space);
+    pthread_mutex_unlock(&g_out_mu);
+}
 
 void out_wake(void) {
     /* Pure wakeup: byte 0 carries no wake reason. */
@@ -27,9 +41,9 @@ void out_wake(void) {
  * result, NULL for other frames. */
 static int out_push(int opcode, unsigned char *copy, size_t n, int reliable, int chunk, const char *id) {
     pthread_mutex_lock(&g_out_mu);
-    while (reliable && g_out_n >= OUT_QMAX)
+    while (!stopped && reliable && g_out_n >= OUT_QMAX)
         pthread_cond_wait(&g_out_space, &g_out_mu);
-    if (g_out_n >= OUT_QMAX) {
+    if (stopped || g_out_n >= OUT_QMAX) {
         pthread_mutex_unlock(&g_out_mu);
         free(copy);
         return -1;

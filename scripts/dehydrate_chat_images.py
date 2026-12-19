@@ -94,7 +94,9 @@ def _runs(conn, apply, pause, totals):
                 "AND MD5(COALESCE(provider_messages,''))=? AND status NOT IN ('queued','running')",
                 (provider_json, request_json, ident, _md5(row["request"]), _md5(row["provider_messages"])))
             if not cur.rowcount:
+                conn.rollback()
                 totals["skipped"] += 1
+                continue
         conn.commit()
         if pause:
             time.sleep(pause)
@@ -123,7 +125,9 @@ def _threads(conn, apply, pause, totals):
             cur = conn.execute("UPDATE chat_threads SET retained_history=? WHERE id=? AND MD5(retained_history)=?",
                                (raw, ident, _md5(row["retained_history"])))
             if not cur.rowcount:
+                conn.rollback()
                 totals["skipped"] += 1
+                continue
         conn.commit()
         if pause:
             time.sleep(pause)

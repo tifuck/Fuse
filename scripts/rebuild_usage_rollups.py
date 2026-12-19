@@ -22,8 +22,8 @@ COST = "COALESCE(e.reported_cost_micros, e.estimated_cost_micros)"
 CRED_COLS = ("prompt_tokens", "completion_tokens", "output_tokens", "visible_tokens", "reasoning_tokens",
              "cached_tokens", "cache_write_tokens", "total_tokens")
 KEY_COLS = CRED_COLS + ("audio_tokens", "image_tokens")
-PROVIDER = ("CASE WHEN e.source_type IN ('nanogpt:paid', 'nanogpt:subscription') THEN 'nanogpt' "
-            "ELSE COALESCE(NULLIF(e.source_type, ''), s.type, 'unknown') END")
+PROVIDER = ("CASE e.source_type " + "".join(f"WHEN '{key}' THEN '{db.usage_provider(key)}' " for key in db.USAGE_LANES)
+            + "ELSE COALESCE(NULLIF(e.source_type, ''), s.type, 'unknown') END")
 # credentials.fuse_*: what /sources shows as a credential's API-equivalent cost and priced/unpriced events.
 FUSE_SUMS = {
     "fuse_api_equiv_micros": "e.estimated_cost_micros",

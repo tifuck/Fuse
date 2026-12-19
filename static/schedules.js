@@ -479,6 +479,16 @@
     }
   }
 
+  function selectTarget(select, id, label) {
+    select.value = id ? String(id) : "";
+    if (!select.value && select.options.length) {
+      const missing = new Option(`Unavailable — choose a ${label}`, "", false, true);
+      missing.disabled = true;
+      select.prepend(missing);
+      select.value = "";
+    }
+  }
+
   function builderState() {
     const trigger = getSeg(triggerSeg);
     const kind = $f("[data-f-builder]").value;
@@ -539,16 +549,25 @@
       fresh_each_fire: $f("[data-f-fresh]").checked,
     };
     if (!editing) data.tools = ["web_search"];
-    if (target === "project") data.project_id = Number($f("[data-f-project]").value);
+    else if (!editing.enabled && $f("[data-f-reactivate]").checked) {
+      data.enabled = true;
+      data.paused = false;
+    }
+    if (target === "project") {
+      const projectId = $f("[data-f-project]").value;
+      if (!projectId) throw new Error("Choose a project for this task.");
+      data.project_id = Number(projectId);
+    }
     if (trigger === "once") {
       data.recur_kind = "once";
       data.once_at = instant("[data-f-once]", editing?.once_at, data.timezone);
     } else if (trigger === "watch") {
       const condition = $f("[data-f-condition]").value;
       const hostId = $f("[data-f-host]").value;
+      if (!hostId) throw new Error("Choose a machine for this watch.");
       data.recur_kind = "watch";
       data.watch = {
-        host_id: hostId ? Number(hostId) : null,
+        host_id: Number(hostId),
         command: $f("[data-f-command]").value,
         cwd: $f("[data-f-cwd]").value.trim() || "~",
         every_seconds: amount("[data-f-check-n]", "[data-f-check-unit]"),
@@ -627,6 +646,7 @@
       endSeg.append(both);
     }
     setSeg(endSeg, "never");
+    $f("[data-f-reactivate-wrap]").hidden = !item || item.enabled;
     root.querySelector("[data-sched-run]").hidden = !item;
     root.querySelector("[data-sched-delete]").hidden = !item;
     document.getElementById("sched-title").textContent = item ? "Edit task" : "New task";
@@ -636,24 +656,20 @@
       $f("[data-f-name]").value = item.name || "";
       $f("[data-f-model]").value = item.model || "";
       $f("[data-f-target]").value = item.target || "chat";
-      if (item.project_id) $f("[data-f-project]").value = String(item.project_id);
+      if (item.target === "project") selectTarget($f("[data-f-project]"), item.project_id, "project");
       $f("[data-f-prompt]").value = item.prompt || "";
       $f("[data-f-coding]").checked = Boolean(item.allow_coding);
       $f("[data-f-fresh]").checked = Boolean(item.fresh_each_fire);
       if (isWatch(item)) {
         setSeg(triggerSeg, "watch");
         const w = item.watch || {};
-        const hostSel = $f("[data-f-host]");
-        if (w.host_id && ![...hostSel.options].some((o) => o.value === String(w.host_id))) {
-          hostSel.add(new Option(`${w.host_alias || "Machine " + w.host_id} (unavailable)`, String(w.host_id)));
-        }
-        if (w.host_id) hostSel.value = String(w.host_id);
+        selectTarget($f("[data-f-host]"), w.host_id, "machine");
         $f("[data-f-command]").value = w.command || "";
         $f("[data-f-cwd]").value = w.cwd || "~";
-        if (w.every_seconds) setAmount("[data-f-check-n]", "[data-f-check-unit]", w.every_seconds, [3600, 60]);
+        if (w.every_seconds) setAmount("[data-f-check-n]", "[data-f-check-unit]", w.every_seconds, [3600, 60, 1]);
         $f("[data-f-condition]").value = CONDITIONS[w.condition] ? w.condition : "match";
         $f("[data-f-pattern]").value = w.pattern || "";
-        if (w.cooldown_seconds) setAmount("[data-f-cool-n]", "[data-f-cool-unit]", w.cooldown_seconds, [3600, 60]);
+        if (w.cooldown_seconds) setAmount("[data-f-cool-n]", "[data-f-cool-unit]", w.cooldown_seconds, [3600, 60, 1]);
       } else if (item.recur_kind === "once") {
         setSeg(triggerSeg, "once");
         $f("[data-f-once]").value = wallTime(item.once_at, zone);

@@ -881,7 +881,10 @@ async def user_pool_prefs(request: Request, kind: str):
     eff = pool_policy.effective_pref(user["id"], kind)
     shared = _SHARE_COPY[pref["share"]].format(label=label)
     choice = pool_policy.account_choice(user["id"], kind)
-    if "accounts_listed" in form:
+    if form.get("reset_skip") == "1":
+        # Skipping the last shared account can also hide the whole list.
+        choice = pool_policy.set_account_choice(user["id"], kind, skip=[], primary=choice["primary"])
+    elif "accounts_listed" in form:
         choice, refused = _save_account_choice(user["id"], kind, form)
         if refused:
             return _prefs_reply(request, user, kind, "fault", f"{label}: sharing saved, but {refused}")

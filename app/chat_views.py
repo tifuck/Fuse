@@ -555,6 +555,7 @@ def child_context_meter(run: dict) -> dict | None:
             override = None
     snap = context_meter.meter_from_messages(
         chat_history.for_model(rows, model),
+        user_id=run.get("user_id"),
         model=model,
         type_id=type_id,
         override=override,
@@ -1056,6 +1057,9 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
     result["messages"] = settle_spawn_traces(conn, user_id, result["messages"])
     result["messages"] = settle_command_traces(conn, user_id, thread_id, result["messages"])
     result["messages"] = settle_artifact_traces(conn, user_id, result["messages"])
+    from .skill_proposals import settle_cards
+
+    settle_cards(conn, user_id, thread_id, result["messages"])
     # Lets reconnecting senders retire locally queued items after a lost HTTP
     # acknowledgment. The command ledger remains the idempotency authority.
     result["accepted_queue_ids"] = accepted_commands(conn, user_id, thread_id, queued)

@@ -128,5 +128,30 @@ def next_item(user_id: int, thread_id: int) -> dict | None:
     return {"id": row["id"], **json.loads(row["body"])} if row else None
 
 
+def eligible(conn, user_id, thread_id, item_id) -> bool:
+    """Recheck selection under the turn's thread lock. Stop updates held
+    directly, so lock the queue row as well until admission commits."""
+    row = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?" + db.for_update(conn),
+                       (thread_id, item_id, user_id)).fetchone()
+    return bool(row and not row["held"])
+
+
+def outcome(user_id, thread_id, item_id):
+    """A late mirror or a Stop racing admission: distinguish the cancel
+    tombstone from an actual turn receipt before reporting delivery."""
+    receipt = db.fetchone("SELECT result FROM chat_commands WHERE user_id=? AND command_id=?",
+                          (user_id, command_id(item_id)))
+    if receipt:
+        result = json.loads(receipt["result"])
+        if result.get("cancelled"):
+            raise ChatValidationError("queued message was cancelled", 409)
+        if result.get("thread_id") != thread_id or not (result.get("run_id") or result.get("message_id")):
+            raise ChatValidationError("command_id already used for a different request", 409)
+        return True, False
+    row = db.fetchone("SELECT held FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?",
+                      (thread_id, item_id, user_id))
+    return False, bool(row and row["held"])
+
+
 def pending_threads() -> list[dict]:
     return [dict(row) for row in db.fetchall("SELECT DISTINCT user_id, thread_id FROM chat_queue WHERE held=0")]

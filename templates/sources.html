@@ -130,7 +130,7 @@
         </label>
       </fieldset>
       {% set choices = accounts|selectattr('id', 'in', ui.reachable)|list %}
-      {% if choices|length > 1 %}
+      {% if choices|length > 1 or (choices and choices[0].id in ui.skip) %}
       <fieldset class="share-group">
         <legend>Accounts your requests use</legend>
         <input type="hidden" name="accounts_listed" value="{{ choices|map(attribute='id')|join(',') }}">
@@ -154,11 +154,16 @@
         {% endfor %}
         <p class="share-note">Unchecked accounts are never used for your requests. When your first choice is busy, at its limit or failing, the request moves to the next account on its own; that conversation then stays there to keep its prompt cache.</p>
       </fieldset>
+      {% elif not choices and ui.skip %}
+      <label class="share-option">
+        <input type="checkbox" name="reset_skip" value="1">
+        <span><b>Restore excluded accounts</b><small>Clear your exclusions so shared accounts can serve your requests again.</small></span>
+      </label>
       {% endif %}
       {% set mine = accounts|selectattr('mine')|list %}
-      {% if mine|length > 1 %}
+      {% if mine|length > 1 or (mine and mine[0].id in ui.rules) %}
       <fieldset class="share-group">
-        <legend>Each of your accounts</legend>
+        <legend>{{ 'Each of your accounts' if mine|length > 1 else 'Account override' }}</legend>
         <input type="hidden" name="rules_listed" value="{{ mine|map(attribute='id')|join(',') }}">
         {% for a in mine %}
         {% set own = ui.rules.get(a.id) %}

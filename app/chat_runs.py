@@ -21,6 +21,7 @@ from . import chat_queue, chat_runtime, chat_snapshots, chat_store, chats, db, t
 from .async_work import durable_call
 from .chat_generation.tool_runner import CheckpointFailed
 from .chat_output import Output
+from .chat_run_state import stop_token
 
 FLUSH_SECONDS = 0.2
 # Past this many live runs the token flush cadence stretches, up to 1 s: each
@@ -392,9 +393,33 @@ def _live_output_snapshot(run_id):
         return None, []
 
 
-async def _abort_with_live_output(ident):
-    message, folded = _live_output_snapshot(ident)
-    await durable_call(chat_store.abort_active, ident, "cancelled", message=message, folded=folded)
+def _stopping_tokens(ids):
+    if not ids:
+        return {}
+    rows = db.fetchall(
+        f"SELECT id,cancel_requested,cancel_requested_at,resume_count FROM chat_runs WHERE id IN ({','.join('?' for _ in ids)})"
+        " AND status IN ('queued','running') AND cancel_requested<>0", tuple(ids))
+    return {row["id"]: stop_token(row) for row in rows}
+
+
+def _signal_stopping(ident, task, jobs):
+    # The task may have been replaced since the database check, including
+    # while this callback waited for the event loop.
+    if task is not None and _tasks.get(ident) is task and not task.done():
+        cancel(ident, jobs=jobs)
+
+
+async def _drain_stops(ids, timeout):
+    workers = {ident: _tasks.get(ident) for ident in ids}
+    stops = await asyncio.to_thread(_stopping_tokens, ids)
+    for ident, token in stops.items():
+        _signal_stopping(ident, workers[ident], token[2] != chat_store.KEEP_JOBS)
+    await _await_tasks(stops, timeout)
+    remaining = await asyncio.to_thread(_stopping_tokens, stops)
+    for ident, token in remaining.items():
+        if token == stops[ident]:
+            message, folded = _live_output_snapshot(ident)
+            await durable_call(chat_store.abort_active, ident, "cancelled", message=message, folded=folded, expected_stop=token)
 
 
 async def _await_tasks(ids, timeout):
@@ -431,13 +456,7 @@ async def cancel_wait(user_id, run_id, *, tree=True, force=False, by_user=False,
             ids.extend(ident for ident in others if ident not in ids)
     else:
         ids = await durable_call(chat_store.request_cancel_self, user_id, run_id, by_user)
-    for ident in ids:
-        cancel(ident)
-    await _await_tasks(ids, 0.0 if force else CANCEL_GRACE_SECONDS)
-    for ident in ids:
-        row = await asyncio.to_thread(chat_store.get_run, user_id, ident, transcript=False)
-        if row and row["status"] in chat_store.ACTIVE:
-            await _abort_with_live_output(ident)
+    await _drain_stops(ids, 0.0 if force else CANCEL_GRACE_SECONDS)
 
 
 async def interrupt_wait(user_id, run_id):
@@ -455,11 +474,7 @@ async def interrupt_wait(user_id, run_id):
         return
     for ident in children:
         await durable_call(chat_store.mark_child_background, ident)
-    cancel(run_id, jobs=False)
-    await _await_tasks([run_id], CANCEL_GRACE_SECONDS)
-    row = await asyncio.to_thread(chat_store.get_run, user_id, run_id, transcript=False)
-    if row and row["status"] in chat_store.ACTIVE:
-        await _abort_with_live_output(run_id)
+    await _drain_stops([run_id], CANCEL_GRACE_SECONDS)
 
 
 async def _finish_durably(ident: str, stored: dict, status: str, folded=None) -> bool:
@@ -488,6 +503,17 @@ async def _finish_durably(ident: str, stored: dict, status: str, folded=None) ->
             _unsettled[ident] = (stored, status, 0)
 
 
+def _finish_followups(ident):
+    """The child just finished, possibly on the reaper. Continue a
+    completed child, or report anything it could not consume."""
+    leftover = chat_store.take_followups(ident)
+    if not leftover:
+        return False
+    if not chat_store.continue_child_with_followups(ident, leftover):
+        chat_store.flag_unconsumed_followups(ident, leftover)
+    return True
+
+
 def _settle_unsettled(row) -> None:
     """Retry a parked terminal finish. Leaves the row ACTIVE on failure."""
     ident = row["id"]
@@ -506,6 +532,12 @@ def _settle_unsettled(row) -> None:
         chat_store.abort_active(ident, status)
         return
     _unsettled.pop(ident, None)
+    if row["parent_run_id"]:
+        try:
+            _finish_followups(ident)
+        except Exception:
+            logger.exception("Failed to continue deferred child %s", ident)
+            chat_store.settle_abandoned_followups(ident)
     try:
         schedule_wake(row["user_id"], row["thread_id"])
     except Exception:
@@ -541,7 +573,7 @@ def reap_orphans(user_id=None):
         except Exception:
             logger.exception("Failed to reap chat run %s", row["id"])
             try:
-                chat_store.abort_active(row["id"], "interrupted")
+                chat_store.abort_active(row["id"], "interrupted", expected_stop=stop_token(row))
             except Exception:
                 # Keep reaping the remaining rows; this one retries next tick.
                 logger.exception("Failed to abort chat run %s after reap error", row["id"])
@@ -559,10 +591,12 @@ def _reap_one(row):
         # by streaming checkpoints (unlike updated_at), so a worker that keeps
         # generating past a Stop cannot pin itself in "stopping" forever.
         stamp = (row["cancel_requested_at"] if "cancel_requested_at" in row.keys() else "") or row["updated_at"]
+        token = stop_token(row)
         if live and _iso_age(stamp) < FORCE_CANCEL_SECONDS:
-            cancel(ident, jobs=int(row["cancel_requested"]) != chat_store.KEEP_JOBS)
-        elif _still_stopping(ident):
-            chat_store.abort_active(ident, "cancelled")
+            if task is not None and _stopping_tokens([ident]).get(ident) == token:
+                task.get_loop().call_soon_threadsafe(_signal_stopping, ident, task, int(row["cancel_requested"]) != chat_store.KEEP_JOBS)
+        else:
+            chat_store.abort_active(ident, "cancelled", expected_stop=token)
         return
     if live:
         stamp = ""
@@ -605,14 +639,6 @@ def resume_room() -> int:
     queued = int(db.fetchone("SELECT COUNT(*) AS n FROM chat_runs WHERE status='queued'")["n"])
     owned = sum(1 for task in list(_tasks.values()) if _owns_run(task))
     return chat_children.LIVE_PROCESS_RUNS - queued - owned
-
-
-def _still_stopping(ident) -> bool:
-    """The reaper's scan is a snapshot taken before the rows ahead of this
-    one were reaped: a run that stopped and was resumed since is active again
-    under the same id, without the flag, and must not be force-finished."""
-    row = db.fetchone("SELECT cancel_requested FROM chat_runs WHERE id=? AND status IN ('queued','running')", (ident,))
-    return bool(row and row["cancel_requested"])
 
 
 def _thread_settled(user_id: int, thread_id) -> bool:
@@ -914,7 +940,7 @@ async def start_queued(user_id: int, thread_id):
                 chat_store.start_turn,
                 user_id, thread_id, item["text"], None, chat_queue.command_id(item["id"]),
                 model=item["model"], tools=item["tools"], context=item["context"],
-                attachments=item["attachments"], reasoning_effort=item["reasoning_effort"], auto_title=True,
+                attachments=item["attachments"], reasoning_effort=item["reasoning_effort"], auto_title=True, queued_id=item["id"],
             )
         except chats.ChatValidationError as exc:
             status = int(getattr(exc, "status_code", 0) or 0)
@@ -924,6 +950,8 @@ async def start_queued(user_id: int, thread_id):
                 # Cancel won the command after we selected this item.
                 continue
             raise
+        if result.get("skipped"):
+            continue  # Stop held this item after selection; leave it for Send now.
         await durable_call(chat_queue.retire, user_id, thread_id, item["id"])
         if result.get("idempotent"):
             # Already sent (a tab's /turns, or a crash before the delete).
@@ -942,11 +970,11 @@ async def queue_message(user_id: int, thread_id, raw: dict, *, release: bool = F
     idle. Returns (sent, held): sent when this item's turn was accepted."""
     async with _thread_wake_lock(user_id, thread_id):
         held = await durable_call(chat_queue.put, user_id, thread_id, raw, release=release)
-        if held is None:
-            return True, False
         if held:
             return False, True
-        return await start_queued(user_id, thread_id) == raw["id"], False
+        if held is not None and await start_queued(user_id, thread_id) == raw["id"]:
+            return True, False
+        return await asyncio.to_thread(chat_queue.outcome, user_id, thread_id, raw["id"])
 
 
 _LIMIT_TITLES = {"usage_exhausted": "Usage limit reached", "insufficient_balance": "Out of credits"}
@@ -1226,7 +1254,9 @@ async def _run(request, user, run):
                     delivery = obj.get("fuse")
                     if isinstance(delivery, dict) and delivery.get("event") == "steer.delivered":
                         await flush()
-                        await asyncio.to_thread(chat_store.seal_steer_display, ident, delivery.get("ids") or [])
+                        end = await durable_call(chat_store.seal_steer_display, ident, delivery.get("ids") or [])
+                        if end:
+                            output.steer_end = end
                         continue
                     if isinstance(delivery, dict) and delivery.get("event") == "followup.delivered":
                         await flush()
@@ -1471,20 +1501,7 @@ async def _run(request, user, run):
             if current and current["status"] in chat_store.TERMINAL:
                 status = current["status"]
             if not parent and current is not None and current["status"] in chat_store.TERMINAL:
-                # Follow-ups that raced the finish line were never consumed.
-                # A completed child simply continues (same run id, seamless
-                # from the parent's perspective); anything else is surfaced
-                # to the parent through the wake envelope so it can continue
-                # the child with spawn_subagent task_id. A user-cancelled child
-                # is never auto-continued, but the pending prompts are still
-                # reported.
-                leftover = await asyncio.to_thread(chat_store.take_followups, ident)
-                if leftover:
-                    continued = False
-                    if not current.get("cancel_requested"):
-                        continued = await durable_call(chat_store.continue_child_with_followups, ident, leftover)
-                    if not continued:
-                        await durable_call(chat_store.flag_unconsumed_followups, ident, leftover)
+                if await durable_call(_finish_followups, ident):
                     current = await asyncio.to_thread(chat_store.get_run, user["id"], ident, transcript=False) or current
             # Queued again after this leg ended: a steer or follow-up
             # continuation, or a resume that requeued the row while this

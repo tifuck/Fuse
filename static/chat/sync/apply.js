@@ -79,7 +79,15 @@ export function createApply(ctx) {
       status.syncStatus();
       return;
     }
-    S.memoryDirty = false;
+    // A preference toggle advances the same revision as instructions and
+    // profile. Take untouched fields, not a stale copy of the user's edit.
+    const next = { instructions: data.instructions || "", profile: data.profile || "" };
+    for (const field of Object.keys(next)) {
+      const prior = S.contextBase[field];
+      if (!S.memoryDirty || S[field] === prior) S[field] = next[field];
+      else if (next[field] !== prior && next[field] !== S[field]) S.contextConflict = true;
+    }
+    S.contextBase = next;
     S.pendingContext = null;
     S.contextRevision = Number(data.revision || 0);
     S.recapsEnabled = data.recaps !== false;
@@ -101,8 +109,6 @@ export function createApply(ctx) {
     if (pickModelToggle) pickModelToggle.checked = S.pickModel;
     S.memoryEnabled = data.memory === true;
     S.codeDefault = data.code_mode || "only";
-    S.instructions = data.instructions || "";
-    S.profile = data.profile || "";
     panels.syncMemoryUi();
     status.syncStatus();
   }

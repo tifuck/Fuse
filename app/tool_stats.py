@@ -701,11 +701,15 @@ def _stat_rows(day_bucket: bool, since: str, until: str) -> list[dict]:
     """Counts since <= hour < until, one row per bucket (hour or UTC day) and the row's dimensions, from the hourly
     table and, for day buckets, the daily one (a day is in only one of them)."""
     bucket = "SUBSTR(hour, 1, 10)" if day_bucket else "hour"
-    rows = db.fetchall(f"SELECT {bucket} AS b, {_DIMS}, {_SUM_SQL} FROM {TABLE} WHERE hour >= ? AND hour < ?"
-                       f" GROUP BY {bucket}, {_DIMS}", (since, until))
+    sql = (f"SELECT {bucket} AS b, {_DIMS}, {_SUM_SQL} FROM {TABLE} WHERE hour >= ? AND hour < ?"
+           f" GROUP BY {bucket}, {_DIMS}")
+    args = (since, until)
     if day_bucket and _has_table(DAILY):
-        rows += db.fetchall(f"SELECT day AS b, {_DIMS}, {_SUM_SQL} FROM {DAILY} WHERE day >= ? AND day < ?"
-                            f" GROUP BY day, {_DIMS}", (since[:10], until[:10]))
+        # One snapshot: a concurrent rollup cannot show the same day twice.
+        sql += (f" UNION ALL SELECT day AS b, {_DIMS}, {_SUM_SQL} FROM {DAILY} WHERE day >= ? AND day < ?"
+                f" GROUP BY day, {_DIMS}")
+        args += (since[:10], until[:10])
+    rows = db.fetchall(sql, args)
     return [{**{k: str(v) for k, v in r.items() if k in ("b", *_DIMS.split(", "))},
              **{k: int(v or 0) for k, v in r.items() if k not in ("b", *_DIMS.split(", "))},
              "phase": str(r["phase"]) or "direct"} for r in rows]
@@ -767,7 +771,14 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     start = end - steps * step
     key_of = (lambda dt: dt.strftime("%Y-%m-%d")) if day else (lambda dt: dt.strftime(_HOUR_FMT))
     start_key = key_of(start)
-    rows = _stat_rows(day, (start - steps * step).strftime(_HOUR_FMT), end.strftime(_HOUR_FMT))
+    hourly_days = max(1, int(settings.tool_stats_hourly_days or 30))
+    daily_days = max(hourly_days, int(settings.tool_stats_daily_days or 365))
+    cutoff = now.date() - timedelta(days=daily_days if day else hourly_days)
+    prior_start = start - steps * step
+    # An incomplete comparison window (one day for 1y at default retention)
+    # would turn ordinary volume into a large apparent jump.
+    scan_start = prior_start if prior_start.date() >= cutoff else start
+    rows = _stat_rows(day, scan_start.strftime(_HOUR_FMT), end.strftime(_HOUR_FMT))
     cur = [r for r in rows if r["b"] >= start_key]
     prior = [r for r in rows if r["b"] < start_key]
     phase = phase if phase in PHASES else ""
@@ -892,7 +903,6 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     def count_rows(table_: str) -> int:
         return int(db.fetchone(f"SELECT COUNT(*) AS n FROM {table_}")["n"] or 0)
 
-    hourly_days = max(1, int(settings.tool_stats_hourly_days or 30))
     return {
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "range": {"id": range_id, "hours": hours, "bucket": grain, "start": since, "end": end.strftime("%Y-%m-%dT%H:%M:%SZ")},
@@ -925,5 +935,5 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
         "judge": _judge(since, tool, model),
         "storage": {"hourly_rows": count_rows(TABLE), "daily_rows": count_rows(DAILY) if _has_table(DAILY) else 0,
                     "failure_rows": count_rows("tool_failures"), "hourly_days": hourly_days,
-                    "daily_days": max(hourly_days, int(settings.tool_stats_daily_days or 365))},
+                    "daily_days": daily_days},
     }
