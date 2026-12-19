@@ -21,6 +21,7 @@ from .chat_run_state import (
     _root_admission_lock,
     finish_run,
     seal_provider_messages,
+    stop_token,
 )
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ def _interrupt_abandoned(row, notice=INTERRUPT_NOTICE):
     _finalize_abandoned(row, "interrupted", notice)
 
 
-def abort_active(run_id, status="cancelled", notice=None, message=None, folded=None):
+def abort_active(run_id, status="cancelled", notice=None, message=None, folded=None, *, expected_stop=None):
     """Force an active run into a terminal status. Never raises to the caller.
     message and folded: the worker's in-memory reply and pending compaction
     folds, newer than the row's last flush."""
@@ -39,26 +40,32 @@ def abort_active(run_id, status="cancelled", notice=None, message=None, folded=N
     from . import chat_runs
 
     try:
-        row = db.fetchone(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE id=?", (run_id,))
-        if row is None or row["status"] not in chat_tx.ACTIVE:
-            return False
-        # Before the row turns terminal: from then on a resume may requeue it.
-        chat_runs.disown(run_id)
-        try:
-            if int(row["cancel_requested"] or 0) != KEEP_JOBS:
-                from . import workspace
+        # Lock while taking ownership: a stale grace deadline must never
+        # disown a resumed worker or cancel its jobs. The terminal write
+        # checks the same Stop again in its own transaction.
+        with chat_tx.transaction() as conn:
+            row = conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+            if row is None or row["status"] not in chat_tx.ACTIVE:
+                return False
+            if expected_stop is not None and stop_token(row) != expected_stop:
+                return False
+            chat_runs.disown(run_id)
+            try:
+                if int(row["cancel_requested"] or 0) != KEEP_JOBS:
+                    from . import workspace
 
-                workspace.cancel_run_jobs(run_id)
-        except Exception:
-            logger.exception("Failed to cancel workspace jobs for %s", run_id)
-        chat_checkpoint._request_cache.pop(run_id, None)
-        _finalize_abandoned(row, status, notice, message=message, folded=folded)
+                    workspace.cancel_run_jobs(run_id)
+            except Exception:
+                logger.exception("Failed to cancel workspace jobs for %s", run_id)
+            chat_checkpoint._request_cache.pop(run_id, None)
+        _finalize_abandoned(row, status, notice, message=message, folded=folded, expected_stop=expected_stop)
         return True
     except Exception:
         logger.exception("Failed to abort chat run %s", run_id)
-        chat_runs.disown(run_id)
+        if expected_stop is None:
+            chat_runs.disown(run_id)
         try:
-            _force_terminal(run_id, status, message)
+            _force_terminal(run_id, status, message, expected_stop=expected_stop)
         except Exception:
             logger.exception("Failed to force-terminal chat run %s", run_id)
             # Still active: its worker's own finish is the only one left.
@@ -66,7 +73,7 @@ def abort_active(run_id, status="cancelled", notice=None, message=None, folded=N
         return False
 
 
-def _finalize_abandoned(row, status, notice=None, message=None, folded=None):
+def _finalize_abandoned(row, status, notice=None, message=None, folded=None, *, expected_stop=None):
     from . import chat_children
     if notice is None:
         notice = STOP_NOTICE if status == "cancelled" else INTERRUPT_NOTICE
@@ -99,7 +106,7 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None):
         else:
             tool["status"] = "interrupted"
     try:
-        finish_run(row["id"], message, status, folded)
+        finish_run(row["id"], message, status, folded, expected_stop=expected_stop)
         current = db.fetchone("SELECT status FROM chat_runs WHERE id=?", (row["id"],))
         if current is None or current["status"] not in chat_tx.ACTIVE:
             # Abandoned, not finalized: no worker will drain queued follow-ups.
@@ -111,10 +118,10 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None):
             return
     except Exception:
         logger.exception("finish_run failed for %s; forcing terminal status", row["id"])
-    _force_terminal(row["id"], status, message)
+    _force_terminal(row["id"], status, message, expected_stop=expected_stop)
 
 
-def _force_terminal(run_id, status, message):
+def _force_terminal(run_id, status, message, *, expected_stop=None):
     from . import chat_children
     from . import chats
 
@@ -124,6 +131,12 @@ def _force_terminal(run_id, status, message):
         row = conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE id=?", (run_id,)).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return
+        if expected_stop is not None:
+            if stop_token(row) != expected_stop:
+                return
+            from . import chat_runs
+
+            chat_runs.disown(run_id)
         if not isinstance(message, dict):
             message = _stored_message(row)
         payload = message if isinstance(message, dict) else {}
