@@ -229,6 +229,7 @@ export function createMerge(ctx) {
     if (image) rec.image = image;
     if (trace.child_id) rec.child_id = String(trace.child_id).slice(0, 80);
     if (trace.background) rec.background = true;
+    if (trace.resumed) rec.resumed = true;
     if (trace.summary) rec.summary = String(trace.summary).slice(0, 2000);
     if (trace.description) rec.description = String(trace.description).slice(0, 200);
     if (trace.subagent_type) rec.subagent_type = String(trace.subagent_type).slice(0, 32);
@@ -303,6 +304,7 @@ export function createMerge(ctx) {
       "description",
       "pattern",
       "background",
+      "resumed",
       "output_truncated",
       "image",
       "project_root", "platform", "include",

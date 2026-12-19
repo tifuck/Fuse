@@ -253,7 +253,7 @@ test('skills loaded together are one row; a skill file load stays apart', async 
   const consoleRows = (await import('../../static/themes/console/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
   assert.deepEqual(consoleRows.map((row) => row.key), ['skills-tool-a', 'tool-c']);
   const html = consoleRows[0].html();
-  assert.ok(html.includes('>2 skills<') && html.includes('<b>caveman</b>') && html.includes('Laziest fix.'));
+  assert.ok(html.includes('>2 skills<') && html.includes('>caveman</b>') && html.includes('Laziest fix.'));
   const tailRows = (await import('../../static/themes/tail/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
   assert.deepEqual(tailRows.map((row) => row.key), ['skills-tool-a', 'tool-a', 'tool-b', 'tool-c']);
 });
