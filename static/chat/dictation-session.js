@@ -349,16 +349,24 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
 
   function toggle() { if (run) finish(); else start(); }
 
-  let pressedAt = 0;
+  let pressedAt = 0, touchStart = 0;
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     try { button.setPointerCapture?.(event.pointerId); } catch (_) {}
     pressedAt = run ? 0 : performance.now();
-    toggle();
+    // A tap activates audio on pointerup, not pointerdown. A long press
+    // still starts while held so releasing it can finish dictation.
+    if (event.pointerType === 'touch' && !run) {
+      touchStart = setTimeout(() => { touchStart = 0; start(); }, HOLD_MS);
+    } else toggle();
   });
-  const releasePress = () => {
-    if (pressedAt && run && performance.now() - pressedAt > HOLD_MS) finish();
+  const releasePress = (event) => {
+    if (touchStart) {
+      clearTimeout(touchStart);
+      touchStart = 0;
+      if (event.type === 'pointerup') start();
+    } else if (pressedAt && run && performance.now() - pressedAt > HOLD_MS) finish();
     pressedAt = 0;
   };
   button.addEventListener("pointerup", releasePress);

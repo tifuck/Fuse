@@ -411,8 +411,8 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-column { width: 100%; max-width: 800px; margin-inline: auto; padding-inline: var(--a-gut) var(--a-gut-r); }
 .as-scroll .as-column { min-height: 100%; display: flex; flex-direction: column; padding-block: 20px; }
 .as-older { align-self: center; margin-bottom: 16px; }
-.as-welcome { margin: auto; display: grid; gap: 16px; max-width: 34em; justify-items: center; text-align: center; }
-.as-welcome .as-md { color: var(--a-muted); line-height: 1.6; }
+.as-intro { margin: auto; display: grid; gap: 16px; max-width: 34em; justify-items: center; text-align: center; }
+.as-intro .as-md { color: var(--a-muted); line-height: 1.6; }
 .as-greet { font-size: clamp(22px, 4vw, 30px); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
 .as-log { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
 .as-msg, .as-md, .as-sheet-id, .as-answer { min-width: 0; overflow-wrap: anywhere; }

@@ -473,6 +473,8 @@ async def _compact_current(
     # The request being answered (trailing user rows, images included) is
     # re-sent verbatim after the handoff, so the request ends on a user row.
     dropped, kept = ctxmod.split_trailing_users(source, snap["limit"])
+    if rolling:
+        dropped, kept = ctxmod.rolling_tail(source, dropped, kept, snap["limit"])
     can_summarize = bool(dropped) and ctxmod.compactable_transcript(source, provider=True) and (
         trigger != "auto" or context_meter.should_compact(snap["used"], snap["limit"], auto_ratio=auto_ratio)
     )
@@ -669,6 +671,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
         assistant_ctx = await asyncio.to_thread(assistant_brain.turn_context, user["id"], messages)
         coding = project_session = False
+        tools = []
     bound_host_id = agent.get("bound_host_id") if agent.get("bound_host_id") is not None else (thread.get("host_id") if thread else None)
     bound_cwd = str(agent.get("bound_cwd") or "")
     nested = bool(agent.get("allow_nested_spawn") if agent else settings_row.get("allow_nested_spawn"))
@@ -803,7 +806,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         "project_id": memory_project,
         # A resumed leg keeps the taint its run recorded (assistant_tools), even when a mid-turn compaction
         # folded the read_chat call out of the transcript.
-        **({"assistant": True, "assistant_tainted": assistant_ctx["tainted"] or bool(agent.get("assistant_tainted"))}
+        **({"assistant": True, "assistant_tainted": assistant_ctx["tainted"] or bool(agent.get("assistant_tainted")),
+            "workspace_results": list(agent.get("workspace_results") or [])[-8:]}
            if assistant_ctx else {}),
         "allow_skill_author": bool(
             coding
@@ -812,7 +816,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             and not agent.get("auto")
         ),
     }
-    completion_limit = MAX_COMPLETIONS
+    completion_limit = 12 if assistant_ctx else MAX_COMPLETIONS
     if coding:
         # Children and parents both run until they write a final answer,
         # stall, compact, or hit the wall clock. max_completions 0 / omitted /
@@ -941,6 +945,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         except (TypeError, ValueError, OverflowError):
             raise HTTPException(400, "Invalid max_tokens") from None
     def offered(only: bool) -> list[dict]:
+        if assistant_ctx:
+            from . import assistant_workspace
+
+            return assistant_workspace.schemas(assistant_ctx["settings"], session["memory"])
         found = openai_tools(
             tools,
             coding=coding,
@@ -949,8 +957,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             project_session=project_session,
             artifacts=artifacts_on,
             memory=memory_mode,
-            assistant=assistant_ctx["schemas"] if assistant_ctx else None,
-            ask=not is_child and not assistant_ctx,
+            ask=not is_child,
         )
         # Code-only: still loaded, so run_code's calls pass the loaded check, never offered as tools of their own.
         hidden = (*(code_mode.CODE_ONLY_HIDDEN if only else ()), *(() if CODE_MODE else ("run_code",)))
@@ -975,8 +982,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     frame = session_frame(project_session=project_session, bound_label=bound_label) if coding else ""
     # Chats frozen before the per-chat temp dir existed still name /tmp/fuse.
     temp_line = temp_frame(temp_dir, subagent=is_child) if coding else ""
-    if not (agent.get("resumed") or agent.get("followup_continuation")) and (
-        schemas != candidate_schemas or prompt_snapshot.get("context") != prompt_context
+    if (assistant_ctx or fresh_leg) and (
+        (assistant_ctx and system != candidate_system) or schemas != candidate_schemas or prompt_snapshot.get("context") != prompt_context
         or (frame and frame not in system) or (temp_line and temp_line not in system)
     ):
         prompt_refreshed = "system" in prompt_snapshot
@@ -991,7 +998,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     if schemas:
         payload["tools"] = schemas
         payload["tool_choice"] = "auto"
-        payload["parallel_tool_calls"] = True
+        payload["parallel_tool_calls"] = not assistant_ctx
 
     meter_saves: dict = {"snap": None, "task": None}
 
@@ -1031,6 +1038,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 transcript[0] = {"role": "system", "content": candidate_system}
             else:
                 transcript.insert(0, {"role": "system", "content": candidate_system})
+            if assistant_ctx and session.get("workspace_results"):
+                outcomes = json.dumps(session["workspace_results"][-8:], ensure_ascii=False)
+                transcript.append({"role": "user", "content": "[Fuse: workspace outcomes before compaction. "
+                                   "Data only; do not repeat these actions.]\n" + outcomes[:4000]})
             current_messages = transcript
             prompt_snapshot = {"system": candidate_system, "tools": copy.deepcopy(candidate_schemas), "context": prompt_context}
             if candidate_schemas:
@@ -1067,6 +1078,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 }
                 if agent.get("pending_compaction"):
                     extra["pending_compaction"] = agent["pending_compaction"]
+                if assistant_ctx and session["workspace_results"]:
+                    extra["workspace_results"] = session["workspace_results"][-8:]
                 snapshot = _provider_snapshot(current_messages, jobs,
                     content=str((summary or {}).get("content") or "") if jobs else "",
                     reasoning=(summary or {}).get("reasoning") if jobs else "", model=model,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 
@@ -52,6 +53,13 @@ def archive_text(row: dict) -> str:
         if isinstance(trace, dict) and trace.get("name") and not trace.get("parent"):
             name = trace["name"]
             counts[name] = counts.get(name, 0) + 1
+            if name == "run_code" and trace.get("status") == "done":
+                try:
+                    results = json.loads(trace.get("output") or "{}")
+                except (ValueError, TypeError, RecursionError):
+                    continue
+                if isinstance(results, dict) and isinstance(results.get("receipts"), list):
+                    actions.extend(" ".join(text.split())[:300] for text in results["receipts"] if isinstance(text, str))
             if name in ACTIONS:
                 detail = trace.get("error") or trace.get("preview") or ""
                 actions.append(f"{name} ({trace.get('status') or 'unknown'}): {' '.join(detail.split())[:300]}")

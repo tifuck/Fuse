@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, chat_questions
+from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, chat_questions, db, speech
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
 from .models import _models_page_families
@@ -29,7 +29,10 @@ async def assistant_page(request: Request):
     models = [{"type": group["type"], "title": group["title"],
                "models": [{"id": m["id"], "name": m.get("name") or m["id"]} for m in group["models"]]}
               for group in available]
-    config = {**data, "models": models, "csrf": ensure_csrf(request)}
+    projects = await asyncio.to_thread(db.fetchall, "SELECT id, name FROM user_projects WHERE user_id=? ORDER BY name",
+                                       (user["id"],))
+    config = {**data, "models": models, "csrf": ensure_csrf(request), "speech": speech.available(),
+              "projects": [dict(row) for row in projects]}
     return render(request, "assistant.html", user, assistant_config=config, assistant_label=assistant.ASSISTANT_LABEL)
 
 
@@ -42,6 +45,71 @@ async def start(request: Request):
         return redir
     profile = await asyncio.to_thread(assistant.profile, user["id"])
     return RedirectResponse("/chat" if profile["settings"]["open_on"] == "chat" else "/assistant", status_code=303)
+
+
+@router.get("/assistant/entry")
+async def assistant_entry(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    return JSONResponse(await asyncio.to_thread(assistant.entry, user["id"]), headers=_NO_STORE)
+
+
+@router.get("/assistant/history")
+async def history(request: Request, before: str = "", limit: int = 40):
+    from .. import assistant_history
+
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    try:
+        page = await asyncio.to_thread(assistant_history.page, user["id"], before=before, limit=limit)
+    except assistant.AssistantError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return JSONResponse(page, headers=_NO_STORE)
+
+
+@router.delete("/assistant/history")
+async def clear_history(request: Request):
+    from .. import assistant_history
+
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    try:
+        await asyncio.to_thread(assistant_history.clear, user["id"])
+    except assistant.AssistantError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return JSONResponse({"ok": True}, headers=_NO_STORE)
+
+
+@router.get("/assistant/media/{path:path}")
+async def media(request: Request, path: str):
+    from .. import assistant_media
+
+    return await assistant_media.serve(request, path)
+
+
+@router.get("/assistant/receipts")
+async def receipts(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    rows = await asyncio.to_thread(assistant_actions.receipts, user["id"])
+    return JSONResponse({"receipts": rows}, headers=_NO_STORE)
+
+
+@router.post("/assistant/receipts")
+async def dismiss_proposal(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    try:
+        result = await asyncio.to_thread(assistant_actions.dismiss, user["id"], raw.get("proposal"))
+    except assistant_actions.ActionError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return JSONResponse(result, headers=_NO_STORE)
 
 
 @router.get("/assistant/state")

@@ -119,6 +119,8 @@ def test_dismiss_is_signed_durable_and_exclusive_with_confirm(adb):
     assert not _confirm(uid, card)["ok"]
     assert actions.receipts(uid) == {card["id"]: {"state": "dismissed", "text": "Dismissed."}}
     assert actions.receipts(other) == {}
+    assert actions.status(uid, card["id"]) == {"state": "dismissed"}
+    assert actions.status(other, card["id"]) == {"state": "no_receipt"}
     assert not db.fetchone("SELECT archived FROM chat_threads WHERE id=?", (pk,))["archived"]
 
 

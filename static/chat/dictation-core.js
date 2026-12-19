@@ -33,6 +33,7 @@ export function cleanTranscript(text) {
   if (/[`"“”{}=$<>\n]|(?:^|\s)'|\b(?:git|npm|cd|ls|find)\s|\?[^?]*:/u.test(words)) return words;
   return words
     .replace(/, (?:um+|uh+), (?=\p{L})/gu, " ")
+    .replace(/\b(the|a|an|my|our|your|and|because|with|into|from)\. (?=[a-z])/g, "$1 ")
     .replace(/(\p{L})[ \t]+([,.?!])(?=\s|$)/gu, "$1$2");
 }
 

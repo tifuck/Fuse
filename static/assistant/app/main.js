@@ -49,7 +49,7 @@ mount.innerHTML = '<div class="as">' +
   "</header>" +
   '<main class="as-scroll" data-scroll aria-label="Conversation" tabindex="0"><div class="as-column" data-column>' +
   '<button type="button" class="as-act is-ghost as-older" data-act="older" hidden>Earlier messages</button>' +
-  '<section class="as-welcome" data-welcome hidden><span class="as-av is-lg" data-av="hero"></span>' +
+  '<section class="as-intro" data-welcome hidden><span class="as-av is-lg" data-av="hero"></span>' +
   '<h1 class="as-greet" data-greet></h1><div class="as-md" data-catchup></div>' +
   '<button class="as-act" data-act="activity" aria-haspopup="dialog">View activity' + ICONS.next + '</button></section>' +
   '<div class="as-log" data-log role="log" aria-label="Messages"></div>' +
@@ -290,7 +290,7 @@ function paintNow() {
   el.count.parentElement.setAttribute("aria-label", "Activity: " + urgent.length + " important, " + routine.length + " routine, " + moving.length + " in progress");
   el.greet.textContent = S.greeting(now);
   const summary = renderMarkdown(S.briefFallback(needs, moving));
-  setHtml(el.catchup, needs.length || moving.length ? summary : "<p>Ask about your projects, pick up a conversation or plan what’s next.</p>");
+  setHtml(el.catchup, urgent.length ? renderMarkdown(S.briefFallback(urgent.slice(0, 3), [])) : "<p>Ask about your projects, pick up a conversation or plan what’s next.</p>");
   setHtml(el.btext, summary);
   const b = app.brief;
   el.brief.hidden = !app.model.profile.settings?.features?.brief;
@@ -389,10 +389,13 @@ function acceptThread(t) {
 }
 
 let boardTimer = 0;
+let boardDirty = false;
 let boardEpoch = 0;
 function scheduleBoard(ms = 1200) {
   clearTimeout(boardTimer);
   boardTimer = setTimeout(async () => {
+    boardDirty = document.hidden;
+    if (boardDirty) return;
     const epoch = ++boardEpoch;
     try {
       const data = await api("/assistant/state");
@@ -444,6 +447,7 @@ async function handleEvents(events) {
   for (const event of events) {
     const p = event.payload || {};
     if ((event.type === "assistant.updated" && p.profile) || (event.type === "assistant.board" && p.board)) boardEpoch += 1;
+    if ((event.type === "assistant.board" && p.invalidated) || event.type === "assistant.updated") scheduleBoard(250);
     const out = S.reduce(app.model, event);
     app.model = out.model;
     for (const fx of out.effects) {
@@ -794,6 +798,7 @@ if (!app.model.profile.setup_done) runSetup();
 setInterval(paint, 60000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
+    if (boardDirty) scheduleBoard(0);
     paint();
     markSeen();
     loadReceipts();

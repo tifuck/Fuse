@@ -10,6 +10,10 @@ def test_routes_refuse_an_anonymous_caller(web):
     page = web.get("/assistant", follow_redirects=False)
     assert page.status_code == 303 and page.headers["location"].startswith("/login")
     assert web.get("/assistant/state").status_code == 401
+    assert web.get("/assistant/entry").status_code == 401
+    assert web.get("/assistant/receipts").status_code == 401
+    assert web.get("/assistant/history").status_code == 401
+    assert web.delete("/assistant/history").status_code == 401
     assert web.patch("/assistant/profile", json={"name": "x"}).status_code == 401
     assert web.put("/assistant/avatar", json={}).status_code == 401
     start = web.get("/start", follow_redirects=False)
@@ -21,6 +25,22 @@ def test_writes_need_the_csrf_token(web):
     web.headers["x-csrf-token"] = "wrong"
     assert web.patch("/assistant/profile", json={"name": "Pip"}).status_code == 403
     assert web.put("/assistant/avatar", json={"style": "bit"}).status_code == 403
+    assert web.delete("/assistant/history").status_code == 403
+    assert web.post("/assistant/receipts", json={}).status_code == 403
+
+
+def test_passive_entry_and_explicit_conversation_lifecycle(web):
+    from app import db
+
+    uid = quick_user()
+    sign_in(web, uid)
+    assert web.get("/assistant/entry").json()["board"] == {"needs": [], "moving": []}
+    assert web.get("/assistant/receipts").json() == {"receipts": {}}
+    assert not db.fetchone("SELECT 1 FROM assistant_profiles WHERE user_id=?", (uid,))
+    first = web.get("/assistant/state").json()["thread"]
+    assert web.get("/assistant/history").json() == {"messages": [], "more": False}
+    assert web.delete("/assistant/history").json() == {"ok": True}
+    assert web.get("/assistant/state").json()["thread"] != first
 
 
 def test_state_profile_and_avatar_contract(web):

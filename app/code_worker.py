@@ -446,6 +446,7 @@ hidden("__fuse_helpers", (run, shells) => {
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => issue(activeState(), String(name), String(raw), "");
   h.__run = run;
+  h.workspace = async (name, args = {}) => JSON.parse(await send('workspace', {name, args}));
   // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
   h.__prev = globalThis.lastCalls;
   for (const [name, key] of HELPERS) {
@@ -1046,7 +1047,7 @@ async def _main() -> None:
             ctx.eval(PRELUDE)
             _write({"ready": True})
 
-            async def start(run: int, code: str, budget: int, part: int, shells: dict) -> None:
+            async def start(run: int, code: str, budget: int, part: int, shells: dict, assistant: bool) -> None:
                 # Each run gets its own CPU allowance on top of what the kernel used.
                 used = int(time.process_time()) + 1
                 resource.setrlimit(resource.RLIMIT_CPU, (min(KERNEL_CPU_SECONDS, used + CPU_SECONDS), KERNEL_CPU_SECONDS))
@@ -1060,7 +1061,8 @@ async def _main() -> None:
                         # Code acorn cannot parse goes to V8 as written: its syntax error reads as
                         # V8's own (the hints know those), and code V8 does take still runs, only
                         # without this run's REPL forms.
-                        head = HEAD.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
+                        head = HEAD.replace(", ".join(LOCAL), "workspace, log, console") if assistant else HEAD
+                        head = head.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
                         if made.get("ok"):
                             head = head.removesuffix("\n") + " " + made["head"] + "\n"
                         script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
@@ -1139,7 +1141,7 @@ async def _main() -> None:
                     task = asyncio.ensure_future(start(int(msg["run"]), str(msg.get("code") or ""),
                                                        int(msg.get("budget") or RESULT_CHARS),
                                                        int(msg.get("part") or msg.get("budget") or RESULT_CHARS),
-                                                       dict(msg.get("shells") or {})))
+                                                       dict(msg.get("shells") or {}), bool(msg.get("assistant"))))
                     runs.add(task)
                     task.add_done_callback(runs.discard)
 

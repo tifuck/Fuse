@@ -1336,6 +1336,7 @@ class _Run:
         self.t0 = time.monotonic()
         # The agent is code-only: what it is told when the kernel dies under it (_instead).
         self.only = only
+        self.assistant = False
         kernel.count += 1
         self.n = kernel.count
         kernel.runs[self.n] = self
@@ -1407,6 +1408,23 @@ class _Run:
             self.settle({"ok": False, "error": f"the code made over {2 * MAX_CALLS} tool calls, most of them refused."})
             tool_stats.note("run_code", "runaway", **self.ctx)
             self.k.kill("its code made too many tool calls")
+        elif self.assistant:
+            # Check the raw bridge before any helper, including read_result or a probe.
+            if name != "workspace":
+                self.done.append({"name": "workspace", "status": "error", "subject": "unavailable helper"})
+                self.refuse(n, 'Assistant calls only workspace("operation", {...}). Delegate work to a chat.')
+            elif self.started >= 16 or self.received >= RESULT_BUDGET:
+                self.refuse(n, "Workspace batch full. Return your results; start another snippet for remaining reads.")
+            else:
+                try:
+                    args = json.loads(raw) if len(raw) <= 32000 and not msg.get("oversized") else None
+                except (ValueError, RecursionError):
+                    args = None
+                if not isinstance(args, dict):
+                    self.refuse(n, "workspace needs an operation name and a small object (32,000 characters max).")
+                    return
+                self.started += 1
+                self._spawn(self._answer(n, name, args, [], [], self.call, False), "workspace")
         elif probe and not raw:
             self.refuse(n, "exists() takes a path: file(path).exists().", "bad_args", "exists", "takes a path")
         elif name == "read_result":
@@ -1601,7 +1619,7 @@ def _unfenced(code: str) -> str | None:
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,
               background: Background | None = None, shells: dict | None = None,
               detach_s: float | None = None, bound: str = "", only: bool = False, model: str = "",
-              stats: dict | None = None) -> tuple[str, dict]:
+              stats: dict | None = None, assistant: bool = False) -> tuple[str, dict]:
     """One run_code call. call(name, args) -> (text, trace) runs a nested tool
     call as a job of this round and returns its finished result; paused() is
     true while a permission prompt waits, which stops the deadline's clock;
@@ -1657,6 +1675,7 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
             "it defines are not kept for your next run_code.]")]))
     one = _Run(k, call=call, paused=paused or (lambda: False), owner=owner, bound=bound, only=only, model=model,
                stats=stats)
+    one.assistant = assistant
     one.fenced = fenced_code
     one.restart = _ended_kind(lost[0]) if lost else ""
     wait = _timeout_ms(args.get("timeout")) / 1000
@@ -1679,7 +1698,8 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
         # Its calls go to the background from the first; the run moves there once its code parsed.
         own = one.call, one.paused
         _lane(one, background)
-    one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells})
+    one.k.send({"run": one.n, "code": code, "budget": VALUE_CHARS, "part": PART_CHARS, "shells": shells,
+                **({"assistant": True} if one.assistant else {})})
     aborted = asyncio.ensure_future(one.abort.wait())
     left = 0 if start_there else timeout_s
     try:
@@ -1729,6 +1749,9 @@ async def _settled(one: _Run, code: str, rec: dict, note: str) -> tuple[str, dic
         raise one.crashed[0]
     stopped = await one.wind_down()
     outcome, kind = one.outcome.result()
+    if one.assistant and (stopped or one.messages != len(one.done)):
+        outcome = {"ok": False, "error": "Unfinished or refused workspace call. Await every operation before returning."}
+        kind = "invalid_arguments"
     return _result(code, rec, outcome, kind, one, stopped, note)
 
 

@@ -313,7 +313,11 @@ def board(user_id) -> dict:
 
 def entry(user_id) -> dict:
     """GET /assistant/entry: the chat badges, without opting in or creating a thread."""
-    return _snapshot(int(user_id), passive=True)
+    from . import assistant_brain
+
+    uid = int(user_id)
+    assistant_brain._profiles[uid] = (True, assistant_brain._clock())
+    return _snapshot(uid, passive=True)
 
 
 def _snapshot(uid: int, *, passive: bool) -> dict:
@@ -482,5 +486,9 @@ def state(user_id) -> dict:
     from . import assistant_brain
 
     pk = ensure_thread(user_id)
-    return {"profile": profile(user_id), "board": board(user_id), "thread": {"id": chat_threads.public_id_for(pk)},
+    data = _snapshot(int(user_id), passive=False)
+    highlights = assistant_attention.prioritize(data["board"], data["profile"]["settings"])
+    for row in data["board"]["needs"]:
+        row["important"] = row in highlights["needs"]
+    return {**data, "thread": {"id": chat_threads.public_id_for(pk)},
             "model": assistant_brain.default_model(user_id)}

@@ -49,8 +49,8 @@ export const INVOLVEMENTS = [
 export const FEATURES = [
   { id: "brief", label: "Brief", line: "Request a written summary in Activity." },
   { id: "push", label: "Notifications", line: "Push notifications for chats and tasks on all subscribed devices." },
-  { id: "answer_asks", label: "Answer permission asks", line: "Lets it allow or deny tool asks for you.", warn: "It can approve commands on your machines. Never secrets or denylisted commands." },
-  { id: "memory", label: "Memory", line: "Remembers what you told it across days." },
+  { id: "answer_asks", label: "Answer permission asks", line: "Propose allowing or denying a tool request for your review.", warn: "It can approve commands on your machines. Never secrets or denylisted commands." },
+  { id: "memory", label: "Memory", line: "Use saved personal notes when enabled on your account. Conversation history is saved separately." },
 ];
 
 export const PROPOSAL_ACTIONS = [
@@ -80,6 +80,7 @@ export function cardActions(item) {
     return out;
   }
   for (const a of actions) {
+    if (a === "allow" && item.detail?.endsWith("…")) continue;
     if (a === "allow") out.push({ id: "allow", label: "Allow", tone: "pri", hold: DESTRUCTIVE.test(item.detail || "") });
     else if (a === "deny") out.push({ id: "deny", label: "Deny" });
     else if (a === "resume") out.push({ id: "resume", label: "Resume", tone: "pri" });

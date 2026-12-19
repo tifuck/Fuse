@@ -38,6 +38,7 @@ test('clean only obvious hesitations and loose punctuation', async () => {
   assert.equal(cleanTranscript("Um, uh, I'm, um, ready !"), "I'm ready!");
   assert.equal(cleanTranscript('Uh-huh, so I like this , you know ?'), 'Uh-huh, so I like this, you know?');
   assert.equal(cleanTranscript('Umm.'), '');
+  assert.equal(cleanTranscript('Check the. latest build. Then stop.'), 'Check the latest build. Then stop.');
   assert.equal(cleanTranscript('UM, umbrella, uh_oh and uh.js'), 'UM, umbrella, uh_oh and uh.js');
 });
 

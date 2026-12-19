@@ -125,7 +125,8 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
             raise ActionError("that permission ask is no longer pending")
         project_id = thread["project_id"]
         where = f"\u201c{thread['title'] or 'New chat'}\u201d"
-        out = {"ask_id": row["id"], "decision": decision, "target": assistant_management._stamp(row)}
+        out = {"ask_id": row["id"], "decision": decision, "target": assistant_management._stamp(row),
+               "request": row["command"] or row["path"] or row["tool"], "cwd": row["cwd"], "machine": row["host_id"]}
         if project_id is not None:
             out["project"] = str(project_id)
         what = _quote(row["command"] or row["path"] or row["tool"])
@@ -190,10 +191,20 @@ async def execute(user_id: int, action: str, args: dict, *, proposal_id: str = "
     """Model-facing execution never authorizes management operations."""
     if action in assistant_management.ACTIONS:
         raise ActionError("this action requires confirmation")
-    return await _execute(user_id, action, args, proposal_id=proposal_id)
+    if not proposal_id:
+        return await _execute(user_id, action, args, proposal_id="")
+    if not await asyncio.to_thread(_claim, user_id, proposal_id):
+        raise ActionError("this turn already requested that change; check its status instead of repeating it")
+    try:
+        result = await _execute(user_id, action, args, proposal_id=proposal_id)
+    except ActionError:
+        await asyncio.to_thread(_unclaim, user_id, proposal_id)
+        raise
+    await asyncio.to_thread(_finish, user_id, proposal_id, result)
+    return result
 
 
-async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str) -> str:
+async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, confirmed: bool = False) -> str:
     from . import chat_queue, chat_recovery, chat_run_state, chat_runs, chats, permissions
 
     uid = int(user_id)
@@ -214,10 +225,11 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str) -
                 return applied
             message = f"Created project {args['name']} [{applied['project']}]."
             if "text" in args:
-                message += " " + await execute(uid, "start_chat", {**applied, "text": args["text"]}, proposal_id=proposal_id)
+                message += " " + await _execute(uid, "start_chat", {**applied, "text": args["text"]},
+                                                 proposal_id=proposal_id, confirmed=True)
             return message
         if action == "send_to_chat":
-            await asyncio.to_thread(_recheck, uid, action, args, bool(proposal_id))
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             target = await asyncio.to_thread(_target, uid, args["chat"])
             name = (await asyncio.to_thread(assistant.profile, uid))["name"]
             body = origin_line(name) + "\n" + args["text"]
@@ -236,7 +248,7 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str) -
         if action == "start_chat":
             from . import chat_titles
 
-            await asyncio.to_thread(_recheck, uid, action, args, bool(proposal_id))
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             project = await asyncio.to_thread(assistant_management.project, uid, args["project"], start=True) \
                 if args.get("project") else None
             if project and project["target"] != args["target"]:
@@ -252,7 +264,7 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str) -
             if (view["revision"] or view["archived"] or view["bypass_permissions"] or view["auto_permissions"]
                     or view["project_id"] != kind.get("project_id") or view["host_id"] != kind.get("host_id")):
                 raise ActionError("the new chat changed; ask again")
-            await asyncio.to_thread(_recheck, uid, action, args, bool(proposal_id))
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             pk = await asyncio.to_thread(chat_threads.resolve_thread_pk, uid, view["id"])
             name = (await asyncio.to_thread(assistant.profile, uid))["name"]
             result = await asyncio.to_thread(chat_run_state.start_turn, uid, pk, origin_line(name) + "\n" + args["text"],
@@ -263,7 +275,7 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str) -
             return f"Started a new chat [{view['id']}]."
         if action in ("stop_run", "resume_run"):
             target = await asyncio.to_thread(_target, uid, args["chat"])
-            await asyncio.to_thread(_recheck, uid, action, args, bool(proposal_id))
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             run_id = args.get("run_id")
             if action == "stop_run":
                 if not run_id:
@@ -278,7 +290,7 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str) -
                 await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), run)
             return f"Resumed {target['title']} [{target['public_id']}]."
         if action == "answer_ask":
-            await asyncio.to_thread(_recheck, uid, action, args, bool(proposal_id))
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             row = await asyncio.to_thread(_ask_row, uid, args["ask_id"])
             if row is None or permissions.user_only(row) or assistant_management._stamp(row) != args["target"]:
                 raise ActionError("only the user can answer this ask")
@@ -335,6 +347,16 @@ def _claim(user_id: int, ident: str, result=None) -> bool:
     except chats.ChatValidationError:
         return False  # the same proposal is being confirmed right now
     return True
+
+
+def status(uid: int, ident: str) -> dict:
+    """Only the decision, never prior chat content after a change of reach."""
+    row = db.fetchone("SELECT result FROM chat_commands WHERE user_id=? AND command_id=?",
+                      (int(uid), _LEDGER + ident))
+    if not row:
+        return {"state": "no_receipt"}
+    result = json.loads(row["result"])
+    return {"state": "done" if result.get("executed") else result.get("state", "unverified")}
 
 
 def receipts(uid: int) -> dict:
@@ -414,7 +436,7 @@ async def confirm(user_id, raw) -> tuple[int, dict]:
     if not await asyncio.to_thread(_claim, uid, ident):
         return 200, {"ok": False, "error": "already done"}
     try:
-        text = await _execute(uid, action, args, proposal_id=ident)
+        text = await _execute(uid, action, args, proposal_id=ident, confirmed=True)
     except ActionError as exc:
         await asyncio.to_thread(_unclaim, uid, ident)
         return 200, {"ok": False, "error": str(exc)}

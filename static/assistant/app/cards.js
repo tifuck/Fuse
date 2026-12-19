@@ -92,7 +92,9 @@ export function waitingCard(item, { now, settled, priority } = {}) {
   } else if (item.kind === "question") acts = questionActs(item.question, key);
   else if (item.kind === "proposal") {
     const p = item.proposal;
-    acts = '<pre class="as-args" dir="ltr">' + esc(p.action + "\n" + JSON.stringify(p.args, null, 2)) + "</pre>" +
+    const fields = Object.entries(p.args).filter(([name, value]) => value != null && !["target", "chats", "revision"].includes(name));
+    const preview = fields.map(([name, value]) => name === "text" ? "\n" + value : name.replaceAll("_", " ") + ": " + value).join("\n");
+    acts = '<pre class="as-args" dir="auto">' + esc(preview) + "</pre>" +
       sourceChat(p.args.chat) + proposalActs(p, key, settled?.[p.id]);
   } else {
     const list = cardActions(item);

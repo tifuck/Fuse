@@ -2,6 +2,8 @@
 that replace actions at suggest and after a read, their signature and
 replay guard, and answer_ask's limits."""
 import json
+
+from tests.core.tools.conftest import _unprivileged_run_code  # noqa: F401
 from uuid import uuid4
 
 from app import assistant, assistant_actions, assistant_tools, chats, db
@@ -49,7 +51,7 @@ def test_suggest_level_returns_a_signed_proposal_and_does_nothing(adb):
     assert trace["output"] == text and user_texts(pk) == []
 
 
-def test_reading_a_chat_turns_act_calls_into_proposals(adb):
+def test_reading_a_chat_turns_act_calls_into_proposals(adb, _unprivileged_run_code):
     uid = quick_user()
     set_settings(uid, level="act")
     pk, public = chat(uid, "Build")
@@ -57,18 +59,22 @@ def test_reading_a_chat_turns_act_calls_into_proposals(adb):
     db.execute("UPDATE chat_threads SET model='offline' WHERE id=?", (tid,))
 
     with fake_provider(
-        tool_call_frames([("c1", "read_chat", {"chat": public})]),
-        tool_call_frames([("c2", "send_to_chat", {"chat": public, "text": "Please continue."})]),
+        tool_call_frames([("c1", "run_code", {"description": "Read current progress",
+                         "code": f"await workspace('read_chat', {{chat:'{public}'}})"})]),
+        tool_call_frames([("c2", "run_code", {"description": "Relay the request",
+                         "code": f"await workspace('send_to_chat', {{chat:'{public}',text:'Please continue.'}})"})]),
         text_frames("Proposed it."),
     ) as provider:
         run_async(run_turn(uid, "nudge Build", thread=chats.get_thread(uid, tid)))
 
     results = {m.get("tool_call_id"): m["content"] for m in provider.bodies[2]["messages"] if m.get("role") == "tool"}
     assert "untrusted record" in results["c1"]
-    assert json.loads(results["c2"])["proposal"]["action"] == "send_to_chat"
+    assert "awaiting_confirmation" in results["c2"]
     assert user_texts(pk) == []
-    [stored] = [t for m in chats.get_thread(uid, tid)["messages"] for t in m.get("tools") or [] if t["name"] == "send_to_chat"]
-    assert json.loads(stored["output"])["proposal"]["args"] == {"chat": public, "text": "Please continue.", "mode": "queue"}
+    [card] = [p for m in chats.get_thread(uid, tid)["messages"] for t in m.get("tools") or []
+              if t["name"] == "run_code" for p in json.loads(t["output"])["proposals"]]
+    assert card["action"] == "send_to_chat" and card["id"] in results["c2"]
+    assert card["args"] == {"chat": public, "text": "Please continue.", "mode": "queue"}
     # A resumed leg stays tainted even once a compaction folds the read away.
     run = db.fetchone("SELECT request FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL", (tid,))
     assert json.loads(run["request"])["agent"]["assistant_tainted"] is True

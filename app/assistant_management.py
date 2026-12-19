@@ -12,15 +12,18 @@ from .database_errors import IntegrityError
 
 logger = logging.getLogger(__name__)
 
-HELP = {
-    "create_project": "{machine, name, path, text?}",
-    "set_machine_enabled": "{machine, enabled}",
-    "rename_chat": "{chat, title}",
-    "rename_project": "{project, name}",
-    "archive_chat": "{chat}",
-    "archive_project": "{project}",
+FIELDS = {
+    "create_project": ("machine", "name", "path", "text?"),
+    "set_machine_enabled": ("machine", "enabled"),
+    "rename_chat": ("chat", "title"),
+    "rename_project": ("project", "name"),
+    "archive_chat": ("chat",),
+    "archive_project": ("project",),
 }
-ACTIONS = tuple(HELP)
+_TYPES = {"machine": "id or alias", "project": "id", "enabled": "boolean", "path": "absolute directory"}
+HELP = {name: "{" + ", ".join(f"{key}:{_TYPES.get(key, 'string')}" for key in fields) + "}"
+        for name, fields in FIELDS.items()}
+ACTIONS = tuple(FIELDS)
 
 
 class ActionError(ValueError):
