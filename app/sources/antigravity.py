@@ -30,7 +30,7 @@ from .. import accounts, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
-from ..providers import auth_flows, creds
+from ..providers import auth_flows, creds, logins
 from ..providers.spec import catalog_forced
 from ..proxy import UsageStream
 from . import http_pool, pool_policy, pool_refresh
@@ -699,7 +699,10 @@ async def _announce_trajectory(client: httpx.AsyncClient, token: str, trajectory
         await resp.aclose()
     except httpx.HTTPError:
         logger.debug("Antigravity writeTrajectoryAcls failed", exc_info=True)
-async def complete_login(raw_input: str, verifier: str, expected_state: str, donated_by: int) -> tuple[int | None, str]:
+
+
+async def complete_login(raw_input: str, verifier: str, expected_state: str, donated_by: int, *,
+                         pending: dict | None = None) -> tuple[int | None, str]:
     code, state = parse_callback_input(raw_input)
     if not code:
         return None, "Paste the authorization code or the full redirect URL from Google."
@@ -731,6 +734,8 @@ async def complete_login(raw_input: str, verifier: str, expected_state: str, don
         "account_id": str(userinfo.get("id") or userinfo.get("sub") or userinfo.get("email") or "").strip(),
         **lca_info,
     }
+    if pending is not None and not logins.claim(donated_by, "antigravity", pending):
+        return None, "That Antigravity sign-in expired, was cancelled or was replaced."
     sid = ensure_antigravity_source()
     cred_id = store_tokens(sid, tokens, donated_by=donated_by, label=profile["email"] or "Antigravity account", profile=profile)
     # The CLI starts right after its sign-in: its start burst reads the quota too.

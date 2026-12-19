@@ -93,7 +93,7 @@ async def chatgpt_poll(request: Request):
         return JSONResponse({"pending": True})
     error_text = str(result.get("error") or "")
     if _terminal_oauth_error(error_text):
-        logins.drop(user["id"], "chatgpt")
+        logins.claim(user["id"], "chatgpt", pending)
         return JSONResponse({"error": "OpenAI sign-in was denied or expired. Start again."}, status_code=400)
     return JSONResponse(
         {"pending": True, "error": error_text or "OpenAI returned an unexpected response; retrying.", "retry_after": pending.get("interval", 5)},

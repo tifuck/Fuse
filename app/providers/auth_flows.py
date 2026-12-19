@@ -98,6 +98,6 @@ def device_step(user_id: int, provider: str, label: str, pending: dict, data: di
     if err == "authorization_pending":
         return 200, {"pending": True, "retry_after": pending.get("interval", 5)}
     if terminal_error(str(err or data.get("error_description") or "")):
-        logins.drop(user_id, provider)
+        logins.claim(user_id, provider, pending)
         return 400, {"error": f"{label} sign-in was denied or expired. Start again."}
     return retrying(pending, f"{label} returned an unexpected response; retrying.")
