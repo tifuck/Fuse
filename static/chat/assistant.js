@@ -2,8 +2,9 @@
 // lists and an avatar at the end of the header. The runtime places them by
 // the views' hooks ([data-history-top], [data-chat-bar]); the theme draws
 // them (assistantRowHtml, assistantHeadHtml) and keeps data-assistant-entry.
-// GET /assistant/state fills them once; the socket's assistant.board and
-// assistant.updated (sync/stream.js) keep them live. Ctrl/Cmd+J opens the
+// GET /assistant/entry fills them without opening an assistant chat. The
+// socket's assistant.board invalidates the badges; assistant.updated sets
+// the profile (sync/stream.js). Ctrl/Cmd+J opens the
 // assistant. A failed turn's error and a chat's closing question carry a
 // Dismiss ([data-attn-dismiss]) shown while the board lists that item for
 // the open chat; it clears the item for good, on every device.
@@ -13,6 +14,8 @@ export function createAssistantEntry({ net, ui, state }) {
   let profile = null;
   let board = null;
   let draw = null;
+  let dirty = true;
+  let loading = false;
   const SLOTS = [
     { kind: "row", anchor: "[data-history-top]", where: "beforebegin", html: ui.assistantRowHtml },
     { kind: "head", anchor: "[data-chat-bar]", where: "beforeend", html: ui.assistantHeadHtml },
@@ -70,15 +73,40 @@ export function createAssistantEntry({ net, ui, state }) {
     try { sessionStorage.setItem(FROM_KEY, location.pathname + location.search); } catch (_) {}
   }
 
+  function setProfile(value) {
+    profile = value;
+    document.dispatchEvent(new CustomEvent("fuse:assistant-profile", { detail: profile }));
+  }
+
+  // Replay bursts and hidden tabs need only the latest counts. An event
+  // during a read schedules one more read rather than losing the change.
+  async function refresh() {
+    if (!dirty || loading || document.hidden) return;
+    loading = true;
+    dirty = false;
+    try {
+      const data = await net.api("/assistant/entry");
+      if (!profile) setProfile(data.profile);
+      if (!dirty) board = data.board;
+      paint();
+      syncDismiss();
+    } catch (_) {
+      dirty = true;
+      return;
+    } finally {
+      loading = false;
+    }
+    if (dirty) refresh();
+  }
+
   function receive(type, payload) {
-    if (type === "assistant.board" && payload.board) board = payload.board;
-    else if (type === "assistant.updated" && payload.profile) {
-      profile = payload.profile;
-      // The choices cards' copy (choices.js).
-      document.dispatchEvent(new CustomEvent("fuse:assistant-profile", { detail: profile }));
-    } else return;
-    paint();
-    syncDismiss();
+    if (type === "assistant.board") {
+      dirty = true;
+      refresh();
+    } else if (type === "assistant.updated" && payload.profile) {
+      setProfile(payload.profile);
+      paint();
+    }
   }
 
   async function start() {
@@ -108,14 +136,11 @@ export function createAssistantEntry({ net, ui, state }) {
       leave();
       location.assign(ASSISTANT_PATH);
     });
+    document.addEventListener("visibilitychange", refresh);
     try {
-      const [state, avatar] = await Promise.all([net.api("/assistant/state"), import('../assistant/avatar/render.js')]);
-      // An event that landed meanwhile is newer than this read.
-      profile = profile || state.profile;
-      board = board || state.board;
+      const [avatar] = await Promise.all([import('../assistant/avatar/render.js'), refresh()]);
       draw = avatar.render;
       paint();
-      syncDismiss();
       // Quiet hours start and end on the clock.
       setInterval(paint, 60000);
     } catch (_) {}

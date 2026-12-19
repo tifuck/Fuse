@@ -102,7 +102,7 @@ export function createChoices(ctx) {
 
   function assistantProfile() {
     if (!assistant) {
-      assistant = net.api("/assistant/state").then((data) => data.profile);
+      assistant = net.api("/assistant/entry").then((data) => data.profile);
       assistant.catch(() => { assistant = null; });
     }
     return assistant;
