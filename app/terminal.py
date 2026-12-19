@@ -390,10 +390,13 @@ def _ssh_command(os_name: str, shell: str, cwd: str) -> str | None:
             return "powershell.exe -NoLogo -NoExit -Command \"Set-Location -LiteralPath '{}'\"".format(
                 cwd.replace("'", "''").replace('"', ""))
         return "powershell.exe -NoLogo"
-    if not cwd or cwd == "~":
+    if not cwd or cwd in ("~", "$HOME"):
         return None
-    target = '"$HOME"/' + shlex.quote(cwd[2:]) if cwd.startswith("~/") else shlex.quote(cwd)
-    return f'cd -- {target} 2>/dev/null; exec "${{SHELL:-/bin/sh}}" -l'
+    if cwd.startswith(("~/", "$HOME/")):
+        target = '"$HOME"/' + shlex.quote(cwd.split("/", 1)[1])
+    else:
+        target = shlex.quote(cwd)
+    return f'cd -- {target} && exec "${{SHELL:-/bin/sh}}" -l'
 
 
 class _SshPty:

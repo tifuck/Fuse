@@ -23,6 +23,7 @@ import ntpath
 import posixpath
 import shlex
 import stat
+import sys
 import time
 import traceback
 from uuid import uuid4
@@ -112,20 +113,34 @@ class _Leg:
         self.path = ""
 
 
+class _CommitUnknown(WorkspaceError):
+    def __init__(self, detail):
+        super().__init__(f"{detail}; commit outcome unknown. Check the destination before retrying.")
+
+
 async def _agent_op(leg: _Leg, user_id, op: str, args: dict, seconds: int) -> dict:
     """A connector call whose reply carries a JSON object in `out`."""
     from .. import workspace as ws
 
-    data = await ws._agent_call(user_id, leg.host_id, op, args, seconds, enrich=False)
+    committing = args.get("action") == "commit"
+    try:
+        data = await ws._agent_call(user_id, leg.host_id, op, args, seconds, enrich=False)
+    except Exception as exc:
+        if committing:
+            raise _CommitUnknown(str(exc) or type(exc).__name__) from exc
+        raise
     if not data.get("ok"):
         detail = str(data.get("err") or "").strip() or str(data.get("error") or "").strip() or f"{op} failed"
         raise WorkspaceError(detail[:300])
     try:
         out = json.loads(data["out"]) if "out" in data else data
     except (TypeError, ValueError):
-        raise WorkspaceError(f"invalid connector {op} response") from None
-    if not isinstance(out, dict) or not out.get("ok", True):
-        raise WorkspaceError(str((out or {}).get("error") or f"{op} failed")[:300])
+        out = None
+    if not isinstance(out, dict):
+        error = _CommitUnknown if committing else WorkspaceError
+        raise error(f"invalid connector {op} response")
+    if not out.get("ok", True):
+        raise WorkspaceError(str(out.get("error") or f"{op} failed")[:300])
     return out
 
 
@@ -200,6 +215,19 @@ class _AgentSource:
         return None
 
 
+async def _ssh_digest(leg, user_id, path):
+    from .. import workspace as ws
+
+    quoted = shlex.quote(path)
+    command = (f"if command -v sha256sum >/dev/null 2>&1; then sha256sum < {quoted}; "
+               f"else shasum -a 256 < {quoted}; fi")
+    result = await ws._run_remote(user_id, leg.host_id, command, "~", 120, rate=False, login=False)
+    words = result.stdout.split()
+    if result.exit_status != 0 or not words or len(words[0]) != 64:
+        raise WorkspaceError(f"could not verify SHA-256 for {path}; copy not published")
+    return words[0].lower()
+
+
 class _SshSource:
     def __init__(self, leg: _Leg, user_id):
         self.leg, self.user_id = leg, user_id
@@ -253,12 +281,11 @@ class _SshSource:
     async def close(self) -> None:
         try:
             if self.handle is not None:
-                with contextlib.suppress(Exception):
+                async with asyncio.timeout(ABORT_S):
                     await self.handle.close()
         finally:
             if self.lease is not None:
-                with contextlib.suppress(Exception):
-                    await self.lease.__aexit__(None, None, None)
+                await self.lease.__aexit__(*sys.exc_info())
 
 
 class _AgentDest:
@@ -309,7 +336,7 @@ class _AgentDest:
                               {"action": "commit", "transfer": self.transfer, "sha256": digest}, COMMIT_S)
         self.opened = False
         if out.get("size") != size or str(out.get("sha256") or "").lower() != digest:
-            raise WorkspaceError("the written file does not match the source (size or sha256); it was not kept")
+            raise _CommitUnknown("connector reported a different size or sha256")
 
     async def abort(self) -> None:
         writing, self.writing = self.writing, collections.deque()
@@ -329,6 +356,7 @@ class _SshDest:
         self.leg, self.user_id = leg, user_id
         self.lease = self.sftp = self.handle = self.attrs = None
         self.tmp = ""
+        self.old_digest = None
         self.existed = False
         self.old_size = None
 
@@ -352,6 +380,9 @@ class _SshDest:
             what = "a directory" if stat.S_ISDIR(self.attrs.permissions or 0) else "not a regular file"
             raise WorkspaceError(f"{path} is {what}; pass a file path")
         self.existed = self.attrs is not None
+        # On SFTP v3, two different files can share every reported attribute.
+        if self.existed and not getattr(self.attrs, "mtime_ns", None):
+            self.old_digest = await _ssh_digest(self.leg, self.user_id, path)
         self.old_size = getattr(self.attrs, "size", None) if self.attrs is not None else None
         paths = ntpath if self.leg.windows else posixpath
         parent = paths.dirname(path)
@@ -394,13 +425,7 @@ class _SshDest:
         await handle.close()
         if (getattr(await self.sftp.lstat(self.tmp), "size", None)) != size:
             raise WorkspaceError("the written file does not match the source size; it was not kept")
-        part = shlex.quote(self.tmp)
-        command = f"if command -v sha256sum >/dev/null 2>&1; then sha256sum < {part}; else shasum -a 256 < {part}; fi"
-        result = await ws._run_remote(self.user_id, self.leg.host_id, command, "", 120, rate=False, login=False)
-        words = result.stdout.split()
-        if result.exit_status != 0 or not words:
-            raise WorkspaceError("could not verify the written file SHA-256; it was not kept")
-        if words[0].lower() != digest:
+        if await _ssh_digest(self.leg, self.user_id, self.tmp) != digest:
             raise WorkspaceError("the written file does not match the source SHA-256; it was not kept")
         if self.attrs is not None:
             with contextlib.suppress(Exception):
@@ -417,7 +442,8 @@ class _SshDest:
             if not ws._sftp_missing(exc):
                 raise ws._sftp_error(exc, path, "write") from exc
             now = None
-        if (now is not None) != self.existed or ws._sftp_version(now) != ws._sftp_version(self.attrs):
+        if ((now is not None) != self.existed or ws._sftp_version(now) != ws._sftp_version(self.attrs)
+                or (self.old_digest is not None and await _ssh_digest(self.leg, self.user_id, path) != self.old_digest)):
             raise WorkspaceError(f"{path} changed during the copy; it was not replaced")
         try:
             if self.existed:
@@ -428,8 +454,8 @@ class _SshDest:
         except asyncssh.SFTPOpUnsupported:
             raise WorkspaceError("server does not support atomic rename; destination unchanged") from None
         except Exception as exc:
-            if ws._sftp_transport_error(exc):
-                raise
+            if ws._sftp_transport_error(exc) or isinstance(exc, TimeoutError):
+                raise _CommitUnknown(str(exc) or type(exc).__name__) from exc
             raise ws._sftp_error(exc, path, "write") from exc
         self.tmp = ""
         await self._release()
@@ -454,9 +480,10 @@ class _SshDest:
                 await lease.__aexit__(None, None, None)
 
 
-def _receipt(dest, error: str) -> str:
+def _receipt(dest, error: str, unconfirmed: bool) -> str:
     if error:
-        return f"{dest.leg.alias}: failed: {error}"
+        state = "unconfirmed" if unconfirmed else "failed"
+        return f"{dest.leg.alias}: {state}: {error}"
     if not dest.existed:
         return f"{dest.leg.alias}: created {dest.leg.path}"
     was = f" (was {_human(dest.old_size)})" if isinstance(dest.old_size, int) else ""
@@ -637,7 +664,7 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     errors: dict[int, str] = {}
     committed: set[int] = set()
     committing = False
-    timed_out = False
+    unconfirmed = set()
     digest = hashlib.sha256()
     copied = 0
     try:
@@ -653,6 +680,8 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
                     try:
                         await fn(w)
                     except Exception as exc:
+                        if isinstance(exc, _CommitUnknown):
+                            unconfirmed.add(id(w))
                         errors[id(w)] = exc.detail if isinstance(exc, WorkspaceError) else (
                             ws._host_failure(exc) or (str(exc) or exc.__class__.__name__, ""))[0]
 
@@ -694,9 +723,14 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
                 if live() and copied != size:
                     raise WorkspaceError(f"read {copied} of {size} bytes from {src.path}; nothing was kept")
 
+                if (live() and isinstance(reader, _SshSource) and not getattr(reader.before, "mtime_ns", None)
+                        and await _ssh_digest(src, user_id, src.path) != digest.hexdigest()):
+                    raise WorkspaceError(f"{src.path} changed while it was being copied; nothing was kept")
+
                 async def commit(w):
                     try:
-                        await w.commit(size, digest.hexdigest())
+                        async with ws._mutation_lock(user_id, w.leg.host_id, w.leg.path, windows=w.leg.windows):
+                            await w.commit(size, digest.hexdigest())
                         committed.add(id(w))
                     finally:
                         # A lost reply may still mean the remote rename succeeded.
@@ -708,10 +742,10 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     except TimeoutError:
         if not committing:
             raise
-        timed_out = True
         for w in writers:
-            if id(w) not in committed:
-                errors.setdefault(id(w), "copy timed out; commit outcome unknown. Check the destination before retrying.")
+            if id(w) not in committed and id(w) not in errors:
+                unconfirmed.add(id(w))
+                errors[id(w)] = _CommitUnknown("copy timed out").detail
     finally:
         # Part files go and the source closes even when the call is stopped meanwhile.
         cleanup = asyncio.ensure_future(_cleanup(writers, reader))
@@ -724,9 +758,9 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     sha = digest.hexdigest()
     head = f"Copied {_base_name(src.path, src.windows)} ({_human(size)}, sha256 {sha}) from {src.alias}:{src.path}"
     if not committed:
-        status = "No confirmed copy of" if timed_out else "Did not copy"
+        status = "No confirmed copy of" if unconfirmed else "Did not copy"
         head = f"{status} {src.alias}:{src.path} ({_human(size)})"
-    lines = [head, *(_receipt(w, errors.get(id(w), "")) for w in writers)]
+    lines = [head, *(_receipt(w, errors.get(id(w), ""), id(w) in unconfirmed) for w in writers)]
     text = "\n".join(lines)
     rec = {
         "name": "copy_file", "status": "done" if not errors else "error", "host": src.alias, "host_id": src.host_id,
@@ -740,6 +774,10 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     if to_path:
         rec["to_path"] = to_path
     if errors:
-        failed = [w.leg.alias for w in writers if id(w) in errors]
-        rec["error"] = f"copy failed on {', '.join(failed)}"
+        failed = [w.leg.alias for w in writers if id(w) in errors and id(w) not in unconfirmed]
+        unsure = [w.leg.alias for w in writers if id(w) in unconfirmed]
+        rec["error"] = "; ".join(filter(None, [
+            f"copy failed on {', '.join(failed)}" if failed else "",
+            f"copy unconfirmed on {', '.join(unsure)}" if unsure else "",
+        ]))
     return text, rec

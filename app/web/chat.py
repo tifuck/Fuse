@@ -865,23 +865,24 @@ async def chat_project_agents_put(request: Request, thread_id: str):
     host_id, cwd, _ = binding
     from .. import workspace
 
-    workspace.invalidate_agents_cache(user["id"], host_id)
-    report = {}
-    name, previous = await workspace.load_project_agents(user["id"], host_id, cwd, report=report)
-    if report.get("reason") in ("host", "locked") or "\n[Project instructions truncated: " in previous:
-        raise HTTPException(409, "Cannot verify the complete instruction file. Reload before saving.")
-    current = _instruction_revision(binding, name, previous)
-    if ("binding" in raw or "version" in raw) and any(raw.get(k) != v for k, v in current.items()):
-        raise HTTPException(409, "The project or its instructions changed. Reload before saving.")
-    if binding != await asyncio.to_thread(_project_binding, user, thread_id):
-        raise HTTPException(409, "The project moved. Reload before saving.")
-    text, rec = await workspace.execute(
-        "write_file", json.dumps({"path": name or "AGENTS.md", "content": content}),
-        user_id=user["id"], bound_host_id=host_id, bound_cwd=cwd,
-    )
-    if rec.get("status") == "error":
-        raise HTTPException(400, str(rec.get("error") or text or "write failed"))
-    return await _project_agents_payload(user, *binding)
+    async with workspace.instruction_edit(user["id"], host_id):
+        workspace.invalidate_agents_cache(user["id"], host_id)
+        report = {}
+        name, previous = await workspace.load_project_agents(user["id"], host_id, cwd, report=report)
+        if report.get("reason") in ("host", "locked") or "\n[Project instructions truncated: " in previous:
+            raise HTTPException(409, "Cannot verify the complete instruction file. Reload before saving.")
+        current = _instruction_revision(binding, name, previous)
+        if ("binding" in raw or "version" in raw) and any(raw.get(k) != v for k, v in current.items()):
+            raise HTTPException(409, "The project or its instructions changed. Reload before saving.")
+        if binding != await asyncio.to_thread(_project_binding, user, thread_id):
+            raise HTTPException(409, "The project moved. Reload before saving.")
+        text, rec = await workspace.execute(
+            "write_file", json.dumps({"path": name or "AGENTS.md", "content": content}),
+            user_id=user["id"], bound_host_id=host_id, bound_cwd=cwd,
+        )
+        if rec.get("status") == "error":
+            raise HTTPException(400, str(rec.get("error") or text or "write failed"))
+        return await _project_agents_payload(user, *binding)
 
 
 async def _project_agents_payload(user, host_id: int, cwd: str, project_id: int | None, body: bool = True) -> JSONResponse:
