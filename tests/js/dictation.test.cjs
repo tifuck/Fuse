@@ -30,6 +30,24 @@ test('splice spaces dictated text into the composer', async () => {
   assert.deepEqual(splice('Fix', 'the bug', ''), { value: 'Fix the bug', caret: 11 });
   assert.deepEqual(splice('a ', 'b', 'c'), { value: 'a b c', caret: 3 });
   assert.deepEqual(splice('x', '', 'y'), { value: 'xy', caret: 1 });
+  assert.deepEqual(splice('Try', 'this', '?'), { value: 'Try this?', caret: 8 });
+});
+
+test('clean only obvious hesitations and loose punctuation', async () => {
+  const { cleanTranscript } = await core();
+  assert.equal(cleanTranscript("Um, uh, I'm, um, ready !"), "I'm ready!");
+  assert.equal(cleanTranscript('Uh-huh, so I like this , you know ?'), 'Uh-huh, so I like this, you know?');
+  assert.equal(cleanTranscript('Umm.'), '');
+  assert.equal(cleanTranscript('UM, umbrella, uh_oh and uh.js'), 'UM, umbrella, uh_oh and uh.js');
+});
+
+test('dictation preserves quotes, code and numbers', async () => {
+  const { cleanTranscript } = await core();
+  const text = 'I’m using `git add .` and "wait, um, no !" on v1.2.3 at 1,000.50 or 3 . 14';
+  assert.equal(cleanTranscript('Um, ' + text), text);
+  assert.equal(cleanTranscript('git add .'), 'git add .');
+  assert.equal(cleanTranscript('x ? y : z'), 'x ? y : z');
+  assert.equal(cleanTranscript('```js\nconst x = a ? b : 1;\n```'), '```js\nconst x = a ? b : 1;\n```');
 });
 
 test('phrases open on speech, grow, and close at a pause', async () => {

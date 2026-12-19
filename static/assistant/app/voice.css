@@ -1,0 +1,125 @@
+/* Shared by /assistant and the three themes. The top layer keeps the phone
+   recorder clear of the composer's clipping and stacking contexts. */
+.voice-screen[open] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  justify-items: center;
+  align-items: center;
+  gap: clamp(12px, 5dvh, 56px);
+  box-sizing: border-box;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: max(28px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
+  border: 0;
+  background: var(--ink);
+  color: var(--mist);
+  font: 500 1rem/1.4 var(--sans, system-ui);
+  text-align: center;
+  overscroll-behavior: contain;
+}
+.voice-screen::backdrop { background: var(--ink); }
+.voice-status { color: var(--mute); }
+.voice-orb {
+  width: min(43vw, 27dvh, 224px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 32% 20%, #fff9, transparent 45%),
+    radial-gradient(circle at 48% 35%, var(--brass) 32%, color-mix(in srgb, var(--brass) 36%, var(--ink)) 70%, var(--brass) 76%);
+  box-shadow: inset 0 0 12px #fff5, 0 0 64px color-mix(in srgb, var(--brass) 32%, transparent);
+  transform: scale(calc(0.85 + 0.3 * var(--voice-level)));
+  filter: brightness(calc(0.92 + 0.25 * var(--voice-level)));
+  transition: transform 100ms ease-out, filter 100ms;
+}
+.voice-words {
+  width: min(100%, 30rem);
+  min-width: 0;
+  height: 6em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: clamp(1.125rem, 5vw, 1.5rem);
+  line-height: 1.5;
+}
+.voice-actions {
+  display: flex;
+  gap: 14px;
+  width: min(100%, 24rem);
+}
+.voice-actions button {
+  flex: 1;
+  min-height: 52px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: inherit;
+  color: var(--mist);
+  background: var(--panel);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.voice-actions [data-dictation-done] {
+  background: var(--brass);
+  border-color: transparent;
+  color: var(--on-brass, var(--ink));
+}
+.voice-actions button:disabled { opacity: 0.6; }
+@media (max-height: 500px) {
+  .voice-screen[open] { gap: 8px; padding-block: 12px max(12px, env(safe-area-inset-bottom)); }
+  .voice-orb { width: min(20dvh, 80px); }
+  .voice-words { height: 4.5em; font-size: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb { transform: none; }
+}
+
+.as-voice { position: relative; }
+.as-voice .as-voice-mic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: var(--a-ctl);
+  min-height: var(--a-ctl);
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--a-muted);
+  touch-action: none;
+  cursor: pointer;
+}
+.as-voice .as-voice-mic:is(:hover, .is-live) { color: var(--a-accent); }
+.as-voice :is(.dictation:not([hidden]), .as-voice-error:not(:empty)) {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 8px);
+  inset-inline: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  background: var(--a-raise);
+  color: var(--a-text);
+  border: 1px solid var(--a-line);
+  border-radius: var(--a-r-m);
+  font: 500 0.875rem/1.4 var(--a-font);
+}
+.as-voice .as-voice-error:empty { display: none; }
+.as-voice.is-dictating .as-voice-error:not(:empty) { bottom: calc(100% + 64px); }
+.as-voice .dictation button {
+  background: none;
+  border: 0;
+  border-radius: var(--a-r-s);
+  min-height: 32px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.as-voice .dictation button:hover { background: var(--a-tint); }
+.as-voice .dictation [data-dictation-done] { color: var(--a-accent); }
+.as-voice [data-dictation-time] { font-variant-numeric: tabular-nums; color: var(--a-muted); }
+.as-voice .dictation-bars { display: flex; gap: 2px; height: 20px; flex: 1; max-width: 128px; }
+.as-voice .dictation-bars i { flex: 1; background: var(--a-accent); border-radius: 2px; }
