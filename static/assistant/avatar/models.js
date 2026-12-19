@@ -12,7 +12,7 @@
 
 export const STYLES = [
   ['dot', 'Dot'], ['cube', 'Cube'], ['bit', 'Bit'], ['bitpunk', 'Bit punk'],
-  ['punk', 'Punk'], ['ansi', 'ANSI'], ['typeset', 'Typeset'], ['unicode', 'Unicode'],
+  ['punk', 'Punk'], ['ansi', 'ANSI'], ['typeset', 'Typeset'], ['unicode', 'Unicode'], ['story', 'Storybook'],
 ];
 
 export const MOTIONS = [['lively', 'Lively'], ['calm', 'Calm'], ['still', 'Still']];
@@ -204,8 +204,8 @@ export const PALETTES = [
 ];
 
 export const FAVORITES = {
-  animals: ['ghost', 'frog', 'penguin', 'mouse', 'bear', 'cat', 'robot', 'fox'],
-  styles: ['dot', 'bit', 'cube', 'bitpunk', 'punk', 'unicode'],
+  animals: ['cat', 'fox', 'bunny', 'frog', 'penguin', 'ghost', 'robot', 'axolotl'],
+  styles: ['story'],
 };
 
 export const NAMES = [
