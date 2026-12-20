@@ -4,9 +4,29 @@ import { esc } from "./md.js";
 
 const AWAY = 30 * 60 * 1000;
 
-export function returning(saved, updated, now) {
-  const at = saved?.at || Date.parse(updated);
-  return Number.isFinite(at) && now - at > AWAY;
+// Work backwards through server-stamped turns, not the last visit of this browser.
+// The boundary is the prior reply, so its successor's question stays visible too.
+function conversationBoundary({ messages, run, updated_at }, now) {
+  const live = run && ["queued", "running"].includes(run.status);
+  let nextStart = now;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.role !== "assistant") continue;
+    if (live && msg.id === run.message_id) {
+      nextStart = Date.parse(run.created_at || updated_at) || now;
+      continue;
+    }
+    const last = i === messages.length - 1;
+    const end = Date.parse(msg.endedAt || msg.created_at || (last ? updated_at : ""));
+    // An undated older reply cannot establish continuity with the current exchange.
+    if (!Number.isFinite(end)) {
+      if (!last) return msg.id;
+      continue;
+    }
+    if (nextStart - end > AWAY) return msg.id;
+    nextStart = end - (msg.elapsedMs || 0);
+  }
+  return "";
 }
 
 export function windowStart(messages, boundary) {
@@ -15,52 +35,39 @@ export function windowStart(messages, boundary) {
   return messages.findIndex((m) => m.id === boundary) + 1;
 }
 
-export function workspaceWindow(thread) {
-  const key = "fuse.assistant.window." + thread.id;
-  function read() {
-    try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (_) { return {}; }
-  }
-  const saved = read();
-  let boundary = saved.boundary || "";
-  let away = returning(saved, thread.updated_at, Date.now());
-  let hiddenAt = 0;
-  function save() {
-    try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), boundary })); } catch (_) {}
-  }
+export function workspaceWindow() {
+  let boundary = "", latest = null, hiddenAt = null, expanded = false;
   return {
-    get peek() { return away || Boolean(boundary) || document.hidden; },
+    // The initial snapshot cannot acknowledge unread work until we know it will be shown.
+    get peek() { return latest === null || hiddenAt !== null || Boolean(boundary); },
     get boundary() { return boundary; },
-    remember() { if (!document.hidden) save(); },
-    leave() {
-      if (hiddenAt) return;
-      hiddenAt = Date.now();
-      save();
-    },
-    enter() {
-      if (!hiddenAt) return;
-      const last = Math.max(hiddenAt, read().at || 0);
-      away = returning({ at: last }, null, Date.now());
-      hiddenAt = 0;
-      return away;
-    },
-    accept(t) {
-      if (document.hidden) return false;
-      const reset = away;
-      if (away) {
-        const live = ["queued", "running"].includes(t.run?.status);
-        const index = live ? t.messages.findIndex((m) => m.id === t.run.message_id) : t.messages.length;
-        // Keep the whole active turn, even when it began while the tab was away.
-        const first = live && t.messages[index - 1]?.role === "user" ? index - 1 : index;
-        boundary = t.messages[first - 1]?.id || "";
-        away = false;
+    get expanded() { return expanded; },
+    leave(now) { hiddenAt ??= now; },
+    enter(now) {
+      if (hiddenAt === null) return false;
+      if (expanded && now - hiddenAt > AWAY) {
+        expanded = false;
+        boundary = null; // Discard the paged archive even when the whole live window is recent.
       }
-      save();
-      return reset;
+      hiddenAt = null;
+      latest = null;
+      return !expanded;
+    },
+    accept(thread, now, cached = false) {
+      const id = thread.run?.id || thread.messages.at(-1)?.id || "";
+      // A refresh of the same turn must not blank a page somebody is reading.
+      // A cached foreground preview is provisional until the new server snapshot.
+      if (hiddenAt !== null || latest === id) return false;
+      if (!cached) latest = id;
+      if (expanded) return false;
+      const next = conversationBoundary(thread, now);
+      if (next === boundary) return false;
+      boundary = next;
+      return true;
     },
     restore() {
-      away = false;
+      expanded = true;
       boundary = "";
-      save();
     },
   };
 }
