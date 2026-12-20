@@ -76,7 +76,8 @@ Each option is `{name, spec}`. `name` is a short label for the option (1-40 char
 ```
 
 Every character uses the same illustration style. Omit `style`.
-- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`.
+- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`, `skull`, `drake`, `knight`, `golem`, `bulldog`, `wolf`, `ram`, `raven`, `cyborg`, `android`, `core`, `mech`.
+  Rattle = `skull`, Cinder = `drake` (dragon), Rook = `knight` (black knight), Forge = `golem` (lava golem), Diesel = `bulldog`, Fang = `wolf` (dire wolf), Breaker = `ram`, Vesper = `raven`, Cipher = `cyborg`, Specter = `android` (stealth android), Axis = `core` (AI core), Bastion = `mech` (heavy mech).
 - `palette`: `natural` (the animal's own colors), `ink`, `mint`, `peach`, `berry`, `sky`, `lemon`, `lilac`, `cocoa`, `slate`, `snow`, or `custom` with `body` and `accent` as `#rrggbb`. `body` and `accent` go only with `custom`.
 - `accessory`: `none`, `beanie`, `cap`, `crown`, `bow`, `headphones`, `glasses`, `shades`, `scarf`, `flower`, `party`.
 - `motion`: `lively`, `calm`, `still`.

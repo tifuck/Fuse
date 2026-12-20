@@ -527,6 +527,21 @@ def test_avatar_choices_are_catalog_looks_only(fresh_db):
             artifacts.create(uid, title="c", html=json.dumps(spec), fmt="choices")
 
 
+def test_new_companions_round_trip_from_shared_choices_to_profile(fresh_db):
+    from app import assistant
+
+    uid = quick_user()
+    for group in (("skull", "drake", "knight", "golem"), ("bulldog", "wolf", "ram", "raven"),
+                  ("cyborg", "android", "core", "mech")):
+        looks = [{"name": animal, "spec": {"animal": animal, "motion": "calm"}} for animal in group]
+        made = artifacts.create(uid, title="Companions", html=json.dumps({"avatar": looks}), fmt="choices")
+        saved = json.loads(html_at(uid, made["identifier"]))["avatar"]
+        assert [look["spec"]["animal"] for look in saved] == list(group)
+        for look in saved:
+            assistant.set_avatar(uid, look["spec"])
+            assert assistant.profile(uid)["avatar"] == look["spec"]
+
+
 def test_only_pages_offering_looks_carry_the_avatar_renderer():
     page = artifacts.render_document(artifacts._choices_text(json.dumps({"avatar": [{"name": "x", "spec": {}}]}), None, None),
                                      "choices")

@@ -1,7 +1,7 @@
 {
   "v": 1,
   "styles": ["dot", "cube", "bit", "bitpunk", "punk", "ansi", "typeset", "unicode", "story"],
-  "animals": ["cat", "fox", "bear", "panda", "pup", "mouse", "frog", "penguin", "ghost", "robot", "chick", "owl", "bunny", "cow", "pig", "octopus", "bat", "lizard", "snake", "koala", "raccoon", "tiger", "lion", "monkey", "sheep", "duck", "whale", "turtle", "dino", "axolotl"],
+  "animals": ["cat", "fox", "bear", "panda", "pup", "mouse", "frog", "penguin", "ghost", "robot", "chick", "owl", "bunny", "cow", "pig", "octopus", "bat", "lizard", "snake", "koala", "raccoon", "tiger", "lion", "monkey", "sheep", "duck", "whale", "turtle", "dino", "axolotl", "skull", "drake", "knight", "golem", "bulldog", "wolf", "ram", "raven", "cyborg", "android", "core", "mech"],
   "palettes": ["natural", "ink", "mint", "peach", "berry", "sky", "lemon", "lilac", "cocoa", "slate", "snow", "custom"],
   "accessories": ["none", "beanie", "cap", "crown", "bow", "headphones", "glasses", "shades", "scarf", "flower", "party"],
   "motions": ["lively", "calm", "still"],

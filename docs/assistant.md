@@ -28,11 +28,17 @@ and JS) and drops unknown keys. The whole spec is under 300 bytes.
 
 ### The cast
 
-Each entry in `models.js` has a closed body outline, independently drawn parts,
-markings, a colour, an eyelid pattern and cadence, and a prop or gesture.
+`models.js` assembles the cast, including `legends.js`, `wilds.js` and
+`machines.js`. Each character has a closed body outline, a colour, an eyelid
+pattern and cadence, and a prop or gesture. The layered characters use
+`drawing.js` to draw behind the body, beneath the eyes and over the face.
+Their `action` labels the preview button; `prop` plays during the same
+36–52% window of `--loop` as the matching movements in `motion/`.
+
 The character picker and settings use the same SVG as the chat header and
-choices. The editor previews activities without saving them. Existing names,
-colours, accessories and motion preferences stay on the v1 profile.
+choices. The editor previews activities without saving them. `selectableAnimals`
+omits the retired lizard and snake from the picker and shuffle, not from saved
+profiles or shared choices. Character labels do not rename the assistant.
 
 ### Animation
 
@@ -70,9 +76,9 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   `custom` only. Anything else is refused with the allowed ids, not
   defaulted. The stored spec is `assistant_avatar.normalize`d.
 - **Preview**: the choices page's CSP loads nothing from Fuse, so for a
-  document with an `avatar` field `render_document` inlines `models.js`,
-  `render.js` (each wrapped in a function, exports as a local object) and
-  `avatar.css` as `window.FUSE_AVATAR`, built once per process. The kit
+  document with an `avatar` field `render_document` inlines the renderer and
+  `avatar.css`, built once per process. `_avatar_kit` lists the modules in
+  dependency order and exposes `render.js` as `window.FUSE_AVATAR`. The kit
   (`app/artifact_choices.js`) draws each option idle with its motion and
   marks the one equal to the current look as in use.
 - **Apply** (`static/chat/choices.js`, all three views): Use this needs a
