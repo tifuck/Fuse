@@ -200,6 +200,7 @@ def _avatar_kit() -> str:
     nothing from Fuse, so the modules are inlined, each wrapped in a function
     whose exports become a local object; the kit gets render.js's exports as
     window.FUSE_AVATAR."""
+    from . import static_assets
     from .assistant_avatar import CATALOG
 
     folder = CATALOG.parent
@@ -212,7 +213,10 @@ def _avatar_kit() -> str:
             raise RuntimeError(f"avatar {name}.js has an import or export the choices page cannot inline")
         parts.append(f'mods.{name} = (function () {{\n"use strict";\n{body}\nreturn {{ {", ".join(names)} }};\n}})();')
     script = "window.FUSE_AVATAR = (function () {\nvar mods = {};\n" + "\n".join(parts) + "\nreturn mods.render;\n})();"
-    css = (folder / "avatar.css").read_text(encoding="utf-8")
+    sheet = static_assets.rewritten("assistant/avatar/avatar.css")
+    if not sheet or b"@import" in sheet[1]:
+        raise RuntimeError("the avatar stylesheet must be self-contained")
+    css = sheet[1].decode("utf-8")
     if re.search(r"</(?:script|style)", script + css, re.I):
         raise RuntimeError("the avatar renderer would close its own tag")
     return f"<style>{css}</style><script>{script}</script>"

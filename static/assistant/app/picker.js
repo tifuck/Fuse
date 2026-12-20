@@ -1,13 +1,14 @@
 import { catalog, colors, normalize, render, STATES } from '../avatar/render.js';
 import { ANIMALS } from '../avatar/models.js';
 import { portrait } from './controls.js';
+import { paintPortrait } from '../avatar/pose.js';
 import { ICONS } from './cards.js';
 import { shuffleLook } from './setup-flow.js';
 
 const ACTIONS = {
   yarn: 'Chase yarn', book: 'Read a book', bubble: 'Blow bubbles', nap: 'Take a nap',
-  hop: 'Hop', slide: 'Go skating', sniff: 'Smell a flower', scan: 'Run a scan',
-  peck: 'Find a snack', ball: 'Toss a ball', firefly: 'Follow a spark',
+  hop: 'Hop', slide: 'Glide', sniff: 'Smell a flower', scan: 'Scan',
+  peck: 'Find a snack', ball: 'Bounce a ball', firefly: 'Follow a spark',
 };
 const STATES_TEXT = ['Idle', 'Thinking', 'Working', 'Needs you', 'Celebrating', 'Error', 'Sleeping'];
 const shapes = ['ghost', 'cat', 'frog', 'robot', 'bunny', 'axolotl', 'penguin', 'fox'];
@@ -48,8 +49,7 @@ export function mountPicker(host, { spec, onChange }) {
   function preview() {
     const character = ANIMALS[look.animal];
     stage.style.setProperty('--wash', colors(look).body);
-    hero.removeAttribute("data-pet");
-    hero.innerHTML = render(look, scene.value);
+    paintPortrait(hero, look, scene.value);
     trick.textContent = ACTIONS[character.trick];
     trick.hidden = look.motion === 'still';
     $('[data-restore]').disabled = JSON.stringify(look) === JSON.stringify(original);

@@ -13,7 +13,8 @@ import { ASSISTANT_PATH, FROM_KEY, entryView, isAssistantKey } from './assistant
 export function createAssistantEntry({ net, ui, state }) {
   let profile = null;
   let board = null;
-  let draw = null;
+  let draw = null, setPose = null;
+  let lastIdentity;
   let dirty = true;
   let loading = false;
   const SLOTS = [
@@ -25,17 +26,34 @@ export function createAssistantEntry({ net, ui, state }) {
   function paint() {
     if (!profile || !board || !draw) return;
     const view = entryView(profile, board);
-    const sig = JSON.stringify([profile.avatar, view]);
+    const identity = JSON.stringify([profile.avatar, view.name]);
+    const sig = JSON.stringify([identity, view]);
     for (const slot of SLOTS) {
       const old = document.querySelector(`[data-assistant-entry="${slot.kind}"]`);
       if (!slot.html || (old && drawn[slot.kind] === sig)) continue;
       const anchor = old || document.querySelector(slot.anchor);
       if (!anchor) continue;
-      const html = slot.html({ ...view, href: ASSISTANT_PATH, avatar: draw(profile.avatar, view.state, { uid: "chat-assistant-" + slot.kind }) });
-      if (old) old.outerHTML = html;
+      // Reparenting even the same SVG restarts its CSS animations. On a
+      // board update, patch only the theme's labels and count around it.
+      const sprite = old && lastIdentity === identity && old.querySelector('.av');
+      const avatar = sprite ? '' : draw(profile.avatar, view.state, { uid: 'chat-assistant-' + slot.kind, live: true });
+      const html = slot.html({ ...view, href: ASSISTANT_PATH, avatar });
+      if (sprite) {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const next = template.content.firstElementChild;
+        for (const attr of next.attributes) old.setAttribute(attr.name, attr.value);
+        const status = old.querySelector('[data-assistant-status]');
+        if (status) status.textContent = view.status;
+        old.querySelector('[data-assistant-badge]')?.remove();
+        const badge = next.querySelector('[data-assistant-badge]');
+        if (badge) sprite.after(badge);
+        setPose(sprite, view.state);
+      } else if (old) old.outerHTML = html;
       else anchor.insertAdjacentHTML(slot.where, html);
       drawn[slot.kind] = sig;
     }
+    lastIdentity = identity;
   }
 
   function openItem(kind) {
@@ -137,8 +155,9 @@ export function createAssistantEntry({ net, ui, state }) {
     });
     document.addEventListener("visibilitychange", refresh);
     try {
-      const [avatar] = await Promise.all([import('../assistant/avatar/render.js'), refresh()]);
+      const [avatar, pose] = await Promise.all([import('../assistant/avatar/render.js'), import('../assistant/avatar/pose.js'), refresh()]);
       draw = avatar.render;
+      setPose = pose.setPose;
       paint();
       // Quiet hours start and end on the clock.
       setInterval(paint, 60000);

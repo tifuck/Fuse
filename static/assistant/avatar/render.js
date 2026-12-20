@@ -49,9 +49,8 @@ const trim = 'var(--trim)', cream = '#fffaf2', ink = '#231f30', gold = '#ffbe35'
 const spark = (x, y) => at(x, y, group('fleck', path('M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9', gold)));
 const heart = path('M0 9C-23-5-6-16 0-7C6-16 23-5 0 9Z', '#ff536d');
 const happy = stroke('M39 57Q45 44 51 57M69 57Q75 44 81 57', 5.5);
-const shut = stroke('M39 56Q45 62 51 56M69 56Q75 62 81 56', 4.5);
 const smile = stroke('M55 67Q60 73 65 67', 3, 'var(--mouth)');
-const eyes = (dx = 0, dy = 0) => at(dx, dy, stroke('M45 50V60M75 50V60', 10.5));
+
 // Cels share the eye's baseline. The lid cuts across the pupil before the
 // pupil is replaced completely by a lash. The opposite eye can lag or wink.
 function eyelids(blink) {
@@ -60,14 +59,6 @@ function eyelids(blink) {
   const lash = stroke(display ? 'M-6 2H6' : blink === 'sunny' ? 'M-6 4Q0 -4 6 4' : 'M-6 1Q0 7 6 1', 4);
   const drawings = group('open-eyes', stroke('M0 -5V5', 10.5)) + group('mid-eyes', half) + group('closed-eyes', lash);
   return group('gaze lids-' + blink, at(45, 55, drawings) + at(75, 55, drawings));
-}
-const wink = stroke('M39 53L50 56L39 59', 4.5) + stroke('M75 50V60', 10.5);
-// Arms emerge only to gesture or hold something. A curved, round-ended
-// stroke joins each wrist to the body, including the raised wave poses.
-function hand(x, y) {
-  const shoulder = x < 60 ? 30 : 90;
-  const bend = y < 68 ? `${x} 63` : `${shoulder} ${y}`;
-  return stroke(`M${shoulder} 68Q${bend} ${x} ${y}`, 13, 'var(--limb)');
 }
 
 function restingFace(animal) {
@@ -110,42 +101,43 @@ function wear(item) {
   }
 }
 
-// Each performance has a different set of drawings, not a transform of the
-// neutral pose. Holds are intentional; moving props run between these cels.
-const cels = (...poses) => poses.map((pose, i) => group('cel f' + i, pose)).join('');
-const wave = cels(
-  eyes(2, -1) + hand(100, 64),
-  happy + smile + hand(101, 39) + stroke('M106 26L110 20', 3, trim),
-  happy + smile + hand(111, 49) + stroke('M109 34L116 31', 3, trim),
-  wink + smile + hand(101, 42),
-);
-const book = path('M28 74Q47 70 60 79Q73 70 92 74V98Q74 94 60 103Q47 94 28 98Z', trim) + stroke('M31 74Q48 70 60 79Q72 70 89 74M60 80V100', 3, cream);
-const orb = dot(0, 0, 9, trim) + stroke('M-5-2L-2-5', 2.5, cream);
+// Props are independent of the face. A trick never replaces the character's
+// eyes, markings or expression with a generic set of poses.
+const orb = dot(0, 0, 8, trim) + stroke('M-4-2L-2-4', 2, cream);
+const sleep = group('sleep-z', stroke('M92 24H101L92 34H101', 3, trim)) +
+  group('sleep-z small', stroke('M105 10H112L105 18H112', 2.5, trim));
 function routine(trick) {
   switch (trick) {
-    case 'book': return book + hand(28, 86) + hand(92, 86) + cels(eyes(-4, 6), eyes(4, 6), eyes(3, 6) + path('M60 79L78 65V89L60 100Z', cream), eyes(-3, 6) + path('M60 79L46 66V90L60 100Z', cream));
-    case 'nap': return shut + dot(60, 69, 3, 'var(--mouth)') + group('float-away', stroke('M92 24H103L92 35H103M104 10H112L104 18H112', 3, trim));
-    case 'bubble': return eyes(5, -3) + dot(62, 68, 4, 'var(--face)') + group('bubbles', stroke('M86 68A8 8 0 1 0 102 68A8 8 0 1 0 86 68M97 44A5 5 0 1 0 107 44A5 5 0 1 0 97 44', 2.5, '#65c6fc') + dot(91, 64, 2, cream));
-    case 'scan': return cels(eyes(-6), wink, eyes(5), happy) + group('scan-line', stroke('M26 37H94', 3, cream));
-    case 'sniff': return cels(eyes(4, 4), shut, eyes(2, 4), happy) + group('sniff', stroke('M84 79L80 68', 4, '#32845b') + at(48, 34, wear('flower')) + hand(84, 83));
-    case 'peck': return cels(eyes(0, 4), shut + path('M53 66H67L60 79Z', gold), eyes(1, 5), happy) + group('crumbs', dot(52, 88, 3, gold) + dot(65, 86, 3, gold));
-    case 'yarn': return group('yarn', orb + stroke('M-7 0Q1 4 7-1M-3 7Q1-2 7-4', 1.8, cream)) + cels(eyes(-5, 5) + hand(31, 82), eyes(4, 4) + hand(46, 85), eyes(6, 5) + hand(85, 84), happy + hand(72, 84));
-    case 'ball': return group('toss', orb) + cels(eyes(-6, -3) + hand(17, 67), eyes(0, -7) + hand(20, 54) + hand(99, 61), eyes(6, -4) + hand(103, 63), happy + hand(101, 78));
-    case 'firefly': return group('firefly', spark(0, 0)) + cels(eyes(-7, -4), eyes(0, -7), eyes(7, -3), wink + smile) + hand(99, 63);
-    case 'slide': return cels(eyes(-6), eyes(6), happy, wink) + hand(13, 62) + hand(107, 62) + group('skid', stroke('M5 93H19M9 99H23', 3, trim));
-    case 'hop': return cels(eyes(0, 5), happy + hand(13, 42) + hand(107, 42), happy + smile + hand(15, 49) + hand(105, 49), shut);
+    case 'book': return group('book', path('M28 80Q47 75 60 84Q73 75 92 80V101Q74 97 60 106Q47 97 28 101Z', trim) +
+      stroke('M31 80Q48 75 60 84Q72 75 89 80M60 84V104', 3, cream) +
+      group('page', path('M60 84Q71 77 86 78L86 98Q72 97 60 104Z', cream)));
+    case 'nap': return sleep;
+    case 'bubble': return group('bubble', stroke('M0-8A8 8 0 1 0 0 8A8 8 0 1 0 0-8', 2.5, '#65c6fc') + dot(-3, -3, 2, cream)) +
+      group('bubble small', stroke('M0-4A4 4 0 1 0 0 4A4 4 0 1 0 0-4', 2, '#65c6fc'));
+    case 'scan': return group('scan-line', stroke('M30 37H90', 2.5, '#8df8ef') + dot(90, 37, 2.5, cream));
+    case 'sniff': return group('sniff', stroke('M95 102Q98 87 86 83', 3, '#39a774') + at(55, 49, wear('flower')));
+    case 'peck': return group('crumbs', dot(46, 100, 3, gold) + dot(56, 103, 2, gold) + dot(67, 99, 3, gold));
+    case 'yarn': return group('yarn', orb + stroke('M-6 0Q1 4 7-1M-3 7Q1-2 7-4', 1.8, cream));
+    case 'ball': return group('toss', orb);
+    case 'firefly': return group('firefly', spark(0, 0));
+    case 'slide': return group('skid', stroke('M6 93H19M12 99H25', 3, trim));
+    case 'hop': return group('dust', stroke('M18 98l-7 2M26 104l-4 5M102 98l7 2M94 104l4 5', 3, trim));
   }
 }
 
-function performance(state, animal, id) {
-  if (state === 'sleeping') return routine('nap');
-  if (state === 'working') return eyes(0, 2) + path('M27 74H93L88 102H32Z', '#343448') + stroke('M30 102H90', 4, '#86889d') + stroke('M54 84L58 87L54 90M62 90H67', 2, cream) + group('key-a', hand(28, 81)) + group('key-b', hand(92, 85));
-  if (state === 'thinking') return eyes(3, -2) + stroke('M58 68h6', 3, 'var(--mouth)') + [0, 1, 2].map(i => group('thought t' + i, dot(89 + i * 10, 27 - i * 6, 3 + i, trim))).join('');
-  if (state === 'needs') return group('hello', wave) + dot(108, 12, 10, gold) + stroke('M108 6V13M108 17h.1', 3, ink);
-  if (state === 'done') return happy + smile + hand(13, 44) + hand(107, 44) + spark(12, 21) + spark(98, 14) + spark(111, 74);
-  if (state === 'error') return stroke('M37 53L51 48M69 48L83 53', 4) + stroke('M54 69Q60 64 66 69', 3.5, 'var(--mouth)') + dot(45, 59, 4, 'var(--face)') + dot(75, 59, 4, 'var(--face)') + group('sweat', path('M103 28Q88 47 103 47Q116 47 103 28', '#6cbfff'));
-  return group('rest', eyelids(animal.blink) + restingFace(id)) + group('show', routine(animal.trick)) + group('greeting', wave);
-}
+// A tiny terminal types a line, commits it and starts the next one. The
+// indicators live outside the head so a head turn can't rotate the text.
+const terminal = path('M35 86H85Q90 86 90 91V105Q90 110 85 110H35Q30 110 30 105V91Q30 86 35 86Z', '#262639') +
+  stroke('M39 93L44 98L39 103', 3, cream) + group('code', stroke('M52 98H73', 3.5, '#7fefce')) +
+  group('caret', stroke('M53 93V103', 2.5, cream));
+const signals = {
+  working: terminal,
+  thinking: [0, 1, 2].map(i => group('thought t' + i, dot(90 + i * 10, 26 - i * 6, 3 + i, trim))).join(''),
+  needs: dot(107, 14, 12, '#ffdc75') + stroke('M103 11C103 5 113 6 111 12Q110 14 107 15V16M107 21h.1', 3, ink),
+  error: dot(107, 14, 12, '#ff9978') + stroke('M107 7v8M107 21h.1', 3.6, ink),
+  done: spark(13, 21) + spark(98, 14) + spark(108, 84),
+  sleeping: sleep,
+};
 
 let counter = 0;
 export function render(spec, state, opts = {}) {
@@ -153,17 +145,22 @@ export function render(spec, state, opts = {}) {
   const st = STATES.includes(state) ? state : 'idle';
   const id = 'pk' + (String(opts.uid ?? 'a' + (++counter)).replace(/[^A-Za-z0-9_-]/g, '') || 'a');
   const { body, accent, face } = colors(s);
-  const pose = performance(st, a, s.animal);
-  const pet = group('affection', (st === 'idle' ? happy + smile + hand(47, 83) + hand(73, 83) + at(60, 80, heart) : '') + group('float-away', at(21, 22, heart)));
+  const pose = group('rest', group('av-focus', eyelids(a.blink)) + group('features', restingFace(s.animal)));
+  const pet = group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
   const mask = ['robot', 'raccoon', 'panda'].includes(s.animal);
   const clip = a.marks ? `<defs><clipPath id="${id}">${path(a.body)}</clipPath></defs>` : '';
   const marks = a.marks ? `<g clip-path="url(#${id})">${path(a.marks, mask ? '#181731bc' : '#ffffff60')}</g>` : '';
   const coat = `<path class="silhouette" d="${a.body}" fill="${body}" stroke="color-mix(in srgb,var(--ink) 15%,transparent)"/>` + marks;
   const parts = a.parts ? group('parts', path(a.parts, 'var(--limb)')) : '';
   const collar = s.accessory === 'bow' || s.accessory === 'scarf';
-  const item = wear(s.accessory);
+  const lowBrow = ['lizard', 'bat', 'bunny', 'axolotl', 'mouse', 'owl', 'frog', 'turtle'].includes(s.animal);
+  const item = lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
+    ? at(0, 8, wear(s.accessory)) : wear(s.accessory);
   const art = group('head', parts + coat + (collar ? item + pose : pose + item) + pet);
-  const vars = `--blink:${a.period}s;--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
+  const show = opts.live || st === 'idle' ? group('performance', group('show', routine(a.trick))) : '';
+  const states = Object.entries(signals).filter(([key]) => opts.live || key === st)
+    .map(([key, content]) => group('signal cue-' + key, content)).join('');
+  const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
-    clip + group(`actor kind-${s.animal} trick-${a.trick}`, art) + '</svg>';
+    clip + group(`actor kind-${s.animal} trick-${a.trick}${s.accessory === 'shades' ? ' with-shades' : ''}`, art) + show + states + '</svg>';
 }

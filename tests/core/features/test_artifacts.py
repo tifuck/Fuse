@@ -532,6 +532,9 @@ def test_only_pages_offering_looks_carry_the_avatar_renderer():
                                      "choices")
     kit = artifacts._avatar_kit()
     assert kit in page and "window.FUSE_AVATAR" in kit and "@keyframes av-bob" in kit
+    assert "@import" not in kit
+    for name in ("ghost", "cat", "bunny", "frog", "owl", "panda"):
+        assert f".kind-{name}" in kit
     assert not re.search(r"^\s*(?:import|export)\b", kit, re.M) and "</script" not in kit.removesuffix("</script>")
     assert "window.FUSE_AVATAR =" not in artifacts.render_document(json.dumps({"chat_title": ["x"]}), "choices")
 

@@ -98,6 +98,24 @@ test('every style x animal x state renders a small, inert svg', async () => {
   assert.ok(max < 12000, 'largest render ' + max);
 });
 
+test('live state changes keep a single character and the same facial drawings', async () => {
+  const { render, catalog, STATES } = await avatar();
+  const options = { uid: 'stage', live: true };
+  for (const animal of catalog.ids.animals) {
+    const idle = render({ animal }, 'idle', options);
+    assert.ok(inert(idle) && idle.length < 12000, animal);
+    for (const state of STATES) {
+      const svg = render({ animal }, state, options);
+      assert.equal(svg.replace('st-' + state, 'st-idle'), idle, animal + ' ' + state);
+      if (state !== 'idle') assert.equal(svg.split('class="signal cue-' + state + '"').length - 1, 1);
+    }
+    const error = render({ animal }, 'error');
+    assert.ok(error.includes('class="signal cue-error"') && !error.includes('cue-needs'), animal);
+    assert.equal(error.split('class="rest"')[1].split('class="affection"')[0],
+      idle.split('class="rest"')[1].split('class="affection"')[0], animal);
+  }
+});
+
 test('every accessory, palette and motion renders in every style', async () => {
   const { render, catalog } = await avatar();
   for (const style of catalog.ids.styles) for (const animal of ['cat', 'penguin', 'ghost', 'whale', 'lizard', 'robot']) {

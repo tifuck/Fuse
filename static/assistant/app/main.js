@@ -1,5 +1,6 @@
 // The assistant's ongoing conversation and its live activity drawer.
 import { render as avatarSvg } from "../avatar/render.js";
+import { paintPortrait } from "../avatar/pose.js";
 import * as S from "./state.js";
 import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
@@ -130,7 +131,7 @@ function paintAvatar(state) {
   slot.dataset.sig = sig;
   slot.title = "Pet " + name;
   slot.setAttribute("aria-label", slot.title);
-  slot.innerHTML = avatarSvg(avatar, state, { uid: "as-hero" });
+  paintPortrait(slot, avatar, state, "as-hero");
   slot.dataset.state = state;
 }
 
