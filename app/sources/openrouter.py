@@ -12,6 +12,7 @@ from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from . import http_pool
 from ..providers import routing
@@ -1138,6 +1139,7 @@ class OpenRouterSource:
             # A mandatory-reasoning model rejects "none" (e.g. an effort saved
             # before the catalog said so): leave the effort to its default.
             payload["reasoning"] = {k: v for k, v in reasoning.items() if k != "effort"}
+        fill_reasoning(payload)
         client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
         own_cap = payload.get("max_tokens") == DEFAULT_MAX_TOKENS and body.get("max_tokens") is None
         while True:

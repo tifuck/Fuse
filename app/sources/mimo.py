@@ -27,6 +27,7 @@ from ..providers import creds
 from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held
@@ -506,17 +507,7 @@ def _chat_payload(body: dict) -> dict:
         payload["thinking"] = {"type": "disabled" if effort.strip().lower() in ("none", "off", "disabled") else "enabled"}
     payload.pop("reasoning_effort", None)
     payload.pop("reasoning", None)
-    thinking = payload.get("thinking")
-    if not (isinstance(thinking, dict) and thinking.get("type") == "disabled") and isinstance(payload.get("messages"), list):
-        # Thinking is on by default, and then every assistant turn with
-        # tool_calls must carry reasoning_content (empty is accepted) or MiMo
-        # answers 400. Turns from another model or a client that drops it lack it.
-        payload["messages"] = [
-            {**m, "reasoning_content": ""}
-            if isinstance(m, dict) and m.get("role") == "assistant" and m.get("tool_calls") and m.get("reasoning_content") is None
-            else m
-            for m in payload["messages"]
-        ]
+    fill_reasoning(payload)
     return payload
 
 

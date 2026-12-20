@@ -8,6 +8,7 @@ import httpx
 
 from ..providers.spec import CATALOG_TTL, catalog_forced
 from .. import accounts, context_meter as ctxmod, db
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from . import http_pool
 from .base import ChatResult
@@ -151,6 +152,9 @@ class OpenAICompatSource:
         pinned = self.rotation == "sticky" and bool(session_id) and len(self.creds) > 1
         prefer_id = await asyncio.to_thread(lookup, self.pin_kind, session_id) if pinned else None
         model = body.get("model", "")
+        if self.type_id == "openai":
+            body = dict(body)
+            fill_reasoning(body)
         failover = Failover()
         cache_key = bool(session_id) and self.send_cache_key
         for cred in self._next_creds(tried, prefer_id=prefer_id):

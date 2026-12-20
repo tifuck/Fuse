@@ -11,6 +11,7 @@ import httpx
 from ..providers.spec import CATALOG_TTL
 from .. import accounts, db
 from ..crypto import encrypt
+from ..providers.reasoning import fill_reasoning
 from ..proxy import openai_chat
 from . import http_pool
 from .base import ChatResult
@@ -491,6 +492,7 @@ class ExperientialLabsSource:
                 if isinstance(message, dict) else message
                 for message in payload["messages"]
             ]
+        fill_reasoning(payload)
         gateway_headers = {}
         responses = []
 

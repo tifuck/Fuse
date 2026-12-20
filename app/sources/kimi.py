@@ -15,6 +15,7 @@ from .. import accounts, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from ..security import safe_verify_url
 from .base import ChatResult
@@ -494,6 +495,7 @@ def _chat_payload(body: dict, session_id: str | None = None) -> dict:
         payload["thinking"] = {"type": "disabled"}
     elif mapped and efforts_for(model):
         payload["reasoning_effort"] = mapped
+    fill_reasoning(payload)
     return payload
 
 

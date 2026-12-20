@@ -22,6 +22,7 @@ from ..providers.spec import CATALOG_TTL  # per-key catalogs (presets with per_k
 from .. import accounts, context_meter as ctxmod, db
 from ..crypto import encrypt
 from ..providers import creds, model_prefs, registry
+from ..providers.reasoning import replay_mode, replay_text, thinking_off
 from ..proxy import UsageStream
 from . import http_pool
 from .base import ChatResult, map_effort
@@ -275,13 +276,25 @@ def prepare(p, body: dict) -> dict:
     """The request as this provider takes it: Fuse-only fields dropped, the
     effort mapped onto the model's own levels or left out."""
     out = {k: v for k, v in body.items() if k not in p.strip}
-    effort = map_effort(body.get("reasoning_effort"), p.efforts_for(str(body.get("model") or "")))
+    model = str(body.get("model") or "")
+    effort = map_effort(body.get("reasoning_effort"), p.efforts_for(model))
     if effort:
         out["reasoning_effort"] = effort
+    if p.id == "deepseek" and thinking_off(body):
+        out["thinking"] = {"type": "disabled"}
+    family = replay_mode(out, p.id)
     if isinstance(out.get("messages"), list):
-        out["messages"] = [
-            {k: v for k, v in m.items() if k in _MESSAGE_KEYS} if isinstance(m, dict) else m for m in out["messages"]
-        ]
+        messages = []
+        for m in out["messages"]:
+            if not isinstance(m, dict):
+                messages.append(m)
+                continue
+            row = {k: v for k, v in m.items() if k in _MESSAGE_KEYS}
+            text = replay_text(m, family)
+            if text is not None:
+                row["reasoning_content"] = text
+            messages.append(row)
+        out["messages"] = messages
     return out
 
 

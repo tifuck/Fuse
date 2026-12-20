@@ -25,6 +25,7 @@ import httpx
 
 from ..providers.spec import CATALOG_TTL
 from .. import accounts
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from ..security import limiter
 from . import endpoint_net
@@ -286,13 +287,14 @@ class EndpointSource:
         payload = {k: v for k, v in body.items() if k not in _IDENTIFYING}
         if self.borrowed(user_id):
             payload = {k: v for k, v in strip_borrowed(payload).items() if k not in _IDENTIFYING}
+        if self.borrowed(user_id) and self.cfg.get("mode") == "chat_only":
+            payload = chat_only(payload)
+        fill_reasoning(payload)
         messages = payload.get("messages")
         if isinstance(messages, list):
             payload["messages"] = [
                 {k: v for k, v in m.items() if k in _MESSAGE_KEYS} if isinstance(m, dict) else m for m in messages
             ]
-        if self.borrowed(user_id) and self.cfg.get("mode") == "chat_only":
-            payload = chat_only(payload)
         return payload
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None,
@@ -314,7 +316,7 @@ class EndpointSource:
         if self.borrowed(user_id) and not limiter.allow(f"endpoint:{self.source_id}:{user_id}", BORROWED_PER_MINUTE, 60):
             return ChatResult(status=429, body={"error": {"message": f"Too many requests to {self.name}. Wait a minute."}},
                               model=public, response_headers={"Retry-After": "60"})
-        payload = {**self.prepare(body, user_id), "model": upstream}
+        payload = self.prepare({**body, "model": upstream}, user_id)
         gate = _gate(self.source_id)
         try:
             await asyncio.wait_for(gate.acquire(), QUEUE_WAIT_S)

@@ -297,6 +297,8 @@ def _validate_messages(messages, *, retained=False) -> None:
             if not isinstance(reasoning, str):
                 raise HTTPException(400, f"messages[{index}].reasoning_content must be a string")
             total += len(reasoning)
+        if isinstance(message.get("reasoning"), str):
+            total += len(message["reasoning"])
         if calls is not None:
             if not isinstance(calls, list) or len(calls) > 100:
                 raise HTTPException(400, f"messages[{index}].tool_calls must be an array (max 100)")

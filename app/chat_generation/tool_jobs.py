@@ -21,7 +21,6 @@ from ..chat_schema import TOOL_OUTPUT_MAX
 from ..chat_tools import ARTIFACT_TOOL_IDS
 from ..code_mode import KEEP_S, MUTATING, PART_CHARS, VALUE_CHARS, shell_reads, subject
 
-from .parsing import _native_reasoning
 
 
 # Coding/project parents run until they stop, stall, or hit the wall clock —
@@ -662,8 +661,7 @@ def _command_result_ids(envelopes: list[str]) -> list[str]:
     return monitor_mod.envelope_receipts(envelopes)
 
 
-def _provider_snapshot(messages: list[dict], jobs: list[ToolJob] | None = None, *, content="", reasoning="", model="",
-                       thinking=None, source_type=None) -> list[dict]:
+def _provider_snapshot(messages: list[dict], jobs: list[ToolJob] | None = None, *, content="", replay=None) -> list[dict]:
     out = [m for m in messages if isinstance(m, dict) and m.get("role") != "system"]
     if not jobs:
         return out
@@ -671,7 +669,7 @@ def _provider_snapshot(messages: list[dict], jobs: list[ToolJob] | None = None, 
     # written before the calls stays ahead of them if the run resumes here.
     groups = _by_call(jobs)
     assistant = _tool_assistant(groups, content)
-    assistant.update(_native_reasoning(reasoning, model, thinking, source_type=source_type))
+    assistant.update(replay or {})
     tools = [
         {"role": "tool", "tool_call_id": g[0].call_id, "content": _call_result(g)}
         for g in groups

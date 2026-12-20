@@ -36,6 +36,7 @@ from ..providers import creds, routing
 from .. import accounts, db, file_images
 from ..config import settings
 from ..crypto import DecryptionError, encrypt
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from . import http_pool, pool_policy, pool_refresh
 from .base import EFFORTS, ChatResult, map_effort
@@ -864,14 +865,15 @@ def chat_payload(body: dict, upstream: str, rec: dict, *, owner: bool, prefs: di
     for field in ("max_tokens", "max_completion_tokens"):
         if cap and isinstance(payload.get(field), int) and payload[field] > cap:
             payload[field] = cap
+    rest = {k: v for k, v in reasoning.items() if k != "effort"} if isinstance(reasoning, dict) else {}
+    if owner and rest:
+        payload["reasoning"] = rest
+    fill_reasoning(payload)
     if not owner:
         return pool_policy.strip_borrowed(payload, _BORROWED_FIELDS)
     if covered:
         for field in ("prompt_caching", "promptCaching", "cache_control"):
             payload.pop(field, None)
-    rest = {k: v for k, v in reasoning.items() if k != "effort"} if isinstance(reasoning, dict) else {}
-    if rest:
-        payload["reasoning"] = rest
     if auto_caches(upstream, rec) and not any(k in payload for k in ("prompt_caching", "promptCaching", "cache_control")):
         # Claude caches only with explicit markers. Explicit caching is
         # pay-as-you-go, which paid Claude models are anyway.
