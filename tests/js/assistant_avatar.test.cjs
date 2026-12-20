@@ -21,7 +21,7 @@ test('catalog.json is the same set of ids as the JS catalog', async () => {
   assert.deepEqual(json.motions, ['lively', 'calm', 'still']);
   assert.equal(json.accessories[0], 'none');
   assert.ok(json.palettes.includes('custom'));
-  assert.ok(json.animals.length >= 30);
+  assert.ok(json.animals.length >= 42);
   assert.deepEqual(json.favorites, FAVORITES);
   assert.deepEqual(json.names, NAMES);
   assert.ok(json.names.length >= 30 && json.names.every((n) => typeof n === 'string' && n.length <= 12));
@@ -118,7 +118,7 @@ test('live state changes keep a single character and the same facial drawings', 
 
 test('every accessory, palette and motion renders in every style', async () => {
   const { render, catalog } = await avatar();
-  for (const style of catalog.ids.styles) for (const animal of ['cat', 'penguin', 'ghost', 'whale', 'lizard', 'robot']) {
+  for (const style of catalog.ids.styles) for (const animal of catalog.ids.animals) {
     const looks = new Set();
     for (const accessory of catalog.ids.accessories) {
       const svg = render({ style, animal, accessory }, 'needs', { uid: 'same' });

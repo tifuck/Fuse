@@ -151,8 +151,9 @@ export function render(spec, state, opts = {}) {
   const parts = a.parts ? group('parts', path(a.parts, 'var(--limb)')) : '';
   const collar = s.accessory === 'bow' || s.accessory === 'scarf';
   const lowBrow = ['lizard', 'bat', 'bunny', 'axolotl', 'mouse', 'owl', 'frog', 'turtle'].includes(s.animal);
-  const item = lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
-    ? at(0, 8, wear(s.accessory)) : wear(s.accessory);
+  const worn = wear(s.accessory);
+  const item = worn && group('wear-' + s.accessory, lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
+    ? at(0, 8, worn) : worn);
   const art = group('head', parts + (a.behind || '') + coat + (a.detail || '') + (collar ? item + pose : pose + item) + pet);
   const show = opts.live || st === 'idle' ? group('performance', group('show', a.prop || routine(a.trick))) : '';
   const states = Object.entries(signals).filter(([key]) => opts.live || key === st)

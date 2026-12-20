@@ -4,6 +4,7 @@
 .av :is(.w-echo,.w-hoof,.w-grit,.w-impact) { opacity:0; }
 
 /* Diesel snorts twice. His cheeks keep moving after his head stops. */
+.av :is(.kind-bulldog,.kind-ram) :is(.wear-bow,.wear-scarf) { translate:0 8px; }
 .av .w-jowls { transform-origin:60px 62px; }
 .av .w-sniffer { transform-origin:60px 64px; }
 .av .w-fold { transform-origin:30px 28px; }

@@ -1,8 +1,8 @@
 /* Rattle. The jaw is a separate bone behind the cheekbones. */
 .av .kind-skull { --face:color-mix(in srgb,var(--trim) 58%,white); }
 .av .kind-skull .silhouette { stroke:#30273e; stroke-width:3; }
-/* The bow and scarf sit below the grin, between the head details and the eyes. */
-.av .kind-skull .l-grin ~ :is(path,circle):has(~ .rest) { translate:0 9px; }
+.av .kind-skull :is(.wear-bow,.wear-scarf) { translate:0 9px; }
+.av .kind-skull .wear-glasses path { stroke:#977c64; }
 .av .kind-skull .l-jaw { transform-origin:60px 80px; }
 .av.st-idle .kind-skull .head { animation:av-l-hover var(--loop) ease-in-out infinite; }
 .av.st-idle .kind-skull .l-jaw { animation:av-l-drop var(--loop) ease-in-out infinite; }

@@ -8,7 +8,7 @@
 .av.st-sleeping .m-optic .m-shut { animation:none; opacity:1; }
 .av.st-done .m-happy, [data-pet] .av.st-idle .m-happy { display:inline; }
 /* Wear the specs above a single eye, not across its pupil. */
-.av :is(.kind-android,.kind-core) .rest+path[stroke-width="3"] { translate:0 -23px; stroke:#b4c3d9; }
+.av :is(.kind-android,.kind-core) .wear-glasses path { translate:0 -23px; stroke:#b4c3d9; }
 
 /* Cipher: the human side leads, the lens answers a beat later. */
 .av .kind-cyborg { --face:#211c30; }

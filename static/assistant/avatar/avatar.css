@@ -5,6 +5,9 @@
 @import './motion/pond.css';
 @import './motion/grove.css';
 @import './motion/neighbors.css';
+@import './motion/legends.css';
+@import './motion/wilds.css';
+@import './motion/machines.css';
 
 .av { overflow:visible; --pace:1; --loop:calc(var(--cycle) * var(--pace)); }
 .av.mo-calm { --pace:1.85; }
