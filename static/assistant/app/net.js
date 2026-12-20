@@ -2,6 +2,11 @@
 // errors as Error with the server's detail and status.
 
 let csrf = "";
+let serverOffset = 0;
+
+export function serverNow() {
+  return Date.now() + serverOffset;
+}
 
 export function setCsrf(token) {
   csrf = token || document.querySelector('meta[name="csrf-token"]')?.content || "";
@@ -29,6 +34,8 @@ export async function api(url, { method = "GET", body, raw } = {}) {
   } catch (_) {
     throw new ApiError("You are offline.", 0);
   }
+  const date = Date.parse(res.headers.get("Date"));
+  if (Number.isFinite(date)) serverOffset = date - Date.now();
   const data = await res.json().catch(() => null);
   if (res.status === 401) {
     location.href = "/login?next=" + encodeURIComponent(location.pathname);

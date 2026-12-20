@@ -485,11 +485,14 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   Activity opens the full board, including older work and Refresh brief.
   Closing questions from other chats fill
   a draft in their original chat; assistant questions reply here.
-- After more than 30 minutes away, the workspace hides older messages using
-  a per-thread display boundary on the device. It never clears a conversation,
-  resets memory or hides an active turn. History reveals the earlier exchange
-  and pages through the archive. Hidden snapshots use `?peek=1` so a return
-  does not mark a hidden answer read. The composer draft stays in this tab.
+- Each device derives the same display boundary from the thread on opening,
+  foregrounding or a new turn. A gap of more than 30 minutes between turns
+  starts a fresh view. The latest reply's server timestamp and the response
+  Date decide whether to open blank. Work time is not idle time. Neither a
+  browser visit nor a tab's History button changes the cutoff for other tabs.
+  History reveals earlier exchanges in this tab only. Hidden snapshots use
+  `?peek=1` so a return does not mark a hidden answer read. The thread, saved
+  memory, active turn and composer draft stay intact.
 - Optional onboarding offers a companion, name and preferences. Settings
   include model, reach with per-project overrides, notifications, quiet hours,
   feature switches and clearing the conversation.

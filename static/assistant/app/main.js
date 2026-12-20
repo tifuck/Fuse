@@ -2,7 +2,7 @@
 import { render as avatarSvg } from "../avatar/render.js";
 import { paintPortrait } from "../avatar/pose.js";
 import * as S from "./state.js";
-import { api, commandId, setCsrf } from "./net.js";
+import { api, commandId, serverNow, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
 import { mountAssistantVoice } from "./voice.js";
 import { chatUrl, esc, renderMarkdown, wireMarkdown } from "./md.js";
@@ -14,8 +14,9 @@ import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
 setCsrf(config.csrf);
+const session = workspaceWindow();
+if (document.hidden) session.leave(Date.now());
 // The model the assistant's turns use (GET /assistant/state model); "" until there is one.
-const session = workspaceWindow(config.thread);
 let turnModel = config.model || "";
 
 // The chat this tab came from (static/chat/assistant.js): Chats, Esc on the
@@ -358,7 +359,7 @@ function paintThread(needs) {
   el.history.classList.toggle("is-unread", freshUnread);
   el.history.title = freshUnread ? "New answer · Show history" : "History";
   el.history.setAttribute("aria-label", el.history.title);
-  el.older.hidden = !app.more || !visible.length || !app.older.length && !showHistory;
+  el.older.hidden = !app.more || !visible.length || !session.expanded;
   const status = { session: "Signed out. Refresh to sign in.", reconnecting: "Reconnecting…", offline: "Offline" }[app.status];
   const run = app.model.thread?.run;
   const working = running() || sending;
@@ -376,19 +377,17 @@ function paintThread(needs) {
   follow();
 }
 
-let showHistory = false;
 function openHistory() {
-  if (session.boundary || freshUnread) {
-    session.restore();
+  const reveal = session.boundary || freshUnread;
+  session.restore();
+  if (reveal) {
     freshUnread = false;
-    showHistory = true;
     shown = Math.max(shown, 40);
     pinned = true;
     paintNow();
     loadThread();
     return;
   }
-  showHistory = true;
   return loadOlder();
 }
 
@@ -400,6 +399,7 @@ async function loadOlder() {
     else {
       const first = app.older[0] || messages().find((m) => m.id && !m.auto);
       const data = await api("/assistant/history?before=" + encodeURIComponent(first?.id || "") + "&limit=40");
+      if (!session.expanded) return;
       app.older.unshift(...data.messages);
       app.more = data.more && data.messages.length > 0;
       if (!data.messages.length) toast("Beginning of conversation");
@@ -513,20 +513,25 @@ function loadThread() {
   return threadLoad;
 }
 
+function applyWindow(t, cached = false) {
+  const reset = session.accept(t, serverNow(), cached);
+  if (reset) {
+    shown = 40;
+    app.older = [];
+    app.more = true;
+    pinned = true;
+  }
+  const cut = windowStart(t.messages, session.boundary);
+  freshUnread = Boolean(t.unread && cut && cut === t.messages.length);
+  return reset;
+}
+
 let streamStarted = false;
 function acceptThread(t) {
   if (!t || !Array.isArray(t.messages)) return;
   const prev = app.model.thread;
   if (prev && t.revision < prev.revision) return;
-  if (session.accept(t)) {
-    shown = 40;
-    showHistory = false;
-    app.older = [];
-    app.more = true;
-    pinned = true;
-  } else if (prev) shown += Math.max(0, t.messages.length - prev.messages.length);
-  const cut = windowStart(t.messages, session.boundary);
-  freshUnread = Boolean(t.unread && cut && cut === t.messages.length);
+  if (!applyWindow(t) && prev) shown += Math.max(0, t.messages.length - prev.messages.length);
   if (t.unread && !freshUnread && !document.hidden && t.event_cursor != null) {
     // A peek never reads a hidden result. A visible, newer answer can now be acknowledged.
     api("/chat/threads/" + encodeURIComponent(app.model.threadId) + "?observed_cursor=" + encodeURIComponent(t.event_cursor)).catch(() => {});
@@ -1055,20 +1060,20 @@ paintNow();
 loadThread();
 loadReceipts();
 if (!app.model.profile.setup_done) runSetup();
-setInterval(() => { session.remember(); paint(); }, 60000);
+setInterval(paint, 60000);
 function onReturn() {
-  if (session.enter() && app.model.thread) {
-    acceptThread(app.model.thread);
+  if (session.enter(Date.now()) && app.model.thread) {
+    applyWindow(app.model.thread, true);
     paintNow();
   }
   loadThread();
   scheduleBoard(0);
   markSeen();
 }
-window.addEventListener("pagehide", session.leave);
+window.addEventListener("pagehide", () => session.leave(Date.now()));
 window.addEventListener("pageshow", (e) => { if (e.persisted) onReturn(); });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) session.leave();
+  if (document.hidden) session.leave(Date.now());
   else onReturn();
 });
 window.addEventListener("online", () => {
