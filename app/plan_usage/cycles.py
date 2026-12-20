@@ -33,7 +33,7 @@ import asyncio
 import json
 import logging
 import time
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -57,7 +57,7 @@ GROUP_MODELS = {
 CAPPED = 99.5
 MAX_UNMETERED = 0.05
 SAME_RESET = 120
-ROLLING_HINT = {("zai", "5h"), ("kimi", "5h"), ("opencode_go", "5h")}
+ROLLING_HINT = {("zai", "5h"), ("kimi", "5h")}
 # Z.AI charges half the credits outside weekday 14:00-18:00 UTC+8.
 PEAK_HOURS = {"zai": range(6, 10)}
 KEEP_DAYS = 180
@@ -66,6 +66,13 @@ PRICES_KEY = "plan_usage_prices_at"
 # identifies paid usage, even if today's catalog includes that model.
 PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid') "
               "AND (source_type <> 'nanogpt' OR COALESCE(reported_cost_micros, 0)=0))")
+# Go reports the request's list price, including off-peak discounts that a
+# generic auto price misses. An explicit price still wins.
+PLAN_COST = """CASE WHEN source_type IN ('opencode_go','opencode_go:subscription')
+                    AND pricing_known=1 AND reported_cost_micros>0
+                    AND EXISTS (SELECT 1 FROM model_prices p WHERE p.provider='opencode_go'
+                                AND p.model=usage_events.model AND p.origin='auto')
+               THEN reported_cost_micros ELSE estimated_cost_micros END"""
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 _last_id = 0
 
@@ -185,6 +192,23 @@ def _fixed(points: list[Point], span: int | None, watched_since: float, bounds: 
     return out
 
 
+def _go_five(points: list[Point], span: int, watched_since: float, bounds: list[float]) -> list[dict]:
+    # Go calls it rolling, but the deadline moves with the clock only until
+    # first use. A stable deadline can still read 0% after several requests.
+    stable = {a.reset for a, b in zip(points, points[1:]) if a.reset == b.reset and a.t < b.t}
+    active = [p for p in points if p.reset and p.reset - span <= p.t < p.reset and (p.pct or p.reset in stable)]
+    found = _fixed(active, span, watched_since, bounds)
+    for cycle in found:
+        first = cycle["points"][0]
+        if first.t == first.reset - span:
+            # The opening request and even its first reading can share the
+            # window's start second. A mid-window baseline stays exclusive.
+            cycle["include_start"] = True
+            if first.pct:
+                cycle["points"].insert(0, first._replace(pct=0.0, invokes=None, busy=0))
+    return found
+
+
 def _rolling(points: list[Point], span: int, bounds: list[float]) -> list[dict]:
     out = []
     current: list[Point] = []
@@ -247,10 +271,11 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
     mix: dict[str, int] = {}
     complete = True
     offsite, anomaly, last = 0.0, False, points[0]
+    lo = bisect_left(times, last.t) if cycle.get("include_start") else bisect_right(times, last.t)
     for a, b in zip(points, points[1:]):
         if a.pct >= CAPPED:
             break
-        lo, hi = bisect_right(times, a.t), bisect_right(times, b.t)
+        hi = bisect_right(times, b.t)
         for i in range(lo, hi):
             ev = events[i]
             micros, total = int(ev["estimated_cost_micros"] or 0), int(ev["total_tokens"] or 0)
@@ -278,7 +303,7 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
         traffic = hi > lo or (account_meter and (a.busy or b.busy or (a.invokes is not None and b.invokes > a.invokes)))
         if rise >= OFFSITE_PCT and not traffic:
             offsite += rise
-        last = b
+        last, lo = b, hi
     pct_total = max(0.0, last.pct - points[0].pct)
     used_total = last.used - points[0].used if last.used is not None and points[0].used is not None else None
     names = {p.plan for p in points}
@@ -430,10 +455,12 @@ def build(cred_id: int, *, full: bool = False) -> int:
     cycles = []
     for k, points in series.items():
         span = spans_by_key.get(k)
-        rolling = (provider, k.rsplit(":", 1)[-1]) in ROLLING_HINT or _drifts(points)
-        if rolling and not span:
-            continue
-        found = _rolling(points, span, bounds) if rolling else _fixed(points, span, watched_since, bounds)
+        if provider == "opencode_go" and k == "5h":
+            found = _go_five(points, span, watched_since, bounds) if span else []
+        elif (provider, k.rsplit(":", 1)[-1]) in ROLLING_HINT or _drifts(points):
+            found = _rolling(points, span, bounds) if span else []
+        else:
+            found = _fixed(points, span, watched_since, bounds)
         for cycle in found:
             if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= measure_since:
                 cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
@@ -441,10 +468,12 @@ def build(cred_id: int, *, full: bool = False) -> int:
     if cycles:
         lo = min(c["points"][0].t for c in cycles)
         hi = max(c["points"][-1].t for c in cycles)
+        cost = PLAN_COST if provider == "opencode_go" else "estimated_cost_micros"
+        lower = ">=" if provider == "opencode_go" else ">"
         events = db.fetchall(
             f"""SELECT created_at, model, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
-                      total_tokens, estimated_cost_micros, pricing_known, count_request, usage_status, request_status
-               FROM usage_events WHERE credential_id=? AND created_at>? AND created_at<=? AND {PLAN_USAGE} ORDER BY created_at""",
+                      total_tokens, {cost} AS estimated_cost_micros, pricing_known, count_request, usage_status, request_status
+               FROM usage_events WHERE credential_id=? AND created_at{lower}? AND created_at<=? AND {PLAN_USAGE} ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
         )
     stamp = iso(now)
@@ -497,7 +526,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = "v4:" + (prices["value"] if prices else "")
+    prices_at = "v5:" + (prices["value"] if prices else "")
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))

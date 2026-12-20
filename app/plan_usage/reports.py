@@ -17,7 +17,7 @@ import json
 import math
 
 from .. import db
-from .cycles import PLAN_USAGE
+from .cycles import PLAN_COST, PLAN_USAGE
 
 METRICS = ("requests", "input", "prompt", "cache_read", "cache_write", "output", "tokens", "cost_usd")
 
@@ -37,7 +37,7 @@ def breakdown(cred_id: int, start: str, end: str, *, plan_only: bool = False) ->
                   SUM(CASE WHEN request_status='success' THEN count_request ELSE 0 END) AS ok,
                   SUM(prompt_tokens) AS prompt, SUM(cached_tokens) AS cached, SUM(cache_write_tokens) AS written,
                   SUM(output_tokens) AS output, SUM(reasoning_tokens) AS reasoning, SUM(total_tokens) AS total,
-                  SUM(estimated_cost_micros) AS cost,
+                  SUM({PLAN_COST}) AS cost,
                   SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced
            FROM usage_events WHERE {where} GROUP BY model""",
         (cred_id, start, end),
@@ -57,7 +57,7 @@ def breakdown(cred_id: int, start: str, end: str, *, plan_only: bool = False) ->
     totals["cost_usd"] = _usd(sum(int(r["cost"] or 0) for r in rows))
     daily = [{"day": r["day"], "cost_usd": _usd(int(r["cost"] or 0)), "tokens": int(r["tokens"] or 0),
               "requests": int(r["requests"] or 0)} for r in db.fetchall(
-        f"""SELECT SUBSTR(created_at, 1, 10) AS day, SUM(estimated_cost_micros) AS cost, SUM(total_tokens) AS tokens,
+        f"""SELECT SUBSTR(created_at, 1, 10) AS day, SUM({PLAN_COST}) AS cost, SUM(total_tokens) AS tokens,
                   SUM(count_request) AS requests
            FROM usage_events WHERE {where}
            GROUP BY SUBSTR(created_at, 1, 10) ORDER BY day""", (cred_id, start, end))]

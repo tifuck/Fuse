@@ -1204,9 +1204,8 @@ def _start_child_run(
             raise SpawnCapError("chat not found")
         thread_id = pk
         parent = conn.execute(
-            """SELECT r.id,r.status,r.thread_id,r.cancel_requested,r.root_run_id,r.agent_depth,r.request,t.tools
-               FROM chat_runs r JOIN chat_threads t ON t.id=r.thread_id AND t.user_id=r.user_id
-               WHERE r.id=? AND r.user_id=?""",
+            """SELECT id,status,thread_id,cancel_requested,root_run_id,agent_depth,request
+               FROM chat_runs WHERE id=? AND user_id=?""",
             (parent_run_id, user_id),
         ).fetchone()
         if parent is None or parent["status"] not in chat_tx.ACTIVE:
@@ -1343,6 +1342,12 @@ def _start_child_run(
             if src_agent.get("bound_host_id") is not None:
                 resume_host_id = src_agent.get("bound_host_id")
             resume_cwd = str(src_agent.get("bound_cwd") or "")
+        # Lock the thread only after the runs. Joining it to the parent read
+        # would take it before the child, opposite to a concurrent follow-up.
+        thread = conn.execute("SELECT tools FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
+                              (thread_id, user_id)).fetchone()
+        if thread is None:
+            raise SpawnCapError("chat not found")
         if resume_messages:
             # OpenCode task_id: continue the prior transcript AND see the new prompt.
             seed = [*resume_messages, {"role": "user", "content": prompt}]
@@ -1360,7 +1365,7 @@ def _start_child_run(
         child_model = model or req.get("model") or ""
         # Freeze the chat's current code setting with the new leg, not the parent's older one.
         # Recovery and queued follow-ups reuse this request alongside its frozen tool schemas.
-        child_tools = with_code_setting(req.get("tools") or [], chats.parse_thread_tools(parent["tools"]))
+        child_tools = with_code_setting(req.get("tools") or [], chats.parse_thread_tools(thread["tools"]))
         # A subagent on its parent's model thinks as hard as its parent (the
         # user's picked effort). Another model keeps its provider default: the
         # parent's level may not exist there.

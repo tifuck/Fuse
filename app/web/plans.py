@@ -131,6 +131,13 @@ async def plans_account_save(request: Request, cred_id: int):
     period = body.get("period_months") or 1
     if period not in (1, 3, 6, 12):
         raise HTTPException(400, "Billing period is 1, 3, 6 or 12 months")
+    if "period_id" in body:
+        pid = body["period_id"]
+        if type(pid) is not int or not 0 < pid <= db.SQLITE_INT_MAX or "price_usd" not in body:
+            raise HTTPException(400, "Invalid price correction")
+        if not await asyncio.to_thread(catalog.set_period_price, cred_id, pid, _micros(body["price_usd"]), period):
+            raise HTTPException(404, "No such plan period")
+        return JSONResponse({"ok": True})
     changed_at = None
     if body.get("changed_on"):
         day = _day(body.get("changed_on"), date.today())

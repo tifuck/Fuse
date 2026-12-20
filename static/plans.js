@@ -40,6 +40,7 @@
     historyDays: RANGES.includes(Number(params.get("range"))) ? Number(params.get("range")) : 0,
     meters: new Map(),
     models: new Map(),
+    byAccount: new Set(),
     days: RANGES.includes(Number(params.get("days"))) ? Number(params.get("days")) : 30,
     group: params.get("group") === "provider" ? "provider" : "price",
     unit: params.get("unit") === "tokens" ? "tokens" : "usd",
@@ -285,7 +286,7 @@
     return out;
   }
   function planName(t) {
-    return `${t.provider_label} ${t.label}`;
+    return t.provider_label.endsWith(` ${t.label}`) ? t.provider_label : `${t.provider_label} ${t.label}`;
   }
   function pricePoint(usd) {
     const n = num(usd);
@@ -630,6 +631,37 @@
   const trendValue = (v) => state.unit === "usd" ? dollars(v) : compact(v);
   const trendDate = (day) => when(day + "T00:00:00Z", { ...DATE, timeZone: "UTC" });
 
+  function priceFields(price, months) {
+    return `<div class="pl-edit-row">
+      <label>Price paid (USD)<input type="number" name="price_usd" min="0" step="0.01" inputmode="decimal" placeholder="Unknown" value="${esc(price ?? "")}"></label>
+      <label>Billed<select name="period_months">${PERIODS.map(([n, l]) => `<option value="${n}"${n === months ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+    </div>
+    <p class="pl-hint">Enter 0 for complimentary access or the amount paid per billing period. Blank means unknown; cost totals use list price.</p>`;
+  }
+
+  function historyPeriod(p, model, index) {
+    const account = accountById(p.account_id);
+    const series = p.series.find((s) => s.model === model);
+    const status = p.price_usd === null ? "Price unknown" : p.price_usd === 0 ? "Complimentary" : `Paid · ${perMonth(p.monthly_usd)}`;
+    const dates = p.start ? `${trendDate(p.start.slice(0, 10))} – ${p.end ? trendDate(p.end.slice(0, 10)) : "present"}` : "";
+    const period = p.end && p.start?.slice(0, 10) === p.end.slice(0, 10)
+      ? `${trendDate(p.start.slice(0, 10))} · ${p.start.slice(11, 16)}–${p.end.slice(11, 16)} UTC` : dates;
+    return `<section class="pl-period">
+      <div class="pl-block-head"><strong>${esc(account?.name || `Account ${p.account_id}`)}</strong>
+        <span class="pl-period-price">${esc(status)}</span></div>
+      <div class="pl-block-head"><small>${esc(period)}</small>
+        ${series ? `<span>${plural(series.cycles || p.cycles, "cycle")} · avg <b>${series.confidence === "high" ? "" : "≈"}${esc(trendValue(series[state.unit]))}</b></span>` : ""}</div>
+      ${p.period_id && editable(account) ? `<details class="pl-fold"><summary>${p.price_usd === null ? "Set" : "Edit"} price paid</summary>
+        <form class="pl-edit" data-pl-period="${p.period_id}" data-id="${p.account_id}">
+          ${priceFields(p.price_usd, p.period_months)}
+          <p class="pl-hint">Applies to this whole period. For a price change mid-plan, use Accounts › Edit plan and set the change date.</p>
+          <p class="pl-msg" role="alert" data-pl-msg></p>
+          <div><button class="btn sm" type="submit">Save price</button></div>
+        </form></details>` : ""}
+      ${series ? `<div data-pl-period-plot="${index}"></div>` : `<p class="uz-sub">No single-model observations for ${esc(model)} in this period.</p>`}
+    </section>`;
+  }
+
   function historyRow(t) {
     const id = t.plan_id;
     const meters = historyData.tiers[id];
@@ -642,6 +674,8 @@
     const meter = meters.find((m) => m.k === state.meters.get(id)) || meters[0];
     const series = meter.series;
     const selected = series.find((s) => s.model === state.models.get(id)) || series[0];
+    const accounts = meter.accounts || [];
+    const split = accounts.length > 0 && state.byAccount.has(id);
     const top = Math.max(...series.map((s) => s[state.unit]));
     const windows = meters.map((m, i) => `<button type="button" data-pl-window="${i}" aria-pressed="${m === meter}" class="${m === meter ? "on" : ""}">${esc(shortWindowName(m.k, m.label))}</button>`);
     const alternative = meters.find((m) => m.series.length > 1);
@@ -655,16 +689,25 @@
       </button>`;
     });
     return `<article class="pl-trend" data-pl-history="${id}" style="--series:${providerColor(t.provider)}" tabindex="-1">
-      <header class="pl-block-head"><h3><i class="uz-dot"></i>${esc(planName(t))} <small>${perMonth(t.monthly_usd)}</small></h3>
-        <div class="uz-seg uz-seg-sm" role="group" aria-label="Quota window">${windows.join("")}</div></header>
+      <header class="pl-block-head"><h3><i class="uz-dot"></i>${esc(planName(t))} <small>${t.inferred ? "≈" : ""}${perMonth(t.monthly_usd)} list</small></h3>
+        <div class="pl-actions">
+          ${accounts.length ? `<button type="button" class="btn sm ghost pl-split" data-pl-split aria-pressed="${split}">By account · ${accounts.length}</button>` : ""}
+          <div class="uz-seg uz-seg-sm" role="group" aria-label="Quota window">${windows.join("")}</div>
+        </div></header>
       <div class="pl-trend-body">
         <div class="pl-series-list" role="group" aria-label="Show history by model">
           <p>${esc(meter.label)} · full quota</p>${options.join("")}
           ${series.length === 1 ? `<small>${esc(hint)}</small>` : ""}
         </div>
-        <div class="pl-trend-chart" data-pl-chart="${meters.indexOf(meter)}" data-series="${series.indexOf(selected)}"></div>
+        <div class="pl-trend-chart" data-pl-chart="${meters.indexOf(meter)}" data-series="${series.indexOf(selected)}">
+          ${split ? accounts.map((p, i) => historyPeriod(p, selected.model, i)).join("") : ""}
+        </div>
       </div>
     </article>`;
+  }
+
+  function mixedModels(p) {
+    return p.series.length !== 2 || p.series[1].cycles !== p.cycles;
   }
 
   function drawTrends() {
@@ -672,25 +715,49 @@
     historyView.querySelectorAll("[data-pl-history]").forEach((row) => {
       const el = row.querySelector("[data-pl-chart]");
       const meter = historyData.tiers[row.dataset.plHistory][el.dataset.plChart];
-      drawTrend(el, meter.series[el.dataset.series], meter.label);
+      const selected = meter.series[el.dataset.series];
+      const accounts = meter.accounts || [];
+      if (!accounts.length || !state.byAccount.has(Number(row.dataset.plHistory))) {
+        const relevant = accounts.filter((p) => p.series.some((s) => s.model === selected.model));
+        let note = "";
+        if (!selected.model && !admin) note = "Plan-wide estimate";
+        else if (relevant.length > 1) note = new Set(relevant.map((p) => p.account_id)).size > 1 ? "Combined accounts" : "Combined periods";
+        else if (!selected.model && relevant.some(mixedModels)) note = "Mixed models";
+        drawTrend(el, selected, meter.label, note);
+        return;
+      }
+      const samples = accounts.map((p) => p.series.find((s) => s.model === selected.model));
+      const available = samples.filter(Boolean);
+      const start = available.map((s) => s.points[0].day).sort()[0];
+      const max = Math.max(...available.map(trendTop));
+      el.querySelectorAll("[data-pl-period-plot]").forEach((plot) => {
+        const i = plot.dataset.plPeriodPlot;
+        const p = accounts[i];
+        const mixed = !selected.model && mixedModels(p);
+        drawTrend(plot, samples[i], meter.label, mixed ? "Mixed or unknown models" : "", start, max);
+      });
     });
   }
 
-  function drawTrend(el, series, label) {
+  function trendTop(series) {
+    const top = series[state.unit] * (1 + historyData.threshold);
+    return niceMax(Math.max(top, ...series.points.map((p) => p[state.unit])) * 1.06);
+  }
+
+  function drawTrend(el, series, label, mixed, startDay = series.points[0].day, max = trendTop(series)) {
     const width = Math.floor(el.clientWidth);
     if (width < 120) return;
     const { points } = series;
     const first = points[0], last = points.at(-1);
     const unit = state.unit;
     const change = first[unit] > 0 && points.length > 1 ? Math.round((last[unit] / first[unit] - 1) * 1000) / 10 : null;
-    const delta = change === null ? "" : ` · ${change > 0 ? "+" : ""}${change}% vs first day`;
+    const delta = mixed ? ` · ${mixed}` : change === null ? "" : ` · ${change > 0 ? "+" : ""}${change}% vs first day`;
     const ref = series[unit], margin = ref * historyData.threshold;
-    const max = niceMax(Math.max(ref + margin, ...points.map((p) => p[unit])) * 1.06);
     const ticks = [0, max / 2, max];
     const left = Math.max(...ticks.map((v) => trendValue(v).length)) * 7.5 + 12;
     const right = width - 7;
     const day = (d) => Date.parse(d) / (DAY * 1000);
-    const start = day(first.day), end = day(historyData.today);
+    const start = day(startDay), end = day(historyData.today);
     const x = (d) => start === end ? (left + right) / 2 : left + (d - start) * (right - left) / (end - start);
     const y = (v) => 119 - 110 * v / max;
     const dates = new Map(points.map((p) => [day(p.day), p]));
@@ -718,7 +785,8 @@
       current = Math.max(start, Math.min(end, d));
       const p = dates.get(current);
       const stamp = new Date(current * DAY * 1000).toISOString().slice(0, 10);
-      const value = p ? `${money(p.usd)} · ${compact(p.tokens)} tokens${p.open ? " · provisional" : ""}` : "No estimate";
+      const sample = p?.measured_pct != null ? ` · ${p.measured_pct}% quota sampled · ${share(p.cache_share)} cache reads` : "";
+      const value = p ? `${money(p.usd)} · ${compact(p.tokens)} tokens per full window${sample}${p.open ? " · provisional" : ""}` : "No estimate";
       out.textContent = `${trendDate(stamp)} · ${value}`;
       plot.setAttribute("aria-valuenow", current - start);
       plot.setAttribute("aria-valuetext", out.textContent);
@@ -745,8 +813,9 @@
       historyView.innerHTML = `<p class="uz-panel uz-empty">No qualifying quota measurements${state.historyDays ? " in this range. Try All." : " yet. A window needs at least 5% of clean quota use."}</p>`;
       return;
     }
-    historyView.innerHTML = `<div class="pl-how"><p>Estimated ${state.unit === "usd" ? "API value" : "tokens"} per full quota window. Select a model to see its history.</p>
+    historyView.innerHTML = `<div class="pl-how"><p>Estimated ${state.unit === "usd" ? "API value" : "tokens"} per full quota window. Select a model${data.accounts.length ? " or compare by account" : ""}.</p>
       <details><summary>How to read this</summary>
+        ${data.accounts.length ? "<p>By account shows each plan period on the same dates and scale. Set the price paid to distinguish complimentary and paid access. List price alone never marks an account as paid.</p>" : ""}
         <p>Bars show the range average weighted by quota used. Dots group cycles by their last reading (UTC). Open circles can change. Missing dates have no estimate, not zero usage.</p>
         <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
         <p>“All models” includes mixed usage across the plan. Model rows use only cycles with one priced model ${admin ? "across accounts" : "on accounts you own"}. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
@@ -793,13 +862,15 @@
     el.hidden = false;
     // Totals leave disabled accounts out; the value used still counts them.
     const active = accounts.filter((a) => !a.disabled);
-    const priced = active.filter((a) => a.month.cost_usd).length;
+    const priced = active.filter((a) => num(a.month.cost_usd) !== null).length;
+    const listPrices = active.filter((a) => a.plan.price_source === "list").length;
     const measured = active.filter((a) => num(a.month.possible_usd) !== null);
     const possible = num(t.possible_usd);
     const util = num(t.utilization);
     const utilText = util === null ? "" : `${util > 1 ? "100%+ of average capacity" : `${share(util)} of full capacity`}${measured.length < accounts.length ? ` on ${measured.length} measured` : ""}`;
     const off = accounts.length - active.length;
-    const coverage = (priced === active.length ? plural(priced, "account") : `${priced} of ${plural(active.length, "account")} priced`) + (off ? ` · ${off} disabled left out` : "");
+    const coverage = [priced === active.length ? plural(priced, "account") : `${priced} of ${plural(active.length, "account")} priced`,
+      listPrices ? `${listPrices} at list price` : "", off ? `${off} disabled left out` : ""].filter(Boolean).join(" · ");
     el.innerHTML = `
       <div><dt>Monthly cost</dt><dd>${priced ? perMonth(t.cost_usd) : "No prices yet"}<small>${coverage}</small></dd></div>
       ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${measured.length} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)} on priced plans` : ""}</small></dd></div>` : ""}
@@ -827,7 +898,7 @@
     const name = p.label || (p.detected ? capitalize(p.detected) : "");
     let source = "no price";
     if (!p.label && p.detected) source = "detected, not in catalog";
-    else if (p.price_source === "own") source = p.period_months > 1 ? `custom, every ${p.period_months} mo` : "custom price";
+    else if (p.price_source === "own") source = p.price_usd === 0 ? "complimentary" : p.period_months > 1 ? `paid every ${p.period_months} mo` : "paid monthly";
     else if (p.price_source === "list") source = p.list_confirmed ? "list price" : "list price (unconfirmed)";
     const price = num(p.monthly_usd) !== null ? ` ${perMonth(p.monthly_usd)}` : "";
     return `<span><b>${esc(name || "No plan")}</b>${price}</span><span>${esc(source)}</span>`;
@@ -836,19 +907,15 @@
     const p = a.plan;
     const plans = (data.catalog || []).filter((c) => c.provider === a.provider);
     const picked = p.confirmed ? p.plan_id : null;
-    const auto = p.detected ? `Automatic (detected “${p.detected}”)` : "Automatic";
+    const auto = p.detected ? `Auto: ${p.detected}` : "Automatic";
     const price = p.price_source === "own" && num(p.price_usd) !== null ? String(p.price_usd) : "";
     return `<div class="pl-edit-wrap${state.editing === a.id ? " is-open" : ""}" id="pl-edit-${a.id}"${state.editing === a.id ? "" : ' aria-hidden="true" inert'}><div class="pl-edit-inner"><form class="pl-edit" data-pl-form="${a.id}">
       <label>Plan<select name="plan_id"><option value="">${esc(auto)}</option>${plans
         .map((c) => `<option value="${c.id}"${c.id === picked ? " selected" : ""}>${esc(c.label)} · ${perMonth(c.monthly_usd)}</option>`)
         .join("")}</select></label>
-      <div class="pl-edit-row">
-        <label>Price paid (USD)<input type="number" name="price_usd" min="0" step="0.01" inputmode="decimal" placeholder="List price" value="${esc(price)}"></label>
-        <label>Billed<select name="period_months">${PERIODS.map(([n, l]) => `<option value="${n}"${n === (p.period_months || 1) ? " selected" : ""}>${l}</option>`).join("")}</select></label>
-      </div>
-      <p class="pl-hint">Price covers one billing period. Leave empty to use the list price.</p>
+      ${priceFields(price, p.period_months || 1)}
       <label>Plan changed on<input type="date" name="changed_on" max="${new Date().toISOString().slice(0, 10)}"></label>
-      <p class="pl-hint">Set it when you upgraded or downgraded and the provider does not name the plan: the old plan keeps its figures up to that day. Leave empty to correct the current plan.</p>
+      <p class="pl-hint">Pick a plan and date to start a new period, even on the same tier when a promotion ends. Leave the date blank to correct the current period.</p>
       <label class="check"><input type="checkbox" name="fuse_only"${a.fuse_only ? " checked" : ""}>Used only through Fuse</label>
       <p class="pl-msg" role="alert" data-pl-msg></p>
       <div class="pl-actions"><button type="submit" class="btn sm">Save</button><button type="button" class="btn ghost sm" data-pl-cancel="${a.id}">Cancel</button></div>
@@ -961,6 +1028,25 @@
       changed_on: field("changed_on").value || null,
     };
   }
+  async function savePeriodPrice(form) {
+    const msg = form.querySelector("[data-pl-msg]");
+    const btn = form.querySelector("button");
+    const id = form.dataset.plPeriod;
+    msg.textContent = "";
+    btn.disabled = true;
+    try {
+      await post(`/plans/account/${form.dataset.id}`, {
+        period_id: Number(id), price_usd: form.elements.price_usd.value,
+        period_months: Number(form.elements.period_months.value),
+      });
+      await load();
+      $(`[data-pl-period="${id}"]`)?.closest("details").querySelector("summary").focus({ preventScroll: true });
+    } catch (err) {
+      msg.textContent = err.message;
+      btn.disabled = false;
+    }
+  }
+
   async function savePlan(form) {
     const id = Number(form.dataset.plForm);
     const msg = form.querySelector("[data-pl-msg]");
@@ -1577,13 +1663,13 @@
   }
 
   /* —— Loading —— */
-  function paint() {
+  async function paint() {
     renderChanges();
     syncTabs();
     renderCompare();
     historyData = null;
     historyController?.abort();
-    showHistory();
+    const loading = showHistory();
     renderAccounts();
     const box = $("[data-pl-detail]");
     if (state.account && !editable(accountById(state.account))) {
@@ -1595,6 +1681,7 @@
     } else if (state.account && box.hidden && state.tab === "accounts") {
       openDetail(state.account, false);
     }
+    await loading;
   }
   function fail() {
     data = null;
@@ -1624,7 +1711,7 @@
       const fresh = await r.json();
       if (own !== controller) return;
       data = fresh;
-      paint();
+      await paint();
     } catch (err) {
       if (err.name !== "AbortError") fail();
     } finally {
@@ -1662,16 +1749,17 @@
         drawDaily();
       }
     } else if ("plRetry" in ds) showHistory();
-    else if (ds.plWindow || ds.plSeries) {
+    else if (ds.plWindow || ds.plSeries || "plSplit" in ds) {
       const row = b.closest("[data-pl-history]");
       const id = Number(row.dataset.plHistory);
       const meters = historyData.tiers[id];
-      if (ds.plWindow) state.meters.set(id, meters[ds.plWindow].k);
+      if ("plSplit" in ds) state.byAccount.has(id) ? state.byAccount.delete(id) : state.byAccount.add(id);
+      else if (ds.plWindow) state.meters.set(id, meters[ds.plWindow].k);
       else state.models.set(id, meters[row.querySelector("[data-pl-chart]").dataset.plChart].series[ds.plSeries].model);
       row.outerHTML = historyRow(data.tiers.find((t) => t.plan_id === id));
       drawTrends();
-      const pressed = ds.plWindow ? "data-pl-window" : "data-pl-series";
-      $(`[data-pl-history="${id}"] [${pressed}][aria-pressed="true"]`)?.focus({ preventScroll: true });
+      const pressed = ds.plWindow ? "[data-pl-window][aria-pressed=true]" : ds.plSeries ? "[data-pl-series][aria-pressed=true]" : "[data-pl-split]";
+      $(`[data-pl-history="${id}"] ${pressed}`)?.focus({ preventScroll: true });
     } else if (ds.days && state.tab === "history") {
       if (Number(ds.days) === state.historyDays) return;
       state.historyDays = Number(ds.days);
@@ -1741,7 +1829,8 @@
   root.addEventListener("submit", (e) => {
     const form = e.target;
     e.preventDefault();
-    if (form.matches("[data-pl-form]")) savePlan(form);
+    if (form.matches("[data-pl-period]")) savePeriodPrice(form);
+    else if (form.matches("[data-pl-form]")) savePlan(form);
     else if (form.matches("[data-pl-report]")) saveReport(form);
     else if (form.matches("[data-pl-dates]")) {
       state.start = form.elements.namedItem("start").value;

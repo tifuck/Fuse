@@ -19,7 +19,7 @@ import time
 
 from .. import accounts, db
 from . import catalog, changes, fetch, reports
-from .cycles import PLAN_USAGE, iso, ts
+from .cycles import PLAN_COST, PLAN_USAGE, iso, ts
 from .windows import same_plan, split_key
 
 MIN_CLEAN_PCT = 5.0
@@ -185,10 +185,15 @@ _CYCLE_COLUMNS = ("credential_id, provider, plan_id, plan, start_kind, k, reset_
                   "tok_out, events, unmetered, offsite_pct, peak_share, model_mix, reset_pct")
 
 
-def _series(rows: list, model: str | None) -> dict:
+def _series(rows: list, model: str | None, private: bool) -> dict:
     def estimate(group):
-        result = _per_window(group, sum(c["pct_clean"] for c in group))
-        return {"usd": result["usd"], "tokens": sum(result["tokens"].values())}
+        moved = sum(c["pct_clean"] for c in group)
+        result = _per_window(group, moved)
+        values = {"usd": result["usd"], "tokens": sum(result["tokens"].values())}
+        if private:
+            values["measured_pct"] = round(moved, 2)
+            values["cache_share"] = _ratio(result["tokens"]["cache_read"], values["tokens"])
+        return values
 
     daily: dict[str, list] = {}
     for c in rows:
@@ -203,6 +208,37 @@ def _series(rows: list, model: str | None) -> dict:
     }
 
 
+def _history_series(rows: list, *, private: bool = False) -> list[dict]:
+    groups: dict[str | None, list] = {None: rows}
+    for c in rows:
+        mix = json.loads(c["mix"]) if c["mix"] else {}
+        if len(mix) == 1:
+            model, cost = next(iter(mix.items()))
+            if model and cost == c["cost_clean"] and cost > 0:
+                groups.setdefault(model, []).append(c)
+    return [_series(group, model, private) for model, group in groups.items()]
+
+
+def _account_history(rows: list) -> list[dict]:
+    # The list price says nothing about who received a promotion. Keep
+    # different billing periods apart even when the tier did not change.
+    periods: dict[tuple[int, int | None], list] = {}
+    for c in rows:
+        if c["account_id"] is not None:
+            periods.setdefault((c["account_id"], c["period_id"]), []).append(c)
+    out = []
+    for (account_id, period_id), group in periods.items():
+        period = group[0]
+        out.append({
+            "account_id": account_id, "period_id": period_id,
+            "start": period["started_at"], "end": period["ended_at"],
+            "price_usd": _usd(period["price_micros"]), "period_months": period["period_months"] or 1,
+            "monthly_usd": _usd(catalog.monthly_cost(period, None)),
+            "cycles": len(group), "series": _history_series(group, private=True),
+        })
+    return out
+
+
 def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
     """Tier capacity by last observation day, never carried into missing days.
 
@@ -215,26 +251,25 @@ def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
     rows = db.fetchall(
         """SELECT c.plan_id, c.k, c.end_at, c.closed, c.pct_clean, c.cost_clean,
                   c.tok_in, c.tok_cache_read, c.tok_cache_write, c.tok_out,
-                  CASE WHEN ? OR a.donated_by=? THEN c.model_mix END AS mix
+                  CASE WHEN ? OR a.id IS NOT NULL THEN c.model_mix END AS mix,
+                  a.id AS account_id, cp.id AS period_id, cp.started_at, cp.ended_at, cp.price_micros, cp.period_months
            FROM quota_cycles c JOIN sub_plans p ON p.id=c.plan_id AND p.provider=c.provider
-           LEFT JOIN credentials a ON a.id=c.credential_id
+           LEFT JOIN credentials a ON a.id=c.credential_id AND (? OR a.donated_by=?)
+           LEFT JOIN credential_plans cp ON cp.id=(
+               SELECT h.id FROM credential_plans h WHERE h.credential_id=a.id AND h.plan_id=c.plan_id
+               AND h.started_at<=c.end_at AND (h.ended_at IS NULL OR c.end_at<h.ended_at)
+               ORDER BY h.started_at DESC, h.id DESC LIMIT 1)
            WHERE c.clean=1 AND c.pct_clean>=? AND c.end_at>=? AND c.end_at<=?
            ORDER BY c.end_at, c.id""",
-        (int(is_admin), user_id, MIN_CLEAN_PCT, since, today + "T23:59:59Z"))
-    meters: dict[tuple[int, str], dict] = {}
+        (int(is_admin), int(is_admin), user_id, MIN_CLEAN_PCT, since, today + "T23:59:59Z"))
+    meters: dict[tuple[int, str], list] = {}
     for c in rows:
-        groups = meters.setdefault((c["plan_id"], c["k"]), {None: []})
-        groups[None].append(c)
-        mix = json.loads(c["mix"]) if c["mix"] else {}
-        if len(mix) == 1:
-            model, cost = next(iter(mix.items()))
-            if model and cost == c["cost_clean"] and cost > 0:
-                groups.setdefault(model, []).append(c)
+        meters.setdefault((c["plan_id"], c["k"]), []).append(c)
     tiers: dict[int, list] = {}
-    for (plan_id, k), groups in meters.items():
+    for (plan_id, k), group in meters.items():
         tiers.setdefault(plan_id, []).append({
             "k": k, "label": window_label(k),
-            "series": [_series(group, model) for model, group in groups.items()],
+            "series": _history_series(group), "accounts": _account_history(group),
         })
     return {"tiers": tiers, "today": today, "threshold": changes.MIN_CHANGE}
 
@@ -259,7 +294,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     account_plans = {int(r["credential_id"]): r for r in db.fetchall(
         f"SELECT * FROM credential_plans WHERE ended_at IS NULL AND credential_id IN ({marks})", tuple(ids))}
     realized = {int(r["credential_id"]): r for r in db.fetchall(
-        f"""SELECT credential_id, SUM(estimated_cost_micros) AS cost, MIN(created_at) AS first,
+        f"""SELECT credential_id, SUM({PLAN_COST}) AS cost, MIN(created_at) AS first,
                    SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced FROM usage_events
             WHERE credential_id IN ({marks}) AND created_at>=? AND {PLAN_USAGE} GROUP BY credential_id""", (*ids, since))}
     owners = {}
@@ -459,7 +494,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
         for win in json.loads(reading["windows"] or "[]"):
             series.setdefault(win["k"], []).append([t, win["pct"]])
     hourly = [[int(ts(r["hour"] + ":00:00Z")), _usd(int(r["cost"] or 0)), int(r["tokens"] or 0)] for r in db.fetchall(
-        f"""SELECT SUBSTR(created_at, 1, 13) AS hour, SUM(estimated_cost_micros) AS cost, SUM(total_tokens) AS tokens
+        f"""SELECT SUBSTR(created_at, 1, 13) AS hour, SUM({PLAN_COST}) AS cost, SUM(total_tokens) AS tokens
            FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<? AND {PLAN_USAGE}
            GROUP BY SUBSTR(created_at, 1, 13) ORDER BY hour""",
         (cred_id, start, end))]

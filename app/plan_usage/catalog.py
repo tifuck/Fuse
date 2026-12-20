@@ -249,6 +249,18 @@ def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, 
                          (plan_id, cred_id, current["started_at"]))
 
 
+def set_period_price(cred_id: int, period_id: int, price_micros: int | None, months: int) -> bool:
+    """Correct just the amount paid, including for a plan no longer held."""
+    with db.tx() as conn:
+        row = conn.execute("SELECT id FROM credential_plans WHERE credential_id=? AND id=?" + db.for_update(conn),
+                           (cred_id, period_id)).fetchone()
+        if not row:
+            return False
+        conn.execute("UPDATE credential_plans SET price_micros=?, period_months=? WHERE id=? AND credential_id=?",
+                     (price_micros, months if price_micros is not None else None, period_id, cred_id))
+    return True
+
+
 def monthly_cost(account_plan, plan) -> int | None:
     """What the account costs a month, USD micros: the owner's price over its
     period, else the tier's list price. None when neither is known."""
