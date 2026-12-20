@@ -46,6 +46,16 @@ async def plans_json(request: Request):
     return JSONResponse(await asyncio.to_thread(views.page, user["id"], bool(user["is_admin"]), days))
 
 
+@router.get("/plans/history.json")
+def plans_history(request: Request, days: int = 0):
+    user, redir = require_user(request)
+    if redir:
+        return JSONResponse({"error": "auth"}, status_code=401)
+    if days not in (0, *_DAYS):
+        raise HTTPException(400, "Invalid history range")
+    return JSONResponse(views.history(user["id"], bool(user["is_admin"]), days))
+
+
 def _day(raw: str | None, default: date) -> date:
     if not raw:
         return default

@@ -105,6 +105,16 @@ complete and pins routing with a golden table.
   fixed constraint and its token mix per group, and scales to 30.44 days.
   Model-only meters never add to account capacity. A window's low token
   estimate needs two clean cycles of 20+ points and isn't a guaranteed floor.
+- Plans › History (`/plans/history.json`): read retained clean cycles, not the
+  Usage page's per-user totals. A point uses cycles ending on that UTC day,
+  scaled to 100% after summing costs, token components and clean movement.
+  A live cycle's point moves with its last reading. No points before data or
+  across gaps. Compare may sum independent groups, but History keeps meters
+  separate: their cycles need not end together. Only owners and admins see
+  model estimates from their visible accounts; a cycle with several priced
+  models contributes to the tier but never to an individual model. API prices
+  can be revised for retained readings; older cycles are not price snapshots.
+  Full rebuilds preserve the cycle straddling the reading retention cutoff.
 - Capacity changes (`app/plan_usage/changes.py`): the refresh job partitions
   a meter into disjoint samples of at least 15 points and five complete priced
   requests. Within the same account, tier period and meter, compare at least
@@ -116,7 +126,9 @@ complete and pins routing with a golden table.
   traffic can still distort the measurements. NanoGPT, OpenCode Go and Lyber have
   mixed billing and don't raise alerts. The private, dated log in
   `schema_meta` (`plan-change:` keys) survives cycle rebuilds and range changes;
-  a new baseline starts at the observed shift. These are observed changes
+  a new baseline starts at the observed shift. The incremental detector can
+  use 12 days of evidence even when only eight days of cycles are rewritten.
+  The log appears on Plans, not in push notifications. These are observed changes
   for the account, not evidence of a provider-wide policy change.
 - Model on/off (`app/providers/model_prefs.py`): per user and provider,
   group defaults (`spec.model_groups`) plus per-model overrides in

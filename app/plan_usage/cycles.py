@@ -497,7 +497,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = "v3:" + (prices["value"] if prices else "")
+    prices_at = "v4:" + (prices["value"] if prices else "")
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))

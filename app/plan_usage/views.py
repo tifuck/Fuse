@@ -49,15 +49,30 @@ def _ratio(a, b) -> float | None:
     return round(a / b, 3) if a is not None and b else None
 
 
+def _per_window(cycles: list, pct: float) -> dict:
+    def per100(field: str) -> int:
+        return round(sum(int(c[field] or 0) for c in cycles) * 100 / pct)
+
+    return {
+        "usd": _usd(per100("cost_clean")),
+        "tokens": {name: per100(field) for name, field in (
+            ("input", "tok_in"), ("cache_read", "tok_cache_read"),
+            ("cache_write", "tok_cache_write"), ("output", "tok_out"))},
+    }
+
+
+def _confidence(pct: float, each: list) -> str:
+    if pct >= 150 and max(each) <= 1.5 * min(each):
+        return "high"
+    return "medium" if pct >= 20 else "low"
+
+
 def capacity(cycles: list) -> dict | None:
     """100% of a window, from clean cycles that moved it at least MIN_CLEAN_PCT."""
     good = [c for c in cycles if c["pct_clean"] >= MIN_CLEAN_PCT]
     pct = sum(c["pct_clean"] for c in good)
     if pct <= 0:
         return None
-
-    def per100(field: str) -> int:
-        return round(sum(int(c[field] or 0) for c in good) * 100 / pct)
 
     lows = [round(sum(c[k] for k in ("tok_in", "tok_cache_read", "tok_cache_write", "tok_out")) * 100 / c["pct_clean"])
             for c in good if c["pct_clean"] >= 20 and not c["unmetered"] and not c["offsite_pct"]]
@@ -69,14 +84,12 @@ def capacity(cycles: list) -> dict | None:
         for model, micros in json.loads(c["model_mix"] or "{}").items():
             mix[model] = mix.get(model, 0) + int(micros)
     return {
-        "usd": _usd(per100("cost_clean")),
+        **_per_window(good, pct),
         "min_tokens": min(lows) if len(lows) >= 2 else None,
-        "tokens": {"input": per100("tok_in"), "cache_read": per100("tok_cache_read"),
-                   "cache_write": per100("tok_cache_write"), "output": per100("tok_out")},
         "units": round(sum(c["used_clean"] for c in metered) * 100 / metered_pct, 1) if metered_pct else None,
         "pct_measured": round(pct, 1),
         "cycles": len(good),
-        "confidence": "high" if pct >= 150 and each[-1] <= 1.5 * each[0] else "medium" if pct >= 20 else "low",
+        "confidence": _confidence(pct, each),
         "spread": [_usd(each[len(each) // 4]), _usd(each[(3 * len(each)) // 4])] if len(each) >= 4 else None,
         "mix": mix,
     }
@@ -170,6 +183,60 @@ def _account_name(row, extra: dict) -> str:
 _CYCLE_COLUMNS = ("credential_id, provider, plan_id, plan, start_kind, k, reset_at, span, start_at, end_at, closed, rolling, clean, "
                   "pct_total, pct_clean, used_clean, cost_total, cost_clean, tok_in, tok_cache_read, tok_cache_write, "
                   "tok_out, events, unmetered, offsite_pct, peak_share, model_mix, reset_pct")
+
+
+def _series(rows: list, model: str | None) -> dict:
+    def estimate(group):
+        result = _per_window(group, sum(c["pct_clean"] for c in group))
+        return {"usd": result["usd"], "tokens": sum(result["tokens"].values())}
+
+    daily: dict[str, list] = {}
+    for c in rows:
+        daily.setdefault(c["end_at"][:10], []).append(c)
+    return {
+        "model": model, **estimate(rows),
+        **({"cycles": len(rows)} if model else {}),
+        "confidence": _confidence(sum(c["pct_clean"] for c in rows),
+                                  [c["cost_clean"] * 100 / c["pct_clean"] for c in rows]),
+        "points": [{"day": day, **estimate(group), "open": any(not c["closed"] for c in group)}
+                   for day, group in daily.items()],
+    }
+
+
+def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
+    """Tier capacity by last observation day, never carried into missing days.
+
+    Independent meters may finish on different days. Keep them separate so
+    an absent group cannot look like a quota cut. A model's cost share is
+    not its quota share: only one priced model can explain a model estimate.
+    """
+    today = iso(time.time())[:10]
+    since = iso(ts(today + "T00:00:00Z") - (days - 1) * 86400) if days else ""
+    rows = db.fetchall(
+        """SELECT c.plan_id, c.k, c.end_at, c.closed, c.pct_clean, c.cost_clean,
+                  c.tok_in, c.tok_cache_read, c.tok_cache_write, c.tok_out,
+                  CASE WHEN ? OR a.donated_by=? THEN c.model_mix END AS mix
+           FROM quota_cycles c JOIN sub_plans p ON p.id=c.plan_id AND p.provider=c.provider
+           LEFT JOIN credentials a ON a.id=c.credential_id
+           WHERE c.clean=1 AND c.pct_clean>=? AND c.end_at>=? AND c.end_at<=?
+           ORDER BY c.end_at, c.id""",
+        (int(is_admin), user_id, MIN_CLEAN_PCT, since, today + "T23:59:59Z"))
+    meters: dict[tuple[int, str], dict] = {}
+    for c in rows:
+        groups = meters.setdefault((c["plan_id"], c["k"]), {None: []})
+        groups[None].append(c)
+        mix = json.loads(c["mix"]) if c["mix"] else {}
+        if len(mix) == 1:
+            model, cost = next(iter(mix.items()))
+            if model and cost == c["cost_clean"] and cost > 0:
+                groups.setdefault(model, []).append(c)
+    tiers: dict[int, list] = {}
+    for (plan_id, k), groups in meters.items():
+        tiers.setdefault(plan_id, []).append({
+            "k": k, "label": window_label(k),
+            "series": [_series(group, model) for model, group in groups.items()],
+        })
+    return {"tiers": tiers, "today": today, "threshold": changes.MIN_CHANGE}
 
 
 def page(user_id: int, is_admin: bool, days: int = 30) -> dict:

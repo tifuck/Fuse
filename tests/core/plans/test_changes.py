@@ -76,6 +76,22 @@ def test_daily_chatgpt_work_burning_quota_30_percent_faster_is_detected_incremen
     assert db.fetchone("SELECT COUNT(*) AS n FROM quota_cycles WHERE credential_id=?", (cred,))["n"] == 10
 
 
+def test_zai_rolling_meter_detects_50_percent_faster_burn_for_the_same_model(fresh_db, monkeypatch):
+    from tests.core.plans import _support
+
+    # Midnight and noon UTC stay outside Z.AI's weekday peak hours.
+    monkeypatch.setattr(_support, "T0", _support.T0.replace(hour=0, minute=0, second=0))
+    monkeypatch.setattr(cycles.time, "time", lambda: epoch(4 * HALF_DAY))
+    uid, cred = account("zai")
+    catalog.ensure_seed()
+    with db.tx() as conn:
+        catalog.note_plan(conn, cred, "zai", "pro", at(-7 * HALF_DAY))
+    _series(uid, cred, [20] * 5 + [30] * 5, model="glm-5.4")
+    cycles.build(cred)
+    (change,) = changes.history(cred)
+    assert change["percent"] == -33.3 and change["tokens"] == [27500, 18333]
+
+
 def test_log_survives_rebuilds_retention_and_range_filters_and_stays_private(fresh_db):
     uid, cred = _account()
     _series(uid, cred, [20] * 5 + [40] * 4)
