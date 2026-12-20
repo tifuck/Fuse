@@ -3,7 +3,7 @@ import { ANIMALS } from '../avatar/models.js';
 import { portrait } from './controls.js';
 import { paintPortrait } from '../avatar/pose.js';
 import { ICONS } from './cards.js';
-import { shuffleLook } from './setup-flow.js';
+import { selectableAnimals, shuffleLook } from './setup-flow.js';
 
 const ACTIONS = {
   yarn: 'Chase yarn', book: 'Read a book', bubble: 'Blow bubbles', nap: 'Take a nap',
@@ -12,6 +12,7 @@ const ACTIONS = {
 };
 const STATES_TEXT = ['Idle', 'Thinking', 'Working', 'Needs you', 'Celebrating', 'Error', 'Sleeping'];
 const shapes = ['ghost', 'cat', 'frog', 'robot', 'bunny', 'axolotl', 'penguin', 'fox'];
+const others = selectableAnimals(catalog).filter(id => !shapes.includes(id));
 const dice = `<button type="button" data-remix title="Surprise me" aria-label="Surprise me">${ICONS.dice}</button>`;
 const list = (options) => options.map(o => `<option value="${o.id}">${o.label}</option>`).join('');
 const radio = (key, label, value, contents) => `<button type="button" role="radio" data-${key}="${value}" aria-label="${label}" title="${label}">${contents}</button>`;
@@ -56,10 +57,10 @@ export function mountPicker(host, { spec, onChange }) {
   }
 
   function drawFaces() {
-    const clipped = shapes.includes(look.animal) ? shapes : [...shapes.slice(0, -1), look.animal];
-    const ids = expanded ? [...shapes, ...catalog.ids.animals.filter(id => !shapes.includes(id))] : clipped;
+    const clipped = others.includes(look.animal) ? [...shapes.slice(0, -1), look.animal] : shapes;
+    const ids = expanded ? [...shapes, ...others] : clipped;
     faces.innerHTML = ids.map(animal => radio('animal', ANIMALS[animal].name, animal, render({animal, motion:'still'}, 'idle'))).join('');
-    expand.textContent = expanded ? 'Show fewer' : `All ${catalog.animals.length} characters`;
+    expand.textContent = expanded ? 'Show fewer' : `All ${shapes.length + others.length} characters`;
     expand.setAttribute('aria-expanded', String(expanded));
   }
 
@@ -70,6 +71,7 @@ export function mountPicker(host, { spec, onChange }) {
       button.setAttribute('aria-checked', String(selected));
       button.tabIndex = selected ? 0 : -1;
     }
+    if (!faces.querySelector('[aria-checked=true]')) faces.firstElementChild.tabIndex = 0;
     paint.style.setProperty('--original', ANIMALS[look.animal].color);
     $('[data-shade]').textContent = catalog.palettes.find(p => p.id === look.palette).label;
     $('[data-speed]').value = look.motion;

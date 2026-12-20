@@ -76,14 +76,14 @@ Each option is `{name, spec}`. `name` is a short label for the option (1-40 char
 ```
 
 Every character uses the same illustration style. Omit `style`.
-- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `lizard`, `snake`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`.
+- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`.
 - `palette`: `natural` (the animal's own colors), `ink`, `mint`, `peach`, `berry`, `sky`, `lemon`, `lilac`, `cocoa`, `slate`, `snow`, or `custom` with `body` and `accent` as `#rrggbb`. `body` and `accent` go only with `custom`.
 - `accessory`: `none`, `beanie`, `cap`, `crown`, `bow`, `headphones`, `glasses`, `shades`, `scarf`, `flower`, `party`.
 - `motion`: `lively`, `calm`, `still`.
 
 Rules:
 
-- Nothing else is accepted: no SVG, no text, no other keys. An id outside these lists is refused. A key you leave out takes its default (`cat`, `natural`, `none`, `lively`).
+- Nothing else is accepted: no SVG, no text, no other keys. Use only the ids above for new looks. A key you leave out takes its default (`cat`, `natural`, `none`, `lively`).
 - The assistant's name and its states (thinking, working and so on) are not part of a look. Never put a name in `spec`; renaming is done on the assistant's page.
 - Offer 2-4 looks that differ in something you can see: animal, palette, accessory or motion. Not four palettes of one animal, unless the user asked for that.
 - Follow what the user said ("a cat with headphones", "something calmer") and vary the rest.

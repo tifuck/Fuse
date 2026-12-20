@@ -136,6 +136,18 @@ test('every accessory, palette and motion renders in every style', async () => {
   assert.doesNotMatch(render({ style: 'bit', palette: 'mint', body: '#336699' }, 'idle'), /#336699/);
 });
 
+test('retired companions still render but are never offered or shuffled in', async () => {
+  const { catalog, render } = await avatar();
+  const { selectableAnimals, shuffleLook } = await import('../../static/assistant/app/setup-flow.js');
+  const available = selectableAnimals(catalog);
+  assert.deepEqual(catalog.ids.animals.filter(id => !available.includes(id)), ['lizard', 'snake']);
+  for (const animal of ['lizard', 'snake']) assert.ok(render({ animal }, 'idle').includes('kind-' + animal));
+  for (const id of catalog.favorites.animals) assert.ok(available.includes(id));
+  const all = { ...catalog, favorites: {} };
+  const picks = available.map((_, i) => shuffleLook(all, null, () => (i + .5) / available.length).animal);
+  assert.deepEqual(picks, available);
+});
+
 test('a new companion preserves motion and saves together with only changed preferences', async () => {
   const { catalog } = await avatar();
   const { startFlow, finishPatch, shuffleLook } = await import('../../static/assistant/app/setup-flow.js');

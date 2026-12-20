@@ -81,17 +81,23 @@ export function markSaved(flow, patch) {
   return { ...flow, saved };
 }
 
+// Retired characters still render on saved profiles and shared looks.
+export function selectableAnimals(catalog) {
+  return catalog.ids.animals.filter(id => id !== "lizard" && id !== "snake");
+}
+
 // A new companion with a preset palette, sometimes an accessory. Keep motion.
 export function shuffleLook(catalog, current, rand = Math.random) {
   const any = (list) => list[Math.floor(rand() * list.length)];
   const fav = catalog.favorites || {};
+  const animals = selectableAnimals(catalog);
   const palettes = catalog.ids.palettes.filter((p) => p !== "custom");
   let look;
   for (let i = 0; i < 8; i += 1) {
     look = {
       v: 1,
       style: any(fav.styles || catalog.ids.styles),
-      animal: any(rand() < 0.6 && fav.animals ? fav.animals : catalog.ids.animals),
+      animal: any(rand() < 0.6 && fav.animals ? fav.animals : animals),
       palette: palettes.includes("natural") && rand() < .6 ? "natural" : any(palettes),
       accessory: rand() < 0.35 ? any(catalog.ids.accessories.filter((a) => a !== "none")) : "none",
       motion: (current && current.motion) || "lively",
