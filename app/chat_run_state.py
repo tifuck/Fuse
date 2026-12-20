@@ -147,7 +147,8 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
             (chat_tx.dumps(messages), db.now(), pk),
         )
         chats.unarchive_on_activity(conn, row, db.now())
-        chat_tx.remember(conn, user_id, command_id, fingerprint, {"thread_id": pk, "message_id": user_message.get("id")})
+        chat_tx.remember(conn, user_id, command_id, fingerprint,
+                         {"thread_id": pk, "run_id": run["id"], "message_id": user_message.get("id")})
         result = {"idempotent": False, "thread": chat_views.publish_thread_view(conn, user_id, pk, transcript_changed=True)}
     # Committed: a wait the run is blocked in returns so the steer lands now.
     run_inbox.arrived(run["id"], f"steer:{command_id}")
@@ -551,12 +552,33 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
 
         command_jobs_mod.mark_delivered([str(ident) for ident in command_receipt_ids or []], conn=conn,
                                         user_id=user_id, thread_id=thread_id)
-        chat_tx.remember(conn, user_id, command_id, fingerprint, {"run_id": run_id, "thread_id": thread_id})
+        receipt = {"run_id": run_id, "thread_id": thread_id}
+        if wake is not None:
+            receipt["wake_roots"] = _wake_roots(conn, user_id, thread_id, wake[0], command_receipt_ids)
+        chat_tx.remember(conn, user_id, command_id, fingerprint, receipt)
         if thread is not None:
             # run.started staled the thread's ready recaps.
             thread["recaps"] = chat_recaps.attach(conn, user_id, thread_id, {"messages": messages})["recaps"]
             chat_views._stamp_cursors(thread, user_id, thread_id, eid, None)
         return {"thread": thread, "run": run, "idempotent": False}
+
+
+def _wake_roots(conn, user_id, thread_id, children, commands):
+    """Freeze the cause at admission: a child can later move to another root."""
+    from . import monitor
+
+    roots = set()
+    jobs = [(monitor.parse_event_receipt(ident) or (ident,))[0] for ident in commands or ()]
+    with db.snapshot_reads(conn):
+        if children:
+            roots.update(row[0] for row in conn.execute(
+                f"SELECT root_run_id FROM chat_runs WHERE user_id=? AND thread_id=? AND parent_run_id IS NOT NULL "
+                f"AND id IN ({','.join('?' * len(children))})", (user_id, thread_id, *children)))
+        if jobs:
+            roots.update(row[0] for row in conn.execute(
+                f"SELECT run_id FROM command_jobs WHERE user_id=? AND thread_id=? AND id IN ({','.join('?' * len(jobs))})",
+                (user_id, thread_id, *jobs)))
+    return sorted(root for root in roots if root)
 
 
 def wake_candidates(user_id, thread_id):
@@ -1409,6 +1431,8 @@ def request_cancel(user_id, run_id):
             )
             if flagged and row["status"] in chat_tx.ACTIVE:
                 chat_tx.event(conn, user_id, "run.cancel_requested", row["thread_id"], _cancel_event_payload(row))
+            elif flagged:
+                chat_tx._board_changed(user_id)
             # Only the turn stops: chat_runs.cancel_wait flags the foreground
             # subagents it waits on, and background subagents keep running.
             return True

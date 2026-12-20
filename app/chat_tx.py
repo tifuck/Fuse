@@ -386,7 +386,7 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
 # sends 'assistant.board', throttled, once they commit).
 _BOARD_EVENTS = frozenset({"run.started", "run.resumed", "run.completed", "run.failed", "run.cancelled", "run.interrupted",
                            "agent.started", "agent.resumed", "agent.completed", "agent.failed", "agent.cancelled", "agent.interrupted",
-                           "notice.updated", "notice.dismissed", "thread.deleted"})
+                           "run.cancel_requested", "agent.delivered", "notice.updated", "notice.dismissed", "thread.deleted"})
 
 
 def _board_changed(user_id) -> None:
