@@ -583,6 +583,7 @@ export function createTailTheme(runtime) {
     renderAssistant: theme.renderAssistant,
     renderUser: theme.renderUser,
     rewindListHtml: theme.rewindListHtml,
+    imagesTabsHtml: theme.imagesTabsHtml,
     imagesTileHtml: theme.imagesTileHtml,
     imagesWindowHtml: theme.imagesWindowHtml,
     secretsWindowHtml: theme.secretsWindowHtml,

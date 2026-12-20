@@ -123,7 +123,7 @@ function compactionMarkerText(line) {
 }
 
 export function createLive(ctx) {
-  const { composer, context, jobs, net, overlays, perms, picker, sidebar, traces, transcript, ui, view } = ctx;
+  const { artifacts, composer, context, images, jobs, net, overlays, perms, picker, sidebar, traces, transcript, ui, view } = ctx;
     // A subagent that reported while its background commands still run is
   // not idle: it stays running in the tree until the last one ends.
   const agentBusy = (row) => agentLive(row.status) || Boolean(jobs?.jobsFor(row.id).length);
@@ -368,6 +368,9 @@ export function createLive(ctx) {
     renderAgentsList();
     renderAgentHead();
     syncStripTimer();
+    // The header's Images and Artifacts follow the transcript on screen and the subagents' rows.
+    images.sync();
+    artifacts.syncToggle();
   }
 
     // One clock for the strip: live rows tick, and an open subagent polls

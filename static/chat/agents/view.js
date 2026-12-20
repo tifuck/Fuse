@@ -12,7 +12,7 @@ const AGENTS_QUIET_MS = 3000;
 const AGENTS_STALE_MS = 6000;
 
 export function createView(ctx) {
-  const { context, jobs, live: agentLiveUi, net, overlays, picker, sync, traces, transcript, ui } = ctx;
+  const { artifacts, context, images, jobs, live: agentLiveUi, net, overlays, picker, sync, traces, transcript, ui } = ctx;
     function scheduleAgentView() {
     if (_agentViewQueued) return;
     _agentViewQueued = true;
@@ -215,6 +215,8 @@ export function createView(ctx) {
     restoreAgentScroll(wasAtBottom, savedTop);
     agentLiveUi.leaveFinishedAgent(false);
     agentLiveUi.syncAgentLiveDock();
+    images.sync();
+    artifacts.syncToggle();
     context.syncContextMeter();
     if (transcript.agentClockLive()) transcript.startLiveClock();
   }
