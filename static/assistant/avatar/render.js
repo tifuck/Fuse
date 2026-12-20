@@ -1,4 +1,5 @@
 // The same inert illustration runs in the assistant, chat chrome and sandboxed choices.
+import { path, stroke, dot, group, at } from './drawing.js';
 import { ANIMALS, STYLES, PALETTES, ACCESSORIES, MOTIONS, FAVORITES, NAMES } from './models.js';
 
 export const STATES = ['idle', 'thinking', 'working', 'needs', 'done', 'error', 'sleeping'];
@@ -29,10 +30,11 @@ export function normalize(spec) {
 
 export function colors(spec) {
   const s = normalize(spec);
-  const body = s.body || catalog.palettes.find(p => p.id === s.palette).color || ANIMALS[s.animal].color;
+  const model = ANIMALS[s.animal];
+  const body = s.body || catalog.palettes.find(p => p.id === s.palette).color || model.color;
   const [r, g, b] = [1, 3, 5].map(i => parseInt(body.slice(i, i + 2), 16));
   const dark = r * .21 + g * .72 + b * .07 < 132;
-  return { body, face: dark ? '#fffefa' : '#201d29', accent: s.accent || (r > b ? '#6256dc' : '#ff9748') };
+  return { body, face: dark ? '#fffefa' : '#201d29', accent: s.accent || model.accent || (r > b ? '#6256dc' : '#ff9748') };
 }
 
 export function lookLabel(spec) {
@@ -40,11 +42,6 @@ export function lookLabel(spec) {
   return ANIMALS[s.animal].name + ' · ' + catalog.palettes.find(p => p.id === s.palette).label;
 }
 
-const path = (d, fill = 'currentColor') => `<path d="${d}" fill="${fill}"/>`;
-const stroke = (d, w = 4, color = 'var(--face)') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}"/>`;
-const dot = (x, y, r, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
-const group = (name, content) => `<g class="${name}">${content}</g>`;
-const at = (x, y, content) => `<g transform="translate(${x} ${y})">${content}</g>`;
 const trim = 'var(--trim)', cream = '#fffaf2', ink = '#231f30', gold = '#ffbe35';
 const spark = (x, y) => at(x, y, group('fleck', path('M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9', gold)));
 const heart = path('M0 9C-23-5-6-16 0-7C6-16 23-5 0 9Z', '#ff536d');
@@ -145,7 +142,7 @@ export function render(spec, state, opts = {}) {
   const st = STATES.includes(state) ? state : 'idle';
   const id = 'pk' + (String(opts.uid ?? 'a' + (++counter)).replace(/[^A-Za-z0-9_-]/g, '') || 'a');
   const { body, accent, face } = colors(s);
-  const pose = group('rest', group('av-focus', eyelids(a.blink)) + group('features', restingFace(s.animal)));
+  const pose = group('rest', group('av-focus', eyelids(a.blink)) + group('features', a.features ?? restingFace(s.animal)));
   const pet = group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
   const mask = ['robot', 'raccoon', 'panda'].includes(s.animal);
   const clip = a.marks ? `<defs><clipPath id="${id}">${path(a.body)}</clipPath></defs>` : '';
@@ -156,11 +153,11 @@ export function render(spec, state, opts = {}) {
   const lowBrow = ['lizard', 'bat', 'bunny', 'axolotl', 'mouse', 'owl', 'frog', 'turtle'].includes(s.animal);
   const item = lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
     ? at(0, 8, wear(s.accessory)) : wear(s.accessory);
-  const art = group('head', parts + coat + (collar ? item + pose : pose + item) + pet);
-  const show = opts.live || st === 'idle' ? group('performance', group('show', routine(a.trick))) : '';
+  const art = group('head', parts + (a.behind || '') + coat + (a.detail || '') + (collar ? item + pose : pose + item) + pet);
+  const show = opts.live || st === 'idle' ? group('performance', group('show', a.prop || routine(a.trick))) : '';
   const states = Object.entries(signals).filter(([key]) => opts.live || key === st)
     .map(([key, content]) => group('signal cue-' + key, content)).join('');
-  const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
+  const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--body:${body};--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
     clip + group(`actor kind-${s.animal} trick-${a.trick}${s.accessory === 'shades' ? ' with-shades' : ''}`, art) + show + states + '</svg>';
 }

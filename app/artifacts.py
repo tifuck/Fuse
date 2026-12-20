@@ -195,7 +195,7 @@ _AVATAR_EXPORT = re.compile(r"^export (const|function) ([A-Za-z_$][\w$]*)", re.M
 
 @functools.cache
 def _avatar_kit() -> str:
-    """The assistant avatar renderer (static/assistant/avatar: models.js,
+    """The assistant avatar renderer (static/assistant/avatar: drawing.js, models.js,
     render.js, avatar.css) for choices pages that offer looks. Their CSP loads
     nothing from Fuse, so the modules are inlined, each wrapped in a function
     whose exports become a local object; the kit gets render.js's exports as
@@ -205,7 +205,7 @@ def _avatar_kit() -> str:
 
     folder = CATALOG.parent
     parts = []
-    for name in ("models", "render"):
+    for name in ("drawing", "models", "render"):
         source = (folder / f"{name}.js").read_text(encoding="utf-8")
         names = [ident for _, ident in _AVATAR_EXPORT.findall(source)]
         body = _AVATAR_EXPORT.sub(r"\1 \2", _AVATAR_IMPORT.sub(lambda m: f"const {{{m.group(1)}}} = mods.{m.group(2)};", source))
