@@ -30,6 +30,7 @@ export const NAMES = [
 // 120-unit stage. The body, appendages and markings are separate cels. The
 // common face line (y=56) and wrist positions let the cast exchange props.
 const form = (name, color, trick, blink, period, body, parts = '', marks = '') => ({ name, color, trick, blink, period, body, parts, marks });
+export const VANGUARD = { ...LEGENDS, ...WILDS, ...MACHINES };
 export const ANIMALS = {
   cat: form('Kip', '#ffab59', 'yarn', 'wink', 5.1,
     'M16 66Q15 52 20 23Q21 13 31 18L49 29Q60 27 72 29L91 18Q101 13 101 25L105 63C109 106 13 107 16 66Z', '',
@@ -99,7 +100,5 @@ export const ANIMALS = {
     'M18 65Q16 25 60 25Q104 25 102 65Q103 96 60 95Q17 96 18 65Z', 'M31 33L36 14L47 24L60 8L71 25L84 13L90 33Z'),
   axolotl: form('Bloom', '#ff90b7', 'firefly', 'sunny', 5.2,
     'M19 62C19 20 101 20 101 62C101 103 19 103 19 62Z', 'M30 46C17 9 -2 22 13 43C-5 38 -2 64 13 61C-1 87 23 88 31 70ZM90 46C103 9 122 22 107 43C125 38 122 64 107 61C121 87 97 88 89 70Z'),
-  ...LEGENDS,
-  ...WILDS,
-  ...MACHINES,
+  ...VANGUARD,
 };

@@ -1,6 +1,6 @@
 // The same inert illustration runs in the assistant, chat chrome and sandboxed choices.
 import { path, stroke, dot, group, at } from './drawing.js';
-import { ANIMALS, STYLES, PALETTES, ACCESSORIES, MOTIONS, FAVORITES, NAMES } from './models.js';
+import { ANIMALS, VANGUARD, STYLES, PALETTES, ACCESSORIES, MOTIONS, FAVORITES, NAMES } from './models.js';
 
 export const STATES = ['idle', 'thinking', 'working', 'needs', 'done', 'error', 'sleeping'];
 const options = (pairs) => pairs.map(([id, label]) => ({ id, label }));
@@ -50,7 +50,8 @@ const smile = stroke('M55 67Q60 73 65 67', 3, 'var(--mouth)');
 
 // Cels share the eye's baseline. The lid cuts across the pupil before the
 // pupil is replaced completely by a lash. The opposite eye can lag or wink.
-function eyelids(blink) {
+function eyelids(blink, eyes) {
+  if (eyes) return group('gaze lids-' + blink, eyes);
   const display = blink === 'digital';
   const half = path(display ? 'M-6 0H6V8H-6Z' : 'M-5 -1H5V5C5 12 -5 12 -5 5Z', 'var(--face)');
   const lash = stroke(display ? 'M-6 2H6' : blink === 'sunny' ? 'M-6 4Q0 -4 6 4' : 'M-6 1Q0 7 6 1', 4);
@@ -136,14 +137,28 @@ const signals = {
   sleeping: sleep,
 };
 
+const insignia = (color, mark) => path('M93 8L100 2H116V19L108 27H93Z', '#0b101a') +
+  path('M95 9L101 4H114V18L107 25H95Z', color) + stroke(mark, 3, '#090e17');
+const combatSignals = {
+  ...signals,
+  needs: insignia('#ffbd48', 'M101 11L103 9H108L109 12L105 15V16M105 20h.1'),
+  done: insignia('#78f5cc', 'M99 14L103 18L111 10'),
+  error: insignia('#ff5546', 'M105 8V15M105 20h.1'),
+};
+const flare = group('affection', path('M44 55L71 53L76 49L77 53L112 55L78 57L74 61L73 57Z', trim) +
+  path('M58 55L75 54L95 55L75 56Z', cream));
+const charge = group('cheer', path('M18 39L4 51V71L8 74V53ZM102 39L116 51V71L112 74V53Z', trim));
+
 let counter = 0;
 export function render(spec, state, opts = {}) {
   const s = normalize(spec), a = ANIMALS[s.animal];
   const st = STATES.includes(state) ? state : 'idle';
   const id = 'pk' + (String(opts.uid ?? 'a' + (++counter)).replace(/[^A-Za-z0-9_-]/g, '') || 'a');
   const { body, accent, face } = colors(s);
-  const pose = group('rest', group('av-focus', eyelids(a.blink)) + group('features', a.features ?? restingFace(s.animal)));
-  const pet = group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
+  const combat = VANGUARD[s.animal];
+  const pose = group('rest', group('av-focus', eyelids(a.blink, a.eyes)) + group('features', a.features ?? restingFace(s.animal)));
+  const pet = combat ? flare + charge :
+    group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
   const mask = ['robot', 'raccoon', 'panda'].includes(s.animal);
   const clip = a.marks ? `<defs><clipPath id="${id}">${path(a.body)}</clipPath></defs>` : '';
   const marks = a.marks ? `<g clip-path="url(#${id})">${path(a.marks, mask ? '#181731bc' : '#ffffff60')}</g>` : '';
@@ -156,9 +171,9 @@ export function render(spec, state, opts = {}) {
     ? at(0, 8, worn) : worn);
   const art = group('head', parts + (a.behind || '') + coat + (a.detail || '') + (collar ? item + pose : pose + item) + pet);
   const show = opts.live || st === 'idle' ? group('performance', group('show', a.prop || routine(a.trick))) : '';
-  const states = Object.entries(signals).filter(([key]) => opts.live || key === st)
+  const states = Object.entries(combat ? combatSignals : signals).filter(([key]) => opts.live || key === st)
     .map(([key, content]) => group('signal cue-' + key, content)).join('');
   const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--body:${body};--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}${combat ? ' vanguard' : ''}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
     clip + group(`actor kind-${s.animal} trick-${a.trick}${s.accessory === 'shades' ? ' with-shades' : ''}`, art) + show + states + '</svg>';
 }
