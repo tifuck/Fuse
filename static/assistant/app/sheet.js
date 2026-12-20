@@ -1,7 +1,7 @@
 // The settings sheet: every setup step, editable later. A bottom sheet on a
 // phone (drag it down to close), a side panel on a wide screen. Each change
 // saves at once.
-import { render, catalog, normalize } from "../avatar/render.js";
+import { render, lookLabel } from "../avatar/render.js";
 import { ASSISTANT_LABEL } from "../label.js";
 import { FEATURES, INVOLVEMENTS, LEVELS } from "./state.js";
 import { mountPicker } from "./picker.js";
@@ -65,14 +65,6 @@ function projectFields(projects, overrides) {
   return '<h3>Project overrides</h3><p class="as-lede">Default follows the reach above. An override replaces it for that project.</p>' +
     projects.map(({ id, name }) => '<label class="as-project"><span>' + esc(name) + '</span><select data-project="' + esc(id) + '">' +
       '<option value="">Default</option>' + LEVELS.map((l) => '<option value="' + l.id + '"' + (overrides?.[id] === l.id ? ' selected' : '') + '>' + l.label + '</option>').join('') + '</select></label>').join('');
-}
-
-function lookLine(avatar) {
-  const a = normalize(avatar);
-  const style = catalog.styles.find((s) => s.id === a.style)?.label || a.style;
-  const animal = catalog.animals.find((s) => s.id === a.animal)?.label || a.animal;
-  const pal = catalog.palettes.find((s) => s.id === a.palette)?.label || a.palette;
-  return style + " " + animal.toLowerCase() + ", " + pal.toLowerCase();
 }
 
 export function openSheet(ctx, start = "root") {
@@ -174,7 +166,7 @@ export function openSheet(ctx, start = "root") {
       const row = (id, head, sub) => '<button type="button" class="as-srow" data-go="' + id + '"><span><b>' + esc(head) + "</b><small>" + esc(sub) + "</small></span>" + ICONS.next + "</button>";
       return '<div class="as-sheet-id"><span class="as-av is-md">' + render(p().avatar, "idle", { uid: "sheet-id" }) + "</span><div><b>" + esc(p().name) + "</b><small>" + esc(ASSISTANT_LABEL) + "</small></div></div>" +
         '<nav class="as-srows">' +
-        row("look", "Name and look", lookLine(p().avatar)) +
+        row("look", "Name and look", lookLabel(p().avatar)) +
         row("model", "Model", modelName(ctx.models, ctx.model())) +
         row("reach", "Reach", label(LEVELS, s.level) + ": " + (LEVELS.find((l) => l.id === s.level) || LEVELS[2]).line) +
         row("involve", "Involvement", label(INVOLVEMENTS, s.involvement) + (s.quiet ? ", quiet " + s.quiet.from + " to " + s.quiet.to : ", no quiet hours")) +

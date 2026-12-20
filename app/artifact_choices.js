@@ -258,7 +258,9 @@
   }
 
   function sameLook(a, b) {
-    return JSON.stringify(AVATAR.normalize(a)) === JSON.stringify(AVATAR.normalize(b));
+    var left = AVATAR.normalize(a), right = AVATAR.normalize(b);
+    // The old renderer id is still stored, but no longer changes the artwork.
+    return JSON.stringify({ ...left, style: right.style }) === JSON.stringify(right);
   }
 
   // An avatar drawn by the real renderer, idle and moving as its motion says.
@@ -270,12 +272,7 @@
   }
 
   function lookLabel(look) {
-    var s = AVATAR ? AVATAR.normalize(look) : {};
-    var label = function (list, id) {
-      var item = AVATAR && (AVATAR.catalog[list] || []).find(function (entry) { return entry.id === id; });
-      return item ? item.label : id || "";
-    };
-    return [label("styles", s.style), label("animals", s.animal)].join(" \u00b7 ");
+    return AVATAR ? AVATAR.lookLabel(look) : "";
   }
 
   function looks(section) {

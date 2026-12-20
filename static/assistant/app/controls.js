@@ -3,6 +3,39 @@
 
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// Interaction never changes the assistant's work state or saved appearance.
+export function portrait(button) {
+  let timer, turn = 0;
+  button.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch' || reducedMotion()) return;
+    const box = button.getBoundingClientRect();
+    button.style.setProperty('--gaze-x', ((e.clientX - box.left) / box.width - .5) * 12 + 'px');
+    button.style.setProperty('--gaze-y', ((e.clientY - box.top) / box.height - .5) * 9 + 'px');
+  });
+  button.addEventListener('pointerleave', () => {
+    button.style.removeProperty('--gaze-x');
+    button.style.removeProperty('--gaze-y');
+  });
+  const perform = () => {
+    button.removeAttribute('data-pet');
+    const actor = button.querySelector('.st-idle .actor');
+    if (!actor) return;
+    const loop = actor.querySelector('.show').getAnimations()[0];
+    if (!loop) return;
+    const start = loop.effect.getTiming().duration * .12;
+    for (const animation of actor.getAnimations({ subtree: true })) animation.currentTime = start;
+  };
+  button.addEventListener('click', () => {
+    clearTimeout(timer);
+    button.removeAttribute('data-pet');
+    const moves = !reducedMotion() && button.querySelector('.st-idle:not(.mo-still)');
+    if (moves && ++turn % 3 === 0) return perform();
+    button.dataset.pet = moves && turn % 3 === 2 ? 'wave' : 'love';
+    timer = setTimeout(() => button.removeAttribute('data-pet'), 1250);
+  });
+  return perform;
+}
+
 export function buzz(ms = 10) {
   try {
     navigator.vibrate && navigator.vibrate(ms);
