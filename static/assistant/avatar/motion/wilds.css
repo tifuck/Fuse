@@ -1,221 +1,177 @@
-/* The pupils sit on light markings, even with a dark custom coat. */
-.av :is(.kind-bulldog,.kind-wolf,.kind-ram,.kind-raven) { --face:#1e1928; }
-.av :is(.kind-bulldog,.kind-wolf,.kind-ram,.kind-raven) :is(.open-eyes,.mid-eyes) { scale:1 .75; }
-.av :is(.w-echo,.w-hoof,.w-grit,.w-impact) { opacity:0; }
+/* Keep the lenses over the eye sockets and the scarf below the bite. */
+.av :is(.kind-bulldog,.kind-wolf,.kind-ram) :is(.wear-bow,.wear-scarf) { translate:0 9px; }
+.av :is(.kind-bulldog,.kind-wolf,.kind-ram) :is(.wear-glasses,.wear-shades) { translate:0 -3px; }
+.av .kind-raven :is(.wear-glasses,.wear-shades) { translate:9px -1px; }
+.av .kind-bulldog .wear-bow { translate:0 16px; }
+.av :is(.kind-bulldog,.kind-wolf,.kind-ram,.kind-raven) .wear-cap { translate:0 -4px; }
 
-/* Diesel snorts twice. His cheeks keep moving after his head stops. */
-.av :is(.kind-bulldog,.kind-ram) :is(.wear-bow,.wear-scarf) { translate:0 8px; }
-.av .w-jowls { transform-origin:60px 62px; }
-.av .w-sniffer { transform-origin:60px 64px; }
-.av .w-fold { transform-origin:30px 28px; }
-.av.st-idle .kind-bulldog .head { animation:av-w-fetch var(--loop) ease-in-out infinite; }
-.av.st-idle .w-sniffer { animation:av-w-snort var(--loop) ease-in-out infinite; }
-.av.st-idle .w-jowls { animation:av-w-jiggle var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-bulldog .av-focus { animation:av-w-watch var(--loop) ease-in-out infinite; }
-.av.st-idle .w-tennis { animation:av-w-ball var(--loop) linear infinite; }
-@keyframes av-w-snort {
-  11%,14%,18%,69%,74% { transform:none; }
-  13%,16%,71% { transform:translateY(-3px) scale(1.14,1.05); }
+/* Diesel braces against the collar, curls his lip and pulls the chain taut. */
+.av .w-collar { translate:0 4px; }
+.av .w-visage { transform-origin:60px 50px; }
+.av .w-snout { transform-origin:60px 67px; }
+.av .w-jaw { transform-origin:60px 86px; }
+.av.st-idle .kind-bulldog .head { animation:av-w-guard var(--loop) ease-in-out infinite; }
+.av.st-idle .w-snout { animation:av-w-snarl var(--loop) ease-in-out infinite; }
+.av.st-idle :is(.w-jaw,.w-bite) { animation:av-w-clench var(--loop) ease-in-out infinite; }
+.av.st-idle .w-tether { transform-origin:60px 92px; animation:av-w-taut var(--loop) ease-out infinite; }
+@keyframes av-w-guard {
+  0%,19%,35%,52%,81%,100% { transform:none; }
+  9%,14% { transform:translate(-2px,2px) rotate(-2deg); }
+  39% { transform:translateY(-2px) scale(.97); }
+  41%,48% { transform:translateY(2px) scale(1.045); }
+  65%,72% { transform:translateX(2px) rotate(2deg); }
 }
-@keyframes av-w-jiggle {
-  12%,19%,42%,45%,71%,77% { transform:none; }
-  13%,16%,72%,75% { transform:translateX(2px) scale(1.09,.88); }
-  14.5%,17.5%,73.5% { transform:translateX(-2px) scale(.99,1.11); }
-  43% { transform:scale(1.1,.86); }
+@keyframes av-w-snarl {
+  9%,16%,37%,51%,67%,72% { transform:none; }
+  12%,69% { transform:translateY(-1.4px); }
+  41%,47% { transform:translateY(-3px) scale(1.04,1); }
+  42%,44% { transform:translateY(-2px) scale(1.03,1); }
 }
-@keyframes av-w-fetch {
-  11%,19%,36%,51%,69%,78% { transform:none; }
-  13%,16%,72% { transform:translateY(-2px) rotate(-3deg); }
-  14.5%,17.5%,74% { transform:rotate(3deg); }
-  39% { transform:translate(-3px,4px) rotate(-6deg); }
-  42% { transform:translateY(-6px); }
-  44% { transform:translateY(3px); }
-  46%,49% { transform:rotate(5deg); }
+@keyframes av-w-clench {
+  39%,50% { transform:none; }
+  41%,47% { transform:translateY(3px); }
+  42%,44%,46% { transform:translateY(4px); }
 }
-@keyframes av-w-watch {
-  36%,46% { transform:none; }
-  37%,39% { transform:translate(-3px,-2px); }
-  41%,44% { transform:translateY(2px); }
+@keyframes av-w-taut {
+  36%,51% { transform:translateY(6px) scaleX(.91); opacity:0; }
+  40% { transform:translateY(4px) scaleX(.96); opacity:.7; }
+  41%,48% { transform:translateY(1px) scaleX(1.02); opacity:1; }
 }
-@keyframes av-w-ball {
-  0%,36% { transform:translate(13px,17px); }
-  38% { transform:translate(23px,19px) rotate(90deg); }
-  40% { transform:translate(39px,38px) rotate(180deg); }
-  42% { transform:translate(60px,75px) rotate(270deg); }
-  44% { transform:translate(60px,84px) rotate(275deg); }
-  46%,100% { transform:translate(59px,81px) rotate(280deg); }
-}
-.av.st-thinking .w-furrow { animation:av-w-puzzle calc(3.1s * var(--pace)) ease-in-out infinite; }
-.av.st-working .w-jowls { animation:av-w-chomp calc(1.4s * var(--pace)) ease-in-out infinite; }
-.av.st-needs .w-fold { animation:av-w-flap calc(2.5s * var(--pace)) ease-out infinite; }
-.av.st-done .kind-bulldog .head { animation:av-w-bound calc(.7s * var(--pace)) ease-out; }
-.av.st-error .kind-bulldog .head { animation:av-w-shake calc(.6s * var(--pace)) ease-out; }
-.av.st-error .w-jowls { animation:av-w-shake calc(.6s * var(--pace)) ease-out reverse; }
-.av.st-sleeping .w-sniffer { animation:av-w-snore calc(3.7s * var(--pace)) ease-in-out infinite; }
-@keyframes av-w-puzzle { 20%,45%{transform:translateY(-4px)} 56%,64%{transform:translateY(1px)} }
-@keyframes av-w-chomp { 25%,65%{transform:translateY(-2px) scale(1.05,.9)} 47%,83%{transform:none} }
-@keyframes av-w-flap { 9%,25%{transform:rotate(29deg)} 17%,34%,100%{transform:none} }
-@keyframes av-w-bound { 12%{transform:translateY(4px)} 39%{transform:translateY(-9px) rotate(5deg)} 69%{transform:translateY(2px)} }
-@keyframes av-w-shake { 15%,56%{transform:translateX(-3px) rotate(-5deg)} 35%,74%{transform:translateX(3px) rotate(4deg)} }
-@keyframes av-w-snore { 46%{transform:translateY(-2px) scale(1.25)} 65%{transform:scale(.92)} }
+.av.st-thinking .w-visage { animation:av-w-furrow calc(4.8s * var(--pace)) ease-in-out infinite; }
+.av.st-working :is(.w-jaw,.w-bite) { animation:av-w-grind calc(2.8s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .kind-bulldog .head { animation:av-w-stare calc(3.6s * var(--pace)) ease-in-out infinite; }
+.av.st-done .kind-bulldog .head { animation:av-w-nod calc(.92s * var(--pace)) ease-in-out; }
+.av.st-error .w-snout { animation:av-w-curl calc(.85s * var(--pace)) ease-out; }
+.av.st-sleeping .w-snout { animation:av-w-breath calc(4.9s * var(--pace)) ease-in-out infinite; }
+@keyframes av-w-furrow { 27%,53%{transform:translate(-2px,-1px) rotate(-2deg)} }
+@keyframes av-w-grind { 32%,64%{transform:translate(1px,-1.5px)} 74%{transform:translate(-1px,1px)} }
+@keyframes av-w-stare { 18%,44%{transform:translateY(3px) scale(1.035)} }
+@keyframes av-w-nod { 36%{transform:translateY(4px) scale(1,.96)} 75%{transform:translateY(-1px)} }
+@keyframes av-w-curl { 19%,54%{transform:translateY(-3px) rotate(4deg)} }
+@keyframes av-w-breath { 38%{transform:translateY(-1px) scale(1.04,1)} 76%{transform:translateY(1px)} }
 
-/* Fang triangulates with one ear at a time, then throws his muzzle skyward. */
-.av .kind-wolf .w-left { transform-origin:33px 39px; --splay:-1; }
-.av .kind-wolf .w-right { transform-origin:87px 39px; --splay:1; }
-.av .w-song { opacity:0; transform-origin:60px 77px; }
+/* Fang pinpoints a sound with his ears before raising his muzzle to the eclipse. */
+.av .w-left { transform-origin:32px 38px; --splay:-1; }
+.av .w-right { transform-origin:88px 38px; --splay:1; }
+.av .w-throat { transform-origin:60px 95px; }
 .av.st-idle .kind-wolf .head { animation:av-w-lift var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-wolf :is(.w-mask,.rest) { animation:av-w-howl var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-wolf .w-left { animation:av-w-left var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-wolf .w-right { animation:av-w-right var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-wolf .gaze>g>g { animation-duration:var(--blink),var(--loop); }
+.av.st-idle .kind-wolf :is(.w-mask,.av-focus) { animation:av-w-howl var(--loop) ease-in-out infinite; }
+.av.st-idle .w-left { animation:av-w-left var(--loop) ease-in-out infinite; }
+.av.st-idle .w-right { animation:av-w-right var(--loop) ease-in-out infinite; }
+.av.st-idle .w-muzzle { animation:av-w-raise var(--loop) ease-in-out infinite; }
+.av.st-idle .w-throat { animation:av-w-howl-jaw var(--loop) ease-in-out infinite; }
+.av.st-idle .w-eclipse { animation:av-w-eclipse var(--loop) ease-out infinite; }
+.av.st-idle .kind-wolf .eye>g { animation-duration:var(--blink),var(--loop); }
 .av.st-idle .kind-wolf .open-eyes { animation-name:var(--open),av-nap; }
 .av.st-idle .kind-wolf .mid-eyes { animation-name:var(--mid),av-nap; }
 .av.st-idle .kind-wolf .closed-eyes { animation-name:var(--closed),av-nap-shut; animation-composition:replace,add; }
-.av.st-idle .w-muzzle>path:last-child { animation:av-w-grin var(--loop) ease-in-out infinite; }
-.av.st-idle .w-muzzle { animation:av-w-tip var(--loop) ease-in-out infinite; }
-.av.st-idle .w-song { animation:av-w-song var(--loop) ease-out infinite; }
-.av.st-idle .w-echo { animation:av-w-echo var(--loop) ease-out infinite; }
 @keyframes av-w-left {
-  6%,15%,36%,52%,79%,86% { transform:none; }
-  8%,11%,81% { transform:rotate(-20deg); }
-  12%,84% { transform:rotate(9deg); }
-  40%,48% { transform:rotate(-29deg); }
+  7%,15%,36%,52%,77%,84% { transform:none; }
+  9%,12%,79% { transform:rotate(-14deg); }
+  40%,48% { transform:rotate(-18deg); }
 }
 @keyframes av-w-right {
   19%,30%,36%,52%,65%,73% { transform:none; }
-  21%,25%,68% { transform:rotate(22deg); }
-  27%,70% { transform:rotate(-10deg); }
-  40%,48% { transform:rotate(34deg); }
+  21%,25%,68% { transform:rotate(12deg); }
+  40%,48% { transform:rotate(18deg); }
 }
 @keyframes av-w-lift {
   7%,17%,31%,36%,52%,65%,76% { transform:none; }
-  10%,14% { transform:rotate(-5deg); }
-  24%,27%,69% { transform:rotate(5deg); }
-  38% { transform:translateY(4px); }
-  41%,47% { transform:translate(-3px,-3px) rotate(12deg); }
+  10%,14% { transform:rotate(-2deg); }
+  24%,27%,69% { transform:rotate(2deg); }
+  38% { transform:translateY(2px); }
+  41%,47% { transform:translate(-4px,-2px) rotate(7deg); }
 }
-@keyframes av-w-howl { 38%,50%{transform:none} 41%,47%{transform:translate(4px,-9px)} 44%{transform:translate(5px,-11px)} }
-@keyframes av-w-grin { 39%,49%{opacity:1} 40%,48%{opacity:0} }
-@keyframes av-w-tip { 39%,49%{transform:none} 41%,47%{transform:translateY(-4px)} }
-@keyframes av-w-song {
-  39%,49% { opacity:0; transform:scale(.3); }
-  41%,47% { opacity:1; transform:scale(1,1.3); }
-  44% { opacity:1; transform:scale(.82,.92); }
-}
-@keyframes av-w-echo {
-  39%,44%,49% { opacity:0; }
-  39%,44% { transform:translate(-6px,11px); }
-  41%,46% { opacity:1; }
-  43.9%,48.9% { transform:translate(2px,-3px); opacity:0; }
-}
-.av.st-thinking .kind-wolf .w-left { animation:av-w-radar calc(3.8s * var(--pace)) ease-in-out infinite; }
-.av.st-working .kind-wolf :is(.w-left,.w-right) { animation:av-w-prick calc(2.8s * var(--pace)) ease-in-out infinite; }
-.av.st-working .kind-wolf .w-right { animation-delay:calc(-1.4s * var(--pace)); }
-.av.st-needs .kind-wolf .head { animation:av-w-listen calc(3.3s * var(--pace)) ease-in-out infinite; }
-.av.st-done .kind-wolf :is(.w-left,.w-right) { animation:av-w-salute calc(.75s * var(--pace)) ease-out; }
-.av.st-error .kind-wolf :is(.w-left,.w-right) { animation:av-w-flatten calc(.95s * var(--pace)) ease-out; }
-.av.st-sleeping .kind-wolf :is(.w-left,.w-right) { animation:av-w-doze calc(4.1s * var(--pace)) ease-in-out infinite; }
-@keyframes av-w-radar { 15%,36%{transform:rotate(-26deg)} 43%,51%{transform:rotate(-9deg)} 65%{transform:none} }
-@keyframes av-w-prick { 9%,21%{transform:rotate(calc(-16deg * var(--splay)))} 30%,100%{transform:none} }
-@keyframes av-w-listen { 12%,37%{transform:rotate(-9deg)} 50%,72%{transform:rotate(6deg)} }
-@keyframes av-w-salute { 19%,64%{transform:rotate(calc(-19deg * var(--splay)))} 40%{transform:none} }
-@keyframes av-w-flatten { 18%,55%{transform:rotate(calc(46deg * var(--splay)))} 80%{transform:rotate(calc(-7deg * var(--splay)))} }
-@keyframes av-w-doze { 0%,100%{transform:rotate(calc(34deg * var(--splay)))} 48%{transform:rotate(calc(23deg * var(--splay)))} }
+@keyframes av-w-howl { 38%,50%{transform:none} 41%,47%{transform:translate(2px,-7px)} }
+@keyframes av-w-raise { 38%,50%{transform:none} 41%,47%{transform:translate(2px,-11px)} 44%{transform:translate(2px,-12px)} }
+@keyframes av-w-howl-jaw { 38%,50%{transform:none} 41%,47%{transform:translateY(4px) scale(.9,1.2)} }
+@keyframes av-w-eclipse { 36%,51%{transform:translate(-4px,7px);opacity:0} 41%,47%{transform:none;opacity:1} }
+.av.st-thinking .w-left { animation:av-w-radar calc(4.6s * var(--pace)) ease-in-out infinite; }
+.av.st-working :is(.w-left,.w-right) { animation:av-w-prick calc(5.6s * var(--pace)) ease-in-out infinite; }
+.av.st-working .w-right { animation-delay:calc(-2.8s * var(--pace)); }
+.av.st-needs .kind-wolf .head { animation:av-w-listen calc(4.2s * var(--pace)) ease-in-out infinite; }
+.av.st-done .kind-wolf .head { animation:av-w-ack calc(.94s * var(--pace)) ease-out; }
+.av.st-error :is(.w-left,.w-right) { animation:av-w-flatten calc(.95s * var(--pace)) ease-out; }
+.av.st-sleeping :is(.w-left,.w-right) { animation:av-w-doze calc(5.2s * var(--pace)) ease-in-out infinite; }
+@keyframes av-w-radar { 15%,36%{transform:rotate(-16deg)} 51%{transform:rotate(-5deg)} 65%{transform:none} }
+@keyframes av-w-prick { 12%,26%{transform:rotate(calc(-8deg * var(--splay)))} 36%,100%{transform:none} }
+@keyframes av-w-listen { 12%,37%{transform:translateX(-2px) rotate(-5deg)} 66%{transform:none} }
+@keyframes av-w-ack { 27%,51%{transform:translateY(-3px) rotate(2deg)} }
+@keyframes av-w-flatten { 18%,55%{transform:rotate(calc(22deg * var(--splay)))} }
+@keyframes av-w-doze { 0%,100%{transform:rotate(calc(19deg * var(--splay)))} 48%{transform:rotate(calc(12deg * var(--splay)))} }
 
-/* Breaker paws the ground twice. The horns lead the charge, the fleece follows. */
-.av .w-wool { transform-origin:60px 39px; }
-.av .w-wool>path:first-child { stroke:color-mix(in srgb,var(--ink) 25%,#ad765a); }
-.av .w-horns { transform-origin:60px 30px; }
-.av .w-brows>path { transform-box:fill-box; transform-origin:center; }
+/* Breaker leans back into the horns. Shale slews out on impact. */
+.av .w-horns { transform-origin:60px 32px; }
+.av .w-beard { transform-origin:60px 86px; }
 .av.st-idle .kind-ram .head { animation:av-w-charge var(--loop) ease-in-out infinite; }
-.av.st-idle .w-horns { animation:av-w-lower var(--loop) ease-in-out infinite; }
-.av.st-idle .w-wool { animation:av-w-fleece var(--loop) ease-in-out infinite; }
-.av.st-idle .w-hoof { animation:av-w-scrape var(--loop) ease-in-out infinite; }
-.av.st-idle .w-grit { animation:av-w-grit var(--loop) ease-out infinite; }
-.av.st-idle .w-impact { animation:av-w-impact var(--loop) ease-out infinite; }
+.av.st-idle :is(.w-horns,.w-plate) { animation:av-w-lower var(--loop) ease-in-out infinite; }
+.av.st-idle .w-beard { animation:av-w-bristle var(--loop) ease-in-out infinite; }
+.av.st-idle .w-shale { transform-origin:60px 105px; animation:av-w-shale var(--loop) ease-out infinite; }
 @keyframes av-w-charge {
-  7%,21%,36%,51%,69%,86% { transform:none; }
-  12%,17% { transform:translate(-2px,2px) rotate(-5deg); }
-  38%,41% { transform:translateY(3px) rotate(-3deg); }
-  44% { transform:translateY(5px) scale(.87); }
-  45.5% { transform:scale(1.05,1.1); }
-  47% { transform:translateY(4px) scale(.98,.93); }
-  74%,79% { transform:rotate(6deg); }
+  7%,25%,36%,51%,69%,86% { transform:none; }
+  12%,17% { transform:translate(-1px,1px) rotate(-3deg); }
+  39% { transform:rotate(-2deg); }
+  43.5% { transform:translateY(4px) scale(.87); }
+  45% { transform:translateY(-2px) scale(1.035,1.06); }
+  47% { transform:scale(.99); }
+  74%,79% { transform:rotate(2deg); }
 }
-@keyframes av-w-lower { 36%,49%{transform:none} 42%,45.5%{transform:translateY(9px)} 47%{transform:translateY(-3px)} }
-@keyframes av-w-fleece {
-  10%,25%,38%,50%,73%,82% { transform:none; }
-  14%,44%,76% { transform:translateY(4px) scale(1,.89); }
-  18%,46.5%,79% { transform:translateY(-3px) scale(1,1.08); }
+@keyframes av-w-lower { 37%,49%{transform:none} 43.5%,45%{transform:translateY(5px)} }
+@keyframes av-w-bristle { 9%,23%,38%,50%,73%,82%{transform:none} 14%,44%,76%{transform:rotate(5deg)} 46%{transform:rotate(-4deg)} }
+@keyframes av-w-shale {
+  36%,44% { opacity:0; transform:translateY(7px) scaleX(.5); }
+  45% { opacity:1; transform:scaleX(.74); }
+  47% { opacity:.8; transform:translateY(-10px) scaleX(.95); }
+  49%,100% { opacity:0; transform:translateY(3px) scaleX(1.05); }
 }
-@keyframes av-w-scrape {
-  36%,44% { opacity:0; transform:translate(8px,-4px); }
-  38%,41% { opacity:1; transform:translate(7px,4px); }
-  39.5%,42.5% { opacity:1; transform:translate(-3px,0); }
-}
-@keyframes av-w-grit {
-  38%,41%,44% { opacity:0; transform:translate(16px,0); }
-  39%,42% { opacity:1; }
-  40.9%,43.9% { transform:translate(0,-4px); opacity:0; }
-}
-@keyframes av-w-impact { 45%,49%{opacity:0;transform:none} 45.5%,47%{opacity:1} 48.5%{transform:translateY(-4px)} }
-.av.st-thinking .w-brows>path:first-child { animation:av-w-arch calc(2.6s * var(--pace)) ease-in-out infinite; }
-.av.st-working .kind-ram .head { animation:av-w-ram-nod calc(2.8s * var(--pace)) ease-in-out infinite; }
-.av.st-needs .w-brows { animation:av-w-ask calc(2.3s * var(--pace)) ease-out infinite; }
-.av.st-done .w-wool { animation:av-w-pop calc(.76s * var(--pace)) ease-out; }
-.av.st-error .kind-ram .head { animation:av-w-stagger calc(.72s * var(--pace)) ease-out; }
-.av.st-sleeping .kind-ram .head { animation:av-w-sag calc(4.6s * var(--pace)) ease-in-out infinite; }
-@keyframes av-w-arch { 16%,60%{transform:translateY(-4px) rotate(-24deg)} 74%{transform:none} }
-@keyframes av-w-ram-nod { 17%,68%{transform:translateY(3px) rotate(-2deg)} 29%,79%{transform:translateY(-2px) rotate(2deg)} }
-@keyframes av-w-ask { 8%,28%{transform:translateY(-6px)} 18%,40%{transform:none} }
-@keyframes av-w-pop { 17%{transform:scale(1,.8)} 36%{transform:scale(1.13,1.18) rotate(-5deg)} 63%{transform:rotate(6deg)} }
-@keyframes av-w-stagger { 20%{transform:translateY(7px) rotate(9deg)} 46%{transform:rotate(-6deg)} 69%{transform:rotate(3deg)} }
-@keyframes av-w-sag { 0%,100%{transform:translateY(3px) rotate(4deg)} 60%{transform:translateY(9px) rotate(9deg)} }
+.av.st-thinking .w-plate { animation:av-w-weigh calc(4.4s * var(--pace)) ease-in-out infinite; }
+.av.st-working .kind-ram .head { animation:av-w-press calc(2.8s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .w-horns { animation:av-w-aim calc(3.8s * var(--pace)) ease-in-out infinite; }
+.av.st-done .kind-ram .head { animation:av-w-rear calc(1s * var(--pace)) ease-out; }
+.av.st-error .w-horns { animation:av-w-lock calc(.9s * var(--pace)) ease-out; }
+.av.st-sleeping .w-beard { animation:av-w-sway calc(5.4s * var(--pace)) ease-in-out infinite; }
+@keyframes av-w-weigh { 27%,43%{transform:translateY(-2px)} 60%,72%{transform:translateY(1px)} }
+@keyframes av-w-press { 54%,72%{transform:translateY(2px) scale(1,.97)} }
+@keyframes av-w-aim { 14%,42%{transform:translateY(3px) rotate(-3deg)} }
+@keyframes av-w-rear { 27%,48%{transform:translateY(-4px) scale(.98,1)} }
+@keyframes av-w-lock { 20%,46%{transform:translateY(5px) scale(1.03)} }
+@keyframes av-w-sway { 0%,100%{transform:rotate(-4deg)} 53%{transform:translateY(-1px) rotate(4deg)} }
 
-/* Vesper sizes up the coin before scooping it under one wing. */
-.av .w-ruff { transform-origin:60px 49px; }
-.av .w-plume { transform-origin:49px 28px; }
-.av .w-bill { transform-origin:59px 62px; }
+/* Vesper sights the seal, takes it on the hook, then turns into shadow. */
+.av .w-mantle { transform-origin:54px 62px; }
+.av .w-bill { transform-origin:62px 63px; }
 .av.st-idle .kind-raven .head { animation:av-w-swoop var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-raven .av-focus { animation:av-w-spy var(--loop) ease-in-out infinite; }
-.av.st-idle .w-ruff { animation:av-w-ruffle var(--loop) ease-in-out infinite; }
-.av.st-idle .w-plume { animation:av-w-fan var(--loop) ease-in-out infinite; }
-.av.st-idle .w-loot { animation:av-w-steal var(--loop) ease-in-out infinite; }
+.av.st-idle .w-mantle { animation:av-w-ruffle var(--loop) ease-in-out infinite; }
+.av.st-idle .w-signet { animation:av-w-steal var(--loop) ease-in-out infinite; }
 @keyframes av-w-swoop {
-  8%,24%,36%,52%,70%,83% { transform:none; }
-  10%,19% { transform:translateY(6px) rotate(-23deg); }
-  12%,16% { transform:translateY(5px) rotate(-17deg); }
-  39%,41% { transform:translate(-2px,3px) rotate(-13deg); }
-  43% { transform:translate(9px,12px) rotate(-7deg); }
-  45%,47% { transform:translate(-3px,-3px) rotate(6deg); }
-  49% { transform:translate(-7px,4px) rotate(13deg); }
-  73%,77% { transform:translateY(9px) rotate(19deg); }
+  7%,24%,36%,52%,70%,83% { transform:none; }
+  10%,18% { transform:translate(3px,-2px) rotate(-9deg); }
+  38%,41% { transform:translate(-1px,-3px) rotate(-6deg); }
+  43% { transform:translate(-1px,3px) rotate(4deg); }
+  45%,47% { transform:translate(-5px,-4px) rotate(-8deg); }
+  49% { transform:translate(-4px,1px) rotate(5deg); }
+  73%,77% { transform:translateY(-1px) rotate(5deg); }
 }
-@keyframes av-w-spy { 36%,50%{transform:none} 37%,42%{transform:translate(3px,2px)} 46%,48%{transform:translate(-3px,1px)} }
 @keyframes av-w-ruffle {
-  15%,22%,46%,52%,62%,67%,87%,93% { transform:none; }
-  17%,20%,49%,63%,66%,88%,91% { transform:translateY(-4px) scale(1.11,.91); }
-  18.5%,64.5%,89.5% { transform:translateY(3px) scale(.97,1.1); }
+  10%,22%,41%,52%,63%,71% { transform:none; }
+  13%,44%,65% { transform:rotate(9deg); }
+  17%,48%,68% { transform:rotate(-4deg); }
 }
-@keyframes av-w-fan { 15%,21%,62%,68%,87%,94%{transform:none} 18%,64%,91%{transform:rotate(8deg)} }
 @keyframes av-w-steal {
-  0%,36% { opacity:1; transform:translate(107px,83px) rotate(90deg); }
-  38% { transform:translate(101px,104px) rotate(45deg); }
-  39% { transform:translate(93px,97px) rotate(25deg); }
-  40%,43% { transform:translate(85px,104px); }
-  45%,47% { transform:translate(67px,88px) rotate(-10deg); }
-  48% { opacity:1; transform:translate(50px,92px) rotate(-45deg); }
-  49.5%,100% { opacity:0; transform:translate(25px,84px) rotate(-90deg) scale(.55); }
+  0%,36% { opacity:1; transform:translate(102px,108px) rotate(40deg); }
+  39%,43% { transform:translate(94px,100px) rotate(21deg); }
+  45%,47% { opacity:1; transform:translate(96px,83px) rotate(-10deg); }
+  49%,100% { opacity:0; transform:translate(78px,87px) rotate(-38deg); }
 }
-.av.st-thinking .kind-raven .head { animation:av-w-cock calc(4s * var(--pace)) ease-in-out infinite; }
-.av.st-working .w-bill { animation:av-w-tap calc(1.4s * var(--pace)) ease-in-out infinite; }
-.av.st-needs .w-plume { animation:av-w-perk calc(2.5s * var(--pace)) ease-out infinite; }
-.av.st-done .w-ruff { animation:av-w-flourish calc(.74s * var(--pace)) ease-out; }
-.av.st-error .kind-raven .head { animation:av-w-startle calc(.68s * var(--pace)) ease-out; }
-.av.st-sleeping .kind-raven .head { animation:av-w-tuck calc(4.8s * var(--pace)) ease-in-out infinite; }
-@keyframes av-w-cock { 12%,38%{transform:rotate(-22deg)} 48%,54%{transform:rotate(-12deg)} 72%{transform:none} }
-@keyframes av-w-tap { 13%,39%,64%{transform:translateY(4px) rotate(6deg)} 27%,53%,77%{transform:none} }
-@keyframes av-w-perk { 12%,32%{transform:rotate(-12deg) translateY(-2px)} 21%,50%{transform:none} }
-@keyframes av-w-flourish { 20%,61%{transform:translateY(-9px) scale(1.11,1)} 42%,81%{transform:translateY(3px)} }
-@keyframes av-w-startle { 15%{transform:translateY(-5px) rotate(-14deg)} 36%{transform:rotate(6deg)} 67%{transform:rotate(-4deg)} }
-@keyframes av-w-tuck { 0%,100%{transform:translate(-2px,2px) rotate(-8deg)} 58%{transform:translate(-4px,6px) rotate(-21deg)} }
+.av.st-thinking .kind-raven .head { animation:av-w-cock calc(5.1s * var(--pace)) ease-in-out infinite; }
+.av.st-working .w-bill { animation:av-w-tap calc(2.8s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .w-crown { animation:av-w-fix calc(3.9s * var(--pace)) ease-out infinite; }
+.av.st-done .w-mantle { animation:av-w-fold calc(.95s * var(--pace)) ease-out; }
+.av.st-error .kind-raven .head { animation:av-w-flinch calc(.77s * var(--pace)) ease-out; }
+.av.st-sleeping .kind-raven .head { animation:av-w-tuck calc(5.6s * var(--pace)) ease-in-out infinite; }
+@keyframes av-w-cock { 13%,41%{transform:translate(2px,-1px) rotate(-8deg)} 76%{transform:none} }
+@keyframes av-w-tap { 12%,74%{transform:rotate(3deg)} 39%,90%{transform:none} }
+@keyframes av-w-fix { 18%,40%{transform:translateY(2px)} }
+@keyframes av-w-fold { 23%{transform:rotate(10deg)} 57%{transform:rotate(-5deg)} }
+@keyframes av-w-flinch { 17%{transform:translateX(-3px) rotate(-5deg)} 46%{transform:rotate(1deg)} }
+@keyframes av-w-tuck { 0%,100%{transform:rotate(3deg)} 58%{transform:translateY(2px) rotate(7deg)} }
