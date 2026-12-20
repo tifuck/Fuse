@@ -1,5 +1,5 @@
 /* Pose sheet: a trick occupies beats 12–32, a greeting 67–77. All its
-   drawings, feet, props and eye lines share one clock, even in quiet mode. */
+   drawings, props and eye lines share one clock, even in quiet mode. */
 .av { overflow:visible; --pace:1; --loop:calc(12s * var(--pace)); }
 .av.mo-calm { --pace:1.85; }
 .av :is(.mid-eyes,.closed-eyes,.greeting,.show,.cel) { opacity:0; }
@@ -50,11 +50,13 @@
 @keyframes av-bob { 0%,43%,60%,66%,78%,100%{transform:none} 47%,55%{transform:rotate(-6deg) translateY(-2px)} 69%,73%{transform:rotate(4deg)} }
 .av.st-idle .parts { animation:av-ears var(--loop) ease-in-out infinite; }
 @keyframes av-ears { 0%,35%,41%,47%,100%{transform:none} 38%{transform:rotate(7deg)} 44%{transform:rotate(-5deg)} }
-.av .foot-a { transform-origin:43px 86px; }
-.av .foot-b { transform-origin:77px 86px; }
-.av.st-idle .foot-a { animation:av-step var(--loop) ease-out infinite; }
-.av.st-idle .foot-b { animation:av-step var(--loop) ease-out calc(.35s * var(--pace)) infinite; }
-@keyframes av-step { 0%,65%,71%,77%,100%{transform:none} 68%,74%{transform:rotate(28deg) translateY(-4px)} }
+.av.st-idle .kind-ghost { animation:av-drift calc(4.8s * var(--pace)) ease-in-out infinite; }
+/* Same control points as Wisp's silhouette; only the single hem moves. */
+.av.st-idle .kind-ghost .silhouette { animation:av-hem calc(3.6s * var(--pace)) ease-in-out infinite; }
+@keyframes av-hem {
+  50% { d:path('M16 59C16 35 33 17 59 17C87 17 103 36 103 61C103 75 112 78 112 87C112 98 99 106 90 99C85 95 82 90 77 95C69 103 57 104 49 96C44 91 41 94 36 98C26 106 13 97 13 86C13 78 16 74 16 59Z'); }
+}
+@keyframes av-drift { 0%,100%{transform:translate(-1px,2px)} 50%{transform:translate(2px,-3px)} }
 
 .av .yarn { animation:av-roll var(--loop) ease-in-out infinite; }
 @keyframes av-roll { 0%,12%,32%,100%{transform:translate(22px,96px)} 17%{transform:translate(50px,97px) rotate(135deg)} 22%,26%{transform:translate(93px,96px) rotate(405deg)} }
@@ -69,7 +71,7 @@
 .av .crumbs { animation:av-bite var(--loop) step-end infinite; }
 @keyframes av-bite { 0%,12%{opacity:1} 20%{opacity:0} }
 .av .bubbles { animation:av-bubbles var(--loop) ease-out infinite; }
-@keyframes av-bubbles { 0%,12%,100%{transform:none} 26%,32%{transform:translate(7px,-36px);opacity:0} }
+@keyframes av-bubbles { 0%,12%,100%{transform:none;opacity:1} 24%{opacity:1} 31%,32%{transform:translate(11px,-36px);opacity:0} }
 .av.st-idle .trick-hop { animation:av-jump var(--loop) ease-in-out infinite; }
 @keyframes av-jump { 0%,12%,31%,100%{transform:none} 16%,27%{transform:translateY(5px)} 20%,22%{transform:translateY(-13px)} }
 .av.st-idle .trick-slide { animation:av-glide var(--loop) ease-in-out infinite; }
@@ -88,8 +90,6 @@
 .av .key-a, .av .key-b, .av .beats { animation:av-type calc(.52s * var(--pace)) ease-in-out infinite; }
 .av .key-b { animation-delay:calc(-.26s * var(--pace)); }
 @keyframes av-type { 50%{transform:translateY(-6px)} }
-.av .chin { animation:av-tap calc(2s * var(--pace)) ease-in-out infinite; }
-@keyframes av-tap { 0%,48%,74%,100%{transform:none} 60%,85%{transform:translateY(5px)} }
 .av .thought { animation:av-dot-up calc(1.4s * var(--pace)) ease-in-out infinite; }
 .av .t1 { animation-delay:.18s; }
 .av .t2 { animation-delay:.36s; }
