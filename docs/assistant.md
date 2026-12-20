@@ -38,11 +38,17 @@ colours, accessories and motion preferences stay on the v1 profile.
 
 `render.js` emits inert SVG for idle, thinking, working, needs, done, error
 and sleeping. Open eyes, partly covered pupils and shut lids are different
-paths. Idle alternates a rest, the character's activity and a wave on one
-clock in `avatar.css`. The prop, hand and face drawings change together.
-Quiet lengthens the pauses between performances; Still and the OS reduced
-motion setting disable animation. Petting is local feedback, not a change
-to the live work state. Only the editor requires `creator.css`.
+paths. Individual motion tracks in `avatar/motion/` animate the silhouettes,
+ears, gaze and features. Their clocks run independently of the prop tracks
+in `avatar.css`. The preview play button cues only the prop and its partner
+tracks. Quiet slows the choreography without stretching blinks. Still and
+system reduced motion disable animation.
+
+Live portraits use `render(..., {live: true})` and `pose.js` to switch states
+without replacing the character. Working shows a typing prompt, a question
+mark requests attention and an exclamation mark flags a failure without
+changing the expression. Petting is local feedback, not a change to the live
+work state. Only the editor requires `creator.css`.
 
 ### API (Python)
 

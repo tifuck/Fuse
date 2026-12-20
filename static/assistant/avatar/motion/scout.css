@@ -1,0 +1,96 @@
+/* Kip follows something across the room. Eyes lead, then whiskers, then chin. */
+.av.st-idle .kind-cat .head { animation:av-scout-curious calc(26s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-cat :is(.gaze,.features) { --reach:4px; animation:av-scout-watch calc(26s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-cat .features { --reach:2px; animation-delay:calc(.22s * var(--pace)); }
+.av.st-idle .kind-cat .silhouette { animation:av-scout-listen calc(15.7s * var(--pace)) ease-in-out infinite; }
+@keyframes av-scout-watch {
+  0%,5%,28%,36%,65%,76%,96%,100% { transform:none; }
+  10%,19% { transform:translate(calc(-1 * var(--reach)),-1px); }
+  22%,24% { transform:translate(calc(-.7 * var(--reach)),1.5px); }
+  43%,53% { transform:translate(var(--reach),1px); }
+  56%,60% { transform:translate(var(--reach),-1px); }
+  80%,90% { transform:translate(calc(-.6 * var(--reach)),-1.75px); }
+}
+@keyframes av-scout-curious {
+  0%,7%,31%,39%,68%,79%,98%,100% { transform:none; }
+  14%,19% { transform:translate(-2px,2px) rotate(-5deg); }
+  24% { transform:translate(-1px,3px) rotate(-2deg); }
+  47%,54% { transform:translate(2px,1px) rotate(3deg); }
+  59%,61% { transform:translate(1px,0) rotate(7deg); }
+  85%,89% { transform:translate(-2px,0) rotate(2deg); }
+}
+/* Only the ear curves move; forehead stripes keep their original clip. */
+@keyframes av-scout-listen {
+  0%,12%,15%,42%,45%,47%,80%,84%,100% { d:path('M16 66Q15 52 20 23Q21 13 31 18L49 29Q60 27 72 29L91 18Q101 13 101 25L105 63C109 106 13 107 16 66Z'); }
+  13%,81.5% { d:path('M16 66Q15 52 15 28Q13 18 26 21L49 29Q60 27 72 29L91 18Q101 13 101 25L105 63C109 106 13 107 16 66Z'); }
+  43%,46% { d:path('M16 66Q15 52 20 23Q21 13 31 18L49 29Q60 27 72 29L96 21Q108 18 106 29L105 63C109 106 13 107 16 66Z'); }
+}
+
+/* Flick catches a scent, checks the air twice, then turns to listen. */
+.av.st-idle .kind-fox .head { animation:av-scout-prick calc(14s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-fox .gaze { animation:av-scout-search calc(14s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-fox .features { animation:av-scout-scent calc(14s * var(--pace)) ease-in-out infinite; }
+@keyframes av-scout-prick {
+  0%,11%,38%,62%,89%,100% { transform:none; }
+  15%,25% { transform:translate(2px,0) rotate(4deg); }
+  29% { transform:translate(1px,1px) rotate(2deg); }
+  66% { transform:translate(-1px,3px) rotate(-8deg); }
+  70%,80% { transform:translate(-1px,2px) rotate(-5deg); }
+}
+@keyframes av-scout-search {
+  0%,9%,34%,60%,85%,100% { transform:none; }
+  12%,25% { transform:translate(4px,-1px); }
+  63%,78% { transform:translate(-4px,1px); }
+}
+@keyframes av-scout-scent {
+  0%,12%,32%,63%,87%,100% { transform:none; }
+  16%,19%,23%,26% { transform:translateX(2px); }
+  17.5%,20.5% { transform:translate(2px,-2px); }
+  66%,79% { transform:translateX(-2px); }
+}
+
+/* Stripe sinks low and tracks a passing target without lifting his chin. */
+.av.st-idle .kind-tiger .head { animation:av-scout-stalk calc(18s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-tiger .gaze { animation:av-scout-track calc(18s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-tiger .parts>path { animation:av-scout-pin calc(18s * var(--pace)) ease-in-out infinite; }
+@keyframes av-scout-stalk {
+  0%,16%,65%,100% { transform:none; }
+  23%,30% { transform:translate(3px,3px) rotate(2deg); }
+  38% { transform:translateY(5px); }
+  46%,52% { transform:translate(-4px,4px) rotate(-3deg); }
+  56% { transform:translate(-3px,1px) rotate(-1deg); }
+}
+@keyframes av-scout-track {
+  0%,12%,60%,76%,93%,100% { transform:none; }
+  15%,27% { transform:translate(4px,1px); }
+  42%,53% { transform:translate(-4px,1px); }
+  80%,88% { transform:translate(2px,-1px); }
+}
+@keyframes av-scout-pin {
+  0%,17%,55%,100% { d:path('M41 30A15 15 0 1 0 23 48ZM79 30A15 15 0 1 1 97 48Z'); }
+  23%,50% { d:path('M38 35A15 15 0 1 0 23 53ZM82 35A15 15 0 1 1 97 53Z'); }
+}
+
+/* Roar raises his chin. The mane swings past the turn and settles last. */
+.av.st-idle .kind-lion .head { animation:av-scout-pride calc(20s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-lion :is(.gaze,.features) { animation:av-scout-chin calc(20s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-lion .silhouette { transform-origin:60px 57px; animation:av-scout-mane calc(20s * var(--pace)) ease-in-out infinite; }
+@keyframes av-scout-pride {
+  0%,10%,42%,69%,90%,100% { transform:none; }
+  15% { transform:translateY(2px); }
+  23%,33% { transform:rotate(3deg); }
+  73% { transform:translateY(2px) rotate(-5deg); }
+  77% { transform:rotate(3deg); }
+}
+@keyframes av-scout-chin {
+  0%,13%,40%,67%,85%,100% { transform:none; }
+  20%,31% { transform:translate(1px,-2px); }
+  71%,75% { transform:translate(-2px,1px); }
+}
+@keyframes av-scout-mane {
+  0%,16%,37%,69%,86%,100% { transform:none; }
+  21% { transform:rotate(-3deg); }
+  27%,79% { transform:rotate(2deg); }
+  74% { transform:rotate(-6deg); }
+  82% { transform:rotate(-1deg); }
+}

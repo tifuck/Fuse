@@ -1,0 +1,51 @@
+/* Socket's aerial answers a signal before its display locks on. */
+.av.st-idle .kind-robot .parts>path { animation:av-ping calc(8.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-robot .gaze { animation:av-lock calc(8.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-robot .features { animation:av-light calc(8.4s * var(--pace)) ease-out infinite; }
+@keyframes av-ping {
+  10%,21%,58%,69% { d:path('M57 28L57 17A7 7 0 1 1 63 17L63 28ZM19 49H12Q7 49 7 56V65Q7 72 19 72ZM101 49H108Q113 49 113 56V65Q113 72 101 72Z'); }
+  14%,64% { d:path('M57 28L50 20A7 7 0 1 1 56 20L63 28ZM19 49H12Q7 49 7 56V65Q7 72 19 72ZM101 49H108Q113 49 113 56V65Q113 72 101 72Z'); }
+  17%,61% { d:path('M57 28L64 20A7 7 0 1 1 70 20L63 28ZM19 49H12Q7 49 7 56V65Q7 72 19 72ZM101 49H108Q113 49 113 56V65Q113 72 101 72Z'); }
+}
+@keyframes av-lock {
+  0%,14%,43%,62%,85%,100% { transform:none; }
+  16%,25% { transform:translate(-4px,-3px); }
+  27%,38% { transform:translate(4px,-3px); }
+  65%,80% { transform:translateY(3px); }
+}
+@keyframes av-light { 0%,12%,19%,27%,60%,70%,100%{opacity:1} 16%,23%,65%{opacity:.18} }
+
+/* Moo listens with one ear at a time. The base of each horn stays put. */
+.av.st-idle .kind-cow .parts>path { animation:av-listen calc(10.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-cow .head { animation:av-chew calc(10.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-cow .gaze { animation:av-pasture calc(10.4s * var(--pace)) ease-in-out infinite; }
+@keyframes av-listen {
+  9%,19%,22%,62%,75% { d:path('M39 31Q19 11 22 35Q0 32 11 49Q24 57 39 31ZM81 31Q101 11 98 35Q120 32 109 49Q96 57 81 31Z'); }
+  13%,20.5% { d:path('M39 31Q19 11 22 35Q1 19 9 40Q24 51 39 31ZM81 31Q101 11 98 35Q120 32 109 49Q96 57 81 31Z'); }
+  66% { d:path('M39 31Q19 11 22 35Q0 32 11 49Q24 57 39 31ZM81 31Q101 11 98 35Q119 20 111 40Q96 51 81 31Z'); }
+}
+@keyframes av-chew {
+  0%,20%,29%,38%,50%,100%{transform:none}
+  25%,35%,44%{transform:translate(1px,2px) rotate(2deg)}
+}
+@keyframes av-pasture {
+  0%,9%,32%,62%,95%,100%{transform:none}
+  14%,24%{transform:translate(-3px,-1px)}
+  67%,87%{transform:translate(4px,0)}
+}
+
+/* Chop noses forward, snuffles twice, then checks the other side. */
+.av.st-idle .kind-pig .head { animation:av-root calc(7.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-pig .features { animation:av-nose calc(7.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-pig .gaze { animation:av-snuffle calc(7.8s * var(--pace)) ease-in-out infinite; }
+@keyframes av-root {
+  0%,11%,52%,100%{transform:none}
+  25%,40%{transform:translate(3px,4px) rotate(6deg)}
+  45%{transform:translateY(-1px) rotate(-3deg)}
+}
+@keyframes av-nose { 0%,25%,31%,38%,100%{transform:none} 28%,34%{transform:translateY(-2px)} }
+@keyframes av-snuffle {
+  0%,8%,47%,68%,93%,100%{transform:none}
+  15%,39%{transform:translate(3px,2px)}
+  72%,84%{transform:translate(-3px,-1px)}
+}

@@ -7,10 +7,10 @@ export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)"
 export function portrait(button) {
   let timer, turn = 0;
   button.addEventListener('pointermove', e => {
-    if (e.pointerType === 'touch' || reducedMotion()) return;
+    if (e.pointerType === 'touch' || reducedMotion() || !button.querySelector('.st-idle:not(.mo-still)')) return;
     const box = button.getBoundingClientRect();
-    button.style.setProperty('--gaze-x', ((e.clientX - box.left) / box.width - .5) * 12 + 'px');
-    button.style.setProperty('--gaze-y', ((e.clientY - box.top) / box.height - .5) * 9 + 'px');
+    button.style.setProperty('--gaze-x', ((e.clientX - box.left) / box.width - .5) * 6 + 'px');
+    button.style.setProperty('--gaze-y', ((e.clientY - box.top) / box.height - .5) * 4 + 'px');
   });
   button.addEventListener('pointerleave', () => {
     button.style.removeProperty('--gaze-x');
@@ -18,19 +18,21 @@ export function portrait(button) {
   });
   const perform = () => {
     button.removeAttribute('data-pet');
-    const actor = button.querySelector('.st-idle .actor');
-    if (!actor) return;
-    const loop = actor.querySelector('.show').getAnimations()[0];
+    const svg = button.querySelector('.st-idle');
+    const loop = svg?.querySelector('.show')?.getAnimations().find(a => a.animationName === 'av-show');
     if (!loop) return;
-    const start = loop.effect.getTiming().duration * .12;
-    for (const animation of actor.getAnimations({ subtree: true })) animation.currentTime = start;
+    // Cue the prop and its partner tracks, never rewind blinks or ear motion.
+    const duration = loop.effect.getTiming().duration;
+    for (const animation of svg.getAnimations({ subtree: true })) {
+      if (animation.effect.getTiming().duration === duration) animation.currentTime = duration * .36;
+    }
   };
   button.addEventListener('click', () => {
     clearTimeout(timer);
     button.removeAttribute('data-pet');
     const moves = !reducedMotion() && button.querySelector('.st-idle:not(.mo-still)');
     if (moves && ++turn % 3 === 0) return perform();
-    button.dataset.pet = moves && turn % 3 === 2 ? 'wave' : 'love';
+    button.dataset.pet = moves && turn % 3 === 2 ? 'cheer' : 'love';
     timer = setTimeout(() => button.removeAttribute('data-pet'), 1250);
   });
   return perform;
