@@ -837,7 +837,10 @@ window.addEventListener("pageswap", (e) => {
 });
 
 fitViewport(root);
-mountAssistantVoice({ input: el.input, form: el.form, config: config.speech });
+mountAssistantVoice({
+  input: el.input, form: el.form, config: config.speech,
+  renderAvatar: () => avatarSvg(app.model.profile.avatar, "idle", { uid: "as-voice" }),
+});
 paintNow();
 loadThread();
 loadReceipts();

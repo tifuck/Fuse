@@ -27,7 +27,7 @@ function clock(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export function mountDictation({ button, input, form, box, anchor, markup, draft, notify, hint }) {
+export function mountDictation({ button, input, form, box, anchor, markup, draft, notify, hint, openScreen }) {
   const overlay = document.createElement("div");
   overlay.className = "dictation";
   overlay.hidden = true;
@@ -36,33 +36,12 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
   overlay.append(markup.content.cloneNode(true));
   overlay.querySelector(".dictation-bars").innerHTML = Array.from({ length: BANDS * 2 }, (_, i) => `<i style="--i:${i}"></i>`).join("");
   const review = overlay.querySelector("[data-dictation-done]");
-  review.title = `Review (Enter or ${HOTKEY_LABEL})`;
-  review.setAttribute("aria-label", "Review dictation");
-  for (const node of review.childNodes) {
-    if (node.nodeType === Node.TEXT_NODE) node.textContent = node.textContent.replace(/done/i, "Review");
-  }
+  review.title = `${review.getAttribute("aria-label") || review.textContent} (Enter or ${HOTKEY_LABEL})`;
   anchor.before(overlay);
   const bars = [...overlay.querySelectorAll(".dictation-bars i")];
   const timeEl = overlay.querySelector("[data-dictation-time]");
 
-  // A modal stays above the dock and makes the rest of the page inert. Keep
-  // the draft live behind it, just as it is under the desktop meter.
-  const screen = document.createElement("dialog");
-  screen.className = "voice-screen";
-  screen.setAttribute("aria-label", "Dictation");
-  screen.innerHTML = `
-    <div class="voice-status" role="status"></div>
-    <div class="voice-orb" aria-hidden="true"></div>
-    <div class="voice-words" dir="auto" aria-live="polite"></div>
-    <div class="voice-actions">
-      <button type="button" data-dictation-cancel>Cancel</button>
-      <button type="button" data-dictation-done autofocus>Review</button>
-    </div>`;
-  document.body.append(screen);
-  const status = screen.querySelector(".voice-status");
-  const orb = screen.querySelector(".voice-orb");
-  const words = screen.querySelector(".voice-words");
-  const mobileReview = screen.querySelector("[data-dictation-done]");
+  let screen = null;
   let run = null;
 
   // Text goes to the chat dictation started in: the box while it is on
@@ -77,9 +56,9 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
   function write(text) {
     if (!run || run.detached) return;
     if (boxText() !== run.written) { detach(); return; }
-    if (screen.open && words.textContent !== text) {
-      words.textContent = text;
-      words.scrollTop = words.scrollHeight;
+    if (screen && screen.words.textContent !== text) {
+      screen.words.textContent = text;
+      screen.words.scrollTop = screen.words.scrollHeight;
     }
     // A silent recording must not delete a selection.
     const { value, caret } = text ? splice(run.before, text, run.after) : { value: run.original, caret: run.before.length };
@@ -128,14 +107,14 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
       if (run !== current) return;
       current.failures = 0;
       hint("");
-      if (screen.open && !current.stopping) status.textContent = "Listening";
+      if (screen && !current.stopping) screen.status.textContent = "Listening";
     } catch (err) {
       if (current.abort.signal.aborted) return;
       current.failures += 1;
       if (current.failures >= 3) {
         const message = err.message || "Dictation failed.";
         hint(message);
-        if (screen.open) status.textContent = message;
+        if (screen) screen.status.textContent = message;
         if (current.stopping || err.permanent) current.error = message;
       }
       if (current.failures >= 3 && (current.stopping || err.permanent)) {
@@ -168,8 +147,8 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     const elapsed = performance.now() - run.started;
     if (elapsed >= MAX_MS) { finish(); return; }
     run.raf = requestAnimationFrame(frame);
-    if (screen.open) {
-      orb.style.setProperty("--voice-level", loud.toFixed(3));
+    if (screen) {
+      screen.avatar.style.setProperty("--voice-level", loud.toFixed(3));
       return;
     }
     run.analyser.getByteFrequencyData(data);
@@ -199,19 +178,15 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
   }
 
   function showOverlay(on) {
-    if (on && matchMedia("(max-width: 800px)").matches) {
+    if (on && openScreen && matchMedia("(max-width: 800px)").matches) {
       input.blur();
-      status.textContent = "Starting microphone…";
-      words.textContent = "";
-      orb.style.setProperty("--voice-level", 0);
-      screenPressed = false;
-      screen.showModal();
-    } else if (!on && screen.open) {
+      screen = openScreen(cancel, finish);
+    } else if (!on && screen) {
       screen.close();
-      words.textContent = "";
+      screen = null;
     }
-    overlay.hidden = !on || screen.open;
-    review.disabled = mobileReview.disabled = false;
+    overlay.hidden = !on || !!screen;
+    review.disabled = false;
     button.classList.toggle("is-live", on);
     button.setAttribute("aria-pressed", on ? "true" : "false");
     box.classList.toggle("is-dictating", on);
@@ -244,7 +219,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     bars.forEach(b => { b.style.transform = "scaleY(0.1)"; });
     timeEl.textContent = "0:00";
     showOverlay(true);
-    if (!screen.open && matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
+    if (!screen && matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
     try {
       r.stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -286,7 +261,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
       return;
     }
     r.started = performance.now();
-    if (screen.open) status.textContent = "Listening";
+    if (screen) screen.status.textContent = "Listening";
     overlay.classList.remove("is-starting");
     r.raf = requestAnimationFrame(frame);
   }
@@ -310,10 +285,11 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     run.stopping = true;
     release(run);
     run.phrases.close();
-    review.disabled = mobileReview.disabled = true;
-    if (screen.open) {
-      status.textContent = "Finishing…";
-      orb.style.setProperty("--voice-level", 0);
+    review.disabled = true;
+    if (screen) {
+      screen.review.disabled = true;
+      screen.status.textContent = "Finishing…";
+      screen.avatar.style.setProperty("--voice-level", 0);
     }
     overlay.classList.add("is-finishing");
     overlay.classList.remove("is-voiced");
@@ -372,18 +348,8 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
   button.addEventListener("pointerup", releasePress);
   button.addEventListener("pointercancel", releasePress);
   button.addEventListener("click", (event) => { if (event.detail === 0) toggle(); });
-  // A touch starting on the mic can release over Review once the modal
-  // appears. Only accept pointer clicks that began inside the modal.
-  let screenPressed = false;
-  screen.addEventListener("pointerdown", () => { screenPressed = true; });
-  screen.addEventListener("click", event => {
-    if (event.detail && !screenPressed) event.stopPropagation();
-  }, true);
-  for (const surface of [overlay, screen]) {
-    surface.querySelector("[data-dictation-cancel]").addEventListener("click", cancel);
-    surface.querySelector("[data-dictation-done]").addEventListener("click", finish);
-  }
-  screen.addEventListener("cancel", event => { event.preventDefault(); cancel(); });
+  overlay.querySelector("[data-dictation-cancel]").addEventListener("click", cancel);
+  review.addEventListener("click", finish);
   window.addEventListener("pagehide", detach);
   button.title = `Dictate (${HOTKEY_LABEL})`;
 

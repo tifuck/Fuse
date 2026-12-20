@@ -1,5 +1,3 @@
-@import url("../../../assistant/app/voice.css");
-
 /* Dictation: the composer mic and the live strip above the composer. A
    terminal status line: a square rec mark, block meters, the clock and the
    keys that end it. Everything live is the theme's accent. */
@@ -136,6 +134,33 @@ html[data-chat-view="tail"] .chat[data-view="tail"] .dictation.is-finishing .dic
 @keyframes dictation-wait-console {
   0%, 100% { transform: scaleY(0.12); }
   50% { transform: scaleY(0.4); }
+}
+
+/* A phone: the strip spans the screen and sits on the composer, made for
+   thumbs. Cancel at its left edge and done at its right are 44px keys with
+   their words (a phone has no esc); between them the mark, the clock, and
+   meters as wide as the room that is left. */
+@media (max-width: 800px) {
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation {
+    align-self: stretch;
+    margin-bottom: 0;
+    display: grid;
+    grid-template: "cancel rec time done" auto "cancel bars bars done" auto / auto 1fr auto auto;
+    gap: 6px 12px;
+    height: auto;
+    padding: 8px 8px 8px 6px;
+    border-width: 1px 0 0 2px;
+    font-size: 0.8rem;
+  }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-rec { grid-area: rec; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-time { grid-area: time; align-self: auto; min-width: 0; padding-right: 0; border-right: 0; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-bars { grid-area: bars; justify-content: space-between; gap: 0; height: 1.25rem; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-bars i { width: 4px; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-btn { justify-content: center; min-width: 4.5rem; height: 44px; padding: 0 0.9rem; border: 1px solid var(--line); color: var(--mist); touch-action: manipulation; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-btn kbd { display: none; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] .dictation-btn.is-done { border-color: var(--brass); background: var(--brass); color: var(--on-brass, var(--ink)); }
+  html[data-chat-view="tail"] .chat[data-view="tail"] [data-dictation-cancel] { grid-area: cancel; }
+  html[data-chat-view="tail"] .chat[data-view="tail"] [data-dictation-done] { grid-area: done; }
 }
 
 @media (prefers-reduced-motion: reduce) {

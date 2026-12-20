@@ -460,8 +460,9 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 - Saved personal notes require both account memory and assistant memory.
   The assistant receives the memory index and usage guidance only when enabled;
   conversation history and explicit acknowledgement receipts are separate.
-- Configured dictation shares the chat recorder. Mobile uses a full-screen
-  reactive orb and scrolling transcript; desktop uses a live voice bar.
+- Configured dictation shares the chat recorder. Only the mobile assistant
+  shows a full-screen avatar with a voice-reactive ring and scrolling transcript.
+  Desktop and all chat and project composers use the inline voice bar.
   Review leaves an editable draft. No extra model call cleans the text.
 - Drawn in the user's chat view. `assistant.css` holds the layout and reads
   the view's font and palette; its size and shape tokens (`--a-r-*`,
