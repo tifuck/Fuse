@@ -28,9 +28,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 /* A running call's line says what it is doing, quieter than a result. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-hang.is-running .chat-console-result-text { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
 
-/* "… +N lines" counts what the open adds; opened, every line is there. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-morecount,
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button[aria-expanded="true"] :is(.chat-console-morecount, .chat-console-codemeta.is-stdout-preview) { display: none; }
+/* "… +N lines" counts what the open adds; opened, every line is there. A
+   call's own line (a tree row's included) stays as it was. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > :is(.chat-console-result-text, .chat-console-preview) .chat-console-morecount { display: none; }
 
 /* The machine and the clock beside a call share one grey. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }

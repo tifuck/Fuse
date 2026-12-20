@@ -477,11 +477,45 @@ test('a Console run_code that threw after its calls draws the error in its sourc
   // The error has no row of its own: the source's line names it, and the source opens to it.
   const [tree, source] = fold.full.split('<div class="chat-console-codetree is-source">');
   assert.doesNotMatch(tree, /ctx is not defined/, 'the error is not a row among the calls');
-  assert.match(source, /7 lines of JavaScript<\/span><span class="chat-console-codemeta chat-console-codeerr is-stdout-preview"><span class="chat-console-dim"> · <\/span>error on line 4: ReferenceError: ctx is not defined</);
+  assert.match(source, /7 lines of JavaScript<\/span><span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> · <\/span>error on line 4: ReferenceError: ctx is not defined</);
   assert.match(source, /is-errline">[^\n]*?const wctx = \(p\) => ctx\(p\);<\/span><\/div><div class="chat-console-nline is-ctx is-errnote">[^\n]*?ReferenceError: ctx is not defined</, 'what was thrown, under the line that threw it');
   assert.match(source, /head: await wctx\("a\.py"\),<\/span><\/div><div class="chat-console-nline is-ctx is-errnote is-quiet">[^\n]*?called from here</);
   assert.match(source, /\(a hint\)/);
   assert.doesNotMatch(source, /Calls that finished|at line 6/);
+});
+
+test('a Console tree command opens to itself, its output and how it failed: its line may cut any of them', async () => {
+  const held = 'Not run: scripts/test.sh exited 1 earlier in this step';
+  const { consoleTreeCall } = (await import('../../static/themes/console/tool-results.js')).create({
+    toolPresentation: (trace) => ({ state: trace.status === 'error' ? 'error' : 'done', running: false, failed: trace.status === 'error', interrupted: false }),
+    ccStartedOnly: () => false,
+    consoleOnlyFold: (trace) => trace.status === 'error'
+      ? { status: held, openStatus: held, preview: '', full: '', keep: true }
+      : { status: 'ok', openStatus: 'ok', preview: '', full: '' },
+    consoleCallHtml: (trace) => `<span>${trace.name}</span>`, displayCommand: (trace) => trace.command,
+    escapeHtml: String, consoleOutputText: (trace) => trace.output || '', structuredToolHtml: () => null, looksLikeDiff: () => false,
+    renderAnsi: String, isCodeOutputTool: () => false, isSearchTool: () => false,
+  });
+  const ok = consoleTreeCall({ name: 'run_terminal_command', status: 'done', command: 'ls', output: 'ok' }, false);
+  assert.match(ok.body, /\$<\/span>ls</, 'a short command opens to itself too');
+  assert.match(ok.body, /chat-console-stdout">ok</, 'and to its one line of output, though its line says it');
+  const notRun = consoleTreeCall({ name: 'run_terminal_command', status: 'error', kind: 'not_run', command: 'git tag v1' }, false);
+  assert.match(notRun.body, new RegExp(`\\$</span>git tag v1<.*is-error"><div class="chat-console-stdout">${held}<`));
+});
+
+test('an opened running Console command does not print its command twice', async () => {
+  const { consoleOnlyFold } = (await import('../../static/themes/console/call-progress.js')).create({
+    executionPending: () => false, toolBackground: () => false, ccLiveText: () => 'Running', ccFlat: (s) => String(s || '').trim(),
+    ccShellHint: (trace) => `$ ${trace.command}`, cleanToolOutput: (_t, s) => s, ccClip: String,
+    ccTimeoutNote: () => '(timeout: 10m)', escapeHtml: String,
+  });
+  const running = { running: true, failed: false, interrupted: false };
+  const quiet = consoleOnlyFold({ name: 'run_terminal_command', description: 'Build', command: 'make release' }, running);
+  assert.match(quiet.preview, /\$ make release.*\(timeout: 10m\)/, 'folded, the line under it is the command');
+  assert.doesNotMatch(quiet.openPreview, /make release/, 'opened, the command above it is not repeated');
+  assert.match(quiet.openPreview, /\(timeout: 10m\)/);
+  const talking = consoleOnlyFold({ name: 'run_terminal_command', description: 'Build', command: 'make release', output: 'step 3/9' }, running);
+  assert.equal(talking.openPreview, undefined, 'output of its own still follows the command');
 });
 
 test('Console Open button keeps the arrow outside the mobile-hidden target word', async () => {
