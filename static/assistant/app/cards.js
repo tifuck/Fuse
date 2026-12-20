@@ -71,7 +71,7 @@ function headline(item, projects) {
       const target = dest ? [dest.project || "Outside projects", dest.chat || "New chat"].join(" / ") : "";
       const place = dest ? [dest.host, dest.path, args.chat && "#" + args.chat].filter(Boolean).join(" · ") : "";
       const mode = item.delivery ? [args.mode === "steer" ? "Steer" : args.mode === "queue" ? "Queue" : "",
-        summarizes(item.proposal) ? "Summarize here · 1 follow-up turn" : DELIVERY[item.delivery]].filter(Boolean).join(" · ") : "";
+        summarizes(item.proposal) ? "1 summary here" : DELIVERY[item.delivery]].filter(Boolean).join(" · ") : "";
       return '<p class="as-ct is-big" dir="auto">' + (target ? esc(target) : t) + "</p>" +
         (place ? '<p class="as-destination" dir="auto">' + esc(place) + '</p>' : '') +
         (action === "watch" ? watchPreview(args, projects) : "") +
@@ -91,7 +91,7 @@ function button(a, key) {
 
 function sourceChat(id, label = "Open chat") {
   if (typeof id !== "string" || !CHAT_ID.test(id)) return "";
-  return '<a class="as-act as-origin" href="' + esc(chatUrl(id)) + '">' + esc(label) + ICONS.open + "</a>";
+  return '<a class="as-act as-origin" aria-label="' + esc(label) + '" href="' + esc(chatUrl(id)) + '"><span>' + esc(label) + '</span>' + ICONS.open + '</a>';
 }
 
 function receipt(text) {
@@ -237,6 +237,7 @@ export function messageBody(msg, { pending, settled, items, debug, projects, del
         continue;
       }
       const card = result?.state === "done" ? delegation(proposal.id) : null;
+      if (card == null && result?.state === "done" && summarizes(proposal)) continue;
       if (card == null) decision(proposalItem(proposal));
       else html += card;
     }

@@ -148,7 +148,8 @@ button.as-av {
 @media (max-width: 400px) {
   .as-back { min-width: var(--a-ctl); justify-content: center; padding: 0; margin-left: 2px; }
   .as-back-s { display: none; }
-  .as-card.is-proposal .as-origin { font-size: 0; gap: 0; padding-inline: 0; min-width: var(--a-ctl); justify-content: center; }
+  .as-card.is-proposal .as-origin { gap: 0; min-width: var(--a-ctl); justify-content: center; }
+  .as-card.is-proposal .as-origin span { display: none; }
 }
 
 /* ---- work beside the conversation ---- */
@@ -467,7 +468,7 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-source span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .as-destination { color: var(--a-muted); font: 12px/1.45 var(--a-mono); overflow-wrap: anywhere; margin-block: 3px; }
 .as-report { margin-top: 8px; }
-.as-handoff { display: inline-flex; align-items: center; padding: 4px 6px; gap: 8px; border: 0; border-radius: var(--a-r-xs); background: transparent; font-size: 13px; color: var(--a-muted); }
+.as-handoff { display: inline-flex; min-height: var(--a-ctl); align-items: center; padding: 4px 6px; gap: 8px; border: 0; border-radius: var(--a-r-xs); background: transparent; font-size: 13px; color: var(--a-muted); }
 .as-handoff .as-spin { flex: none; }
 
 /* ---- conversation ---- */
