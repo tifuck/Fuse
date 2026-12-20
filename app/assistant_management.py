@@ -13,14 +13,14 @@ from .database_errors import IntegrityError
 logger = logging.getLogger(__name__)
 
 FIELDS = {
-    "create_project": ("machine", "name", "path", "text?"),
+    "create_project": ("machine", "name", "path", "text?", "delivery?"),
     "set_machine_enabled": ("machine", "enabled"),
     "rename_chat": ("chat", "title"),
     "rename_project": ("project", "name"),
     "archive_chat": ("chat",),
     "archive_project": ("project",),
 }
-_TYPES = {"machine": "id or alias", "project": "id", "enabled": "boolean", "path": "absolute directory"}
+_TYPES = {"delivery": "await|background|detached", "machine": "id or alias", "project": "id", "enabled": "boolean", "path": "absolute directory"}
 HELP = {name: "{" + ", ".join(f"{key}:{_TYPES.get(key, 'string')}" for key in fields) + "}"
         for name, fields in FIELDS.items()}
 ACTIONS = tuple(FIELDS)
@@ -122,7 +122,7 @@ def _machine_guard(conn, uid, settings, machine, out):
 
 
 def check(uid, settings, action, args):
-    from .assistant_actions import _target, _text
+    from .assistant_actions import _delivery, _target, _text
 
     pid = None
     if action in ("create_project", "set_machine_enabled"):
@@ -137,7 +137,10 @@ def check(uid, settings, action, args):
                 summary = f"Create project “{out['name']}” on {where} at {out['path']}"
                 if "text" in args or "objective" in args:
                     out["text"] = _text(args.get("text", args.get("objective")))
+                    _delivery(args, out)
                     summary += f" and start a chat with this objective:\n{out['text']}"
+                elif "delivery" in args:
+                    raise ActionError("delivery requires an initial objective")
             else:
                 if type(args.get("enabled")) is not bool:
                     raise ActionError("enabled must be true or false")

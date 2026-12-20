@@ -61,14 +61,16 @@ SCHEMAS = {
         "Send a message to one chat for the user; the server adds a first line naming you as their assistant. "
         "mode queue (default) starts it now when the chat is idle, else after its current turn; steer delivers it "
         "into the running turn at its next step. Answers with a proposal when the user must confirm.",
-        {"chat": _CHAT, "text": {"type": "string"}, "mode": {"type": "string", "enum": list(assistant_actions.MODES)}},
+        {"chat": _CHAT, "text": {"type": "string"}, "mode": {"type": "string", "enum": list(assistant_actions.MODES)},
+         "delivery": {"type": "string", "enum": list(assistant_actions.DELIVERIES)}},
         ["chat", "text"]),
     "start_chat": _schema(
         "start_chat",
         "Start a new chat with a first message, in one of the user's projects or outside them. Answers with a "
         "proposal when the user must confirm.",
         {"project": {"type": "string", "description": "Project id from find_chat or the board; omit for a plain chat."},
-         "text": {"type": "string", "description": "The first message."}},
+         "text": {"type": "string", "description": "The first message."},
+         "delivery": {"type": "string", "enum": list(assistant_actions.DELIVERIES)}},
         ["text"]),
     "stop_run": _schema("stop_run", "Stop the running turn of one chat (its foreground subagents too).",
                         {"chat": _CHAT}, ["chat"]),

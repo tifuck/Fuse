@@ -97,7 +97,11 @@ async def receipts(request: Request):
         return err
     rows = await asyncio.to_thread(assistant_actions.receipts, user["id"])
     rows.update(await asyncio.to_thread(assistant_decisions.own_receipts, user["id"]))
-    return JSONResponse({"receipts": rows}, headers=_NO_STORE)
+    data = {"receipts": rows}
+    work = await asyncio.to_thread(assistant_actions.delegations, user["id"])
+    if work:
+        data["delegations"] = work
+    return JSONResponse(data, headers=_NO_STORE)
 
 
 @router.post("/assistant/receipts")

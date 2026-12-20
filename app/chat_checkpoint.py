@@ -1217,6 +1217,15 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
                 pass
         if extra.get("workspace_results"):
             agent["workspace_results"] = extra["workspace_results"][-8:]
+        if extra.get("assistant_returns") and not agent.get("assistant_returns"):
+            # Like command receipts, acknowledge only alongside durable replay.
+            delivered = [key for key in extra["assistant_returns"] if chat_tx._json_needle(key) in scan]
+            if delivered:
+                agent["assistant_tainted"] = True
+                agent["assistant_returns"] = delivered
+                for key in delivered:
+                    conn.execute("INSERT OR IGNORE INTO attention_acks(user_id,ack,created_at) VALUES(?,?,?)",
+                                 (row["user_id"], key, db.now()))
         if extra.get("trace_round") is not None:
             try:
                 # Monotonic: a resume must never hand out a trace id again.

@@ -25,7 +25,8 @@ from .config import settings as app_settings
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask", "dismiss_item", "send_to_agent",
-           *assistant_management.ACTIONS)
+           "follow_chat", "watch", "stop_watch", *assistant_management.ACTIONS)
+DELIVERIES = ("await", "background", "detached")
 MODES = ("queue", "steer")
 DECISIONS = ("allow", "deny")
 TEXT_MAX = 8000
@@ -85,6 +86,31 @@ def _target_run(user_id, thread_id, action):
     return root["id"] if root and root["status"] in eligible else None
 
 
+def _delivery(args, out):
+    if "delivery" in args:
+        if args["delivery"] not in DELIVERIES:
+            raise ActionError("delivery must be await, background or detached")
+        out["delivery"] = args["delivery"]
+
+
+def delegates(action, args):
+    return action in ("send_to_chat", "start_chat", "follow_chat") or (action == "create_project" and "text" in args)
+
+
+def delegations(uid, settings=None):
+    from . import assistant_delivery, assistant_watches
+
+    if settings is None:
+        row = db.fetchone("SELECT settings FROM assistant_profiles WHERE user_id=? AND thread_id IS NOT NULL", (uid,))
+        if not row:
+            return []
+        settings = assistant._settings(row["settings"])
+    if not assistant_brain.reaches(assistant_brain.top_level(settings), "read"):
+        return []
+    cards = assistant_delivery.items(uid, settings) + assistant_watches.items(uid, settings)
+    return sorted(cards, key=lambda item: item.get("at") or "", reverse=True)
+
+
 def check(user_id: int, settings: dict, action: str, args) -> dict:
     """{args, level, summary, where} for one action, or ActionError. args comes
     back normalized: what a proposal signs and execute() takes."""
@@ -94,6 +120,19 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         raise ActionError("unknown action")
     if not isinstance(args, dict):
         raise ActionError("args must be an object")
+    if action in ("watch", "stop_watch"):
+        from . import assistant_watches
+
+        if not assistant_brain.reaches(settings["level"], "suggest"):
+            raise ActionError("watches need account reach suggest or act")
+        if action == "watch":
+            return assistant_watches.check(user_id, settings, args)
+        token = args.get("schedule")
+        for item in assistant_watches.items(user_id, settings):
+            if token and item.get("schedule") == token and item.get("enabled"):
+                return {"args": {"schedule": token, "name": item["title"], "id": item["id"]}, "level": "suggest",
+                        "summary": f"Stop watching “{item['title']}”. This disables future checks."}
+        raise ActionError("no matching active assistant watch")
     if action == "dismiss_item":
         return assistant_decisions.check(user_id, settings, args)
     if action == "send_to_agent":
@@ -109,6 +148,7 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         text = _text(args.get("text"))
         project = args.get("project")
         out = {"text": text}
+        _delivery(args, out)
         where, project_id = "chats outside projects", None
         if project not in (None, ""):
             row = assistant_management.project(user_id, project, start=True)
@@ -144,7 +184,20 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         out = {"chat": target["public_id"]}
         if project_id is not None:
             out["project"] = str(project_id)
+        if action == "follow_chat":
+            if not assistant_brain.reaches(assistant_brain.level_for(settings, project_id), "read"):
+                raise ActionError("following this chat requires read access")
+            run_id = _target_run(user_id, target["id"], "stop_run")
+            if not run_id:
+                raise ActionError("no active turn to follow; read the chat for its last reply")
+            out["run_id"] = run_id
+            _delivery(args, out)
+            if out.get("delivery") == "detached":
+                raise ActionError("follow_chat requires await or background delivery")
+            return {"args": out, "level": assistant_brain.level_for(settings, project_id),
+                    "summary": f"Return the running turn’s answer from {where} here."}
         if action == "send_to_chat":
+            _delivery(args, out)
             if project_id is not None:
                 out["target"] = assistant_management.project(user_id, project_id, start=True)["target"]
             mode = args.get("mode") or "queue"
@@ -196,11 +249,11 @@ def _recheck(uid, action, args, confirmed=True):
 
 async def execute(user_id: int, action: str, args: dict, *, proposal_id: str = "") -> str:
     """Model-facing execution never authorizes management operations."""
-    if action in assistant_management.ACTIONS:
+    if action in (*assistant_management.ACTIONS, "watch", "stop_watch"):
         raise ActionError("this action requires confirmation")
     if not proposal_id:
         return await _execute(user_id, action, args, proposal_id="")
-    if not await asyncio.to_thread(_claim, user_id, proposal_id):
+    if not await asyncio.to_thread(_claim, user_id, proposal_id, action=action, args=args):
         raise ActionError("this turn already requested that change; check its status instead of repeating it")
     try:
         result = await _execute(user_id, action, args, proposal_id=proposal_id)
@@ -219,6 +272,20 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
     item_id = "as-" + (proposal_id or uuid4().hex)
     turn_id = chat_queue.command_id(item_id)
     try:
+        if action == "follow_chat":
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
+            return f"Following the running turn [{args['chat']}]."
+        if action in ("watch", "stop_watch"):
+            from . import assistant_watches, schedules
+
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
+            if action == "watch":
+                return await asyncio.to_thread(assistant_watches.apply, uid, args, proposal_id)
+            try:
+                await asyncio.to_thread(schedules.patch_schedule, uid, args["schedule"], {"enabled": False})
+            except schedules.ScheduleError as exc:
+                raise ActionError(exc.detail) from None
+            return "Stopped watching."
         if action in ("dismiss_item", "send_to_agent"):
             await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             if action == "dismiss_item":
@@ -336,23 +403,39 @@ def _canonical(args: dict) -> str:
     return json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def sign(user_id: int, ident: str, action: str, args: dict, exp: int) -> str:
+def sign(user_id: int, ident: str, action: str, args: dict, exp: int, origin=None) -> str:
     message = "\n".join((ident, action, _canonical(args), str(int(user_id)), str(int(exp))))
+    if origin is not None:
+        message += f"\nthread:{origin}"
     return hmac.new(_key(), message.encode(), hashlib.sha256).hexdigest()
 
 
-def propose(user_id: int, action: str, checked: dict) -> dict:
+def propose(user_id: int, action: str, checked: dict, *, origin=None) -> dict:
     """The card a suggest-level call returns: {id, action, summary, args, exp, sig}."""
     ident = "ap_" + uuid4().hex
     exp = int(time.time()) + PROPOSAL_TTL_S
     return {"id": ident, "action": action, "summary": checked["summary"], "args": checked["args"], "exp": exp,
-            "sig": sign(user_id, ident, action, checked["args"], exp)}
+            **({"origin": origin} if origin is not None else {}),
+            "sig": sign(user_id, ident, action, checked["args"], exp, origin)}
 
 
-def _claim(user_id: int, ident: str, result=None) -> bool:
+def _claim(user_id: int, ident: str, result=None, *, action=None, args=None) -> bool:
     """Dismiss and Confirm compete for the same unique receipt."""
-    from . import chats
+    from . import chats, secret_guard
+    from .push import _redact_secrets
 
+    if delegates(action, args):
+        # Write the return address before dispatch: even a very fast child or
+        # a lost start acknowledgement must resolve to this exact request.
+        profile = db.fetchone("SELECT thread_id FROM assistant_profiles WHERE user_id=?", (user_id,))
+        if profile and profile["thread_id"]:
+            title = args.get("text") or "Follow chat"
+            title = _redact_secrets(secret_guard.mask_text(secret_guard.map_for(user_id), title))
+            mode = args.get("delivery", "detached" if args.get("mode") == "steer" else "await")
+            delegation = {"assistant_thread": profile["thread_id"], "title": _quote(title), "delivery": mode, "at": db.now()}
+            if action == "follow_chat":
+                delegation["run_id"] = args["run_id"]
+            result = {"pending": True, "delegation": delegation}
     try:
         with chat_tx.transaction() as conn:
             fingerprint, previous = chat_tx.command(conn, user_id, _LEDGER + ident, ["assistant-action", ident])
@@ -375,7 +458,11 @@ def status(uid: int, ident: str) -> dict:
     if not row:
         return {"state": "no_receipt"}
     result = json.loads(row["result"])
-    return {"state": "done" if result.get("executed") else result.get("state", "unverified")}
+    decision = {"state": "done" if result.get("executed") else result.get("state", "unverified")}
+    if result.get("delegation"):
+        item = next((card for card in delegations(uid) if card["id"] == ident), None)
+        decision["work_status"] = item["status"] if item else "unavailable"
+    return decision
 
 
 def receipts(uid: int) -> dict:
@@ -391,9 +478,21 @@ def receipts(uid: int) -> dict:
     return out
 
 
+def _settle(conn, uid, ident, text):
+    key = (uid, _LEDGER + ident)
+    claim = conn.execute("SELECT result FROM chat_commands WHERE user_id=? AND command_id=?", key).fetchone()
+    if not claim:
+        return
+    receipt = json.loads(claim["result"])
+    receipt.pop("pending", None)
+    receipt.update(state="done", text=text)
+    conn.execute("UPDATE chat_commands SET result=? WHERE user_id=? AND command_id=?", (chat_tx.dumps(receipt), *key))
+    chat_tx._board_changed(uid)
+
+
 def _finish(uid: int, ident: str, text: str) -> None:
-    db.execute("UPDATE chat_commands SET result=? WHERE user_id=? AND command_id=?",
-               (chat_tx.dumps({"state": "done", "text": text}), uid, _LEDGER + ident))
+    with chat_tx.transaction() as conn:
+        _settle(conn, uid, ident, text)
 
 
 def _unclaim(user_id: int, ident: str) -> None:
@@ -401,13 +500,11 @@ def _unclaim(user_id: int, ident: str) -> None:
     from . import chat_queue
 
     item_id = "as-" + ident
-    with db.tx() as conn:
+    with chat_tx.transaction() as conn:
         if (conn.execute("SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
                          (user_id, chat_queue.command_id(item_id))).fetchone()
                 or conn.execute("SELECT 1 FROM chat_queue WHERE user_id=? AND id=?", (user_id, item_id)).fetchone()):
-            conn.execute("UPDATE chat_commands SET result=? WHERE user_id=? AND command_id=?",
-                         (chat_tx.dumps({"state": "done", "text": "Message saved; check the chat for progress."}),
-                          user_id, _LEDGER + ident))
+            _settle(conn, user_id, ident, "Message saved; check the chat for progress.")
             return
         conn.execute("DELETE FROM chat_commands WHERE user_id=? AND command_id=?", (user_id, _LEDGER + ident))
 
@@ -417,9 +514,14 @@ def _verified(uid, raw):
     if not isinstance(proposal, dict):
         return None
     ident, action, args, exp, sig = (proposal.get(k) for k in ("id", "action", "args", "exp", "sig"))
+    origin = proposal.get("origin")
     if not (isinstance(ident, str) and ident.startswith("ap_") and len(ident) <= 64 and action in ACTIONS
             and isinstance(args, dict) and type(exp) is int and isinstance(sig, str) and sig.isascii() and ident.isascii()
-            and hmac.compare_digest(sign(uid, ident, action, args, exp), sig)):
+            and (origin is None or type(origin) is int)
+            and hmac.compare_digest(sign(uid, ident, action, args, exp, origin), sig)):
+        return None
+    if origin is not None and not db.fetchone("SELECT 1 FROM assistant_profiles WHERE user_id=? AND thread_id=?",
+                                              (uid, origin)):
         return None
     return proposal
 
@@ -441,7 +543,7 @@ def dismiss(uid: int, proposal) -> dict:
 async def confirm(user_id, raw) -> tuple[int, dict]:
     """POST /assistant/actions: (status, {ok, result_text} or {ok, error})."""
     uid = int(user_id)
-    card = _verified(uid, raw)
+    card = await asyncio.to_thread(_verified, uid, raw)
     if not card:
         return 400, {"ok": False, "error": "invalid proposal"}
     if card["exp"] < time.time():
@@ -454,7 +556,7 @@ async def confirm(user_id, raw) -> tuple[int, dict]:
                                    (uid, _LEDGER + ident)):
             return 200, {"ok": False, "error": "already done"}
         return 200, {"ok": False, "error": str(exc)}
-    if not await asyncio.to_thread(_claim, uid, ident):
+    if not await asyncio.to_thread(_claim, uid, ident, action=action, args=args):
         return 200, {"ok": False, "error": "already done"}
     try:
         text = await _execute(uid, action, args, proposal_id=ident, confirmed=True)
