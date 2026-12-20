@@ -71,7 +71,17 @@ def session_tail_of(content) -> str:
     return text[index:] if index >= 0 else ""
 
 
-def _session_tail_block(artifact_bits: list[str], vault_locked: bool = False) -> str:
+def assistant_clock() -> str:
+    """Freeze the request's validated display zone and instant before a worker takes over."""
+    from .. import cron, stats
+
+    now = cron.utcnow()
+    zone = stats.display_zone.get()  # DisplayZoneMiddleware defaults to UTC.
+    local = now.astimezone(zone)
+    return f"Current time: {local:%A, %Y-%m-%d %H:%M:%S} {zone} ({cron.iso_utc(now)})."
+
+
+def _session_tail_block(artifact_bits: list[str], vault_locked: bool = False, *, clock: str = "") -> str:
     """Per-turn volatile context (time, artifacts, vault state) appended at the
     request tail.
 
@@ -82,8 +92,7 @@ def _session_tail_block(artifact_bits: list[str], vault_locked: bool = False) ->
     """
     from datetime import datetime, timezone
 
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    bits = [f"Current date: {now} UTC."]
+    bits = [clock or f"Current date: {datetime.now(timezone.utc):%Y-%m-%d} UTC."]
     if vault_locked:
         bits.append("Vault is locked — chat and search still work; host tools fail until the user unlocks on Hosts.")
     if artifact_bits:

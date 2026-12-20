@@ -115,6 +115,7 @@ from .chat_generation.tool_runner import (
     _record_failure,
 )
 from .chat_generation.messages import (
+    _append_text,
     _artifact_lines,
     _drop_tools,
     _inject_session_tail,
@@ -122,6 +123,7 @@ from .chat_generation.messages import (
     _retrieval_first,
     _session_tail_block,
     _user_public_urls,
+    assistant_clock,
     inject_web_context,
 )
 
@@ -902,6 +904,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         tail_block = _session_tail_block(
             _artifact_lines(artifact_rows),
             vault_locked=bool(coding and ssh_any and not vault_ok),
+            clock=(prefs.get("assistant_clock") or assistant_clock()) if assistant_ctx else "",
         )
         if assistant_ctx and assistant_ctx["digest"]:
             # Live, so it rides the tail: the system prompt stays byte-stable for the prompt cache.
@@ -1089,6 +1092,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     extra["pending_compaction"] = agent["pending_compaction"]
                 if assistant_ctx and session["workspace_results"]:
                     extra["workspace_results"] = session["workspace_results"][-8:]
+                if fresh_leg and assistant_ctx and assistant_ctx.get("returns"):
+                    extra["assistant_returns"] = assistant_ctx["returns"]
                 snapshot = _provider_snapshot(current_messages, jobs,
                     content=str((summary or {}).get("content") or "") if jobs else "",
                     replay=replay(summary or {}) if jobs else None)
@@ -1489,7 +1494,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # User steers are real chat messages (already visible in
                     # the thread); they land here at the next tool boundary.
                     for item in box.steers:
-                        transcript.append(store.steer_message(item))
+                        steer = store.steer_message(item)
+                        if assistant_ctx:
+                            tail = _session_tail_block([], clock=item.get("assistant_clock") or assistant_clock())
+                            steer["content"] = _append_text(steer["content"], tail)
+                        transcript.append(steer)
                     await persist_jobs()
                     # A new user instruction gets a real response budget, not
                     # the exhausted turn's text-only wrap-up round: tools come

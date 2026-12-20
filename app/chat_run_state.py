@@ -137,6 +137,10 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
             raise chats.ChatValidationError("Active message is missing; reload the conversation.", 409)
         messages = [part for msg in messages for part in (replacement if msg.get("id") == run["message_id"] else [msg])]
         pending.append({"id": command_id, "text": text, **({"attachments": attachments} if attachments else {})})
+        if row["kind"] == "assistant":
+            from .chat_generation.messages import assistant_clock
+
+            pending[-1]["assistant_clock"] = assistant_clock()
         conn.execute("UPDATE chat_runs SET request=?,updated_at=? WHERE id=?", (chat_tx.dumps(request), db.now(), run["id"]))
         conn.execute(
             "UPDATE chat_threads SET messages=?,revision=revision+1,updated_at=? WHERE id=?",
@@ -390,6 +394,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             "history_start_anchor": chat_history.anchors(messages[:-1]),
             "history_cutoffs": history_cutoffs,
         }
+        if row["kind"] == "assistant":
+            from .chat_generation.messages import assistant_clock
+
+            request["assistant_clock"] = assistant_clock()
         if prompt_snapshot:
             request["prompt_snapshot"] = prompt_snapshot
         if reasoning_effort is not None:

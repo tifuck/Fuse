@@ -1139,7 +1139,7 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
     # Large images are stored once per thread (chat_images), not rewritten
     # inline on every save.
     messages, images = chat_images.canonical(messages)
-    payload = chat_tx.dumps(messages)
+    payload = chat_tx.dumps(messages, sort_keys=False)
     digest = hashlib.md5(payload.encode("ascii")).hexdigest()
     scan = payload
     tools_json = None
@@ -1149,7 +1149,7 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
         tools_json = chat_tx.dumps([str(name)[:64] for name in loaded_tools[:64] if isinstance(name, str)])
     extra = extra if isinstance(extra, dict) else {}
     prompt = extra.get("prompt_snapshot")
-    prompt_json = chat_tx.dumps(prompt) if isinstance(prompt, dict) else None
+    prompt_json = chat_tx.dumps(prompt, sort_keys=False) if isinstance(prompt, dict) else None
     request_col = request_column()  # may look the schema up: not inside the transaction
     with chat_tx.transaction() as conn:
         row = conn.execute(
