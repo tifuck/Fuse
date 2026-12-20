@@ -1,5 +1,6 @@
 // The header's ⋯ menu, the same in every view: [data-head-more] opens
-// [data-head-menu] (role=menu), the bar's last control. The theme draws both
+// [data-head-menu] (role=menu), just before the assistant's avatar (and, in
+// Tail, the pane's toggle) at the bar's end. The theme draws both
 // and may add items of its own after the shared ones; the runtime's hooks
 // inside it (data-terminal-toggle, data-memory-toggle, data-skills-toggle,
 // data-view-toggle, data-notif-toggle) work as they would in the bar.

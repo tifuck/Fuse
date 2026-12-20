@@ -416,7 +416,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-badge:empty { display: none; }
   /* Todos, images and artifacts: the glyph and its count. */
   & .dk-actions > .dk-ib:has(> .dk-badge:not(:empty)):not([hidden]) { display: inline-flex; align-items: center; justify-content: center; gap: 2px; width: auto; min-width: 28px; padding: 0 6px; }
-  & .dk-menu-wrap { position: relative; }
+  & .dk-menu-wrap { position: relative; flex: none; margin-left: 6px; }
+  /* ⋯ is the menu, not one more tool: framed like the assistant's chip beside it. */
+  & .dk-head .dk-more-btn { border: 1px solid var(--dk-card-line); color: var(--dk-text); }
   & .dk-menu {
     position: absolute;
     top: calc(100% + 6px);

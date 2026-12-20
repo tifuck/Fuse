@@ -147,7 +147,8 @@ export function create(deps) {
     const running = root.querySelectorAll("[data-agents-list] :is([data-agent-stop], [data-agent-force]), [data-jobs-list] .chat-jobs-row.is-running").length;
     const count = countEl("agents");
     if (count && count.textContent !== (all ? String(all) : "")) count.textContent = all ? String(all) : "";
-    const has = Boolean(shown() || all || changedFiles().length);
+    // The strip draws only some rows (finished agents fold away): ask the runtime.
+    const has = Boolean(shown() || all || deps.agentsRows?.length || deps.jobsRows?.length || changedFiles().length);
     if (toggle && toggle.hidden === has) toggle.hidden = !has;
     if (!badge) return;
     if (badge.hidden !== !running) badge.hidden = !running;

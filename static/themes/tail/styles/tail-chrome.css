@@ -568,6 +568,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
      so it reads as the menu rather than one more tool (static/chat/headmenu.js). */
   & .chat-head-more { position: relative; display: flex; flex: none; align-items: center; margin-left: 0.375rem; }
   & .chat-bar .chat-head-more-btn { border: 1px solid var(--line) !important; color: var(--mist); }
+  & .chat-bar > .tail-pane-toggle { margin-left: 0.375rem; }
   & .chat-head-menu { position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 12.5rem; max-height: calc(100dvh - 4rem); overflow-y: auto; box-shadow: var(--tl-shadow); }
   & .chat-head-menu[hidden] { display: none; }
   & .chat-head-mi { gap: 0.6rem; }

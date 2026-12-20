@@ -1,5 +1,5 @@
 // The assistant's entry points on /chat: a pinned row above the sidebar's
-// lists and an avatar in the header, just before its ⋯. The runtime places
+// lists and an avatar in the header, just after its ⋯. The runtime places
 // them by the views' hooks ([data-history-top], [data-head-more-wrap]); the theme draws
 // them (assistantRowHtml, assistantHeadHtml) and keeps data-assistant-entry.
 // GET /assistant/entry fills them without opening an assistant chat. The
@@ -19,7 +19,7 @@ export function createAssistantEntry({ net, ui, state }) {
   let loading = false;
   const SLOTS = [
     { kind: "row", anchor: "[data-history-top]", where: "beforebegin", html: ui.assistantRowHtml },
-    { kind: "head", anchor: "[data-head-more-wrap]", where: "beforebegin", html: ui.assistantHeadHtml },
+    { kind: "head", anchor: "[data-head-more-wrap]", where: "afterend", html: ui.assistantHeadHtml },
   ];
   const drawn = {};
 
