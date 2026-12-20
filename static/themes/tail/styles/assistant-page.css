@@ -15,7 +15,8 @@ html.is-assistant-root[data-chat-view="tail"] {
   & .as, & .as-sheet, & .as-setup { font-variant-ligatures: none; }
   & .as-back { font-size: 12px; }
 
-  & .as-greet { font-size: clamp(22px, 4vw, 28px); letter-spacing: -0.025em; }
+  & .as-stack { background: var(--a-raise); border-radius: var(--a-r-s); margin-bottom: 6px; }
+  & .as-stack button:hover { background: var(--a-tint); }
   & .as-since { font-size: 12px; }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }
   & .as-md a.as-link, & .as-btext a { background: none; color: var(--a-accent); text-decoration: none; }

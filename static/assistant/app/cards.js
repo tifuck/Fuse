@@ -1,9 +1,12 @@
 // The conversation and Activity share the same decisions and actions.
 import { actionLabel, askOf, callDetails, cardActions, clip, errorItem, itemKey, itemTitle, KINDS, PROPOSAL_ACTIONS, proposalItem, questionItem, relTime, traceResults } from "./state.js";
 import { CHAT_ID, chatUrl, esc, renderMarkdown } from "./md.js";
+import { finalAnswer, summarizes } from "./workspace.js";
 
 const svg = (body, size = 20) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";
 export const ICONS = {
+  search: svg('<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>', 18),
+  history: svg('<path d="M3 11a9 9 0 1 1 2.1 7M3 5v6h6M12 7v5l3 2"/>', 18),
   activity: svg('<path d="M2 12h5l3-8 4 16 3-8h5"/>', 18),
   send: svg('<path d="M12 20V4m-7 7 7-7 7 7"/>'),
   chats: svg('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6.5A1.5 1.5 0 0 1 5 5Z"/>', 18),
@@ -64,8 +67,13 @@ function headline(item, projects) {
     case "question": return '<p class="as-ct is-big" dir="auto">' + esc(item.question.question) + "</p>";
     case "proposal": {
       const { action, args } = item.proposal;
-      const mode = item.delivery ? [args.mode === "steer" ? "Steer" : "", DELIVERY[item.delivery]].filter(Boolean).join(" · ") : "";
-      return '<p class="as-ct is-big" dir="auto">' + t + "</p>" +
+      const dest = args.destination;
+      const target = dest ? [dest.project || "Outside projects", dest.chat || "New chat"].join(" / ") : "";
+      const place = dest ? [dest.host, dest.path, args.chat && "#" + args.chat].filter(Boolean).join(" · ") : "";
+      const mode = item.delivery ? [args.mode === "steer" ? "Steer" : args.mode === "queue" ? "Queue" : "",
+        summarizes(item.proposal) ? "1 summary here" : DELIVERY[item.delivery]].filter(Boolean).join(" · ") : "";
+      return '<p class="as-ct is-big" dir="auto">' + (target ? esc(target) : t) + "</p>" +
+        (place ? '<p class="as-destination" dir="auto">' + esc(place) + '</p>' : '') +
         (action === "watch" ? watchPreview(args, projects) : "") +
         (mode ? '<p class="as-cd">' + esc(mode) + '</p>' : "") +
         (d ? '<div class="as-preview" dir="auto">' + d + "</div>" : "");
@@ -83,7 +91,7 @@ function button(a, key) {
 
 function sourceChat(id, label = "Open chat") {
   if (typeof id !== "string" || !CHAT_ID.test(id)) return "";
-  return '<a class="as-act as-origin" href="' + esc(chatUrl(id)) + '">' + esc(label) + ICONS.open + "</a>";
+  return '<a class="as-act as-origin" aria-label="' + esc(label) + '" href="' + esc(chatUrl(id)) + '"><span>' + esc(label) + '</span>' + ICONS.open + '</a>';
 }
 
 function receipt(text) {
@@ -104,7 +112,7 @@ function proposalActs(p, key, result, open) {
   const failed = result?.state === "failed" ? '<p class="as-answer is-err">' + esc(actionLabel(result.text || "That did not work.")) + "</p>" : "";
   const hold = ["stop_run", "archive_chat", "archive_project", "set_machine_enabled", "watch", "stop_watch"].includes(p.action);
   const dismiss = p.action === "dismiss_item" ? "Decline" : "Dismiss";
-  return failed + '<div class="as-acts">' + button({ id: "confirm", label: "Confirm", tone: "pri", hold }, key) +
+  return failed + '<div class="as-acts">' + button({ id: "confirm", label: ["send_to_chat", "start_chat"].includes(p.action) ? "Approve & send" : "Confirm", tone: "pri", hold }, key) +
     button({ id: "dismiss-proposal", label: dismiss }, key) + open + "</div>";
 }
 
@@ -151,12 +159,12 @@ export function delegationCard(item, needs) {
     ["question", "ask"].includes(i.kind));
   const review = waiting ? button({ id: "review", label: "Review " + (waiting.kind === "question" ? "question" : "request"), tone: "pri" }, itemKey(waiting)) : "";
   const controls = cardActions(item).map((a) => button(a, key)).join("");
-  return '<article class="as-card is-' + item.kind + '" tabindex="-1" data-delegation="' + esc(d.id) + '">' +
+  return '<article class="as-card is-' + item.kind + '" tabindex="-1" data-key="' + esc(key) + '" data-delegation="' + esc(d.id) + '">' +
     '<div class="as-src"><i class="as-dot is-' + tone + '"></i><span>' + esc(label) + '</span></div>' +
     '<p class="as-ct" dir="auto">' + esc(itemTitle(item)) + '</p>' +
     (d.detail && d.detail !== d.result ? '<p class="as-cd" dir="auto">' + esc(d.detail) + '</p>' : "") +
     (watch ? checkTime("Last check", d.last_check_at) + (item.actions.includes("pause") ? checkTime("Next check", d.next_check_at) : "") : checkTime("Requested", d.at)) +
-    (d.result ? '<div class="as-preview" dir="auto">' + esc(d.result) + '</div>' : "") +
+    (d.result ? '<div class="as-md as-report" dir="auto">' + renderMarkdown(d.result) + '</div>' : "") +
     (review || controls || open ? '<div class="as-acts">' + review + controls + open + '</div>' : "") + '</article>';
 }
 
@@ -176,9 +184,29 @@ function debugCalls(tools) {
   }).join("") + '</details>';
 }
 
-export function messageBody(msg, { pending, settled, items, debug, projects, delegation }) {
-  if (msg.role === "user") return '<div class="as-bubble" dir="auto">' + esc(msg.content) + "</div>";
-  let html = msg.content ? '<div class="as-md" dir="auto">' + renderMarkdown(msg.content) + "</div>" : "";
+function parseSource(raw) {
+  let ref;
+  try { ref = JSON.parse(raw); } catch (_) { return null; }
+  if (typeof ref.chat !== "string" || !CHAT_ID.test(ref.chat) || typeof ref.message_id !== "string" || !["user", "assistant", "tool"].includes(ref.role)) return null;
+  const url = chatUrl(ref.chat) + "&message=" + encodeURIComponent(ref.message_id.toWellFormed());
+  return '<a class="as-citation" href="' + esc(url) + '">Selected source ' + ICONS.open + '</a>';
+}
+
+export function handoffLine(id, label, spinning = true) {
+  return '<button type="button" class="as-handoff" data-act="update" data-id="' + esc(id) + '" data-delegation="' + esc(id) + '">' +
+    (spinning ? '<span class="as-spin" aria-hidden="true"></span>' : '') + '<span>' + esc(label) + '</span>' + ICONS.next + '</button>';
+}
+
+export function messageBody(msg, { pending, settled, items, debug, projects, delegation, handoff, active }) {
+  if (msg.role === "user") {
+    const marker = /\n\n\[Selected source: (\{[^\n]+\})\]$/.exec(msg.content);
+    const ref = marker && parseSource(marker[1]);
+    const text = ref ? msg.content.slice(0, marker.index) : msg.content;
+    return '<div class="as-bubble" dir="auto">' + esc(text) + (ref || "") + '</div>';
+  }
+  if (active && !debug) return "";
+  const answer = active || handoff ? "" : finalAnswer(msg);
+  let html = answer ? '<div class="as-md" dir="auto">' + renderMarkdown(answer) + "</div>" : "";
   function decision(item, answered = false) {
     // Don't flash a previously declined decision while receipts are loading.
     if (!settled) return;
@@ -203,7 +231,13 @@ export function messageBody(msg, { pending, settled, items, debug, projects, del
     if (cards.length) html += cards.join("");
     else for (const text of results.receipts) html += receipt(text);
     for (const proposal of results.proposals) {
-      const card = settled?.[proposal.id]?.state === "done" ? delegation(proposal.id) : null;
+      const result = settled?.[proposal.id];
+      if (handoff === "sending" && summarizes(proposal) && result?.confirm) {
+        html += handoffLine(proposal.id, "Sending request…");
+        continue;
+      }
+      const card = result?.state === "done" ? delegation(proposal.id) : null;
+      if (card == null && result?.state === "done" && summarizes(proposal)) continue;
       if (card == null) decision(proposalItem(proposal));
       else html += card;
     }
@@ -222,5 +256,5 @@ export function workRow(item, now) {
   // Rows without Stop keep its place, so the times line up.
   const stop = (item.actions || []).includes("stop")
     ? '<button type="button" class="as-mini is-hold" data-act="stop" data-key="' + esc(itemKey(item)) + '" data-hold aria-label="Hold to stop">' + ICONS.stop + "</button>" : '<span class="as-mini" aria-hidden="true"></span>';
-  return '<div class="as-dr">' + (item.public_id ? '<a class="as-dr-l" href="' + esc(chatUrl(item.public_id)) + '">' + body + "</a>" : '<div class="as-dr-l">' + body + "</div>") + stop + "</div>";
+  return '<div class="as-dr" tabindex="-1" data-key="' + esc(itemKey(item)) + '">' + (item.public_id ? '<a class="as-dr-l" href="' + esc(chatUrl(item.public_id)) + '">' + body + "</a>" : '<div class="as-dr-l">' + body + "</div>") + stop + "</div>";
 }

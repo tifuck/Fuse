@@ -136,7 +136,7 @@ _SEARCH_BYTES = 256 * 1024
 
 def search_chats(uid, settings, args):
     """A page of readable chats, not a scan of every thread on the account."""
-    from . import assistant_brain, chat_questions
+    from . import assistant_search, chat_questions, secret_guard
 
     hours, offset = args.get("hours", 72), args.get("offset", 0)
     query, project = args.get("query", ""), args.get("project")
@@ -150,40 +150,25 @@ def search_chats(uid, settings, args):
         raise ValueError("query must be text of up to 8 words and 200 characters")
     words = chat_threads.search_words(query)
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    where = ["t.user_id=?", "t.archived=0", chat_threads.LISTED_SQL, "t.updated_at>=?"]
-    params = [uid, cutoff]
-    if project is not None:
-        if not re.fullmatch(r"[1-9][0-9]{0,18}", str(project)) or int(project) > db.SQLITE_INT_MAX:
-            raise ValueError("project must be a project id")
-        where.append("t.project_id=?")
-        params.append(int(project))
-    # Scope before LIMIT: private projects must not displace results or leak via page counts.
-    allowed = assistant_brain.reaches(settings["level"], "read")
-    exceptions = [int(pid) for pid, level in settings.get("projects", {}).items()
-                  if assistant_brain.reaches(level, "read") != allowed]
-    if exceptions:
-        slots = ",".join("?" for _ in exceptions)
-        where.append(f"(t.project_id IS NULL OR t.project_id NOT IN ({slots}))" if allowed
-                     else f"t.project_id IN ({slots})")
-        params.extend(exceptions)
-    elif not allowed:
-        raise ValueError("search_chats needs read access")
+    scope, params = assistant_search.scope(settings, project)
+    masks = secret_guard.map_for(uid)
 
     with db.tx() as conn:
         conn.execute("BEGIN")
         page = conn.execute(
             f"""SELECT t.id,t.public_id,t.title,t.project_id,t.updated_at,p.name AS project_name,
-                       EXISTS(SELECT 1 FROM chat_runs r WHERE r.active_parent_thread=t.id) AS running,
+                       (SELECT r.message_id FROM chat_runs r WHERE r.active_parent_thread=t.id AND r.user_id=t.user_id) AS live,
                        q.question, a.ack
                 FROM chat_threads t LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
                 LEFT JOIN chat_questions q ON q.thread_id=t.id AND q.user_id=t.user_id AND q.created_at>=?
                 LEFT JOIN attention_acks a ON a.user_id=t.user_id AND (a.until IS NULL OR a.until>?)
                     AND a.ack=COALESCE(CONCAT('question:', t.id, '@', q.message_id), CONCAT('followup:', t.id, '@', t.updated_at))
-                WHERE {' AND '.join(where)} AND NOT EXISTS (
+                WHERE t.user_id=? AND t.archived=0 AND t.updated_at>=? AND {assistant_search.OWN_PROJECT} AND {scope}
+                AND NOT EXISTS (
                     SELECT 1 FROM attention_acks d WHERE d.user_id=t.user_id AND d.ack=CONCAT('resolved:',t.id,'@',t.revision))
                 ORDER BY t.updated_at DESC,t.id DESC LIMIT ? OFFSET ?""",
             ((datetime.now(timezone.utc) - timedelta(days=chat_questions.STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-             db.now(), *params, _SEARCH_PAGE + 1, offset)).fetchall()
+             db.now(), uid, cutoff, *params, _SEARCH_PAGE + 1, offset)).fetchall()
         rows = page[:_SEARCH_PAGE]
         if not rows:
             return {"scanned": 0, "matches": [], "next_offset": None, "limited": 0}
@@ -206,29 +191,34 @@ def search_chats(uid, settings, args):
         history = chat_threads._messages(raw) if raw and len(raw) <= _SEARCH_BYTES and raw.startswith("[") else []
         if raw and raw.startswith("{") and len(raw) <= _SEARCH_BYTES:
             history = [json.loads(raw)]
-        messages = [m for m in reversed(history) if isinstance(m, dict) and not m.get("auto")
-                    and m.get("role") in ("user", "assistant") and isinstance(m.get("content", ""), str)]
-        name = f"{row['title']} {row['project_name'] or ''}".lower()
+        messages = [{"role": item[0], "content": item[1]} for m in reversed(history)
+                    if (item := assistant_search.project_message(m, "both", masks, row["live"]))]
+        title = assistant_search.safe(masks, row["title"])
+        project_name = assistant_search.safe(masks, row["project_name"])
+        name = f"{title} {project_name}".lower()
         needed = {word for word in words if word not in name}
         found, snippet = chat_threads._scan_messages(messages, words, needed) if words else (set(), "")
         if found != needed:
             continue
-        item = {"chat": row["public_id"], "title": row["title"][:100], "updated_at": row["updated_at"],
-                "running": bool(row["running"])}
+        item = {"chat": row["public_id"], "title": title[:100], "updated_at": row["updated_at"],
+                "running": bool(row["live"])}
         if row["project_id"]:
-            item.update(project=str(row["project_id"]), project_name=row["project_name"])
+            item.update(project=str(row["project_id"]), project_name=project_name)
         if snippet:
             item["match"] = _redact_secrets(snippet)
         if messages:
             last = messages[0]
             text = chat_threads._snippet_text((last.get("content") or "")[-2048:])
             item["latest"] = {"role": last["role"], "text": _redact_secrets(text)[-400:]}
-            if row["ack"] or (not row["question"] and chat_questions.question_of(last)):
-                item["dismissed_or_deferred"] = True
-            elif not item["running"] and last["role"] == "assistant":
-                detail = row["question"] or _evidence(last)
-                if detail:
-                    item["unfinished"] = _redact_secrets(detail)[:200]
+        # Catch-up can surface an open question or todo even in a tool-only
+        # last turn. Never mistake an older answer for current evidence.
+        last = history[-1] if history and isinstance(history[-1], dict) else {}
+        if row["ack"] or (not row["question"] and chat_questions.question_of(last)):
+            item["dismissed_or_deferred"] = True
+        elif not item["running"] and last.get("role") == "assistant" and not last.get("error") and not last.get("stopped"):
+            detail = assistant_search.safe(masks, row["question"] or _evidence(last))
+            if detail:
+                item["unfinished"] = detail[:200]
         matches.append(item)
     return {"scanned": len(rows), "matches": matches, "limited": limited,
             "next_offset": offset + len(rows) if len(page) > len(rows) else None}

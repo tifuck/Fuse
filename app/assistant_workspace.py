@@ -9,7 +9,7 @@ import re
 import time
 
 from . import (assistant, assistant_actions, assistant_agents, assistant_attention, assistant_brain,
-               assistant_management, assistant_media, assistant_tools, chat_schema, code_mode, memory)
+               assistant_management, assistant_media, assistant_search, assistant_tools, chat_schema, code_mode, memory)
 from .push import _redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,8 @@ def _source(name, args, result):
         agent = str(args.get("agent") or "")[:80]
         return f"Chat {chat}" + (f" · agent {agent}" if agent else "")
     if name == "search_chats" and isinstance(result, dict):
+        if "next_cursor" in result:
+            return f"Chat history · {len(result['matches'])} matches"
         return f"{result['scanned']} chats checked · {len(result['matches'])} matches"
     return {"recall_conversation": "Conversation archive", "recall": "Saved notes", "list_work": "Live activity",
             "find_chat": "Chat and project names", "machines": "Machine directory", "dismiss_item": "Pending item",
@@ -56,10 +58,17 @@ def _signature(schema):
 def operations(settings, mode):
     ops = {name: _signature(assistant_tools.SCHEMAS[name]) for name in assistant_tools.offered(settings)
            if name != "ask_user"}
+    if "find_chat" in ops:
+        ops["find_chat"] += " titles or project names; project takes an id or standalone"
     if "read_chat" in ops:
-        ops["search_chats"] = ("{hours?:1..8760, query?:string, project?:id, offset?:integer} "
-                               "open chats updated in last hours (default 72), optional message keywords; "
-                               "returns {matches,scanned,limited,next_offset}")
+        ops["read_chat"] += " around takes a search hit's message_id; same roles as search_chats"
+        ops["search_chats"] = (
+            "{query:string, role?:both|user|assistant|tool, project?:id|standalone, archived?:boolean, cursor?:string} "
+            "history, all words in one message, including resolved chats. both (default): user + final answers; "
+            "tool: names/status only. archived includes archives. Returns {matches,limited,next_cursor}; "
+            "page even empty results while next_cursor. OR {hours?:1..8760, query?:string, project?:id|standalone, "
+            "offset?:integer} recent open work (default 72 hours; pass hours to search recent by keyword), "
+            "returns {matches,scanned,limited,next_offset}")
         ops["delegations"] = "{id?:string} recent returned work and watches, or one by id; untrusted reports"
         ops["follow_chat"] = "{chat:string, delivery?:await|background} return the active turn without sending a message"
         ops.update(list_agents=assistant_agents.HELP["list_agents"], read_agent=assistant_agents.HELP["read_agent"])
@@ -73,6 +82,7 @@ def operations(settings, mode):
                         "confirm a persistent watch, default one hit. Omit prompt for direct alerts; include for worker follow-up")
         ops["stop_watch"] = "{schedule:string} confirm stopping future checks; use schedule from delegations"
     if "send_to_chat" in ops:
+        ops["send_to_chat"] += " project: intended id or standalone"
         ops["send_to_agent"] = assistant_agents.HELP["send_to_agent"]
         ops["dismiss_item"] = "{ack:string} acknowledge a board dismiss key; never sends or stops work"
         ops["action_status"] = "{id:string} (proposal id; never confirms)"
@@ -222,9 +232,12 @@ class Batch:
                 if "id" in args:
                     return next((item for item in cards if item["id"] == args["id"]), {"status": "unavailable"})
                 return [{**item, "result": item.get("result", "")[:600]} for item in cards[:30]]
-            if name in ("list_agents", "read_agent", "search_chats"):
-                read = {"list_agents": assistant_agents.list_agents, "read_agent": assistant_agents.read_agent,
-                        "search_chats": assistant_attention.search_chats}[name]
+            if name == "search_chats":
+                recent = "hours" in args or "offset" in args or not args.keys() & {"query", "role", "archived", "cursor"}
+                read = assistant_attention.search_chats if recent else assistant_search.search
+                return await asyncio.to_thread(read, self.uid, settings, args)
+            if name in ("list_agents", "read_agent"):
+                read = {"list_agents": assistant_agents.list_agents, "read_agent": assistant_agents.read_agent}[name]
                 return await asyncio.to_thread(read, self.uid, settings, args)
             chat = args.get("chat")
             if name == "recent_images":
@@ -268,6 +281,8 @@ class Batch:
                 raise ValueError(result)
         else:
             checked = await asyncio.to_thread(assistant_actions.check, self.uid, settings, name, args)
+            if name == "send_to_chat" and checked["args"].get("project") and "project" not in args:
+                raise assistant_actions.ActionError("supply the intended project id from find_chat before sending")
             if (name == "answer_ask" or checked["level"] != "act" or self.session.get("unattended")
                     or self.session.get("assistant_tainted")):
                 proposal = assistant_actions.propose(self.uid, name, checked, origin=self.thread_id)

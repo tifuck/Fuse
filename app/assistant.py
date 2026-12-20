@@ -318,7 +318,7 @@ def entry(user_id) -> dict:
     return _snapshot(uid, passive=True)
 
 
-def _snapshot(uid: int, *, passive: bool) -> dict:
+def _snapshot(uid: int, *, passive: bool, workspace: bool = False) -> dict:
     now = db.now()
     with db.tx() as conn:
         conn.execute("BEGIN")
@@ -449,7 +449,12 @@ def _snapshot(uid: int, *, passive: bool) -> dict:
                     needs_thread=False) for r in jobs]
     moving = [i for i in moving if i is not None]
     moving.sort(key=lambda i: i["at"], reverse=True)
+    if workspace:
+        # Routine notifications must not displace decisions or jobs on hold.
+        needs.sort(key=lambda i: i["kind"] in ("followup", "unread", "notice"))
     board = {"needs": needs[:BOARD_MAX], "moving": moving[:BOARD_MAX]}
+    if workspace:
+        board["overflow"] = max(0, len(needs) - BOARD_MAX) + max(0, len(moving) - BOARD_MAX)
     if passive:
         for badge in board["needs"] + board["moving"]:
             badge.pop("at")
@@ -476,15 +481,19 @@ def _question(item, row):
     return {**item, "options": chat_questions.options_of(row)} if item and "actions" in item else item
 
 
-def state(user_id) -> dict:
+def state(user_id, *, workspace: bool = False) -> dict:
     """GET /assistant/state: {profile, board, thread: {id: public id}, model}.
     model is the one its turns use (assistant_brain.default_model), '' when none."""
     from . import assistant_brain
 
     pk = ensure_thread(user_id)
-    data = _snapshot(int(user_id), passive=False)
+    data = _snapshot(int(user_id), passive=False, workspace=workspace)
     highlights = assistant_attention.prioritize(data["board"], data["profile"]["settings"])
     for row in data["board"]["needs"]:
         row["important"] = row in highlights["needs"]
-    return {**data, "thread": {"id": chat_threads.public_id_for(pk)},
-            "model": assistant_brain.default_model(user_id)}
+    if workspace:
+        thread = dict(db.fetchone("SELECT public_id AS id, updated_at, unread FROM chat_threads WHERE user_id=? AND id=?",
+                                  (user_id, pk)))
+    else:
+        thread = {"id": chat_threads.public_id_for(pk)}
+    return {**data, "thread": thread, "model": assistant_brain.default_model(user_id)}

@@ -365,18 +365,36 @@ The assistant is a relay and a steward, not a second user.
   temporary workspace. Oversize results must be narrowed, not fetched from
   a process-local handle. Durable conversations, rolling notes, saved memory
   and action receipts use MariaDB, never a connector filesystem.
-- list_work, find_chat, read_chat and recall_conversation reuse the existing
-  implementations. Use recent_images for up to five saved images and
+- Historical search is distinct from recent catch-up: `search_chats` with
+  `query` and without `hours` or `offset` searches message text, including
+  resolved work. `POST /assistant/search` uses this same read-only lookup.
+  `role` defaults to `both` (human requests and final assistant answers);
+  `user`, `assistant` or `tool` restrict it to one speaker. Tool results
+  are names and statuses only. `project` is an ID or `standalone`;
+  `archived: true` includes archived chats. Follow `next_cursor` as `cursor`
+  even across empty pages. A page checks up to 16 chats and two large-chat
+  windows, returning at most 20 hits. `limited` reports unsearchable gaps.
+  Results include the real role, chat and message ID. Use `read_chat` with
+  `around` set to that message ID and a small `last_n` to verify the source.
+  The page attaches only the reference, never the untrusted text, to a
+  new question. This does not authorize sending work to the source chat.
+- Use recent_images for up to five saved images and
   present_images for the selected ids. GET /assistant/media/{chat}/{id}
   checks current ownership and project read reach again. No host reads.
 - `dismiss_item` takes an exact `ack` from a pending item. It needs Suggest
   (review) or Act; rechecks prevent acting on a replaced question. Cleared
-  revisions are excluded from automatic follow-ups, search and recap briefs.
+  revisions are excluded from automatic follow-ups, recent catch-up and recap briefs.
 - `list_agents` returns up to 40 descendants with status and parent links.
   `read_agent` returns the selected agent's bounded visible assignment,
   recent activity and final report, not reasoning or raw tool output. Both
   require Read and trigger review. `send_to_agent` requires Suggest or Act,
   uses the live follow-up queue, rechecks generation and never restarts a child.
+- For `send_to_chat` the workspace requires an independently chosen project
+  ID for a project chat. Resolve the project first and scope `find_chat` to
+  it. The signed preview shows the project, machine alias, working directory
+  and chat. Admission rechecks the objective and binding, including after a
+  queue delay. A steer is bound to a specific active run; a stale steer does
+  not become a new message. Internal starts cannot unarchive a project.
 - send_to_chat, start_chat, stop_run and resume_run can act within reach.
   Transcript and media reads trigger confirmation for the rest of the turn.
   answer_ask requires opt-in and confirmation. Management always requires
@@ -392,8 +410,19 @@ The assistant is a relay and a steward, not a second user.
 ### Return delivery
 
 `start_chat`, `send_to_chat` and `create_project` with an initial objective
-accept `delivery`. `await` (default) returns the answer here and includes a
-bounded excerpt on the next assistant turn. `background` returns the answer
+accept `delivery`. `await` (default) returns the answer here. For an eligible
+approval the page asks for one follow-up model turn with `summarize: true`
+beside the signed proposal. The action ledger records the choice before
+handoff. A worker completion or the maintenance sweep picks up a ready
+report even when the browser is closed. The wake uses a unique command ID,
+yields to user work, respects Stop, rechecks reach and receives only a
+bounded, redacted subject and final report. No tools are offered. An
+automatic marker stays out of the conversation UI. The summary replaces
+the waiting line; Activity keeps the worker's own report. Failure does not
+retry an uncertain model call or dispatch the user's job again.
+
+Older confirmations and direct actions without the summary option keep
+next-turn delivery of a bounded excerpt. `background` returns the answer
 on the card, with a status in context. `detached` (default for steering)
 links to the chat without returning content. `follow_chat` follows an
 existing active root without sending work. None blocks the conversation.
@@ -449,10 +478,18 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 
 ## Page
 
-- /assistant is a streaming conversation with a pinned composer, inline
-  approvals and selected media. Activity opens a drawer with all work and
-  an explicit Refresh brief action. Closing questions from other chats fill
+- /assistant is a compact workspace with a pinned composer, inline approvals
+  and selected media. A stable spinner stands in for streaming narration;
+  only the final answer remains after a turn. The rail groups decisions,
+  failures and live work by project. On narrow screens it folds into Activity.
+  Activity opens the full board, including older work and Refresh brief.
+  Closing questions from other chats fill
   a draft in their original chat; assistant questions reply here.
+- After more than 30 minutes away, the workspace hides older messages using
+  a per-thread display boundary on the device. It never clears a conversation,
+  resets memory or hides an active turn. History reveals the earlier exchange
+  and pages through the archive. Hidden snapshots use `?peek=1` so a return
+  does not mark a hidden answer read. The composer draft stays in this tab.
 - Optional onboarding offers a companion, name and preferences. Settings
   include model, reach with per-project overrides, notifications, quiet hours,
   feature switches and clearing the conversation.
@@ -473,7 +510,7 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   `static/themes/<id>/styles/assistant-page.css` retunes them and adds its
   own touches, never moving a control: Console square, flat hairline boxes
   with bracketed counts; Tail raised boxes with tick marks; Desktop rounded
-  panels. A single avatar moves from the greeting to the top of an active
+  panels. A single avatar moves from the empty composer to the top of an active
   conversation. Clicking, tapping or activating it by keyboard triggers a
   short character reaction without a server request or a new message.
 - From a chat and back: a cross-document view transition

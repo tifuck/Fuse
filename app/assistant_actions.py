@@ -47,18 +47,49 @@ def _quote(text: str) -> str:
     return text if len(text) <= SUMMARY_QUOTE else text[:SUMMARY_QUOTE - 1] + "\u2026"
 
 
-def _target(user_id: int, chat) -> dict:
+def _chat_project(uid, thread, conn=None):
+    if thread["archived"]:
+        raise ActionError("that chat is archived")
+    pid = thread["project_id"]
+    project = assistant_management.project(uid, pid, conn=conn, start=True, include_path=True) if pid is not None else None
+    if (thread["kind"] != ("project" if project else "chat")
+            or thread["host_id"] != (project["host_id"] if project else None)):
+        raise ActionError("chat binding changed or unavailable; find the chat again")
+    return project
+
+
+def _destination(uid, project, chat=""):
+    from . import secret_guard
+    from .push import _redact_secrets
+
+    masks = secret_guard.map_for(uid)
+    if masks.broken:
+        raise ActionError("cannot safely display this destination")
+    project = project or {}
+    fields = {"project": project.get("name"), "host": project.get("alias"), "path": project.get("remote_path"), "chat": chat}
+    return {key: _redact_secrets(secret_guard.mask_text(masks, value or "")) for key, value in fields.items()}
+
+
+def _send_label(destination):
+    label = f"“{destination['chat']}”"
+    if destination["project"]:
+        label += f" in project {destination['project']} on {destination['host']}"
+    return label
+
+
+def _target(user_id: int, chat, *, route=False) -> dict:
     """One of the user's chats by public id; never the assistant's own."""
     if not isinstance(chat, str) or not chat.strip() or len(chat) > 64:
         raise ActionError("chat must be a chat's public id (from list_work or find_chat)")
     row = db.fetchone(
-        """SELECT t.id, t.public_id, t.title, t.project_id, t.kind, t.revision, t.archived FROM chat_threads t
+        """SELECT t.id, t.public_id, t.title, t.project_id, t.host_id, t.kind, t.revision, t.archived FROM chat_threads t
            WHERE t.user_id=? AND t.public_id=?""", (int(user_id), chat.strip()))
     if row is None or row["kind"] == chat_threads.ASSISTANT_KIND:
         raise ActionError(f"no chat {chat.strip()!r}; find it with find_chat or list_work")
     return {"id": int(row["id"]), "public_id": row["public_id"], "title": row["title"] or "New chat",
             "revision": int(row["revision"]), "archived": bool(row["archived"]),
-            "project_id": int(row["project_id"]) if row["project_id"] is not None else None}
+            "project_id": int(row["project_id"]) if row["project_id"] is not None else None,
+            **({"project": _chat_project(user_id, row)} if route else {})}
 
 
 def _text(value) -> str:
@@ -82,7 +113,9 @@ def _target_run(user_id, thread_id, action):
     from . import chat_run_state
 
     root = chat_run_state.thread_root_run(user_id, thread_id, include_request=False)
-    eligible = chat_tx.ACTIVE if action == "stop_run" else ("interrupted", "cancelled")
+    if action == "steer" and root and root.get("stopped_at"):
+        return None
+    eligible = chat_tx.ACTIVE if action in ("stop_run", "steer") else ("interrupted", "cancelled")
     return root["id"] if root and root["status"] in eligible else None
 
 
@@ -150,9 +183,11 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         out = {"text": text}
         _delivery(args, out)
         where, project_id = "chats outside projects", None
-        if project not in (None, ""):
-            row = assistant_management.project(user_id, project, start=True)
-            project_id, where = int(row["id"]), f"project {row['name']} on {row['alias']}"
+        row = (assistant_management.project(user_id, project, start=True, include_path=True)
+               if project not in (None, "") else None)
+        destination = out["destination"] = _destination(user_id, row)
+        if row:
+            project_id, where = int(row["id"]), f"project {destination['project']} on {destination['host']}"
             out.update(project=str(project_id), target=row["target"])
         summary = f"Start a new chat{' in ' + where if project_id else ''}: \u201c{_quote(text)}\u201d"
     elif action == "answer_ask":
@@ -179,7 +214,7 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         what = _quote(row["command"] or row["path"] or row["tool"])
         summary = f"{'Allow once' if decision == 'allow' else 'Deny'}: {what} in {where}"
     else:
-        target = _target(user_id, args.get("chat"))
+        target = _target(user_id, args.get("chat"), route=action in ("send_to_chat", "follow_chat"))
         project_id, where = target["project_id"], f"\u201c{target['title']}\u201d"
         out = {"chat": target["public_id"]}
         if project_id is not None:
@@ -197,12 +232,28 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
             return {"args": out, "level": assistant_brain.level_for(settings, project_id),
                     "summary": f"Return the running turn’s answer from {where} here."}
         if action == "send_to_chat":
+            if "project" in args:
+                intended = args["project"]
+                intended = None if intended in (None, "", "standalone") else assistant_management._id(intended, "project")
+                if intended != project_id:
+                    raise ActionError("chat does not match the intended project; find the chat in the right project")
             _delivery(args, out)
+            destination = _destination(user_id, target["project"], target["title"])
+            where = _send_label(destination)
             if project_id is not None:
-                out["target"] = assistant_management.project(user_id, project_id, start=True)["target"]
+                out["target"] = target["project"]["target"]
+            elif "project" in args:
+                out["project"] = ""
+            # Keep the legacy bare-chat wire shape only when no project was specified or resolved.
+            if "project" in out:
+                out["destination"] = destination
             mode = args.get("mode") or "queue"
             if mode not in MODES:
                 raise ActionError("mode must be queue or steer")
+            if mode == "steer":
+                out["run_id"] = _target_run(user_id, target["id"], "steer")
+                if not out["run_id"]:
+                    raise ActionError("no active turn to steer; use queue for a new turn")
             out.update(text=_text(args.get("text")), mode=mode)
             summary = f"Send to {where}: \u201c{_quote(out['text'])}\u201d"
         else:
@@ -211,6 +262,8 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
             summary = f"Stop the run in {where}" if action == "stop_run" else f"Resume the interrupted run in {where}"
     level = assistant_brain.level_for(settings, project_id)
     if not assistant_brain.reaches(level, "suggest"):
+        if level == "off":
+            where = "this destination"
         raise ActionError(f"the assistant's reach for {where} is {level}; this needs suggest or act")
     return {"args": out, "level": level, "summary": summary if summary.endswith("\u201d") else summary + "."}
 
@@ -227,7 +280,7 @@ async def _owner(user_id: int) -> dict:
 async def _queue(user_id: int, target: dict, body: str, item_id: str) -> str:
     from . import chat_runs
 
-    sent, held = await chat_runs.queue_message(user_id, target["id"], {"id": item_id, "text": body})
+    sent, held = await chat_runs.queue_message(user_id, target["id"], {"id": item_id, "text": body, "_assistant": True})
     if sent:
         return f"Sent to {target['title']} [{target['public_id']}]; its turn started."
     if held:
@@ -240,8 +293,11 @@ def _recheck(uid, action, args, confirmed=True):
     current = check(uid, settings, action, args)
     if not confirmed and current["level"] != "act":
         raise ActionError("this action requires confirmation")
+    if action in ("start_chat", "send_to_chat") and "destination" not in args:
+        # Older cards still bind the public id and project endpoint, but have no display fields.
+        current["args"].pop("destination", None)
     if current["args"] != args:
-        if action in ("stop_run", "resume_run"):
+        if action in ("stop_run", "resume_run") or args.get("mode") == "steer":
             raise ActionError("the run changed; ask again")
         raise ActionError("the target changed; ask again")
     return settings
@@ -251,6 +307,9 @@ async def execute(user_id: int, action: str, args: dict, *, proposal_id: str = "
     """Model-facing execution never authorizes management operations."""
     if action in (*assistant_management.ACTIONS, "watch", "stop_watch"):
         raise ActionError("this action requires confirmation")
+    if action == "send_to_chat" and not proposal_id:
+        # Legacy direct calls need the same durable queue binding as workspace calls.
+        proposal_id = uuid4().hex
     if not proposal_id:
         return await _execute(user_id, action, args, proposal_id="")
     if not await asyncio.to_thread(_claim, user_id, proposal_id, action=action, args=args):
@@ -268,7 +327,6 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
     from . import chat_queue, chat_recovery, chat_run_state, chat_runs, chats, permissions
 
     uid = int(user_id)
-    # A retry, even across a steer-to-queue fallback, is the same turn.
     item_id = "as-" + (proposal_id or uuid4().hex)
     turn_id = chat_queue.command_id(item_id)
     try:
@@ -313,17 +371,15 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
         if action == "send_to_chat":
             await asyncio.to_thread(_recheck, uid, action, args, confirmed)
             target = await asyncio.to_thread(_target, uid, args["chat"])
+            if "destination" in args:
+                target["title"] = _send_label(args["destination"])
             name = (await asyncio.to_thread(assistant.profile, uid))["name"]
             body = origin_line(name) + "\n" + args["text"]
             if args.get("mode") == "steer":
-                try:
-                    result = await asyncio.to_thread(chat_run_state.steer_turn, uid, target["id"], body, turn_id)
-                except chats.ChatValidationError as exc:
-                    if exc.status_code != 409:
-                        raise
-                    return await _queue(uid, target, body, item_id)
+                result = await asyncio.to_thread(chat_run_state.steer_turn, uid, target["id"], body, turn_id,
+                                                 expected_run_id=args["run_id"])
                 active = result["thread"].get("run")
-                if active and active["status"] == "queued":
+                if active and active["id"] == args["run_id"] and active["status"] == "queued":
                     await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), active)
                 return f"Delivered into the running turn of {target['title']} [{target['public_id']}]."
             return await _queue(uid, target, body, item_id)
@@ -342,7 +398,7 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
             kind = {"kind": "project", "host_id": project["host_id"], "project_id": project["id"]} if project else {}
             view = await asyncio.to_thread(chat_threads.create_thread, uid, model=model,
                                            command_id=item_id + ":create", bypass_permissions=False,
-                                           auto_permissions=False, **kind)
+                                           auto_permissions=False, internal=True, **kind)
             if (view["revision"] or view["archived"] or view["bypass_permissions"] or view["auto_permissions"]
                     or view["project_id"] != kind.get("project_id") or view["host_id"] != kind.get("host_id")):
                 raise ActionError("the new chat changed; ask again")
@@ -350,7 +406,8 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
             pk = await asyncio.to_thread(chat_threads.resolve_thread_pk, uid, view["id"])
             name = (await asyncio.to_thread(assistant.profile, uid))["name"]
             result = await asyncio.to_thread(chat_run_state.start_turn, uid, pk, origin_line(name) + "\n" + args["text"],
-                                             view["revision"], turn_id, auto_title=True)
+                                             view["revision"], turn_id, auto_title=True,
+                                             assistant_start=_binding(view["id"], args))
             if result.get("run"):
                 await chat_runs.start(chat_runs.internal_request(uid), await _owner(uid), result["run"])
                 chat_titles.notify(pk)
@@ -419,7 +476,11 @@ def propose(user_id: int, action: str, checked: dict, *, origin=None) -> dict:
             "sig": sign(user_id, ident, action, checked["args"], exp, origin)}
 
 
-def _claim(user_id: int, ident: str, result=None, *, action=None, args=None) -> bool:
+def _binding(chat, args):
+    return {"chat": chat, "objective": hashlib.sha256(args["text"].encode()).hexdigest(), "target": args.get("target")}
+
+
+def _claim(user_id: int, ident: str, result=None, *, action=None, args=None, summarize=False, origin=None) -> bool:
     """Dismiss and Confirm compete for the same unique receipt."""
     from . import chats, secret_guard
     from .push import _redact_secrets
@@ -428,15 +489,17 @@ def _claim(user_id: int, ident: str, result=None, *, action=None, args=None) -> 
         # Write the return address before dispatch: even a very fast child or
         # a lost start acknowledgement must resolve to this exact request.
         profile = db.fetchone("SELECT thread_id FROM assistant_profiles WHERE user_id=?", (user_id,))
-        if profile and profile["thread_id"]:
+        if origin is not None and (not profile or profile["thread_id"] != origin):
+            raise ActionError("the assistant conversation changed; ask again")
+        if profile and (profile["thread_id"] or action == "send_to_chat"):
             title = args.get("text") or "Follow chat"
             title = _redact_secrets(secret_guard.mask_text(secret_guard.map_for(user_id), title))
             mode = args.get("delivery", "detached" if args.get("mode") == "steer" else "await")
             delegation = {"assistant_thread": profile["thread_id"], "title": _quote(title), "delivery": mode, "at": db.now()}
+            if summarize and mode == "await":
+                delegation["summarize"] = True
             if action == "send_to_chat":
-                delegation["chat"] = args["chat"]
-                delegation["objective"] = hashlib.sha256(args["text"].encode()).hexdigest()
-                delegation["target"] = args.get("target")
+                delegation.update(_binding(args["chat"], args))
             if action == "follow_chat":
                 delegation["run_id"] = args["run_id"]
             result = {"pending": True, "delegation": delegation}
@@ -513,35 +576,65 @@ def _unclaim(user_id: int, ident: str) -> None:
         conn.execute("DELETE FROM chat_commands WHERE user_id=? AND command_id=?", (user_id, _LEDGER + ident))
 
 
+def admit_handoff(conn, uid, thread, item, text, *, first=None):
+    """Check the locked chat against the original handoff, not a fresh choice of destination."""
+    receipt = conn.execute("SELECT JSON_QUERY(result,'$.delegation') AS meta FROM chat_commands "
+                           "WHERE user_id=? AND command_id=?" + db.for_update(conn),
+                           (uid, _LEDGER + item.removeprefix("as-"))).fetchone()
+    meta = json.loads(receipt["meta"]) if receipt and receipt["meta"] else {}
+    profile = assistant._row(conn, uid, lock=True)
+    if (not profile or (meta and meta.get("assistant_thread") != profile["thread_id"])
+            or (profile["thread_id"] and not assistant._own_thread(conn, uid, profile["thread_id"]))):
+        raise ActionError("the assistant conversation changed; ask again")
+    if first is not None and (thread["revision"] or thread["bypass_permissions"] or thread["auto_permissions"]):
+        raise ActionError("the new chat changed; ask again")
+    project = _chat_project(uid, thread, conn)
+    level = assistant_brain.level_for(assistant._settings(profile["settings"]), thread["project_id"])
+    # Confirmed cards have ap_ ids. Unconfirmed workspace actions still need Act at admission.
+    need = "suggest" if item.startswith("as-ap_") else "act"
+    binding = first if first is not None else meta
+    header, _, objective = text.partition("\n")
+    if (not assistant_brain.reaches(level, need) or thread["public_id"] != binding.get("chat")
+            or (project["target"] if project else None) != binding.get("target")
+            or header != origin_line(profile["name"]) or not objective
+            or hashlib.sha256(objective.encode()).hexdigest() != binding.get("objective")):
+        raise ActionError("Handoff or access changed. Review the chat instead.")
+    return project
+
+
+def admit_queued(conn, uid, thread, item, body):
+    text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str) or body != {"text": text, "attachments": [], "model": None, "tools": None,
+                                            "context": None, "reasoning_effort": None}:
+        raise ActionError("Queued message changed. Review the chat instead.")
+    admit_handoff(conn, uid, thread, item, text)
+
+
 def release_held(uid: int, ident: str) -> int:
     """Unhold only the original server-side handoff. Never recreate a missing queue row."""
     from . import chat_queue
 
     item = "as-" + ident
     with chat_tx.transaction() as conn:
-        row = conn.execute(
-            """SELECT q.thread_id,q.body,t.project_id,t.public_id,a.settings,JSON_QUERY(c.result,'$.delegation') AS meta
-               FROM chat_commands c JOIN assistant_profiles a ON a.user_id=c.user_id
-               JOIN chat_queue q ON q.user_id=c.user_id AND q.id=? AND q.held=1
-               JOIN chat_threads t ON t.id=q.thread_id AND t.user_id=q.user_id AND t.archived=0
-               WHERE c.user_id=? AND c.command_id=? AND JSON_VALUE(c.result,'$.delegation.assistant_thread')=a.thread_id
-               AND JSON_VALUE(c.result,'$.delegation.chat')=t.public_id
-               AND NOT EXISTS (SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?)""" + db.for_update(conn),
-            (item, uid, _LEDGER + ident, uid, chat_queue.command_id(item))).fetchone()
-        if not row:
+        # Match turn admission's lock order: thread, queue, then the claim and profile.
+        thread = conn.execute(
+            """SELECT id,project_id,public_id,host_id,kind,archived FROM chat_threads
+               WHERE user_id=? AND public_id=(
+                   SELECT JSON_VALUE(c.result,'$.delegation.chat') FROM chat_commands c
+                   JOIN assistant_profiles a ON a.user_id=c.user_id
+                   WHERE c.user_id=? AND c.command_id=?
+                   AND JSON_VALUE(c.result,'$.delegation.assistant_thread')=a.thread_id)""" + db.for_update(conn),
+            (uid, uid, _LEDGER + ident)).fetchone()
+        row = thread and conn.execute("SELECT body FROM chat_queue WHERE thread_id=? AND user_id=? AND id=? AND held=1"
+                                      + db.for_update(conn), (thread["id"], uid, item)).fetchone()
+        if not row or conn.execute("SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?" + db.for_update(conn),
+                                   (uid, chat_queue.command_id(item))).fetchone():
             raise ActionError("This handoff is no longer on hold.")
-        body, meta = json.loads(row["body"]), json.loads(row["meta"])
-        pid = row["project_id"]
-        level = assistant_brain.level_for(assistant._settings(row["settings"]), pid)
-        target = assistant_management.project(uid, pid, conn=conn, start=True)["target"] if pid else None
-        objective = body.pop("text").partition("\n")[2]
-        if (not assistant_brain.reaches(level, "suggest") or meta.get("target") != target or any(body.values())
-                or hashlib.sha256(objective.encode()).hexdigest() != meta.get("objective")):
-            raise ActionError("Handoff or access changed. Review the chat instead.")
+        admit_queued(conn, uid, thread, item, json.loads(row["body"]))
         conn.execute("UPDATE chat_queue SET held=0, updated_at=? WHERE thread_id=? AND user_id=? AND id=?",
-                     (db.now(), row["thread_id"], uid, item))
+                     (db.now(), thread["id"], uid, item))
         chat_tx._board_changed(uid)
-        return row["thread_id"]
+        return thread["id"]
 
 
 def _verified(uid, raw):
@@ -584,15 +677,17 @@ async def confirm(user_id, raw) -> tuple[int, dict]:
     if card["exp"] < time.time():
         return 200, {"ok": False, "error": "this proposal expired; ask again"}
     ident, action, args = card["id"], card["action"], card["args"]
+    summarize = raw.get("proposal") is card and raw.get("summarize") is True
     try:
         await asyncio.to_thread(_recheck, uid, action, args)
+        if not await asyncio.to_thread(_claim, uid, ident, action=action, args=args, summarize=summarize,
+                                       origin=card.get("origin")):
+            return 200, {"ok": False, "error": "already done"}
     except ActionError as exc:
         if await asyncio.to_thread(db.fetchone, "SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
                                    (uid, _LEDGER + ident)):
             return 200, {"ok": False, "error": "already done"}
         return 200, {"ok": False, "error": str(exc)}
-    if not await asyncio.to_thread(_claim, uid, ident, action=action, args=args):
-        return 200, {"ok": False, "error": "already done"}
     try:
         text = await _execute(uid, action, args, proposal_id=ident, confirmed=True)
     except ActionError as exc:
