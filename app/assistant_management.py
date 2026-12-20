@@ -131,7 +131,7 @@ def check(uid, settings, action, args):
         with db.tx() as conn:
             machine = _machine(conn, uid, args.get("machine"))
             out = {"machine": machine["id"], "target": _stamp(machine)}
-            where = f"{machine['alias']} [{machine['id']}]"
+            where = machine["alias"]
             if action == "create_project":
                 out.update(name=hosts._text(args.get("name"), "name", 80), path=_path(args.get("path")))
                 summary = f"Create project “{out['name']}” on {where} at {out['path']}"
@@ -148,7 +148,7 @@ def check(uid, settings, action, args):
         row = project(uid, args.get("project"))
         pid = row["id"]
         out = {"project": str(pid), "target": row["target"]}
-        where = f"project “{row['name']}” [{pid}] on {row['alias']}"
+        where = f"project “{row['name']}” on {row['alias']}"
         if action == "rename_project":
             out["name"] = hosts._text(args.get("name"), "name", 80)
             summary = f"Rename {where} to “{out['name']}”"
@@ -161,7 +161,7 @@ def check(uid, settings, action, args):
         row = _target(uid, args.get("chat"))
         pid = row["project_id"]
         out = {"chat": row["public_id"], "revision": row["revision"], "target": _stamp(row)}
-        where = f"chat “{row['title']}” [{row['public_id']}]"
+        where = f"chat “{row['title']}”"
         if action == "rename_chat":
             out["title"] = hosts._text(args.get("title"), "title", chat_threads.TITLE_MAX)
             summary = f"Rename {where} to “{out['title']}”"

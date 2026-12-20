@@ -18,13 +18,14 @@ import logging
 import time
 from uuid import uuid4
 
-from . import assistant, assistant_brain, assistant_management, chat_threads, chat_tx, db, hosts
+from . import assistant, assistant_brain, assistant_decisions, assistant_management, chat_threads, chat_tx, db, hosts
 from .assistant_management import ActionError
 from .config import settings as app_settings
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask", *assistant_management.ACTIONS)
+ACTIONS = ("send_to_chat", "start_chat", "stop_run", "resume_run", "answer_ask", "dismiss_item", "send_to_agent",
+           *assistant_management.ACTIONS)
 MODES = ("queue", "steer")
 DECISIONS = ("allow", "deny")
 TEXT_MAX = 8000
@@ -93,6 +94,12 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         raise ActionError("unknown action")
     if not isinstance(args, dict):
         raise ActionError("args must be an object")
+    if action == "dismiss_item":
+        return assistant_decisions.check(user_id, settings, args)
+    if action == "send_to_agent":
+        from . import assistant_agents
+
+        return assistant_agents.check_send(user_id, settings, args)
     if action in assistant_management.ACTIONS:
         try:
             return assistant_management.check(user_id, settings, action, args)
@@ -212,6 +219,14 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
     item_id = "as-" + (proposal_id or uuid4().hex)
     turn_id = chat_queue.command_id(item_id)
     try:
+        if action in ("dismiss_item", "send_to_agent"):
+            await asyncio.to_thread(_recheck, uid, action, args, confirmed)
+            if action == "dismiss_item":
+                await asyncio.to_thread(assistant.acknowledge, uid, args["ack"])
+                return "Dismissed. No message was sent."
+            from . import assistant_agents
+
+            return await assistant_agents.send(uid, args, item_id)
         if action in assistant_management.ACTIONS:
             settings = await asyncio.to_thread(_recheck, uid, action, args)
             if action == "create_project" and "text" in args and not await asyncio.to_thread(assistant_brain.default_model, uid):
@@ -344,6 +359,10 @@ def _claim(user_id: int, ident: str, result=None) -> bool:
             if previous is not None:
                 return False
             chat_tx.remember(conn, user_id, _LEDGER + ident, fingerprint, result or {"pending": True})
+            if result and result.get("state") == "dismissed":
+                # Longer-lived than the replay ledger: never repaint a declined card after pruning.
+                assistant_decisions._save(conn, user_id, "declined:" + ident)
+                assistant_decisions.changed(conn, user_id, ident)
     except chats.ChatValidationError:
         return False  # the same proposal is being confirmed right now
     return True
@@ -411,8 +430,10 @@ def dismiss(uid: int, proposal) -> dict:
         return {"ok": False, "error": "invalid proposal"}
     if card["exp"] < time.time():
         return {"ok": False, "error": "this proposal expired; ask again"}
+    profile = db.fetchone("SELECT thread_id FROM assistant_profiles WHERE user_id=?", (uid,))
     result = {"state": "dismissed", "text": "Dismissed."}
-    if not _claim(int(uid), card["id"], result):
+    record = {**result, "action": card["action"], "assistant_thread": profile["thread_id"] if profile else None}
+    if not _claim(int(uid), card["id"], record):
         return {"ok": False, "error": "already done"}
     return {"ok": True, **result}
 

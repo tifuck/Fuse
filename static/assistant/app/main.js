@@ -26,7 +26,8 @@ const backLabel = fromChat ? "Back to chat" : "Chats";
 const app = {
   model: S.initialModel(config),
   brief: {},
-  settled: {},
+  settled: null,
+  debug: false,
   older: [],
   more: true,
   flash: null,
@@ -100,7 +101,9 @@ function hidden(key) {
 }
 
 function lists() {
-  const needs = [...S.threadNeeds(messages(), app.settled), ...S.visibleNeeds(app.model.board.needs)]
+  const own = app.settled ? S.threadNeeds(messages(), app.settled) : [];
+  const sourceAcks = new Set(own.map((i) => i.ack).filter(Boolean));
+  const needs = [...own, ...S.visibleNeeds(app.model.board.needs, app.settled).filter((i) => !sourceAcks.has(i.ack))]
     .filter((i) => !hidden(S.itemKey(i)));
   const moving = (app.model.board.moving || []).filter((i) => !hidden(S.itemKey(i)));
   return { needs, moving };
@@ -188,7 +191,7 @@ const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 let shown = 40;
 function paintThread() {
   const all = messages();
-  const pending = S.pendingQuestion(all);
+  const pending = S.pendingQuestion(all, app.settled);
   const visible = [...app.older, ...all.slice(-shown)].filter((m) => !m.auto && (m.role === "assistant" || S.isUserTurn(m)));
   let lastDay = "";
   const keep = new Set();
@@ -208,12 +211,16 @@ function paintThread() {
     const { node } = row;
     const active = app.model.thread?.run?.message_id === id;
     const question = pending?.messageId === id ? pending.id : null;
-    if (row.message !== m || row.active || active || row.question !== question || row.settled !== app.settled) {
+    if (row.message !== m || row.active || active || row.question !== question || row.settled !== app.settled || row.debug !== app.debug) {
       row.items = new Map();
-      const html = messageBody(m, { pending, settled: app.settled, items: row.items });
-      if (setHtml(node, html)) wire(node);
+      const html = messageBody(m, { pending, settled: app.settled, items: row.items, debug: app.debug });
+      const expanded = app.debug && node.querySelector(".as-debug[open]");
+      if (setHtml(node, html)) {
+        wire(node);
+        if (expanded) node.querySelector(".as-debug")?.setAttribute("open", "");
+      }
       node.hidden = !html;
-      Object.assign(row, { message: m, active, question, settled: app.settled });
+      Object.assign(row, { message: m, active, question, settled: app.settled, debug: app.debug });
     }
     for (const [key, value] of row.items) app.items.set(key, value);
     if (!node.hidden && m.created_at) {
@@ -232,7 +239,7 @@ function paintThread() {
     row.node.remove();
     rows.delete(id);
   }
-  const welcome = app.model.thread && !running() && !el.log.querySelector("article:not([hidden])");
+  const welcome = app.model.thread && app.settled && !running() && !el.log.querySelector("article:not([hidden])");
   const host = welcome ? el.welcome : el.who;
   if (el.avatar.parentElement !== host) {
     el.welcome.hidden = !welcome;
@@ -303,7 +310,7 @@ function paintNow() {
   el.brief.hidden = !app.model.profile.settings?.features?.brief;
   el.brief.disabled = Boolean(b.pending);
   el.since.textContent = b.pending ? "Writing brief…" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : "Live from your chats";
-  setHtml(el.written, !el.brief.hidden && b.text ? renderMarkdown(b.text) : "");
+  setHtml(el.written, !el.brief.hidden && !b.pending && b.text ? renderMarkdown(b.text) : "");
   const panels = S.boardPanels([...urgent, ...routine], moving);
   setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
   if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
@@ -417,6 +424,11 @@ function scheduleBoard(ms = 1200) {
 }
 
 let briefEpoch = 0;
+function clearBrief() {
+  briefEpoch += 1;
+  app.brief = {};
+}
+
 async function loadBrief() {
   if (app.brief.pending) return;
   const epoch = ++briefEpoch;
@@ -451,21 +463,30 @@ function markSeen() {
 }
 
 async function handleEvents(events) {
+  let refresh = false;
   for (const event of events) {
     const p = event.payload || {};
     if ((event.type === "assistant.updated" && p.profile) || (event.type === "assistant.board" && p.board)) boardEpoch += 1;
-    if ((event.type === "assistant.board" && p.invalidated) || event.type === "assistant.updated") scheduleBoard(250);
+    if ((event.type === "assistant.board" && p.invalidated) || event.type === "assistant.dismissed") {
+      boardEpoch += 1;
+      if (event.type === "assistant.dismissed") {
+        clearBrief();
+        if (p.ack) app.settled = { ...app.settled, [p.ack]: { state: "dismissed" } };
+      }
+      refresh = true;
+    } else if (event.type === "assistant.updated") scheduleBoard(250);
     const out = S.reduce(app.model, event);
     app.model = out.model;
     for (const fx of out.effects) {
       if (fx === "thread") loadThread();
-      else if (fx === "brief") {
+      else if (fx === "brief" && app.brief.pending) {
         briefEpoch += 1;
         app.brief = { ...app.brief, text: p.text ?? null, fingerprint: p.fingerprint, generated_at: new Date().toISOString(), pending: false };
         markSeen();
       } else if (fx.startsWith("flash:")) flash(fx.slice(6));
     }
   }
+  if (refresh) scheduleBoard(250);
   paint();
 }
 
@@ -639,6 +660,14 @@ async function act(action, key, btn) {
   try {
     await api(req.url, { method: "POST", body: req.body });
     buzz(14);
+    if (action === "dismiss") {
+      clearBrief();
+      paint();
+      if (item.own) {
+        app.settled = { ...app.settled, [item.ack]: { state: "dismissed" } };
+        return;
+      }
+    }
     toast(S.ACTION_DONE[action] + ": " + S.clip(S.itemTitle(item), 32));
     if (action === "resume") flash("working", 1600);
     collapse(key);
@@ -681,7 +710,7 @@ async function loadReceipts() {
     app.settled = { ...app.settled, ...receipts };
     paint();
   } catch (error) {
-    toast("Could not load action results: " + error.message);
+    toast("Could not load action results: " + error.message, { label: "Retry", run: loadReceipts });
   }
 }
 
@@ -695,7 +724,12 @@ async function resolveProposal(p, confirm) {
   try {
     const res = await api(confirm ? "/assistant/actions" : "/assistant/receipts", { method: "POST", body: { proposal: p } });
     if (res?.ok === false && res.error !== "already done") throw new Error(res.error || "That did not work.");
-    const done = confirm || res?.error === "already done";
+    if (res?.error === "already done") {
+      settle("failed", "Already handled. Refreshing the result…");
+      return loadReceipts();
+    }
+    const done = confirm;
+    if (!done || p.action === "dismiss_item") clearBrief();
     settle(done ? "done" : "dismissed", res?.result_text || (done ? "Done" : "Dismissed"));
     buzz(14);
     if (done) flash("done");
@@ -762,6 +796,11 @@ const ctx = {
   models: config.models || [],
   projects: config.projects || [],
   model: () => turnModel,
+  debug: () => app.debug,
+  setDebug(enabled) {
+    app.debug = enabled;
+    paint();
+  },
   setModel(id) {
     boardEpoch += 1;
     turnModel = id || "";

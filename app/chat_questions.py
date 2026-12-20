@@ -83,7 +83,7 @@ def open_rows(conn, user_id: int) -> list:
     """The board's questions: open chats only, newer than STALE_DAYS."""
     since = (datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return conn.execute(
-        """SELECT q.thread_id, q.question, q.options, q.created_at FROM chat_questions q
+        """SELECT q.thread_id, q.message_id, q.question, q.options, q.created_at FROM chat_questions q
            JOIN chat_threads t ON t.id=q.thread_id AND t.archived=0
            WHERE q.user_id=? AND q.created_at>=? ORDER BY q.created_at DESC LIMIT 50""", (user_id, since)).fetchall()
 

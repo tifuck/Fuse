@@ -408,6 +408,10 @@ async def run_tools(
             emit({"event": "tool", **job.trace})
             return
         running = _running_event(job)
+        if session.get("assistant") and job.name == "run_code":
+            from .. import assistant_workspace
+
+            running = await asyncio.to_thread(assistant_workspace.safe_trace, user_id, running)
         emit(running)
         if job.name == "run_code":
             # Kept on the row whether the run finishes, stops or fails.
@@ -497,11 +501,10 @@ async def run_tools(
                                    "hint": "Use one run_code with await workspace(name, args), or ask_user alone."})
                 trace = {"name": job.name, "status": "error", "kind": "not_in_mode", "error": text}
             elif session.get("assistant") and job.name == "run_code":
-                from .. import assistant_workspace
-
                 text, trace = await assistant_workspace.run(arguments, user_id=user_id, thread_id=thread_id,
                                                            session=session, stats=stats)
                 job.workspace_images = trace.pop("workspace_images", [])
+                trace = await asyncio.to_thread(assistant_workspace.safe_trace, user_id, trace)
             elif job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
                 # The chat switched code mode off: the schema is gone, but a model may still call it.
                 text = "run_code is off in this chat: call the tools directly."

@@ -5,7 +5,7 @@ import { render, catalog, normalize } from "../avatar/render.js";
 import { ASSISTANT_LABEL } from "../label.js";
 import { FEATURES, INVOLVEMENTS, LEVELS } from "./state.js";
 import { mountPicker } from "./picker.js";
-import { featuresField, involvementField, levelField, quietField, readSettings } from "./forms.js";
+import { featuresField, involvementField, levelField, quietField, readSettings, toggle } from "./forms.js";
 import { esc } from "./md.js";
 import { ICONS } from "./cards.js";
 
@@ -188,7 +188,8 @@ export function openSheet(ctx, start = "root") {
     model: () => '<p class="as-lede">The model ' + esc(p().name) + " thinks and writes its brief with.</p>" + modelField(ctx.models, ctx.model()),
     reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level) + projectFields(ctx.projects, p().settings.projects),
     involve: () => '<p class="as-lede">When ' + esc(p().name) + " brings things to you.</p>" + involvementField(p().settings.involvement) + quietField(p().settings.quiet),
-    features: () => featuresField(p().settings.features),
+    features: () => featuresField(p().settings.features) +
+      toggle("debug", "Debug", "Show code, sources and errors in this tab until reload.", ctx.debug()),
     start: () => '<p class="as-lede">Where the Fuse app opens when you launch it.</p>' + openOnField(p().name, p().settings.open_on || "assistant"),
   };
   const TITLES = { root: "Settings", look: "Name and look", model: "Model", reach: "Reach", involve: "Involvement", features: "Features", start: "Open Fuse on" };
@@ -247,6 +248,7 @@ export function openSheet(ctx, start = "root") {
     nameTimer = setTimeout(flushName, 600);
   });
   page.addEventListener("change", (e) => {
+    if (e.target.name === "debug") return ctx.setDebug(e.target.checked);
     if (e.target.matches("[data-project]")) {
       const fields = [...page.querySelectorAll("[data-project]")];
       const projects = Object.fromEntries(fields.filter((s) => s.value).map((s) => [s.dataset.project, s.value]));

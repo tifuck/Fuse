@@ -807,6 +807,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # A resumed leg keeps the taint its run recorded (assistant_tools), even when a mid-turn compaction
         # folded the read_chat call out of the transcript.
         **({"assistant": True, "assistant_tainted": assistant_ctx["tainted"] or bool(agent.get("assistant_tainted")),
+            "dismiss_only": assistant_brain.dismissal_request(_latest_user_text(messages)),
             "workspace_results": list(agent.get("workspace_results") or [])[-8:]}
            if assistant_ctx else {}),
         "allow_skill_author": bool(

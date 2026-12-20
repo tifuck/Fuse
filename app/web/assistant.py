@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, chat_questions, db, speech
+from .. import assistant, assistant_actions, assistant_avatar, assistant_brain, assistant_decisions, db, speech
 from ..security import ensure_csrf
 from .deps import _chat_auth, _json_object, render, require_user
 from .models import _models_page_families
@@ -96,6 +96,7 @@ async def receipts(request: Request):
     if err:
         return err
     rows = await asyncio.to_thread(assistant_actions.receipts, user["id"])
+    rows.update(await asyncio.to_thread(assistant_decisions.own_receipts, user["id"]))
     return JSONResponse({"receipts": rows}, headers=_NO_STORE)
 
 
@@ -158,7 +159,7 @@ async def assistant_question_dismiss(request: Request, public_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
-    if not await asyncio.to_thread(chat_questions.dismiss, user["id"], public_id):
+    if not await asyncio.to_thread(assistant_decisions.dismiss_question, user["id"], public_id):
         raise HTTPException(404, "No open question in that chat")
     return JSONResponse({"ok": True}, headers=_NO_STORE)
 

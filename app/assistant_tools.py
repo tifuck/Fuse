@@ -85,8 +85,8 @@ SCHEMAS = {
     "ask_user": _schema(
         "ask_user",
         "Ask the user a question with one-tap answers, shown as a card in this thread. One or two sentences and "
-        "2 to 4 options of at most 5 words each. It returns at once; the user's tap arrives as their next message, which you then "
-        "relay to the chat verbatim.",
+        "2 to 4 options of at most 5 words each. A tap arrives as a new message. Dismissal is not a reply: "
+        "never relay it or ask again.",
         {"question": {"type": "string", "maxLength": QUESTION_MAX},
          "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string", "maxLength": OPTION_MAX}},
          "chat": {"type": "string", "description": "The public id of the chat the question is about, if any."}},
@@ -201,7 +201,12 @@ async def run_tool(name: str, args: dict, *, user_id: int, session: dict) -> tup
         return _error(name, f"{name} is not available: the user set your reach to {level}.", "disabled")
     try:
         if name == "list_work":
+            from . import assistant_decisions
+
             board = await asyncio.to_thread(assistant_brain.visible_board, user_id, settings)
+            previous = await asyncio.to_thread(assistant_decisions.previous_item, user_id)
+            if previous:
+                board["needs"].append(previous)
             return _done(name, assistant_brain.full_list(board),
                          f"{len(board['needs'])} waiting, {len(board['moving'])} moving")
         if name == "find_chat":
@@ -270,6 +275,10 @@ def _ask_user(user_id: int, settings: dict, args: dict) -> tuple[str, dict]:
             # Worded as a missing chat: a reach below see must not confirm that it exists.
             return _error("ask_user", f"no chat {target['public_id']!r}; find it with find_chat or list_work")
         card["chat"] = target["public_id"]
+        pending = db.fetchone("SELECT message_id FROM chat_questions WHERE user_id=? AND thread_id=?",
+                              (user_id, target["id"]))
+        if pending:
+            card["source_ack"] = f"question:{target['id']}@{pending['message_id']}"
     return _done("ask_user", "Shown to the user as a card with one-tap answers. Their answer arrives as their next "
                              "message; end this reply now.", question, output=json.dumps(card, ensure_ascii=False))
 

@@ -174,15 +174,15 @@ def take_child_results(parent_run_id: str) -> list[str]:
     return out
 
 
-def queue_followup(run_id: str, text: str, *, from_user: bool = False) -> bool:
+def queue_followup(run_id: str, text: str, *, from_user: bool = False, expected=None) -> bool:
     """Queue a parent follow-up onto a live child (Grok send_subagent_message).
     from_user: the user typed it into the child's view (USER_TAG framing)."""
     if not run_id or not isinstance(text, str) or not text.strip() or len(text) > chat_schema.CONTENT_MAX:
         return False
     with chat_tx.transaction() as conn:
         row = conn.execute(
-            "SELECT id,user_id,thread_id,status,cancel_requested,request FROM chat_runs WHERE id=?",
-            (run_id,),
+            "SELECT id,user_id,thread_id,status,cancel_requested,request,parent_run_id,root_run_id "
+            "FROM chat_runs WHERE id=?" + db.for_update(conn), (run_id,),
         ).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return False
@@ -194,6 +194,11 @@ def queue_followup(run_id: str, text: str, *, from_user: bool = False) -> bool:
         if req is None:
             return False
         agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
+        if expected is not None:
+            # A stopped child can resume under the same id between review and enqueue.
+            actual = (row["user_id"], row["thread_id"], row["parent_run_id"], row["root_run_id"], agent.get("delivery_generation"))
+            if actual != expected:
+                return False
         pending = agent.get("pending_followups")
         if not isinstance(pending, list):
             pending = []
