@@ -17,6 +17,7 @@ from .chat_run_state import (
     USER_RESUME_NOTICE,
     USER_STOP_TOOL_NOTICE,
     _append_notice,
+    _apply_parent_stop,
     _provider_messages,
     _root_admission_lock,
     finish_run,
@@ -160,6 +161,8 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
             request = chat_snapshots.request(row)
         except (json.JSONDecodeError, TypeError, ValueError):
             request = {}
+        if child and isinstance(request, dict):
+            _apply_parent_stop(request, stored)
         if not child and isinstance(request, dict):
             request.pop("messages", None)
         try:
@@ -473,6 +476,8 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         ]
     message["stopped"] = False
     message.pop("error", None)
+    if (message.get("notice") or "").startswith(chat_views.PARENT_STOP):
+        message["notice"] = message["notice"].partition("\n")[2]
     message["segments"].append({
         "type": "marker", "kind": "resume",
         "text": USER_RESUME_NOTICE if by_user else RESUME_NOTICE,

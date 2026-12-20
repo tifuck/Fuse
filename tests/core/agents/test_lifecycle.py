@@ -49,8 +49,48 @@ def test_killing_a_running_child_interrupts_only_that_child(fresh_db):
         run, child_id = run_async(body())
 
     assert chat_store.get_run(uid, run["id"])["status"] == "completed"
-    assert chat_store.get_run(uid, child_id)["status"] == "cancelled"
+    stopped = chat_store.get_run(uid, child_id)
+    assert stopped["status"] == "cancelled"
+    assert stopped["message"]["notice"] == "Stopped by the parent agent."
     assert chat_store.get_run(uid, run["id"])["message"]["tools"][0]["status"] == "interrupted"
+
+
+def test_parent_stop_survives_checkpoint_and_abort_but_not_resume(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent, background=True)
+    ident = worker["id"]
+    with patch.object(chat_runs, "cancel"):
+        for reason in ("Duplicate\nassignment.", "Too late"):
+            run_async(agents.kill(user_id=uid, arguments=json.dumps({"id": ident, "reason": reason}), thread_id=thread["id"]))
+    chat_store.save_turn_progress(ident, [{"role": "user", "content": "inspect"}, {"role": "assistant", "content": "partial"}])
+    chat_store.abort_active(ident, message={"content": "partial"})
+    stopped = chat_store.get_run(uid, ident)
+    notice = "Stopped by the parent agent: Duplicate assignment."
+    assert stopped["message"]["notice"] == notice
+    assert chat_store.get_run_snapshot(uid, ident)["message"]["notice"] == notice
+    summary = notice + " No completed report is available."
+    assert _row(uid, parent["thread_id"], ident)["summary"] == summary
+    assert summary in agents._envelope(stopped)
+    assert "partial" not in agents._envelope(stopped)
+
+    chat_store.resume_run(uid, ident)
+    chat_store.request_cancel_self(uid, ident, by_user=True)
+    chat_store.finish_run(ident, chat_store.get_run(uid, ident)["message"], "cancelled")
+    assert "parent agent" not in _row(uid, parent["thread_id"], ident)["summary"]
+
+
+def test_parent_kill_cannot_relabel_an_earlier_user_stop(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    ident = child(uid, thread, parent, background=True)["id"]
+    chat_store.request_cancel_self(uid, ident, by_user=True)
+    with patch.object(chat_runs, "cancel"):
+        run_async(agents.kill(user_id=uid, arguments=json.dumps({"id": ident}), thread_id=thread["id"]))
+    chat_store.finish_run(ident, {"content": ""}, "cancelled")
+    assert "parent agent" not in _row(uid, parent["thread_id"], ident)["summary"]
+    flag = db.fetchone("SELECT cancel_requested FROM chat_runs WHERE id=?", (ident,))
+    assert flag["cancel_requested"] == chat_store.USER_STOPPED
 
 
 def test_kill_cancels_the_child_and_its_descendants_but_not_siblings(fresh_db):

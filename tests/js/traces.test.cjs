@@ -315,6 +315,10 @@ test('agent reconciliation: dead children have no report, delivered reports stay
   for (const status of ['failed', 'cancelled', 'lost', 'timed_out']) {
     assert.match(apply({ id: 'child', status, error: status === 'failed' ? 'boom' : '' }), /No completed report is available\./);
   }
+  const notice = 'Stopped by the parent agent: Duplicate assignment.';
+  const summary = notice + ' No completed report is available.';
+  assert.equal(apply({ id: 'child', status: 'cancelled', message: { notice, content: 'partial' } }), summary);
+  assert.equal(apply({ id: 'child', status: 'cancelled', summary }), summary);
   assert.match(apply({ id: 'child', status: 'interrupted', message: { notice: 'host gone' } }), /interrupted: host gone\. No completed report/);
   assert.doesNotMatch(apply({ id: 'child', status: 'interrupted', error: 'worked through step 2' }), /^worked through step 2/, 'partial output is not the report');
   assert.equal(apply({ id: 'child', status: 'completed', summary: 'list preview', message: { content: 'full report' } }), 'full report');

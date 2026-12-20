@@ -156,9 +156,19 @@ export function createMerge(ctx) {
         else delete next.wake_state;
         const terminalFailure = ["failed", "error", "cancelled", "interrupted", "lost", "timed_out"].includes(row.status);
         const reason = row.message?.error || row.error || row.message?.notice || "";
-        const summary = terminalFailure
-          ? `Subagent ${row.status}${reason ? `: ${reason}` : ""}. No completed report is available.`
-          : row.status === "completed" || row.status === "done" ? row.message?.content || row.summary : "";
+        // List rows carry the server's stop report. A live event's summary can
+        // be partial prose, so take only its notice, never the unfinished reply.
+        let summary = "";
+        if (row.status === "cancelled" && !row.message && row.summary) {
+          summary = row.summary;
+        } else if (row.status === "cancelled" && row.message?.notice) {
+          const notice = row.message.notice.split("\n", 1)[0];
+          summary = `${notice}${row.message.error ? ` ${row.message.error}` : ""} No completed report is available.`;
+        } else if (terminalFailure) {
+          summary = `Subagent ${row.status}${reason ? `: ${reason}` : ""}. No completed report is available.`;
+        } else if (row.status === "completed" || row.status === "done") {
+          summary = row.message?.content || row.summary;
+        }
         // List summaries are previews, not replacements for a full report
         // already received through the lifecycle event or tool result.
         if (summary && (terminalFailure || row.message || !next.summary || next.summary === "Background task started")) {
