@@ -13,8 +13,9 @@ recaps and explicitly scheduled work have their own settings.
 {"v":1,"style":"dot","animal":"cat","palette":"mint","body":"#7fdc8c","accent":"#7ee6ff","accessory":"none","motion":"lively"}
 ```
 
-- `style`: `story | dot | cube | bit | bitpunk | punk | ansi | typeset | unicode`.
-- `animal`: an id from the catalog (about 30, see below).
+- `style`: compatibility field only. The old renderer IDs are accepted on
+  saved profiles and existing choices, but do not select different artwork.
+- `animal`: a character id from the catalog.
 - `palette`: a preset id, or `custom` to use `body` and `accent`.
 - `body`, `accent`: `#rrggbb` only. Ignored unless `palette` is `custom`.
 - `accessory`: an id from the catalog or `none`.
@@ -25,68 +26,23 @@ server validates every field against the catalog ids
 (`static/assistant/avatar/catalog.json`, the single source of ids for Python
 and JS) and drops unknown keys. The whole spec is under 300 bytes.
 
-### Default
+### The cast
 
-Deterministic name and animal from the catalog favorites, Storybook style,
-natural palette, no accessory and lively motion. Existing specs keep their style.
+Each entry in `models.js` has a closed body outline, independently drawn parts,
+markings, a colour, an eyelid pattern and cadence, and a prop or gesture.
+The character picker and settings use the same SVG as the chat header and
+choices. The editor previews activities without saving them. Existing names,
+colours, accessories and motion preferences stay on the v1 profile.
 
-### Catalog
+### Animation
 
-One model per animal drives every grid style. An animal is:
-- `grid`: rows of characters, about 15 x 13, codes: `X` body, `S`
-  secondary (ears, patches, shell), `I` inner (inner ears, belly), `d` dim,
-  `.` empty, `N` nose, `F` feet, `B` beak; eyes are 2x2 holes.
-- `eyes`: `[leftCol, rightCol, row]` of the holes. `mouth`, `nose`: points.
-- `anchors`: `top` (hat), `eyes` (glasses), `neck` (scarf/bow), `side` (held item).
-- `text`: the typeset lines with `{e}` (eye), `{m}` (mouth/beak) slots, and
-  a unicode variant.
-- `colors`: default body/secondary/inner per animal (a frog is green).
-
-Animals (about 30): cat, fox, bear, panda, pup, mouse, frog, penguin, ghost,
-robot, chick, owl, bunny, cow, pig, octopus, bat, lizard, snake, koala,
-raccoon, tiger, lion, monkey, sheep, duck, whale, turtle, dino, axolotl.
-
-Accessories: none, beanie, propeller cap (cap), crown, bow, headphones,
-glasses, shades, scarf, flower, party hat. The rotor and accessory accents
-animate independently. All nine styles blink and glance when awake. Still
-motion and prefers-reduced-motion disable animations.
-
-Palettes (about 10 presets): each sets body, secondary, inner, accent.
-
-### Styles
-
-All render from the same model to an SVG string, viewBox 0 0 120 120,
-transparent background, nothing behind the character.
-
-| Style | Drawing | State motion |
-| --- | --- | --- |
-| story | hand-drawn SVG silhouette, markings, expression and accessory layers | blink, breathing, mood cues |
-| dot | a dot per cell, halftone on bottom edges, accent dots for eyes | dots shimmer while thinking/working |
-| cube | grid extruded to isometric voxels, face on the front | hops in steps while working |
-| bit | a crisp pixel per cell | sprite steps up and down |
-| bitpunk | bit + black pixel outline + hard pixel shadow | steps |
-| punk | rounded cells merged into a sticker: thick outline, hard shadow (SVG filter) | squash and bounce |
-| ansi | block characters, two per cell, as text | line flicker |
-| typeset | the animal's ASCII lines, eyes and mouth swapped per state, blinking cursor | eye movement |
-| unicode | the unicode lines, same mechanics | eye movement |
-
-### States
-
-`idle, thinking, working, needs, done, error, sleeping`. Each style shows
-every state through the eyes (and mouth) plus one motion from the table.
-`needs` adds an amber badge, `done` sparkles, `sleeping` a z, `error`
-red eyes. Colours: needs `#ffb347`, error `#ff6b6b`, done `#6fe3b0`.
-
-### API (JS)
-
-`static/assistant/avatar/render.js` (ES module, no dependencies):
-- `normalize(spec) -> spec` (fills defaults, drops bad values; same rules as Python).
-- `render(spec, state, {uid}) -> svgString`.
-- `catalog` (ids, labels, palettes) for pickers.
-`static/assistant/avatar/avatar.css`: every keyframe, scoped by class
-(`.av`, `.av-<style>`, `.st-<state>`, `.mo-<motion>`).
-
-The picker uses creator.css on the assistant page only. The bundled avatar kit stays self-contained.
+`render.js` emits inert SVG for idle, thinking, working, needs, done, error
+and sleeping. Open eyes, partly covered pupils and shut lids are different
+paths. Idle alternates a rest, the character's activity and a wave on one
+clock in `avatar.css`. The prop, hand and face drawings change together.
+Quiet lengthens the pauses between performances; Still and the OS reduced
+motion setting disable animation. Petting is local feedback, not a change
+to the live work state. Only the editor requires `creator.css`.
 
 ### API (Python)
 

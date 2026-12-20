@@ -31,15 +31,39 @@ test('catalog.json is the same set of ids as the JS catalog', async () => {
   assert.ok(catalog.palettes.every((p) => p.label) && catalog.animals.every((a) => a.label));
 });
 
-test('every animal grid is rectangular with 2x2 eye holes', async () => {
+test('every vector model has a distinct closed silhouette, two complete eyelids and an idle performance', async () => {
   const { ANIMALS } = await models();
-  for (const [id, a] of Object.entries(ANIMALS)) {
-    const w = a.g[0].length;
-    assert.ok(a.g.every((row) => row.length === w), id);
-    const [l, r, y] = a.e;
-    for (const c of [l, l + 1, r, r + 1]) for (const row of [y, y + 1]) assert.equal(a.g[row][c], '.', id + ' eye ' + c + ',' + row);
-    assert.ok(a.t.length && a.u.length && a.c.length >= 3, id);
-    for (const lines of [a.t, a.u]) assert.equal(lines.join('').split('{e}').length - 1, 2, id + ' text eyes');
+  const { render } = await avatar();
+  const { styles } = catalogJson();
+  const bodies = new Set(), routines = new Set();
+  for (const [animal, a] of Object.entries(ANIMALS)) {
+    assert.match(a.body, /^M[MLHVQCAZ0-9 .-]+Z$/, animal);
+    assert.match(a.color, /^#[a-f0-9]{6}$/, animal);
+    assert.ok(!bodies.has(a.body), animal);
+    bodies.add(a.body);
+    assert.ok(a.period >= 3 && a.period <= 7, animal);
+    const signature = [a.trick, a.blink, a.period].join('/');
+    assert.ok(!routines.has(signature), animal);
+    routines.add(signature);
+    for (const style of styles) {
+      const svg = render({ animal, style }, 'idle');
+      assert.doesNotMatch(svg, /undefined|NaN|scale\(/, animal);
+      assert.ok(svg.includes(a.body) && svg.includes('lids-' + a.blink), animal);
+      assert.match(svg, /class="show"><(?:path|g|circle) [^>]+>/, animal);
+      for (const phase of ['open-eyes', 'mid-eyes', 'closed-eyes']) {
+        assert.equal(svg.split('class="' + phase + '"').length - 1, 2, animal + ' ' + phase);
+      }
+    }
+  }
+});
+
+test('retired styles preserve saved values but never change the artwork', async () => {
+  const { render, normalize, catalog } = await avatar();
+  for (const style of catalog.ids.styles) {
+    const spec = { style, animal: 'bunny', palette: 'sky', accessory: 'bow' };
+    assert.equal(normalize(spec).style, style);
+    assert.equal(render(spec, 'idle', { uid: 'a' }).replace('av-' + style, 'av-story'),
+      render({ ...spec, style: 'story' }, 'idle', { uid: 'a' }));
   }
 });
 

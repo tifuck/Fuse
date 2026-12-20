@@ -1,160 +1,133 @@
-// Companion first. A live portrait above still thumbnails, shared by setup
-// and settings. Mood previews never change the stored look.
-import { catalog, normalize, render } from "../avatar/render.js";
-import { esc } from "./md.js";
-import { ICONS } from "./cards.js";
-import { shuffleLook } from "./setup-flow.js";
+import { catalog, colors, normalize, render, STATES } from '../avatar/render.js';
+import { ANIMALS } from '../avatar/models.js';
+import { portrait } from './controls.js';
+import { ICONS } from './cards.js';
+import { shuffleLook } from './setup-flow.js';
 
-const TABS = [
-  { id: "animal", label: "Buddy" },
-  { id: "palette", label: "Colour" },
-  { id: "accessory", label: "Extra" },
-  { id: "style", label: "Style" },
-  { id: "motion", label: "Motion" },
-];
-const MOODS = ["idle", "thinking", "working", "needs", "done", "sleeping", "error"];
-const MOOD_LABEL = { idle: "Idle", thinking: "Thinking", working: "Working", needs: "Needs you", done: "Done", sleeping: "Asleep", error: "Something failed" };
-
-let uid = 0;
+const ACTIONS = {
+  yarn: 'Chase yarn', book: 'Read a book', bubble: 'Blow bubbles', nap: 'Take a nap',
+  hop: 'Hop', slide: 'Go skating', sniff: 'Smell a flower', scan: 'Run a scan',
+  peck: 'Find a snack', ball: 'Toss a ball', firefly: 'Follow a spark',
+};
+const STATES_TEXT = ['Idle', 'Thinking', 'Working', 'Needs you', 'Celebrating', 'Error', 'Sleeping'];
+const shapes = ['ghost', 'cat', 'frog', 'robot', 'bunny', 'axolotl', 'penguin', 'fox'];
+const dice = `<button type="button" data-remix title="Surprise me" aria-label="Surprise me">${ICONS.dice}</button>`;
+const list = (options) => options.map(o => `<option value="${o.id}">${o.label}</option>`).join('');
+const radio = (key, label, value, contents) => `<button type="button" role="radio" data-${key}="${value}" aria-label="${label}" title="${label}">${contents}</button>`;
 
 export function mountPicker(host, { spec, onChange }) {
-  let look = normalize(spec);
-  let tab = "animal";
-  let mood = 0;
-  const id = "pk" + ++uid;
-  host.innerHTML = '<div class="as-pick as-studio">' +
-    '<div class="as-studio-head"><div class="as-pick-top"><button type="button" class="as-pick-prev" data-cycle aria-label="Preview next mood"></button>' +
-    '<div class="as-studio-tools"><b data-companion></b>' +
-    '<button type="button" data-cycle aria-label="Preview next mood"><span data-mood aria-live="polite"></span> ›</button>' +
-    '<button type="button" data-shuffle>' + ICONS.dice + ' Shuffle</button>' +
-    '<button type="button" data-story hidden>Try Storybook</button></div></div>' +
-    '<div class="as-tabs" role="tablist" aria-label="Look">' + TABS.map((t) =>
-      '<button type="button" role="tab" id="' + id + "-" + t.id + '" data-tab="' + t.id + '" aria-controls="' + id + '-panel">' + t.label + "</button>").join("") + "</div>" +
-    '</div><div id="' + id + '-panel" role="tabpanel">' +
-    '<div class="as-tiles" role="radiogroup" data-tiles></div>' +
-    '<div class="as-custom" data-custom hidden><label><span>Body</span><input type="color" data-color="body"></label><label><span>Accent</span><input type="color" data-color="accent"></label></div></div></div>';
-  const $ = (s) => host.querySelector(s);
-  const prev = $("[data-cycle]");
-  const tiles = $("[data-tiles]");
-  const custom = $("[data-custom]");
+  const original = normalize(spec);
+  let look = original;
+  let expanded = false;
+  let keepColor = false;
+  host.innerHTML = `<div class="cast-studio">
+    <div class="cast-stage">
+      <button type="button" data-restore disabled>Reset</button>${dice}
+      <button type="button" data-portrait aria-label="Pet your companion"></button>
+      <div class="cast-playback"><button type="button" data-trick></button>
+        <select data-scene aria-label="Preview activity">${list(STATES.map((id, i) => ({id, label: STATES_TEXT[i]})))}</select>
+      </div>
+    </div>
+    <div class="cast-line"><b>Character</b><button type="button" data-expand></button></div>
+    <div class="cast-faces" role="radiogroup" aria-label="Character"></div>
+    <div class="cast-line"><b>Colour</b><span data-shade></span></div>
+    <div class="cast-paint" role="radiogroup" aria-label="Colour">${catalog.palettes.map(p =>
+      radio('palette', p.label, p.id, `<i style="--chip:${p.color || 'var(--original)'}"></i>`)).join('')}</div>
+    <div class="cast-mix" hidden><label>Body<input type="color" data-color="body"></label><label>Accent<input type="color" data-color="accent"></label></div>
+    <div class="cast-line cast-fields">
+      <label>Accessory<select data-extra>${list(catalog.accessories)}</select></label>
+      <label>Motion<select data-speed>${list(catalog.motions)}</select></label>
+    </div>
+  </div>`;
+  const $ = s => host.querySelector(s);
+  const stage = $('.cast-stage'), faces = $('.cast-faces'), paint = $('.cast-paint');
+  const scene = $('[data-scene]'), hero = $('[data-portrait]'), expand = $('[data-expand]');
+  const trick = $('[data-trick]'), mix = $('.cast-mix');
+  const play = portrait(hero);
 
   function preview() {
-    const state = MOODS[mood];
-    prev.innerHTML = render(look, state, { uid: id + "-prev" });
-    $("[data-companion]").textContent = catalog.animals.find((a) => a.id === look.animal).label;
-    $("[data-mood]").textContent = MOOD_LABEL[state];
-    $("[data-story]").hidden = look.style === "story";
+    const character = ANIMALS[look.animal];
+    stage.style.setProperty('--wash', colors(look).body);
+    hero.removeAttribute("data-pet");
+    hero.innerHTML = render(look, scene.value);
+    trick.textContent = ACTIONS[character.trick];
+    trick.hidden = look.motion === 'still';
+    $('[data-restore]').disabled = JSON.stringify(look) === JSON.stringify(original);
   }
 
-  function options() {
-    if (tab === "style" || tab === "animal") {
-      const set = tab === "style" ? "styles" : "animals";
-      const favorites = catalog.favorites[set];
-      return [...catalog[set]].sort((a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id)));
-    }
-    if (tab === "palette") return catalog.palettes;
-    if (tab === "accessory") return catalog.accessories;
-    return catalog.motions;
+  function drawFaces() {
+    const clipped = shapes.includes(look.animal) ? shapes : [...shapes.slice(0, -1), look.animal];
+    const ids = expanded ? [...shapes, ...catalog.ids.animals.filter(id => !shapes.includes(id))] : clipped;
+    faces.innerHTML = ids.map(animal => radio('animal', ANIMALS[animal].name, animal, render({animal, motion:'still'}, 'idle'))).join('');
+    expand.textContent = expanded ? 'Show fewer' : `All ${catalog.animals.length} characters`;
+    expand.setAttribute('aria-expanded', String(expanded));
   }
 
-  function drawTiles() {
-    host.querySelectorAll("[data-tab]").forEach((b) => {
-      const on = b.dataset.tab === tab;
-      b.setAttribute("aria-selected", String(on));
-      b.tabIndex = on ? 0 : -1;
-    });
-    const keepFocus = tiles.contains(document.activeElement);
-    tiles.parentElement.setAttribute("aria-labelledby", id + "-" + tab);
-    tiles.setAttribute("aria-labelledby", id + "-" + tab);
-    const changedTab = tiles.dataset.kind && tiles.dataset.kind !== tab;
-    tiles.dataset.kind = tab;
-    tiles.innerHTML = options().map((o) => {
-      const pickedSpec = { ...look, [tab]: o.id, motion: tab === "motion" ? o.id : "still" };
-      const on = look[tab] === o.id;
-      return '<button type="button" class="as-tile" role="radio" tabindex="' + (on ? 0 : -1) + '" aria-checked="' + on + '" data-v="' + esc(o.id) + '">' +
-        render(pickedSpec, tab === "motion" ? "working" : "idle", { uid: id + "-" + tab + "-" + o.id }) + "<span>" + esc(o.label) + "</span></button>";
-    }).join("");
-    custom.hidden = !(tab === "palette" && look.palette === "custom");
-    if (!custom.hidden) {
-      const c = catalog.palettes.find((p) => p.id === "mint").colors;
-      custom.querySelector('[data-color="body"]').value = look.body || c.body;
-      custom.querySelector('[data-color="accent"]').value = look.accent || c.accent;
+  function sync() {
+    if (!faces.querySelector(`[data-animal="${look.animal}"]`)) drawFaces();
+    for (const button of host.querySelectorAll('[role=radio]')) {
+      const selected = button.dataset.animal === look.animal || button.dataset.palette === look.palette;
+      button.setAttribute('aria-checked', String(selected));
+      button.tabIndex = selected ? 0 : -1;
     }
-    if (changedTab && host.getBoundingClientRect().top < $(".as-studio-head").getBoundingClientRect().top) {
-      host.scrollIntoView({ block: "start" });
+    paint.style.setProperty('--original', ANIMALS[look.animal].color);
+    $('[data-shade]').textContent = catalog.palettes.find(p => p.id === look.palette).label;
+    $('[data-speed]').value = look.motion;
+    $('[data-extra]').value = look.accessory;
+    mix.hidden = look.palette !== 'custom';
+    if (!mix.hidden) {
+      const c = colors(look);
+      for (const field of mix.querySelectorAll('input')) field.value = c[field.dataset.color];
     }
-    if (keepFocus) {
-      const selected = tiles.querySelector('[aria-checked="true"]');
-      selected.focus({ preventScroll: true });
-      (custom.hidden ? selected : custom).scrollIntoView({ block: "nearest" });
-    }
-  }
-
-  function set(next, redraw = true) {
-    look = normalize(next);
     preview();
-    if (redraw) drawTiles();
+  }
+
+  function change(next) {
+    look = normalize(next);
+    sync();
     onChange(look);
   }
-
-  host.addEventListener("click", (e) => {
-    if (e.target.closest("[data-story]")) {
-      set({ ...look, style: "story" });
-      prev.focus({ preventScroll: true });
-      return;
+  scene.onchange = preview;
+  expand.onclick = () => { expanded = !expanded; drawFaces(); sync(); };
+  $('[data-restore]').onclick = () => { scene.value = 'idle'; keepColor = false; change(original); };
+  $('[data-remix]').onclick = () => { keepColor = false; change(shuffleLook(catalog, look)); };
+  $('[data-extra]').onchange = e => change({ ...look, accessory: e.target.value });
+  $('[data-speed]').onchange = e => change({ ...look, motion: e.target.value });
+  trick.onclick = () => {
+    scene.value = 'idle';
+    preview();
+    play();
+  };
+  faces.onclick = e => {
+    const tile = e.target.closest('[data-animal]');
+    if (tile && tile.dataset.animal !== look.animal) {
+      change({ ...look, animal: tile.dataset.animal, palette: keepColor ? look.palette : 'natural' });
     }
-    if (e.target.closest("[data-shuffle]")) {
-      set(shuffleLook(catalog, look));
-      return;
-    }
-    const t = e.target.closest("[data-tab]");
-    if (t) {
-      tab = t.dataset.tab;
-      drawTiles();
-      return;
-    }
-    const tile = e.target.closest(".as-tile");
-    if (tile) {
-      const next = { ...look, [tab]: tile.dataset.v };
-      if (tab === "palette" && tile.dataset.v === "custom" && !look.body) {
-        const c = catalog.palettes.find((p) => p.id === "mint").colors;
-        next.body = c.body;
-        next.accent = c.accent;
-      }
-      set(next);
-      return;
-    }
-    if (e.target.closest("[data-cycle]")) {
-      mood = (mood + 1) % MOODS.length;
-      preview();
-    }
-  });
-  host.querySelector('[role="tablist"]').addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    const i = TABS.findIndex((t) => t.id === tab);
-    tab = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length].id;
-    drawTiles();
-    host.querySelector('[data-tab="' + tab + '"]').focus();
-  });
-  tiles.addEventListener("keydown", (e) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: -1, ArrowDown: 1 }[e.key];
+  };
+  paint.onclick = e => {
+    const tile = e.target.closest('[data-palette]');
+    if (!tile) return;
+    const palette = tile.dataset.palette;
+    keepColor = true;
+    const { body, accent } = colors(look);
+    change({ ...look, palette, body, accent });
+  };
+  mix.oninput = e => {
+    keepColor = true;
+    change({ ...look, [e.target.dataset.color]: e.target.value });
+  };
+  host.onkeydown = e => {
+    const tile = e.target.closest('[role=radio]');
+    if (!tile || !e.key.startsWith('Arrow')) return;
+    const group = tile.parentElement;
+    const width = getComputedStyle(group).gridTemplateColumns.split(' ').length;
+    const step = { ArrowLeft:-1, ArrowRight:1, ArrowUp:-width, ArrowDown:width }[e.key];
     if (!step) return;
     e.preventDefault();
-    const buttons = [...tiles.children];
-    buttons[(buttons.indexOf(e.target) + step + buttons.length) % buttons.length].click();
-  });
-  custom.addEventListener("input", (e) => {
-    const k = e.target.dataset.color;
-    if (k) set({ ...look, [k]: e.target.value.toLowerCase() }, false);
-  });
-
-  preview();
-  drawTiles();
-  return {
-    set(next) {
-      look = normalize(next);
-      preview();
-      drawTiles();
-    },
+    const buttons = [...group.children];
+    const next = buttons[(buttons.indexOf(tile) + step + buttons.length) % buttons.length];
+    next.focus();
+    next.click();
   };
+  sync();
 }

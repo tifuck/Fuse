@@ -6,7 +6,7 @@ import { createStream } from "./stream.js";
 import { mountAssistantVoice } from "./voice.js";
 import { chatUrl, esc, renderMarkdown } from "./md.js";
 import { ICONS, delegationCard, messageBody, waitingCard, workRow } from "./cards.js";
-import { buzz, createToast, fitViewport, holdable, reducedMotion } from "./controls.js";
+import { buzz, createToast, fitViewport, holdable, portrait, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
@@ -44,7 +44,7 @@ const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as" data-mode="thread">' +
   '<header class="as-top">' +
   '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" title="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
-  '<div class="as-who"><button type="button" class="as-av" data-av="hero" data-act="pet"></button><b data-name></b></div>' +
+  '<div class="as-who"><button type="button" class="as-av" data-av="hero"></button><b data-name></b></div>' +
   '<div class="as-nav"><button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" title="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
   '<a class="as-back" href="' + esc(backHref) + '" aria-label="' + backLabel + '" title="' + backLabel + ' (Ctrl+J)">' + ICONS.chats +
   '<span class="as-back-l">' + backLabel + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
@@ -85,6 +85,7 @@ const el = {
   scroll: $("[data-scroll]"), log: $("[data-log]"), live: $("[data-live]"), older: $('[data-act="older"]'), latest: $('[data-act="latest"]'),
   update: $('[data-act="update"]'), input: $("[data-input]"), form: $("[data-composer]"), send: $("[data-send]"), model: $('[data-act="model"]'), brief: $('[data-act="brief"]'),
 };
+portrait(el.avatar);
 const toast = createToast($("[data-toast]"));
 
 // ---- derived --------------------------------------------------------------
@@ -851,7 +852,6 @@ root.addEventListener("click", (e) => {
     el.input.focus({ preventScroll: true });
     return;
   }
-  if (a === "pet") return flash("done", 1100);
   if (a === "menu") return openSheet();
   if (a === "model") return openSheet("model");
   if (a === "jump") return reveal(el.panels.querySelector('[data-panel="' + CSS.escape(t.dataset.to) + '"]'));
