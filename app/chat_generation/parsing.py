@@ -12,6 +12,7 @@ import json
 import math
 import re
 
+from ..providers.reasoning import replay_family
 from ..proxy import failed_finish
 
 
@@ -824,23 +825,12 @@ def _take_reasoning_details(bucket: list, raw) -> None:
             bucket.append(dict(detail))
 
 
-# Models whose chat API takes their reasoning back as reasoning_content: Kimi
-# K3.x, MiMo and DeepSeek thinking mode require it on tool-call turns, GLM
-# keeps preserved thinking. Aggregator routes count when they serve the same
-# model. Grok is absent: its Chat Completions reasoning_content is a summary
-# with no request field (the ciphertext exists only on the Responses API).
-_REPLAYS_REASONING = (
-    "glm-", "kimi-", "k3-", "k3.", "mimo-",
-    "openrouter/z-ai/", "openrouter/moonshotai/", "openrouter/xiaomi/",
-    "nanogpt/z-ai/", "nanogpt/moonshotai/", "nanogpt/xiaomi/", "nanogpt/deepseek/", "nanogpt/minimax/",
-    "refuseless/glm-", "refuseless/deepseek-", "refuseless/minimax-", "refuseless/kimi-", "refuseless/mimo-",
-)
 # Claude and Gemini text blocks cannot be replayed without their signature (a
 # stream cut before it arrived); OpenRouter's SDK drops them the same way.
 _SIGNED_FORMATS = ("anthropic-claude-v1", "google-gemini-v1")
 
 
-def _native_reasoning(reasoning, model, thinking=None, source_type=None):
+def _native_reasoning(reasoning, model, thinking=None, source_type=None, upstream=None):
     """Keep only the reasoning the serving provider will be sent again.
 
     Preserve native reasoning for backends whose message adapters replay it.
@@ -850,7 +840,7 @@ def _native_reasoning(reasoning, model, thinking=None, source_type=None):
     out = {}
     details = next((block["reasoning_details"] for block in thinking or []
                     if isinstance(block, dict) and isinstance(block.get("reasoning_details"), list)), None)
-    if details and model.startswith("openrouter/"):
+    if details and (source_type == "openrouter" or model.startswith("openrouter/")):
         # Replayed unmodified, with the plain text beside it as OpenRouter's SDK does.
         details = [d for d in details if not (d.get("type") == "reasoning.text" and not d.get("signature")
                                               and d.get("format") in _SIGNED_FORMATS)]
@@ -860,9 +850,9 @@ def _native_reasoning(reasoning, model, thinking=None, source_type=None):
                 out["reasoning_content"] = str(reasoning)
             out["_fuse_reasoning_model"] = model
             return out
-    # Ollama ids are bare names; its /api/chat takes reasoning back as
-    # message.thinking (ollama.to_ollama).
-    if model == "k3" or model.startswith(_REPLAYS_REASONING) or source_type == "ollama":
+    # Classify the routed model, but scope its reasoning to the exact public id.
+    # Ollama replays message.thinking independently of the model family.
+    if source_type == "ollama" or replay_family(upstream or model, source_type):
         if reasoning:
             out["reasoning_content"] = str(reasoning)
             out["_fuse_reasoning_model"] = model

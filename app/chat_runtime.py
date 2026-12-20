@@ -1022,6 +1022,12 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         }
         command_delivery_ids = []
         src_type = None
+        upstream = ""
+
+        def replay(response):
+            return _native_reasoning(response.get("reasoning"), model, response.get("thinking"),
+                                     source_type=src_type or src_type_guess, upstream=upstream)
+
         # take_child_results/take_followups/take_steers are non-destructive
         # peeks; they only clear once the transcript persists. Until a
         # checkpoint lands (it is retried; one that keeps failing ends the
@@ -1085,8 +1091,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     extra["workspace_results"] = session["workspace_results"][-8:]
                 snapshot = _provider_snapshot(current_messages, jobs,
                     content=str((summary or {}).get("content") or "") if jobs else "",
-                    reasoning=(summary or {}).get("reasoning") if jobs else "", model=model,
-                    thinking=(summary or {}).get("thinking") if jobs else None, source_type=src_type)
+                    replay=replay(summary or {}) if jobs else None)
                 if last_checkpoint == (snapshot, loaded_tools, extra):
                     # Share the final rows instead of holding a second copy of tool images.
                     last_checkpoint = snapshot, last_checkpoint[1], last_checkpoint[2]
@@ -1244,7 +1249,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 assistant = {"role": "assistant", "content": response.get("content") or ""}
                 if response.get("calls"):
                     assistant["tool_calls"] = _tool_messages(jobs_from_calls(response["calls"], 0))[0]["tool_calls"]
-                assistant.update(_native_reasoning(response.get("reasoning"), model, response.get("thinking"), source_type=src_type or src_type_guess))
+                assistant.update(replay(response))
                 measured = [*current_messages, assistant]
             plain = not response and not extra_tokens and bool(window_override or resolved_window)
             if plain and measured_last.get("key") == _measure_key(measured):
@@ -2073,7 +2078,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 extra_wrap = False
                 if run_id and not is_child and not await asyncio.to_thread(store.close_steer_window, str(run_id)):
                     if summary.get("content"):
-                        transcript.append({"role": "assistant", "content": str(summary["content"]), **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
+                        transcript.append({"role": "assistant", "content": str(summary["content"]), **replay(summary)})
                     dropped_tools = True
                     extra_wrap = True
                     completion_i += 1
@@ -2093,7 +2098,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 length_salvages += 1
                 partial = str(summary.get("content") or "")
                 if partial:
-                    transcript.append({"role": "assistant", "content": partial, **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
+                    transcript.append({"role": "assistant", "content": partial, **replay(summary)})
                 if incomplete_calls:
                     # A response cut off mid-arguments must not be continued
                     # mid-string: the model would emit only the JSON tail and
@@ -2122,7 +2127,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # forever (coding turns have no round cap), burning quota.
                 partial = str(summary.get("content") or "")
                 if partial:
-                    transcript.append({"role": "assistant", "content": partial, **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
+                    transcript.append({"role": "assistant", "content": partial, **replay(summary)})
                 await persist_jobs()
                 message = _TRUNCATED_CALL_FAILURE.format(n=length_salvages + 1)
                 if is_child:
@@ -2173,7 +2178,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         last_checkpoint = None
                     pending_ask = None
                     if summary.get("content"):
-                        transcript.append({"role": "assistant", "content": str(summary["content"]), **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
+                        transcript.append({"role": "assistant", "content": str(summary["content"]), **replay(summary)})
                     await persist_jobs()
                     completion_i += 1
                     extra_wrap = True
@@ -2199,7 +2204,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     )
                 if run_id and not is_child and not await asyncio.to_thread(store.close_steer_window, str(run_id)):
                     if summary.get("content"):
-                        transcript.append({"role": "assistant", "content": str(summary["content"]), **_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess)})
+                        transcript.append({"role": "assistant", "content": str(summary["content"]), **replay(summary)})
                     dropped_tools = True
                     extra_wrap = True
                     completion_i += 1
@@ -2247,7 +2252,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     # large write gets its own salvage attempts.
                     length_salvages = 0
                 tool_msgs = _tool_messages(jobs, content=str(summary.get("content") or ""))
-                tool_msgs[0].update(_native_reasoning(summary.get("reasoning"), model, summary.get("thinking"), source_type=src_type or src_type_guess))
+                tool_msgs[0].update(replay(summary))
                 given = [state[1] if state else 0 for state in (wrap_state, ack_state, code_tip_seen)]
                 wrap_state, ack_state, code_tip_seen = add_step_tip(tool_msgs, jobs, wrap_state, ack_state, code_tip_seen)
                 # Which tips the model needed, per model (app/tool_stats.py): each state counts its tips given.
@@ -2468,7 +2473,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     transcript.append({"role": "user", "content": _STATIONARITY_NUDGE})
             completion_i += 1
         final_text = str((summary or {}).get("content") or "")
-        final_reasoning = _native_reasoning((summary or {}).get("reasoning"), model, (summary or {}).get("thinking"), source_type=src_type or src_type_guess)
+        final_reasoning = replay(summary or {})
         if not (summary or {}).get("calls") and (final_text or final_reasoning):
             last = transcript[-1] if transcript else None
             if not (

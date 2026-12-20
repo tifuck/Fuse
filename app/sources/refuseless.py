@@ -26,6 +26,7 @@ from ..providers.spec import CATALOG_TTL, catalog_forced
 from ..providers import creds
 from .. import accounts, db
 from ..crypto import DecryptionError, encrypt
+from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from . import http_pool, pool_policy, pool_refresh
 from .base import EFFORTS, ChatResult, map_effort
@@ -510,6 +511,8 @@ def chat_payload(body: dict, upstream: str, rec: dict) -> dict:
             payload.pop(field, None)
         elif cap and value > cap:
             payload[field] = cap
+    if mapped or rec.get("reasoning_default") != "none":
+        fill_reasoning(payload)
     return payload
 
 

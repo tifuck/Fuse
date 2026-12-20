@@ -66,6 +66,11 @@ def test_every_text_field_counts_toward_the_limit(uid):
     assert "messages too large" in _rejected(uid, {"messages": messages}).detail
 
 
+def test_replayed_reasoning_alias_counts_toward_the_message_limit(uid):
+    messages = [{"role": "assistant", "content": "ok", "reasoning": "r" * api._MAX_MESSAGE_CHARS}]
+    assert "messages too large" in _rejected(uid, {"messages": messages}).detail
+
+
 def test_message_count_limit_and_its_retained_budget(uid):
     many = _user("hi") * (api._MAX_MESSAGES + 1)
     assert "too many messages" in _rejected(uid, {"messages": many}).detail

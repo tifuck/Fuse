@@ -78,6 +78,21 @@ def test_effort_mapping_per_model(pool, model, body, effort, thinking):
     assert "reasoning" not in payload
 
 
+@pytest.mark.parametrize("model,expected", [("k3", None), ("k3.1-pro", "")])
+def test_tool_replay_uses_the_effective_thinking_mode(pool, model, expected):
+    owner, _source, upstream, _quota = pool
+    account("kimi", owner, oauth_extra())
+    call = {"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}
+    messages = [{"role": "assistant", "content": "ready"},
+                {"role": "assistant", "content": "", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": "c1", "content": "ok"}]
+    chat(pool, {"model": model, "messages": messages, "reasoning_effort": "none"})
+
+    sent = upstream.await_args.args[3]["messages"]
+    assert [m.get("reasoning_content") for m in sent] == [None, expected, None]
+    assert "reasoning_content" not in messages[1]
+
+
 def test_an_entitlement_401_fails_over_without_refresh_or_auth_strike(pool):
     owner, _source, upstream, quota = pool
     first = account("kimi", owner, oauth_extra())
