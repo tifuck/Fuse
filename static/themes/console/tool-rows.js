@@ -186,7 +186,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // opens above its output.
       const command = trace.name === "run_terminal_command" && !verbose ? deps.consoleCommandHtml(trace) : "";
       // A running command's output so far is its preview; opened, it follows the command.
-      if (command) inner = command + (inner || (running ? preview : ""));
+      if (command) inner = command + (inner || (running ? fold.openPreview ?? preview : ""));
       const noteLine = ownNote ? `<div class="chat-console-truncnote">${deps.escapeHtml(ownNote)}</div>` : "";
       if (inner && noteLine) inner += noteLine;
       if (opts.part === "body") return inner;
@@ -224,7 +224,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // Started background work whose ending a later row reports reads neutral.
       const dotState = deps.consoleCallState(trace, presentation);
       return (
-        `<li class="chat-step is-console-call is-${kind} is-${dotState}${hangOpen || verbose ? " is-console-expanded" : ""}${verbose ? " is-console-verbose" : ""}" style="--console-hang: ${deps.consoleVerb(trace.name, trace).length + 1}ch" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}" data-tool="${deps.escapeHtml(trace.name)}" data-state="${presentation.state}" data-step="${deps.escapeHtml(index)}">` +
+        `<li class="chat-step is-console-call is-${kind} is-${dotState}${hangOpen || verbose ? " is-console-expanded" : ""}${verbose ? " is-console-verbose" : ""}" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}" data-tool="${deps.escapeHtml(trace.name)}" data-state="${presentation.state}" data-step="${deps.escapeHtml(index)}">` +
         `<span class="chat-step-node" aria-hidden="true">${icon}</span>` +
         `<div class="chat-step-main">${head}` +
         (showHang

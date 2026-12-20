@@ -102,7 +102,7 @@ html:is( [data-chat-console="true"]) .chat-view-menu .chat-view-sheet-sub { disp
   html:is( [data-chat-console="true"]) .chat-view-menu .chat-view-sheet-sub { display: none; }
 }
 
-.chat .chat-step:not(.is-console-expanded) .chat-console-val wbr { display: none; }
+.chat .chat-console-val wbr { display: none; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group {
   display: grid !important;
@@ -298,18 +298,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 
 @media (hover: hover) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-live-think > .chat-step-main > .chat-step-head > .chat-step-toggle:hover .chat-step-label { color: var(--mist); }
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded > .chat-step-main > .chat-step-head .chat-step-label {
-  padding-left: var(--console-hang, 0);
-  text-indent: calc(-1 * var(--console-hang, 0));
-}
-
-@media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded > .chat-step-main > .chat-step-head .chat-step-label {
-    padding-left: 0;
-    text-indent: 0;
-  }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-notice {

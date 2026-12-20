@@ -212,7 +212,11 @@ function consoleOnlyFold(trace, presentation, verbose) {
         return `<span class="chat-console-progress-text">${deps.escapeHtml(text)}</span>${tail ? `<span class="chat-console-progress-tail">${deps.escapeHtml(tail.trim())}</span>` : ""}`;
       };
       const html = rows.map((line, i) => `<div class="chat-console-dim chat-console-progress-line">${progressHtml(line)}${i === rows.length - 1 && note ? ` <span class="chat-console-timeout">${deps.escapeHtml(note)}</span>` : ""}</div>`).join("");
-      return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, full: "" };
+      // Opened, the command prints above it (tool-rows.js): a line that is
+      // only the command again keeps just its deadline.
+      const repeat = !tail.length && hint.startsWith("$ ");
+      const openPreview = repeat ? (note ? `<div class="chat-console-progress"><div class="chat-console-dim chat-console-progress-line"><span class="chat-console-timeout">${deps.escapeHtml(note)}</span></div></div>` : "") : undefined;
+      return { status: "", preview: `<div class="chat-console-progress">${html}</div>`, ...(repeat ? { openPreview } : {}), full: "" };
     }
     if (name === "spawn_subagent") {
       // Failed here means refused: no child exists (rowPresentation).
@@ -399,9 +403,9 @@ function consoleMonitorEventHtml(trace, key) {
   }
 
 // A delivered subagent report, worded as Claude Code words its notification:
-// Agent "<description>" finished / failed: <error> / was stopped. The first
-// lines of the report sit under it; the rest opens in place, and the name
-// opens the agent's pane.
+// Agent "<description>" finished / failed / was stopped, on one line like a
+// call's. The first lines of the report (or the error) sit under it; the rest
+// opens in place, and the name opens the agent's pane.
 function consoleAgentNoticeHtml(trace, key) {
     const label = deps.ccFlat(trace.description) || "subagent";
     // A resume notice (the user restarted the child) is not a report.
@@ -410,8 +414,9 @@ function consoleAgentNoticeHtml(trace, key) {
     const failed = trace.status === "error";
     const head = resumed ? `Agent "${label}" was resumed`
       : stopped ? `Agent "${label}" was stopped`
-      : failed ? `Agent "${label}" failed: ${deps.ccClip(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, "") || "Unknown error", 160)}`
+      : failed ? `Agent "${label}" failed`
       : `Agent "${label}" finished`;
+    const error = failed ? deps.ccClip(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, "") || "Unknown error", 160) : "";
     const tone = resumed ? "plain" : stopped ? "gold" : failed ? "red" : "green";
     const body = failed || resumed ? "" : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
     const lines = body ? body.split("\n") : [];
@@ -427,13 +432,15 @@ function consoleAgentNoticeHtml(trace, key) {
     const open = trace.child_id
       ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent</span>&nbsp;↗</button>`
       : "";
-    const headText = `<span class="chat-console-notice-text">${deps.escapeHtml(head)}</span>`;
-    const preview = lines.length
+    const headText = `<span class="chat-console-notice-text" title="${deps.escapeHtml(head)}">${deps.escapeHtml(head)}</span>`;
+    const preview = error
+      ? `<div class="chat-console-hang is-expanded is-error">${branch}<div class="chat-console-hang-body"><div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(error)}</div></div></div></div>`
+      : lines.length
       ? `<div class="chat-console-hang is-expanded${hidden ? " is-event-preview" : ""}">${branch}<div class="chat-console-hang-body">${text(filled.slice(0, show))}` +
         (hidden ? `<div class="chat-console-dim is-event-more" data-step-toggle>… +${hidden} ${hidden === 1 ? "line" : "lines"}</div>` : "") + `</div></div>`
       : "";
     const headHtml = hidden
-      ? `<div class="chat-step-head"><button type="button" class="chat-step-toggle chat-console-notice-text" data-step-toggle aria-expanded="false">${deps.escapeHtml(head)}</button>${open}</div>`
+      ? `<div class="chat-step-head"><button type="button" class="chat-step-toggle chat-console-notice-text" data-step-toggle aria-expanded="false" title="${deps.escapeHtml(head)}">${deps.escapeHtml(head)}</button>${open}</div>`
       : `<div class="chat-step-head">${headText}${open}</div>`;
     const reveal = hidden
       ? `<div class="chat-step-reveal"><div class="chat-step-reveal-inner"><div class="chat-console-hang is-expanded">${branch}<div class="chat-console-hang-body">${text(lines)}</div></div></div></div>`

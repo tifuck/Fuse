@@ -262,12 +262,6 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-step:hover { bac
 
 html[data-chat-console="true"] .chat[data-view="console"] .chat-step-head:hover .chat-step-label { color: var(--mist); }
 
-html[data-chat-console="true"] .chat[data-view="console"] .chat-step:not(.is-think) .chat-step-toggle[aria-expanded="true"] .chat-step-label {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: normal;
-}
-
 html[data-chat-console="true"] .chat[data-view="console"] .chat-step-copy { align-items: flex-start; }
 
 html[data-chat-console="true"] .chat[data-view="console"] .chat-query .chat-step-reveal.is-open > .chat-step-reveal-inner { padding-left: 0; }
