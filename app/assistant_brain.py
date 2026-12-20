@@ -171,12 +171,14 @@ def dismissal_request(text: str) -> bool:
 
 
 def _returns(uid, settings):
-    """Deliver new reports to the next real turn, not a paid idle wake.
+    """Deliver reports without a dedicated summary to the next real turn.
     The UI reads the same cards immediately, independently of these receipts."""
     from . import assistant_actions
 
     pending = {}
     for item in assistant_actions.delegations(uid, settings):
+        if item.get("summarize"):
+            continue
         matched = item["status"] == "watching" and item.get("result")
         if item["delivery"] == "detached" or not (matched or item["status"] in (
                 "completed", "failed", "cancelled", "interrupted", "expired")):

@@ -1,9 +1,9 @@
-"""Read-only assistant returns. Receipts bind turns; no transcript or result is copied to the ledger."""
+"""Assistant returns. Receipts bind turns; no transcript or result is copied to the ledger."""
 from __future__ import annotations
 
 import json
 
-from . import assistant_brain, chat_queue, chat_tx, chat_views, command_jobs, db, secret_guard
+from . import assistant, assistant_brain, chat_queue, chat_tx, chat_views, command_jobs, db, secret_guard
 from .push import _redact_secrets
 
 _LIMIT = 20
@@ -181,6 +181,55 @@ def _item(conn, uid, settings, ident, meta, masks):
     return {**card, "status": status} if card else _unavailable(base)
 
 
+_CLAIMS = """FROM chat_commands c JOIN assistant_profiles p ON p.user_id=c.user_id
+             JOIN chat_threads a ON a.id=p.thread_id AND a.user_id=p.user_id AND a.kind='assistant'
+             WHERE c.command_id LIKE 'assistant-action:%'
+               AND JSON_VALUE(c.result,'$.delegation.assistant_thread')=p.thread_id"""
+SUMMARY_COMMAND = "assistant-summary:"
+SUMMARY_MARKER = "[Fuse: automatic handoff update, not a user message.]"
+_PENDING = _CLAIMS + f"""
+    AND JSON_VALUE(c.result,'$.delegation.delivery')='await'
+    AND JSON_VALUE(c.result,'$.delegation.summarize') IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM chat_commands s WHERE s.user_id=c.user_id
+                    AND s.command_id=CONCAT('{SUMMARY_COMMAND}',SUBSTRING_INDEX(c.command_id,':',-1)))
+    AND NOT EXISTS (SELECT 1 FROM chat_runs r WHERE r.active_parent_thread=a.id)"""
+
+
+def _opted(ident, meta):
+    return (ident.startswith("ap_") and meta.get("delivery") == "await"
+            and meta.get("summarize") is True and "schedule" not in meta)
+
+
+def _ready(card):
+    return card["status"] == "completed" and bool(card.get("result"))
+
+
+def _project(conn, uid, settings, ident, meta, masks):
+    card = _item(conn, uid, settings, ident, meta, masks)
+    if not _opted(ident, meta):
+        return card
+    row = conn.execute(
+        """SELECT r.status,r.message_id,r.cancel_requested,JSON_QUERY(r.request,'$.agent.display_parts[0]') AS part
+           FROM chat_commands s LEFT JOIN chat_runs r ON r.user_id=s.user_id AND r.thread_id=?
+             AND r.id=JSON_VALUE(s.result,'$.run_id') AND JSON_VALUE(r.request,'$.agent.wake_receipts.assistant_summary')=?
+           WHERE s.user_id=? AND s.command_id=?""", (meta["assistant_thread"], ident, uid, SUMMARY_COMMAND + ident)).fetchone()
+    card.update(summarize=True, summary_status="failed")
+    if not row:
+        if _ready(card) or card["status"] in ("queued", "held", "running", "waiting"):
+            card["summary_status"] = "pending"
+        return card
+    # A real user steer splits off the summary above the new question. The
+    # run's message_id now belongs to the user's reply, not to this handoff.
+    part = chat_tx._stored_request(row["part"])
+    if part and not part.get("hidden"):
+        card.update(summary_status="completed", summary_message_id=part["id"])
+    elif row["status"] in chat_tx.ACTIVE and not row["cancel_requested"]:
+        card["summary_status"] = "running"
+    elif not part and row["status"] == "completed" and not row["cancel_requested"]:
+        card.update(summary_status="completed", summary_message_id=row["message_id"])
+    return card
+
+
 def items(uid, settings) -> list[dict]:
     """Newest claims for the current assistant conversation, including partial dispatches."""
     uid = int(uid)
@@ -188,11 +237,81 @@ def items(uid, settings) -> list[dict]:
     with db.tx() as conn:
         conn.execute("BEGIN")
         rows = conn.execute(
-            """SELECT c.command_id, JSON_QUERY(c.result,'$.delegation') AS meta
-               FROM chat_commands c JOIN assistant_profiles p ON p.user_id=c.user_id
-               JOIN chat_threads a ON a.id=p.thread_id AND a.user_id=p.user_id AND a.kind='assistant'
-               WHERE c.user_id=? AND c.command_id LIKE 'assistant-action:%'
-                 AND JSON_VALUE(c.result,'$.delegation.assistant_thread')=p.thread_id
-               ORDER BY JSON_VALUE(c.result,'$.delegation.at') DESC,c.rowid DESC LIMIT ?""", (uid, _LIMIT)).fetchall()
-        return [_item(conn, uid, settings, row["command_id"].partition(":")[2], json.loads(row["meta"]), masks)
+            f"""SELECT c.command_id, JSON_QUERY(c.result,'$.delegation') AS meta {_CLAIMS} AND c.user_id=?
+                ORDER BY JSON_VALUE(c.result,'$.delegation.at') DESC,c.rowid DESC LIMIT ?""", (uid, _LIMIT)).fetchall()
+        return [_project(conn, uid, settings, row["command_id"].partition(":")[2], json.loads(row["meta"]), masks)
                 for row in rows]
+
+
+def summary_id(request):
+    agent = request.get("agent")
+    if isinstance(agent, dict) and agent.get("wake") and isinstance(agent.get("wake_receipts"), dict):
+        return agent["wake_receipts"].get("assistant_summary")
+    return None
+
+
+def pending_users():
+    return [row["user_id"] for row in db.fetchall("SELECT DISTINCT c.user_id " + _PENDING)]
+
+
+def fail_summary(uid, ident):
+    """A permanent refusal competes for the same command as turn admission."""
+    key = SUMMARY_COMMAND + ident
+    with chat_tx.transaction() as conn:
+        fingerprint, previous = chat_tx.command(conn, uid, key, ["summary-refused", ident])
+        if previous is None:
+            chat_tx.remember(conn, uid, key, fingerprint, {"failed": True})
+            chat_tx._board_changed(uid)
+
+
+def next_summary(uid):
+    """Oldest ready report, independent of the UI page. An unfinished
+    dispatch can already have a durable downstream turn; a claim alone is not one."""
+    rows = db.fetchall(f"""SELECT c.command_id,c.result,p.settings,a.id,a.revision,a.model
+                          {_PENDING} AND c.user_id=? ORDER BY c.rowid""", (uid,))
+    if not rows:
+        return None
+    masks = secret_guard.map_for(uid)
+    for row in rows:
+        ident = row["command_id"].partition(":")[2]
+        claim = json.loads(row["result"])
+        meta = claim["delegation"]
+        if not _opted(ident, meta):
+            continue
+        with db.tx() as conn:
+            conn.execute("BEGIN")
+            card = _item(conn, uid, assistant._settings(row["settings"]), ident, meta, masks)
+        if _ready(card):
+            # Leave a configured model to start_turn's locked read. A model
+            # change in Settings does not bump the transcript revision.
+            fallback = None if row["model"] else assistant_brain.default_model(uid)
+            return ident, row["id"], row["revision"], fallback
+        if card["status"] in chat_tx.TERMINAL or (card["status"] == "unavailable" and not claim.get("pending")):
+            fail_summary(uid, ident)
+    return None
+
+
+def summary_text(uid, text):
+    # The provider consumer restores protected values for ordinary chats.
+    return _safe(secret_guard.map_for(uid), text, 4000)
+
+
+def summary_report(uid, thread_id, run_id, ident):
+    """Recheck both ends of a server wake, including after a queued restart."""
+    masks = secret_guard.map_for(uid)
+    with db.tx() as conn:
+        conn.execute("BEGIN")
+        row = conn.execute(
+            f"""SELECT JSON_QUERY(c.result,'$.delegation') AS meta,p.settings {_CLAIMS}
+                AND c.user_id=? AND a.id=? AND c.command_id=?
+                AND EXISTS (SELECT 1 FROM chat_commands s JOIN chat_runs r ON r.id=JSON_VALUE(s.result,'$.run_id')
+                            WHERE s.user_id=c.user_id AND s.command_id=? AND r.user_id=c.user_id AND r.thread_id=a.id
+                              AND r.id=? AND r.status IN ('queued','running') AND r.cancel_requested=0)""",
+            (uid, thread_id, "assistant-action:" + ident, SUMMARY_COMMAND + ident, run_id)).fetchone()
+        if row:
+            meta = json.loads(row["meta"])
+            if _opted(ident, meta):
+                card = _item(conn, uid, assistant._settings(row["settings"]), ident, meta, masks)
+                if _ready(card):
+                    return {"subject": card["title"], "report": card["result"]}
+    return None
