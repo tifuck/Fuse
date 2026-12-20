@@ -97,7 +97,26 @@ async def receipts(request: Request):
         return err
     rows = await asyncio.to_thread(assistant_actions.receipts, user["id"])
     rows.update(await asyncio.to_thread(assistant_decisions.own_receipts, user["id"]))
-    return JSONResponse({"receipts": rows}, headers=_NO_STORE)
+    data = {"receipts": rows}
+    work = await asyncio.to_thread(assistant_actions.delegations, user["id"])
+    if work:
+        data["delegations"] = work
+    return JSONResponse(data, headers=_NO_STORE)
+
+
+@router.post("/assistant/delegations/{ident}/release")
+async def release_held(request: Request, ident: str):
+    from .. import chat_runs
+
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    try:
+        thread = await asyncio.to_thread(assistant_actions.release_held, user["id"], ident)
+    except assistant_actions.ActionError as exc:
+        raise HTTPException(409, str(exc)) from None
+    chat_runs.schedule_wake(user["id"], thread)
+    return JSONResponse({"ok": True}, headers=_NO_STORE)
 
 
 @router.post("/assistant/receipts")

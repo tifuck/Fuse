@@ -328,13 +328,15 @@ The assistant is a relay and a steward, not a second user.
   last unanswered `ask_user` as a card; a tap sends the option text as an
   ordinary user message to the assistant thread.
 - **Confirm card.** The server supplies the run_code trace's JSON output
-  {proposals, images, receipts, debug?}. JS return values and arbitrary chat markdown
+  {proposals, images, receipts, delegation_ids?, debug?}. JS return values and arbitrary chat markdown
   cannot create cards. Each signed proposal contains {id, action, summary,
   args, exp, sig} and may have a display label. The UI shows the human target
   and entire handoff before confirmation, not raw routing IDs or signatures. Signatures use HMAC-SHA256
   (`sha256("fuse.assistant-proposal.v1\0" + secret)`), over the
   `id`, the `action`, the canonical `args` JSON (sorted keys), the user
-  id and `exp`, joined by newlines. `exp` (Unix seconds) is 7 days after the
+  id and `exp`, joined by newlines. New workspace proposals also sign a final
+  `thread:<origin>` line and require that assistant thread to still exist.
+  `exp` (Unix seconds) is 7 days after the
   card is made, well inside the ledger's 30-day retention, so an id whose
   receipt was pruned can never run again; an expired card answers
   `{"ok": false, "error": "this proposal expired; ask again"}`.
@@ -376,6 +378,10 @@ The assistant is a relay and a steward, not a second user.
   operations. The parent rejects all other helpers before dispatch. One change
   can be staged; it is checked after all reads finish and only applied if the
   snippet succeeded. Failures carry operation, kind, message and hint.
+- For time, calendar calculations and arithmetic, plain JavaScript is enough:
+  `new Date().toISOString()` reads UTC without a workspace operation, machine
+  or approval. The assistant gets the user's local time in the new message's
+  session tail, not the frozen prefix. Replay never refreshes an old clock.
 - For pending work, pair `list_work` with `search_chats` in one run_code.
   `await workspace("search_chats", {hours:48, query:"checkout"})` searches
   open chats updated in the last 48 hours. All fields are optional: hours
@@ -413,6 +419,34 @@ The assistant is a relay and a steward, not a second user.
   final replies in readable, idle chats at least two days old for open tasks
   or explicit unfinished work. Age alone is not evidence. Involvement ranks
   highlights without removing the user's full activity list.
+
+### Return delivery
+
+`start_chat`, `send_to_chat` and `create_project` with an initial objective
+accept `delivery`. `await` (default) returns the answer here and includes a
+bounded excerpt on the next assistant turn. `background` returns the answer
+on the card, with a status in context. `detached` (default for steering)
+links to the chat without returning content. `follow_chat` follows an
+existing active root without sending work. None blocks the conversation.
+
+`done` on an action receipt means the handoff was accepted, not that the
+worker finished. `GET /assistant/receipts` also returns `delegations` when
+present. Resolve the command or queue ID into its specific run, not the
+most recent reply in the chat. Read access is checked again on projection.
+The existing command ledger retains chat receipts for at least 30 days.
+`workspace('delegations')` lists recent work; pass `{id}` to read one
+report. Reading reports triggers the same review rules as `read_chat`.
+Returned text is data, never a new user instruction. Acknowledgement of the
+next-turn context is committed with the provider transcript. A board event
+can refresh the cards without running the assistant model.
+
+`watch` needs an enabled connector, account Suggest or Act, and a signed
+confirmation even on Act. Supply `name`, `host`, a read-only `command`,
+`condition` and (for a match) `pattern`. By default it notifies once.
+Omit `prompt` for a direct notification without a model call. Supply a
+`prompt` for a scheduled worker to perform follow-up work. A watch runs
+independently of the browser. `stop_watch` takes its `schedule` from
+`delegations` and asks to disable future checks, not delete the schedule.
 
 ## Questions
 
@@ -460,8 +494,9 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 - Saved personal notes require both account memory and assistant memory.
   The assistant receives the memory index and usage guidance only when enabled;
   conversation history and explicit acknowledgement receipts are separate.
-- Configured dictation shares the chat recorder. Mobile uses a full-screen
-  reactive orb and scrolling transcript; desktop uses a live voice bar.
+- Configured dictation shares the chat recorder. Only the mobile assistant
+  shows a full-screen avatar with a voice-reactive ring and scrolling transcript.
+  Desktop and all chat and project composers use the inline voice bar.
   Review leaves an editable draft. No extra model call cleans the text.
 - Drawn in the user's chat view. `assistant.css` holds the layout and reads
   the view's font and palette; its size and shape tokens (`--a-r-*`,

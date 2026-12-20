@@ -81,6 +81,8 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
         )
         held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
                             (thread_id, item_id)).fetchone()["held"]
+        if release or held or item_id.startswith("as-"):
+            chat_tx._board_changed(user_id)
     return bool(held)
 
 
@@ -96,6 +98,7 @@ def delete(user_id: int, thread_id: int, item_id: str) -> None:
         fingerprint, previous = chat_tx.command(conn, user_id, ident, ["cancel_queue", thread_id])
         if previous is None:
             chat_tx.remember(conn, user_id, ident, fingerprint, {"thread_id": thread_id, "cancelled": True})
+            chat_tx._board_changed(user_id)
         conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
 
 
@@ -114,6 +117,8 @@ def hold(user_id: int, thread_id: int, item_id: str | None = None, *, before: in
         updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=? AND created<=?", (thread_id, user_id, before))
     else:
         updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=?", (thread_id, user_id))
+    if updated.rowcount:
+        chat_tx._board_changed(user_id)
     return bool(updated.rowcount)
 
 

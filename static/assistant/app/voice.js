@@ -1,6 +1,40 @@
 import { mountDictation } from "../../chat/dictation-session.js";
 
-export function mountAssistantVoice({ input, form, config }) {
+function openVoiceScreen(renderAvatar, cancel, finish) {
+  const screen = document.createElement("dialog");
+  screen.className = "voice-screen";
+  screen.setAttribute("aria-label", "Dictation");
+  screen.innerHTML = `
+    <div class="voice-status" role="status">Starting microphone…</div>
+    <div class="voice-avatar" aria-hidden="true">${renderAvatar()}</div>
+    <div class="voice-words" dir="auto" aria-live="polite"></div>
+    <div class="voice-actions">
+      <button type="button" data-dictation-cancel>Cancel</button>
+      <button type="button" data-dictation-done autofocus>Review</button>
+    </div>`;
+  // A touch starting on the mic can release over Review once the modal
+  // appears. Only accept pointer clicks that began inside the modal.
+  let pressed = false;
+  screen.addEventListener("pointerdown", () => { pressed = true; });
+  screen.addEventListener("click", event => {
+    if (event.detail && !pressed) event.stopPropagation();
+  }, true);
+  const review = screen.querySelector("[data-dictation-done]");
+  review.addEventListener("click", finish);
+  screen.querySelector("[data-dictation-cancel]").addEventListener("click", cancel);
+  screen.addEventListener("cancel", event => { event.preventDefault(); cancel(); });
+  document.body.append(screen);
+  screen.showModal();
+  return {
+    review,
+    status: screen.querySelector(".voice-status"),
+    avatar: screen.querySelector(".voice-avatar"),
+    words: screen.querySelector(".voice-words"),
+    close() { screen.close(); screen.remove(); },
+  };
+}
+
+export function mountAssistantVoice({ input, form, config, renderAvatar }) {
   if (!config) return null;
   form.classList.add("as-voice");
   const button = document.createElement("button");
@@ -31,6 +65,7 @@ export function mountAssistantVoice({ input, form, config }) {
   }
   return mountDictation({
     input, form, box: form, button, anchor: error, markup, hint,
+    openScreen: (cancel, finish) => openVoiceScreen(renderAvatar, cancel, finish),
     notify(message) {
       hint(message);
       timer = setTimeout(() => hint(""), 6000);

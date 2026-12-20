@@ -1139,7 +1139,7 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
     # Large images are stored once per thread (chat_images), not rewritten
     # inline on every save.
     messages, images = chat_images.canonical(messages)
-    payload = chat_tx.dumps(messages)
+    payload = chat_tx.dumps(messages, sort_keys=False)
     digest = hashlib.md5(payload.encode("ascii")).hexdigest()
     scan = payload
     tools_json = None
@@ -1149,7 +1149,7 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
         tools_json = chat_tx.dumps([str(name)[:64] for name in loaded_tools[:64] if isinstance(name, str)])
     extra = extra if isinstance(extra, dict) else {}
     prompt = extra.get("prompt_snapshot")
-    prompt_json = chat_tx.dumps(prompt) if isinstance(prompt, dict) else None
+    prompt_json = chat_tx.dumps(prompt, sort_keys=False) if isinstance(prompt, dict) else None
     request_col = request_column()  # may look the schema up: not inside the transaction
     with chat_tx.transaction() as conn:
         row = conn.execute(
@@ -1217,6 +1217,15 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
                 pass
         if extra.get("workspace_results"):
             agent["workspace_results"] = extra["workspace_results"][-8:]
+        if extra.get("assistant_returns") and not agent.get("assistant_returns"):
+            # Like command receipts, acknowledge only alongside durable replay.
+            delivered = [key for key in extra["assistant_returns"] if chat_tx._json_needle(key) in scan]
+            if delivered:
+                agent["assistant_tainted"] = True
+                agent["assistant_returns"] = delivered
+                for key in delivered:
+                    conn.execute("INSERT OR IGNORE INTO attention_acks(user_id,ack,created_at) VALUES(?,?,?)",
+                                 (row["user_id"], key, db.now()))
         if extra.get("trace_round") is not None:
             try:
                 # Monotonic: a resume must never hand out a trace id again.

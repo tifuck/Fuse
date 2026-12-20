@@ -5,7 +5,7 @@ import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
 import { mountAssistantVoice } from "./voice.js";
 import { chatUrl, esc, renderMarkdown } from "./md.js";
-import { ICONS, messageBody, waitingCard, workRow } from "./cards.js";
+import { ICONS, delegationCard, messageBody, waitingCard, workRow } from "./cards.js";
 import { buzz, createToast, fitViewport, holdable, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
@@ -27,6 +27,8 @@ const app = {
   model: S.initialModel(config),
   brief: {},
   settled: null,
+  delegations: new Map(),
+  updates: new Set(),
   debug: false,
   older: [],
   more: true,
@@ -55,6 +57,7 @@ mount.innerHTML = '<div class="as" data-mode="thread">' +
   '<p class="as-live" data-live role="status"></p></div></main>' +
   '<footer class="as-dock"><div class="as-column">' +
   '<button class="as-act as-latest" data-act="latest" hidden>Latest messages ↓</button>' +
+  '<button type="button" class="as-act as-update" data-act="update" aria-live="polite" hidden></button>' +
   '<form class="as-composer" data-composer>' +
   '<textarea rows="1" data-input aria-label="Message" enterkeyhint="send"></textarea>' +
   '<div class="as-tools"><button type="button" class="as-model" data-act="model" aria-haspopup="dialog"></button>' +
@@ -80,7 +83,7 @@ const el = {
   greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
   count: $("[data-count]"), welcome: $("[data-welcome]"), catchup: $("[data-catchup]"), written: $("[data-written]"),
   scroll: $("[data-scroll]"), log: $("[data-log]"), live: $("[data-live]"), older: $('[data-act="older"]'), latest: $('[data-act="latest"]'),
-  input: $("[data-input]"), form: $("[data-composer]"), send: $("[data-send]"), model: $('[data-act="model"]'), brief: $('[data-act="brief"]'),
+  update: $('[data-act="update"]'), input: $("[data-input]"), form: $("[data-composer]"), send: $("[data-send]"), model: $('[data-act="model"]'), brief: $('[data-act="brief"]'),
 };
 const toast = createToast($("[data-toast]"));
 
@@ -155,20 +158,47 @@ function statHtml(p) {
     (n || p.keep ? "" : " disabled") + ' aria-label="' + esc(n + " " + p.label.toLowerCase()) + '"><b>' + n + '</b><span><i class="as-dot is-' + p.tone + '"></i>' + esc(p.short) + "</span></button>";
 }
 
-function panelHtml(p, now) {
+function panelHtml(p, now, needs) {
   const body = !p.items.length ? '<p class="as-empty">' + ICONS.check + "<span>" + esc(p.empty || "") + "</span></p>"
-    : p.work ? p.items.map((i) => workRow(i, now)).join("")
-    : p.items.map((i) => waitingCard(i, { now, settled: app.settled, priority: important(i) ? "Important" : "Routine" })).join("");
+    : p.items.map((i) => i.delegation ? delegationCard(i, needs) : p.work ? workRow(i, now)
+      : waitingCard(i, { now, settled: app.settled, projects: config.projects, priority: important(i) ? "Important" : "Routine" })).join("");
   return '<section class="as-panel is-' + p.id + '" data-panel="' + p.id + '" tabindex="-1" aria-labelledby="as-ph-' + p.id + '">' +
     '<header class="as-ph"><i class="as-dot is-' + p.tone + '"></i><h2 id="as-ph-' + p.id + '">' + esc(p.label) + '</h2><span class="as-count">' + (p.items.length || "") + "</span></header>" +
     '<div class="as-pb">' + body + "</div></section>";
 }
 
-function jump(id) {
-  const panel = el.panels.querySelector('[data-panel="' + CSS.escape(id) + '"]');
+function reveal(panel) {
   if (!panel) return;
   panel.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
   panel.focus({ preventScroll: true });
+}
+
+function openActivity() {
+  el.drawer.append(notice);
+  el.drawer.showModal();
+  markSeen();
+}
+
+// Point to new returns outside the viewport without appending a second message.
+function updateLink() {
+  const id = app.updates.values().next().value;
+  const item = app.delegations.get(id);
+  el.update.hidden = !item;
+  if (!item) {
+    el.update.textContent = "";
+    return;
+  }
+  const card = el.log.querySelector('[data-delegation="' + CSS.escape(id) + '"]');
+  const bounds = el.scroll.getBoundingClientRect();
+  const top = card?.getBoundingClientRect().top;
+  if (top >= bounds.top && top < bounds.bottom - 60 && !el.drawer.open) {
+    app.updates.delete(id);
+    return updateLink();
+  }
+  const status = item.delegation.status;
+  const label = status === "completed" ? "Result ready" : status.charAt(0).toUpperCase() + status.slice(1);
+  el.update.textContent = label + ": " + S.itemTitle(item);
+  el.update.dataset.id = id;
 }
 
 let pinned = true;
@@ -176,10 +206,12 @@ function follow() {
   if (!el.welcome.hidden) pinned = true;
   else if (pinned) el.scroll.scrollTop = el.scroll.scrollHeight;
   el.latest.hidden = pinned;
+  updateLink();
 }
 el.scroll.addEventListener("scroll", () => {
   pinned = !el.welcome.hidden || el.scroll.scrollHeight - el.scroll.clientHeight - el.scroll.scrollTop < 48;
   el.latest.hidden = pinned;
+  if (app.updates.size) updateLink();
 });
 const observer = new ResizeObserver(follow);
 observer.observe(el.scroll);
@@ -189,7 +221,8 @@ observer.observe($("[data-column]"));
 const rows = new Map();
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 let shown = 40;
-function paintThread() {
+function paintThread(needs) {
+  const displayed = new Set();
   const all = messages();
   const pending = S.pendingQuestion(all, app.settled);
   const visible = [...app.older, ...all.slice(-shown)].filter((m) => !m.auto && (m.role === "assistant" || S.isUserTurn(m)));
@@ -211,9 +244,27 @@ function paintThread() {
     const { node } = row;
     const active = app.model.thread?.run?.message_id === id;
     const question = pending?.messageId === id ? pending.id : null;
-    if (row.message !== m || row.active || active || row.question !== question || row.settled !== app.settled || row.debug !== app.debug) {
+    if (row.message !== m || row.active || active || row.question !== question || row.settled !== app.settled || row.debug !== app.debug ||
+        row.returns.some((id) => displayed.has(id)) || (row.returns.length && row.board !== app.model.board)) {
       row.items = new Map();
-      const html = messageBody(m, { pending, settled: app.settled, items: row.items, debug: app.debug });
+      row.returns = [];
+      row.board = app.model.board;
+      const delegation = (id) => {
+        const item = app.delegations.get(id);
+        if (!item) {
+          // A direct Act trace can arrive before a board invalidation.
+          if (active && !row.requested?.has(id)) {
+            (row.requested ??= new Set()).add(id);
+            scheduleBoard(250);
+          }
+          return null;
+        }
+        if (displayed.has(id)) return "";
+        displayed.add(id);
+        row.returns.push(id);
+        return delegationCard(item, needs);
+      };
+      const html = messageBody(m, { pending, settled: app.settled, items: row.items, debug: app.debug, projects: config.projects, delegation });
       const expanded = app.debug && node.querySelector(".as-debug[open]");
       if (setHtml(node, html)) {
         wire(node);
@@ -222,6 +273,7 @@ function paintThread() {
       node.hidden = !html;
       Object.assign(row, { message: m, active, question, settled: app.settled, debug: app.debug });
     }
+    for (const id of row.returns) displayed.add(id);
     for (const [key, value] of row.items) app.items.set(key, value);
     if (!node.hidden && m.created_at) {
       const at = new Date(m.created_at);
@@ -297,11 +349,13 @@ function paintNow() {
   const urgent = needs.filter(important);
   const routine = needs.filter((i) => !important(i));
   app.items = new Map();
-  for (const i of [...needs, ...moving]) app.items.set(S.itemKey(i), { item: i });
+  for (const i of [...needs, ...moving, ...app.delegations.values()]) app.items.set(S.itemKey(i), { item: i });
+  const panels = S.boardPanels([...urgent, ...routine], moving, app.delegations);
+  const working = panels.find((p) => p.work).items;
   el.name.textContent = app.model.profile.name;
-  el.count.textContent = urgent.length || needs.length || moving.length || "";
+  el.count.textContent = urgent.length || needs.length || working.length || "";
   el.count.classList.toggle("is-important", Boolean(urgent.length));
-  el.count.parentElement.setAttribute("aria-label", "Activity: " + urgent.length + " important, " + routine.length + " routine, " + moving.length + " in progress");
+  el.count.parentElement.setAttribute("aria-label", "Activity: " + urgent.length + " important, " + routine.length + " routine, " + working.length + " in progress");
   el.greet.textContent = S.greeting(now);
   const summary = renderMarkdown(S.briefFallback(needs, moving));
   setHtml(el.catchup, urgent.length ? renderMarkdown(S.briefFallback(urgent.slice(0, 3), [])) : "");
@@ -311,11 +365,10 @@ function paintNow() {
   el.brief.disabled = Boolean(b.pending);
   el.since.textContent = b.pending ? "Writing brief…" : b.text && b.generated_at ? "Written " + S.relTime(b.generated_at, now) : "Live from your chats";
   setHtml(el.written, !el.brief.hidden && !b.pending && b.text ? renderMarkdown(b.text) : "");
-  const panels = S.boardPanels([...urgent, ...routine], moving);
   setHtml(el.stats, panels.filter((p) => p.stat).map(statHtml).join(""));
-  if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now)).join(""))) wire(el.panels);
-  paintAvatar(avatarState(needs, moving));
-  paintThread();
+  if (setHtml(el.panels, panels.filter((p) => p.keep || p.items.length).map((p) => panelHtml(p, now, needs)).join(""))) wire(el.panels);
+  paintAvatar(avatarState(needs, working));
+  paintThread(needs);
 }
 
 let frame = 0;
@@ -411,6 +464,7 @@ function scheduleBoard(ms = 1200) {
     boardDirty = document.hidden;
     if (boardDirty) return;
     const epoch = ++boardEpoch;
+    loadReceipts();
     try {
       const data = await api("/assistant/state");
       if (epoch !== boardEpoch) return;
@@ -475,6 +529,7 @@ async function handleEvents(events) {
       }
       refresh = true;
     } else if (event.type === "assistant.updated") scheduleBoard(250);
+    if (event.type === "run.completed" && event.thread_id === app.model.threadId) refresh = true;
     const out = S.reduce(app.model, event);
     app.model = out.model;
     for (const fx of out.effects) {
@@ -503,7 +558,6 @@ const stream = createStream({
     app.status = s;
     if (s === "live" && was !== "live" && was !== "connecting") {
       scheduleBoard(0);
-      loadReceipts();
     }
     paint();
   },
@@ -645,6 +699,10 @@ async function act(action, key, btn) {
     } });
     return;
   }
+  if (action === "review" && entry) {
+    if (!el.drawer.open) openActivity();
+    return reveal(el.panels.querySelector('.as-card[data-key="' + CSS.escape(key) + '"]'));
+  }
   if (action === "answer") return send(btn.dataset.say, btn);
   if (action === "fill" && entry && entry.item.public_id) return fill(entry.item, btn.dataset.say, btn);
   if (action === "confirm" || action === "dismiss-proposal") {
@@ -654,12 +712,20 @@ async function act(action, key, btn) {
   }
   const item = entry && entry.item;
   const req = item && S.actionRequest(item, action);
-  if (!req) return;
+  if (!req || inFlight.has(key)) return;
+  inFlight.add(key);
   const scope = btn && (btn.closest(".as-card, .as-mv, .as-dr") || btn);
   scope.classList.add("is-busy");
   try {
-    await api(req.url, { method: "POST", body: req.body });
+    const data = await api(req.url, { method: req.method || "POST", body: req.body });
     buzz(14);
+    if (item.delegation) {
+      const result = action === "check" ? data.error || (data.hit ? "Condition met" : "Condition not met")
+        : action === "pause" ? "Paused" : S.ACTION_DONE[action];
+      toast(result + ": " + S.clip(S.itemTitle(item), 32));
+      scheduleBoard(0);
+      return;
+    }
     if (action === "dismiss") {
       clearBrief();
       paint();
@@ -676,6 +742,7 @@ async function act(action, key, btn) {
   } catch (error) {
     toast(error.message);
   } finally {
+    inFlight.delete(key);
     scope.classList.remove("is-busy");
   }
 }
@@ -704,18 +771,32 @@ async function fill(item, text, btn) {
   }
 }
 
+let receiptsEpoch = 0;
 async function loadReceipts() {
+  const epoch = ++receiptsEpoch;
   try {
-    const { receipts } = await api("/assistant/receipts");
+    const { receipts, delegations } = await api("/assistant/receipts");
+    if (epoch !== receiptsEpoch) return;
+    const items = S.delegationItems(delegations);
+    const updates = new Set();
+    for (const [id, item] of items) {
+      const before = app.delegations.get(id)?.delegation;
+      const { status, result, delivery } = item.delegation;
+      if (!app.settled || delivery === "detached" || (!result && ["running", "queued", "paused", "watching"].includes(status))) continue;
+      if (app.updates.has(id) || before?.status !== status || before?.result !== result || before?.last_fire_at !== item.delegation.last_fire_at) updates.add(id);
+    }
+    app.updates = updates;
+    app.delegations = items;
     app.settled = { ...app.settled, ...receipts };
     paint();
   } catch (error) {
+    if (epoch !== receiptsEpoch) return;
     toast("Could not load action results: " + error.message, { label: "Retry", run: loadReceipts });
   }
 }
 
 async function resolveProposal(p, confirm) {
-  if (["busy", "done", "dismissed"].includes(app.settled[p.id]?.state)) return;
+  if (app.settled[p.id]?.processing || ["processing", "busy", "done", "dismissed"].includes(app.settled[p.id]?.state)) return;
   function settle(state, text) {
     app.settled = { ...app.settled, [p.id]: { state, text } };
     paint();
@@ -750,11 +831,16 @@ root.addEventListener("click", (e) => {
   if (!t || t.hasAttribute("data-hold")) return;
   const a = t.dataset.act;
   if (a === "open") return;
-  if (a === "activity") {
-    el.drawer.append(notice);
-    el.drawer.showModal();
-    markSeen();
-    return;
+  if (a === "activity") return openActivity();
+  if (a === "update") {
+    const id = t.dataset.id;
+    app.updates.delete(id);
+    updateLink();
+    const sel = '[data-delegation="' + CSS.escape(id) + '"]';
+    const card = el.log.querySelector(sel);
+    if (!card) openActivity();
+    else pinned = false;
+    return reveal(card || el.panels.querySelector(sel));
   }
   if (a === "close") return el.drawer.close();
   if (a === "brief") return loadBrief();
@@ -768,7 +854,7 @@ root.addEventListener("click", (e) => {
   if (a === "pet") return flash("done", 1100);
   if (a === "menu") return openSheet();
   if (a === "model") return openSheet("model");
-  if (a === "jump") return jump(t.dataset.to);
+  if (a === "jump") return reveal(el.panels.querySelector('[data-panel="' + CSS.escape(t.dataset.to) + '"]'));
   act(a, t.dataset.key, t);
 });
 
@@ -837,7 +923,10 @@ window.addEventListener("pageswap", (e) => {
 });
 
 fitViewport(root);
-mountAssistantVoice({ input: el.input, form: el.form, config: config.speech });
+mountAssistantVoice({
+  input: el.input, form: el.form, config: config.speech,
+  renderAvatar: () => avatarSvg(app.model.profile.avatar, "idle", { uid: "as-voice" }),
+});
 paintNow();
 loadThread();
 loadReceipts();
@@ -846,9 +935,9 @@ setInterval(paint, 60000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     if (boardDirty) scheduleBoard(0);
+    else loadReceipts();
     paint();
     markSeen();
-    loadReceipts();
   }
 });
 window.addEventListener("online", () => {

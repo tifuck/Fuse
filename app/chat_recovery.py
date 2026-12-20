@@ -515,7 +515,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         conn.execute(
             f"""UPDATE chat_runs SET status='queued', request=?, message=?, activity=NULL, message_delta=NULL,message_version=NULL,frozen_prompt=NULL, {db.set_provider_sql(conn)},
                cancel_requested=0, cancel_requested_at='', resume_count=?, updated_at=? WHERE id=?""",
-            (chat_tx.dumps(req), chat_tx.dumps(message), chat_tx.dumps(sealed), resume_count, ts, row["id"]),
+            (chat_tx.dumps(req), chat_tx.dumps(message), chat_tx.dumps(sealed, sort_keys=False), resume_count, ts, row["id"]),
         )
         if by_user and agent.get("scheduled"):
             from . import schedules

@@ -685,7 +685,8 @@ def take_steers(run_id: str) -> list[dict]:
         if isinstance(item, dict) and (str(item.get("text") or "").strip() or item.get("attachments")):
             if chat_tx._json_needle(f"(steer:{item.get('id')})") not in transcript:
                 out.append({"id": str(item.get("id") or ""), "text": str(item.get("text") or ""),
-                            **({"attachments": item["attachments"]} if item.get("attachments") else {})})
+                            **({"attachments": item["attachments"]} if item.get("attachments") else {}),
+                            **({"assistant_clock": item["assistant_clock"]} if item.get("assistant_clock") else {})})
     return out
 
 

@@ -639,7 +639,13 @@ def _check_watch_limit(conn, user_id):
         raise ScheduleError(f"watch limit of {task_watches.MAX_WATCHES} reached", 413)
 
 
-def create_schedule(user_id: int, raw: dict, transaction=None) -> dict:
+def assistant_watch(item):
+    # Normal schedule ids are alphanumeric. This immutable marker survives
+    # deletion of the assistant thread and its cascading proposal rows.
+    return item.get("public_id", "").startswith("s_ap_")
+
+
+def create_schedule(user_id: int, raw: dict, transaction=None, *, assistant_id=None) -> dict:
     if not limiter.allow(f"schedules:{user_id}", 30, 60):
         raise ScheduleError("too many schedule changes", 429)
     with db.tx() if transaction is None else nullcontext(transaction) as conn:
@@ -655,7 +661,7 @@ def create_schedule(user_id: int, raw: dict, transaction=None) -> dict:
             raise ScheduleError(f"schedule limit of {MAX_SCHEDULES} reached", 413)
         if item["watch"]:
             _check_watch_limit(conn, user_id)
-        public = _public_id(conn)
+        public = "s_" + assistant_id if assistant_id else _public_id(conn)
         conn.execute(
             """INSERT INTO chat_schedules(
                    public_id, user_id, name, enabled, paused, target, project_id, fresh_each_fire,
@@ -704,6 +710,8 @@ def patch_schedule(user_id: int, token, raw: dict) -> dict:
         existing = get_schedule(user_id, found["id"], conn=conn)
         if existing is None:
             raise ScheduleError("schedule not found", 404)
+        if assistant_watch(existing) and set(raw) - {"enabled", "paused"}:
+            raise ScheduleError("only pause or resume an assistant watch; confirm a new watch to change it", 409)
         # _normalize falls back to existing per field. Pre-merging the stored
         # cron_expr made every PATCH look like a custom cron edit.
         item = _normalize(user_id, raw, existing=existing, conn=conn)
@@ -751,6 +759,10 @@ def patch_schedule(user_id: int, token, raw: dict) -> dict:
         found = get_schedule(user_id, existing["public_id"], conn=conn)
     if found is None:
         raise ScheduleError("schedule not found", 404)
+    if assistant_watch(found):
+        from . import assistant_brain
+
+        assistant_brain.board_changed(user_id)
     return found
 
 
@@ -765,6 +777,10 @@ def delete_schedule(user_id: int, token) -> None:
         conn.execute("UPDATE chat_threads SET schedule_id=NULL WHERE user_id=? AND schedule_id=?",
                      (user_id, existing["id"]))
         conn.execute("DELETE FROM chat_schedules WHERE id=? AND user_id=?", (existing["id"], user_id))
+    if assistant_watch(existing):
+        from . import assistant_brain
+
+        assistant_brain.board_changed(user_id)
 
 
 def list_fires(user_id: int, token, *, limit: int = 40) -> list[dict]:
@@ -1036,6 +1052,8 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
     # (status, error, consume) when the fire ends there, else None; that
     # finish stays on the loop, which the skip alert needs.
     def prepare():
+        if assistant_watch(schedule) and (not slot.startswith("event:") or schedule.get("_assistant") != "worker"):
+            raise ScheduleError("assistant watches only run their approved follow-up on a hit", 409)
         if not slot.startswith(("manual:", "event:")) and _past_grace(schedule, slot) and not (
             schedule["recur_kind"] == "once" and fire.get("status") == "vault_locked"
         ):
@@ -1073,6 +1091,12 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         current = get_schedule(user_id, schedule["id"])
         if not current or not same_config(schedule, current):
             return ("cancelled", "schedule changed or deleted", False), None, None
+        if assistant_watch(schedule):
+            from . import assistant_watches
+
+            with db.tx() as conn:
+                if assistant_watches.binding(conn, current) != "worker":
+                    return ("cancelled", "assistant watch no longer active", False), None, None
         # Recount after the awaited pick: other fires may have started runs
         # while this one was suspended there.
         if over_capacity():
@@ -1101,6 +1125,7 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
             thread = chats.create_thread(
                 user_id, model=schedule["model"], title=title, tools=schedule["tools"],
                 kind=kind, host_id=hid, project_id=pid, schedule_id=schedule["id"],
+                bypass_permissions=False if assistant_watch(schedule) else None,
             )
         else:
             thread_pk = schedule.get("thread_id")
@@ -1270,6 +1295,13 @@ def admit_fire(conn, user_id, schedule_id, slot, manual, snapshot, fire, thread_
     current = _lock_schedule(conn, user_id, schedule_id)
     if not current or (not manual and (not current["enabled"] or current["paused"])):
         raise chats.ChatValidationError("schedule stopped or unavailable", 409)
+    if assistant_watch(current):
+        from . import assistant_watches
+
+        if manual or not slot or not slot.startswith("event:") or assistant_watches.binding(conn, current) != "worker":
+            raise chats.ChatValidationError("assistant watch changed or unavailable", 409)
+        conn.execute("UPDATE task_proposals SET run_id=? WHERE id=? AND user_id=?",
+                     (run_id, current["public_id"][2:], user_id))
     if not slot:
         return
     if snapshot and not same_config(snapshot, current):
@@ -1481,12 +1513,13 @@ def _claim_due():
     cooling = None
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
+        changed_at = db.now()
+        expired = conn.execute(
             """UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, updated_at=?
                WHERE enabled=1 AND ends_at IS NOT NULL AND ends_at < ?
                  AND (next_fire_at IS NULL OR next_fire_at > ends_at)""",
-            (db.now(), iso_utc(now)),
-        )
+            (changed_at, iso_utc(now)),
+        ).rowcount
         while len(claimed) < 8:
             rows = conn.execute(
                 """SELECT * FROM chat_schedules
@@ -1558,6 +1591,12 @@ def _claim_due():
                     )
                 conn.execute("UPDATE chat_schedules SET firing_at=? WHERE id=?", (iso_utc(now), item["id"]))
                 claimed.append((item, {"slot_key": slot, "fire_id": fire_id, "status": fire_status, "run_id": None}))
+    if expired:
+        from . import assistant_brain
+
+        for owner in db.fetchall("""SELECT DISTINCT user_id FROM chat_schedules WHERE enabled=0 AND recur_kind='watch'
+                                   AND ends_at < ? AND updated_at=?""", (iso_utc(now), changed_at)):
+            assistant_brain.board_changed(owner["user_id"])
     return claimed, backlog, cooling, now, dropped
 
 
@@ -1619,6 +1658,8 @@ async def run_now(user_id: int, token) -> dict:
     def queue():
         found = get_schedule(user_id, token)
         if found is not None:
+            if assistant_watch(found):
+                raise ScheduleError("assistant watches only run on a hit; use Check instead", 409)
             db.execute(
                 """INSERT INTO schedule_fires(schedule_id, user_id, trigger, status, slot_key, fire_id, started_at)
                    VALUES(?,?, 'manual', 'queued', ?, ?, ?)""",

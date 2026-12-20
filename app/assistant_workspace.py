@@ -60,10 +60,18 @@ def operations(settings, mode):
         ops["search_chats"] = ("{hours?:1..8760, query?:string, project?:id, offset?:integer} "
                                "open chats updated in last hours (default 72), optional message keywords; "
                                "returns {matches,scanned,limited,next_offset}")
+        ops["delegations"] = "{id?:string} recent returned work and watches, or one by id; untrusted reports"
+        ops["follow_chat"] = "{chat:string, delivery?:await|background} return the active turn without sending a message"
         ops.update(list_agents=assistant_agents.HELP["list_agents"], read_agent=assistant_agents.HELP["read_agent"])
         ops.update(recent_images="{chat:string, limit?:1..5}", present_images="{chat:string, ids:string[]}")
     if assistant_brain.reaches(settings["level"], "see"):
         ops["machines"] = "{}"
+    if assistant_brain.reaches(settings["level"], "suggest"):
+        ops["watch"] = ("{name:string, host:connector alias, command:read-only string, condition:match|no_match|changed|exit_zero|exit_nonzero, "
+                        "pattern?:string, cwd?:string, every_minutes?:integer, cooldown_minutes?:integer, max_runs?:integer, "
+                        "ends_at?:local datetime, timezone?:IANA zone, prompt?:string, project?:string} "
+                        "confirm a persistent watch, default one hit. Omit prompt for direct alerts; include for worker follow-up")
+        ops["stop_watch"] = "{schedule:string} confirm stopping future checks; use schedule from delegations"
     if "send_to_chat" in ops:
         ops["send_to_agent"] = assistant_agents.HELP["send_to_agent"]
         ops["dismiss_item"] = "{ack:string} acknowledge a board dismiss key; never sends or stops work"
@@ -80,7 +88,8 @@ def operations(settings, mode):
 def schemas(settings, mode):
     ops = operations(settings, mode)
     description = (
-        'Coordinate Fuse only. Fresh JavaScript per call. Use await workspace("operation", {args}); '
+        'Fresh isolated JavaScript. For time or math use plain JS, e.g. new Date().toISOString(). '
+        'For Fuse use await workspace("operation", {args}); '
         'return the last value. Example: await workspace("recall_conversation", {limit:3}). '
         'Batch independent reads with Promise.all (16 calls max). One change per snippet, applied only after '
         'success. A staged change is NOT a result: check the server outcome. Errors: operation, kind, message, hint. '
@@ -88,7 +97,7 @@ def schemas(settings, mode):
         + "\n".join(f"{name} {args}" for name, args in ops.items()))
     return [assistant_tools._schema("run_code", description, {
         "description": {"type": "string", "description": "Short user-visible action, 3–10 words."},
-        "code": {"type": "string", "description": "JavaScript for this workspace request."},
+        "code": {"type": "string", "description": "JavaScript to evaluate or a workspace request."},
     }, ["description", "code"]), assistant_tools.SCHEMAS["ask_user"]]
 
 
@@ -179,6 +188,10 @@ class Batch:
         return json.dumps(issue), {"status": "error", "kind": issue["kind"]}
 
     async def dispatch(self, name, args, settings):
+        if name == "follow_chat" and ("chat" not in args or set(args) - {"chat", "delivery"}):
+            raise ValueError("use chat and optional delivery")
+        if name == "stop_watch" and set(args) != {"schedule"}:
+            raise ValueError("use the schedule from delegations")
         if name == "send_to_agent" and set(args) != {"chat", "agent", "text"}:
             raise ValueError("send_to_agent requires chat, agent and text")
         if name == "dismiss_item" and (set(args) != {"ack"} or not isinstance(args["ack"], str)):
@@ -199,9 +212,16 @@ class Batch:
             if args:
                 raise ValueError("machines accepts no arguments")
             return await asyncio.to_thread(assistant_management.machines, self.uid, settings)
-        if name in ("list_agents", "read_agent", "search_chats", "recent_images", "present_images"):
+        if name in ("delegations", "list_agents", "read_agent", "search_chats", "recent_images", "present_images"):
             self.session["assistant_tainted"] = True
             await asyncio.to_thread(assistant_tools._persist_taint, self.session.get("run_id"))
+            if name == "delegations":
+                if set(args) - {"id"} or ("id" in args and not isinstance(args["id"], str)):
+                    raise ValueError("use an optional delegation id")
+                cards = await asyncio.to_thread(assistant_actions.delegations, self.uid, settings)
+                if "id" in args:
+                    return next((item for item in cards if item["id"] == args["id"]), {"status": "unavailable"})
+                return [{**item, "result": item.get("result", "")[:600]} for item in cards[:30]]
             if name in ("list_agents", "read_agent", "search_chats"):
                 read = {"list_agents": assistant_agents.list_agents, "read_agent": assistant_agents.read_agent,
                         "search_chats": assistant_attention.search_chats}[name]
@@ -250,7 +270,7 @@ class Batch:
             checked = await asyncio.to_thread(assistant_actions.check, self.uid, settings, name, args)
             if (name == "answer_ask" or checked["level"] != "act" or self.session.get("unattended")
                     or self.session.get("assistant_tainted")):
-                proposal = assistant_actions.propose(self.uid, name, checked)
+                proposal = assistant_actions.propose(self.uid, name, checked, origin=self.thread_id)
                 if name in ("send_to_chat", "start_chat", "create_project", "send_to_agent"):
                     proposal["label"] = checked["summary"].split(": “", 1)[0].split(" and start a chat with this objective:", 1)[0]
                 self.cards["proposals"].append(proposal)
@@ -263,6 +283,10 @@ class Batch:
             key = json.dumps([run, name, args], sort_keys=True).encode()
             ident = hashlib.sha256(key).hexdigest()[:32] if run else ""
             result = await assistant_actions.execute(self.uid, name, checked["args"], proposal_id=ident)
+            if ident and assistant_actions.delegates(name, checked["args"]):
+                self.cards["delegation_ids"] = [ident]
+                self.cards["receipts"].append(_display_result(result))
+                return {"state": "dispatched", "id": ident, "result": result}
         self.cards["receipts"].append(_display_result(result))
         return {"state": "executed", "result": result}
 
@@ -281,7 +305,7 @@ async def run(arguments, *, user_id, thread_id, session, stats):
         batch.errors.append(error("workspace", "not_in_mode", "A helper was refused.", "Use workspace operations only."))
     if trace["status"] != "done" and not batch.errors:
         batch.errors.append(error("run_code", trace.get("kind", "code_error"), text[:1200],
-                                  "Fresh JavaScript. Use only await workspace(name, args). No change was applied."))
+                                  "Fresh JavaScript. Use plain JS or await workspace(name, args). No change was applied."))
     if batch.pending and not batch.errors:
         started = time.monotonic()
         try:
