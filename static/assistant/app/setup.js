@@ -33,7 +33,7 @@ export function runSetup(ctx) {
     if (!isLast(flow)) {
       title.textContent = "Meet your assistant";
       review.textContent = "Preferences";
-      body.innerHTML = '<div class="as-step"><p class="as-lede">Pick a companion to help you keep up with your chats. You can change everything later in Settings.</p>' +
+      body.innerHTML = '<div class="as-step">' +
         '<label class="as-namefield"><span>Name</span><input data-name maxlength="40" autocomplete="off" spellcheck="false" placeholder="' + esc(flow.saved.name) + '" value="' + esc(draft.name) + '"></label>' +
         '<div data-picker></div></div>';
       mountPicker(body.querySelector("[data-picker]"), { spec: draft.avatar, onChange: (look) => { draft.avatar = look; } });

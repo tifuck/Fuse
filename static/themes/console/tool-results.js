@@ -382,7 +382,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       // A run that went on past calls that failed says how many did.
       : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : `Returned ${said}`;
     // Folded, the source's line says what it holds; opened, the error is in it.
-    const sourceTag = own && items.length ? `<span class="chat-console-codemeta chat-console-codeerr is-stdout-preview"><span class="chat-console-dim"> · </span>error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
+    const sourceTag = own && items.length ? `<span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> · </span>error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
     const sourceBody = own
       ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
       : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`;
@@ -465,7 +465,7 @@ function consoleWithTruncNote(trace, html) {
 
 // A call as a row of a tree: its line with how it ended beside it (the
 // words its own row uses), and the output it opens to. A long command is cut
-// on its line and wraps whole when the row opens.
+// on its line, opened or not; the open prints it whole above its output.
 function consoleTreeCall(trace, live) {
     const p = deps.toolPresentation(trace, live);
     const state = consoleCallState(trace, p);
@@ -474,21 +474,20 @@ function consoleTreeCall(trace, live) {
     const metaHtml = p.running ? "running…" : stat || (fold.statusHtml ?? consoleStatusHtml(fold.status));
     const meta = p.running ? metaHtml : fold.status;
     // A failed call opens to its error once, whole and red, in place of the
-    // one on its line, which a narrow screen cuts however short it is.
-    const errorFold = p.failed && !["run_terminal_command", "get_command_output"].includes(trace.name) && /^(Error|Cancelled|Not run): /.test(fold.status);
-    const errorBody = errorFold
-      ? `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(fold.openStatus || fold.status)}</div></div>${fold.full}` : "";
-    const stdoutPreview = errorBody ? true : trace.name === "run_terminal_command" && !p.running && !fold.keep && Boolean(fold.full);
-    const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta${stdoutPreview ? " is-stdout-preview" : ""}">${metaHtml}</span>` : ""}`;
+    // one on its line, which a narrow screen cuts however short it is. A
+    // command prints it under its output, where its own row ends.
+    const shell = ["run_terminal_command", "get_command_output"].includes(trace.name);
+    const errorFold = p.failed && /^(Error|Cancelled|Not run): /.test(fold.status);
+    const errorLine = errorFold ? `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(fold.openStatus || fold.status)}</div></div>` : "";
+    const errorBody = errorFold && !shell ? errorLine + fold.full : "";
+    const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
     const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
-    // The command opens above its output only when the line shows its
-    // description, or cuts it short.
-    const shown = command && !trace.description && !command.includes("\n") && command.length <= 80;
     // A failed command opens to its output: its line already says how it failed.
     const detail = consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : p.failed, p.running);
-    // A failed command's one line of output stays under it when its line is too long to show it all.
-    const output = consoleLooseSame(detail, meta) && !(fold?.keep && command.length + String(meta).length > 90) ? "" : detail;
-    const body = errorFold ? errorBody : consoleWithTruncNote(trace, (command && !shown ? consoleCommandHtml(trace) : "") + output);
+    // A command opens to itself and all its output, as its own row does: its
+    // line may cut either at any width.
+    const output = !command && consoleLooseSame(detail, meta) ? "" : detail;
+    const body = errorBody || consoleWithTruncNote(trace, (command ? consoleCommandHtml(trace) : "") + output + (shell ? errorLine : ""));
     return { head, body, state, tool: trace.name, title: command || trace.path || "" };
   }
 
