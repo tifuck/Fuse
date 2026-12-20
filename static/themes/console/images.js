@@ -59,7 +59,8 @@ function imagesWindowHtml() {
     const pic = src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<span class="chat-images-gone">No preview</span>';
     return `<button type="button" class="chat-images-tile" role="listitem" data-images-item="${index}" data-src="${esc(src)}" data-name="${esc(name)}" data-path="${esc(path)}" data-meta="${esc(meta)}" aria-label="${esc(`Image ${index + 1}: ${name}`)}" title="${esc(path || name)}">
         <span class="chat-images-pic">${pic}</span>
-        <span class="chat-images-label"><b>${index + 1}</b><span>${esc(name)}</span></span>
+        <span class="chat-images-label"><b>${index + 1}</b><span>${esc(name)}</span></span>${source ? `
+        <span class="chat-images-src">${esc(source)}</span>` : ""}
       </button>`;
   }
 

@@ -21,6 +21,7 @@ test('the main view holds main, then each subagent with pictures, oldest first',
   const groups = imageGroups({ messages: [{ tools: [pic('m1')] }], rows, agent: null });
   assert.deepEqual(groups.map((group) => [group.key, group.label, group.list.map((trace) => trace.id)]),
     [['main', 'Main agent', ['m1']], ['old', 'Subagent', ['o1']], ['new', 'Check the logs', ['n1']]]);
+  assert.ok(groups.every((group) => group.list.every((trace) => trace.name === 'read_file')), 'row pictures read as read_file calls');
   assert.deepEqual(imageGroups({ messages: [], rows: [{ id: 'x' }], agent: null }), [], 'no pictures, no groups');
 });
 

@@ -27,7 +27,9 @@ export function imageGroups({ messages, rows, agent }) {
   const main = viewedIn(messages);
   if (main.length) groups.push({ key: "main", label: "Main agent", list: main });
   for (const row of [...(rows || [])].reverse()) {
-    const list = (Array.isArray(row && row.images) ? row.images : []).filter((trace) => trace && trace.image && typeof trace.image === "object");
+    // A row lists read_file calls only, without the name the themes read.
+    const list = (Array.isArray(row && row.images) ? row.images : []).filter((trace) => trace && trace.image && typeof trace.image === "object")
+      .map((trace) => ({ ...trace, name: "read_file" }));
     if (list.length) groups.push({ key: String(row.id), label: String(row.description || "").trim() || "Subagent", list });
   }
   return groups;

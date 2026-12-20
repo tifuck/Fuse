@@ -188,6 +188,16 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hea
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[aria-checked="true"] > svg { color: var(--brass); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[aria-checked="true"]::after { float: none; padding-left: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi.has-notes::after { content: ""; flex: none; width: 6px; height: 6px; background: var(--brass); }
+@media (max-width: 800px) {
+  /* One row on a phone too, as in the other views: the title between the
+     sidebar toggle and the few controls the bar keeps now. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] { --chat-bar-h: 2.75rem; --chat-bar-min-h: 2.75rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar { flex-wrap: nowrap; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar::after { content: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-project-chip { order: 0; max-width: min(9.5rem, 34%); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar .chat-bar-title { order: 0; flex: 1 1 0; min-width: 0; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+}
 @media (max-width: 640px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar-actions > [data-head-fold] { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu [data-head-proxy]:not([hidden]) { display: flex; }
