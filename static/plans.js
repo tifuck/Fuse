@@ -36,7 +36,10 @@
   const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
   const initialAccount = Number(params.get("account")) || 0;
   const state = {
-    tab: params.get("tab") === "accounts" || initialAccount ? "accounts" : "compare",
+    tab: params.get("tab") === "accounts" || initialAccount ? "accounts" : params.get("tab") === "history" ? "history" : "compare",
+    historyDays: RANGES.includes(Number(params.get("range"))) ? Number(params.get("range")) : 0,
+    meters: new Map(),
+    models: new Map(),
     days: RANGES.includes(Number(params.get("days"))) ? Number(params.get("days")) : 30,
     group: params.get("group") === "provider" ? "provider" : "price",
     unit: params.get("unit") === "tokens" ? "tokens" : "usd",
@@ -53,6 +56,8 @@
   let detail = null;
   let controller = null;
   let detailController = null;
+  let historyData = null;
+  let historyController = null;
 
   /* —— Formatting —— */
   function cssVar(name) {
@@ -198,6 +203,7 @@
       <div class="pl-bar-left">
         <div class="uz-seg pl-tabs" role="tablist" aria-label="Plans sections" data-pl-tabs>
           <button type="button" role="tab" data-pl-tab="compare" aria-selected="true" class="on">Compare <span class="pl-tab-count" data-pl-count hidden></span></button>
+          <button type="button" role="tab" data-pl-tab="history" aria-selected="false">History</button>
           <button type="button" role="tab" data-pl-tab="accounts" aria-selected="false">Accounts <span class="pl-tab-count" data-pl-acct-count hidden></span></button>
         </div>
         <p class="pl-status" data-plans-status aria-live="polite">Loading plans…</p>
@@ -213,11 +219,13 @@
         </div>
         <div class="uz-seg pl-range" role="group" aria-label="Measure over" data-pl-range>
           ${RANGES.map((d) => `<button type="button" data-days="${d}" aria-pressed="false" title="Quota cycles of the last ${d} days">${d}d</button>`).join("")}
+          <button type="button" data-days="0" aria-pressed="false" hidden>All</button>
         </div>
       </div>
     </header>
     <div data-pl-changes hidden></div>
     <div class="pl-view" data-pl-view="compare"></div>
+    <div class="pl-view" data-pl-view="history" hidden></div>
     <div class="pl-view" data-pl-view="accounts" hidden>
       <section class="uz-panel pl-accounts" aria-labelledby="pl-accounts-title">
         <h2 id="pl-accounts-title">Your accounts</h2>
@@ -243,7 +251,8 @@
     state.days === 30 ? q.delete("days") : q.set("days", state.days);
     state.group === "price" ? q.delete("group") : q.set("group", state.group);
     state.unit === "usd" ? q.delete("unit") : q.set("unit", state.unit);
-    state.account ? q.set("account", state.account) : q.delete("account");
+    state.historyDays ? q.set("range", state.historyDays) : q.delete("range");
+    state.account && state.tab === "accounts" ? q.set("account", state.account) : q.delete("account");
     state.account && state.start ? q.set("start", state.start) : q.delete("start");
     state.account && state.end ? q.set("end", state.end) : q.delete("end");
     history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
@@ -336,46 +345,59 @@
   /* —— Compare view —— */
   function syncTabs() {
     const hasAccounts = !data || data.accounts.length > 0 || admin;
-    const tabsEl = $("[data-pl-tabs]");
+    const historical = state.tab === "history";
     const countEl = $("[data-pl-acct-count]");
     if (!hasAccounts && state.tab === "accounts") state.tab = "compare";
-    tabsEl.hidden = !hasAccounts;
+    $('[data-pl-tab="accounts"]').hidden = !hasAccounts;
     if (data) {
       const n = data.accounts.length;
       countEl.textContent = String(n);
       countEl.hidden = !n;
     }
     syncPressed("[data-pl-tabs]", "data-pl-tab", state.tab);
-    const onCompare = state.tab === "compare";
-    $('[data-pl-view="compare"]').hidden = !onCompare;
-    $('[data-pl-view="accounts"]').hidden = onCompare;
-    $("[data-pl-groups]").hidden = !onCompare;
-    $("[data-pl-units]").hidden = !onCompare;
+    root.querySelectorAll("[data-pl-view]").forEach((el) => { el.hidden = el.dataset.plView !== state.tab; });
+    $("[data-pl-groups]").hidden = state.tab === "accounts";
+    $("[data-pl-units]").hidden = state.tab === "accounts";
+    $('[data-days="0"]').hidden = !historical;
+    syncPressed("[data-pl-range]", "data-days", historical ? state.historyDays : state.days);
+    if (data) renderCaption();
   }
 
   function renderCaption() {
     const nPlans = measuredTiers().length;
     $("[data-pl-count]").textContent = String(nPlans);
     $("[data-pl-count]").hidden = !nPlans;
-    $("[data-plans-status]").textContent = `Last ${data.days}d`;
+    const days = state.tab === "history" ? state.historyDays : data.days;
+    $("[data-plans-status]").textContent = days ? `Last ${days}d` : "All dates";
   }
 
   function renderChanges() {
     const el = $("[data-pl-changes]");
     const entries = data.accounts.flatMap((a) => (a.changes || []).map((e) => ({ a, e })))
       .sort((x, y) => y.e.recorded - x.e.recorded);
-    el.hidden = !entries.length;
-    if (!entries.length) return;
+    el.hidden = !data.accounts.length;
     const open = el.querySelector("details")?.open;
+    if (!entries.length) {
+      el.innerHTML = `<details class="uz-panel pl-changes"${open ? " open" : ""}>
+        <summary>Capacity changes <span>No confirmed shifts</span></summary>
+        <p class="pl-note">Fuse logs a change here when both API value and tokens per full window shift by at least 15% for comparable work on one account. It needs a stable baseline and at least 24 hours of new evidence. Sparse or changing workloads may not qualify.</p>
+        <p class="pl-note">Detection is off for mixed billing on NanoGPT, OpenCode Go and Lyber. This log does not send push notifications.</p>
+      </details>`;
+      return;
+    }
     const date = (t) => esc(when(t, { year: "numeric", month: "short", day: "numeric" }));
     const change = (e) => `<b class="${e.percent > 0 ? "pl-done" : "pl-flag"}">${e.percent > 0 ? "+" : "−"}${Math.abs(e.percent)}%</b>`;
+    const burn = (e) => {
+      const rate = (e.tokens[0] / e.tokens[1] - 1) * 100;
+      return `Quota used ${Math.abs(rate).toFixed(1)}% ${rate > 0 ? "faster" : "slower"} for the same tokens`;
+    };
     const [{ a, e }] = entries;
     el.innerHTML = `<details class="uz-panel pl-changes"${open ? " open" : ""}>
       <summary>Capacity changes <span>${entries.length}</span><span>${esc(a.provider_label)} ${esc(e.plan)} · ${esc(e.label)} ${change(e)} · ${date(e.recorded)}</span></summary>
       <p class="pl-note">All dates. Estimates for individual accounts, not announced plan changes. Both API value and tokens per full window shifted at least 15% for comparable usage over at least 24 hours.</p>
       <ol>${entries.map(({ a, e }) => `<li>
         <div><strong>${esc(a.provider_label)} ${esc(e.plan)} · ${esc(e.label)}</strong> ${change(e)}<br>${esc(a.name)}</div>
-        <div>${money(e.usd[0])} → ${money(e.usd[1])} per window<br>${compact(e.tokens[0])} → ${compact(e.tokens[1])} tokens</div>
+        <div>${money(e.usd[0])} → ${money(e.usd[1])} per window<br>${compact(e.tokens[0])} → ${compact(e.tokens[1])} tokens<br>${burn(e)}</div>
         <div>Logged ${date(e.recorded)}<br>${plural(e.baseline, "sample")} before · ${e.samples} after (${plural(e.requests, "request")})</div>
       </li>`).join("")}</ol>
     </details>`;
@@ -415,7 +437,7 @@
     }
     const lows = wins.filter(([, w]) => w.min_tokens != null).map(([, w]) => `${w.label}: ${compact(w.min_tokens)}`);
     if (lows.length) extra.push(`<span>Lowest estimate per full window: <b>${esc(lows.join(" · "))}</b> (not guaranteed).</span>`);
-    if (t.provider === "nanogpt" || t.provider === "opencode_go") extra.push("<span>Paid and included traffic can overlap here. Estimates may include both; change detection is off.</span>");
+    if (["nanogpt", "opencode_go", "lyber"].includes(t.provider)) extra.push("<span>Paid and included traffic can overlap here. Estimates may include both; change detection is off.</span>");
     if (t.measured_through) extra.push(`<span>No account measured this tier in the selected range: these are its last ${data.days} days measured, through ${esc(when(t.measured_through, DATE))}.</span>`);
     if (t.inferred) extra.push("<span>Price tier inferred from the provider’s plan code.</span>");
     if (rough(t, "month")) extra.push(`<span>${ROUGH}.</span>`);
@@ -448,7 +470,7 @@
     }
 
     return `<div class="pl-exp-wrap" id="pl-exp-${t.plan_id}"${open ? "" : ' aria-hidden="true" inert'}><div class="pl-exp-inner"><div class="pl-exp">
-      ${winItems ? `<div class="pl-exp-wins">${winItems}</div>` : ""}
+      <div class="pl-exp-wins">${winItems}<button type="button" class="btn sm" data-pl-trend="${t.plan_id}">History by model</button></div>
       ${extra.length ? `<div class="pl-exp-meta">${extra.join("")}</div>` : ""}
     </div></div></div>`;
   }
@@ -519,6 +541,34 @@
     </li>`;
   }
 
+  function planGroups(rows) {
+    if (state.group === "price") {
+      const points = [...new Set(rows.map((t) => pricePoint(t.monthly_usd)))].sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
+      return points.map((point) => {
+        const items = rows
+          .filter((t) => pricePoint(t.monthly_usd) === point)
+          .sort((a, b) => (measure(b, "month") ?? -1) - (measure(a, "month") ?? -1) || byPrice(a, b));
+        return {
+          title: point === null ? "Unpriced" : `Around $${point}/mo`,
+          sub: items.length > 1 ? `${items.length} plans · ${state.unit === "tokens" ? "most tokens first" : "highest API value first"}` : "",
+          provider: null,
+          rows: items,
+        };
+      });
+    }
+    return [...new Set(rows.map((t) => t.provider))]
+      .map((p) => {
+        const items = rows.filter((t) => t.provider === p).sort(byPrice);
+        return {
+          title: items[0].provider_label,
+          sub: items.length > 1 ? `${items.length} tiers · cheapest first` : "",
+          provider: p,
+          rows: items,
+        };
+      })
+      .sort((a, b) => b.rows.length - a.rows.length || a.title.localeCompare(b.title));
+  }
+
   function renderCompare() {
     syncPressed("[data-pl-groups]", "data-pl-group", state.group);
     syncPressed("[data-pl-units]", "data-pl-unit", state.unit);
@@ -531,34 +581,7 @@
     }
 
     const byPriceMode = state.group === "price";
-    let groups;
-    if (byPriceMode) {
-      const points = [...new Set(rows.map((t) => pricePoint(t.monthly_usd)))].sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
-      groups = points.map((point) => {
-        const items = rows
-          .filter((t) => pricePoint(t.monthly_usd) === point)
-          .sort((a, b) => (measure(b, "month") ?? -1) - (measure(a, "month") ?? -1) || byPrice(a, b));
-        return {
-          title: point === null ? "Unpriced" : `Around $${point}/mo`,
-          sub: items.length > 1 ? `${items.length} plans · ${state.unit === "tokens" ? "most tokens first" : "highest API value first"}` : "",
-          provider: null,
-          rows: items,
-        };
-      });
-    } else {
-      groups = [...new Set(rows.map((t) => t.provider))]
-        .map((p) => {
-          const items = rows.filter((t) => t.provider === p).sort(byPrice);
-          return {
-            title: items[0].provider_label,
-            sub: items.length > 1 ? `${items.length} tiers · cheapest first` : "",
-            provider: p,
-            rows: items,
-          };
-        })
-        .sort((a, b) => b.rows.length - a.rows.length || a.title.localeCompare(b.title));
-    }
-
+    const groups = planGroups(rows);
     const colVal = state.unit === "tokens" ? "Tokens / mo" : "API value / mo";
     const colMult = state.unit === "tokens" ? "Per $1" : "Return";
 
@@ -600,6 +623,162 @@
     if (rows.some((t) => !t.confirmed)) notes.push("<span>Some list prices are unconfirmed (editable in Admin › Pricing).</span>");
 
     el.innerHTML = `${sections}<footer class="pl-footer-notes">${notes.join("")}</footer>`;
+  }
+
+  /* —— Value history —— */
+  const historyView = $('[data-pl-view="history"]');
+  const trendValue = (v) => state.unit === "usd" ? dollars(v) : compact(v);
+  const trendDate = (day) => when(day + "T00:00:00Z", { ...DATE, timeZone: "UTC" });
+
+  function historyRow(t) {
+    const id = t.plan_id;
+    const meters = historyData.tiers[id];
+    const preferred = ["7d", "30d", "plan", "1d", "5h"];
+    const rank = (m) => {
+      const index = preferred.indexOf(m.k.split(":").at(-1));
+      return index < 0 ? preferred.length : index;
+    };
+    meters.sort((a, b) => rank(a) - rank(b) || b.series.length - a.series.length || a.k.localeCompare(b.k));
+    const meter = meters.find((m) => m.k === state.meters.get(id)) || meters[0];
+    const series = meter.series;
+    const selected = series.find((s) => s.model === state.models.get(id)) || series[0];
+    const top = Math.max(...series.map((s) => s[state.unit]));
+    const windows = meters.map((m, i) => `<button type="button" data-pl-window="${i}" aria-pressed="${m === meter}" class="${m === meter ? "on" : ""}">${esc(shortWindowName(m.k, m.label))}</button>`);
+    const alternative = meters.find((m) => m.series.length > 1);
+    const hint = alternative ? `Select ${shortWindowName(alternative.k, alternative.label)} for individual models.` : "No single-model estimate available.";
+    const options = series.map((s, i) => {
+      const v = s[state.unit];
+      return `<button type="button" class="pl-series" data-pl-series="${i}" aria-pressed="${s === selected}">
+        <span>${esc(s.model || "All models")}${s.model ? ` <small>· ${plural(s.cycles, "cycle")}</small>` : ""}</span>
+        <strong>${s.confidence === "high" ? "" : "≈"}${esc(trendValue(v))}</strong>
+        <i aria-hidden="true"><i style="width:${top ? v * 100 / top : 0}%"></i></i>
+      </button>`;
+    });
+    return `<article class="pl-trend" data-pl-history="${id}" style="--series:${providerColor(t.provider)}" tabindex="-1">
+      <header class="pl-block-head"><h3><i class="uz-dot"></i>${esc(planName(t))} <small>${perMonth(t.monthly_usd)}</small></h3>
+        <div class="uz-seg uz-seg-sm" role="group" aria-label="Quota window">${windows.join("")}</div></header>
+      <div class="pl-trend-body">
+        <div class="pl-series-list" role="group" aria-label="Show history by model">
+          <p>${esc(meter.label)} · full quota</p>${options.join("")}
+          ${series.length === 1 ? `<small>${esc(hint)}</small>` : ""}
+        </div>
+        <div class="pl-trend-chart" data-pl-chart="${meters.indexOf(meter)}" data-series="${series.indexOf(selected)}"></div>
+      </div>
+    </article>`;
+  }
+
+  function drawTrends() {
+    if (!historyData || state.tab !== "history") return;
+    historyView.querySelectorAll("[data-pl-history]").forEach((row) => {
+      const el = row.querySelector("[data-pl-chart]");
+      const meter = historyData.tiers[row.dataset.plHistory][el.dataset.plChart];
+      drawTrend(el, meter.series[el.dataset.series], meter.label);
+    });
+  }
+
+  function drawTrend(el, series, label) {
+    const width = Math.floor(el.clientWidth);
+    if (width < 120) return;
+    const { points } = series;
+    const first = points[0], last = points.at(-1);
+    const unit = state.unit;
+    const change = first[unit] > 0 && points.length > 1 ? Math.round((last[unit] / first[unit] - 1) * 1000) / 10 : null;
+    const delta = change === null ? "" : ` · ${change > 0 ? "+" : ""}${change}% vs first day`;
+    const ref = series[unit], margin = ref * historyData.threshold;
+    const max = niceMax(Math.max(ref + margin, ...points.map((p) => p[unit])) * 1.06);
+    const ticks = [0, max / 2, max];
+    const left = Math.max(...ticks.map((v) => trendValue(v).length)) * 7.5 + 12;
+    const right = width - 7;
+    const day = (d) => Date.parse(d) / (DAY * 1000);
+    const start = day(first.day), end = day(historyData.today);
+    const x = (d) => start === end ? (left + right) / 2 : left + (d - start) * (right - left) / (end - start);
+    const y = (v) => 119 - 110 * v / max;
+    const dates = new Map(points.map((p) => [day(p.day), p]));
+    const axis = ticks.map((v) => `<line class="grid" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" text-anchor="end" x="${left - 7}" y="${y(v) + 4}">${esc(trendValue(v))}</text>`);
+    const labels = Math.min(end - start, Math.max(1, Math.floor((right - left) / (end - start > 330 ? 145 : 98))));
+    for (let i = 0; i <= labels; i++) {
+      const d = start + Math.round((end - start) * i / (labels || 1));
+      const date = new Date(d * DAY * 1000).toISOString().slice(0, 10);
+      const anchor = !labels ? "middle" : !i ? "start" : i === labels ? "end" : "middle";
+      axis.push(`<text class="axis" x="${x(d)}" y="139" text-anchor="${anchor}">${esc(end - start > 330 ? date : dayLabel(date))}</text>`);
+    }
+    // A missing end date is not a zero or a new measurement of the previous value.
+    const path = points.map((p) => `${dates.has(day(p.day) - 1) ? "L" : "M"}${x(day(p.day))},${y(p[unit])}`).join("");
+    const dots = points.map((p) => `<circle cx="${x(day(p.day))}" cy="${y(p[unit])}" r="${points.length > 90 ? 2 : 3.5}" fill="${p.open ? "var(--panel)" : "var(--series)"}" stroke="var(--series)" stroke-width="1.5"/>`);
+    const band = points.length < 2 ? "" : `<rect x="${left}" width="${right - left}" y="${y(ref + margin)}" height="${y(ref - margin) - y(ref + margin)}" fill="var(--series)" opacity=".11"/>
+      <line x1="${left}" x2="${right}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--series)" stroke-dasharray="4 4"/>`;
+    el.innerHTML = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${points.length === 1 ? "One estimate · no trend yet" : `${plural(points.length, "day")} measured${delta}`}</span></div>
+      <div class="pl-plot"><svg width="${width}" height="148" viewBox="0 0 ${width} 148" tabindex="0" role="slider" aria-label="${esc(label)} capacity, ${esc(series.model || "all models")}, UTC" aria-valuemin="0" aria-valuemax="${end - start}">
+        ${axis.join("")}${band}<path class="line" stroke="var(--series)" d="${path}"/>${dots.join("")}
+        <line class="cursor" y1="8" y2="119"/></svg></div>
+      <p class="pl-readout"></p>`;
+    const plot = el.querySelector("svg"), cursor = plot.querySelector(".cursor"), out = el.querySelector(".pl-readout");
+    let current;
+    function inspect(d) {
+      current = Math.max(start, Math.min(end, d));
+      const p = dates.get(current);
+      const stamp = new Date(current * DAY * 1000).toISOString().slice(0, 10);
+      const value = p ? `${money(p.usd)} · ${compact(p.tokens)} tokens${p.open ? " · provisional" : ""}` : "No estimate";
+      out.textContent = `${trendDate(stamp)} · ${value}`;
+      plot.setAttribute("aria-valuenow", current - start);
+      plot.setAttribute("aria-valuetext", out.textContent);
+      cursor.setAttribute("x1", x(current));
+      cursor.setAttribute("x2", x(current));
+    }
+    const point = (e) => inspect(start + Math.round((e.clientX - plot.getBoundingClientRect().left - left) * (end - start) / (right - left)));
+    plot.addEventListener("pointermove", point);
+    plot.addEventListener("pointerdown", point);
+    plot.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") inspect(day(last.day)); });
+    plot.addEventListener("keydown", (e) => {
+      const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: start, End: end }[e.key];
+      if (next == null) return;
+      e.preventDefault();
+      inspect(next);
+    });
+    inspect(day(last.day));
+  }
+
+  function renderHistory() {
+    if (!historyData || state.tab !== "history") return;
+    const rows = data.tiers.filter((t) => historyData.tiers[t.plan_id]);
+    if (!rows.length) {
+      historyView.innerHTML = `<p class="uz-panel uz-empty">No qualifying quota measurements${state.historyDays ? " in this range. Try All." : " yet. A window needs at least 5% of clean quota use."}</p>`;
+      return;
+    }
+    historyView.innerHTML = `<div class="pl-how"><p>Estimated ${state.unit === "usd" ? "API value" : "tokens"} per full quota window. Select a model to see its history.</p>
+      <details><summary>How to read this</summary>
+        <p>Bars show the range average weighted by quota used. Dots group cycles by their last reading (UTC). Open circles can change. Missing dates have no estimate, not zero usage.</p>
+        <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
+        <p>“All models” includes mixed usage across the plan. Model rows use only cycles with one priced model ${admin ? "across accounts" : "on accounts you own"}. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
+        <p>≈ means limited or variable data. Each cycle needs at least 5 percentage points of clean use. Repricing can change past estimates. For mixed billing, some paid traffic may be included.</p>
+      </details></div>` + planGroups(rows).map((g) => `<section class="uz-panel pl-group-card"><header class="pl-group-head"><div class="pl-group-title"><h2>${esc(g.title)}</h2></div></header>${g.rows.map(historyRow).join("")}</section>`).join("");
+    drawTrends();
+  }
+
+  async function showHistory(id) {
+    if (state.tab !== "history" || !data) return;
+    if (!historyData) {
+      historyController?.abort();
+      const own = (historyController = new AbortController());
+      historyView.innerHTML = '<p class="uz-caption">Loading history…</p>';
+      try {
+        const r = await fetch(`/plans/history.json?days=${state.historyDays}`, { signal: own.signal });
+        if (r.status === 401) return location.assign("/login");
+        if (!r.ok) throw new Error("history");
+        const fresh = await r.json();
+        if (historyController !== own) return;
+        historyData = fresh;
+      } catch (err) {
+        if (err.name !== "AbortError") historyView.innerHTML = '<p class="uz-panel uz-empty">Could not load history. <button type="button" class="btn sm" data-pl-retry>Try again</button></p>';
+        return;
+      }
+    }
+    renderHistory();
+    if (id && state.tab === "history") {
+      const row = historyView.querySelector(`[data-pl-history="${id}"]`);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "center" });
+    }
   }
 
   /* —— Your accounts —— */
@@ -1399,10 +1578,12 @@
 
   /* —— Loading —— */
   function paint() {
-    renderCaption();
     renderChanges();
     syncTabs();
     renderCompare();
+    historyData = null;
+    historyController?.abort();
+    showHistory();
     renderAccounts();
     const box = $("[data-pl-detail]");
     if (state.account && !editable(accountById(state.account))) {
@@ -1421,6 +1602,7 @@
     const msg = '<section class="uz-panel"><p class="uz-empty">Plans could not be loaded. Try again shortly.</p></section>';
     $("[data-plans-status]").textContent = "Could not load plans";
     $('[data-pl-view="compare"]').innerHTML = msg;
+    historyView.innerHTML = msg;
     $("[data-pl-accounts]").innerHTML = msg;
   }
   async function load() {
@@ -1451,7 +1633,7 @@
   }
 
   $("[data-pl-tabs]").addEventListener("keydown", (e) => {
-    const tabs = Array.from(e.currentTarget.querySelectorAll('[role="tab"]'));
+    const tabs = Array.from(e.currentTarget.querySelectorAll('[role="tab"]:not([hidden])'));
     const i = tabs.indexOf(e.target);
     const next = { ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
     if (!tabs[next]) return;
@@ -1464,16 +1646,39 @@
     const b = e.target.closest("button");
     if (!b || !root.contains(b)) return;
     const ds = b.dataset;
-    if (ds.plTab) {
+    if (ds.plTab || ds.plTrend) {
       if (ds.plTab === state.tab) return;
-      state.tab = ds.plTab;
+      state.tab = ds.plTab || "history";
+      if (ds.plTrend && state.historyDays) {
+        state.historyDays = 0;
+        historyData = null;
+      }
       syncTabs();
       syncUrl();
+      showHistory(Number(ds.plTrend));
       if (state.tab === "accounts" && data && state.account && editable(accountById(state.account)) && $("[data-pl-detail]").hidden) openDetail(state.account, false);
       if (state.tab === "accounts" && detail) {
         drawQuota();
         drawDaily();
       }
+    } else if ("plRetry" in ds) showHistory();
+    else if (ds.plWindow || ds.plSeries) {
+      const row = b.closest("[data-pl-history]");
+      const id = Number(row.dataset.plHistory);
+      const meters = historyData.tiers[id];
+      if (ds.plWindow) state.meters.set(id, meters[ds.plWindow].k);
+      else state.models.set(id, meters[row.querySelector("[data-pl-chart]").dataset.plChart].series[ds.plSeries].model);
+      row.outerHTML = historyRow(data.tiers.find((t) => t.plan_id === id));
+      drawTrends();
+      const pressed = ds.plWindow ? "data-pl-window" : "data-pl-series";
+      $(`[data-pl-history="${id}"] [${pressed}][aria-pressed="true"]`)?.focus({ preventScroll: true });
+    } else if (ds.days && state.tab === "history") {
+      if (Number(ds.days) === state.historyDays) return;
+      state.historyDays = Number(ds.days);
+      historyData = null;
+      syncTabs();
+      syncUrl();
+      showHistory();
     } else if (ds.days) {
       if (Number(ds.days) === state.days) return;
       state.days = Number(ds.days);
@@ -1483,11 +1688,13 @@
       state.group = ds.plGroup;
       syncUrl();
       renderCompare();
+      renderHistory();
     } else if (ds.plUnit) {
       if (ds.plUnit === state.unit || !data) return;
       state.unit = ds.plUnit;
       syncUrl();
       renderCompare();
+      renderHistory();
     } else if (ds.plExpand) {
       const id = Number(ds.plExpand);
       const isOpen = !state.expanded.has(id);
@@ -1553,6 +1760,7 @@
       width = root.clientWidth;
       clearTimeout(t);
       t = setTimeout(() => {
+        drawTrends();
         if (!detail || state.tab !== "accounts") return;
         drawQuota();
         drawDaily();

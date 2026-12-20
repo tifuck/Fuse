@@ -142,18 +142,23 @@ def _granted(group: list[Point], p: Point, span: int | None) -> bool:
     return last.t < p.reset - span < old - max(SAME_RESET, span // 20)
 
 
-def _fixed(points: list[Point], span: int | None, watched_since: float, opening: str = "window") -> list[dict]:
+def _same_period(a: Point, b: Point, bounds: list[float]) -> bool:
+    return same_plan(a.plan, b.plan) and bisect_right(bounds, a.t) == bisect_right(bounds, b.t)
+
+
+def _fixed(points: list[Point], span: int | None, watched_since: float, bounds: list[float]) -> list[dict]:
     groups: list[tuple[str, list[Point], float | None]] = []
     for p in points:
         group = groups[-1][1] if groups else None
+        same = group is not None and _same_period(group[-1], p, bounds)
         if not group or (group[-1].reset is None) != (p.reset is None) or (
-                abs(p.reset - group[0].reset) > SAME_RESET if p.reset is not None else p.pct < group[-1].pct - 0.5):
-            granted = group is not None and same_plan(group[-1].plan, p.plan) and _granted(group, p, span)
-            groups.append(("reset", [p], group[-1].pct) if granted else ("window" if group else opening, [p], None))
-        elif not same_plan(group[-1].plan, p.plan):
+                abs(p.reset - group[0].reset) > SAME_RESET if p.reset is not None else same and p.pct < group[-1].pct - 0.5):
+            granted = same and _granted(group, p, span)
+            groups.append(("reset", [p], group[-1].pct) if granted else ("window", [p], None))
+        elif not same:
             groups.append(("plan", [p], None))
         elif p.pct < group[-1].pct - NOISE_PCT:
-            groups.append(("reset", [p], group[-1].pct))
+            groups.append(("reset", [p], round(group[-1].pct - p.pct, 3)))
         else:
             group.append(p)
     out = []
@@ -170,7 +175,8 @@ def _fixed(points: list[Point], span: int | None, watched_since: float, opening:
         # last cycle's last reading is not one (an early reset that kept its time).
         if start != "plan" and reset and duration and max(watched_since, before) < reset - duration < first.t:
             anchor = Point(reset - duration, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan, duration)
-            group = [anchor, *group]
+            if _same_period(anchor, first, bounds):
+                group = [anchor, *group]
         key = reset if start == "window" and reset else first.t
         # A cycle cut short by an early reset or a new plan is over.
         ends = min(reset, after) if reset and after else reset
@@ -179,7 +185,7 @@ def _fixed(points: list[Point], span: int | None, watched_since: float, opening:
     return out
 
 
-def _rolling(points: list[Point], span: int) -> list[dict]:
+def _rolling(points: list[Point], span: int, bounds: list[float]) -> list[dict]:
     out = []
     current: list[Point] = []
     limit = 0.0
@@ -191,10 +197,10 @@ def _rolling(points: list[Point], span: int) -> list[dict]:
             if not cold:
                 continue
             start = "window"
-        elif not same_plan(current[-1].plan, p.plan):
+        elif not _same_period(current[-1], p, bounds):
             start = "plan"
         elif p.pct < current[-1].pct - NOISE_PCT:
-            start, gave = "reset", current[-1].pct
+            start, gave = "reset", round(current[-1].pct - p.pct, 3)
         elif cold and len(current) == 1 and current[0].pct <= 1.0:
             prior = out.pop()
             start, gave = prior["start"], prior["gave"]
@@ -305,18 +311,25 @@ _FIELDS = ("provider", "plan_id", "plan", "span", "start_at", "end_at", "reading
 _COLUMNS = ("credential_id", "k", "reset_at", *_FIELDS, "computed_at")
 
 
-def _save_cycles(conn, cred_id: int, since: float, values: list[dict]) -> None:
+def _save_cycles(conn, cred_id: int, since: float, values: list[dict], *, full: bool) -> int:
     # Include cycles that began before the cutoff but whose reset we may replace.
     cutoff = iso(since)
     earliest = min((v["reset_at"] for v in values), default=int(since)) - SAME_RESET
     rows = conn.execute(f"""SELECT id, k, reset_at, {', '.join(_FIELDS)} FROM quota_cycles
-                            WHERE credential_id=? AND (start_at>=? OR reset_at>=?)""" + db.for_update(conn),
+                            WHERE credential_id=? AND (end_at>=? OR reset_at>=?)""" + db.for_update(conn),
                         (cred_id, cutoff, earliest))
     existing = {(r["k"], r["reset_at"]): r for r in rows}
+    if full:
+        # Pruning lost the beginning of these cycles. Even the key of a
+        # surviving tail can change when its first read or plan split is gone.
+        kept = [r for r in existing.values() if r["start_at"] < cutoff]
+        values = [v for v in values if not any(r["k"] == v["k"] and (
+            r["reset_at"] == v["reset_at"] or r["end_at"] >= v["start_at"]) for r in kept)]
     resets: dict[str, list[int]] = {}
     changed = []
     for v in values:
-        resets.setdefault(v["k"], []).append(v["reset_at"])
+        if not full:
+            resets.setdefault(v["k"], []).append(v["reset_at"])
         old = existing.pop((v["k"], v["reset_at"]), None)
         # computed_at dates the stored measurement, not every pass over it.
         if old is None or any(old[c] != v[c] for c in _FIELDS):
@@ -333,6 +346,7 @@ def _save_cycles(conn, cred_id: int, since: float, values: list[dict]) -> None:
             f"INSERT INTO quota_cycles ({', '.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))}) "
             f"ON CONFLICT(credential_id, k, reset_at) DO UPDATE SET {updates}", changed,
         )
+    return len(values)
 
 
 def _samples(cycle, events, times, provider, period_start):
@@ -402,6 +416,16 @@ def build(cred_id: int, *, full: bool = False) -> int:
     # readings name no plan (a change the owner dated on /plans).
     bounds = sorted({ts(p["started_at"]) for p in db.fetchall(
         "SELECT started_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))[1:]})
+    current = db.fetchone("SELECT id, plan_id, started_at FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
+                          (cred_id,))
+    measure_since = since
+    period_start = None
+    # Mixed sources can have unmarked paid traffic in their history.
+    if current and current["plan_id"] and provider not in ("nanogpt", "opencode_go", "lyber"):
+        period_start = ts(current["started_at"])
+        # Ten daily samples plus two days of freshness fit the readings
+        # already loaded. Only the usual range goes back to quota_cycles.
+        measure_since = min(since, max(period_start, now - 12 * changes.DAY))
     series, spans_by_key = _series(rows)
     cycles = []
     for k, points in series.items():
@@ -409,20 +433,10 @@ def build(cred_id: int, *, full: bool = False) -> int:
         rolling = (provider, k.rsplit(":", 1)[-1]) in ROLLING_HINT or _drifts(points)
         if rolling and not span:
             continue
-        parts: dict[int, list[Point]] = {}
-        for p in points:
-            parts.setdefault(bisect_right(bounds, p.t), []).append(p)
-        last = None
-        for part in parts.values():
-            # A period that begins inside the last one's window splits it, as a new plan name does.
-            same = last is not None and (last.reset is None or part[0].reset is None
-                                         or abs(part[0].reset - last.reset) <= SAME_RESET)
-            found = _rolling(part, span) if rolling else _fixed(
-                part, span, last.t if last else watched_since, "plan" if same else "window")
-            last = part[-1]
-            for cycle in found:
-                if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= since:
-                    cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
+        found = _rolling(points, span, bounds) if rolling else _fixed(points, span, watched_since, bounds)
+        for cycle in found:
+            if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= measure_since:
+                cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
     events = []
     if cycles:
         lo = min(c["points"][0].t for c in cycles)
@@ -433,8 +447,6 @@ def build(cred_id: int, *, full: bool = False) -> int:
                FROM usage_events WHERE credential_id=? AND created_at>? AND created_at<=? AND {PLAN_USAGE} ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
         )
-    current = db.fetchone("SELECT id, plan_id, started_at FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
-                          (cred_id,))
     stamp = iso(now)
     values = []
     # A reset seen again after another (a provider's early reset) keys the same cycle: the longer one stays.
@@ -448,15 +460,15 @@ def build(cred_id: int, *, full: bool = False) -> int:
             mine = events if not group else [ev for ev in events if _belongs(provider, group, str(ev["model"] or ""))]
             by_group[group] = (mine, [ts(ev["created_at"]) for ev in mine])
         measured = _measure(cycle, *by_group[group], provider)
-        # Mixed sources can have unmarked paid traffic in their history.
-        if (current and current["plan_id"] and measured["end_at"] >= current["started_at"]
-                and provider not in ("nanogpt", "opencode_go", "lyber")):
+        if period_start is not None and measured["end_at"] >= current["started_at"]:
             samples = series.setdefault(cycle["k"], [])
             if (measured["offsite_pct"] or measured["unmetered"] or cycle["start"] != "window"
                     or (measured["events"] and not measured["clean"])):
                 samples.append(None)
             elif measured["pct_clean"] >= changes.MIN_MOVE:
-                samples.extend(_samples(cycle, *by_group[group], provider, ts(current["started_at"])))
+                samples.extend(_samples(cycle, *by_group[group], provider, period_start))
+        if cycle["points"][-1].t < since:
+            continue
         values.append({**measured, "credential_id": cred_id, "provider": provider, "k": cycle["k"][:64],
                        "reset_at": cycle["reset_at"], "span": cycle["span"], "rolling": cycle["rolling"],
                        "closed": 1 if cycle["ends"] and cycle["ends"] <= now else 0, "start_kind": cycle["start"],
@@ -476,8 +488,7 @@ def build(cred_id: int, *, full: bool = False) -> int:
             value["plan_id"] = _plan_at(periods, value["end_at"])
         if current and any(series.values()):
             changes.record(conn, cred_id, current, series, now)
-        _save_cycles(conn, cred_id, since, values)
-    return len(values)
+        return _save_cycles(conn, cred_id, since, values, full=full)
 
 
 def build_due() -> int:
@@ -486,7 +497,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = "v3:" + (prices["value"] if prices else "")
+    prices_at = "v4:" + (prices["value"] if prices else "")
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))
