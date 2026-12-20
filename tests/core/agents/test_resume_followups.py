@@ -362,9 +362,11 @@ def _finished_worker(uid):
 
 
 @pytest.mark.parametrize("first", ["follow-up", "resume"])
-def test_a_follow_up_continuation_and_a_task_id_resume_racing_continue_the_child_once(fresh_db, first):
+def test_a_follow_up_continuation_and_a_task_id_resume_racing_continue_the_child_once(fresh_db, first, monkeypatch):
     uid = coding_user()
     thread, parent, worker = _finished_worker(uid)
+    # A retry can mask a deadlock when MariaDB picks the resume as its victim.
+    monkeypatch.setattr(chat_children, "ADMISSION_ATTEMPTS", 1)
 
     def follow_up():
         return chat_store.continue_child_with_followups(worker, ["ALSO CHECK Y"], by_user=True)
@@ -378,7 +380,7 @@ def test_a_follow_up_continuation_and_a_task_id_resume_racing_continue_the_child
     # The first has re-queued the child (its row locked, uncommitted) when
     # the second reads it.
     one, two = (follow_up, resume) if first == "follow-up" else (resume, follow_up)
-    assert _race(one, (chat_tx, "event"), two) in (False, None)
+    assert _race(one, (chat_tx, "event"), two, waiting=lambda sql: "chat_runs" in sql and worker in sql) in (False, None)
 
     sent = json.dumps(chat_store.get_run(uid, worker)["request"]["messages"])
     assert chat_store.get_run(uid, worker)["status"] == "queued"
