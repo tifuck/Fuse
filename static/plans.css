@@ -217,6 +217,17 @@
 .pl-trend svg { cursor: crosshair; }
 .pl-trend svg:focus-visible { outline: 2px solid var(--focus-ring); }
 .pl-trend .pl-readout { margin-top: 0.15rem; }
+.pl-trend .pl-actions { min-width: 0; align-items: center; }
+.pl-trend .pl-split[aria-pressed="true"] { background: var(--raise); color: var(--brass); border-color: currentColor; }
+.pl-period { min-width: 0; color: var(--uz-sub); font-size: var(--fs-sm); line-height: 1.45; }
+.pl-period + .pl-period { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.pl-period > .pl-block-head { gap: 0.25rem 0.75rem; margin-bottom: 0.25rem; }
+.pl-period strong, .pl-period b { color: var(--mist); overflow-wrap: anywhere; }
+.pl-period-price { color: var(--mist); font-weight: 500; }
+.pl-period .pl-fold > summary { color: var(--brass); }
+.pl-period .pl-edit { margin: 0 0 0.8rem; }
+.pl-period .pl-edit-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+.pl-period .pl-edit-row :is(input, select) { min-width: 0; width: 100%; }
 @container page (max-width: 48rem) {
   .pl-trend-body { grid-template-columns: minmax(0, 1fr); }
   .pl .pl-bar .pl-tabs { display: flex; width: 100%; }

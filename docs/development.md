@@ -72,7 +72,11 @@ complete and pins routing with a golden table.
   (unexplained rises of 2+ points removed, ≤5% missing/partial requests,
   all tokens priced, same plan, nothing after 100%); a fixed window starts at
   0% only if the account was already watched then, a rolling one is measured
-  from a cold start for one span. Use that falls before its reset (a reset
+  from a cold start for one span. OpenCode Go calls its 5-hour window rolling
+  but fixes its deadline on first use. Count the opening second even if the
+  first percentage rounds to zero. In Plans, Go's reported per-request list
+  cost takes precedence over an automatic price, not over a manual price.
+  Use that falls before its reset (a reset
   card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
   parts still count; so does a new window that began before the old one was
   due (ChatGPT's granted reset moves the reset a full span on), measured from
@@ -115,6 +119,11 @@ complete and pins routing with a golden table.
   models contributes to the tier but never to an individual model. API prices
   can be revised for retained readings; older cycles are not price snapshots.
   Full rebuilds preserve the cycle straddling the reading retention cutoff.
+  By account splits each meter by visible credential and historical plan period,
+  retaining model filters and common axes. Price paid comes from the period, not
+  the catalog: zero means complimentary, NULL means unknown. A price correction
+  names the period and credential. To split a same-tier price change, use the
+  dated plan editor; the old period keeps its price.
 - Capacity changes (`app/plan_usage/changes.py`): the refresh job partitions
   a meter into disjoint samples of at least 15 points and five complete priced
   requests. Within the same account, tier period and meter, compare at least

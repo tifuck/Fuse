@@ -44,6 +44,51 @@ def test_history_weights_quota_and_keeps_gaps_and_retired_tiers(fresh_db):
     assert not views.history(1, False, 180)["tiers"]
 
 
+def test_same_tier_history_keeps_free_paid_and_unknown_periods_private(fresh_db):
+    pro = _plan()
+    uid, cred = account()
+    stranger, other = account()
+    for cid in (cred, other):
+        with db.tx() as conn:
+            catalog.note_plan(conn, cid, "claude", "pro", "2024-01-01T00:00:00Z")
+    catalog.set_account(cred, plan_id=pro, price_micros=0, period_months=1, fuse_only=True)
+    catalog.set_account(cred, plan_id=pro, price_micros=60_000_000, period_months=3, fuse_only=True,
+                        changed_at="2024-01-03T00:00:00Z")
+    for reset, cid, day, cost in [(1, cred, "2024-01-02", 20), (2, cred, "2024-01-03", 15),
+                                  (3, other, "2024-01-03", 10)]:
+        _cycle(pro, reset, day, 10, cost)
+        db.execute("UPDATE quota_cycles SET credential_id=?, model_mix=? WHERE reset_at=?",
+                   (cid, json.dumps({"m": cost * 1_000_000}), reset))
+
+    def periods(viewer, admin=False):
+        (meter,) = views.history(viewer, admin)["tiers"][pro]
+        assert meter["series"][0]["usd"] == 150
+        assert "measured_pct" not in json.dumps(meter["series"])
+        return meter["accounts"]
+
+    free, paid = periods(uid)
+    assert free["monthly_usd"] == 0 and free["end"] == paid["start"]
+    assert paid["monthly_usd"] == 20 and paid["end"] is None
+    assert [p["series"][1]["usd"] for p in (free, paid)] == [200, 150]
+    (point,) = free["series"][1]["points"]
+    assert (point["measured_pct"], point["cache_share"]) == (10, 0.2)
+    (unknown,) = periods(stranger)
+    assert unknown["account_id"] == other and unknown["monthly_usd"] is None
+    assert len(periods(stranger, True)) == 3
+
+    body = {"price_usd": 12, "period_id": free["period_id"], "period_months": 1}
+    with web_client() as client:
+        sign_in(client, stranger)
+        assert client.post(f"/plans/account/{cred}", json=body).status_code == 404
+        assert client.post(f"/plans/account/{other}", json=body).status_code == 404
+        sign_in(client, uid)
+        assert client.post(f"/plans/account/{cred}", json={**body, "price_usd": -1}).status_code == 400
+        assert client.post(f"/plans/account/{cred}", json=body).status_code == 200
+    corrected, unchanged = periods(uid)
+    assert corrected["monthly_usd"] == 12 and corrected["series"] == free["series"]
+    assert unchanged == paid
+
+
 def test_history_attributes_only_single_model_cycles_and_keeps_donors_private(fresh_db):
     pro = _plan()
     uid, cred = account()

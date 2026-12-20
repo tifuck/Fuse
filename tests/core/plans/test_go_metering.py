@@ -2,7 +2,7 @@
 import pytest
 
 from app import db, proxy
-from app.plan_usage import cycles, reports
+from app.plan_usage import cycles, reports, views
 from ._support import account, at, epoch, event, reading
 
 
@@ -32,6 +32,11 @@ def test_go_list_cost_replaces_only_auto_estimates_on_covered_requests(fresh_db)
     plan = reports.breakdown(cred, at(0), at(5), plan_only=True)
     assert plan["totals"]["cost_usd"] == plan["models"][0]["cost_usd"] == plan["daily"][0]["cost_usd"] == 0.002
     assert reports.breakdown(cred, at(0), at(5))["totals"]["cost_usd"] == 0.004
+    (acct,) = views.page(uid, False)["accounts"]
+    assert acct["month"]["realized_usd"] == 0.002
+    detail = views.account(uid, False, cred, at(0), at(5))
+    assert sum(hour[1] for hour in detail["hourly"]) == 0.002
+    assert detail["cycles"][0]["capacity_usd"] == 0.02
     db.save_model_price("opencode_go", model, 3_000_000, None, 0, None)
     assert _cycles(cred)[0]["cost_clean"] == 6000
 
