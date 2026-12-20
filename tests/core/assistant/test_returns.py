@@ -124,6 +124,15 @@ def test_only_the_original_held_message_can_be_released(web, monkeypatch):
     path = '/assistant/delegations/' + card['id'] + '/release'
     wake = Mock()
     monkeypatch.setattr(chat_runs, 'schedule_wake', wake)
+    other = quick_user('other@core.test')
+    set_settings(other, level='act')
+    assistant.ensure_thread(other)
+    sign_in(web, other)
+    assert not _items(web)
+    assert web.post(path, json={}).status_code == 409
+    wake.assert_not_called()
+    sign_in(web, uid)
+    assert _items(web)[0]['status'] == 'held' and not chat_queue.next_item(uid, tid)
     set_settings(uid, level='read')
     assert web.post(path, json={}).status_code == 409
     set_settings(uid, level='suggest')

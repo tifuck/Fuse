@@ -603,6 +603,8 @@ def test_the_shared_revoke_route_removes_a_personal_key_and_refuses_what_it_cann
 # it. A new route with an id fails test_every_route_with_an_id_is_covered
 # until it is tested and listed here.
 ISOLATED = {
+    # assistant/test_returns.py::test_only_the_original_held_message_can_be_released
+    ("POST", "/assistant/delegations/{ident}/release"),
     # test_a_chat_question_is_dismissed_only_by_its_owner
     ("POST", "/assistant/questions/{public_id}/dismiss"),
     # test_threads_and_runs_are_private_to_their_owner
