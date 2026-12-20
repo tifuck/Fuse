@@ -34,13 +34,13 @@ function watchPreview(args, projects) {
   const every = args.every_minutes ?? 5;
   const cooldown = args.cooldown_minutes ?? Math.max(every, args.project ? 15 : 5);
   const fields = [
-    ["Machine", args.host], ["Directory", args.cwd || "~"], ["Command", args.command],
+    ["Machine", args.host_alias || args.host], ["Directory", args.cwd || "~"], ["Command", args.command],
     ["Condition", args.condition], ["Pattern", args.pattern],
     ["Check every", every + " min"], ["Cooldown", cooldown + " min"],
-    ["Max runs", args.max_runs ?? "No limit"], ["Ends", args.ends_at || "No end date"],
+    ["Max runs", args.max_runs ?? 1], ["Ends", args.ends_at || "No end date"],
     ["Time zone", args.timezone || "UTC"], ["Project", project?.name || args.project_name || args.project],
     ["On match", args.prompt ? "Start a scheduled worker" + (args.project ? " with project coding access" : "") : "Notify only • no worker"],
-    ["Prompt", args.prompt],
+    ["Model", args.model], ["Prompt", args.prompt],
   ];
   return '<p class="as-cd">This command will run unattended.</p><dl class="as-watch">' + fields
     .filter(([, value]) => value != null && value !== "")
@@ -130,7 +130,7 @@ export function waitingCard(item, { now, settled, priority, answered, projects =
     source(item, now, priority) + headline(item, projects) + acts + "</article></div>";
 }
 
-const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: window.fuseTime.zone() });
 function checkTime(label, iso) {
   if (!iso || !Number.isFinite(Date.parse(iso))) return "";
   return '<p class="as-cd">' + label + ' <time datetime="' + esc(iso) + '">' + esc(localTime.format(new Date(iso))) + '</time></p>';
@@ -146,16 +146,16 @@ export function delegationCard(item, needs) {
     : ["waiting", "held", "paused"].includes(d.status) ? "wait"
     : d.status === "completed" ? "ok" : item.active || d.status === "watching" ? "run" : "info";
   const status = d.status.charAt(0).toUpperCase() + d.status.slice(1);
-  const label = watch ? status : [status, DELIVERY[d.delivery]].filter(Boolean).join(" · ");
-  const waiting = d.chat && needs.find((i) => i.public_id === d.chat && !i.own &&
-    (i.kind === "question" || (item.active && ["ask", "held"].includes(i.kind))));
+  const label = watch || !item.active ? status : [status, DELIVERY[d.delivery]].filter(Boolean).join(" · ");
+  const waiting = item.active && d.chat && needs.find((i) => i.public_id === d.chat && !i.own &&
+    ["question", "ask"].includes(i.kind));
   const review = waiting ? button({ id: "review", label: "Review " + (waiting.kind === "question" ? "question" : "request"), tone: "pri" }, itemKey(waiting)) : "";
   const controls = cardActions(item).map((a) => button(a, key)).join("");
   return '<article class="as-card is-' + item.kind + '" tabindex="-1" data-delegation="' + esc(d.id) + '">' +
     '<div class="as-src"><i class="as-dot is-' + tone + '"></i><span>' + esc(label) + '</span></div>' +
     '<p class="as-ct" dir="auto">' + esc(itemTitle(item)) + '</p>' +
     (d.detail && d.detail !== d.result ? '<p class="as-cd" dir="auto">' + esc(d.detail) + '</p>' : "") +
-    (watch ? checkTime("Last check", d.last_check_at) + (item.actions.includes("pause") ? checkTime("Next check", d.next_check_at) : "") : checkTime("Updated", d.at)) +
+    (watch ? checkTime("Last check", d.last_check_at) + (item.actions.includes("pause") ? checkTime("Next check", d.next_check_at) : "") : checkTime("Requested", d.at)) +
     (d.result ? '<div class="as-preview" dir="auto">' + esc(d.result) + '</div>' : "") +
     (review || controls || open ? '<div class="as-acts">' + review + controls + open + '</div>' : "") + '</article>';
 }

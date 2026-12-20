@@ -433,6 +433,10 @@ def _claim(user_id: int, ident: str, result=None, *, action=None, args=None) -> 
             title = _redact_secrets(secret_guard.mask_text(secret_guard.map_for(user_id), title))
             mode = args.get("delivery", "detached" if args.get("mode") == "steer" else "await")
             delegation = {"assistant_thread": profile["thread_id"], "title": _quote(title), "delivery": mode, "at": db.now()}
+            if action == "send_to_chat":
+                delegation["chat"] = args["chat"]
+                delegation["objective"] = hashlib.sha256(args["text"].encode()).hexdigest()
+                delegation["target"] = args.get("target")
             if action == "follow_chat":
                 delegation["run_id"] = args["run_id"]
             result = {"pending": True, "delegation": delegation}
@@ -507,6 +511,37 @@ def _unclaim(user_id: int, ident: str) -> None:
             _settle(conn, user_id, ident, "Message saved; check the chat for progress.")
             return
         conn.execute("DELETE FROM chat_commands WHERE user_id=? AND command_id=?", (user_id, _LEDGER + ident))
+
+
+def release_held(uid: int, ident: str) -> int:
+    """Unhold only the original server-side handoff. Never recreate a missing queue row."""
+    from . import chat_queue
+
+    item = "as-" + ident
+    with chat_tx.transaction() as conn:
+        row = conn.execute(
+            """SELECT q.thread_id,q.body,t.project_id,t.public_id,a.settings,JSON_QUERY(c.result,'$.delegation') AS meta
+               FROM chat_commands c JOIN assistant_profiles a ON a.user_id=c.user_id
+               JOIN chat_queue q ON q.user_id=c.user_id AND q.id=? AND q.held=1
+               JOIN chat_threads t ON t.id=q.thread_id AND t.user_id=q.user_id AND t.archived=0
+               WHERE c.user_id=? AND c.command_id=? AND JSON_VALUE(c.result,'$.delegation.assistant_thread')=a.thread_id
+               AND JSON_VALUE(c.result,'$.delegation.chat')=t.public_id
+               AND NOT EXISTS (SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?)""" + db.for_update(conn),
+            (item, uid, _LEDGER + ident, uid, chat_queue.command_id(item))).fetchone()
+        if not row:
+            raise ActionError("This handoff is no longer on hold.")
+        body, meta = json.loads(row["body"]), json.loads(row["meta"])
+        pid = row["project_id"]
+        level = assistant_brain.level_for(assistant._settings(row["settings"]), pid)
+        target = assistant_management.project(uid, pid, conn=conn, start=True)["target"] if pid else None
+        objective = body.pop("text").partition("\n")[2]
+        if (not assistant_brain.reaches(level, "suggest") or meta.get("target") != target or any(body.values())
+                or hashlib.sha256(objective.encode()).hexdigest() != meta.get("objective")):
+            raise ActionError("Handoff or access changed. Review the chat instead.")
+        conn.execute("UPDATE chat_queue SET held=0, updated_at=? WHERE thread_id=? AND user_id=? AND id=?",
+                     (db.now(), row["thread_id"], uid, item))
+        chat_tx._board_changed(uid)
+        return row["thread_id"]
 
 
 def _verified(uid, raw):

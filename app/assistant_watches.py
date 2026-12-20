@@ -237,10 +237,14 @@ def items(uid, settings):
             elif s["ends_at"] and s["ends_at"] < now:
                 base["status"] = "expired"
             elif not s["enabled"] or s["paused"]:
-                base["status"] = "paused"
+                base["status"] = "paused" if s["enabled"] else "cancelled"
             else:
+                if base["status"] == "completed":
+                    base["status"] = "watching"
                 base["next_check_at"] = w["next_check_at"]
                 if w["last_error"] or s["last_status"] in ("failed", "vault_locked"):
                     base.update(status="failed", detail=w["last_error"] or s["last_error"])
+        if s["last_fire_at"]:
+            base["last_fire_at"] = s["last_fire_at"]
         cards.append(base)
     return sorted(cards, key=lambda card: card.get("at") or "", reverse=True)

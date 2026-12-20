@@ -287,6 +287,14 @@ test('delegations control only their own run and replace matching running rows, 
   assert.equal(delegationItems().size, 0);
 });
 
+test('a held handoff releases or cancels only that message, not the active run', async () => {
+  const { actionRequest, delegationItems } = await state();
+  const held = delegationItems([{ id: 'ap_one', chat: 'Chat12345', status: 'held', delivery: 'await' }]).get('ap_one');
+  assert.equal(actionRequest(held, 'release').url, '/assistant/delegations/ap_one/release');
+  assert.deepEqual(actionRequest(held, 'cancel-queued'), { url: '/chat/threads/Chat12345/queue/as-ap_one', method: 'DELETE' });
+  assert.equal(actionRequest(held, 'stop'), null);
+});
+
 test('watch controls check without firing, pause and disable without deleting', async () => {
   const { actionRequest, delegationItems } = await state();
   const watch = (status) => delegationItems([{ id: 'a', schedule: 'task1', status }]).get('a');

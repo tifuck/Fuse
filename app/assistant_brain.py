@@ -177,9 +177,12 @@ def _returns(uid, settings):
 
     pending = {}
     for item in assistant_actions.delegations(uid, settings):
-        if item["delivery"] == "detached" or item["status"] not in ("completed", "failed", "cancelled", "interrupted", "expired"):
+        matched = item["status"] == "watching" and item.get("result")
+        if item["delivery"] == "detached" or not (matched or item["status"] in (
+                "completed", "failed", "cancelled", "interrupted", "expired")):
             continue
-        version = [item.get(k) for k in ("id", "run_id", "status", "at", "result")]
+        # A later probe without a new hit must not deliver the old match again.
+        version = [item.get(k) for k in ("id", "run_id", "status", "last_fire_at", "result")]
         key = "return:" + hashlib.sha256(chat_tx.dumps(version).encode()).hexdigest()[:24]
         pending[key] = item
     if not pending:

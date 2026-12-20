@@ -1,11 +1,11 @@
 """The same handoff through the JS workspace, approval routes and chat runtime."""
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from app import (assistant, assistant_actions as actions, assistant_brain, assistant_history,
-                 chat_runs, chat_store, chats, db, schedules, task_watches)
+                 chat_queue, chat_runs, chat_store, chats, db, schedules, task_watches)
 from tests.core.assistant._brain import chat, no_runs, quiet_board, set_settings  # noqa: F401
 from tests.core.assistant.test_decisions import _turn
 from tests.core.auth._support import sign_in
@@ -108,6 +108,35 @@ def test_act_returns_only_the_requested_work_and_mode(adb, monkeypatch, delivery
     assert ('Original reading' in result) == (delivery == 'background')
 
 
+def test_only_the_original_held_message_can_be_released(web, monkeypatch):
+    uid = quick_user()
+    sign_in(web, uid)
+    set_settings(uid, level='suggest')
+    tid, public = chat(uid)
+    chat_store.start_turn(uid, tid, 'Original', None, None)
+    _, trace, _ = _turn(uid, 'Queue work', f"await workspace('send_to_chat', {{chat:'{public}',text:'Measure'}})")
+    [card] = trace['proposals']
+    assert web.post('/assistant/actions', json=card).json()['ok']
+    [item] = _items(web)
+    assert item['status'] == 'queued'
+    ident = 'as-' + card['id']
+    chat_queue.hold(uid, tid, ident)
+    path = '/assistant/delegations/' + card['id'] + '/release'
+    wake = Mock()
+    monkeypatch.setattr(chat_runs, 'schedule_wake', wake)
+    set_settings(uid, level='read')
+    assert web.post(path, json={}).status_code == 409
+    set_settings(uid, level='suggest')
+    assert web.post(path, json={}).json()['ok']
+    wake.assert_called_once_with(uid, tid)
+    assert chat_queue.next_item(uid, tid)['text'].endswith('\nMeasure')
+    assert web.post(path, json={}).status_code == 409
+    chat_queue.hold(uid, tid, ident)
+    chat_queue.put(uid, tid, {'id': ident, 'text': 'Changed'})
+    assert web.post(path, json={}).status_code == 409
+    assert not chat_queue.next_item(uid, tid)
+
+
 def test_follow_a_running_chat_without_sending_work(adb):
     uid = quick_user()
     set_settings(uid, level='read')
@@ -151,6 +180,7 @@ def test_stop_watch_disables_only_the_confirmed_schedule(web):
     [stop] = trace['proposals']
     assert web.post('/assistant/actions', json=stop).json()['ok']
     assert not schedules.get_schedule(uid, token)['enabled']
+    assert _items(web)[0]['status'] == 'cancelled'
 
 
 def test_watch_requires_confirmation_and_returns_without_a_worker(web, monkeypatch):

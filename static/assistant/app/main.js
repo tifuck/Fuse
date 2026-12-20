@@ -783,7 +783,7 @@ async function loadReceipts() {
       const before = app.delegations.get(id)?.delegation;
       const { status, result, delivery } = item.delegation;
       if (!app.settled || delivery === "detached" || (!result && ["running", "queued", "paused", "watching"].includes(status))) continue;
-      if (app.updates.has(id) || before?.status !== status || before?.result !== result) updates.add(id);
+      if (app.updates.has(id) || before?.status !== status || before?.result !== result || before?.last_fire_at !== item.delegation.last_fire_at) updates.add(id);
     }
     app.updates = updates;
     app.delegations = items;

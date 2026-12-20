@@ -81,7 +81,9 @@ export function cardActions(item) {
   }
   for (const a of actions) {
     if (a === "allow" && (!item.detail || item.detail.endsWith("…"))) continue;
-    if (a === "check") out.push({ id: "check", label: "Check now" });
+    if (a === "release") out.push({ id: "release", label: "Resume queue", tone: "pri" });
+    else if (a === "cancel-queued") out.push({ id: a, label: "Cancel message", hold: true });
+    else if (a === "check") out.push({ id: "check", label: "Check now" });
     else if (a === "pause") out.push({ id: "pause", label: "Pause" });
     else if (a === "allow") out.push({ id: "allow", label: "Allow", tone: "pri", hold: DESTRUCTIVE.test(item.detail || "") });
     else if (a === "deny") out.push({ id: "deny", label: "Deny" });
@@ -100,6 +102,10 @@ export function cardActions(item) {
 export function actionRequest(item, action) {
   const enc = encodeURIComponent;
   if (item.delegation && !item.actions.includes(action)) return null;
+  if (item.kind === "worker" && action === "release") return { url: "/assistant/delegations/" + enc(item.delegation.id) + "/release", body: {} };
+  if (item.kind === "worker" && action === "cancel-queued") return {
+    url: "/chat/threads/" + enc(item.public_id) + "/queue/as-" + enc(item.delegation.id), method: "DELETE",
+  };
   if (item.kind === "watch") {
     const url = "/schedules/" + enc(item.ref);
     if (action === "check") return { url: url + "/check", body: {} };
@@ -119,7 +125,8 @@ export function actionRequest(item, action) {
 }
 
 // What a done action says, in the toast.
-export const ACTION_DONE = { allow: "Allowed", deny: "Denied", resume: "Resuming", stop: "Stopping", dismiss: "Dismissed" };
+export const ACTION_DONE = { allow: "Allowed", deny: "Denied", resume: "Resuming", stop: "Stopping", dismiss: "Dismissed",
+  release: "Requeued", "cancel-queued": "Message cancelled" };
 
 // A chat's open question from the board (app/chat_questions.py) takes the
 // same card as the assistant's own; its answers fill that chat's composer.
@@ -196,6 +203,10 @@ export function delegationItems(delegations = []) {
         actions.push("check", d.paused || d.status === "paused" ? "resume" : "pause", "stop");
       } else if (!watch && d.status === "interrupted") actions.push("resume");
       else if (!watch && active && d.status !== "held") actions.push("stop");
+    }
+    if (!watch && d.chat && !ref && d.delivery !== "detached" && ["held", "queued"].includes(d.status)) {
+      if (d.status === "held") actions.push("release");
+      actions.push("cancel-queued");
     }
     items.set(d.id, { kind: watch ? "watch" : "worker", delegation: d, title: d.title, public_id: d.chat, ref, active, actions });
   }
