@@ -83,7 +83,7 @@ def _agent_wake_state(agent, status, stopped_at: str = "", cancel_requested=0):
     return "retrying"
 
 
-def steer_turn(user_id, thread_id, text, command_id, attachments=None):
+def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expected_run_id=None):
     """Atomically accept, display, and stage an idempotent mid-run user message."""
     from . import chats
 
@@ -100,6 +100,8 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
             identity.append([{k: a[k] for k in ("name", "mime", "kind", "data")} for a in attachments])
         fingerprint, previous = chat_tx.command(conn, user_id, command_id, identity)
         if previous is not None:
+            if expected_run_id is not None and previous.get("run_id") != expected_run_id:
+                raise chats.ChatValidationError("the running turn changed; ask again", 409)
             return {"idempotent": True, "thread": chat_views.thread_view(conn, user_id, pk)}
         run = conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running') AND parent_run_id IS NULL",
                            (pk, user_id)).fetchone()
@@ -111,6 +113,15 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
         request = json.loads(run["request"] or "{}")
         agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
         request["agent"] = agent
+        if expected_run_id is not None:
+            from . import assistant_actions
+
+            if run["id"] != expected_run_id or run["agent_depth"] != 0 or attachments:
+                raise chats.ChatValidationError("the running turn changed; ask again", 409)
+            project = assistant_actions.admit_handoff(conn, user_id, row, command_id.removesuffix(":turn"), text)
+            if (bool(agent.get("project_session")) != bool(project) or agent.get("bound_host_id") != row["host_id"]
+                    or (agent.get("bound_cwd") or "") != (project["remote_path"] if project else "")):
+                raise chats.ChatValidationError("the running turn's project changed; ask again", 409)
         # Acceptance can race the last provider response. finish_run atomically
         # requeues accepted work if this worker has already closed its window.
         agent["steer_closed"] = False
@@ -210,7 +221,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 attachments=None, reasoning_effort=None, auto_title=False, invoke_skill=None, auto=False,
                 scheduled=False, coding_override=None, command_receipt_ids=None, replace_from=None,
                 schedule_id=None, schedule_manual=False, schedule_slot=None, auto_resumed_at="", wake=None, _pinned=None,
-                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None):
+                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None, assistant_start=None):
     from . import chats
 
     text = chats._text(text if text is not None else "", "text", chats.AUTO_CONTENT_MAX if auto else chats.CONTENT_MAX)
@@ -289,8 +300,16 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if queued_id is not None:
             from . import chat_queue
 
-            if not chat_queue.eligible(conn, user_id, thread_id, queued_id):
+            if queued_id.startswith("as-") and command_id != chat_queue.command_id(queued_id):
+                raise chats.ChatValidationError("the queued handoff changed; ask again", 409)
+            selected = {"text": text, "attachments": attachments, "model": model, "tools": tools,
+                        "context": context, "reasoning_effort": reasoning_effort}
+            if not chat_queue.eligible(conn, user_id, row, queued_id, selected):
                 return {"thread": None, "run": None, "skipped": True}
+        if assistant_start is not None:
+            from . import assistant_actions
+
+            assistant_actions.admit_handoff(conn, user_id, row, command_id.removesuffix(":turn"), text, first=assistant_start)
         from . import chat_questions
 
         # Any new turn answers or supersedes the chat's open question.
