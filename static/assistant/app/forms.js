@@ -13,7 +13,7 @@ function choices(name, label, options, value) {
 export const levelField = (value) => choices("level", "Reach", LEVELS, value);
 export const involvementField = (value) => choices("involvement", "Involvement", INVOLVEMENTS, value);
 
-function toggle(name, title, line, on, warn) {
+export function toggle(name, title, line, on, warn) {
   return '<label class="as-toggle"><span class="as-toggle-t"><b>' + esc(title) + "</b>" + (line ? "<small>" + esc(line) + "</small>" : "") +
     (warn ? '<small class="as-warn">' + esc(warn) + "</small>" : "") + "</span>" +
     '<input type="checkbox" role="switch" name="' + name + '"' + (on ? " checked" : "") + '><i class="as-switch" aria-hidden="true"></i></label>';

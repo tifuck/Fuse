@@ -5,7 +5,7 @@ import { render, catalog, normalize } from "../avatar/render.js";
 import { ASSISTANT_LABEL } from "../label.js";
 import { FEATURES, INVOLVEMENTS, LEVELS } from "./state.js";
 import { mountPicker } from "./picker.js";
-import { featuresField, involvementField, levelField, quietField, readSettings } from "./forms.js";
+import { featuresField, involvementField, levelField, quietField, readSettings, toggle } from "./forms.js";
 import { esc } from "./md.js";
 import { ICONS } from "./cards.js";
 
@@ -181,6 +181,7 @@ export function openSheet(ctx, start = "root") {
         row("features", "Features", on.length ? on.join(", ") : "All off") +
         row("start", "Open Fuse on", label(openOn(p().name), s.open_on || "assistant")) +
         "</nav>" +
+        toggle("debug", "Debug", "Show call details in this tab only.", ctx.debug()) +
         '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>' +
         '<button type="button" class="as-btn is-ghost is-wide" data-clear>Clear conversation history</button>';
     },
@@ -247,6 +248,7 @@ export function openSheet(ctx, start = "root") {
     nameTimer = setTimeout(flushName, 600);
   });
   page.addEventListener("change", (e) => {
+    if (e.target.name === "debug") return ctx.setDebug(e.target.checked);
     if (e.target.matches("[data-project]")) {
       const fields = [...page.querySelectorAll("[data-project]")];
       const projects = Object.fromEntries(fields.filter((s) => s.value).map((s) => [s.dataset.project, s.value]));
