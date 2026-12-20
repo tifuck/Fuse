@@ -1056,6 +1056,10 @@ _AGENT_FIELDS_MAX = 1024
 _agent_fields: dict[tuple[str, str], dict] = {}
 _agent_fields_lock = threading.Lock()
 _ACTIVITY_TRACE_KEYS = ("name", "status", "state", "execution_status", "background", "child_id", "command_id")
+# What the header's Images and Artifacts buttons read of a child's calls.
+_IMAGE_TRACE_KEYS = ("id", "path", "host", "status")
+_ARTIFACT_TRACE_KEYS = ("id", "name", "identifier", "title", "icon", "visibility", "status", "display", "version")
+_ARTIFACT_TOOLS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 
 
 def _agent_message_fields(message) -> dict:
@@ -1084,6 +1088,14 @@ def _agent_message_fields(message) -> dict:
             "segments": [last] if last is not None else [],
             "elapsedMs": message.get("elapsedMs"),
         },
+        # Pixels stay in the run: the preview_url serves them.
+        "images": [{**{key: trace[key] for key in _IMAGE_TRACE_KEYS if key in trace},
+                    "image": {key: value for key, value in trace["image"].items() if key != "data"}}
+                   for trace in tools if isinstance(trace, dict) and trace.get("name") == "read_file"
+                   and isinstance(trace.get("image"), dict) and trace.get("status") not in ("error", "running")],
+        "artifacts": [{key: trace[key] for key in _ARTIFACT_TRACE_KEYS if key in trace}
+                      for trace in tools if isinstance(trace, dict) and trace.get("name") in _ARTIFACT_TOOLS
+                      and trace.get("identifier") and trace.get("status") != "error" and not trace.get("artifact_gone")],
         # child_writeup()[:200] per (status, follow-up fields it reads).
         "summaries": {},
     }
@@ -1209,6 +1221,8 @@ def list_thread_agents(user_id, thread_id, limit=100):
             "children": counts.get(row["id"], 0),
             "tool_counts": dict(derived["tool_counts"]),
             "recent": [dict(call) for call in derived["recent"]],
+            "images": [{**item, "image": dict(item["image"])} for item in derived["images"]],
+            "artifacts": [dict(item) for item in derived["artifacts"]],
             "current": current,
             "quiet_s": round(quiet_s, 1),
             "wake_state": _agent_wake_state(agent, row["status"], stopped_at, row["cancel_requested"]),

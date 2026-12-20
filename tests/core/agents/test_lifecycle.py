@@ -208,6 +208,28 @@ def test_an_agents_poll_rereads_only_the_messages_that_changed(fresh_db):
     assert next(r for r in third if r["id"] == busy["id"])["current"] == "writing"
 
 
+def test_agent_rows_list_the_childs_viewed_images_and_artifacts(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)
+    image = {"mime": "image/png", "width": 64, "height": 32, "preview_url": f"/chat/runs/{worker['id']}/images/ts_1_0_c1"}
+    art = {"identifier": "a1b2c3", "title": "Report", "icon": "📊", "visibility": "private", "display": "panel"}
+    db.execute("UPDATE chat_runs SET message=? WHERE id=?", (json.dumps({"content": "", "tools": [
+        {"id": "t1", "name": "read_file", "status": "done", "path": "/tmp/a.png", "host": "box", "image": {**image, "data": "iVBORw0KGgo="}},
+        {"id": "t2", "name": "read_file", "status": "error", "path": "/tmp/b.png", "image": image},
+        {"id": "t3", "name": "create_artifact", "status": "done", "version": 1, "format": "html", **art},
+        {"id": "t4", "name": "edit_artifact", "status": "error", "version": 2, **art},
+        {"id": "t5", "name": "update_artifact", "status": "done", "version": 2, "artifact_gone": "deleted", **art},
+    ]}), worker["id"]))
+
+    row = chat_store.list_thread_agents(uid, parent["thread_id"])[0]
+    assert row["images"] == [{"id": "t1", "path": "/tmp/a.png", "host": "box", "status": "done", "image": image}]
+    assert row["artifacts"] == [{"id": "t3", "name": "create_artifact", "status": "done", "version": 1, **art}]
+    # Rows are copies: the next poll reads the same cached entry.
+    row["images"][0]["image"]["preview_url"] = ""
+    assert chat_store.list_thread_agents(uid, parent["thread_id"])[0]["images"][0]["image"] == image
+
+
 def test_the_history_limit_never_hides_live_children(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)
