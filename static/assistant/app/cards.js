@@ -27,7 +27,27 @@ function source(item, now, priority) {
     (at ? '<time datetime="' + esc(item.at) + '">' + esc(at) + "</time>" : "") + "</div>";
 }
 
-function headline(item) {
+const DELIVERY = { await: "Await result", background: "Background", detached: "Link only" };
+
+function watchPreview(args, projects) {
+  const project = projects.find((p) => String(p.id) === String(args.project));
+  const every = args.every_minutes ?? 5;
+  const cooldown = args.cooldown_minutes ?? Math.max(every, args.project ? 15 : 5);
+  const fields = [
+    ["Machine", args.host], ["Directory", args.cwd || "~"], ["Command", args.command],
+    ["Condition", args.condition], ["Pattern", args.pattern],
+    ["Check every", every + " min"], ["Cooldown", cooldown + " min"],
+    ["Max runs", args.max_runs ?? "No limit"], ["Ends", args.ends_at || "No end date"],
+    ["Time zone", args.timezone || "UTC"], ["Project", project?.name || args.project_name || args.project],
+    ["On match", args.prompt ? "Start a scheduled worker" + (args.project ? " with project coding access" : "") : "Notify only • no worker"],
+    ["Prompt", args.prompt],
+  ];
+  return '<p class="as-cd">This command will run unattended.</p><dl class="as-watch">' + fields
+    .filter(([, value]) => value != null && value !== "")
+    .map(([label, value]) => '<dt>' + label + '</dt><dd>' + (label === "Command" ? '<code>' + esc(value) + '</code>' : esc(value)) + '</dd>').join("") + '</dl>';
+}
+
+function headline(item, projects) {
   const t = esc(itemTitle(item));
   const d = esc(item.detail || "");
   switch (item.kind) {
@@ -42,13 +62,20 @@ function headline(item) {
     case "held": return '<p class="as-ct">' + t + '</p><p class="as-cd">' + d + "</p>";
     case "notice": return '<p class="as-ct">' + t + "</p>" + (d ? '<p class="as-cd is-clamp">' + d + "</p>" : "");
     case "question": return '<p class="as-ct is-big" dir="auto">' + esc(item.question.question) + "</p>";
-    case "proposal": return '<p class="as-ct is-big" dir="auto">' + t + "</p>" + (d ? '<div class="as-preview" dir="auto">' + d + "</div>" : "");
+    case "proposal": {
+      const { action, args } = item.proposal;
+      const mode = item.delivery ? [args.mode === "steer" ? "Steer" : "", DELIVERY[item.delivery]].filter(Boolean).join(" · ") : "";
+      return '<p class="as-ct is-big" dir="auto">' + t + "</p>" +
+        (action === "watch" ? watchPreview(args, projects) : "") +
+        (mode ? '<p class="as-cd">' + esc(mode) + '</p>' : "") +
+        (d ? '<div class="as-preview" dir="auto">' + d + "</div>" : "");
+    }
     default: return '<p class="as-ct">' + t + "</p>" + (d ? '<p class="as-cd">' + d + "</p>" : "");
   }
 }
 
 function button(a, key) {
-  const cls = "as-act" + (a.tone === "pri" ? " is-pri" : "") + (a.hold ? " is-hold" : "");
+  const cls = "as-act" + (a.hold ? " is-hold" : a.tone === "pri" ? " is-pri" : "");
   const label = a.hold ? "Hold to " + a.label.toLowerCase() : a.label;
   return '<button type="button" class="' + cls + '" data-act="' + a.id + '" data-key="' + esc(key) + '"' + (a.hold ? ' data-hold' : "") +
     ' aria-label="' + esc(label) + '"><span>' + esc(label) + "</span></button>";
@@ -73,15 +100,15 @@ function questionActs(item, key) {
 
 function proposalActs(p, key, result, open) {
   if (result?.state === "done") return '<div class="as-acts">' + receipt(result.text || "Done") + open + '</div>';
-  if (result?.state === "busy") return '<p class="as-answer"><span class="as-spin"></span>Working on it…</p>';
+  if (result?.state === "busy" || result?.state === "processing" || result?.processing) return '<p class="as-answer"><span class="as-spin"></span>Working on it…</p>';
   const failed = result?.state === "failed" ? '<p class="as-answer is-err">' + esc(actionLabel(result.text || "That did not work.")) + "</p>" : "";
-  const hold = ["stop_run", "archive_chat", "archive_project", "set_machine_enabled"].includes(p.action);
+  const hold = ["stop_run", "archive_chat", "archive_project", "set_machine_enabled", "watch", "stop_watch"].includes(p.action);
   const dismiss = p.action === "dismiss_item" ? "Decline" : "Dismiss";
   return failed + '<div class="as-acts">' + button({ id: "confirm", label: "Confirm", tone: "pri", hold }, key) +
     button({ id: "dismiss-proposal", label: dismiss }, key) + open + "</div>";
 }
 
-export function waitingCard(item, { now, settled, priority, answered } = {}) {
+export function waitingCard(item, { now, settled, priority, answered, projects = [] } = {}) {
   const key = itemKey(item);
   const result = settled?.[item.proposal?.id || item.ack];
   if (result?.state === "dismissed") {
@@ -99,8 +126,38 @@ export function waitingCard(item, { now, settled, priority, answered } = {}) {
     acts = options + '<div class="as-acts">' + own + later + sourceChat(item.public_id, list.find((a) => a.id === "open")?.label) + "</div>";
   }
   return '<div class="as-row" data-key="' + esc(key) + '">' +
-    '<article class="as-card is-' + esc(item.kind) + '" data-key="' + esc(key) + '" aria-label="' + esc(itemTitle(item)) + '">' +
-    source(item, now, priority) + headline(item) + acts + "</article></div>";
+    '<article class="as-card is-' + esc(item.kind) + '" tabindex="-1" data-key="' + esc(key) + '" aria-label="' + esc(itemTitle(item)) + '">' +
+    source(item, now, priority) + headline(item, projects) + acts + "</article></div>";
+}
+
+const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+function checkTime(label, iso) {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return "";
+  return '<p class="as-cd">' + label + ' <time datetime="' + esc(iso) + '">' + esc(localTime.format(new Date(iso))) + '</time></p>';
+}
+
+export function delegationCard(item, needs) {
+  const d = item.delegation;
+  const open = sourceChat(d.chat);
+  if (d.delivery === "detached") return open || '<p class="as-cd">Chat unavailable</p>';
+  const key = itemKey(item);
+  const watch = item.kind === "watch";
+  const tone = ["failed", "interrupted", "unavailable"].includes(d.status) ? "err"
+    : ["waiting", "held", "paused"].includes(d.status) ? "wait"
+    : d.status === "completed" ? "ok" : item.active || d.status === "watching" ? "run" : "info";
+  const status = d.status.charAt(0).toUpperCase() + d.status.slice(1);
+  const label = watch ? status : [status, DELIVERY[d.delivery]].filter(Boolean).join(" · ");
+  const waiting = d.chat && needs.find((i) => i.public_id === d.chat && !i.own &&
+    (i.kind === "question" || (item.active && ["ask", "held"].includes(i.kind))));
+  const review = waiting ? button({ id: "review", label: "Review " + (waiting.kind === "question" ? "question" : "request"), tone: "pri" }, itemKey(waiting)) : "";
+  const controls = cardActions(item).map((a) => button(a, key)).join("");
+  return '<article class="as-card is-' + item.kind + '" tabindex="-1" data-delegation="' + esc(d.id) + '">' +
+    '<div class="as-src"><i class="as-dot is-' + tone + '"></i><span>' + esc(label) + '</span></div>' +
+    '<p class="as-ct" dir="auto">' + esc(itemTitle(item)) + '</p>' +
+    (d.detail && d.detail !== d.result ? '<p class="as-cd" dir="auto">' + esc(d.detail) + '</p>' : "") +
+    (watch ? checkTime("Last check", d.last_check_at) + (item.actions.includes("pause") ? checkTime("Next check", d.next_check_at) : "") : checkTime("Updated", d.at)) +
+    (d.result ? '<div class="as-preview" dir="auto">' + esc(d.result) + '</div>' : "") +
+    (review || controls || open ? '<div class="as-acts">' + review + controls + open + '</div>' : "") + '</article>';
 }
 
 function callLine({ name, status, ms }) {
@@ -119,14 +176,14 @@ function debugCalls(tools) {
   }).join("") + '</details>';
 }
 
-export function messageBody(msg, { pending, settled, items, debug }) {
+export function messageBody(msg, { pending, settled, items, debug, projects, delegation }) {
   if (msg.role === "user") return '<div class="as-bubble" dir="auto">' + esc(msg.content) + "</div>";
   let html = msg.content ? '<div class="as-md" dir="auto">' + renderMarkdown(msg.content) + "</div>" : "";
   function decision(item, answered = false) {
     // Don't flash a previously declined decision while receipts are loading.
     if (!settled) return;
     items.set(itemKey(item), { item });
-    html += waitingCard(item, { settled, answered });
+    html += waitingCard(item, { settled, answered, projects });
   }
   for (const tool of msg.tools || []) {
     const q = askOf(tool);
@@ -141,8 +198,15 @@ export function messageBody(msg, { pending, settled, items, debug }) {
       html += '<figure class="as-image"><a href="' + url + '" target="_blank" rel="noopener"><img loading="lazy" src="' + url + '" alt="' + title + '"></a>' +
         '<figcaption>' + title + sourceChat(image.chat) + '</figcaption></figure>';
     }
-    for (const text of results.receipts) html += receipt(text);
-    for (const proposal of results.proposals) decision(proposalItem(proposal));
+    // A workspace batch commits one change. The live card replaces its static receipt.
+    const cards = results.delegationIds.map(delegation).filter((card) => card != null);
+    if (cards.length) html += cards.join("");
+    else for (const text of results.receipts) html += receipt(text);
+    for (const proposal of results.proposals) {
+      const card = settled?.[proposal.id]?.state === "done" ? delegation(proposal.id) : null;
+      if (card == null) decision(proposalItem(proposal));
+      else html += card;
+    }
   }
   if (msg.error) decision(errorItem(msg));
   if (debug && msg.tools?.length) html += debugCalls(msg.tools);

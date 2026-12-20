@@ -265,21 +265,27 @@ button.as-av {
 .as-cd.is-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .as-cmd {
   margin-top: 8px;
-  /* The bottom gap is a transparent border, not padding: a clamped line
-     runs on into padding but is clipped at the border. */
-  padding: 8px 10px 0;
-  border-bottom: 8px solid transparent;
+  display: block;
+  padding: 8px 10px;
   border-radius: var(--a-r-xs);
   background: var(--a-raise);
   color: var(--a-text);
   font: 12.5px/1.45 var(--a-mono);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
+.as-watch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 12px 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.as-watch dt { color: var(--a-muted); }
+.as-watch dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--a-mono); }
+.as-watch code { font: inherit; color: var(--a-accent); }
+.as-panel.is-run .as-card { margin: 4px; }
 .as-mini {
   width: 36px;
   height: 36px;
@@ -338,7 +344,6 @@ button.as-mini:hover { background: var(--a-raise); color: var(--a-text); }
   transform-origin: left;
   transform: scaleX(var(--p, 0));
 }
-.as-act.is-hold.is-pri { color: var(--a-text); }
 .as-act.is-sm { min-height: var(--a-ctl); width: var(--a-ctl); padding: 0; border-radius: var(--a-r-s); }
 .as-mini.is-hold { position: relative; overflow: hidden; }
 .as-answer { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--a-muted); font-size: 13.5px; }
@@ -454,6 +459,7 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-dock { padding-block: 8px calc(24px + var(--safe-bottom)); }
 .as.is-keyboard .as-dock { padding-bottom: 6px; }
 .as-dock .as-column { position: relative; }
+.as-act.as-update { display: block; max-width: 100%; margin: 0 auto 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--a-accent); }
 .as-latest, .as-latest:active { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 12px); box-shadow: var(--a-shadow, var(--shadow-pop)); white-space: nowrap; }
 .as-composer { background: var(--a-surface); padding: 14px 14px 10px; border: 1px solid var(--a-line); border-radius: var(--a-r-l); }
 .as-composer:focus-within { border-color: color-mix(in srgb, var(--a-accent) 65%, var(--a-line)); }

@@ -55,12 +55,13 @@ export const FEATURES = [
 
 export const PROPOSAL_ACTIONS = [
   "send_to_chat", "send_to_agent", "dismiss_item", "start_chat", "stop_run", "resume_run", "answer_ask", "create_project",
-  "set_machine_enabled", "rename_chat", "rename_project", "archive_chat", "archive_project",
+  "set_machine_enabled", "rename_chat", "rename_project", "archive_chat", "archive_project", "watch", "stop_watch", "follow_chat",
 ];
 
 const DESTRUCTIVE = /\b(?:rm|rmdir|del|delete|drop|truncate|kill|pkill|killall|shutdown|reboot|poweroff|mkfs|dd|wipe|destroy|purge|uninstall|format)\b|reset\s+--hard|push\s+(?:-f|--force)|clean\s+-\w*f/i;
 
 export function itemKey(item) {
+  if (item.delegation) return ["delegation", item.delegation.id, item.ref].join(":");
   return [item.kind, item.ref ?? "", item.public_id ?? "", item.at ?? ""].join(":");
 }
 
@@ -79,8 +80,10 @@ export function cardActions(item) {
     return out;
   }
   for (const a of actions) {
-    if (a === "allow" && item.detail?.endsWith("…")) continue;
-    if (a === "allow") out.push({ id: "allow", label: "Allow", tone: "pri", hold: DESTRUCTIVE.test(item.detail || "") });
+    if (a === "allow" && (!item.detail || item.detail.endsWith("…"))) continue;
+    if (a === "check") out.push({ id: "check", label: "Check now" });
+    else if (a === "pause") out.push({ id: "pause", label: "Pause" });
+    else if (a === "allow") out.push({ id: "allow", label: "Allow", tone: "pri", hold: DESTRUCTIVE.test(item.detail || "") });
     else if (a === "deny") out.push({ id: "deny", label: "Deny" });
     else if (a === "resume") out.push({ id: "resume", label: "Resume", tone: "pri" });
     else if (a === "dismiss") out.push({ id: "dismiss", label: "Dismiss" });
@@ -96,6 +99,14 @@ export function cardActions(item) {
 // The request a card action makes, through the chat's own routes.
 export function actionRequest(item, action) {
   const enc = encodeURIComponent;
+  if (item.delegation && !item.actions.includes(action)) return null;
+  if (item.kind === "watch") {
+    const url = "/schedules/" + enc(item.ref);
+    if (action === "check") return { url: url + "/check", body: {} };
+    if (action === "stop") return { url, method: "PATCH", body: { enabled: false } };
+    if (action === "pause" || action === "resume") return { url, method: "PATCH", body: { paused: action === "pause" } };
+    return null;
+  }
   if ((action === "allow" || action === "deny") && item.public_id && item.ref) {
     return { url: "/chat/threads/" + enc(item.public_id) + "/permissions/" + enc(item.ref), body: { action } };
   }
@@ -171,12 +182,43 @@ export function tagCounts(needs, moving) {
   };
 }
 
-export function boardPanels(needs, moving) {
+// Only a receipt can identify the run. A later run in the same chat is not it.
+export function delegationItems(delegations = []) {
+  const items = new Map();
+  for (const d of delegations) {
+    if (typeof d?.id !== "string" || !d.id || typeof d.status !== "string" || items.has(d.id)) continue;
+    const watch = Boolean(d.schedule);
+    const ref = watch ? d.schedule : d.run_id;
+    const active = ["queued", "running", "waiting", "held"].includes(d.status);
+    const actions = [];
+    if (typeof ref === "string" && /^[\w-]+$/.test(ref) && d.delivery !== "detached") {
+      if (watch && d.enabled !== false && !["cancelled", "expired", "unavailable"].includes(d.status)) {
+        actions.push("check", d.paused || d.status === "paused" ? "resume" : "pause", "stop");
+      } else if (!watch && d.status === "interrupted") actions.push("resume");
+      else if (!watch && active && d.status !== "held") actions.push("stop");
+    }
+    items.set(d.id, { kind: watch ? "watch" : "worker", delegation: d, title: d.title, public_id: d.chat, ref, active, actions });
+  }
+  return items;
+}
+
+export function boardPanels(needs, moving, delegations = new Map()) {
   const claimed = new Set(PANELS.flatMap((p) => p.kinds || []));
-  return PANELS.map((p) => ({
+  const panels = PANELS.map((p) => ({
     ...p,
     items: (p.work ? moving : needs).filter((i) => (p.kinds ? p.kinds.includes(i.kind) : !claimed.has(i.kind))),
   }));
+  const work = [...delegations.values()].filter((i) => i.delegation.delivery !== "detached");
+  if (work.length) {
+    const active = work.filter((i) => i.kind === "worker" && i.active);
+    const runs = new Set(active.map((i) => i.ref).filter(Boolean));
+    const running = panels.find((p) => p.work);
+    running.items = [...active, ...running.items.filter((i) => i.kind !== "run" || !runs.has(i.ref))];
+    panels.splice(panels.indexOf(running) + 1, 0,
+      { id: "watching", label: "Watching", tone: "run", items: work.filter((i) => i.kind === "watch") },
+      { id: "recent", label: "Recent work", tone: "info", items: work.filter((i) => i.kind === "worker" && !i.active) });
+  }
+  return panels;
 }
 
 export function greeting(date) {
@@ -300,6 +342,7 @@ export function traceResults(trace) {
     images: list(bundle?.images).filter((i) => typeof i?.url === "string" &&
       /^\/(?:assistant\/media\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)?|chat\/runs\/[\w-]+\/images\/[\w-]+)(?:\?[\w%&=.+-]+)?$/.test(i.url)),
     receipts: list(bundle?.receipts).filter((r) => typeof r === "string" && r.trim()),
+    delegationIds: list(bundle?.delegation_ids).filter((id) => typeof id === "string" && id),
   };
 }
 
@@ -347,7 +390,7 @@ export function actionLabel(text) {
 }
 
 export function proposalItem(p) {
-  const { text, request, chat } = p.args;
+  const { text = p.args.objective, request, chat } = p.args;
   const detail = p.action === "answer_ask" ? request : p.action === "dismiss_item" ? p.args.detail : text;
   let title = typeof p.label === "string" && p.label.trim();
   if (!title) {
@@ -357,7 +400,11 @@ export function proposalItem(p) {
     else if (text) title = title.replace(/: [“"].*$/s, "");
     title = actionLabel(title);
   }
-  return { kind: "proposal", ref: p.id, public_id: chat, title, detail: typeof detail === "string" ? detail : "", at: "", actions: [], proposal: p };
+  const handoff = ["start_chat", "send_to_chat", "follow_chat"].includes(p.action) || (p.action === "create_project" && text);
+  const delivery = handoff ? p.args.delivery || (p.args.mode === "steer" ? "detached" : "await") : null;
+  if (p.action === "watch") title = "Watch “" + p.args.name + "”";
+  if (p.action === "stop_watch") title = "Stop watching “" + p.args.name + "”";
+  return { kind: "proposal", ref: p.id, public_id: chat, title, detail: typeof detail === "string" ? detail : "", at: "", actions: [], proposal: p, delivery };
 }
 
 // A user row that is the person speaking, not Fuse's own wake or nudge.

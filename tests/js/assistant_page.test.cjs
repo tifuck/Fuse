@@ -255,6 +255,50 @@ test('signed proposal labels keep human targets and full message text separate f
   assert.equal(actionLabel('Created project Notes [4]. Started a new chat [Chat1234].'), 'Created project Notes. Started a new chat.');
 });
 
+test('handoff modes and watch approvals come from signed proposals; only workspace bundles link direct actions', async () => {
+  const { proposalItem, traceResults } = await state();
+  const p = { id: 'ap_one', sig: 'signed', action: 'watch', summary: 'Watch', args: { name: 'Build', command: 'status' } };
+  const output = JSON.stringify({ proposals: [p, { ...p, sig: '' }, { ...p, action: 'stop_watch' }, { ...p, action: 'follow_chat' }], delegation_ids: ['act1', 3, ''] });
+  const result = traceResults({ name: 'run_code', output });
+  assert.deepEqual(result.proposals.map((p) => p.action), ['watch', 'stop_watch', 'follow_chat']);
+  assert.deepEqual(result.delegationIds, ['act1']);
+  assert.deepEqual(traceResults({ name: 'ask_user', output }).delegationIds, []);
+  const mode = (action, args) => proposalItem({ ...p, action, args }).delivery;
+  assert.equal(mode('start_chat', {}), 'await');
+  assert.equal(mode('follow_chat', { delivery: 'background' }), 'background');
+  assert.equal(mode('send_to_chat', { mode: 'steer' }), 'detached');
+  assert.equal(mode('create_project', {}), null);
+  assert.equal(mode('create_project', { text: 'Build' }), 'await');
+});
+
+test('delegations control only their own run and replace matching running rows, never another run in that chat', async () => {
+  const { actionRequest, boardPanels, delegationItems } = await state();
+  const run = { id: 'a', status: 'running', chat: 'Run12345', run_id: 'r1' };
+  const work = delegationItems([run, { ...run, status: 'interrupted' }, { ...run, id: 'b', run_id: 'old', status: 'interrupted' },
+    { ...run, id: 'c', delivery: 'detached' }, { ...run, id: 'd', run_id: '' }]);
+  assert.equal(actionRequest(work.get('a'), 'stop').url, '/chat/runs/r1/cancel');
+  assert.equal(actionRequest(work.get('b'), 'resume').url, '/chat/runs/old/resume');
+  assert.equal(actionRequest(work.get('a'), 'resume'), null);
+  assert.equal(actionRequest(work.get('c'), 'stop'), null);
+  assert.equal(actionRequest(work.get('d'), 'stop'), null);
+  const panels = boardPanels([], [...board.moving, { ...board.moving[0], ref: 'other' }], work);
+  assert.deepEqual(panels.find((p) => p.id === 'run').items.map((i) => i.ref), ['r1', '', 'other']);
+  assert.deepEqual(panels.find((p) => p.id === 'recent').items.map((i) => i.ref), ['old']);
+  assert.equal(delegationItems().size, 0);
+});
+
+test('watch controls check without firing, pause and disable without deleting', async () => {
+  const { actionRequest, delegationItems } = await state();
+  const watch = (status) => delegationItems([{ id: 'a', schedule: 'task1', status }]).get('a');
+  const active = watch('watching');
+  const url = '/schedules/task1';
+  assert.deepEqual(actionRequest(active, 'check'), { url: url + '/check', body: {} });
+  assert.deepEqual(actionRequest(active, 'pause'), { url, method: 'PATCH', body: { paused: true } });
+  assert.deepEqual(actionRequest(watch('paused'), 'resume'), { url, method: 'PATCH', body: { paused: false } });
+  assert.deepEqual(actionRequest(active, 'stop'), { url, method: 'PATCH', body: { enabled: false } });
+  assert.equal(actionRequest(watch('expired'), 'resume'), null);
+});
+
 test('debug projects only code, safe error categories, workspace steps and web domains', async () => {
   const { callDetails } = await state();
   const code = 'await workspace("list_work", {})';
