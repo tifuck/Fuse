@@ -26,10 +26,53 @@ test('brief links: fuse:chat opens a chat, web links a tab, anything else is tex
 test('markdown renders blocks the replies use', async () => {
   const { renderMarkdown } = await md();
   const html = renderMarkdown('# Title\n\n- one\n- [x] two\n\n\x60\x60\x60\ncode <x>\n\x60\x60\x60\n\n| a | b |\n|---|--:|\n| 1 | 2 |');
-  assert.match(html, /<h3>Title<\/h3>/);
+  assert.match(html, /<h1>Title<\/h1>/);
+  assert.equal(renderMarkdown('## Part\n### Section\n#### A\n##### B\n###### C'), '<h2>Part</h2><h3>Section</h3><h4>A</h4><h5>B</h5><h6>C</h6>');
   assert.match(html, /<ul class="is-tight"><li><p>one<\/p><\/li><li><span class="as-task is-done"/);
-  assert.match(html, /<pre><code>code &lt;x&gt;<\/code><\/pre>/);
+  assert.match(html, /<pre tabindex="0"><code>code &lt;x&gt;<\/code><\/pre>/);
   assert.match(html, /<td style="text-align:right">2<\/td>/);
+});
+
+test('assistant links accept only valid chat ids, web, mail and artifact destinations', async () => {
+  const { linkTarget } = await md();
+  for (const href of ['https://docs.example/a?x=1&y=2', 'mailto:team@example.org', '/a/abc-123', '/a/abc_123/download', '/artifacts']) {
+    assert.deepEqual(linkTarget(href), { kind: 'web', href });
+  }
+  for (const href of ['fuse:chat/Abcd?x=1', 'fuse:chat/a', '/a/../admin', '/settings', '//example.org',
+    'https://[', 'https://docs.example@other.example', 'https://x.example/\x00', 'data:text/html,x', 'file:///tmp/x']) {
+    assert.equal(linkTarget(href), null, href);
+  }
+});
+
+test('image references never embed content or make nested links', async () => {
+  const { renderMarkdown } = await md();
+  const html = renderMarkdown('![<photo>](https://example.org/x?a=1&b=2) [![logo](https://inner.example)](fuse:chat/Work42) ![bad](data:text/html,x)');
+  assert.match(html, /href="https:\/\/example.org\/x\?a=1&amp;b=2"/);
+  assert.ok(html.includes('&lt;photo&gt;</a>'));
+  assert.ok(html.includes('data-chat="Work42">logo</a> bad'));
+  assert.doesNotMatch(html, /<img|inner\.example|data:text/);
+});
+
+test('fences keep the file label, language and literal code separate; open code stays plain', async () => {
+  const { renderMarkdown } = await md();
+  const open = '~~~js:src/view.js\n  </code><script>&';
+  const closed = renderMarkdown(open + '\n~~~');
+  assert.ok(closed.includes('>src/view.js</span>'));
+  assert.ok(closed.includes('data-as-lang="js">  &lt;/code&gt;&lt;script&gt;&amp;</code>'));
+  assert.doesNotMatch(renderMarkdown(open), /data-as-lang|<script>/);
+  assert.match(renderMarkdown('~~~Python3\nx\n~~~'), /data-as-lang="python"/);
+  const odd = renderMarkdown('~~~<svg>"\nhello\n~~~');
+  assert.ok(odd.includes('&lt;svg&gt;&quot;'));
+  assert.doesNotMatch(odd, /<svg>|data-as-lang/);
+});
+
+test('nested task state, zero-based numbering, alerts and ragged table rows survive formatting', async () => {
+  const { renderMarkdown } = await md();
+  const html = renderMarkdown('0. [ ] Outer\n   - [x] Inner\n\n> [!WARNING]\n> Check\n\n| A | B |\n|:-|-:|\n| short |\n| full | ok | excess |');
+  assert.match(html, /<ol start="0".*aria-checked="false".*Outer.*aria-checked="true".*Inner/);
+  assert.match(html, /<strong>Warning<\/strong><p>Check<\/p>/);
+  assert.ok(html.includes('short</td><td style="text-align:right"></td>'));
+  assert.doesNotMatch(html, /excess/);
 });
 
 const board = {
