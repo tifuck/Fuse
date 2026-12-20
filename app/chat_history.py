@@ -12,8 +12,8 @@ import json
 from . import chat_images
 
 
-def _json(value):
-    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+def _json(value, *, sort_keys=True):
+    return json.dumps(value, ensure_ascii=True, sort_keys=sort_keys, separators=(",", ":"))
 
 
 def anchors(messages):
@@ -377,7 +377,7 @@ def build(conn, user_id, thread_id, messages, state, *, retained=None, model="",
 def envelope(messages, provider, state, *, info=None, cutoffs=None, prompt_snapshot=None):
     return _json({"version": 1, "anchor": anchors(_retained_display(messages)), "messages": _clean(provider),
                   "checkpoint": checkpoint_id(state), "info": info or {"mode": "full", "recovered_turns": 0, "trace_fallbacks": 0},
-                  "cutoffs": cutoffs or [], "prompt_snapshot": prompt_snapshot})
+                  "cutoffs": cutoffs or [], "prompt_snapshot": prompt_snapshot}, sort_keys=False)
 
 
 def finalize(conn, run, request, display, message):

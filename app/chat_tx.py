@@ -84,8 +84,13 @@ def thread_event_watermark(user_id, thread_id) -> int | None:
         return _committed_threads.get((int(user_id), int(thread_id)))
 
 
-def dumps(value):
-    return json.dumps(value, ensure_ascii=True, separators=(",", ":"), sort_keys=True, allow_nan=False)
+def dumps(value, *, sort_keys=None):
+    if sort_keys is None:
+        # Every rewrite of a replay request must preserve its provider messages
+        # and frozen tool schemas in the key order originally sent.
+        sort_keys = not (isinstance(value, dict) and value.get("history_replay") is True
+                         and ("messages" in value or "prompt_snapshot" in value))
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"), sort_keys=sort_keys, allow_nan=False)
 
 
 def _json_needle(text: str) -> str:
@@ -263,7 +268,7 @@ def check_revision(actual, expected):
 def command(conn, user_id, command_id, request):
     from .chats import ChatValidationError, _text
 
-    fingerprint = hashlib.sha256(dumps(request).encode()).hexdigest()
+    fingerprint = hashlib.sha256(dumps(request, sort_keys=True).encode()).hexdigest()
     if command_id is None:
         return fingerprint, None
     # chat_commands.command_id is varchar(128): longer ids are refused here,
