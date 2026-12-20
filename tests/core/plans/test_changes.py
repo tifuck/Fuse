@@ -50,6 +50,32 @@ def test_busy_weekly_meter_detects_a_cut_without_waiting_for_another_reset(fresh
     assert change["percent"] == -50 and change["samples"] == 3
 
 
+@pytest.mark.parametrize("key,minutes", [("5h", 300), ("1d", 1440)])
+def test_daily_chatgpt_work_burning_quota_30_percent_faster_is_detected_incrementally(fresh_db, monkeypatch, key, minutes):
+    uid, cred = account("chatgpt")
+    catalog.ensure_seed()
+    day = 2 * HALF_DAY
+    monkeypatch.setattr(cycles.time, "time", lambda: epoch(10 * day))
+    with db.tx() as conn:
+        catalog.note_plan(conn, cred, "chatgpt", "plus", at(0))
+    for i, pct in enumerate([20] * 5 + [26] * 5):
+        t = i * day
+        window = {"k": key, "span": minutes * 60, "reset": epoch(t + minutes)}
+        reading(cred, t, [{**window, "pct": 0}], plan="plus", invokes=i * 5)
+        for j in range(1, 6):
+            event(uid, cred, t + j, 40_000, model="gpt-5.4", prompt=10_000, output=1000)
+        reading(cred, t + 60, [{**window, "pct": pct}], plan="plus", invokes=(i + 1) * 5)
+
+    assert cycles.build(cred) == 8  # The two older days are evidence only.
+    assert db.fetchone("SELECT MIN(start_at) AS t FROM quota_cycles WHERE credential_id=?", (cred,))["t"] == at(2 * day)
+    (cut,) = changes.history(cred)
+    assert (cut["k"], cut["percent"], cut["baseline"], cut["samples"], cut["from"]) == (key, -23.1, 5, 5, epoch(5 * day))
+    assert cycles.build(cred, full=True) == 10
+    assert cycles.build(cred) == 8
+    assert changes.history(cred) == [cut]
+    assert db.fetchone("SELECT COUNT(*) AS n FROM quota_cycles WHERE credential_id=?", (cred,))["n"] == 10
+
+
 def test_log_survives_rebuilds_retention_and_range_filters_and_stays_private(fresh_db):
     uid, cred = _account()
     _series(uid, cred, [20] * 5 + [40] * 4)

@@ -42,6 +42,28 @@ def test_a_meter_no_longer_forming_a_cycle_is_removed(fresh_db):
     assert not db.fetchone("SELECT id FROM quota_cycles WHERE credential_id=?", (cred,))
 
 
+@pytest.mark.parametrize("drift", [0, 120])
+def test_full_rebuild_does_not_replace_a_saved_week_with_its_retained_tail(fresh_db, monkeypatch, drift):
+    uid, cred = account()
+    now = epoch(8 * DAY)
+    monkeypatch.setattr(cycles.time, "time", lambda: now)
+    week = _meters(0)[1]
+    reading(cred, 0, [week])
+    event(uid, cred, 30, 1000)
+    reading(cred, 2 * DAY, [{**week, "pct": 10, "reset": week["reset"] + drift}])
+    event(uid, cred, 3 * DAY, 2000)
+    reading(cred, 4 * DAY, [{**week, "pct": 30, "reset": week["reset"] + drift}])
+    assert cycles.build(cred, full=True) == 1
+    sql = "SELECT * FROM quota_cycles WHERE credential_id=?"
+    (saved,) = db.fetchall(sql, (cred,))
+    assert (saved["pct_clean"], saved["cost_clean"]) == (30, 3000)
+
+    now = epoch(181 * DAY)
+    db.execute("DELETE FROM quota_readings WHERE credential_id=? AND taken_at<?", (cred, at(DAY)))
+    cycles.build(cred, full=True)
+    assert db.fetchall(sql, (cred,)) == [saved]
+
+
 @pytest.mark.parametrize("drift", [-120, 120, 121])
 def test_before_the_rebuild_cutoff_only_a_matching_reset_is_replaced(fresh_db, drift):
     _, cred = account()

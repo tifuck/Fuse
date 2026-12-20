@@ -136,6 +136,16 @@ def test_use_that_falls_before_its_reset_starts_a_new_cycle_and_both_count(fresh
     assert before["closed"] == 1 and after["reset_pct"] == 30.0
 
 
+@pytest.mark.parametrize("provider", ["chatgpt", "zai"])
+def test_a_partial_reset_with_the_same_deadline_only_returns_the_drop(fresh_db, provider):
+    _, cred = account(provider)
+    for t, pct in [(0, 0), (10, 60), (20, 25), (30, 40)]:
+        reading(cred, t, [{"k": "5h", "span": 18000, "pct": pct, "reset": epoch(300)}])
+    cycles.build(cred)
+    before, after = _cycles(cred)
+    assert (before["pct_total"], after["pct_total"], after["reset_pct"]) == (60, 15, 35)
+
+
 @pytest.mark.parametrize("after_pct", [10.0, 70.0])
 def test_a_reset_that_starts_a_full_window_early_is_an_early_reset_from_zero(fresh_db, after_pct):
     # ChatGPT's granted reset moves the weekly reset a full span on from the
@@ -187,6 +197,41 @@ def test_a_dated_plan_change_splits_a_cycle_whose_readings_name_no_plan(fresh_db
     cycles.build(cred)
     got = [(c["plan_id"], c["start_kind"], c["clean"], c["pct_clean"]) for c in _cycles(cred)]
     assert got == [(tier["pro"], "window", 1, 20.0), (tier["max"], "plan", 1, 5.0)]
+
+
+def test_a_new_fixed_window_cannot_start_at_zero_in_the_previous_plan(fresh_db):
+    uid, cred = account()
+    catalog.ensure_seed()
+    with db.tx() as conn:
+        catalog.note_plan(conn, cred, "claude", "pro", at(-2 * H))
+        catalog.note_plan(conn, cred, "claude", "max", at(H))
+    reading(cred, -H, _week(80, reset_minutes=0))
+    event(uid, cred, 0.5 * H, 9000)  # after the window opened, but still on Pro
+    reading(cred, H, _week(20), plan="max")
+    event(uid, cred, 1.5 * H, 1000)
+    reading(cred, 2 * H, _week(25), plan="max")
+    cycles.build(cred, full=True)
+    (cycle,) = _cycles(cred)
+    assert (cycle["start_at"], cycle["pct_clean"], cycle["cost_clean"]) == (at(H), 5, 1000)
+
+
+@pytest.mark.parametrize("name", ["max", "pro"])
+def test_a_rolling_period_change_keeps_the_original_cold_start_deadline(fresh_db, name):
+    uid, cred = account("zai")
+    catalog.ensure_seed()
+    with db.tx() as conn:
+        catalog.note_plan(conn, cred, "zai", "pro", at(-H))
+    tier = db.fetchone("SELECT id FROM sub_plans WHERE provider='zai' AND tier='max'")["id"]
+    catalog.set_account(cred, plan_id=tier, price_micros=None, period_months=None, fuse_only=False, changed_at=at(30))
+    for t, pct in [(0, 0), (20, 20), (40, 25), (60, 35), (320, 45)]:
+        reading(cred, t, [{"k": "5h", "span": 18000, "pct": pct, "reset": epoch(t + 300)}],
+                plan="pro" if t < 30 else name)
+    for t, cost in [(10, 1000), (30, 9000), (50, 2000), (310, 3000)]:
+        event(uid, cred, t, cost)
+    cycles.build(cred)
+    before, after = _cycles(cred)
+    assert (before["pct_clean"], before["cost_clean"]) == (20, 1000)
+    assert (after["plan_id"], after["start_kind"], after["pct_clean"], after["cost_clean"]) == (tier, "plan", 10, 2000)
 
 
 def test_a_rebuild_that_starts_between_a_reset_and_its_window_keeps_both_cycles(fresh_db):
