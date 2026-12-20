@@ -111,6 +111,17 @@ def test_replay_identity_remains_independent_of_field_order():
     assert chat_history.input_hashes(rows) == chat_history.input_hashes(reordered)
 
 
+def test_fall_back_keeps_the_two_local_times_distinct():
+    from app.chat_generation.messages import assistant_clock
+
+    with _local("2026-11-01T08:15:00Z"):
+        before = assistant_clock()
+    with _local("2026-11-01T09:15:00Z"):
+        after = assistant_clock()
+    assert all("01:15:00 America/Los_Angeles" in value for value in (before, after))
+    assert "08:15:00Z" in before and "09:15:00Z" in after
+
+
 def test_ordinary_chat_keeps_the_date_only(fresh_db):
     with _local("2026-12-20T07:59:58Z"), fake_provider(text_frames("Hi")) as provider:
         run_async(run_turn(quick_user(), "hello"))

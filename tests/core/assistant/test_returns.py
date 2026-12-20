@@ -18,6 +18,17 @@ def _items(web):
     return web.get('/assistant/receipts').json().get('delegations', [])
 
 
+def test_plain_javascript_reads_clock_without_a_handoff_at_off_reach(adb):
+    uid = quick_user()
+    set_settings(uid, level='off')
+    result, trace, body = _turn(uid, 'What time is it?', 'new Date().toISOString()')
+    assert 'Current time:' in body['messages'][-1]['content']
+    assert 'new Date().toISOString()' in body['tools'][0]['function']['description']
+    assert 'T' in result and 'Z' in result and '[Fuse: no tool calls]' in result
+    assert not trace['proposals'] and not trace['receipts']
+    assert not db.fetchone("SELECT id FROM chat_threads WHERE user_id=? AND kind='chat'", (uid,))
+
+
 def test_confirmed_chat_returns_once_to_the_card_and_next_turn(web, monkeypatch):
     uid = quick_user()
     sign_in(web, uid)
