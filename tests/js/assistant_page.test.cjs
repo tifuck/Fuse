@@ -216,3 +216,58 @@ test('a chat question from the board fills its chat and dismisses on the server'
   assert.deepEqual(actionRequest(card, 'dismiss'), { url: '/assistant/questions/Chat1234/dismiss', body: null });
   assert.equal(briefFallback([card], []), '[login bug](fuse:chat/Chat1234) asks: Fix the reset bugs too?');
 });
+
+test('source dismissals prefer the exact board acknowledgement over chat or notice routes', async () => {
+  const { actionRequest, cardActions, visibleNeeds } = await state();
+  for (const kind of ['question', 'failed', 'schedule', 'followup']) {
+    const ack = kind + ':event';
+    const [item] = visibleNeeds([{ kind, ack, public_id: 'Chat1234', ref: 'other', actions: ['open'] }]);
+    assert.ok(cardActions(item).some((a) => a.id === 'dismiss'));
+    assert.deepEqual(actionRequest(item, 'dismiss'), { url: '/assistant/acks', body: { ack } });
+    assert.deepEqual(visibleNeeds([item], { [ack]: { state: 'dismissed' } }), []);
+  }
+});
+
+test('assistant decisions use the containing message and a declined question never revives an older one', async () => {
+  const { actionRequest, pendingQuestion, threadNeeds } = await state();
+  const tools = [{ name: 'ask_user', id: 'tool', question: 'Continue?', options: ['Yes', 'No'] }];
+  const msgs = [{ id: 'before', role: 'assistant', tools }, { id: 'q', role: 'assistant', tools },
+    { id: 'e', role: 'assistant', error: 'Interrupted' }];
+  const needs = threadNeeds(msgs, {});
+  const keys = ['assistant-question:q', 'assistant-error:e'];
+  assert.deepEqual(needs.map((item) => actionRequest(item, 'dismiss')), keys.map((ack) => ({ url: '/assistant/acks', body: { ack } })));
+  const receipts = Object.fromEntries(keys.map((ack) => [ack, { state: 'dismissed', text: 'Dismissed' }]));
+  assert.equal(pendingQuestion(msgs, receipts), null);
+  assert.deepEqual(threadNeeds(msgs, receipts), []);
+});
+
+test('signed proposal labels keep human targets and full message text separate from legacy summaries', async () => {
+  const { actionLabel, proposalItem, traceResults } = await state();
+  const text = 'Keep [draft]\nShow <all> [123]';
+  const p = { id: 'p', sig: 'example', action: 'send_to_agent', summary: 'Send to “Notes [draft]” [Chat1234]: “Keep…”',
+    args: { text, chat: 'Chat1234', project: 4, run_id: 'run', target: 'stamp' } };
+  const dismiss = { ...p, action: 'dismiss_item', label: 'Dismiss the question in Notes', args: { ack: 'question:1', detail: 'Keep it?' } };
+  const list = traceResults({ name: 'run_code', output: JSON.stringify({ proposals: [p, dismiss, { ...p, sig: '' }] }) }).proposals;
+  assert.deepEqual(list.map(proposalItem).map(({ title, detail }) => [title, detail]), [['Send to “Notes [draft]”', text], [dismiss.label, 'Keep it?']]);
+  assert.equal(proposalItem({ ...p, label: 'Send to Pat' }).title, 'Send to Pat');
+  assert.equal(actionLabel('Queued in Notes [Chat1234]; ready.'), 'Queued in Notes; ready.');
+  assert.equal(actionLabel('Rename project “Notes” [4] on QA to “Drafts”'), 'Rename project “Notes” on QA to “Drafts”');
+  assert.equal(actionLabel('Created project Notes [4]. Started a new chat [Chat1234].'), 'Created project Notes. Started a new chat.');
+});
+
+test('debug projects only code, safe error categories, workspace steps and web domains', async () => {
+  const { callDetails } = await state();
+  const code = 'await workspace("list_work", {})';
+  const trace = { name: 'run_code', status: 'error', kind: 'refused', code, duration_ms: 15, error: 'private', reasoning: 'private',
+    output: JSON.stringify({ result: 'private', debug: [{ operation: 'list_work', status: 'done', ms: 0, detail: 'One chat', source: 'Notes', sig: 'private' }] }) };
+  const details = callDetails(trace);
+  assert.equal(details.code, code);
+  assert.equal(details.ms, 15);
+  assert.equal(details.issue, 'Request refused');
+  assert.deepEqual(details.steps, [{ name: 'list_work', status: 'done', ms: 0, source: 'Notes', detail: 'One chat' }]);
+  assert.doesNotMatch(JSON.stringify(details), /private/);
+  assert.doesNotMatch(callDetails({ ...trace, code: 'const token = "private"' }).code, /private/);
+  const web = callDetails({ name: 'web_search', results: [{ url: 'https://docs.example.com/path?q=private', snippet: 'private' }] });
+  assert.deepEqual(web.sources, ['docs.example.com']);
+  assert.doesNotMatch(JSON.stringify(web), /private/);
+});
