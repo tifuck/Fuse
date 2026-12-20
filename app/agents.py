@@ -962,7 +962,8 @@ async def kill(*, user_id: int, arguments: str, thread_id=None, scope_run_id: st
             "preview": f"already {row['status']}",
             **named,
         }
-    ids = await durable_call(chat_store.request_cancel_self, user_id, child_id)
+    reason = args.get("reason") if isinstance(args.get("reason"), str) else ""
+    ids = await durable_call(chat_store.request_cancel_self, user_id, child_id, parent_reason=reason)
     if not ids:
         return "subagent not found", {"name": "kill_subagent", "status": "error", "error": "not found", "child_id": child_id}
     for ident in ids:

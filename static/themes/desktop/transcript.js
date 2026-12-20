@@ -328,7 +328,7 @@ function updateAssistant(article, msg, live) {
     const noticeLines = live || errText || msg.stopped
       ? String(msg.notice || "").split("\n").map((line) => line.trim()).filter((line) => line && line !== "Stopped.")
       : [];
-    const hasOutput = Boolean((msg.content || "").trim() || (msg.reasoning || "").trim() || errText || (noticeLines.length && live) || runNotices.length || traces.length || msg.permissions?.length || hasMarker);
+    const hasOutput = Boolean((msg.content || "").trim() || (msg.reasoning || "").trim() || errText || noticeLines.length || runNotices.length || traces.length || msg.permissions?.length || hasMarker);
     article.hidden = !hasOutput;
     const sourceMap = new Map();
     traces.forEach((trace) => {

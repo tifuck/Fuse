@@ -1291,6 +1291,7 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
             status = "cancelled"
             message.update(status=status, stopped=True)
         request = chat_snapshots.request(row)
+        _apply_parent_stop(request, message)
         chat_views._advance_steer_display(request, message)
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
         agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
@@ -1528,7 +1529,7 @@ def _flag_cancel(conn, user_id, items, flag, ts):
         ids,
     ).fetchall()}
     if not hit:
-        return
+        return hit
     conn.execute(
         f"UPDATE chat_runs SET cancel_requested=?,cancel_requested_at=?,updated_at=? WHERE id IN ({','.join('?' for _ in hit)})"
         " AND status IN ('queued','running') AND cancel_requested=0",
@@ -1538,13 +1539,24 @@ def _flag_cancel(conn, user_id, items, flag, ts):
         if item["id"] in hit:
             kind = "agent.cancel_requested" if item["parent_run_id"] else "run.cancel_requested"
             chat_tx.event(conn, user_id, kind, item["thread_id"], _cancel_event_payload(item))
+    return hit
 
 
-def request_cancel_self(user_id, run_id, by_user=False):
+def _apply_parent_stop(request, message):
+    notice = request.pop("parent_stop_notice", None)
+    if notice:
+        previous = message.get("notice") or ""
+        message["notice"] = notice
+        if previous and previous != STOP_NOTICE:
+            _append_notice(message, previous)
+
+
+def request_cancel_self(user_id, run_id, by_user=False, *, parent_reason=None):
     """Cancel one run and its strict descendants only; the rest of the root tree keeps running.
 
     by_user marks the stopped subagents USER_STOPPED so their reports wait
-    for the user's next message instead of waking the main agent."""
+    for the user's next message instead of waking the main agent.
+    Only kill_subagent supplies parent_reason (empty for an id-only call)."""
     ids = []
     # Lock-free tree read (see request_cancel_descendants): per-row updates
     # re-check liveness, so the scan must not FOR UPDATE the whole tree.
@@ -1578,9 +1590,23 @@ def request_cancel_self(user_id, run_id, by_user=False):
             doomed.append(item)
         frontier.extend(child["id"] for child in by_parent.get(current, []))
     if doomed:
+        if parent_reason:
+            from . import secret_guard
+
+            masked = secret_guard.mask_text(secret_guard.map_for(user_id), parent_reason)
+            parent_reason = " ".join(masked.split())[:120].rstrip()
         ts = db.now()
         with chat_tx.transaction() as conn:
-            _flag_cancel(conn, user_id, doomed, USER_STOPPED if by_user else 1, ts)
+            hit = _flag_cancel(conn, user_id, doomed, USER_STOPPED if by_user else 1, ts)
+            # Only the winning stop owns the explanation. Stage it on the locked
+            # request: the worker's last checkpoint can still replace the message.
+            if run_id in hit and parent_reason is not None:
+                raw = conn.execute("SELECT request FROM chat_runs WHERE id=?", (run_id,)).fetchone()
+                request = chat_tx._stored_request(raw["request"])
+                if request is not None:
+                    notice = chat_views.PARENT_STOP + (f": {parent_reason}" if parent_reason else "")
+                    request["parent_stop_notice"] = notice if notice.endswith((".", "!", "?")) else notice + "."
+                    conn.execute("UPDATE chat_runs SET request=? WHERE id=?", (chat_tx.dumps(request), run_id))
     return ids
 
 

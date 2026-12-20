@@ -875,6 +875,7 @@ def _row_agent(row: dict) -> dict:
 
 
 _READ = object()
+PARENT_STOP = "Stopped by the parent agent"
 
 
 def child_writeup(row: dict, conn=None, *, provider_messages=_READ) -> str:
@@ -888,7 +889,8 @@ def child_writeup(row: dict, conn=None, *, provider_messages=_READ) -> str:
     status = str(row.get("status") or msg.get("status") or "")
     agent = _row_agent(row)
     if status != "completed" or err:
-        reason = err or str(msg.get("notice") or "").strip()
+        notice = str(msg.get("notice") or "").strip()
+        reason = err or notice
         label = {
             "cancelled": "Subagent stopped by cancellation",
             "interrupted": "Subagent interrupted",
@@ -896,7 +898,15 @@ def child_writeup(row: dict, conn=None, *, provider_messages=_READ) -> str:
             "running": "Subagent is still running",
             "queued": "Subagent is queued",
         }.get(status, "Subagent did not complete")
-        out = f"{label}: {reason}. No completed report is available." if reason else f"{label}. No completed report is available."
+        if status == "cancelled" and notice.startswith(PARENT_STOP):
+            detail = notice.partition("\n")[0]
+            if err:
+                detail += f" {err}"
+        else:
+            detail = f"{label}: {reason}" if reason else label
+        if not detail.endswith((".", "!", "?")):
+            detail += "."
+        out = f"{detail} No completed report is available."
         dropped = [str(t).strip() for t in (agent.get("unconsumed_followups") or []) if str(t).strip()]
         if dropped:
             out += "\n\nUnconsumed parent follow-up" + ("s" if len(dropped) > 1 else "") + ":\n" + "\n\n".join(dropped)

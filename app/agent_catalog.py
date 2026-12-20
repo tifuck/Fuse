@@ -962,10 +962,13 @@ SCHEMAS = {
         "type": "function",
         "function": {
             "name": "kill_subagent",
-            "description": "Cancel a running subagent.",
+            "description": "Cancel a running subagent. Give a short reason for the user, especially when replacing it.",
             "parameters": {
                 "type": "object",
-                "properties": {"id": {"type": "string"}},
+                "properties": {
+                    "id": {"type": "string"},
+                    "reason": {"type": "string", "description": "Why you stopped it, shown in both chats (120 characters)."},
+                },
                 "required": ["id"],
                 "additionalProperties": False,
             },
