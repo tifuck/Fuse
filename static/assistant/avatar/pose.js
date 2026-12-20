@@ -10,8 +10,11 @@ export function setPose(svg, next) {
   // handoff at that actual pose and let the new motion take over underneath.
   const moving = !svg.classList.contains('mo-still') && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const before = new Map();
-  if (moving && (next === 'idle' || current === 'idle')) {
-    for (const part of svg.querySelectorAll('.actor,.head,.silhouette,.parts>path,.rest,.av-focus,.gaze,.features')) {
+  if (moving) {
+    const actor = svg.querySelector('.actor');
+    const parts = new Set(svg.querySelectorAll('.actor,.head,.silhouette,.parts>path,.rest,.av-focus,.gaze,.features'));
+    for (const animation of actor.getAnimations({ subtree: true })) parts.add(animation.effect.target);
+    for (const part of parts) {
       const style = getComputedStyle(part);
       before.set(part, { transform: style.transform, transformOrigin: style.transformOrigin, d: style.d });
     }

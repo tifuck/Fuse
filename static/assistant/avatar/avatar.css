@@ -5,6 +5,10 @@
 @import './motion/pond.css';
 @import './motion/grove.css';
 @import './motion/neighbors.css';
+@import './motion/legends.css';
+@import './motion/wilds.css';
+@import './motion/machines.css';
+@import './motion/singularity.css';
 
 .av { overflow:visible; --pace:1; --loop:calc(var(--cycle) * var(--pace)); }
 .av.mo-calm { --pace:1.85; }
@@ -127,8 +131,23 @@
 .av.st-idle .trick-peck { animation:av-peck var(--loop) ease-in-out infinite; }
 @keyframes av-peck { 0%,39%,46%,100%{transform:none} 42%{transform:translateY(7px) rotate(6deg)} }
 
-.av.st-done .gaze, [data-pet] .av.st-idle .gaze { opacity:0; }
+.av:not(.vanguard).st-done .gaze, [data-pet] .av:not(.vanguard).st-idle .gaze { opacity:0; }
 .av.st-done .delight, [data-pet] .av.st-idle .delight { opacity:1; }
 [data-pet=love] .av .affection, [data-pet=cheer] .av .cheer { display:inline; animation:av-rise 1.2s ease-out both; }
+.vanguard.st-thinking .thought { animation-name:av-pulse; }
+.vanguard.st-sleeping .eclipse { animation:av-pulse calc(4s * var(--pace)) ease-in-out infinite; }
+@keyframes av-pulse { 0%,100% { opacity:.45; } 38% { opacity:1; } }
+[data-pet=love] .vanguard .affection { transform-origin:75px 55px; animation:av-sight .82s ease-out both; }
+[data-pet=cheer] .vanguard .cheer { transform-origin:60px 55px; animation:av-charge .86s ease-out both; }
+@keyframes av-sight {
+  0%,100% { opacity:0; transform:scaleX(.08); }
+  18% { opacity:1; transform:scaleX(1.15); }
+  52% { opacity:.78; transform:scaleX(.7); }
+}
+@keyframes av-charge {
+  0% { opacity:0; transform:scaleX(.8); }
+  24%,52% { opacity:1; transform:none; }
+  100% { opacity:0; transform:translateY(-12px); }
+}
 .av.mo-still *, .av.mo-still { animation:none!important; transition:none!important; }
 @media (prefers-reduced-motion:reduce) { .av, .av * { animation:none!important; transition:none!important; } }

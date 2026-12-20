@@ -28,11 +28,18 @@ and JS) and drops unknown keys. The whole spec is under 300 bytes.
 
 ### The cast
 
-Each entry in `models.js` has a closed body outline, independently drawn parts,
-markings, a colour, an eyelid pattern and cadence, and a prop or gesture.
+`models.js` assembles the cast, including `legends.js`, `wilds.js`,
+`machines.js` and `singularity.js`. The `VANGUARD` characters use `drawing.js`
+to draw behind the body, beneath the eyes and over the face. Void uses the
+same blink layers for two arcs of light rather than eyes. Its `layers(id)`
+scopes gradients to one portrait so the picker and header can coexist.
+Their `action` labels the preview button; `prop` plays during the same
+36–52% window of `--loop` as the matching movements in `motion/`.
+
 The character picker and settings use the same SVG as the chat header and
-choices. The editor previews activities without saving them. Existing names,
-colours, accessories and motion preferences stay on the v1 profile.
+choices. The editor previews activities without saving them. `selectableAnimals`
+omits the retired lizard and snake from the picker and shuffle, not from saved
+profiles or shared choices. Character labels do not rename the assistant.
 
 ### Animation
 
@@ -45,9 +52,9 @@ tracks. Quiet slows the choreography without stretching blinks. Still and
 system reduced motion disable animation.
 
 Live portraits use `render(..., {live: true})` and `pose.js` to switch states
-without replacing the character. Working shows a typing prompt, a question
-mark requests attention and an exclamation mark flags a failure without
-changing the expression. Petting is local feedback, not a change to the live
+without replacing the character. Working shows a typing prompt (orbiting
+light for Void), a question mark requests attention and an exclamation mark
+flags a failure. Petting is local feedback, not a change to the live
 work state. Only the editor requires `creator.css`.
 
 ### API (Python)
@@ -70,9 +77,9 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   `custom` only. Anything else is refused with the allowed ids, not
   defaulted. The stored spec is `assistant_avatar.normalize`d.
 - **Preview**: the choices page's CSP loads nothing from Fuse, so for a
-  document with an `avatar` field `render_document` inlines `models.js`,
-  `render.js` (each wrapped in a function, exports as a local object) and
-  `avatar.css` as `window.FUSE_AVATAR`, built once per process. The kit
+  document with an `avatar` field `render_document` inlines the renderer and
+  `avatar.css`, built once per process. `_avatar_kit` lists the modules in
+  dependency order and exposes `render.js` as `window.FUSE_AVATAR`. The kit
   (`app/artifact_choices.js`) draws each option idle with its motion and
   marks the one equal to the current look as in use.
 - **Apply** (`static/chat/choices.js`, all three views): Use this needs a
@@ -468,7 +475,7 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   with bracketed counts; Tail raised boxes with tick marks; Desktop rounded
   panels. A single avatar moves from the greeting to the top of an active
   conversation. Clicking, tapping or activating it by keyboard triggers a
-  short happy reaction without a server request or a new message.
+  short character reaction without a server request or a new message.
 - From a chat and back: a cross-document view transition
   (`static/assistant/page-transition.css`, opted into by both pages and
   skipped for any other navigation) keeps the top bar in place and flies the

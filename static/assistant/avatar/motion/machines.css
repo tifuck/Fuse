@@ -1,0 +1,137 @@
+/* Single sensors share the cast's shutter timing but not the paired face. */
+.av :is(.kind-android,.kind-core) .av-focus, .av .with-shades .m-optic { display:none; }
+.av .m-open { animation:av-open var(--blink) step-end infinite; }
+.av .m-half { opacity:0; animation:av-mid var(--blink) step-end infinite; }
+.av .m-shut { opacity:0; animation:av-close var(--blink) step-end infinite; }
+.av.st-sleeping .m-optic :is(.m-open,.m-half) { display:none; }
+.av.st-sleeping .m-optic .m-shut { animation:none; opacity:1; }
+.av :is(.kind-android,.kind-core) .wear-glasses path { translate:0 -25px; stroke:#8491a6; }
+.av :is(.kind-android,.kind-core) .affection { translate:-15px 1px; }
+.av :is(.kind-cyborg,.kind-mech) .wear-glasses path { stroke:#626d83; }
+.av :is(.kind-cyborg,.kind-mech) :is(.wear-bow,.wear-scarf) { translate:0 9px; }
+
+/* Cipher. The focusing collar steps independently of the glass inside it. */
+.av :is(.cipher-dial,.cipher-lens,.cipher-lock) { transform-origin:75px 54px; }
+.av.st-idle .kind-cyborg .head { animation:av-m-watch calc(8.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .cipher-dial { animation:av-m-sight calc(8.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .cipher-lock { animation:av-m-brackets var(--loop) ease-out infinite; }
+.av.st-idle .cipher-scan { animation:av-m-project var(--loop) linear infinite; }
+.av.st-idle .trick-project .cipher-lens { animation:av-m-zoom var(--loop) ease-in-out infinite; }
+.av.st-thinking .cipher-dial { animation:av-m-focus calc(2.4s * var(--pace)) steps(2,end) infinite; }
+.av.st-thinking .cipher-lens { animation:av-m-aperture calc(2.4s * var(--pace)) steps(2,end) infinite; }
+.av.st-working .cipher-dial { animation:av-m-index calc(2.8s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .cipher-brow { animation:av-m-furrow calc(3.2s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .kind-cyborg .head { transform:rotate(-3deg); }
+.av.st-done .cipher-dial { animation:av-m-relay calc(.7s * var(--pace)) ease-out; }
+.av.st-done .cipher-lens { animation:av-m-calibrate calc(.7s * var(--pace)) ease-out; }
+.av.st-error .cipher-dial { animation:av-m-fault calc(.65s * var(--pace)) ease-out; }
+.av.st-sleeping .kind-cyborg .head { animation:av-m-rest calc(5s * var(--pace)) ease-in-out infinite; }
+.av.st-sleeping .cipher-dial { opacity:.45; }
+@keyframes av-m-watch { 0%,12%,55%,100%{transform:none} 27%,43%{transform:translate(-1px,2px) rotate(-2deg)} }
+@keyframes av-m-sight { 0%,24%,80%,100%{transform:none} 28%,76%{transform:rotate(-45deg)} }
+@keyframes av-m-brackets { 0%,36%,51%,100%{transform:scale(1.34)} 39%,44%{transform:scale(.94)} 46%,49%{transform:scale(.63)} }
+@keyframes av-m-project { 36%{transform:translateY(-25px)} 41%{transform:translateY(23px)} 46%,50%{transform:none} }
+@keyframes av-m-zoom { 37%,51%{transform:none} 40%,44%{transform:scale(.7)} 46%,49%{transform:scale(1.25)} }
+@keyframes av-m-focus { 0%,100%{transform:none} 21%,43%{transform:rotate(50deg)} 63%,80%{transform:rotate(-70deg)} }
+@keyframes av-m-aperture { 21%,43%{transform:scale(.65)} 63%,80%{transform:scale(1.18)} }
+@keyframes av-m-index { 0%,14%{transform:none} 45%,66%{transform:rotate(90deg)} 85%,100%{transform:rotate(180deg)} }
+@keyframes av-m-furrow { 0%,43%,100%{transform:none} 14%,32%{transform:translate(1px,2px)} }
+@keyframes av-m-relay { 24%{transform:rotate(-115deg)} 72%{transform:rotate(10deg)} }
+@keyframes av-m-calibrate { 16%{transform:scale(.52)} 40%,57%{transform:scale(1.42)} }
+@keyframes av-m-fault { 15%,48%{transform:rotate(-35deg);opacity:.25} 31%,72%{transform:rotate(21deg);opacity:1} }
+@keyframes av-m-rest { 0%,100%{transform:translateY(2px)} 53%{transform:translateY(5px) rotate(2deg)} }
+
+/* Specter. The blades sweep towards the centreline when the drives engage. */
+.av .specter-beam { transform-origin:60px 56px; transition:translate .14s ease-out; }
+.av .specter-left { transform-origin:23px 52px; --sweep:1; }
+.av .specter-right { transform-origin:97px 52px; --sweep:-1; }
+.av.st-idle:not(.mo-still) .specter-beam { translate:calc(6 * var(--gaze-x,0px)) var(--gaze-y,0px); }
+.av.st-idle .kind-android .head { animation:av-m-cruise calc(5.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .trick-afterburn { animation:av-m-launch var(--loop) ease-in-out infinite; }
+.av.st-idle .specter-jets { transform-origin:60px 55px; animation:av-m-thrust var(--loop) ease-out infinite; }
+.av.st-idle :is(.specter-left,.specter-right) { animation:av-m-sweep-back var(--loop) ease-in-out infinite; }
+.av.st-thinking .specter-beam { animation:av-m-sweep calc(2.3s * var(--pace)) ease-in-out infinite; }
+.av.st-working :is(.specter-left,.specter-right) { animation:av-m-ping calc(1.4s * var(--pace)) ease-in-out infinite; }
+.av.st-working .specter-beam { animation:av-m-turbo calc(1.4s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .specter-left { animation:av-m-antenna calc(2.6s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .kind-android .head { transform:translateX(-2px) rotate(2deg); }
+.av.st-done :is(.specter-left,.specter-right) { animation:av-m-salute calc(.8s * var(--pace)) ease-out; }
+.av.st-done .specter-beam { animation:av-m-turbo calc(.72s * var(--pace)) ease-out; }
+.av.st-error :is(.specter-left,.specter-right) { animation:av-m-ping calc(.31s * var(--pace)) ease-out 2; }
+.av.st-error .kind-android .m-optic { animation:av-m-glitch calc(.63s * var(--pace)) steps(2,end); }
+.av.st-sleeping :is(.specter-left,.specter-right) { transform:translateX(calc(12px * var(--sweep))) rotate(calc(-14deg * var(--sweep))); }
+.av.st-sleeping .kind-android :is(.m-optic,.specter-left,.specter-right) { animation:av-m-standby calc(4s * var(--pace)) ease-in-out infinite; }
+@keyframes av-m-cruise { 0%,100%{transform:translateY(1px)} 46%{transform:translateY(-2px)} }
+@keyframes av-m-launch { 36%,52%{transform:none} 39%{transform:translateY(3px)} 41%,47%{transform:translateY(-7px)} }
+@keyframes av-m-thrust { 0%,38%,50%,100%{transform:scaleY(0)} 41%,47%{transform:scaleY(1)} 44%{transform:scaleY(.84)} }
+@keyframes av-m-sweep-back { 36%,52%{transform:none} 41%,48%{transform:rotate(calc(var(--sweep) * 14deg))} }
+@keyframes av-m-sweep { 0%,100%{transform:translate(-23px,-4px)} 24%,73%{transform:none} 42%,53%{transform:translate(23px,-4px)} }
+@keyframes av-m-ping { 50%{transform:rotate(calc(7deg * var(--sweep)))} }
+@keyframes av-m-turbo { 0%,100%{transform:scaleX(.35)} 42%,70%{transform:scaleX(1.65)} }
+@keyframes av-m-antenna { 0%,35%,100%{transform:none} 12%,24%{transform:rotate(14deg)} }
+@keyframes av-m-salute { 18%,47%{transform:rotate(calc(11deg * var(--sweep)))} }
+@keyframes av-m-glitch { 11%,44%{transform:translate(-5px,2px);opacity:.23} 27%,68%{transform:translate(4px,-2px);opacity:1} }
+@keyframes av-m-standby { 0%,100%{opacity:.4} 48%{opacity:1} }
+
+/* Axis. Rotation moves the hub; each blade advances on a different phase. */
+.av :is(.axis-orbit,.axis-plate,.axis-left,.axis-right,.axis-iris,.axis-field) { transform-origin:60px 58px; }
+.av .axis-plate { transform:translateY(-6px); }
+.av .axis-top { --phase:0; }
+.av .axis-right { transform:rotate(120deg); --phase:-.33; }
+.av .axis-left { transform:rotate(240deg); --phase:-.67; }
+.av .axis-iris { transition:translate .22s ease-out; }
+.av.st-idle:not(.mo-still) .axis-iris { translate:var(--gaze-x,0px) var(--gaze-y,0px); }
+.av.st-idle .axis-plate { animation:av-m-drift calc(6s * var(--pace)) ease-in-out calc(6s * var(--phase) * var(--pace)) infinite; }
+.av.st-idle .trick-slingshot .axis-orbit { animation:av-m-shear var(--loop) ease-in-out infinite; }
+.av.st-idle .axis-field { animation:av-m-collapse var(--loop) ease-in-out infinite; }
+.av.st-thinking .axis-orbit { animation:av-m-orbit calc(7s * var(--pace)) linear infinite; }
+.av.st-thinking .axis-plate { animation:av-m-advance calc(3s * var(--pace)) ease-in-out calc(3s * var(--phase) * var(--pace)) infinite; }
+.av.st-working .axis-orbit { animation:av-m-step calc(2.8s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .axis-top { animation:av-m-lift calc(3s * var(--pace)) ease-out infinite; }
+.av.st-needs .axis-iris { translate:2px -2px; }
+.av.st-done .axis-plate { transform:none; animation:av-m-seat calc(.54s * var(--pace)) ease-out; }
+.av.st-done .axis-iris { animation:av-m-slit calc(.65s * var(--pace)) ease-out; }
+.av.st-error .axis-plate { animation:av-m-eject calc(.68s * var(--pace)) ease-out; }
+.av.st-sleeping .axis-plate { transform:translateY(-1px); animation:av-m-breathe calc(5s * var(--pace)) ease-in-out infinite; }
+@keyframes av-m-drift { 0%,100%{transform:rotate(-4deg) translateY(-5px)} 48%{transform:rotate(3deg) translateY(-9px)} }
+@keyframes av-m-shear { 36%{transform:none} 41%{transform:rotate(-20deg)} 49%,100%{transform:rotate(360deg)} }
+@keyframes av-m-collapse {
+  0%,36%{transform:none} 42%{transform:rotate(-90deg) scale(.98)}
+  47%{transform:rotate(-270deg) scale(.45);opacity:1} 50%,100%{transform:rotate(-315deg) scale(.08);opacity:0}
+}
+@keyframes av-m-orbit { to{transform:rotate(360deg)} }
+@keyframes av-m-advance { 0%,100%{transform:rotate(-5deg) translateY(-5px)} 54%{transform:rotate(6deg) translateY(-10px)} }
+@keyframes av-m-step { 0%,11%{transform:none} 39%,62%{transform:rotate(60deg)} 88%,100%{transform:rotate(120deg)} }
+@keyframes av-m-lift { 0%,41%,100%{transform:translateY(-6px)} 13%,28%{transform:rotate(7deg) translateY(-11px)} }
+@keyframes av-m-seat { 0%{transform:translateY(-6px)} 17%{transform:translateY(-10px)} 45%,100%{transform:none} 66%{transform:translateY(-1px)} }
+@keyframes av-m-slit { 18%{transform:scaleX(.35)} 45%{transform:scaleX(1.4)} }
+@keyframes av-m-eject { 22%{transform:rotate(10deg) translateY(-11px)} 47%{transform:rotate(-6deg) translateY(-2px)} 71%{transform:translateY(-8px)} }
+@keyframes av-m-breathe { 46%{transform:translateY(-3px)} }
+
+/* Bastion. Hydraulic sleeves ride up the struts and brace under load. */
+.av .bastion-puff { opacity:0; }
+.av.st-idle .kind-mech .head { animation:av-m-heft calc(7.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .bastion-sleeve { animation:av-m-pressure calc(7.4s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .bastion-ram { animation:av-m-lockdown var(--loop) ease-in-out infinite; }
+.av.st-idle .bastion-heat { animation:av-m-heat var(--loop) ease-in-out infinite; }
+.av.st-idle .trick-ratchet .bastion-jaw { animation:av-m-seal var(--loop) ease-in-out infinite; }
+.av.st-thinking .bastion-gauge { animation:av-m-gauge calc(1.8s * var(--pace)) steps(3,end) infinite; }
+.av.st-working .bastion-sleeve { transform:translateY(-7px); animation:av-m-brace calc(2.8s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .bastion-sleeve { animation:av-m-raise calc(3.5s * var(--pace)) ease-in-out infinite; }
+.av.st-done .kind-mech .head { animation:av-m-nod calc(1.1s * var(--pace)) ease-in-out; }
+.av.st-done .bastion-puff { animation:av-m-vent calc(.75s * var(--pace)) ease-out; }
+.av.st-done .bastion-steam>g+g .bastion-puff { animation-delay:calc(.09s * var(--pace)); }
+.av.st-error .bastion-jaw { animation:av-m-clank calc(.58s * var(--pace)) ease-out; }
+.av.st-sleeping .bastion-jaw { animation:av-m-cool calc(4.3s * var(--pace)) ease-in-out infinite; }
+@keyframes av-m-heft { 0%,23%,71%,100%{transform:none} 52%{transform:translateY(-2px)} }
+@keyframes av-m-pressure { 0%,18%,71%,100%{transform:none} 46%{transform:translateY(-3px)} }
+@keyframes av-m-lockdown { 0%,36%,52%,100%{transform:translateY(12px)} 39%,48%{transform:translateY(-5px)} 41%,46%{transform:translateY(-9px)} }
+@keyframes av-m-heat { 0%,38%,50%,100%{opacity:.1} 41%,47%{opacity:1} }
+@keyframes av-m-seal { 36%,51%{transform:none} 39%,48%{transform:translateY(3px)} 41%,46%{transform:translateY(-2px)} }
+@keyframes av-m-gauge { 0%{clip-path:inset(0 62% 0 0)} 64%,100%{clip-path:inset(0 37% 0 0)} }
+@keyframes av-m-brace { 0%,77%,100%{transform:translateY(-7px)} 16%,60%{transform:translateY(-9px)} 86%{transform:translateY(-2px)} }
+@keyframes av-m-raise { 0%,35%,100%{transform:none} 12%,24%{transform:translateY(-6px)} }
+@keyframes av-m-nod { 0%,100%{transform:none} 14%{transform:translateY(-1px)} 54%,62%{transform:translateY(4px) scaleY(.94)} }
+@keyframes av-m-vent { 0%{transform:scaleY(.1)} 18%,47%{opacity:1} 75%{transform:scaleY(1)} 100%{transform:translateY(-4px);opacity:0} }
+@keyframes av-m-clank { 18%,54%{transform:translateY(4px)} 35%,70%{transform:translateY(-2px)} }
+@keyframes av-m-cool { 0%,75%,100%{transform:none} 50%{transform:translateY(2px)} }

@@ -65,26 +65,25 @@ Each option is `{name, color}`, with a `#RRGGBB` color and a short name. Fuse ma
 
 ## Assistant look
 
-Each option is `{name, spec}`. `name` is a short label for the option (1-40 characters), and `spec` is the look:
+Each `{name, spec}` pairs a 1-40 character label with a look:
 
 ```json
 {"avatar": [
-  {"name": "Mint fox", "spec": {"animal": "fox", "palette": "mint"}},
   {"name": "Prince frog", "spec": {"animal": "frog", "palette": "natural", "accessory": "crown"}},
   {"name": "Night owl", "spec": {"animal": "owl", "palette": "custom", "body": "#3e63dd", "accent": "#ffc53d", "motion": "calm"}}
 ]}
 ```
 
-Every character uses the same illustration style. Omit `style`.
-- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `lizard`, `snake`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`.
-- `palette`: `natural` (the animal's own colors), `ink`, `mint`, `peach`, `berry`, `sky`, `lemon`, `lilac`, `cocoa`, `slate`, `snow`, or `custom` with `body` and `accent` as `#rrggbb`. `body` and `accent` go only with `custom`.
+Omit `style`.
+- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`, `skull` (Rattle), `drake` (Cinder, dragon), `knight` (Rook), `golem` (Forge), `bulldog` (Diesel), `wolf` (Fang), `ram` (Breaker), `raven` (Vesper), `cyborg` (Cipher), `android` (Specter), `core` (Axis, AI), `mech` (Bastion), `void` (Void, a faceless black hole).
+- `palette`: `natural` (original), `ink`, `mint`, `peach`, `berry`, `sky`, `lemon`, `lilac`, `cocoa`, `slate`, `snow`, or `custom` with `body` and `accent` as `#rrggbb`. Only `custom` takes colors.
 - `accessory`: `none`, `beanie`, `cap`, `crown`, `bow`, `headphones`, `glasses`, `shades`, `scarf`, `flower`, `party`.
 - `motion`: `lively`, `calm`, `still`.
 
 Rules:
 
-- Nothing else is accepted: no SVG, no text, no other keys. An id outside these lists is refused. A key you leave out takes its default (`cat`, `natural`, `none`, `lively`).
-- The assistant's name and its states (thinking, working and so on) are not part of a look. Never put a name in `spec`; renaming is done on the assistant's page.
+- Only these keys and ids. No SVG or text. Defaults: (`cat`, `natural`, `none`, `lively`).
+- No name or activity state in `spec`. Rename on the assistant's page.
 - Offer 2-4 looks that differ in something you can see: animal, palette, accessory or motion. Not four palettes of one animal, unless the user asked for that.
 - Follow what the user said ("a cat with headphones", "something calmer") and vary the rest.
 - You cannot see the current look. The page reads it from `GET /assistant/state`; you just propose, and the card marks the option already in use.

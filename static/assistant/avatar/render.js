@@ -1,5 +1,6 @@
 // The same inert illustration runs in the assistant, chat chrome and sandboxed choices.
-import { ANIMALS, STYLES, PALETTES, ACCESSORIES, MOTIONS, FAVORITES, NAMES } from './models.js';
+import { path, stroke, dot, group, at } from './drawing.js';
+import { ANIMALS, VANGUARD, STYLES, PALETTES, ACCESSORIES, MOTIONS, FAVORITES, NAMES } from './models.js';
 
 export const STATES = ['idle', 'thinking', 'working', 'needs', 'done', 'error', 'sleeping'];
 const options = (pairs) => pairs.map(([id, label]) => ({ id, label }));
@@ -29,10 +30,11 @@ export function normalize(spec) {
 
 export function colors(spec) {
   const s = normalize(spec);
-  const body = s.body || catalog.palettes.find(p => p.id === s.palette).color || ANIMALS[s.animal].color;
+  const model = ANIMALS[s.animal];
+  const body = s.body || catalog.palettes.find(p => p.id === s.palette).color || model.color;
   const [r, g, b] = [1, 3, 5].map(i => parseInt(body.slice(i, i + 2), 16));
   const dark = r * .21 + g * .72 + b * .07 < 132;
-  return { body, face: dark ? '#fffefa' : '#201d29', accent: s.accent || (r > b ? '#6256dc' : '#ff9748') };
+  return { body, face: dark ? '#fffefa' : '#201d29', accent: s.accent || model.accent || (r > b ? '#6256dc' : '#ff9748') };
 }
 
 export function lookLabel(spec) {
@@ -40,11 +42,6 @@ export function lookLabel(spec) {
   return ANIMALS[s.animal].name + ' · ' + catalog.palettes.find(p => p.id === s.palette).label;
 }
 
-const path = (d, fill = 'currentColor') => `<path d="${d}" fill="${fill}"/>`;
-const stroke = (d, w = 4, color = 'var(--face)') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}"/>`;
-const dot = (x, y, r, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
-const group = (name, content) => `<g class="${name}">${content}</g>`;
-const at = (x, y, content) => `<g transform="translate(${x} ${y})">${content}</g>`;
 const trim = 'var(--trim)', cream = '#fffaf2', ink = '#231f30', gold = '#ffbe35';
 const spark = (x, y) => at(x, y, group('fleck', path('M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9', gold)));
 const heart = path('M0 9C-23-5-6-16 0-7C6-16 23-5 0 9Z', '#ff536d');
@@ -53,7 +50,8 @@ const smile = stroke('M55 67Q60 73 65 67', 3, 'var(--mouth)');
 
 // Cels share the eye's baseline. The lid cuts across the pupil before the
 // pupil is replaced completely by a lash. The opposite eye can lag or wink.
-function eyelids(blink) {
+function eyelids(blink, eyes) {
+  if (eyes) return group('gaze lids-' + blink, eyes);
   const display = blink === 'digital';
   const half = path(display ? 'M-6 0H6V8H-6Z' : 'M-5 -1H5V5C5 12 -5 12 -5 5Z', 'var(--face)');
   const lash = stroke(display ? 'M-6 2H6' : blink === 'sunny' ? 'M-6 4Q0 -4 6 4' : 'M-6 1Q0 7 6 1', 4);
@@ -139,14 +137,31 @@ const signals = {
   sleeping: sleep,
 };
 
+const insignia = (color, mark) => path('M93 8L100 2H116V19L108 27H93Z', '#0b101a') +
+  path('M95 9L101 4H114V18L107 25H95Z', color) + stroke(mark, 3, '#090e17');
+const combatSignals = {
+  working: terminal,
+  thinking: [0, 1, 2].map(i => at(91 + i * 9, 14 - i * 2,
+    group('thought t' + i, path('M0 0H6L2 11H-4Z', trim)))).join(''),
+  needs: insignia('#ffbd48', 'M101 11L103 9H108L109 12L105 15V16M105 20h.1'),
+  done: insignia('#78f5cc', 'M99 14L103 18L111 10'),
+  error: insignia('#ff5546', 'M105 8V15M105 20h.1'),
+  sleeping: group('eclipse', path('M107 4A11 11 0 1 0 117 19Q101 21 107 4Z', '#a9bff8')),
+};
+const flare = group('affection', path('M44 55L71 53L76 49L77 53L112 55L78 57L74 61L73 57Z', trim) +
+  path('M58 55L75 54L95 55L75 56Z', cream));
+const charge = group('cheer', path('M18 39L4 51V71L8 74V53ZM102 39L116 51V71L112 74V53Z', trim));
+
 let counter = 0;
 export function render(spec, state, opts = {}) {
   const s = normalize(spec), a = ANIMALS[s.animal];
   const st = STATES.includes(state) ? state : 'idle';
   const id = 'pk' + (String(opts.uid ?? 'a' + (++counter)).replace(/[^A-Za-z0-9_-]/g, '') || 'a');
   const { body, accent, face } = colors(s);
-  const pose = group('rest', group('av-focus', eyelids(a.blink)) + group('features', restingFace(s.animal)));
-  const pet = group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
+  const combat = VANGUARD[s.animal];
+  const pose = group('rest', group('av-focus', eyelids(a.blink, a.eyes)) + group('features', a.features ?? restingFace(s.animal)));
+  const pet = combat ? a.response || (flare + charge) :
+    group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
   const mask = ['robot', 'raccoon', 'panda'].includes(s.animal);
   const clip = a.marks ? `<defs><clipPath id="${id}">${path(a.body)}</clipPath></defs>` : '';
   const marks = a.marks ? `<g clip-path="url(#${id})">${path(a.marks, mask ? '#181731bc' : '#ffffff60')}</g>` : '';
@@ -154,13 +169,15 @@ export function render(spec, state, opts = {}) {
   const parts = a.parts ? group('parts', path(a.parts, 'var(--limb)')) : '';
   const collar = s.accessory === 'bow' || s.accessory === 'scarf';
   const lowBrow = ['lizard', 'bat', 'bunny', 'axolotl', 'mouse', 'owl', 'frog', 'turtle'].includes(s.animal);
-  const item = lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
-    ? at(0, 8, wear(s.accessory)) : wear(s.accessory);
-  const art = group('head', parts + coat + (collar ? item + pose : pose + item) + pet);
-  const show = opts.live || st === 'idle' ? group('performance', group('show', routine(a.trick))) : '';
-  const states = Object.entries(signals).filter(([key]) => opts.live || key === st)
-    .map(([key, content]) => group('signal cue-' + key, content)).join('');
-  const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
+  const worn = wear(s.accessory);
+  const item = worn && group('wear-' + s.accessory, lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
+    ? at(0, 8, worn) : worn);
+  const { behind = '', detail = '' } = a.layers ? a.layers(id) : a;
+  const art = group('head', parts + behind + coat + detail + (collar ? item + pose : pose + item) + pet);
+  const show = opts.live || st === 'idle' ? group('performance', group('show', a.prop || routine(a.trick))) : '';
+  const states = Object.entries(combat ? combatSignals : signals).filter(([key]) => opts.live || key === st)
+    .map(([key, content]) => group('signal cue-' + key, a.signals?.[key] || content)).join('');
+  const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--body:${body};--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}${combat ? ' vanguard' : ''}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
     clip + group(`actor kind-${s.animal} trick-${a.trick}${s.accessory === 'shades' ? ' with-shades' : ''}`, art) + show + states + '</svg>';
 }
