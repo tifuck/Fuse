@@ -63,7 +63,7 @@ def _machine(conn, uid, machine, lock=False):
     return row
 
 
-def project(uid, pid, *, conn=None, start=False):
+def project(uid, pid, *, conn=None, start=False, include_path=False):
     sql = """SELECT p.id, p.host_id, p.name, p.remote_path, p.archived, p.default_model, p.permission_mode,
                     h.alias, h.disabled, h.hostname, h.port, h.username, h.auth_type, h.fingerprint
              FROM user_projects p JOIN user_hosts h ON h.id=p.host_id AND h.user_id=p.user_id
@@ -73,7 +73,8 @@ def project(uid, pid, *, conn=None, start=False):
     if not row or row["archived"] or (start and row["disabled"]):
         raise ActionError("project not found, archived or unavailable")
     return {"id": row["id"], "host_id": row["host_id"], "name": row["name"], "alias": row["alias"],
-            "default_model": row["default_model"], "target": _stamp(row)}
+            "default_model": row["default_model"], "target": _stamp(row),
+            **({"remote_path": row["remote_path"]} if include_path else {})}
 
 
 def _idle(conn, uid, column, value):

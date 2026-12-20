@@ -52,14 +52,18 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
     with chat_tx.transaction() as conn:
         # Serialize with delete and turn admission before reading the ledger:
         # no snapshot predating their commit may resurrect an item.
-        thread = conn.execute("SELECT created_at FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
-                              (thread_id, user_id)).fetchone()
+        thread = conn.execute("SELECT created_at, public_id, project_id, host_id, kind, archived FROM chat_threads "
+                              "WHERE id=? AND user_id=?" + db.for_update(conn), (thread_id, user_id)).fetchone()
         if not thread:
             raise ChatValidationError("chat not found", 404)
         if conn.execute("SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
                         (user_id, command_id(item_id))).fetchone():
             conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
             return None
+        if raw.get("_assistant"):
+            from . import assistant_actions
+
+            assistant_actions.admit_queued(conn, user_id, thread, item_id, body)
         if not conn.execute("SELECT 1 FROM chat_queue WHERE thread_id=? AND id=?", (thread_id, item_id)).fetchone() \
                 and conn.execute("SELECT COUNT(*) FROM chat_queue WHERE thread_id=?", (thread_id,)).fetchone()[0] >= PER_THREAD:
             raise ChatValidationError("queue is full", 413)
@@ -133,12 +137,24 @@ def next_item(user_id: int, thread_id: int) -> dict | None:
     return {"id": row["id"], **json.loads(row["body"])} if row else None
 
 
-def eligible(conn, user_id, thread_id, item_id) -> bool:
+def eligible(conn, user_id, thread, item_id, selected) -> bool:
     """Recheck selection under the turn's thread lock. Stop updates held
     directly, so lock the queue row as well until admission commits."""
-    row = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?" + db.for_update(conn),
-                       (thread_id, item_id, user_id)).fetchone()
-    return bool(row and not row["held"])
+    columns = "held, body" if item_id.startswith("as-") else "held"
+    row = conn.execute(f"SELECT {columns} FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?" + db.for_update(conn),
+                       (thread["id"], item_id, user_id)).fetchone()
+    if not row or row["held"]:
+        return False
+    if item_id.startswith("as-"):
+        from . import assistant_actions
+
+        if json.loads(row["body"]) != selected:
+            raise ChatValidationError("Queued message changed. Review the chat instead.", 409)
+        try:
+            assistant_actions.admit_queued(conn, user_id, thread, item_id, selected)
+        except assistant_actions.ActionError as exc:
+            raise ChatValidationError(str(exc), 409) from None
+    return True
 
 
 def outcome(user_id, thread_id, item_id):
