@@ -859,7 +859,7 @@ def _shot(run: str, n: int, path: str, width: int, height: int) -> dict:
     """A read_file image whose preview the run's stored pixels serve (see _pixels)."""
     return tool("read_file", path=path, output=f"Image: PNG, {width}×{height}; displayed {width}×{height}.",
                 image={"width": width, "height": height, "mime": "image/png", "format": "PNG",
-                       "preview_url": f"/chat/runs/{run}/images/qa-shot-{n}"})
+                       "preview_url": f"/chat/runs/{run}/images/ts_{n}_0_c1"})
 
 
 def media_thread(root: str, child: str) -> list[dict]:
