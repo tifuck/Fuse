@@ -1,0 +1,103 @@
+/* Hop listens with one ear at a time. Keep the roots under the cap. */
+.av.st-idle .kind-bunny .parts>path { animation:av-meadow-listen calc(10s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-bunny .head { animation:av-meadow-hop-lean calc(10s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-bunny .features { animation:av-meadow-twitch calc(5s * var(--pace)) ease-in-out infinite; }
+@keyframes av-meadow-listen {
+  0%,9%,28%,63%,76%,100% { d:path('M39 45C5 1 43 -14 55 40ZM65 40C68 -10 107 -5 81 45Z'); }
+  12% { d:path('M39 45C-7 16 28 -15 55 40ZM65 40C68 -10 107 -5 81 45Z'); }
+  15%,22% { d:path('M39 45C13 -1 48 -11 55 40ZM65 40C68 -10 107 -5 81 45Z'); }
+  66%,69% { d:path('M39 45C5 1 43 -14 55 40ZM65 40C80 -10 117 8 81 45Z'); }
+  72% { d:path('M39 45C5 1 43 -14 55 40ZM65 40C65 -9 102 -7 81 45Z'); }
+}
+@keyframes av-meadow-hop-lean {
+  0%,12%,34%,100% { transform:none; }
+  17%,25% { transform:translate(-2px,1.5px) rotate(-3.5deg); }
+}
+@keyframes av-meadow-twitch {
+  0%,34%,40%,47%,100% { transform:none; }
+  37% { transform:translateY(-2px); }
+  43% { transform:translateY(-1.5px); }
+}
+
+/* Biscuit's eyes lead the head cock; the floppy tips catch up last. */
+.av.st-idle .kind-pup .gaze { animation:av-meadow-spot calc(11s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-pup .head { animation:av-meadow-cock calc(11s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-pup .parts>path { animation:av-meadow-flop calc(11s * var(--pace)) ease-in-out infinite; }
+@keyframes av-meadow-spot {
+  0%,14%,43%,71%,86%,100% { transform:none; }
+  16%,38% { transform:translate(4px,-2px); }
+  73%,81% { transform:translate(-3px,1px); }
+}
+@keyframes av-meadow-cock {
+  0%,17%,48%,74%,89%,100% { transform:none; }
+  22% { transform:translate(1px,1px) rotate(10deg); }
+  25%,40% { transform:translate(1px,1px) rotate(8deg); }
+  78%,82% { transform:translate(-1px,2px) rotate(-5deg); }
+}
+@keyframes av-meadow-flop {
+  0%,16%,26%,40%,51%,74%,83%,100% { d:path('M40 28C12 14 -4 63 14 68Q30 71 40 28ZM80 28C108 14 124 63 106 68Q90 71 80 28Z'); }
+  20% { d:path('M40 28C10 12 -6 54 11 60Q29 66 40 28ZM80 28C108 14 124 63 106 68Q90 71 80 28Z'); }
+  45%,77% { d:path('M40 28C12 14 -4 63 14 68Q30 71 40 28ZM80 28C110 11 126 53 109 61Q92 67 80 28Z'); }
+}
+
+/* Pip checks both ways, nose and whiskers sampling the air in short bursts. */
+.av.st-idle .kind-mouse .gaze { animation:av-meadow-scout calc(8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-mouse .parts>path { animation:av-meadow-prick calc(8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-mouse .features { animation:av-meadow-sniff calc(8s * var(--pace)) ease-in-out infinite; }
+@keyframes av-meadow-scout {
+  0%,17%,41%,67%,81%,100% { transform:none; }
+  19%,33% { transform:translate(-4px,-2px); }
+  35%,38% { transform:translate(-2px,1px); }
+  69%,76% { transform:translate(4px,1px); }
+}
+@keyframes av-meadow-prick {
+  0%,15%,29%,66%,79%,100% { d:path('M44 31A20 20 0 1 0 26 53ZM76 31A20 20 0 1 1 94 53Z'); }
+  18%,23% { d:path('M47 27A20 20 0 1 0 32 49ZM76 31A20 20 0 1 1 94 53Z'); }
+  69%,73% { d:path('M44 31A20 20 0 1 0 26 53ZM77 28A20 20 0 1 1 92 50Z'); }
+}
+@keyframes av-meadow-sniff {
+  0%,21%,25%,29%,34%,71%,76%,100% { transform:none; }
+  23%,31%,73% { transform:translateY(-2px); }
+  27% { transform:translateY(-3px); }
+}
+
+/* Floss nods off. The wool follows the nod, then drifts back into place. */
+.av.st-idle .kind-sheep .head { animation:av-meadow-nod calc(12.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-sheep .gaze { animation:av-meadow-droop calc(12.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-sheep .silhouette { animation:av-meadow-fleece calc(12.8s * var(--pace)) ease-in-out infinite; }
+@keyframes av-meadow-nod {
+  0%,23%,42%,77%,100% { transform:none; }
+  9% { transform:translateY(2px); }
+  58%,61% { transform:translate(-2px,5px) rotate(-5deg); }
+  65% { transform:translateY(1px) rotate(1deg); }
+}
+@keyframes av-meadow-droop {
+  0%,17%,40%,65%,100% { transform:none; }
+  8% { transform:translateY(1px); }
+  56%,62% { transform:translateY(3px); }
+}
+@keyframes av-meadow-fleece {
+  0%,44%,73%,100% { d:path('M14 49Q6 28 32 30Q36 10 59 20Q81 6 89 29Q114 27 105 49Q123 67 102 76Q98 100 76 91Q60 105 44 91Q19 100 18 76Q-3 67 14 49Z'); }
+  60%,63% { d:path('M14 49Q4 31 32 30Q39 8 61 20Q83 8 89 29Q115 24 105 49Q122 70 102 76Q95 102 75 91Q57 107 43 91Q17 98 18 76Q-5 64 14 49Z'); }
+}
+
+/* Gum sinks sideways, stirs one ear, then lifts his chin. */
+.av.st-idle .kind-koala .head { animation:av-meadow-nestle calc(13.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-koala .parts>path { animation:av-meadow-stir calc(13.8s * var(--pace)) ease-in-out infinite; }
+.av.st-idle .kind-koala .features { animation:av-meadow-breathe calc(4.6s * var(--pace)) ease-in-out infinite; }
+@keyframes av-meadow-nestle {
+  0%,26%,84%,100% { transform:none; }
+  11% { transform:translate(-1px,1px) rotate(-2deg); }
+  52%,64% { transform:translate(2px,4px) rotate(6deg); }
+  70% { transform:translate(1px,1px) rotate(2deg); }
+}
+@keyframes av-meadow-stir {
+  0%,33%,67%,82%,100% { d:path('M37 39C22 2 -15 49 24 61ZM83 39C98 2 135 49 96 61Z'); }
+  52%,61% { d:path('M37 39C20 11 -13 53 24 61ZM83 39C99 6 134 52 96 61Z'); }
+  64% { d:path('M37 39C23 -4 -14 42 24 61ZM83 39C99 6 134 52 96 61Z'); }
+  74% { d:path('M37 39C22 2 -15 49 24 61ZM83 39C96 -3 132 45 96 61Z'); }
+}
+@keyframes av-meadow-breathe {
+  0%,22%,88%,100% { transform:none; }
+  50% { transform:translateY(-1.5px); }
+}
