@@ -24,8 +24,6 @@ const SORTS = new Set(["td", "ta", "cd", "ca"]);
 const LIVE_JOB = new Set(["running", "queued", "cancelling"]);
 const TERM = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 4.5l3.2 3.2L3 10.9M8 11.5h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const EYE = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-// Toggles whose sheet may close while they sit in a closed menu or a folded bar.
-const SHEET_TOGGLES = "[data-skills-toggle], [data-view-toggle], [data-memory-toggle], [data-artifact-toggle]";
 // Text that ticks on its own: row clocks, ages and spinner glyphs.
 const TICKS = ".chat-agents-time, [data-age-stamp], .chat-console-spin";
 
@@ -153,44 +151,19 @@ export function create(deps) {
     if (mode() === "sheet") goTab(PAGES.indexOf(name) >= 0 ? name : "activity", isOpen());
   }
 
+  function openPlan(from) {
+    page = "";
+    if (store.fold.plan) {
+      delete store.fold.plan;
+      save();
+    }
+    setOpen(true, from);
+    if (mode() === "sheet") goTab("plan", true);
+    else q('[data-theme-grp="plan"]')?.scrollIntoView({ block: "nearest" });
+  }
+
   function act(name) {
     window.FuseChatActions?.run?.(name);
-  }
-
-  // —— ⋯ menu ——
-
-  const menuItems = () => [...(q("[data-theme-menu]")?.querySelectorAll(".dk-mi") || [])].filter(visible);
-
-  function toggleMenu(open, refocus) {
-    const menu = q("[data-theme-menu]");
-    const btn = q("[data-theme-more]");
-    if (!menu || !btn) return;
-    const next = open ?? menu.hidden;
-    if (next) syncMenuChecks();
-    menu.hidden = !next;
-    btn.setAttribute("aria-expanded", String(next));
-    if (next) menuItems()[0]?.focus();
-    else if (refocus) btn.focus();
-  }
-
-  function syncMenuChecks() {
-    deps.root.querySelectorAll("[data-theme-menu] [role=menuitemcheckbox]").forEach((item) => {
-      const on = item.matches("[data-theme-scheme]") ? window.FuseChatAppearance?.scheme === "light" : item.getAttribute("aria-pressed") === "true";
-      item.setAttribute("aria-checked", String(on));
-    });
-  }
-
-  function menuKey(event) {
-    const items = menuItems();
-    const i = items.indexOf(document.activeElement);
-    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[event.key];
-    if (to !== undefined) {
-      event.preventDefault();
-      items[(to + items.length) % items.length]?.focus();
-    } else if (event.key === "Tab") {
-      event.preventDefault();
-      toggleMenu(false, true);
-    }
   }
 
   // —— Title menu: the open chat's row menu (rename, pin, fork, archive) ——
@@ -248,7 +221,7 @@ export function create(deps) {
     else if (!open) {
       const active = document.activeElement;
       if (!active || active === document.body || rail.contains(active)) {
-        const back = [opener, q("[data-theme-inspector]"), q("[data-theme-more]")].find(visible);
+        const back = [opener, q("[data-theme-inspector]"), q("[data-head-more]")].find(visible);
         back?.focus({ preventScroll: true });
       }
     }
@@ -422,6 +395,15 @@ export function create(deps) {
     deps.root.addEventListener("click", (event) => {
       const t = event.target.closest?.("[data-artifact-toggle]");
       if (t && visible(t)) opener = t;
+      // The plan lives in Activity: the bar's Todos opens it there, not the runtime's drawer.
+      const todos = event.target.closest?.("[data-todo-header]");
+      if (todos) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (isOpen() && !peek) setOpen(false);
+        else openPlan(todos);
+        return;
+      }
       // A drag's release is not a tap.
       if (justDragged && event.target.closest?.("[data-theme-rail], [data-chat-artifact]")) {
         event.preventDefault();
@@ -434,7 +416,7 @@ export function create(deps) {
         if (event.target.closest?.("[data-theme-backdrop]")) closeOverlays();
         return;
       }
-      const fromMenu = Boolean(t.closest("[data-theme-menu]"));
+      const fromMenu = Boolean(t.closest("[data-head-menu]"));
       if (t.matches("[data-theme-inspector], [data-theme-art-live], [data-theme-art-live-bar]")) {
         const open = peek || !isOpen();
         setOpen(open, t);
@@ -446,7 +428,7 @@ export function create(deps) {
         syncChrome();
         q("[data-theme-inspector-close]")?.focus({ preventScroll: true });
       } else if (t.matches("[data-theme-output]")) {
-        openPage("output", fromMenu ? q("[data-theme-more]") : t);
+        openPage("output", fromMenu ? q("[data-head-more]") : t);
       } else if (t.matches("[data-show-job]")) {
         pickedJob = t.dataset.showJob;
         seen.output = "";
@@ -498,20 +480,15 @@ export function create(deps) {
         q("[data-chat-new]")?.click();
       } else if (t.matches("[data-theme-project]")) {
         act("project");
-      } else if (t.matches("[data-theme-proxy]")) {
-        opener = q("[data-theme-more]");
-        q(`.dk-actions > ${t.dataset.themeProxy}`)?.click();
       } else if (t.matches("[data-theme-attach]")) {
         q("[data-chat-attach]")?.click();
       } else if (t.matches("[data-theme-customize]")) {
-        pickerReturn = fromMenu ? q("[data-theme-more]") : t;
+        pickerReturn = fromMenu ? q("[data-head-more]") : t;
         deps.openWallpaperPicker?.();
       } else if (t.matches("[data-theme-scheme]")) {
         const appearance = window.FuseChatAppearance;
         appearance?.setScheme?.(appearance.scheme === "light" ? "dark" : "light");
         syncScheme();
-      } else if (t.matches("[data-theme-more]")) {
-        toggleMenu();
       } else if (t.matches("[data-theme-turn-act]")) {
         turnAction(t);
       } else if (t.matches("[data-history-toggle]") && !matches("(max-width: 800px)")) {
@@ -527,8 +504,6 @@ export function create(deps) {
         t.textContent = open ? "Show less" : "Show more";
         t.setAttribute("aria-expanded", String(open));
       }
-      // A menu item did its work: the menu closes; toggles hand focus back to ⋯.
-      if (fromMenu) toggleMenu(false, t.matches("[role=menuitemcheckbox]"));
     });
     // Real travel only, as the sidebar's peek: a button appearing under a
     // resting pointer fires pointerover but no movement. The top bar is
@@ -553,14 +528,8 @@ export function create(deps) {
     document.addEventListener("pointerdown", (event) => {
       if (peek && !event.target.closest?.("[data-theme-rail], [data-theme-inspector], .chat-pop, dialog")) setPeek(false);
     }, true);
-    q("[data-theme-menu]")?.addEventListener("keydown", menuKey);
-    q("[data-theme-menu]")?.addEventListener("focusout", (event) => {
-      if (event.relatedTarget && !event.relatedTarget.closest?.(".dk-menu-wrap")) toggleMenu(false);
-    });
     q("[data-theme-tabs]")?.addEventListener("keydown", tabKey);
     document.addEventListener("click", (event) => {
-      const menu = q("[data-theme-menu]");
-      if (menu && !menu.hidden && !event.target.closest?.(".dk-menu-wrap")) toggleMenu(false);
       // Over the chat, a click outside Activity closes it.
       if (mode() !== "dock" && isOpen() && !justDragged
         && !event.target.closest?.("[data-theme-rail], [data-theme-inspector], [data-theme-art-live], [data-theme-art-live-bar], [data-theme-output], [data-show-job], .chat-pop, dialog")) {
@@ -573,11 +542,9 @@ export function create(deps) {
       if (event.key !== "Escape") return;
       // Escape in a terminal is the shell's.
       if (event.target.closest?.("[data-terminal]")) return;
-      const menu = q("[data-theme-menu]");
       const account = q("[data-account-menu]");
       const ctx = q("[data-context-pop]");
-      if (menu && !menu.hidden) toggleMenu(false, true);
-      else if (account && !account.hidden) {
+      if (account && !account.hidden) {
         q("[data-account-close]")?.click();
         q("[data-account-toggle]")?.focus();
       } else if (ctx && !ctx.hidden) {
@@ -615,7 +582,7 @@ export function create(deps) {
       const check = () => {
         const at = document.activeElement;
         if (at && at !== document.body) { if (Date.now() < until) setTimeout(check, 50); return; }
-        const back = lastOpener?.isConnected && visible(lastOpener) ? lastOpener : lastOpener?.closest?.("[data-theme-menu]") && q("[data-theme-more]");
+        const back = lastOpener?.isConnected && visible(lastOpener) ? lastOpener : lastOpener?.closest?.("[data-head-menu]") && q("[data-head-more]");
         back?.focus?.({ preventScroll: true });
       };
       setTimeout(check);
@@ -653,18 +620,6 @@ export function create(deps) {
     // The title menu is the runtime's row pop, appended to <body>.
     new MutationObserver(() => { if (titleOpen && !document.querySelector("body > .chat-pop")) titleClosed(); })
       .observe(document.body, { childList: true });
-    // A sheet whose toggle is out of sight (in ⋯, or folded off a narrow bar)
-    // hands focus back to ⋯ when it closes; the runtime's first "false" at
-    // load closes nothing.
-    new MutationObserver((records) => {
-      records.forEach(({ target, oldValue }) => {
-        if (oldValue !== "true" || !target.matches(SHEET_TOGGLES) || target.getAttribute("aria-expanded") !== "false" || visible(target)) return;
-        setTimeout(() => {
-          const active = document.activeElement;
-          if (!active || active === document.body) q("[data-theme-more]")?.focus({ preventScroll: true });
-        });
-      });
-    }).observe(deps.root, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["aria-expanded"] });
     const list = q("[data-history-list]");
     if (list) new MutationObserver((records) => { if (records.some(({ target }) => !target.closest?.(TICKS))) syncPins(); }).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-pinned", "aria-current"] });
     const picker = q("[data-wallpaper-picker]");
@@ -943,12 +898,15 @@ export function create(deps) {
     }
     show(q("[data-theme-insp-back]"), page === "output" && how !== "sheet");
     const running = counts.agentsLive + counts.jobsLive;
-    const label = running ? `${running} running` : counts.plan ? `Todos ${counts.plan.done}/${counts.plan.total}` : "";
+    // The plan has its own button (Todos); this one says what runs.
+    const label = running ? `${running} running` : "";
     setText(q("[data-theme-live-label]"), label);
-    // A phone's bar shows the count alone ("3", "2/4"), so the title keeps its room.
-    setAttr(q("[data-theme-live-label]"), "data-short", running ? String(running) : counts.plan ? `${counts.plan.done}/${counts.plan.total}` : "");
+    // A phone's bar shows the count alone ("3"), so the title keeps its room.
+    setAttr(q("[data-theme-live-label]"), "data-short", running ? String(running) : "");
     setText(q("[data-theme-live-count]"), running ? `${running} running` : "");
     const toggle = q("[data-theme-inspector]");
+    // In the bar only while Activity has work to show, or is open.
+    show(toggle, Boolean(store.open || peek || running || counts.tasks || output));
     toggle?.classList.toggle("is-live", running > 0);
     toggle?.classList.toggle("has-label", Boolean(label));
     setAttr(toggle, "aria-label", label ? `Activity: ${label}` : "Activity");

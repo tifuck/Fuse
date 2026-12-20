@@ -414,7 +414,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-ib:is(.has-notes, [data-artifact-toggle].is-fresh)::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--dk-link); }
   & .dk-badge { margin-left: 1px; color: var(--dk-link); font: 600 0.625rem var(--mono); }
   & .dk-badge:empty { display: none; }
-  & [data-todo-header]:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; gap: 2px; width: auto; min-width: 28px; padding: 0 6px; }
+  /* Todos, images and artifacts: the glyph and its count. */
+  & .dk-actions > .dk-ib:has(> .dk-badge:not(:empty)):not([hidden]) { display: inline-flex; align-items: center; justify-content: center; gap: 2px; width: auto; min-width: 28px; padding: 0 6px; }
   & .dk-menu-wrap { position: relative; }
   & .dk-menu {
     position: absolute;
@@ -435,19 +436,21 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     animation: chat-pop-in var(--dur-1) var(--ease-snap);
   }
   & .dk-menu[hidden] { display: none; }
-  & .dk-view { display: contents; }
   & .dk-mi { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--dk-row-r); color: var(--dk-text); font: 0.8125rem var(--sans); text-align: left; text-decoration: none; white-space: nowrap; }
   @media (hover: hover) { & .dk-mi:hover { background: var(--dk-hover); } }
   & .dk-mi[hidden] { display: none; }
   & .dk-mi kbd { margin-left: auto; color: var(--dk-mute); font: 0.6875rem var(--mono); }
   & .dk-mi[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--dk-mute); }
+  /* Desktop's menu is words only; the shared items carry the other views' glyphs. */
+  & .dk-mi > svg { display: none; }
+  & .dk-mi.has-notes::after { content: ""; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--dk-link); }
   &:not(.dk-has-output) .dk-mi[data-theme-output] { display: none; }
   & .dk-menu-sep { flex: none; height: 1px; margin: 4px 6px; background: var(--dk-card-line); }
-  & .dk-narrow-only { display: none; }
+  & .dk-menu [data-head-proxy] { display: none; }
   /* The bar adapts to its own width (the sidebar and inspector change it). */
   @container dk-head (max-width: 639px) {
-    & .dk-wide-only { display: none; }
-    & .dk-narrow-only { display: flex; }
+    & .dk-actions > [data-head-fold] { display: none !important; }
+    & .dk-menu [data-head-proxy]:not([hidden]) { display: flex; }
   }
   @container dk-head (max-width: 519px) {
     & .dk-crumb > :not(.dk-title) { display: none; }
@@ -919,7 +922,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & { --chat-bar-h: 45px; }
     & .dk-head :is(.dk-ib, .dk-back, .dk-title-btn) { height: 36px; }
     & .dk-head .dk-ib { width: 36px; }
-    & .dk-head [data-todo-header]:not([hidden]) { width: auto; min-width: 36px; }
+    & .dk-head .dk-actions > .dk-ib:has(> .dk-badge:not(:empty)):not([hidden]) { width: auto; min-width: 36px; }
     & .dk-mi { height: 40px; }
   }
   @media (max-width: 800px), (hover: none) {

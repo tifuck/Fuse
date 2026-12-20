@@ -29,7 +29,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
 
   /* ---- The Activity button: how much is running, beside the panel it opens ---- */
-  & [data-todo-header] { display: none !important; }
   & .dk-runbtn {
     position: relative;
     display: inline-flex;
@@ -51,6 +50,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
   @media (hover: hover) { & .dk-runbtn:hover { background: var(--dk-hover); color: var(--dk-text); } }
   & .dk-runbtn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
+  & .dk-runbtn[hidden] { display: none; }
   & .dk-runbtn:not(.is-live) .dk-ldot, & .dk-runbtn-label:empty { display: none; }
   & .dk-runbtn.has-label { padding: 0 6px 0 10px; border-color: var(--dk-card-line); background: var(--dk-card); color: var(--dk-text); }
   @media (max-width: 480px) {

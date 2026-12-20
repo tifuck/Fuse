@@ -135,14 +135,26 @@ export function createArtifacts(ctx) {
   }
 
   // One entry per artifact, the latest trace of each, oldest first.
-  function distinctArtifacts() {
+  function distinctArtifacts(list = artifactsInThread()) {
     const seen = new Map();
-    artifactsInThread().forEach((trace) => {
+    list.forEach((trace) => {
       const id = normalizeId(trace.identifier);
       seen.delete(id);
       seen.set(id, trace);
     });
     return [...seen.values()];
+  }
+
+  // The artifacts of the transcript on screen, for the header's button: an
+  // open subagent's own (its earlier legs, then its live one), or main's and
+  // every subagent's (their rows list them: app/chat_run_state.py).
+  function screenArtifacts() {
+    const usable = (trace) => trace && NAMES.has(trace.name) && normalizeId(trace.identifier) && trace.status !== "error" && !trace.artifact_gone;
+    if (S.root.classList.contains("is-agent-view")) {
+      const messages = S.agentRun ? [...(Array.isArray(S.agentRun.messages) ? S.agentRun.messages : []), S.agentMsgState] : [];
+      return messages.flatMap((msg) => (msg && msg.tools) || []).filter(usable);
+    }
+    return [...artifactsInThread(), ...(S.agentsRows || []).flatMap((row) => (Array.isArray(row.artifacts) ? row.artifacts : []).filter(usable))];
   }
 
   function findTrace(id) {
@@ -343,9 +355,14 @@ export function createArtifacts(ctx) {
     if (download && has) download.setAttribute("href", `/a/${encodeURIComponent(cur.identifier)}/download${cur.version ? `?v=${cur.version}` : ""}`);
   }
 
+  // Shown while the transcript on screen has an artifact, one is being
+  // written, or the pane is open.
   function syncToggle() {
     if (!S.artifactToggle) return;
-    const count = distinctArtifacts().length;
+    const count = distinctArtifacts(screenArtifacts()).length;
+    const hide = !(count || activity || S.artifactOpen);
+    if (S.artifactToggle.hidden !== hide) S.artifactToggle.hidden = hide;
+    FuseChatDOM.setText(S.artifactToggle.querySelector("[data-artifact-count]"), count ? String(count) : "");
     S.artifactToggle.disabled = false;
     S.artifactToggle.setAttribute("aria-expanded", S.artifactOpen ? "true" : "false");
     S.artifactToggle.classList.toggle("is-on", S.artifactOpen);
@@ -1076,7 +1093,7 @@ export function createArtifacts(ctx) {
       el.list.innerHTML = '<p class="chat-artifact-list-empty">Loading…</p>';
       return;
     }
-    const here = new Set(distinctArtifacts().map((trace) => normalizeId(trace.identifier)));
+    const here = new Set([...artifactsInThread(), ...screenArtifacts()].map((trace) => normalizeId(trace.identifier)));
     const items = listItems.map((item) => ({ ...item, in_thread: item.in_thread || here.has(item.identifier) }));
     const project = S.root.classList.contains("is-project");
     const row = (item) => `<li class="chat-artifact-row">
@@ -1170,7 +1187,8 @@ export function createArtifacts(ctx) {
       else setArtifactOpen(true);
       return;
     }
-    const last = latestArtifact();
+    // Main's newest first; a subagent's view, or a main with none, the newest on screen.
+    const last = (S.root.classList.contains("is-agent-view") ? null : latestArtifact()) || screenArtifacts().at(-1);
     if (last) showArtifact(last.identifier, last).catch((error) => showFailure("Could not open artifact", error));
     else openList();
   }
@@ -1320,6 +1338,7 @@ export function createArtifacts(ctx) {
     showArtifact,
     startArtifactBuild,
     syncArtifactUi,
+    syncToggle,
     artifactContentUrl,
   };
 }

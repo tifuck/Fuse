@@ -53,7 +53,7 @@ export function create() {
   pane.querySelector(".tail-pane-tabs [data-tail-pane-close]")?.insertAdjacentHTML("beforebegin", '<button type="button" data-tail-tab="terminal" aria-pressed="false">Terminal</button>');
   const wide = `<button type="button" class="term-btn term-wide" data-tail-wide aria-pressed="false" aria-label="Wider" title="Wider: half the window, then all of it">${ICONS.wide}</button>`;
   [...pane.querySelectorAll(".tail-pane-view")].pop()?.insertAdjacentHTML("afterend", `<div class="tail-pane-view" data-tail-view="terminal">${dockHtml({ grip: false, extra: wide })}</div>`);
-  root.querySelector(".chat-bar-actions [data-tail-pane-toggle]")?.insertAdjacentHTML("beforebegin",
-    `<button type="button" class="chat-bar-btn" data-terminal-toggle aria-expanded="false" aria-controls="chat-terminal" aria-label="Terminal" title="Terminal">${ICONS.terminal}<span>Terminal</span></button>`);
+  root.querySelector("[data-head-menu] [data-memory-toggle]")?.insertAdjacentHTML("beforebegin",
+    `<button type="button" class="chat-head-mi" role="menuitem" data-terminal-toggle aria-expanded="false" aria-controls="chat-terminal">${ICONS.terminal.replace(/width="17" height="17"/, 'width="16" height="16"')}<span>Terminal</span></button>`);
   return {};
 }

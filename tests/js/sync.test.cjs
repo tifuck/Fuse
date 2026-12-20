@@ -849,7 +849,7 @@ test('a subagent the user watched work sends the view back to main once it repor
   t.after(() => { S.root = root; });
   Object.assign(S, { root: { classList: { toggle: noop } }, thread: null, agentsListEl: null, agentViewEl: null, agentLiveDock: null, agentsTimer: 0,
     agentsRows: [], jobsRows: [{ id: 'j', agent_run_id: 'c' }], agentsOpen: true, agentViewId: 'c', agentRun: { id: 'c', status: 'running' }, agentWatchedBusy: '' });
-  const live = createLive({ composer: stub(), context: stub(), net: stub(), overlays: stub(), perms: stub(), picker: stub({ heldHints: () => [] }),
+  const live = createLive({ artifacts: stub(), composer: stub(), context: stub(), images: stub(), net: stub(), overlays: stub(), perms: stub(), picker: stub({ heldHints: () => [] }),
     sidebar: stub(), traces: stub(), transcript: stub(), ui: stub(), view: stub(),
     jobs: { jobsFor: (id) => S.jobsRows.filter((job) => job.agent_run_id === id), renderJobsList: noop } });
   live.leaveFinishedAgent(true);

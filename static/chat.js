@@ -10,6 +10,7 @@ import { createPanels } from './chat/panels.js';
 import { createPerms } from './chat/perms.js';
 import { createSecrets } from './chat/secrets.js';
 import { createImages } from './chat/images.js';
+import { createHeadMenu } from './chat/headmenu.js';
 import { createWebSetup } from './chat/websetup.js';
 import { createArtifacts } from './chat/artifacts.js';
 import { createTranscript } from './chat/transcript.js';
@@ -72,6 +73,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     renderAssistant,
     renderUser,
     rewindListHtml,
+    imagesTabsHtml,
     imagesTileHtml,
     imagesWindowHtml,
     secretsWindowHtml,
@@ -251,6 +253,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     renderAssistant,
     renderUser,
     rewindListHtml,
+    imagesTabsHtml,
     imagesTileHtml,
     imagesWindowHtml,
     secretsWindowHtml,
@@ -423,6 +426,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     artifacts,
     composer: { scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args) },
     context,
+    images,
     net,
     overlays,
     panels,
@@ -1796,6 +1800,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     event.preventDefault();
     images.toggle();
   });
+
+    createHeadMenu();
 
     if (S.skillsToggle) {
     S.skillsToggle.addEventListener("click", (event) => {

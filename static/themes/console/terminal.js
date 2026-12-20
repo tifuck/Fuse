@@ -44,8 +44,9 @@ export function dockHtml({ id = "chat-terminal", grip = true, extra = "" } = {})
   '</section>';
 }
 
+// The ⋯ menu's Terminal item (static/chat/headmenu.js).
 export function toggleHtml(className) {
-  return `<button type="button" class="${className}" data-terminal-toggle aria-expanded="false" aria-controls="chat-terminal" aria-label="Terminal" title="Terminal">${ICONS.terminal}<span>Terminal</span></button>`;
+  return `<button type="button" class="${className}" role="menuitem" data-terminal-toggle aria-expanded="false" aria-controls="chat-terminal">${ICONS.terminal.replace(/width="17" height="17"/, 'width="16" height="16"')}<span>Terminal</span></button>`;
 }
 
 export function create() {
@@ -53,6 +54,6 @@ export function create() {
   const form = root?.querySelector(".chat-stage > [data-chat-form]");
   if (!form || root.querySelector("[data-terminal]")) return {};
   form.insertAdjacentHTML("afterend", dockHtml());
-  root.querySelector(".chat-bar-actions [data-artifact-toggle]")?.insertAdjacentHTML("beforebegin", toggleHtml("chat-bar-btn"));
+  root.querySelector("[data-head-menu] [data-memory-toggle]")?.insertAdjacentHTML("beforebegin", toggleHtml("chat-head-mi"));
   return {};
 }
