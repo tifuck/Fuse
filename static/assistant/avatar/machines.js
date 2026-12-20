@@ -1,109 +1,151 @@
-import { path, stroke, dot, group, at } from './drawing.js';
+import { path, stroke, dot, group, at, eye } from './drawing.js';
 
-const body = 'var(--body)', limb = 'var(--limb)', trim = 'var(--trim)';
-const edge = 'color-mix(in srgb,var(--ink) 32%,transparent)';
-const carbon = '#151927', steel = '#dae7f4', ice = '#e1fcff';
-const optic = (open, half, shut, happy) => group('m-optic', group('m-open', open) + group('m-half', half) +
-  group('m-shut', shut) + group('m-happy', happy));
+const body = 'color-mix(in srgb,var(--body) 79%,#212332)', bevel = 'var(--limb)', trim = 'var(--trim)';
+const black = '#060911', iron = '#202837', edge = '#a8bfd4', ice = '#e5fcff';
+const optic = (open, half, shut) => group('m-optic', group('m-open', open) + group('m-half', half) + group('m-shut', shut));
 
-// Three 120° shells. In their seated position the inner arcs meet the 24-unit hub.
-const plate = path('M23.627 35A42 42 0 0 1 96.373 35L80.785 44A24 24 0 0 0 39.215 44Z', body) +
-  path('M23.627 35A42 42 0 0 1 96.373 35L90 34Q60 3 30 34Z', limb) +
-  path('M27 37Q60 2 93 37L80.785 44A24 24 0 0 0 39.215 44Z', '#0807197a') +
-  path('M32 30Q43 16 65 17Q46 20 39 28Z', '#ffffff65') +
-  stroke('M40 42A25 25 0 0 1 80 42', 1.5, edge) + stroke('M50 30Q60 26 70 30', 3.5, trim);
-const steam = path('M0 10C-1 3-11 6-9-2Q-8-7-4-6C-5-14 9-14 8-6C15-3 10 4 6 4Q2 4 0 10Z', '#b6d7e8') +
-  path('M-7-1Q-7-6-2-5Q-2-13 5-9Q0-9 0-3Q-5-4-7-1Z', '#fff');
+// Each ceramic shell seats against a third of the 24-unit central void.
+const plate = path('M21.9 36A44 44 0 0 1 98.1 36L80.8 46A24 24 0 0 0 39.2 46Z', black) +
+  path('M21.9 36A44 44 0 0 1 98.1 36L87 39L69 30L48 32L33 42Z', body) +
+  path('M22 36A44 44 0 0 1 89 25L61 18L40 25L34 35Z', bevel) +
+  path('M25 31A44 44 0 0 1 70 15L49 18L38 23Z', '#c0bce0') +
+  path('M27 37L50 23L76 22L60 25L40 37ZM60 28L86 28L98 36L74 32Z', '#090a17ba') +
+  path('M39 42L52 33L71 34L54 36ZM78 36L88 40L83 42Z', trim);
+const exhaust = path('M-4 2L-10-28L-3-17L-5-37L5-16L3-6L6-12L4 1Z', '#9eaecb91') +
+  path('M-2 1L-5-17L-1-9L0-19L3-7L2 1Z', '#f5ecded6');
 
 export const MACHINES = {
   cyborg: {
-    name: 'Cipher', color: '#35436e', accent: '#62e8ff', trick: 'project', action: 'Project a cube', blink: 'wink', period: 4.6,
-    body: 'M21 56Q14 33 30 22L44 16Q57 7 82 16Q100 22 98 49L96 76L103 89L79 97Q58 105 34 95L17 87L27 74Z',
-    behind: dot(24, 61, 11, '#e39569') + dot(23, 61, 6, '#b85e51') + dot(21, 69, 3.5, '#ffda68') +
-      stroke('M96 49V62', 17, carbon) + stroke('M100 51V60', 3, trim),
-    detail: path('M17 87L25 70L60 84L96 70L103 89L79 97Q58 105 34 95Z', carbon) +
-      path('M21 84L41 95L26 75ZM99 85L80 95L95 75Z', limb) +
-      path('M26 51Q27 21 70 22L87 45L85 72Q76 95 57 95Q43 94 30 79Q24 73 26 51Z', '#df855b') +
-      path('M28 58L30 40L61 26L80 41L74 78Q66 92 53 91Q35 85 30 74Z', '#ffbd86') +
-      path('M65 24L84 19L96 33L97 66L87 82L68 92L72 79L61 65V46L69 36Z', carbon) +
-      path('M70 26L84 22L94 34V60L84 76L74 79L64 64V47L73 37Z', '#465268') +
-      path('M69 26L83 22L91 32L83 29L70 37Z', '#8293a9') + stroke('M78 80L88 72L92 65', 3, trim) +
-      path('M25 56L16 40L9 41L21 25L14 24Q35 4 63 13L74 8L83 25L66 36L65 27L39 35L44 30L33 36Z', body) +
-      path('M16 40Q40 16 74 15L66 25L40 34L44 30L33 36L25 56Z', '#0b112c80') +
-      path('M21 29Q35 13 60 16L45 21L50 17Z', limb) + path('M41 30L74 10L78 18L63 26L66 21Z', trim) +
-      dot(45, 55, 11.5, '#fff8e9') + stroke('M33 68H39', 4, '#fa8767') +
-      group('cipher-brow', stroke('M35 43Q42 38 51 42', 4, carbon)) +
-      dot(75, 55, 17, carbon) + dot(75, 55, 14, '#2677a6') +
-      group('cipher-dial', dot(75, 55, 11, 'color-mix(in srgb,var(--trim) 64%,#85f4ff)') + stroke('M62 55A13 13 0 0 1 75 42M88 55A13 13 0 0 1 81 66', 2, ice)),
-    features: path('M43 69Q51 74 65 71Q53 86 43 69Z', carbon) + path('M47 72Q54 74 62 72Q54 78 47 72Z', '#fff') +
-      dot(68, 50, 2.4, ice),
-    prop: group('cipher-projector', stroke('M46 108H74', 7, carbon) + stroke('M49 106H71', 3, trim) +
-      path('M53 105L45 88H75L67 105Z', '#58e8ff64') + group('cipher-cube',
-        path('M60 73L74 80V95L60 102L46 95V80Z', trim) + path('M60 87L74 80V95L60 102Z', '#1269af') +
-        path('M46 80L60 87V102L46 95Z', '#169fd9') + stroke('M47 81L60 87L73 81M60 87V100', 1.8, ice))),
+    name: 'Cipher', color: '#455368', accent: '#47ddff', trick: 'project', action: 'Target lock', blink: 'soft', period: 5.7,
+    body: 'M24 51L23 28L32 15L48 8H74L91 19L97 41L92 72L88 90L71 106H46L28 91Z',
+    behind: path('M8 72L34 61H90L113 71L101 92L115 99L75 112H40L5 100L17 91Z', black) +
+      path('M8 72L26 68L33 93L47 107L22 96ZM112 71L91 69L84 94L71 108L99 94Z', body) +
+      path('M8 72L26 65L29 70L14 76L23 95ZM112 71L101 90L105 75L93 70Z', edge) +
+      path('M13 53L18 49L29 55L30 73L21 71L16 65Z', '#98604e') + path('M15 55L23 56L26 67L22 62L20 65Z', '#392432') +
+      path('M91 42L101 39L104 44L100 67L90 74Z', iron) + path('M99 46L102 44L99 60L96 63Z', trim),
+    detail: path('M23 34L38 21L74 25L86 62L88 90L71 106H46L28 91L24 64Z', '#392732') +
+      path('M28 41L38 23L68 27L63 52L70 77L72 91L65 101H47L31 88L29 67Z', '#995e4b') +
+      path('M30 42L35 28L60 25L66 34L59 49L51 43L40 42L36 39Z', '#cf8b65') +
+      path('M30 42L35 28L51 27L37 31L35 37ZM38 38L58 35L48 38Z', '#f3be91') +
+      path('M28 61L42 55L54 60L47 68L36 77L37 85L31 78Z', '#d18b65') +
+      path('M28 60L35 57L44 61L32 65L33 72Z', '#f3be91') + path('M29 70L44 66L37 76L40 86L31 78Z', '#7f493e') +
+      path('M48 69L61 65L69 75L65 89H48L40 79Z', '#ca8561') +
+      path('M29 69L35 79L40 81L46 75L53 74L66 74L73 79L82 69L80 92L69 105H46L29 90Z', '#302632') +
+      path('M31 77L38 83L41 90L42 84L47 91L62 89L67 97L63 101H48L33 89Z', '#75504b') +
+      path('M46 93L56 92L53 97H47L43 91ZM42 79L49 76H64L69 79L61 78L51 79Z', '#c58a69') +
+      path('M42 80L53 78H65L70 82L56 81L44 83ZM35 83L38 92L35 90ZM39 87L42 95L40 94ZM44 93L47 99L44 98ZM55 102L58 97L57 102ZM59 103L61 99L61 102ZM63 101L66 96L66 99ZM31 78L33 87L31 85Z', black) +
+      path('M48 82L64 81L61 85L51 86Z', '#ac725c') + path('M48 82H61L53 84Z', '#ebad82') +
+      path('M55 49L60 45L65 67L59 73H52L48 69Z', '#6e3e38') + path('M56 52L58 58L57 68L49 69Z', '#efb886') +
+      path('M48 69L55 71L62 67L65 70L57 74L51 72ZM49 71L40 79L45 72Z', '#35232c') +
+      path('M21 24L31 22L27 18L40 16L35 12L52 11L46 7L76 9L87 17L75 30L52 25L37 26L31 34L26 56L22 44Z', black) +
+      path('M22 32L31 20L39 19L32 15L63 10L52 16L73 14L69 20L39 22L28 33L24 48Z', body) +
+      path('M22 33L29 21L41 18L31 23ZM35 18L49 10L63 10L48 13ZM25 39L32 32L28 42Z', edge) +
+      path('M29 46L38 42L57 49L54 60L44 62L30 57L34 53Z', '#31202a') +
+      path('M41 31L45 37L39 53L38 64L33 72L36 58Z', '#8d433a') + path('M43 33L42 46L39 50ZM37 60L39 61L34 70Z', '#ffd4a9') +
+      group('cipher-brow', path('M28 45L37 40L52 47L56 44L58 54L40 48L33 49Z', black)) +
+      path('M73 11L89 16L98 33L95 63L90 90L70 106L74 90L65 74L61 54L65 47L58 37L62 23Z', black) +
+      path('M73 11L89 18L97 32L92 50L82 39L67 45L61 36Z', body) +
+      path('M73 11L89 18L97 32L86 22L70 21L63 34Z', edge) + path('M68 39L75 24L86 24L92 39L81 33Z', iron) +
+      path('M63 36L72 16L68 33L79 30L69 37ZM94 36L98 33L95 51L91 55Z', bevel) +
+      path('M65 65L76 69L95 57L89 84L73 100L77 84Z', body) +
+      path('M65 65L77 68L95 57L89 65L75 73ZM86 82L92 72L89 87L72 102Z', bevel) +
+      path('M69 72L77 75L91 66L85 81L77 88L82 79Z', iron) + path('M75 77L90 68L86 75L80 79Z', trim) +
+      dot(75, 54, 14, black) + group('cipher-dial', stroke('M63 54A12 12 0 0 1 76 42M87 54A12 12 0 0 1 78 65', 2, bevel) +
+        stroke('M63 56L64 59M84 46L86 49', 2, trim)),
+    eyes: eye(path('M34 50L48 52L53 56H41Z', '#e9d2bb') + dot(44, 53, 3.4, black) + path('M44 52H46L44 54Z', ice),
+      path('M36 53L52 56L42 57Z', '#eacbb6') + path('M42 53H47L45 57H43Z', black), path('M34 52L54 55L47 57L39 56Z', black)) +
+      eye(group('cipher-lens', dot(75, 54, 8, '#164b6b') + dot(75, 54, 6.5, trim) + dot(75, 54, 3.4, ice) +
+        path('M59 55L72 53L94 52L78 55Z', ice)), path('M66 55L73 51H82L77 56H68Z', trim), path('M69 55L82 53L78 55Z', trim)),
+    features: path('M60 47L78 37L92 42L84 43L62 52Z', iron) + path('M61 47L78 37L85 39L74 42Z', bevel) +
+      path('M71 47L92 40L81 46Z', trim),
+    prop: group('cipher-lock', path('M46 45V34L55 25H66L57 28L49 36ZM84 25H95L104 34V45L101 36L93 28ZM46 63L49 72L57 80L66 83H55L46 74ZM84 83L93 80L101 72L104 63V74L95 83Z', trim) +
+      group('cipher-scan', path('M26 54L75 52L114 54L75 56Z', trim) + path('M44 54L75 53L102 54L75 55Z', ice))),
   },
   android: {
-    name: 'Specter', color: '#414c68', accent: '#ff344a', trick: 'afterburn', action: 'Jet boost', blink: 'digital', period: 5.4,
-    body: 'M13 51L21 36L47 22L73 22L99 36L107 51L101 72L79 89L60 94L41 89L19 72Z',
-    behind: group('specter-left', path('M32 42L3 22L10 53L6 48L14 68L36 64Z', carbon) +
-      path('M27 41L6 27L14 46Z', limb) + path('M8 31L13 50L19 52Z', trim)) +
-      group('specter-right', path('M88 42L117 22L110 53L114 48L106 68L84 64Z', carbon) +
-      path('M93 41L114 27L106 46Z', limb) + path('M112 31L107 50L101 52Z', trim)),
-    detail: path('M13 51L22 36L60 45L98 36L107 51L101 72L79 89L60 94L41 89L19 72Z', carbon) +
-      path('M21 36L47 22H73L92 33L69 26H51L37 37Z', limb) + path('M47 22H73L60 42Z', '#1014276b') +
-      path('M29 33L48 23H65L49 26Z', edge) + path('M24 69L60 76L96 69L78 86L60 91L42 86Z', body) +
-      path('M24 69L60 76L96 69L79 79L60 84L41 79Z', '#09152d75') +
-      path('M16 58L36 76L20 70ZM104 58L84 76L100 70Z', limb) +
-      path('M18 42L60 48L102 42L96 60Q60 81 24 60Z', '#090b18') +
-      optic(path('M20 48L60 52L100 48L88 61L60 65L32 61Z', '#851836') +
-        path('M19 48L60 52L101 48L89 57L60 61L31 57Z', trim) +
-        group('specter-beam', path('M40 55L60 52L80 55L60 60Z', '#ffab92') + stroke('M54 55H66', 4, '#fff8e8')),
-      stroke('M32 55H88', 4, trim), stroke('M40 57Q60 61 80 57', 3, trim),
-      stroke('M35 51Q60 73 85 51', 7, trim) + stroke('M48 59Q60 64 72 59', 2, '#ffc0aa')),
+    name: 'Specter', color: '#36405a', accent: '#ff1c35', trick: 'afterburn', action: 'Afterburn', blink: 'digital', period: 5.4,
+    body: 'M12 43L29 26L49 17H71L91 26L108 43L102 67L84 89L60 101L36 89L18 67Z',
+    behind: group('specter-left', path('M1 15L41 40L29 87L9 64L4 42L16 51Z', black) +
+      path('M1 15L35 34L25 49L17 45ZM4 42L23 59L26 79L11 62Z', body) +
+      path('M1 15L30 30L25 34ZM4 42L17 55L12 54Z', edge) + path('M7 24L23 44L18 42Z', trim)) +
+      group('specter-right', path('M119 15L79 40L91 87L111 64L116 42L104 51Z', black) +
+      path('M119 15L85 34L95 49L103 45ZM116 42L97 59L94 79L109 62Z', body) +
+      path('M119 15L90 30L95 34ZM116 42L103 55L108 54Z', edge) + path('M113 24L97 44L102 42Z', trim)),
+    detail: path('M12 43L29 26L49 17H71L91 26L108 43L60 53Z', '#101829') +
+      path('M14 40L29 27L49 17H71L94 29L76 24L60 46L35 32Z', body) +
+      path('M24 34L47 18L69 17L53 21L42 30L60 45L34 35Z', bevel) +
+      path('M17 38L32 25L50 17H68L49 20L37 25ZM60 45L77 24L66 43Z', edge) +
+      path('M12 40L60 49L108 40L102 68L84 89L60 101L36 89L18 68Z', black) +
+      path('M13 39L43 47L55 51L23 46ZM107 39L77 47L65 51L97 46Z', bevel) +
+      path('M17 58L40 70L60 73L80 70L103 58L87 84L60 99L33 84Z', body) +
+      path('M17 58L49 70L60 69L71 70L103 58L80 76L60 90L40 76Z', '#151b2c') +
+      path('M17 58L39 69L47 84L31 75ZM103 58L81 69L73 84L89 75Z', bevel) +
+      path('M17 58L39 69L33 69ZM103 58L81 69L87 69ZM46 88L60 96L76 90L60 99Z', edge) +
+      path('M27 67L44 77L38 77ZM93 67L76 77L82 77ZM45 70L60 67L75 70L60 93Z', black) +
+      path('M47 70L60 67L57 84ZM60 67L73 70L63 72Z', body) +
+      optic(path('M12 46L60 54L108 46L88 62L60 67L32 62Z', '#660d26') +
+        path('M10 44L60 53L110 44L91 56L60 62L29 56Z', trim) + path('M22 48L60 54L98 48L60 58Z', '#ff8271') +
+        group('specter-beam', path('M42 56L60 53L78 56L60 59Z', '#fff7d9')),
+      path('M18 49L60 55L102 49L60 59Z', trim), path('M39 54L60 56L81 54L60 57Z', trim)),
     features: '',
-    prop: group('specter-jets', path('M20 53L41 66L6 114ZM100 53L79 66L114 114Z', trim) +
-      path('M22 57L36 66L13 99ZM98 57L84 66L107 99Z', '#ffb14e') +
-      path('M23 57L33 63L18 85ZM97 57L87 63L102 85Z', '#fff6ce')),
+    prop: group('specter-jets', path('M16 55L32 72L3 113L11 84L4 90ZM104 55L88 72L117 113L109 84L116 90Z', '#a70c32') +
+      path('M16 55L28 73L5 103ZM104 55L92 73L115 103Z', trim) + path('M16 56L23 67L10 89ZM104 56L97 67L110 89Z', '#ffdecc')),
   },
   core: {
-    name: 'Axis', color: '#2d2d42', accent: '#ab69ff', trick: 'slingshot', action: 'Sling a moon', blink: 'soft', period: 5.8,
-    body: 'M36 56A24 24 0 1 1 84 56A24 24 0 1 1 36 56Z',
-    behind: group('axis-orbit', group('axis-plate axis-top', plate) + group('axis-plate axis-right', plate) + group('axis-plate axis-left', plate)),
-    detail: dot(60, 56, 23, '#110f22') + dot(60, 56, 20, '#5228a0') + dot(60, 56, 18, '#291953') +
-      optic(group('axis-iris', dot(60, 56, 16, trim) + dot(60, 56, 12.5, '#e0baff') + dot(60, 56, 9, '#370c78') +
-        dot(54, 50, 4, '#fff') + dot(66, 61, 2.5, '#fff')),
-      path('M44 56H76A16 16 0 0 1 44 56Z', trim) + path('M51 56H69A9 9 0 0 1 51 56Z', carbon),
-      stroke('M48 56Q60 63 72 56', 4, trim), stroke('M48 60Q60 39 72 60', 8, trim) + stroke('M52 55Q60 45 68 55', 3, '#ffe9ff')),
+    name: 'Axis', color: '#35334d', accent: '#ac64ff', trick: 'slingshot', action: 'Collapse field', blink: 'soft', period: 5.8,
+    body: 'M36 58A24 24 0 1 1 84 58A24 24 0 1 1 36 58Z',
+    behind: group('axis-orbit', group('axis-plate axis-top', plate) +
+      group('axis-right', group('axis-plate', plate)) + group('axis-left', group('axis-plate', plate))),
+    detail: dot(60, 58, 24, '#170e2a') + dot(60, 58, 21.5, '#03020a') +
+      path('M37 57A23 23 0 0 1 69 37L53 38L43 46ZM83 59A23 23 0 0 1 51 79L67 78L77 69Z', trim) +
+      path('M40 58L56 52L60 35L64 54L80 58L64 62L60 81L56 64Z', '#3e136e') +
+      optic(group('axis-iris', path('M60 33L70 57L60 83L50 59Z', '#7027be') + path('M60 32L67 57L60 84L53 59Z', trim) +
+        path('M60 35L63 60L60 81L57 56Z', '#fceeff')),
+      path('M60 37L63 58L60 79L57 58Z', trim), path('M60 44L61 58L60 72L59 58Z', trim)),
     features: '',
-    prop: group('axis-ring', stroke('M14 57C-21 94 137 67 103 38', 4, '#653dc8') +
-      stroke('M14 57C-21 94 137 67 103 38', 2, '#f1cfff') +
-      group('axis-moon', dot(0, 0, 8, '#ffae42') + dot(-2, -2, 5.5, '#ffe8a1') + dot(-4, -3, 1.6, '#fff'))),
+    prop: group('axis-field', path('M4 56A56 56 0 0 1 98 17Q36-10 4 56ZM116 60A56 56 0 0 1 22 99Q84 126 116 60Z', trim) +
+      path('M6 45L18 26L37 13L20 30ZM114 71L102 90L83 103L100 86Z', '#e6cfff')),
   },
   mech: {
-    name: 'Bastion', color: '#839db5', accent: '#ffba33', trick: 'ratchet', action: 'Tighten a bolt', blink: 'digital', period: 6.3,
-    body: 'M19 43L29 24L42 18H78L91 24L101 43V78L83 97H37L19 78Z',
-    behind: group('bastion-steam', at(13, 39, group('bastion-puff', steam)) + at(107, 39, group('bastion-puff', steam))) +
-      stroke('M15 45V67M105 45V67', 17, carbon) + stroke('M15 45V67M105 45V67', 9, steel) +
-      stroke('M15 44H20M100 44H105', 16, '#3a455b') + stroke('M13 43L15 45M107 43L105 45', 3, body) +
-      group('bastion-sleeve', path('M4 60H29V90H12L4 82ZM116 60H91V90H108L116 82Z', carbon) +
-        path('M3 62L7 58H25V66H3ZM117 62L113 58H95V66H117Z', limb) +
-        path('M4 66L7 81L17 90H12L4 82ZM116 66L113 81L103 90H108L116 82Z', '#586882') +
-        stroke('M9 72H18M9 79H18M102 72H111M102 79H111', 3, trim)),
-    detail: path('M19 43L29 24L42 18H78L91 24L101 43L85 30H35Z', limb) +
-      path('M19 43L27 34V70L41 90H79L93 70V34L101 43V78L83 97H37L19 78Z', '#0c223c8f') +
-      path('M35 24L43 20H76L81 22H45Z', '#ffffffb0') +
-      path('M40 23H80L73 34H47Z', '#324157') + group('bastion-gauge', stroke('M49 28H52M59 28H62M69 28H72', 3.5, trim)) +
-      path('M24 47L31 37L60 40L89 37L96 47V66L82 76H38L24 66Z', '#44566e') +
-      path('M27 47L33 40L60 45L87 40L93 47V63L82 71H38L27 63Z', '#111827') +
-      stroke('M45 51V59M75 51V59', 19, '#463326') +
-      path('M23 65L41 70H79L97 65V77H23Z', carbon) +
-      group('bastion-jaw', path('M23 65L41 70H79L97 65V79L82 95H38L23 79Z', '#39495f') +
-        path('M23 65L41 70H79L97 65V77L82 90H38L23 77Z', steel) +
-        path('M23 65L41 70L46 90H38L23 77ZM97 65L79 70L74 90H82L97 77Z', body) +
-        stroke('M32 77L36 81M88 77L84 81', 4, '#39495f') + stroke('M50 75Q60 82 70 75', 4, carbon)),
+    name: 'Bastion', color: '#556270', accent: '#ff9d22', trick: 'ratchet', action: 'Siege lock', blink: 'soft', period: 6.3,
+    body: 'M17 42L30 20L44 13H76L90 20L103 42V76L84 99L72 106H48L36 99L17 76Z',
+    behind: group('bastion-steam', at(14, 41, group('bastion-puff', exhaust)) + at(106, 41, group('bastion-puff', exhaust))) +
+      path('M7 38L23 31L31 82H89L97 31L113 38V67L118 93L99 102L78 93H42L21 102L2 93L7 67Z', black) +
+      path('M6 38L22 31L25 57L7 54ZM114 38L98 31L95 57L113 54Z', body) +
+      path('M6 38L22 31L19 36L6 42ZM114 38L98 31L101 36L114 42ZM10 55H17V76H10ZM110 55H103V76H110Z', edge) +
+      path('M9 44L19 40V49L9 51ZM111 44L101 40V49L111 51Z', black) +
+      group('bastion-sleeve', path('M2 69L11 63L31 69L38 97L15 101L2 93ZM118 69L109 63L89 69L82 97L105 101L118 93Z', iron) +
+        path('M2 69L11 63L27 68L25 93L11 94L2 88ZM118 69L109 63L93 68L95 93L109 94L118 88Z', body) +
+        path('M2 69L11 63L28 68L11 67L2 75ZM118 69L109 63L92 68L109 67L118 75Z', edge) +
+        path('M6 75L11 71L21 73L25 90L11 89L6 85ZM114 75L109 71L99 73L95 90L109 89L114 85Z', black) +
+        path('M9 75L20 77V80L9 78ZM10 82L21 84V87L10 85ZM111 75L100 77V80L111 78ZM110 82L99 84V87L110 85Z', trim)),
+    detail: path('M17 42L30 20L44 13H76L90 20L103 42L60 59Z', iron) +
+      path('M17 42L30 20L44 13H76L90 20L103 42L79 29H41Z', bevel) +
+      path('M21 35L30 20L44 13H76L86 18L41 17L32 23Z', edge) +
+      path('M35 21L45 14H75L85 21L80 36L60 45L40 36Z', black) +
+      path('M39 22L47 14H73L81 22L75 32L60 38L45 32Z', body) +
+      path('M47 14H73L77 18L47 17L41 22ZM28 30L43 34L52 42L32 36ZM92 30L77 34L68 42L88 36Z', '#bcc9cf') +
+      path('M43 23H77L72 30H48Z', iron) + group('bastion-gauge', path('M47 24H54V28H49ZM57 24H63V28H57ZM66 24H73L71 28H66Z', trim)) +
+      path('M17 42L30 30L52 41L60 46L68 41L90 30L103 42L96 74L83 96L71 105H49L37 96L24 74Z', black) +
+      path('M17 42L29 31L55 43L60 50L65 43L91 31L103 42L84 39L60 54L36 39Z', body) +
+      path('M17 42L29 31L55 43L30 35ZM103 42L91 31L65 43L90 35Z', edge) +
+      path('M25 45L55 53L52 63L31 60ZM95 45L65 53L68 63L89 60Z', '#5d2a14') +
+      path('M18 44L29 63L47 68L39 93L22 78ZM102 44L91 63L73 68L81 93L98 78Z', body) +
+      path('M18 44L29 63L47 68L35 71L25 66ZM102 44L91 63L73 68L85 71L95 66Z', bevel) +
+      path('M25 67L36 75L38 88L26 77ZM95 67L84 75L82 88L94 77Z', iron) +
+      group('bastion-jaw', path('M34 87L42 71L60 61L78 71L86 87L74 104H46Z', iron) +
+        path('M34 87L42 70L60 61L78 70L86 87L74 99H46Z', body) +
+        path('M34 87L42 70L60 61L78 70L86 87L75 74L60 67L45 74ZM43 95H77L74 99H46Z', edge) +
+        path('M41 84L46 74L60 68L74 74L79 84L73 93H47Z', black) +
+        path('M47 73L50 71L53 94H49ZM55 70L58 68V94H55ZM62 68L65 70V94H62ZM70 71L73 73L71 94H67Z', bevel)),
+    eyes: eye(path('M28 48L53 54L50 60L35 57Z', trim) + path('M32 50L51 55L43 57Z', '#fff5ad'),
+      path('M31 52L52 56L49 59L36 56Z', trim), path('M33 54L51 58L38 57Z', trim)) +
+      eye(path('M92 48L67 54L70 60L85 57Z', trim) + path('M88 50L69 55L77 57Z', '#fff5ad'),
+        path('M89 52L68 56L71 59L84 56Z', trim), path('M87 54L69 58L82 57Z', trim)),
     features: '',
-    prop: group('bastion-spanner', path('M52 80H68L76 94L68 108H52L44 94Z', carbon) + dot(60, 94, 10, trim) +
-      group('bastion-turn', stroke('M60 94H101', 12, carbon) + stroke('M60 94H101', 8, steel) +
-        dot(60, 94, 9, steel) + path('M54 94L57 89H63L66 94L63 99H57Z', '#4a6179') + dot(100, 94, 2.5, carbon))),
+    prop: group('bastion-ram', path('M3 74L14 68L35 81L42 109H22L4 97ZM117 74L106 68L85 81L78 109H98L116 97Z', black) +
+      path('M4 76L14 69L32 81L37 101L19 98L7 91ZM116 76L106 69L88 81L83 101L101 98L113 91Z', body) +
+      path('M4 76L14 69L32 81L15 76L8 80ZM116 76L106 69L88 81L105 76L112 80Z', edge) +
+      path('M9 82L18 79L30 87L33 97L18 93L9 89ZM111 82L102 79L90 87L87 97L102 93L111 89Z', iron) +
+      group('bastion-heat', path('M12 84L20 83L24 91L16 89ZM24 85L29 88L31 94L27 93ZM108 84L100 83L96 91L104 89ZM96 85L91 88L89 94L93 93Z', trim))),
   },
 };
