@@ -30,7 +30,9 @@ and JS) and drops unknown keys. The whole spec is under 300 bytes.
 
 `models.js` assembles the cast, including `legends.js`, `wilds.js` and
 `machines.js`. Each character has a closed body outline, a colour, an eyelid
-pattern and cadence, and a prop or gesture. The layered characters use
+pattern and cadence, and a prop or gesture. The three `VANGUARD` groups
+keep their own eye shapes and use a glint and charge for tap feedback.
+The layered characters use
 `drawing.js` to draw behind the body, beneath the eyes and over the face.
 Their `action` labels the preview button; `prop` plays during the same
 36–52% window of `--loop` as the matching movements in `motion/`.
@@ -474,7 +476,7 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
   with bracketed counts; Tail raised boxes with tick marks; Desktop rounded
   panels. A single avatar moves from the greeting to the top of an active
   conversation. Clicking, tapping or activating it by keyboard triggers a
-  short happy reaction without a server request or a new message.
+  short character reaction without a server request or a new message.
 - From a chat and back: a cross-document view transition
   (`static/assistant/page-transition.css`, opted into by both pages and
   skipped for any other navigation) keeps the top bar in place and flies the

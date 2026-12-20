@@ -140,10 +140,13 @@ const signals = {
 const insignia = (color, mark) => path('M93 8L100 2H116V19L108 27H93Z', '#0b101a') +
   path('M95 9L101 4H114V18L107 25H95Z', color) + stroke(mark, 3, '#090e17');
 const combatSignals = {
-  ...signals,
+  working: terminal,
+  thinking: [0, 1, 2].map(i => at(91 + i * 9, 14 - i * 2,
+    group('thought t' + i, path('M0 0H6L2 11H-4Z', trim)))).join(''),
   needs: insignia('#ffbd48', 'M101 11L103 9H108L109 12L105 15V16M105 20h.1'),
   done: insignia('#78f5cc', 'M99 14L103 18L111 10'),
   error: insignia('#ff5546', 'M105 8V15M105 20h.1'),
+  sleeping: group('eclipse', path('M107 4A11 11 0 1 0 117 19Q101 21 107 4Z', '#a9bff8')),
 };
 const flare = group('affection', path('M44 55L71 53L76 49L77 53L112 55L78 57L74 61L73 57Z', trim) +
   path('M58 55L75 54L95 55L75 56Z', cream));

@@ -133,6 +133,9 @@
 .av:not(.vanguard).st-done .gaze, [data-pet] .av:not(.vanguard).st-idle .gaze { opacity:0; }
 .av.st-done .delight, [data-pet] .av.st-idle .delight { opacity:1; }
 [data-pet=love] .av .affection, [data-pet=cheer] .av .cheer { display:inline; animation:av-rise 1.2s ease-out both; }
+.vanguard.st-thinking .thought { animation-name:av-pulse; }
+.vanguard.st-sleeping .eclipse { animation:av-pulse calc(4s * var(--pace)) ease-in-out infinite; }
+@keyframes av-pulse { 0%,100% { opacity:.45; } 38% { opacity:1; } }
 [data-pet=love] .vanguard .affection { transform-origin:75px 55px; animation:av-sight .82s ease-out both; }
 [data-pet=cheer] .vanguard .cheer { transform-origin:60px 55px; animation:av-charge .86s ease-out both; }
 @keyframes av-sight {
