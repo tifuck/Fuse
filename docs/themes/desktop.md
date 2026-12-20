@@ -19,9 +19,9 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 - Left: sidebar toggle (only while the sidebar is collapsed or a drawer) · breadcrumb: folder icon, project or "Chats" (`--dk-mute`), "/", title ▾ (`--dk-text`, 500, 13.5px).
 - The title is the only flexible item: `flex: 1 1 auto; min-width: 6rem`, ellipsis, full title in `title`. Crumb pieces clip their own overflow; nothing paints over the icons.
-- Right, at most six icons: **Todos** (only while a list exists) · **Terminal** · **Artifacts** · **Context** · **Inspector** · **⋯**. Below 640px of bar width, Artifacts and Context move into ⋯.
+- Right, in the order every view uses, only what the transcript on screen has: **Todos** (while a list exists; it opens the plan in Activity) · **Images** · **Artifacts** (each with its count) · **Activity** (while it has agents, commands or output, or is open) · **⋯** · the assistant's avatar. In a subagent's view, Todos, Images and Artifacts count that subagent's. Below 640px of bar width, Images and Artifacts move into ⋯.
 - No back/forward and no Chats|Code segment in the bar (the sidebar owns those).
-- **⋯ menu** (`role=menu`, arrow keys with wrap, Home/End, Tab or Escape closes and refocuses ⋯, rows 32px, 40px on touch): New chat · Open project… · Web search (checkbox item) · Command output · Skills · Appearance · Backdrop `/theme` · Light mode (checkbox item) · Alerts (only when push is supported) · separator · Scheduled · Projects. A sheet opened from ⋯ returns focus to ⋯ when it closes.
+- **⋯ menu**: the runtime's (`static/chat/headmenu.js`, the same in every view; `role=menu`, arrow keys with wrap, Home/End, Tab or Escape closes and refocuses ⋯, rows 32px, 40px on touch), words only here: (Images · Artifacts on a narrow bar) · Terminal · Context · Skills · separator · Appearance · Alerts (only when push is supported) · then Desktop's own: New chat · Open project… · Web search (checkbox item) · Command output · Backdrop `/theme` · Light mode (checkbox item) · separator · Tasks · Projects. A sheet opened from ⋯ returns focus to ⋯ when it closes.
 - **Title menu** opens anchored under the title (Rename, Pin, Fork, Archive) with `aria-expanded`, works with the sidebar collapsed, and returns focus to the title.
 
 ## Sidebar
@@ -52,7 +52,7 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 ## Inspector
 
-- **Open policy:** closed by default. Opens only on a user action (the Inspector button, Todos in the bar, Command output in ⋯, opening an artifact). The open/closed choice is saved per user in localStorage and survives reloads, thread switches, breakpoint changes and subagent navigation. New agents, jobs, todos and edits never open it: they put a dot on the Inspector button (and on the card head once open).
+- **Open policy:** closed by default. Opens only on a user action (the Activity button, Todos in the bar, Command output in ⋯, opening an artifact). The open/closed choice is saved per user in localStorage and survives reloads, thread switches, breakpoint changes and subagent navigation. New agents, jobs, todos and edits never open it: they put a dot on the Inspector button (and on the card head once open).
 - ≥1040: docked column, pushes the transcript. 801–1039: overlay `min(27rem, 88vw)` under the top bar, anchored to the viewport, with a scrim; Esc/outside click close it. ≤800: full-screen modal sheet (`role=dialog`, `aria-modal`, inert page, focus moves in and returns to the toggle).
 - Cards appear only with content (otherwise one quiet line): Tasks, Plan, Command output, Diff. The read-only command output page's hooks are `data-theme-output` and `data-theme-out-*` ("terminal" names the interactive terminal below). Card: radius 10, 1px line, ≥96% opaque over wallpapers; head 34px with title 13/600, mono sub in `--dk-mute`, × 28px flush right. × hides the card for that thread; new content only badges.
 - Plan shows the todo list inline in its card, never as a bar at the window bottom. Diff folds unchanged runs over 6 lines, max-height 22rem, scrolls inside.

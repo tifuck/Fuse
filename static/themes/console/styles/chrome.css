@@ -173,6 +173,36 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-his
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-project-chip { font-size: 0.75rem; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-todo-badge { top: calc(50% - 0.7rem); }
 
+/* ⋯: the bar's last control, boxed like the assistant's avatar beside it so
+   it reads as the menu rather than one more tool (static/chat/headmenu.js). */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-more { position: relative; display: flex; flex: none; align-items: center; margin-left: 0.375rem; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-more-btn { border: 1px solid var(--line); border-radius: 0; color: var(--mist); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu { position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 12.5rem; max-height: calc(100dvh - 4rem); overflow-y: auto; border-radius: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu[hidden] { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi { display: flex; align-items: center; gap: 0.6rem; border-radius: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[hidden], html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu [data-head-proxy] { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi > svg { flex: none; color: var(--chat-secondary); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi > span { flex: 1; min-width: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi:is([aria-expanded="true"]) { background: var(--con-hover); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[aria-checked="true"] > svg { color: var(--brass); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[aria-checked="true"]::after { float: none; padding-left: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi.has-notes::after { content: ""; flex: none; width: 6px; height: 6px; background: var(--brass); }
+@media (max-width: 800px) {
+  /* One row on a phone too, as in the other views: the title between the
+     sidebar toggle and the few controls the bar keeps now. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] { --chat-bar-h: 2.75rem; --chat-bar-min-h: 2.75rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar { flex-wrap: nowrap; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar::after { content: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-project-chip { order: 0; max-width: min(9.5rem, 34%); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar .chat-bar-title { order: 0; flex: 1 1 0; min-width: 0; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+}
+@media (max-width: 640px) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-bar-actions > [data-head-fold] { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu [data-head-proxy]:not([hidden]) { display: flex; }
+}
+
 /* —— Transcript edges —— */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stage > .chat-work:not([hidden]) ~ .chat-thread { padding-top: 0.75rem; }
 

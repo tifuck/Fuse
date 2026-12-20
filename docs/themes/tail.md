@@ -122,7 +122,10 @@ and the answer is the last bright text.
 ## Top bar and sidebar
 
 - Top bar: sidebar toggle, project chip, title; on the right `needs you`
-  while an ask is pending, then the icon buttons. One row on phones too.
+  while an ask is pending, then, as in every view, only what the transcript
+  on screen has (Todos, Images, Artifacts), ⋯ (`static/chat/headmenu.js`),
+  the assistant's avatar, and last the pane's toggle while the pane has
+  something (agents, commands, changed files) or is open. One row on phones too.
 - Sidebar: Chats and Projects as in Console. Rows that run on a machine sit
   under that machine's name (`sidebar.js` `byMachine`); a list already
   grouped by project keeps that grouping. Plain chats have no machine and
@@ -140,9 +143,8 @@ and the answer is the last bright text.
   hairline, 6px corners, `--tl-row` rows): top bar, sidebar, the Context,
   Skills, Appearance and Todos sheets, the menus, the artifact viewer and the
   empty chat (the greeting over the prompt library, just above the prompt).
-- At ≤800px the top bar folds Appearance, Context, Skills and Alerts into one
-  More menu (`data-tail-more`, `pane.js`), and the status bar shows the
-  machine's name without its load.
+- At ≤640px Images and Artifacts fold into ⋯; at ≤800px the status bar shows
+  the machine's name without its load.
 
 ## Not seen yet
 

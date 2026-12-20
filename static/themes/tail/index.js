@@ -537,7 +537,9 @@ export function createTailTheme(runtime) {
   }));
   createTerminalDock();
   createPane({
+    get agentsRows() { return runtime.agentsRows; },
     get compactPath() { return theme.compactPath; },
+    get jobsRows() { return runtime.jobsRows; },
     get consoleEditCounts() { return theme.consoleEditCounts; },
     get sessionProject() { return runtime.sessionProject; },
     get escapeHtml() { return runtime.escapeHtml; },
@@ -583,6 +585,7 @@ export function createTailTheme(runtime) {
     renderAssistant: theme.renderAssistant,
     renderUser: theme.renderUser,
     rewindListHtml: theme.rewindListHtml,
+    imagesTabsHtml: theme.imagesTabsHtml,
     imagesTileHtml: theme.imagesTileHtml,
     imagesWindowHtml: theme.imagesWindowHtml,
     secretsWindowHtml: theme.secretsWindowHtml,

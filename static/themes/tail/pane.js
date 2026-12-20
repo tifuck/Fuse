@@ -139,12 +139,17 @@ export function create(deps) {
   }
 
   // The tab counts every agent and background command; the top bar's badge
-  // only what is still running, so it reads while the pane is closed.
+  // only what is still running, so it reads while the pane is closed. The
+  // button itself shows while the pane has something: an agent, a command or
+  // a changed file (or it is open).
   function syncAgents() {
     const all = root.querySelectorAll('[data-agents-list] [data-agent-row]:not([data-agent-row="main"]), [data-jobs-list] [data-job-row]').length;
     const running = root.querySelectorAll("[data-agents-list] :is([data-agent-stop], [data-agent-force]), [data-jobs-list] .chat-jobs-row.is-running").length;
     const count = countEl("agents");
     if (count && count.textContent !== (all ? String(all) : "")) count.textContent = all ? String(all) : "";
+    // The strip draws only some rows (finished agents fold away): ask the runtime.
+    const has = Boolean(shown() || all || deps.agentsRows?.length || deps.jobsRows?.length || changedFiles().length);
+    if (toggle && toggle.hidden === has) toggle.hidden = !has;
     if (!badge) return;
     if (badge.hidden !== !running) badge.hidden = !running;
     if (badge.textContent !== String(running || "")) badge.textContent = String(running || "");
@@ -185,6 +190,7 @@ export function create(deps) {
     delete root.dataset.tailPane;
     byCall = false;
     toggle?.setAttribute("aria-expanded", "false");
+    syncAgents();
     if (terminalOpen()) setTerminal(false);
     // An open call's body stays over the pane until it has slid away.
     const calls = paneCalls();
@@ -273,17 +279,9 @@ export function create(deps) {
     hold.observe(log);
   }
 
-  // A phone's top bar folds Appearance, Context, Skills and Alerts into one menu.
-  const more = root.querySelector("[data-tail-more]");
-  const setMore = (open) => {
-    if (!more || (more.getAttribute("aria-expanded") === "true") === open) return;
-    more.setAttribute("aria-expanded", String(open));
-  };
-
   document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    setMore(Boolean(target.closest("[data-tail-more]")) && more.getAttribute("aria-expanded") !== "true");
     if (target.closest("[data-tail-pane-toggle]")) { if (shown()) hide(); else show(last); return; }
     if (target.closest("[data-tail-pane-close]")) { hide(); return; }
     if (target.closest("[data-tail-wide]") && shown() === "output") { setWide(root.dataset.tailWide ? "" : "wide"); return; }
@@ -304,7 +302,6 @@ export function create(deps) {
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    if (more?.getAttribute("aria-expanded") === "true") { setMore(false); more.focus(); return; }
     if (!shown()) return;
     // A menu or dialog on screen takes Escape first (their shells stay in the page, unsized, while closed).
     const layers = document.querySelectorAll('[role="menu"]:not([hidden]), [role="listbox"]:not([hidden]), [role="dialog"]:not([hidden]), dialog[open]');

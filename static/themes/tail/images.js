@@ -17,6 +17,7 @@ function imagesWindowHtml() {
         <button type="button" class="chat-menu-close" data-images-close aria-label="Close" title="Close (Esc)">${icon("M3.5 3.5l9 9M12.5 3.5l-9 9")}</button>
       </header>
       <div class="chat-images-body">
+        <div class="chat-images-tabs" data-images-tabs role="group" aria-label="Viewed by" hidden></div>
         <div class="chat-images-grid" data-images-grid role="list" aria-label="Viewed images, oldest first"></div>
         <p class="chat-images-empty" data-images-empty hidden>No images viewed in this chat yet. When the model views a picture, it shows up here.</p>
         <figure class="chat-images-preview" data-images-preview tabindex="-1" hidden>
@@ -40,20 +41,28 @@ function imagesWindowHtml() {
     </dialog>`;
   }
 
+  // The agent tabs over the grid: All, then each agent that viewed any.
+  function imagesTabsHtml(tabs, active) {
+    const esc = deps.escapeHtml;
+    return tabs.map((tab) => `<button type="button" class="chat-images-tab" data-images-tab="${esc(tab.key)}" aria-pressed="${tab.key === active}" title="${esc(tab.label)}"><span>${esc(tab.label)}</span><b>${tab.count}</b></button>`).join("");
+  }
+
   // One picture in the grid; its data-* carry what the preview shows.
-  function imagesTileHtml(trace, index) {
+  // source names the agent that viewed it, in a tab that mixes several.
+  function imagesTileHtml(trace, index, source = "") {
     const esc = deps.escapeHtml;
     const image = deps.toolImage(trace);
     const src = image ? image.preview_url || `data:${image.mime};base64,${image.data}` : "";
     const path = String(trace.path || "");
     const name = path.split(/[\\/]/).pop() || "Image";
-    const meta = [trace.host, deps.toolImageInfo(trace)].filter(Boolean).join(" · ");
+    const meta = [source, trace.host, deps.toolImageInfo(trace)].filter(Boolean).join(" · ");
     const pic = src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<span class="chat-images-gone">No preview</span>';
     return `<button type="button" class="chat-images-tile" role="listitem" data-images-item="${index}" data-src="${esc(src)}" data-name="${esc(name)}" data-path="${esc(path)}" data-meta="${esc(meta)}" aria-label="${esc(`Image ${index + 1}: ${name}`)}" title="${esc(path || name)}">
         <span class="chat-images-pic">${pic}</span>
-        <span class="chat-images-label"><b>${index + 1}</b><span>${esc(name)}</span></span>
+        <span class="chat-images-label"><b>${index + 1}</b><span>${esc(name)}</span></span>${source ? `
+        <span class="chat-images-src">${esc(source)}</span>` : ""}
       </button>`;
   }
 
-  return { imagesWindowHtml, imagesTileHtml };
+  return { imagesWindowHtml, imagesTabsHtml, imagesTileHtml };
 }

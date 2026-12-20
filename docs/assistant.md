@@ -204,8 +204,9 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   only what blocks work until the user acts (asks, held messages) and is
   amber; failures are their own red count; questions are neutral; unread
   chats and notices are not counted.
-- **Header toggle.** At the end of the header (`[data-chat-bar]`) in every
-  view: the avatar and the name, with one count in a small bubble on the
+- **Header toggle.** Right after the header's ⋯ (`[data-head-more-wrap]`)
+  in every view, which makes it the bar's last control (in Tail, the pane's
+  toggle follows it): the avatar and the name, with one count in a small bubble on the
   avatar's corner (`entryView`'s `badge`: what waits in amber, else failures
   in red, else questions, else what runs in the accent; the full status is the toggle's label), edged amber
   while something needs the user; a phone (640 px and under) keeps the

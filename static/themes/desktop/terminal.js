@@ -49,7 +49,7 @@ export function create() {
   const form = root?.querySelector(".chat-stage > [data-chat-form]");
   if (!form || root.querySelector("[data-terminal]")) return {};
   form.insertAdjacentHTML("afterend", dockHtml());
-  root.querySelector(".dk-actions [data-artifact-toggle]")?.insertAdjacentHTML("beforebegin",
-    `<button type="button" class="dk-ib" data-terminal-toggle aria-expanded="false" aria-controls="chat-terminal" aria-label="Terminal" title="Terminal">${ICONS.terminal.replace(/width="17" height="17"/, 'width="16" height="16"')}<span class="visually-hidden">Terminal</span></button>`);
+  root.querySelector("[data-head-menu] [data-memory-toggle]")?.insertAdjacentHTML("beforebegin",
+    `<button type="button" class="dk-mi" role="menuitem" data-terminal-toggle aria-expanded="false" aria-controls="chat-terminal">${ICONS.terminal.replace(/width="17" height="17"/, 'width="16" height="16"')}<span>Terminal</span></button>`);
   return {};
 }
