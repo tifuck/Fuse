@@ -1,184 +1,141 @@
-/* Rattle. The jaw is a separate bone behind the cheekbones. */
-.av .kind-skull { --face:color-mix(in srgb,var(--trim) 58%,white); }
-.av .kind-skull .silhouette { stroke:#30273e; stroke-width:3; }
-.av .kind-skull :is(.wear-bow,.wear-scarf) { translate:0 9px; }
+/* Rattle. The cranium draws back against the weight of the lower jaw. */
+.av .kind-skull .silhouette { stroke:#151419; stroke-width:2.6; }
+.av .kind-skull :is(.wear-bow,.wear-scarf) { translate:0 11px; }
 .av .kind-skull .wear-glasses path { stroke:#977c64; }
-.av .kind-skull .l-jaw { transform-origin:60px 80px; }
-.av.st-idle .kind-skull .head { animation:av-l-hover var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-skull .l-jaw { animation:av-l-drop var(--loop) ease-in-out infinite; }
-.av.st-idle .trick-jawdrop + .performance .l-clack { transform-origin:60px 85px; animation:av-l-clack var(--loop) ease-out infinite; }
-.av.st-idle .kind-skull .gaze>g:first-child .open-eyes { animation-name:var(--open),av-l-wink; animation-duration:var(--blink),var(--loop); }
-.av.st-idle .kind-skull .gaze>g:first-child .mid-eyes { animation-name:var(--mid),av-l-wink; animation-duration:var(--blink),var(--loop); }
-.av.st-idle .kind-skull .gaze>g:first-child .closed-eyes { animation-name:var(--closed),av-l-lash; animation-duration:var(--blink),var(--loop); animation-composition:replace,add; }
-.av.st-idle .kind-skull .gaze>g+g { animation:av-l-flare var(--loop) ease-out infinite; }
-@keyframes av-l-hover {
-  0%,34%,51%,100% { transform:none; }
-  11%,79% { transform:translateY(-4px) rotate(-5deg); }
-  24%,61%,92% { transform:translateY(3px) rotate(4deg); }
-  39%,44% { transform:translateY(-3px); }
-  45.5% { transform:translateY(3px); }
-  47%,49% { transform:rotate(7deg); }
+.av .kind-skull .l-jaw { transform-origin:60px 77px; }
+.av.st-idle .kind-skull .head { animation:av-l-stalk var(--loop) ease-in-out infinite; }
+.av.st-idle .kind-skull .l-jaw { animation:av-l-slam var(--loop) ease-in-out infinite; }
+.av.st-idle .kind-skull .av-focus { animation:av-l-blood var(--loop) ease-in-out infinite; }
+.av.st-idle .trick-jawdrop + .performance .l-ash { animation:av-l-ash var(--loop) ease-out infinite; }
+@keyframes av-l-stalk {
+  0%,32%,38%,46%,52%,100% { transform:none; }
+  14%,22% { transform:translate(-1px,2px) rotate(-4deg); }
+  42%,45% { transform:translateY(-6px); }
+  46.5% { transform:translateY(2px); }
+  66%,78% { transform:translate(2px,-2px) rotate(3deg); }
 }
-@keyframes av-l-drop {
-  0%,36%,38%,45.5%,47%,100% { transform:none; }
-  37%,46% { transform:translateY(3px); }
-  40% { transform:translateY(19px) rotate(-9deg); }
-  42% { transform:translateY(14px) rotate(7deg); }
-  44.5% { transform:translateY(17px) rotate(-4deg); }
-}
-@keyframes av-l-clack { 0%,45%,48%,100%{opacity:0} 45%{transform:scale(.7)} 45.5%{opacity:1} 48%{transform:scale(1.3)} }
-@keyframes av-l-wink { 0%,49%,100%{visibility:visible} 46.5%{visibility:hidden} }
-@keyframes av-l-lash { 0%,49%,100%{opacity:0} 46.5%{opacity:1} }
-@keyframes av-l-flare { 0%,46%,51%,100%{filter:none} 47%,49%{filter:brightness(1.5) drop-shadow(0 0 5px var(--trim))} }
-
-.av.st-thinking .kind-skull .l-jaw { animation:av-l-grind calc(3.2s * var(--pace)) ease-in-out infinite; }
-.av.st-working .kind-skull .av-focus { animation:av-l-glow calc(1.4s * var(--pace)) ease-in-out infinite; }
+@keyframes av-l-slam { 0%,37%,46%,100%{transform:none} 42%,45.4%{transform:translateY(13px)} }
+@keyframes av-l-blood { 0%,36%,51%,100%{opacity:1;filter:none} 39%{opacity:.25} 43%,46%{filter:drop-shadow(0 0 3px var(--trim)) brightness(1.45)} }
+@keyframes av-l-ash { 0%,40%,46%,100%{opacity:0} 40%{transform:translateY(1px)} 44%,45.5%{opacity:.88} 46%{transform:translateY(-3px)} }
+.av.st-thinking .kind-skull .l-jaw { animation:av-l-grind calc(4s * var(--pace)) ease-in-out infinite; }
+.av.st-working .kind-skull .av-focus { animation:av-l-pulse calc(2.8s * var(--pace)) ease-in-out infinite; }
 .av.st-needs .kind-skull .l-jaw { animation:av-l-agape calc(.5s * var(--pace)) ease-out forwards; }
-.av.st-done .kind-skull .l-jaw { animation:av-l-chatter calc(.18s * var(--pace)) ease-in 4; }
-.av.st-error .kind-skull .l-jaw { animation:av-l-slip calc(1s * var(--pace)) ease-out; }
-.av.st-sleeping .kind-skull .l-jaw { animation:av-l-slack calc(4s * var(--pace)) ease-in-out infinite; }
-@keyframes av-l-grind { 21%,34%{transform:translate(-5px,2px) rotate(-6deg)} 65%,80%{transform:translate(4px,1px) rotate(4deg)} }
-@keyframes av-l-glow { 50%{filter:brightness(1.4) drop-shadow(0 0 5px var(--trim))} }
-@keyframes av-l-agape { 50%{transform:translateY(14px)} 76%{transform:translateY(8px)} to{transform:translateY(11px)} }
-@keyframes av-l-chatter { 56%{transform:translateY(8px)} }
-@keyframes av-l-slip { 20%,60%{transform:translate(6px,11px) rotate(21deg)} 80%{transform:rotate(-4deg)} }
-@keyframes av-l-slack { 0%,100%{transform:translateY(5px) rotate(-5deg)} 50%{transform:translateY(9px) rotate(-8deg)} }
+.av.st-done .kind-skull .l-jaw { animation:av-l-clench calc(.54s * var(--pace)) ease-in-out; }
+.av.st-error .kind-skull .l-jaw { animation:av-l-slip calc(.94s * var(--pace)) ease-out; }
+.av.st-sleeping .kind-skull .l-jaw { animation:av-l-slack calc(5s * var(--pace)) ease-in-out infinite; }
+@keyframes av-l-grind { 24%,40%{transform:translate(-3px,1px)} 64%,77%{transform:translate(2px,1px)} }
+@keyframes av-l-pulse { 50%{filter:brightness(1.5) drop-shadow(0 0 3px var(--trim))} }
+@keyframes av-l-agape { to{transform:translateY(6px)} }
+@keyframes av-l-clench { 28%,60%{transform:translateY(6px)} 75%{transform:translateY(-1px)} }
+@keyframes av-l-slip { 18%,58%{transform:translate(3px,6px) rotate(9deg)} 85%{transform:none} }
+@keyframes av-l-slack { 0%,100%{transform:translateY(2px)} 50%{transform:translateY(5px) rotate(-3deg)} }
 
-/* Cinder. Two matching curls start at the nostrils. The fireball leaves on the sneeze. */
-.av .kind-drake :is(.l-smoke,.l-burst,.l-gasp) { opacity:0; }
-.av .kind-drake .l-smoke { stroke-dasharray:43 87; }
-.av .kind-drake .l-horns { transform-origin:60px 38px; transition:scale calc(.22s * var(--pace)); }
-.av:is(.st-thinking,.st-error,.st-sleeping) .kind-drake .l-horns { scale:.74 1; }
-.av .kind-drake .av-focus { transform-origin:60px 55px; }
-.av.st-idle .kind-drake .head { animation:av-l-sneeze var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-drake .av-focus { animation:av-l-startle var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-drake .l-smoke { animation:av-l-puffs var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-drake .l-gasp { animation:av-l-gasp var(--loop) step-end infinite; }
-.av.st-idle .kind-drake .l-fangs { animation:av-l-mouth var(--loop) step-end infinite; }
-.av.st-idle .trick-sneeze + .performance .l-fireball { animation:av-l-fireball var(--loop) linear infinite; }
-@keyframes av-l-puffs {
-  0%,10%,36%,68%,100% { stroke-dashoffset:43; opacity:0; }
-  13%,39%,71% { stroke-dashoffset:-13; opacity:.8; }
-  17%,42%,75% { stroke-dashoffset:-82; opacity:0; }
+/* Cinder. The throat heats first. Hold a stream of fire, then cut it off. */
+.av .kind-drake :is(.l-smoke,.l-burst) { opacity:0; }
+.av .kind-drake .l-smoke { transform-origin:60px 76px; }
+.av .kind-drake .l-burst, .av .trick-inferno + .performance .l-inferno { transform-origin:55px 87px; }
+.av .kind-drake .l-horns { transform-origin:60px 42px; transition:scale calc(.3s * var(--pace)); }
+.av:is(.st-thinking,.st-needs,.st-done,.st-error,.st-sleeping) .kind-drake .l-horns { scale:.74 1; }
+.av .kind-drake :is(.wear-bow,.wear-scarf) { translate:0 14px; }
+.av.st-idle .kind-drake .head { animation:av-l-inhale var(--loop) ease-in-out infinite; }
+.av.st-idle .kind-drake .l-smoke { animation:av-l-fume var(--loop) ease-out infinite; }
+.av.st-idle .kind-drake .l-mandible { animation:av-l-snarl var(--loop) ease-in-out infinite; }
+.av.st-idle .kind-drake .l-throat { animation:av-l-kindle var(--loop) ease-in-out infinite; }
+.av.st-idle .trick-inferno + .performance .l-inferno { animation:av-l-torrent var(--loop) linear infinite; }
+@keyframes av-l-inhale {
+  0%,22%,36%,51%,74%,100% { transform:none; }
+  13%,64%,92% { transform:translateY(2px) rotate(-1deg); }
+  39% { transform:translateY(-4px); }
+  42%,47% { transform:translate(-1px,1px) rotate(-2deg); }
 }
-@keyframes av-l-sneeze {
-  0%,8%,17%,36%,51%,66%,75%,100% { transform:none; }
-  11%,69% { transform:translateY(-3px) rotate(3deg); }
-  39%,41% { transform:translate(-3px,-3px) rotate(-6deg); }
-  40% { transform:translateY(-1px); }
-  42% { transform:translate(5px,5px) rotate(7deg); }
-  43%,48% { transform:translate(-4px,-2px) rotate(-4deg); }
+@keyframes av-l-fume {
+  0%,9%,36%,72%,100% { opacity:0; transform:scale(.54); }
+  11%,38%,74% { opacity:.62; transform:none; }
+  15%,40%,78% { opacity:0; transform:translateY(-12px); }
 }
-@keyframes av-l-startle { 0%,39%,50%,100%{transform:none} 41%,42%{transform:scaleY(.24)} 43%,48%{transform:translateX(3px) scale(1.23)} }
-@keyframes av-l-gasp { 0%,49%,100%{opacity:0} 42%{opacity:1} }
-@keyframes av-l-mouth { 0%,49%,100%{opacity:1} 42%{opacity:0} }
-@keyframes av-l-fireball {
-  0%,42%,49%,100% { opacity:0; }
-  42% { transform:translate(64px,81px) scale(.35); }
-  43%,47% { opacity:1; }
-  45% { transform:translate(91px,89px) rotate(12deg) scale(1.2); }
-  49% { transform:translate(112px,99px) rotate(32deg) scale(.3); }
+@keyframes av-l-snarl { 0%,37%,49%,100%{transform:none} 40%,47%{transform:translateY(6px)} }
+@keyframes av-l-kindle { 0%,36%,50%,100%{opacity:.65} 39%,48%{opacity:1; filter:brightness(1.45)} }
+@keyframes av-l-torrent {
+  0%,39%,49%,100% { opacity:0; }
+  39% { transform:scale(.15); }
+  40%,48% { opacity:1; }
+  41%,45%,47% { transform:scale(.93) rotate(2deg); }
+  43%,46% { transform:scale(1,.81) rotate(-5deg); }
+  49% { transform:scale(.4,.14); }
 }
+.av.st-thinking .kind-drake .l-smoke { animation:av-l-exhale calc(3.8s * var(--pace)) ease-out infinite; }
+.av.st-working .kind-drake :is(.l-embers,.l-throat) { animation:av-l-pulse calc(2s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .kind-drake .l-horns { animation:av-l-raise calc(.55s * var(--pace)) ease-out forwards; }
+.av.st-done .kind-drake .l-burst { animation:av-l-burst calc(.9s * var(--pace)) ease-out; }
+.av.st-error .kind-drake .head { animation:av-l-recoil calc(.7s * var(--pace)) ease-in-out; }
+.av.st-error .kind-drake .l-smoke { animation:av-l-exhale calc(.95s * var(--pace)) ease-out; }
+.av.st-sleeping .kind-drake .l-smoke { animation:av-l-exhale calc(6s * var(--pace)) ease-in-out infinite; }
+@keyframes av-l-exhale { 0%{transform:scale(.52,.2)} 36%{transform:none;opacity:.72} 88%,100%{transform:translateY(-13px);opacity:0} }
+@keyframes av-l-raise { to{transform:scale(.88,1.05)} }
+@keyframes av-l-burst { 0%{transform:scale(.14)} 26%,63%{opacity:1;transform:scale(.84)} 100%{opacity:0;transform:scale(1,.3)} }
+@keyframes av-l-recoil { 20%{transform:translateY(-4px)} 40%{transform:translateY(3px) rotate(2deg)} }
 
-.av.st-thinking .kind-drake .l-smoke { animation:av-l-exhale calc(2.5s * var(--pace)) ease-in-out infinite; }
-.av.st-working .kind-drake .l-embers { animation:av-l-glow calc(1.1s * var(--pace)) ease-in-out infinite; }
-.av.st-needs .kind-drake .l-horns { animation:av-l-perk calc(.65s * var(--pace)) ease-out forwards; }
-.av.st-done .kind-drake .l-burst { animation:av-l-burst calc(.85s * var(--pace)) ease-out; }
-.av.st-error .kind-drake .head { animation:av-l-cough calc(.42s * var(--pace)) ease-in-out 2; }
-.av.st-error .kind-drake .l-smoke { animation:av-l-exhale calc(.48s * var(--pace)) ease-out 2; }
-.av.st-error .kind-drake .l-smoke path { stroke-width:7; }
-.av.st-sleeping .kind-drake .l-smoke { animation:av-l-exhale calc(4.8s * var(--pace)) ease-in-out infinite; }
-@keyframes av-l-exhale {
-  0%,100% { opacity:0; }
-  0% { stroke-dashoffset:43; }
-  42% { stroke-dashoffset:0; opacity:.88; transform:none; }
-  84%,100% { stroke-dashoffset:-82; transform:translateY(-8px); }
-}
-@keyframes av-l-perk { 29%{scale:.62 1.18} 52%{scale:.82 1.05} to{scale:.7 1.14} }
-@keyframes av-l-burst {
-  0% { transform:scale(.2); }
-  18%,68% { opacity:1; }
-  45% { transform:translate(31px,10px) rotate(12deg) scale(1.25); }
-  100% { transform:translate(47px,3px) rotate(-12deg) scale(.5); opacity:0; }
-}
-@keyframes av-l-cough { 24%{transform:translateY(-3px)} 46%{transform:translateY(6px) rotate(5deg)} }
-
-/* Rook. Match the gauntlet to the helmet rim until the catch slips. */
-.av .kind-knight { --face:#94faff; }
-.av .kind-knight .gaze { filter:drop-shadow(0 0 4px #27cfff); }
-.av .kind-knight .l-visor { transform-origin:60px 14px; }
-.av .kind-knight .l-salute { opacity:0; }
-.av.st-idle .kind-knight .head { animation:av-l-watch var(--loop) ease-in-out infinite; }
-.av.st-idle .kind-knight .av-focus { animation:av-l-peek var(--loop) ease-in-out infinite; }
+/* Rook. Lift the brow plate on the draw, then lock it over the slit. */
+.av .kind-knight .av-focus { filter:drop-shadow(0 0 2px var(--trim)); }
+.av .kind-knight .l-visor { transform-origin:60px 1px; }
+.av .kind-knight :is(.wear-bow,.wear-scarf) { translate:0 11px; }
+.av.st-idle .kind-knight .head { animation:av-l-sentinel var(--loop) ease-in-out infinite; }
 .av.st-idle .kind-knight .l-visor { animation:av-l-visor var(--loop) ease-in-out infinite; }
-.av.st-idle .trick-visor + .performance .l-lift { animation:av-l-lift var(--loop) ease-in-out infinite; }
-@keyframes av-l-watch { 0%,9%,27%,47%,51%,67%,90%,100%{transform:none} 14%,23%{transform:rotate(-6deg)} 48%{transform:translateY(4px)} 74%,86%{transform:rotate(5deg)} }
-@keyframes av-l-peek {
-  0%,8%,26%,39%,47%,66%,89%,100% { transform:none; }
-  11%,22% { transform:translateX(-3px); }
-  41%,42% { transform:translate(-4px,-2px); }
-  43%,46% { transform:translate(4px,-2px); }
-  70%,85% { transform:translateX(3px); }
+.av.st-idle .trick-visor + .performance .l-sword { animation:av-l-draw var(--loop) ease-in-out infinite; transform-origin:100px 90px; }
+@keyframes av-l-sentinel {
+  0%,10%,28%,36%,52%,79%,100% { transform:none; }
+  16%,23% { transform:translate(-2px,2px) rotate(-2deg); }
+  40%,45% { transform:translate(-5px,-2px); }
+  46%,49% { transform:translate(-5px,2px); }
+  64%,73% { transform:translate(2px,1px) rotate(3deg); }
 }
-@keyframes av-l-visor {
-  0%,38%,50%,100% { transform:none; }
-  40%,46% { transform:translateY(-10px); }
-  47.5% { transform:translateY(3px); }
-  48.5% { transform:translateY(-2px); }
+@keyframes av-l-visor { 0%,36%,50%,100%{transform:none} 40%,45%{transform:scaleY(.84)} 46%,48%{transform:scaleY(1.07)} }
+@keyframes av-l-draw {
+  0%,36%,51%,100% { opacity:0; transform:translateY(13px) rotate(10deg) scale(.7); }
+  39%,48% { opacity:1; }
+  41%,45% { transform:rotate(-7deg); }
+  46%,48% { transform:translateY(1px); }
 }
-@keyframes av-l-lift {
-  0%,36%,49%,100% { opacity:0; transform:translate(105px,82px) rotate(-40deg); }
-  38%,46% { opacity:1; }
-  38% { transform:translate(95px,49px) rotate(-16deg); }
-  40%,46% { transform:translate(95px,39px) rotate(-16deg); }
-}
-
-.av.st-thinking .kind-knight .l-visor { animation:av-l-consider calc(3.6s * var(--pace)) ease-in-out infinite; }
+.av.st-thinking .kind-knight .l-visor { animation:av-l-consider calc(4s * var(--pace)) ease-in-out infinite; }
 .av.st-working .kind-knight .l-visor { animation:av-l-squint calc(2.8s * var(--pace)) ease-in-out infinite; }
-.av.st-needs .kind-knight .l-visor { animation:av-l-open calc(.55s * var(--pace)) ease-out forwards; }
-.av.st-done .kind-knight .l-visor { transform:translateY(-4px); }
-.av.st-done .kind-knight .head { animation:av-l-proud calc(1.1s * var(--pace)) ease-in-out; }
-.av.st-done .kind-knight .l-salute { animation:av-l-salute calc(1.1s * var(--pace)) ease-in-out; }
-.av.st-error .kind-knight .head { animation:av-l-rattle calc(.26s * var(--pace)) ease-in-out 3; }
-.av.st-sleeping .kind-knight .l-visor { animation:av-l-shut calc(.7s * var(--pace)) ease-in forwards; }
-@keyframes av-l-consider { 28%,62%{transform:translateY(-5px) rotate(3deg)} }
-@keyframes av-l-squint { 0%,100%{transform:translateY(3px)} 32%,75%{transform:translateY(6px)} }
-@keyframes av-l-open { 28%{transform:translateY(-11px)} 60%{transform:translateY(-7px)} to{transform:translateY(-9px)} }
-@keyframes av-l-proud { 20%,74%{transform:translateY(-5px) rotate(-3deg)} }
-@keyframes av-l-salute { 0%,100%{opacity:0; transform:translate(94px,91px)} 19%,72%{opacity:1; transform:translate(99px,45px) rotate(-44deg)} }
-@keyframes av-l-rattle { 25%{transform:rotate(-7deg)} 75%{transform:rotate(7deg)} }
-@keyframes av-l-shut { 66%{transform:scaleY(1.45)} 81%{transform:scaleY(1.32)} to{transform:scaleY(1.4)} }
+.av.st-needs .kind-knight .l-visor { animation:av-l-open calc(.36s * var(--pace)) ease-out forwards; }
+.av.st-done .kind-knight .head { animation:av-l-salute calc(.94s * var(--pace)) ease-in-out; }
+.av.st-error .kind-knight .l-visor { animation:av-l-rattle calc(.55s * var(--pace)) ease-out; }
+.av.st-sleeping .kind-knight .l-visor { animation:av-l-shut calc(.9s * var(--pace)) ease-in forwards; }
+@keyframes av-l-consider { 34%,60%{transform:scaleY(.91)} }
+@keyframes av-l-squint { 0%,100%{transform:scaleY(1.04)} 46%,75%{transform:scaleY(1.1)} }
+@keyframes av-l-open { to{transform:scaleY(.8)} }
+@keyframes av-l-salute { 26%,47%{transform:translateY(4px) scaleY(.94)} 72%{transform:translateY(-2px)} }
+@keyframes av-l-rattle { 21%,60%{transform:rotate(-3deg) scaleY(1.09)} 37%,72%{transform:rotate(2deg)} }
+@keyframes av-l-shut { to{transform:scaleY(1.26)} }
 
-/* Forge. The five rock plates break away from the warm central stone. */
-.av .kind-golem { --face:#ffdd76; }
+/* Forge. Separate the plates under pressure; the core stays in place. */
 .av .kind-golem .l-slab { transform-box:fill-box; transform-origin:center; }
-.av .kind-golem .l-west { --fly:translate(-8px,4px) rotate(8deg); }
-.av .kind-golem .l-east { --fly:translate(8px,-5px) rotate(-8deg); }
-.av .kind-golem .l-chin { --fly:translate(2px,11px) rotate(-5deg); }
-.av .kind-golem .l-brow { --fly:translate(-9px,-10px) rotate(-8deg); }
-.av .kind-golem .l-crown { --fly:translate(9px,-10px) rotate(10deg); }
+.av .kind-golem .l-west { --fly:translate(-5px,4px) rotate(4deg); }
+.av .kind-golem .l-east { --fly:translate(4px,-4px) rotate(-5deg); }
+.av .kind-golem .l-chin { --fly:translate(1px,8px) rotate(-4deg); }
+.av .kind-golem .l-brow { --fly:translate(-8px,-7px) rotate(-6deg); }
+.av .kind-golem .l-crown { --fly:translate(8px,-8px) rotate(8deg); }
 .av.st-idle .kind-golem .head { animation:av-l-tread var(--loop) ease-in-out infinite; }
 .av.st-idle .kind-golem .l-slab { animation:av-l-scatter var(--loop) ease-in-out infinite; }
 .av.st-idle .trick-scatter + .performance .l-shards { transform-origin:60px 60px; animation:av-l-shards var(--loop) ease-out infinite; }
 @keyframes av-l-tread {
   0%,14%,36%,41%,47%,51%,79%,100% { transform:none; }
-  7%,64%,93% { transform:translateY(-3px) rotate(-3deg); }
-  22%,73% { transform:translateY(3px) rotate(4deg); }
-  38%,48% { transform:translateY(5px); }
-  49% { transform:translateY(-2px); }
+  7%,64%,93% { transform:translateY(-2px) rotate(-1deg); }
+  22%,73% { transform:translateY(2px) rotate(1deg); }
+  38%,48% { transform:translateY(3px); }
 }
-@keyframes av-l-scatter { 0%,38%,48%,100%{transform:none} 40%,46%{transform:var(--fly)} 43%{transform:var(--fly) translateY(3px)} }
-@keyframes av-l-shards { 0%,38%,48%,100%{transform:scale(.6); opacity:0} 40%{transform:rotate(-4deg);opacity:1} 46%{transform:rotate(5deg);opacity:1} }
-
-.av.st-thinking .kind-golem .l-brow { animation:av-l-brow calc(2.8s * var(--pace)) ease-in-out infinite; }
-.av.st-working .kind-golem .l-lava { animation:av-l-heat calc(1.8s * var(--pace)) ease-in-out infinite; }
-.av.st-needs .kind-golem :is(.l-brow,.l-crown) { animation:av-l-alert calc(.65s * var(--pace)) ease-out forwards; }
-.av.st-done .kind-golem .l-slab { animation:av-l-erupt calc(.7s * var(--pace)) ease-out; }
+@keyframes av-l-scatter { 0%,38%,48%,100%{transform:none} 41%,47%{transform:var(--fly)} 44%{transform:var(--fly) translateY(2px)} }
+@keyframes av-l-shards { 0%,38%,48%,100%{transform:scale(.73);opacity:0} 41%{transform:rotate(-5deg);opacity:1} 47%{transform:rotate(4deg);opacity:1} }
+.av.st-thinking .kind-golem .l-brow { animation:av-l-brow calc(3.6s * var(--pace)) ease-in-out infinite; }
+.av.st-working .kind-golem .l-lava { animation:av-l-heat calc(2.3s * var(--pace)) ease-in-out infinite; }
+.av.st-needs .kind-golem :is(.l-brow,.l-crown) { animation:av-l-alert calc(.52s * var(--pace)) ease-out forwards; }
+.av.st-done .kind-golem .l-slab { animation:av-l-erupt calc(.8s * var(--pace)) ease-out; }
 .av.st-error .kind-golem :is(.l-west,.l-east) { animation:av-l-crumble calc(.9s * var(--pace)) ease-in-out; }
-.av.st-sleeping .kind-golem .l-lava { animation:av-l-coals calc(4s * var(--pace)) ease-in-out infinite; }
-@keyframes av-l-brow { 30%,62%{transform:translate(-2px,-5px) rotate(-9deg)} }
-@keyframes av-l-heat { 50%{filter:brightness(1.8) drop-shadow(0 0 5px #ff5626)} }
-@keyframes av-l-alert { 34%{transform:translateY(-10px)} 61%{transform:translateY(-4px)} to{transform:translateY(-6px)} }
-@keyframes av-l-erupt { 38%{transform:var(--fly); filter:brightness(1.45)} 78%{transform:none} 90%{transform:translateY(-2px)} }
-@keyframes av-l-crumble { 22%{transform:translateY(13px) rotate(7deg)} 39%{transform:translateY(7px)} 54%{transform:translateY(10px) rotate(-7deg)} }
-@keyframes av-l-coals { 0%,100%{opacity:.24} 50%{opacity:.75} }
+.av.st-sleeping .kind-golem .l-lava { animation:av-l-coals calc(5s * var(--pace)) ease-in-out infinite; }
+@keyframes av-l-brow { 30%,62%{transform:translate(-1px,-3px) rotate(-5deg)} }
+@keyframes av-l-heat { 50%{filter:brightness(1.85) drop-shadow(0 0 2px var(--trim))} }
+@keyframes av-l-alert { to{transform:translateY(-5px)} }
+@keyframes av-l-erupt { 28%{transform:var(--fly);filter:brightness(1.32)} 68%{transform:none} }
+@keyframes av-l-crumble { 22%{transform:translateY(8px) rotate(4deg)} 50%{transform:translateY(6px) rotate(-3deg)} }
+@keyframes av-l-coals { 0%,100%{opacity:.16} 50%{opacity:.55} }
