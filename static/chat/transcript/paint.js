@@ -427,6 +427,7 @@ export function createPaint(ctx) {
   // else the suggested replies (app/chat_recaps.py) while the account wants them.
   function currentSuggestions() {
     const last = S.messages[S.messages.length - 1];
+    if (S.dismissedQuestion && last?.id === S.dismissedQuestion) return [];
     const question = currentQuestion();
     if (question) return question.options;
     if (!S.suggestionsEnabled || last?.role !== "assistant") return [];

@@ -5,11 +5,41 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
+import time
 
-from . import (assistant, assistant_actions, assistant_attention, assistant_brain, assistant_management,
-               assistant_media, assistant_tools, chat_schema, code_mode, memory)
+from . import (assistant, assistant_actions, assistant_agents, assistant_attention, assistant_brain,
+               assistant_management, assistant_media, assistant_tools, chat_schema, code_mode, memory)
+from .push import _redact_secrets
 
 logger = logging.getLogger(__name__)
+
+
+def safe_trace(uid, trace):
+    """Redact display fields only. Never rewrite the signed proposal or provider exchange."""
+    from . import secret_guard
+
+    masks = secret_guard.map_for(uid)
+    for key in ("description", "code", "error"):
+        if isinstance(trace.get(key), str):
+            trace[key] = _redact_secrets(secret_guard.mask_text(masks, trace[key]))
+    return trace
+
+
+def _source(name, args, result):
+    if name in ("list_agents", "read_agent", "send_to_agent", "read_chat", "recent_images", "present_images"):
+        chat = str(args.get("chat") or "")[:64]
+        agent = str(args.get("agent") or "")[:80]
+        return f"Chat {chat}" + (f" · agent {agent}" if agent else "")
+    if name == "search_chats" and isinstance(result, dict):
+        return f"{result['scanned']} chats checked · {len(result['matches'])} matches"
+    return {"recall_conversation": "Conversation archive", "recall": "Saved notes", "list_work": "Live activity",
+            "find_chat": "Chat and project names", "machines": "Machine directory", "dismiss_item": "Pending item",
+            "action_status": "Action receipts"}.get(name, "")
+
+
+def _display_result(text):
+    return re.sub(r" \[[A-Za-z0-9_-]{1,64}\](?=[.;,]|$)", "", text)
 
 
 def _signature(schema):
@@ -30,10 +60,13 @@ def operations(settings, mode):
         ops["search_chats"] = ("{hours?:1..8760, query?:string, project?:id, offset?:integer} "
                                "open chats updated in last hours (default 72), optional message keywords; "
                                "returns {matches,scanned,limited,next_offset}")
+        ops.update(list_agents=assistant_agents.HELP["list_agents"], read_agent=assistant_agents.HELP["read_agent"])
         ops.update(recent_images="{chat:string, limit?:1..5}", present_images="{chat:string, ids:string[]}")
     if assistant_brain.reaches(settings["level"], "see"):
         ops["machines"] = "{}"
     if "send_to_chat" in ops:
+        ops["send_to_agent"] = assistant_agents.HELP["send_to_agent"]
+        ops["dismiss_item"] = "{ack:string} acknowledge a board dismiss key; never sends or stops work"
         ops["action_status"] = "{id:string} (proposal id; never confirms)"
         ops.update({k: v for k, v in assistant_management.HELP.items()
                     if k not in ("create_project", "set_machine_enabled")
@@ -92,6 +125,8 @@ class Batch:
         self.thread_id = thread_id
         self.session = session
         self.pending = None
+        self.staged = None
+        self.debug = []
         self.errors = []
         self.pictures = []
         self.cards = {"images": [], "receipts": [], "proposals": []}
@@ -99,6 +134,9 @@ class Batch:
     async def call(self, helper, request):
         name = request.get("name")
         args = request.get("args")
+        start = time.monotonic()
+        entry = {"operation": "workspace", "status": "error"}
+        self.debug.append(entry)
         hint = 'Use await workspace("operation", {...}) with an operation in the current schema.'
         try:
             if helper != "workspace" or not isinstance(name, str) or not isinstance(args, dict):
@@ -108,6 +146,7 @@ class Batch:
             ops = operations(settings, self.session.get("memory"))
             if name not in ops:
                 raise assistant_actions.ActionError("operation unavailable at current reach")
+            entry["operation"] = name
             hint = f"{name} {ops[name]}"
             if name in assistant_management.FIELDS:
                 fields = assistant_management.FIELDS[name]
@@ -118,6 +157,13 @@ class Batch:
                         raise ValueError(f"missing required field: {key}")
             _validate(name, args)
             result = await self.dispatch(name, args, settings)
+            if isinstance(result, dict) and result.get("staged") == name:
+                self.staged = entry
+                entry["status"] = "staged"
+            else:
+                entry["status"] = "done"
+            if source := _source(name, args, result):
+                entry["source"] = _redact_secrets(source)
             return json.dumps(result), {"status": "done"}
         except assistant_actions.ActionError as exc:
             issue = error(name, "refused", str(exc), "Check the target and your reach. Do not retry unchanged.")
@@ -126,11 +172,20 @@ class Batch:
         except Exception:
             logger.exception("Assistant workspace operation failed")
             issue = error(name, "unavailable", "Workspace request failed.", "Check current state before retrying.")
+        finally:
+            entry["ms"] = round((time.monotonic() - start) * 1000)
+        entry["detail"] = issue["kind"]
         self.errors.append(issue)
         return json.dumps(issue), {"status": "error", "kind": issue["kind"]}
 
     async def dispatch(self, name, args, settings):
+        if name == "send_to_agent" and set(args) != {"chat", "agent", "text"}:
+            raise ValueError("send_to_agent requires chat, agent and text")
+        if name == "dismiss_item" and (set(args) != {"ack"} or not isinstance(args["ack"], str)):
+            raise ValueError("use the exact dismiss key from list_work as ack")
         if name in assistant_actions.ACTIONS or name in ("remember", "forget"):
+            if self.session.get("dismiss_only") and name != "dismiss_item":
+                raise assistant_actions.ActionError("Dismissal is not a reply. Use dismiss_item only, never send or start work.")
             if self.pending:
                 raise ValueError("one change per snippet; this batch will not apply any changes")
             self.pending = (name, args)
@@ -144,11 +199,13 @@ class Batch:
             if args:
                 raise ValueError("machines accepts no arguments")
             return await asyncio.to_thread(assistant_management.machines, self.uid, settings)
-        if name in ("search_chats", "recent_images", "present_images"):
+        if name in ("list_agents", "read_agent", "search_chats", "recent_images", "present_images"):
             self.session["assistant_tainted"] = True
             await asyncio.to_thread(assistant_tools._persist_taint, self.session.get("run_id"))
-            if name == "search_chats":
-                return await asyncio.to_thread(assistant_attention.search_chats, self.uid, settings, args)
+            if name in ("list_agents", "read_agent", "search_chats"):
+                read = {"list_agents": assistant_agents.list_agents, "read_agent": assistant_agents.read_agent,
+                        "search_chats": assistant_attention.search_chats}[name]
+                return await asyncio.to_thread(read, self.uid, settings, args)
             chat = args.get("chat")
             if name == "recent_images":
                 limit = args.get("limit", 5)
@@ -194,6 +251,8 @@ class Batch:
             if (name == "answer_ask" or checked["level"] != "act" or self.session.get("unattended")
                     or self.session.get("assistant_tainted")):
                 proposal = assistant_actions.propose(self.uid, name, checked)
+                if name in ("send_to_chat", "start_chat", "create_project", "send_to_agent"):
+                    proposal["label"] = checked["summary"].split(": “", 1)[0].split(" and start a chat with this objective:", 1)[0]
                 self.cards["proposals"].append(proposal)
                 if len(json.dumps(self.cards, ensure_ascii=False)) > chat_schema.TOOL_OUTPUT_MAX:
                     self.cards["proposals"].clear()
@@ -204,7 +263,7 @@ class Batch:
             key = json.dumps([run, name, args], sort_keys=True).encode()
             ident = hashlib.sha256(key).hexdigest()[:32] if run else ""
             result = await assistant_actions.execute(self.uid, name, checked["args"], proposal_id=ident)
-        self.cards["receipts"].append(result)
+        self.cards["receipts"].append(_display_result(result))
         return {"state": "executed", "result": result}
 
 
@@ -224,8 +283,10 @@ async def run(arguments, *, user_id, thread_id, session, stats):
         batch.errors.append(error("run_code", trace.get("kind", "code_error"), text[:1200],
                                   "Fresh JavaScript. Use only await workspace(name, args). No change was applied."))
     if batch.pending and not batch.errors:
+        started = time.monotonic()
         try:
             outcome = await batch.commit()
+            batch.staged["status"] = outcome["state"]
             session.setdefault("workspace_results", []).append(outcome)
             text = "Server outcome: " + json.dumps(outcome) + "\n" + text
         except ValueError as exc:
@@ -234,11 +295,21 @@ async def run(arguments, *, user_id, thread_id, session, stats):
             logger.exception("Assistant workspace change failed")
             batch.errors.append(error(batch.pending[0], "unknown_outcome", "Could not verify the result.",
                                       "Check current state. Never repeat a change blindly."))
+        finally:
+            batch.staged["ms"] += round((time.monotonic() - started) * 1000)
     if batch.errors:
+        if batch.staged:
+            batch.staged.update(status="error", detail=batch.errors[0]["kind"])
         unknown = any(e["kind"] == "unknown_outcome" for e in batch.errors)
         text = json.dumps({"ok": False, "errors": batch.errors, "staged_changes_applied": None if unknown else False})
         trace.update(status="error", kind=batch.errors[0]["kind"], error=text[:1000])
         batch.cards["images"].clear()
-    trace["output"] = json.dumps(batch.cards, ensure_ascii=False)
+    # Keep a small, server-authored call log, not the text returned by reads.
+    batch.cards["debug"] = batch.debug
+    output = json.dumps(batch.cards, ensure_ascii=False)
+    if len(output) > chat_schema.TOOL_OUTPUT_MAX:
+        batch.cards.pop("debug")
+        output = json.dumps(batch.cards, ensure_ascii=False)
+    trace["output"] = output
     trace["workspace_images"] = batch.pictures
     return text, trace

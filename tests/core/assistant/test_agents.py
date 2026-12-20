@@ -36,7 +36,8 @@ def store(monkeypatch):
             rows = [row for row in state.rows if row["id"] == value]
         return SimpleNamespace(fetchall=lambda: rows)
 
-    def queue(run_id, text, *, from_user=False):
+    def queue(run_id, text, *, from_user=False, expected=None):
+        assert expected == (7, 123, "parent-run", "root-run", None)
         state.queued.append((run_id, text, from_user))
         return state.accepted
 

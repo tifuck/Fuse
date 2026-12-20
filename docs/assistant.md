@@ -177,11 +177,13 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     is the run's error (secrets redacted), else "Failed" or "Interrupted".
   - Acknowledgement (table `attention_acks`): every needs item has an
     `ack`, `<kind>:<what it is about>` (`failed:<run id>`,
-    `schedule:<public id>@<fire time>`, `question:<thread>@<asked at>`, …),
+    `schedule:<public id>@<fire time>`, `question:<thread>@<message id>`, …),
     so a new failure, fire or question is a new item. Later hides one item
-    for 2 hours on every device; Dismiss hides a failure or follow-up
-    for good. Opening a page or a chat never acknowledges anything; the
-    user acts on the one item. A question's Dismiss deletes the question.
+    for 2 hours on every device. Dismiss acknowledges a specific question,
+    follow-up or failure without editing the transcript or starting work.
+    It clears the matching unread badge and usage-limit notice; dismissing
+    that notice clears the matching failure too. Only the pending question
+    record is deleted, not the message. A new turn can raise a new alert.
   Ordered: asks, failures (runs, schedules), questions (chats' closing
   questions, see Questions), follow-ups, unread, the rest; newest first within each. Each list capped (50).
 - Routes (`app/web/assistant.py`, CSRF like the rest; JSON routes answer
@@ -197,9 +199,9 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
     over settled rows; DELETE clears the conversation after confirmation and
     refuses active turns. Saved personal notes are separate.
   - `POST /assistant/acks` `{ack, later?, undo?}` hides one board item
-    (`later: true` for 2 hours; else a failure or follow-up for good) or shows it again
-    (`undo: true`); 422 for an ack that is no board item's or a permanent
-    dismiss of anything but a failure or follow-up. The board updates.
+    (`later: true` for 2 hours, `undo: true` to restore a snooze).
+    Questions, follow-ups, failed runs and schedules, and the assistant's
+    own errors and questions can be acknowledged. Permission requests cannot.
   - `POST /assistant/questions/{public_id}/dismiss` drops that chat's open
     question (404 when it has none) without a turn; the board updates.
   - `GET /start` (the web app manifest's `start_url`) redirects (303) a
@@ -311,7 +313,8 @@ The assistant is a relay and a steward, not a second user.
   destructive), important (default: the list above), everything.
 - It batches: one short message with several items beats several pings.
 - Each question to the user is one or two sentences with the options as
-  one-tap answers, then it relays the answer back to the chat verbatim.
+  one-tap answers. Relay an actual answer only when requested. Dismissing
+  is never a reply, a request to stop work or a new saved preference.
 - It never invents the user's intent, never widens access, never
   approves its own suggestions.
 
@@ -320,14 +323,15 @@ The assistant is a relay and a steward, not a second user.
 - **Question card.** Tool `ask_user` `{question (<= 200 chars), options (2-4 strings, <= 40 chars each), chat?}`
   (`chat`: a chat's public id). It returns at once with a short ack and stays
   a normal tool call in the assistant thread's transcript; its trace's
-  `output` holds `{"question","options","chat"}` as JSON. The page draws the
+  `output` holds `{question, options, chat, source_ack?}` as JSON. A mirrored
+  decision uses the exact original question key. The page draws the
   last unanswered `ask_user` as a card; a tap sends the option text as an
   ordinary user message to the assistant thread.
 - **Confirm card.** The server supplies the run_code trace's JSON output
-  {proposals, images, receipts}. JS return values and arbitrary chat markdown
+  {proposals, images, receipts, debug?}. JS return values and arbitrary chat markdown
   cannot create cards. Each signed proposal contains {id, action, summary,
-  args, exp, sig}. The UI displays the normalized action fields including the
-  entire handoff before confirmation. Signatures use HMAC-SHA256
+  args, exp, sig} and may have a display label. The UI shows the human target
+  and entire handoff before confirmation, not raw routing IDs or signatures. Signatures use HMAC-SHA256
   (`sha256("fuse.assistant-proposal.v1\0" + secret)`), over the
   `id`, the `action`, the canonical `args` JSON (sorted keys), the user
   id and `exp`, joined by newlines. `exp` (Unix seconds) is 7 days after the
@@ -343,7 +347,9 @@ The assistant is a relay and a steward, not a second user.
   (`chat_commands`, `assistant-action:<id>`): a replay answers
   `{"ok": false, "error": "already done"}`. Dismissal competes for the
   same receipt. GET /assistant/receipts reads settled results, POST dismisses
-  a signed proposal. Failures after partial delivery use downstream command IDs.
+  a signed proposal. A decline leaves a short inline receipt, never a new
+  message or model call. The next assistant turn gets recent decisions as
+  data in the dynamic prompt tail. Failures after partial delivery use downstream command IDs.
 - **Board events.** A coalesced assistant.board {invalidated:true}, not a
   full snapshot. Active chat tabs refresh badges, the assistant refreshes
   activity, and hidden tabs defer reads. No model call.
@@ -388,6 +394,14 @@ The assistant is a relay and a steward, not a second user.
   implementations. Use recent_images for up to five saved images and
   present_images for the selected ids. GET /assistant/media/{chat}/{id}
   checks current ownership and project read reach again. No host reads.
+- `dismiss_item` takes an exact `ack` from a pending item. It needs Suggest
+  (review) or Act; rechecks prevent acting on a replaced question. Cleared
+  revisions are excluded from automatic follow-ups, search and recap briefs.
+- `list_agents` returns up to 40 descendants with status and parent links.
+  `read_agent` returns the selected agent's bounded visible assignment,
+  recent activity and final report, not reasoning or raw tool output. Both
+  require Read and trigger review. `send_to_agent` requires Suggest or Act,
+  uses the live follow-up queue, rechecks generation and never restarts a child.
 - send_to_chat, start_chat, stop_run and resume_run can act within reach.
   Transcript and media reads trigger confirmation for the rest of the turn.
   answer_ask requires opt-in and confirmation. Management always requires
@@ -439,6 +453,13 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 - Optional onboarding offers a companion, name and preferences. Settings
   include model, reach with per-project overrides, notifications, quiet hours,
   feature switches and clearing the conversation.
+- Settings > Features > Debug shows expandable call details with code,
+  operation status, timings, errors and sources. This switch is local to the
+  page and starts off; it never requests extra transcripts. Keep the server
+  log bounded and separate from tool results, credentials and reasoning.
+- Saved personal notes require both account memory and assistant memory.
+  The assistant receives the memory index and usage guidance only when enabled;
+  conversation history and explicit acknowledgement receipts are separate.
 - Configured dictation shares the chat recorder. Mobile uses a full-screen
   reactive orb and scrolling transcript; desktop uses a live voice bar.
   Review leaves an editable draft. No extra model call cleans the text.

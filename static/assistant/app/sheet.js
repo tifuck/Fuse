@@ -181,7 +181,6 @@ export function openSheet(ctx, start = "root") {
         row("features", "Features", on.length ? on.join(", ") : "All off") +
         row("start", "Open Fuse on", label(openOn(p().name), s.open_on || "assistant")) +
         "</nav>" +
-        toggle("debug", "Debug", "Show call details in this tab only.", ctx.debug()) +
         '<button type="button" class="as-btn is-soft is-wide" data-setup>Run setup again</button>' +
         '<button type="button" class="as-btn is-ghost is-wide" data-clear>Clear conversation history</button>';
     },
@@ -189,7 +188,8 @@ export function openSheet(ctx, start = "root") {
     model: () => '<p class="as-lede">The model ' + esc(p().name) + " thinks and writes its brief with.</p>" + modelField(ctx.models, ctx.model()),
     reach: () => '<p class="as-lede">What ' + esc(p().name) + " may do outside its own thread.</p>" + levelField(p().settings.level) + projectFields(ctx.projects, p().settings.projects),
     involve: () => '<p class="as-lede">When ' + esc(p().name) + " brings things to you.</p>" + involvementField(p().settings.involvement) + quietField(p().settings.quiet),
-    features: () => featuresField(p().settings.features),
+    features: () => featuresField(p().settings.features) +
+      toggle("debug", "Debug", "Show code, sources and errors in this tab until reload.", ctx.debug()),
     start: () => '<p class="as-lede">Where the Fuse app opens when you launch it.</p>' + openOnField(p().name, p().settings.open_on || "assistant"),
   };
   const TITLES = { root: "Settings", look: "Name and look", model: "Model", reach: "Reach", involve: "Involvement", features: "Features", start: "Open Fuse on" };

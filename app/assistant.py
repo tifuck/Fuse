@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta, timezone
 
 from . import assistant_attention, assistant_avatar, chat_questions, chat_threads, chat_tx, cron, db
 from .push import _redact_secrets
@@ -39,7 +38,6 @@ _RANK = {"ask": 0, "failed": 1, "schedule": 1, "question": 2, "followup": 3, "un
 # hides a failure or follow-up for good. Both are rows of attention_acks.
 ACK_MAX = 255
 LATER_S = 2 * 3600
-DISMISSABLE = ("failed", "schedule", "followup")
 # shortcut: no event fires when a Later ends; the item returns with the next
 # board change or page load. Add a timer if that proves too late.
 
@@ -350,7 +348,7 @@ def _snapshot(uid: int, *, passive: bool) -> dict:
             f"""SELECT public_id, thread_id, last_status, last_fire_at, updated_at{schedule_fields} FROM chat_schedules
                 WHERE user_id=? AND enabled=1 AND last_status IN ('failed','vault_locked')""", (uid,)).fetchall()
         notes = [] if passive else conn.execute(
-            """SELECT id, title, body, thread_id, updated_at FROM user_notices
+            """SELECT id, title, body, thread_id, updated_at, notice_key, data FROM user_notices
                WHERE user_id=? AND dismissed_at IS NULL""", (uid,)).fetchall()
         unread = conn.execute(
             f"""SELECT id, updated_at FROM chat_threads t WHERE user_id=? AND archived=0 AND unread=1
@@ -364,13 +362,17 @@ def _snapshot(uid: int, *, passive: bool) -> dict:
         questions = chat_questions.open_rows(conn, uid)
         acked = {r["ack"] for r in conn.execute(
             "SELECT ack FROM attention_acks WHERE user_id=? AND (until IS NULL OR until>?)", (uid, now)).fetchall()}
-        # A chat that ends on a question waits on the user; it is not just finished.
+        # A provider limit can raise both a failed run and a notification. Show it once.
+        failure_ids = {r["id"] for r in failed}
+        notes = [n for n in notes if not (n["notice_key"] == f"usage-limit:{n['thread_id']}"
+                 and any(rid in failure_ids or f"failed:{rid}" in acked
+                         for rid in json.loads(n["data"] or "{}").get("items", [])[-1:]))]
         asked = {int(r["thread_id"]) for r in questions}
         busy = {int(r["thread_id"]) for rows in (asks, failed, held, schedules, runs, jobs, questions) for r in rows
                 if r["thread_id"] is not None}
         followups = [] if passive else assistant_attention.followups(conn, uid, view["settings"], busy)
         following = {r["thread_id"] for r in followups}
-        waiting = asked | following
+        waiting = asked | following | {r["thread_id"] for r in failed}
         unread = [r for r in unread if int(r["id"]) not in waiting]
         ids = sorted(busy | following | {r["id"] for r in unread} | {r["thread_id"] for r in notes if r["thread_id"] is not None})
         fields = "" if passive else ", t.title, t.project_id, p.name AS project_name"
@@ -414,7 +416,7 @@ def _snapshot(uid: int, *, passive: bool) -> dict:
                r["last_fire_at"] or r["updated_at"], ["dismiss", "open"], r["public_id"], needs_thread=False,
                ack=f"schedule:{r['public_id']}@{r['last_fire_at'] or r['updated_at']}") for r in schedules),
         *(_question(item("question", r["thread_id"], "", r["question"], r["created_at"], ["dismiss", "open"],
-                         ack=f"question:{r['thread_id']}@{r['created_at']}"), r)
+                         ack=f"question:{r['thread_id']}@{r['message_id']}"), r)
           for r in questions),
         *(item("followup", r["thread_id"], "", r["detail"], r["at"], ["open", "later", "dismiss"],
                ack=f"followup:{r['thread_id']}@{r['at']}") for r in followups),
@@ -458,21 +460,15 @@ def _snapshot(uid: int, *, passive: bool) -> dict:
 
 
 def acknowledge(user_id, ack, *, later=False, undo=False) -> None:
-    """POST /assistant/acks: hide one board item (Later: for LATER_S; else, a
-    failure or follow-up, for good), or show it again (undo)."""
-    uid = int(user_id)
-    kind = ack.split(":", 1)[0] if isinstance(ack, str) and ":" in ack else ""
-    if kind not in _RANK or len(ack) > ACK_MAX:
+    """Acknowledge a decision without replying to the chat or changing its transcript."""
+    from . import assistant_decisions
+
+    kind = ack.partition(":")[0] if isinstance(ack, str) and ":" in ack else ""
+    if (kind not in _RANK and kind not in assistant_decisions.OWN) or len(ack) > ACK_MAX or not ack.partition(":")[2]:
         raise AssistantError("ack is not a board item")
-    if not (later or undo) and kind not in DISMISSABLE:
-        raise AssistantError("only failures and follow-ups can be dismissed")
-    now = db.now()
-    with db.tx() as conn:
-        conn.execute("DELETE FROM attention_acks WHERE user_id=? AND (ack=? OR until<?)", (uid, ack, now))
-        if not undo:
-            until = (datetime.now(timezone.utc) + timedelta(seconds=LATER_S)).strftime("%Y-%m-%dT%H:%M:%SZ") if later else None
-            conn.execute("INSERT INTO attention_acks(user_id,ack,until,created_at) VALUES(?,?,?,?)", (uid, ack, until, now))
-    chat_tx._board_changed(uid)
+    if not (later or undo) and kind not in assistant_decisions.DISMISSABLE:
+        raise AssistantError("only questions, failures and follow-ups can be dismissed")
+    assistant_decisions.acknowledge(int(user_id), ack, later=later, undo=undo)
 
 
 def _question(item, row):

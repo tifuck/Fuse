@@ -134,17 +134,19 @@ def check_send(uid, settings, args) -> dict:
     quote = assistant_actions._quote
     name = quote(row["description"]) or "subagent"
     return {"args": out, "level": level,
+            "expected": (uid, chat["id"], row["parent_run_id"], row["root_run_id"], row["generation"]),
             "summary": f"Send to subagent “{name}” in “{quote(chat['title'])}”: “{quote(text)}”"}
 
 
 def _deliver(uid, args):
     profile = assistant.profile(uid)
-    if check_send(uid, profile["settings"], args)["args"] != args:
+    checked = check_send(uid, profile["settings"], args)
+    if checked["args"] != args:
         raise ActionError("the subagent changed; ask again")
     body = assistant_actions.origin_line(profile["name"]) + "\n" + args["text"]
     # message_child can restart a finished child. Only use the live queue,
     # without the flag that claims the user typed this message personally.
-    if not chat_children.queue_followup(args["agent"], body):
+    if not chat_children.queue_followup(args["agent"], body, expected=checked["expected"]):
         raise ActionError("the subagent stopped or its follow-up queue is full")
     return "Queued the message for the subagent."
 

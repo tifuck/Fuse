@@ -57,8 +57,7 @@ export function createAssistantEntry({ net, ui, state }) {
     if (!item) return;
     btn.hidden = true;
     try {
-      if (item.kind === "question") await net.api("/assistant/questions/" + encodeURIComponent(item.public_id) + "/dismiss", { method: "POST" });
-      else await net.api("/assistant/acks", { method: "POST", body: JSON.stringify({ ack: item.ack }) });
+      await net.api("/assistant/acks", { method: "POST", body: JSON.stringify({ ack: item.ack }) });
       if (board && Array.isArray(board.needs)) {
         board = { ...board, needs: board.needs.filter((i) => !sameNeed(i, item)) };
       }

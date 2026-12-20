@@ -273,7 +273,9 @@ export function askOf(trace) {
     ? src.options.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim().slice(0, 40)).slice(0, 4)
     : [];
   const chat = typeof src.chat === "string" && CHAT_ID.test(src.chat) ? src.chat : null;
-  return { id: String(trace.id || ""), question: src.question.trim().slice(0, 200), options, chat };
+  const source = parseJson(trace.output)?.source_ack;
+  const sourceAck = chat && typeof source === "string" && source.startsWith("question:") ? source : null;
+  return { id: String(trace.id || ""), question: src.question.trim().slice(0, 200), options, chat, ...(sourceAck ? { sourceAck } : {}) };
 }
 
 // A tool result that is a proposal: {id, action, summary, args, sig}, or null.
@@ -373,7 +375,7 @@ export function pendingQuestion(messages, settled) {
     const tools = m.tools || [];
     for (let j = tools.length - 1; j >= 0; j -= 1) {
       const ask = askOf(tools[j]);
-      if (ask) return settled?.["assistant-question:" + m.id]?.state === "dismissed" ? null : { ...ask, messageId: m.id };
+      if (ask) return settled?.[ask.sourceAck || "assistant-question:" + m.id]?.state === "dismissed" ? null : { ...ask, messageId: m.id };
     }
   }
   return null;
@@ -393,7 +395,7 @@ export function openProposals(messages, settled) {
 }
 
 export function questionItem(q, messageId) {
-  return { kind: "question", ref: messageId, ack: "assistant-question:" + messageId, public_id: q.chat, title: q.question, question: q, own: true };
+  return { kind: "question", ref: messageId, ack: q.sourceAck || "assistant-question:" + messageId, public_id: q.chat, title: q.question, question: q, own: true };
 }
 
 export function errorItem(msg) {

@@ -102,7 +102,8 @@ function hidden(key) {
 
 function lists() {
   const own = app.settled ? S.threadNeeds(messages(), app.settled) : [];
-  const needs = [...own, ...S.visibleNeeds(app.model.board.needs, app.settled)]
+  const sourceAcks = new Set(own.map((i) => i.ack).filter(Boolean));
+  const needs = [...own, ...S.visibleNeeds(app.model.board.needs, app.settled).filter((i) => !sourceAcks.has(i.ack))]
     .filter((i) => !hidden(S.itemKey(i)));
   const moving = (app.model.board.moving || []).filter((i) => !hidden(S.itemKey(i)));
   return { needs, moving };
@@ -468,7 +469,10 @@ async function handleEvents(events) {
     if ((event.type === "assistant.updated" && p.profile) || (event.type === "assistant.board" && p.board)) boardEpoch += 1;
     if ((event.type === "assistant.board" && p.invalidated) || event.type === "assistant.dismissed") {
       boardEpoch += 1;
-      clearBrief();
+      if (event.type === "assistant.dismissed") {
+        clearBrief();
+        if (p.ack) app.settled = { ...app.settled, [p.ack]: { state: "dismissed" } };
+      }
       refresh = true;
     } else if (event.type === "assistant.updated") scheduleBoard(250);
     const out = S.reduce(app.model, event);
@@ -482,10 +486,7 @@ async function handleEvents(events) {
       } else if (fx.startsWith("flash:")) flash(fx.slice(6));
     }
   }
-  if (refresh) {
-    scheduleBoard(250);
-    loadReceipts();
-  }
+  if (refresh) scheduleBoard(250);
   paint();
 }
 
@@ -723,7 +724,11 @@ async function resolveProposal(p, confirm) {
   try {
     const res = await api(confirm ? "/assistant/actions" : "/assistant/receipts", { method: "POST", body: { proposal: p } });
     if (res?.ok === false && res.error !== "already done") throw new Error(res.error || "That did not work.");
-    const done = confirm || res?.error === "already done";
+    if (res?.error === "already done") {
+      settle("failed", "Already handled. Refreshing the result…");
+      return loadReceipts();
+    }
+    const done = confirm;
     if (!done || p.action === "dismiss_item") clearBrief();
     settle(done ? "done" : "dismissed", res?.result_text || (done ? "Done" : "Dismissed"));
     buzz(14);

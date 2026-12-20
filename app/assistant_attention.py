@@ -178,8 +178,10 @@ def search_chats(uid, settings, args):
                 FROM chat_threads t LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
                 LEFT JOIN chat_questions q ON q.thread_id=t.id AND q.user_id=t.user_id AND q.created_at>=?
                 LEFT JOIN attention_acks a ON a.user_id=t.user_id AND (a.until IS NULL OR a.until>?)
-                    AND a.ack=COALESCE(CONCAT('question:', t.id, '@', q.created_at), CONCAT('followup:', t.id, '@', t.updated_at))
-                WHERE {' AND '.join(where)} ORDER BY t.updated_at DESC,t.id DESC LIMIT ? OFFSET ?""",
+                    AND a.ack=COALESCE(CONCAT('question:', t.id, '@', q.message_id), CONCAT('followup:', t.id, '@', t.updated_at))
+                WHERE {' AND '.join(where)} AND NOT EXISTS (
+                    SELECT 1 FROM attention_acks d WHERE d.user_id=t.user_id AND d.ack=CONCAT('resolved:',t.id,'@',t.revision))
+                ORDER BY t.updated_at DESC,t.id DESC LIMIT ? OFFSET ?""",
             ((datetime.now(timezone.utc) - timedelta(days=chat_questions.STALE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
              db.now(), *params, _SEARCH_PAGE + 1, offset)).fetchall()
         rows = page[:_SEARCH_PAGE]
