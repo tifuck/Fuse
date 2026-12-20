@@ -11,7 +11,7 @@ const ACTIONS = {
   peck: 'Find a snack', ball: 'Bounce a ball', firefly: 'Follow a spark',
 };
 const STATES_TEXT = ['Idle', 'Thinking', 'Working', 'Needs you', 'Celebrating', 'Error', 'Sleeping'];
-const shapes = ['ghost', 'cat', 'skull', 'robot', 'wolf', 'axolotl', 'android', 'fox'];
+const shapes = ['ghost', 'cat', 'skull', 'robot', 'wolf', 'void', 'android', 'fox'];
 const others = selectableAnimals(catalog).filter(id => !shapes.includes(id));
 const dice = `<button type="button" data-remix title="Surprise me" aria-label="Surprise me">${ICONS.dice}</button>`;
 const list = (options) => options.map(o => `<option value="${o.id}">${o.label}</option>`).join('');

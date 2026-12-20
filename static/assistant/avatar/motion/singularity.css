@@ -1,0 +1,89 @@
+/* Three independent clocks: matter at the horizon, distant stars and the
+   standing wave inside. No turbulence filters or frame-by-frame script. */
+.av :is(.kind-void,.trick-collapse + .performance) {
+  --arc:color-mix(in srgb,var(--body) 82%,#5024db);
+  --cold:color-mix(in srgb,var(--trim) 80%,#cfc0ff);
+}
+.av .kind-void .silhouette { fill:var(--cold); stroke:#fff; stroke-width:1.4; }
+.av .kind-void :is(.silhouette,.v-pool>path) { animation:av-v-horizon calc(14s * var(--pace)) ease-in-out infinite; }
+.av .kind-void :is(.v-inner,.v-depth,.v-dust,.v-lensing,.v-tide,.v-wind,.av-focus),
+.av .trick-collapse + .performance :is(.v-fall,.v-echo),.av .v-flow { transform-origin:60px 60px; }
+.av .v-inner { opacity:.24; animation:av-v-orbit calc(54s * var(--pace)) linear infinite reverse; }
+.av .v-depth path:first-child { animation:av-v-current calc(12.5s * var(--pace)) ease-in-out infinite; }
+@keyframes av-v-current {
+  33% { d:path('M29 61C49 53 61 69 91 53C67 80 48 58 29 61Z'); }
+  68% { d:path('M29 61C57 40 62 71 91 53C61 86 58 45 29 61Z'); }
+}
+.av .v-depth { opacity:.095; animation:av-v-depth calc(16s * var(--pace)) ease-in-out infinite; }
+.av .v-wind { animation:av-v-precess calc(21s * var(--pace)) ease-in-out infinite; }
+.av .v-tide { opacity:.42; animation:av-v-orbit calc(31s * var(--pace)) linear infinite reverse; }
+.av .v-lensing { animation:av-v-orbit calc(23s * var(--pace)) linear infinite; }
+.av .v-lensing path+path { stroke-dasharray:22 7 2 9 39 12 4 28; }
+.av .v-dust { opacity:.74; animation:av-v-orbit calc(73s * var(--pace)) linear infinite; }
+.av .v-glints { animation:av-v-stars calc(7.3s * var(--pace)) ease-in-out infinite; }
+.av .kind-void .av-focus { animation:av-v-orbit calc(43s * var(--pace)) linear infinite; }
+.av .kind-void .gaze { --open:av-v-open; --mid:av-v-mid; --closed:av-v-closed; }
+.av .kind-void .eye>g { animation-timing-function:ease-in-out; animation-duration:calc(var(--blink) * var(--pace)); }
+.av .kind-void .eye+.eye>g { animation-delay:calc(-2.4s * var(--pace)); }
+.av.st-idle:not(.mo-still) .kind-void .gaze { translate:calc(var(--gaze-x,0px) * .38) calc(var(--gaze-y,0px) * .38); }
+.av.st-idle:not(.mo-still) .kind-void .v-pool { translate:calc(var(--gaze-x,0px) * -.23) calc(var(--gaze-y,0px) * -.23); transition:translate .95s ease-out; }
+@keyframes av-v-orbit { to { transform:rotate(360deg); } }
+@keyframes av-v-open { 0%,100% { opacity:1; } 55% { opacity:.12; } }
+@keyframes av-v-mid { 0%,60%,100% { opacity:0; } 30%,78% { opacity:1; } }
+@keyframes av-v-closed { 0%,100% { opacity:0; } 55% { opacity:1; } }
+@keyframes av-v-stars { 0%,100% { opacity:.9; } 44% { opacity:.23; } 71% { opacity:.65; } }
+@keyframes av-v-horizon {
+  25% { d:path('M60 23C80 23 95 41 95 59C95 80 78 95 60 95C39 95 23 81 23 60C23 39 41 23 60 23Z'); }
+  57% { d:path('M60 25C82 25 97 39 97 59C97 79 81 97 60 97C41 97 25 78 25 60C25 39 41 25 60 25Z'); }
+  81% { d:path('M60 24C78 24 96 40 96 59C96 80 77 96 60 96C41 96 23 81 23 60C23 41 38 24 60 24Z'); }
+}
+@keyframes av-v-depth {
+  0%,100% { transform:rotate(-7deg) translateY(-2px); opacity:.10; }
+  43% { transform:rotate(9deg) translateY(2px) scaleY(.82); opacity:.055; }
+  74% { transform:rotate(3deg) translateY(1px); opacity:.105; }
+}
+@keyframes av-v-precess {
+  0%,100% { transform:rotate(4deg); }
+  46% { transform:rotate(-9deg) scaleY(.94); }
+  76% { transform:rotate(-4deg) scaleX(.97); }
+}
+
+/* Bend time: the star winds inward, stalls, and releases a single wave. */
+.av.st-idle .v-fall { stroke-dasharray:43 200; animation:av-v-fall var(--loop) ease-in-out infinite; }
+.av.st-idle .v-echo { animation:av-v-wave var(--loop) ease-out infinite; }
+.av.st-idle .kind-void .v-pool { transform-origin:60px 60px; animation:av-v-dilate var(--loop) ease-in-out infinite; }
+@keyframes av-v-fall {
+  0%,36%,46%,100% { opacity:0; }
+  36% { transform:rotate(-12deg); }
+  39% { opacity:.85; transform:rotate(69deg) scale(.96); }
+  43% { opacity:.9; transform:rotate(98deg) scale(.87); }
+  46% { transform:rotate(240deg) scale(.69); }
+}
+@keyframes av-v-wave {
+  0%,45%,51%,100% { opacity:0; }
+  45% { transform:scale(.91); }
+  46.5% { opacity:.7; }
+  51% { transform:scale(1.45); }
+}
+@keyframes av-v-dilate { 0%,38%,50%,100%{transform:none} 45%{transform:scale(1.055)} 47%{transform:scale(.986)} }
+
+.av.st-thinking .kind-void .v-lensing { animation-duration:calc(9s * var(--pace)); }
+.av.st-thinking .kind-void .v-depth { animation-duration:calc(8s * var(--pace)); }
+.av.st-thinking .kind-void .gaze { translate:none; }
+.av.st-working .kind-void .gaze { animation:none; }
+.av.st-working .v-flow { stroke-dasharray:16 68; animation:av-v-orbit calc(5.8s * var(--pace)) linear infinite; }
+.av.st-working .kind-void .v-wind { animation-duration:calc(9s * var(--pace)); }
+.av.st-needs .kind-void .v-tide { animation:av-v-listen calc(2.6s * var(--pace)) ease-in-out infinite; }
+.av.st-done .kind-void .v-tide { animation:av-v-release calc(1.25s * var(--pace)) ease-out; }
+.av.st-error .kind-void .v-lensing { animation:av-v-break calc(.84s * var(--pace)) ease-out; }
+.av.st-sleeping .kind-void :is(.v-glints,.v-wind,.v-depth,.v-lensing,.v-tide) { animation:none; opacity:.12; }
+.av.st-sleeping .kind-void .v-depth path { animation:none; }
+.av.st-sleeping .kind-void .v-dust { animation-duration:calc(150s * var(--pace)); }
+@keyframes av-v-listen { 0%,100%{opacity:.23} 51%{opacity:1;transform:scale(1.1)} }
+@keyframes av-v-release { 0%{opacity:1;transform:scale(.88)} 80%{opacity:0;transform:scale(1.3)} }
+@keyframes av-v-break { 23%{transform:rotate(-17deg) scaleX(1.15)} 61%{transform:rotate(7deg) scaleX(.96)} }
+[data-pet=love] .vanguard .kind-void .affection, [data-pet=cheer] .vanguard .kind-void .cheer {
+  transform-origin:60px 60px; animation:av-v-ripple 1.2s ease-out both;
+}
+[data-pet=cheer] .vanguard .kind-void .cheer { animation-direction:reverse; }
+@keyframes av-v-ripple { 0%{opacity:0;transform:scale(.89)} 18%{opacity:.78} 100%{opacity:0;transform:scale(1.31)} }

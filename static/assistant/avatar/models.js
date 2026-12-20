@@ -1,6 +1,7 @@
 import { LEGENDS } from './legends.js';
 import { WILDS } from './wilds.js';
 import { MACHINES } from './machines.js';
+import { VOID } from './singularity.js';
 
 // Saved profiles and previously shared choices use the v1 keys. A style no
 // longer selects an art engine. Every character belongs to the same cast.
@@ -30,7 +31,7 @@ export const NAMES = [
 // 120-unit stage. The body, appendages and markings are separate cels. The
 // common face line (y=56) and wrist positions let the cast exchange props.
 const form = (name, color, trick, blink, period, body, parts = '', marks = '') => ({ name, color, trick, blink, period, body, parts, marks });
-export const VANGUARD = { ...LEGENDS, ...WILDS, ...MACHINES };
+export const VANGUARD = { ...LEGENDS, ...WILDS, ...MACHINES, void: VOID };
 export const ANIMALS = {
   cat: form('Kip', '#ffab59', 'yarn', 'wink', 5.1,
     'M16 66Q15 52 20 23Q21 13 31 18L49 29Q60 27 72 29L91 18Q101 13 101 25L105 63C109 106 13 107 16 66Z', '',

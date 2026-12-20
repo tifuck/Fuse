@@ -532,7 +532,7 @@ def test_new_companions_round_trip_from_shared_choices_to_profile(fresh_db):
 
     uid = quick_user()
     for group in (("skull", "drake", "knight", "golem"), ("bulldog", "wolf", "ram", "raven"),
-                  ("cyborg", "android", "core", "mech")):
+                  ("cyborg", "android", "core", "mech"), ("void",)):
         looks = [{"name": animal, "spec": {"animal": animal, "motion": "calm"}} for animal in group]
         made = artifacts.create(uid, title="Companions", html=json.dumps({"avatar": looks}), fmt="choices")
         saved = json.loads(html_at(uid, made["identifier"]))["avatar"]

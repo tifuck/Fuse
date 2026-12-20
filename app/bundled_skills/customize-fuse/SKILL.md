@@ -75,7 +75,7 @@ Each `{name, spec}` pairs a 1-40 character label with a look:
 ```
 
 Omit `style`.
-- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`, `skull` (Rattle), `drake` (Cinder, dragon), `knight` (Rook), `golem` (Forge), `bulldog` (Diesel), `wolf` (Fang), `ram` (Breaker), `raven` (Vesper), `cyborg` (Cipher), `android` (Specter), `core` (Axis, AI), `mech` (Bastion).
+- `animal`: `cat`, `fox`, `bear`, `panda`, `pup`, `mouse`, `frog`, `penguin`, `ghost`, `robot`, `chick`, `owl`, `bunny`, `cow`, `pig`, `octopus`, `bat`, `koala`, `raccoon`, `tiger`, `lion`, `monkey`, `sheep`, `duck`, `whale`, `turtle`, `dino`, `axolotl`, `skull` (Rattle), `drake` (Cinder, dragon), `knight` (Rook), `golem` (Forge), `bulldog` (Diesel), `wolf` (Fang), `ram` (Breaker), `raven` (Vesper), `cyborg` (Cipher), `android` (Specter), `core` (Axis, AI), `mech` (Bastion), `void` (Void, a faceless black hole).
 - `palette`: `natural` (original), `ink`, `mint`, `peach`, `berry`, `sky`, `lemon`, `lilac`, `cocoa`, `slate`, `snow`, or `custom` with `body` and `accent` as `#rrggbb`. Only `custom` takes colors.
 - `accessory`: `none`, `beanie`, `cap`, `crown`, `bow`, `headphones`, `glasses`, `shades`, `scarf`, `flower`, `party`.
 - `motion`: `lively`, `calm`, `still`.

@@ -160,7 +160,7 @@ export function render(spec, state, opts = {}) {
   const { body, accent, face } = colors(s);
   const combat = VANGUARD[s.animal];
   const pose = group('rest', group('av-focus', eyelids(a.blink, a.eyes)) + group('features', a.features ?? restingFace(s.animal)));
-  const pet = combat ? flare + charge :
+  const pet = combat ? a.response || (flare + charge) :
     group('affection', at(21, 23, heart)) + group('cheer', spark(12, 35) + spark(100, 22)) + group('delight', happy);
   const mask = ['robot', 'raccoon', 'panda'].includes(s.animal);
   const clip = a.marks ? `<defs><clipPath id="${id}">${path(a.body)}</clipPath></defs>` : '';
@@ -172,10 +172,11 @@ export function render(spec, state, opts = {}) {
   const worn = wear(s.accessory);
   const item = worn && group('wear-' + s.accessory, lowBrow && ['cap', 'beanie', 'party', 'crown'].includes(s.accessory)
     ? at(0, 8, worn) : worn);
-  const art = group('head', parts + (a.behind || '') + coat + (a.detail || '') + (collar ? item + pose : pose + item) + pet);
+  const { behind = '', detail = '' } = a.layers ? a.layers(id) : a;
+  const art = group('head', parts + behind + coat + detail + (collar ? item + pose : pose + item) + pet);
   const show = opts.live || st === 'idle' ? group('performance', group('show', a.prop || routine(a.trick))) : '';
   const states = Object.entries(combat ? combatSignals : signals).filter(([key]) => opts.live || key === st)
-    .map(([key, content]) => group('signal cue-' + key, content)).join('');
+    .map(([key, content]) => group('signal cue-' + key, a.signals?.[key] || content)).join('');
   const vars = `--blink:${a.period}s;--cycle:${12 + a.period * 2}s;--body:${body};--ink:${face};--mouth:${s.animal === 'robot' ? cream : face};--face:${mask ? cream : face};--trim:${accent};--limb:color-mix(in srgb,${body} 81%,${face})`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" class="av av-${s.style} st-${st} mo-${s.motion}${combat ? ' vanguard' : ''}" aria-hidden="true" style="${vars}" stroke-linecap="round" stroke-linejoin="round">` +
     clip + group(`actor kind-${s.animal} trick-${a.trick}${s.accessory === 'shades' ? ' with-shades' : ''}`, art) + show + states + '</svg>';

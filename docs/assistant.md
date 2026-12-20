@@ -28,12 +28,11 @@ and JS) and drops unknown keys. The whole spec is under 300 bytes.
 
 ### The cast
 
-`models.js` assembles the cast, including `legends.js`, `wilds.js` and
-`machines.js`. Each character has a closed body outline, a colour, an eyelid
-pattern and cadence, and a prop or gesture. The three `VANGUARD` groups
-keep their own eye shapes and use a glint and charge for tap feedback.
-The layered characters use
-`drawing.js` to draw behind the body, beneath the eyes and over the face.
+`models.js` assembles the cast, including `legends.js`, `wilds.js`,
+`machines.js` and `singularity.js`. The `VANGUARD` characters use `drawing.js`
+to draw behind the body, beneath the eyes and over the face. Void uses the
+same blink layers for two arcs of light rather than eyes. Its `layers(id)`
+scopes gradients to one portrait so the picker and header can coexist.
 Their `action` labels the preview button; `prop` plays during the same
 36–52% window of `--loop` as the matching movements in `motion/`.
 
@@ -53,9 +52,9 @@ tracks. Quiet slows the choreography without stretching blinks. Still and
 system reduced motion disable animation.
 
 Live portraits use `render(..., {live: true})` and `pose.js` to switch states
-without replacing the character. Working shows a typing prompt, a question
-mark requests attention and an exclamation mark flags a failure without
-changing the expression. Petting is local feedback, not a change to the live
+without replacing the character. Working shows a typing prompt (orbiting
+light for Void), a question mark requests attention and an exclamation mark
+flags a failure. Petting is local feedback, not a change to the live
 work state. Only the editor requires `creator.css`.
 
 ### API (Python)

@@ -204,7 +204,7 @@ def _avatar_kit() -> str:
 
     folder = CATALOG.parent
     parts = []
-    for name in ("drawing", "legends", "wilds", "machines", "models", "render"):
+    for name in ("drawing", "legends", "wilds", "machines", "singularity", "models", "render"):
         source = (folder / f"{name}.js").read_text(encoding="utf-8")
         names = [ident for _, ident in _AVATAR_EXPORT.findall(source)]
         body = _AVATAR_EXPORT.sub(r"\1 \2", _AVATAR_IMPORT.sub(lambda m: f"const {{{m.group(1)}}} = mods.{m.group(2)};", source))

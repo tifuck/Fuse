@@ -21,7 +21,7 @@ test('catalog.json is the same set of ids as the JS catalog', async () => {
   assert.deepEqual(json.motions, ['lively', 'calm', 'still']);
   assert.equal(json.accessories[0], 'none');
   assert.ok(json.palettes.includes('custom'));
-  assert.ok(json.animals.length >= 42);
+  assert.ok(json.animals.length >= 43);
   assert.deepEqual(json.favorites, FAVORITES);
   assert.deepEqual(json.names, NAMES);
   assert.ok(json.names.length >= 30 && json.names.every((n) => typeof n === 'string' && n.length <= 12));
@@ -163,6 +163,18 @@ test('a new companion preserves motion and saves together with only changed pref
   flow.draft.settings.level = 'see';
   assert.deepEqual(finishPatch(flow), { avatar: next, profile: { setup_done: true, name: 'Moon',
     settings: { level: 'see', features: { push: true } } } });
+});
+
+test('each Void portrait resolves its own local light gradients', async () => {
+  const { render } = await avatar();
+  const seen = new Set();
+  for (const uid of ['hero', 'picker', undefined, undefined]) {
+    const svg = render({ animal: 'void' }, 'idle', { uid, live: true });
+    const defs = new Set(Array.from(svg.matchAll(/ id="([\w-]+)"/g), m => m[1]));
+    const refs = Array.from(svg.matchAll(/url\(#([\w-]+)\)/g), m => m[1]);
+    assert.ok(refs.length && refs.every(id => defs.has(id) && !seen.has(id)));
+    for (const id of defs) seen.add(id);
+  }
 });
 
 test('render ids come from opts.uid, sanitized, and bad input falls back', async () => {
