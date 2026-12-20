@@ -234,7 +234,7 @@ def check(user_id: int, settings: dict, action: str, args) -> dict:
         if action == "send_to_chat":
             if "project" in args:
                 intended = args["project"]
-                intended = None if intended in (None, "") else assistant_management._id(intended, "project")
+                intended = None if intended in (None, "", "standalone") else assistant_management._id(intended, "project")
                 if intended != project_id:
                     raise ActionError("chat does not match the intended project; find the chat in the right project")
             _delivery(args, out)
@@ -398,7 +398,7 @@ async def _execute(user_id: int, action: str, args: dict, *, proposal_id: str, c
             kind = {"kind": "project", "host_id": project["host_id"], "project_id": project["id"]} if project else {}
             view = await asyncio.to_thread(chat_threads.create_thread, uid, model=model,
                                            command_id=item_id + ":create", bypass_permissions=False,
-                                           auto_permissions=False, **kind)
+                                           auto_permissions=False, internal=True, **kind)
             if (view["revision"] or view["archived"] or view["bypass_permissions"] or view["auto_permissions"]
                     or view["project_id"] != kind.get("project_id") or view["host_id"] != kind.get("host_id")):
                 raise ActionError("the new chat changed; ask again")

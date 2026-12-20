@@ -719,6 +719,7 @@ async def chat_thread_get(request: Request, thread_id: str):
         except ValueError:
             raise HTTPException(422, "Invalid event cursor") from None
 
+    mark_read = request.query_params.get("peek") != "1"
     observed = _cursor_param("observed_cursor")
     observed_thread = _cursor_param("observed_thread_cursor")
     # Command ids the client still holds in its local send queue.
@@ -733,7 +734,7 @@ async def chat_thread_get(request: Request, thread_id: str):
         # clears it before it builds the view, unchanged answers included.
         thread = chats.get_thread(
             user["id"], thread_id,
-            observed_cursor=observed, observed_thread_cursor=observed_thread, queued=queued, mark_read=True,
+            observed_cursor=observed, observed_thread_cursor=observed_thread, queued=queued, mark_read=mark_read,
         )
         if not thread:
             raise HTTPException(404, "Chat not found")
@@ -743,7 +744,7 @@ async def chat_thread_get(request: Request, thread_id: str):
         if thread.get("unchanged"):
             return JSONResponse({**thread, "compacting": compacting}, headers={"Cache-Control": "no-store"})
         # A turn that finished while the view was being built.
-        if thread.get("unread"):
+        if mark_read and thread.get("unread"):
             chats.mark_thread_read(user["id"], thread_id)
             thread["unread"] = False
         public = {**_chat_public_thread(thread, user, pack, pk=pk), "compacting": compacting}

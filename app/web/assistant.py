@@ -23,7 +23,7 @@ async def assistant_page(request: Request):
     user, redir = await asyncio.to_thread(require_user, request)
     if redir:
         return redir
-    data = await asyncio.to_thread(assistant.state, user["id"])
+    data = await asyncio.to_thread(assistant.state, user["id"], workspace=True)
     available, _locked = await _models_page_families(user)
     # models: what the settings sheet offers, from the same source as /chat's picker.
     models = [{"type": group["type"], "title": group["title"],
@@ -53,6 +53,25 @@ async def assistant_entry(request: Request):
     if err:
         return err
     return JSONResponse(await asyncio.to_thread(assistant.entry, user["id"]), headers=_NO_STORE)
+
+
+@router.post("/assistant/search")
+async def search_history(request: Request):
+    from .. import assistant_search
+
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    args = await _json_object(request)
+
+    def search():
+        settings = assistant.profile(user["id"])["settings"]
+        return assistant_search.search(user["id"], settings, args)
+
+    try:
+        return JSONResponse(await asyncio.to_thread(search), headers=_NO_STORE)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @router.get("/assistant/history")
@@ -137,7 +156,8 @@ async def assistant_state(request: Request):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
-    return JSONResponse(await asyncio.to_thread(assistant.state, user["id"]), headers=_NO_STORE)
+    data = await asyncio.to_thread(assistant.state, user["id"], workspace=request.query_params.get("workspace") == "1")
+    return JSONResponse(data, headers=_NO_STORE)
 
 
 @router.patch("/assistant/profile")

@@ -281,6 +281,8 @@ class Batch:
                 raise ValueError(result)
         else:
             checked = await asyncio.to_thread(assistant_actions.check, self.uid, settings, name, args)
+            if name == "send_to_chat" and checked["args"].get("project") and "project" not in args:
+                raise assistant_actions.ActionError("supply the intended project id from find_chat before sending")
             if (name == "answer_ask" or checked["level"] != "act" or self.session.get("unattended")
                     or self.session.get("assistant_tainted")):
                 proposal = assistant_actions.propose(self.uid, name, checked, origin=self.thread_id)

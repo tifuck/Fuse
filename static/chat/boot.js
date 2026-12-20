@@ -160,6 +160,16 @@ export function createBoot(ctx) {
         // Not if the user already went somewhere else. A view that cannot be
         // restored is not a chat that failed to load.
         if (resume && (S.currentId || "") === wanted) await comeBack(resume).catch((error) => console.warn("Could not restore the view", error));
+        const messageId = params.get("message");
+        if (!resume && messageId && wanted && S.currentId === wanted) {
+          const row = transcript.revealMessage(messageId);
+          if (row) {
+            transcript.pauseThreadFollow();
+            row.scrollIntoView({ block: "center" });
+            row.classList.add("is-work-highlight");
+            setTimeout(() => row.classList.remove("is-work-highlight"), 1800);
+          }
+        }
         return shown;
       });
     }));

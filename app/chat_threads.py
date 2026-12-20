@@ -783,7 +783,7 @@ def create_thread(
     internal: bool = False,
 ) -> dict:
     """internal: a server-side caller, the only one that may make kind
-    'assistant' (app/assistant.py, one per user)."""
+    'assistant' (app/assistant.py, one per user). Never unarchives projects."""
     from . import chat_store as store
     from . import hosts
 
@@ -827,6 +827,8 @@ def create_thread(
             # A new session brings an archived project back, with the
             # sessions archived along with it, as Unarchive does.
             if int(proj["archived"] or 0):
+                if internal:
+                    raise ChatValidationError("project was archived; review the destination", 409)
                 hosts.set_project_archived(conn, user_id, pid, False)
             if not model:
                 try:

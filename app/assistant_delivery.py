@@ -224,7 +224,7 @@ def _project(conn, uid, settings, ident, meta, masks):
     if part and not part.get("hidden"):
         card.update(summary_status="completed", summary_message_id=part["id"])
     elif row["status"] in chat_tx.ACTIVE and not row["cancel_requested"]:
-        card["summary_status"] = "running"
+        card.update(summary_status="running", summary_message_id=row["message_id"])
     elif not part and row["status"] == "completed" and not row["cancel_requested"]:
         card.update(summary_status="completed", summary_message_id=row["message_id"])
     return card

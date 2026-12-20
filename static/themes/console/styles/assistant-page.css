@@ -17,7 +17,8 @@ html.is-assistant-root[data-chat-view="console"] {
   & .as-who b { font-weight: 400; }
   & .as-back { font-size: 12px; font-weight: 500; }
 
-  & .as-greet { font-size: clamp(22px, 4vw, 28px); letter-spacing: -0.025em; }
+  & .as-stack { border-left: 1px solid var(--a-line); }
+  & .as-bubble { padding-block: 5px; }
   & .as-since { font-size: 12px; }
   & .as-since::before { content: "\273b\00a0"; color: var(--a-accent); }
   & .as-btext { font-size: 14px; line-height: 1.65; letter-spacing: 0; }

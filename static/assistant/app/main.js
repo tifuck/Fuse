@@ -5,14 +5,17 @@ import * as S from "./state.js";
 import { api, commandId, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
 import { mountAssistantVoice } from "./voice.js";
-import { chatUrl, esc, renderMarkdown } from "./md.js";
-import { ICONS, delegationCard, messageBody, waitingCard, workRow } from "./cards.js";
+import { chatUrl, esc, renderMarkdown, wireMarkdown } from "./md.js";
+import { ICONS, delegationCard, handoffLine, messageBody, waitingCard, workRow } from "./cards.js";
+import { activityGroups, handoffState, railHtml, summarizes, windowStart, workspaceWindow } from "./workspace.js";
+import { createSearch } from "./search.js";
 import { buzz, createToast, fitViewport, holdable, portrait, reducedMotion } from "./controls.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
 setCsrf(config.csrf);
 // The model the assistant's turns use (GET /assistant/state model); "" until there is one.
+const session = workspaceWindow(config.thread);
 let turnModel = config.model || "";
 
 // The chat this tab came from (static/chat/assistant.js): Chats, Esc on the
@@ -44,26 +47,31 @@ const app = {
 const mount = document.querySelector("[data-assistant]");
 mount.innerHTML = '<div class="as" data-mode="thread">' +
   '<header class="as-top">' +
-  '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" title="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
   '<div class="as-who"><button type="button" class="as-av" data-av="hero"></button><b data-name></b></div>' +
-  '<div class="as-nav"><button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" title="Settings" aria-haspopup="dialog">' + ICONS.settings + "<span>Settings</span></button>" +
+  '<div class="as-nav"><button type="button" class="as-ib as-set" data-act="search" aria-label="Search chats" title="Search chats" aria-haspopup="dialog">' + ICONS.search + '<span>Search</span></button>' +
+  '<button type="button" class="as-ib as-set" data-act="history" aria-label="History" title="History">' + ICONS.history + '<span>History</span></button>' +
+  '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" title="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
+  '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" title="Settings" aria-haspopup="dialog">' + ICONS.settings + '<span>Settings</span></button>' +
   '<a class="as-back" href="' + esc(backHref) + '" aria-label="' + backLabel + '" title="' + backLabel + ' (Ctrl+J)">' + ICONS.chats +
   '<span class="as-back-l">' + backLabel + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
   "</div></header>" +
   '<div class="as-stage"><main class="as-scroll" data-scroll aria-label="Conversation" tabindex="0"><div class="as-column" data-column>' +
   '<button type="button" class="as-act is-ghost as-older" data-act="older" hidden>Earlier messages</button>' +
-  '<section class="as-intro" data-welcome hidden>' +
-  '<h1 class="as-greet" data-greet></h1><div class="as-md" data-catchup></div></section>' +
+  '<section class="as-intro" data-welcome hidden></section>' +
   '<div class="as-log" data-log role="log" aria-label="Messages"></div>' +
   '<p class="as-live" data-live role="status"></p></div></main>' +
   '<footer class="as-dock"><div class="as-column">' +
   '<button class="as-act as-latest" data-act="latest" hidden>Latest messages ↓</button>' +
   '<button type="button" class="as-act as-update" data-act="update" aria-live="polite" hidden></button>' +
   '<form class="as-composer" data-composer>' +
+  '<button type="button" class="as-act as-source" data-source data-act="detach" hidden></button>' +
   '<textarea rows="1" data-input aria-label="Message" enterkeyhint="send"></textarea>' +
   '<div class="as-tools"><button type="button" class="as-model" data-act="model" aria-haspopup="dialog"></button>' +
   '<span class="as-spacer"></span><button class="as-act is-pri as-send" data-send type="submit">' + ICONS.send + '</button></div>' +
   '</form></div></footer></div>' +
+  '<aside class="as-rail" data-rail aria-label="Active work" hidden>' +
+  '<header><h2>Activity</h2><button class="as-ib" data-act="collapse-rail" aria-label="Hide sidebar" title="Hide sidebar">' + ICONS.next + '</button></header>' +
+  '<div data-groups></div><button class="as-act is-ghost" data-act="activity">All activity ' + ICONS.next + '</button></aside>' +
   '<dialog class="as-sheet as-activity" data-activity aria-labelledby="as-activity-title"><div class="as-sheet-in">' +
   '<header class="as-sheet-head"><h2 id="as-activity-title">Activity</h2>' +
   '<button class="as-ib" data-act="close" aria-label="Close activity">' + ICONS.x + '</button></header>' +
@@ -81,13 +89,30 @@ const root = mount.firstElementChild;
 const $ = (sel) => root.querySelector(sel);
 const el = {
   drawer: $("[data-activity]"), name: $("[data-name]"), who: $(".as-who"), avatar: $("[data-av]"),
-  greet: $("[data-greet]"), since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
-  count: $("[data-count]"), welcome: $("[data-welcome]"), catchup: $("[data-catchup]"), written: $("[data-written]"),
+  since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
+  count: $("[data-count]"), welcome: $("[data-welcome]"), written: $("[data-written]"),
+  rail: $("[data-rail]"), groups: $("[data-groups]"), history: $('[data-act="history"]'), source: $("[data-source]"),
   scroll: $("[data-scroll]"), log: $("[data-log]"), live: $("[data-live]"), older: $('[data-act="older"]'), latest: $('[data-act="latest"]'),
   update: $('[data-act="update"]'), input: $("[data-input]"), form: $("[data-composer]"), send: $("[data-send]"), model: $('[data-act="model"]'), brief: $('[data-act="brief"]'),
 };
 portrait(el.avatar);
+wireMarkdown(root);
 const toast = createToast($("[data-toast]"));
+let source = null;
+function selectSource(hit) {
+  source = hit;
+  el.source.hidden = !hit;
+  if (hit) {
+    const title = [hit.project_name, hit.title || "New chat"].filter(Boolean).join(" / ");
+    el.source.innerHTML = ICONS.chats + '<span>' + esc(title) + '</span>' + ICONS.x;
+    el.source.title = "Remove source: " + title;
+  }
+  el.input.focus({ preventScroll: true });
+}
+const openSearch = createSearch(root, config.projects || [], selectSource);
+let collapsed = false;
+let hydrated = false;
+let freshUnread = false;
 
 // ---- derived --------------------------------------------------------------
 
@@ -227,7 +252,12 @@ function paintThread(needs) {
   const displayed = new Set();
   const all = messages();
   const pending = S.pendingQuestion(all, app.settled);
-  const visible = [...app.older, ...all.slice(-shown)].filter((m) => !m.auto && (m.role === "assistant" || S.isUserTurn(m)));
+  const start = windowStart(all, session.boundary);
+  const visible = [...app.older, ...all.slice(Math.max(start, all.length - shown))].filter((m) => !m.auto && (m.role === "assistant" || S.isUserTurn(m)));
+  const reports = new Map();
+  for (const { delegation: d } of app.delegations.values()) {
+    if (d.summary_message_id) reports.set(d.summary_message_id, d);
+  }
   let lastDay = "";
   const keep = new Set();
   let before = el.log.firstElementChild;
@@ -244,9 +274,10 @@ function paintThread(needs) {
       rows.set(id, row);
     }
     const { node } = row;
-    const active = app.model.thread?.run?.message_id === id;
+    const active = running() && app.model.thread.run.message_id === id;
+    const report = reports.get(id);
     const question = pending?.messageId === id ? pending.id : null;
-    if (row.message !== m || row.active || active || row.question !== question || row.settled !== app.settled || row.debug !== app.debug ||
+    if (row.message !== m || row.active || active || row.report !== report || (row.returns?.length && row.working !== running()) || row.question !== question || row.settled !== app.settled || row.debug !== app.debug ||
         row.returns.some((id) => displayed.has(id)) || (row.returns.length && row.board !== app.model.board)) {
       row.items = new Map();
       row.returns = [];
@@ -264,23 +295,45 @@ function paintThread(needs) {
         if (displayed.has(id)) return "";
         displayed.add(id);
         row.returns.push(id);
-        return delegationCard(item, needs);
+        const d = item.delegation;
+        if (!d.summarize) return delegationCard(item, needs);
+        if (d.summary_status === "completed" || (d.summary_status === "running" && running())) return "";
+        if (d.summary_status === "failed") {
+          const reason = d.status === "completed" ? "Summary unavailable · View report" : "Work " + d.status + " · Review";
+          return handoffLine(id, reason, false);
+        }
+        const blocker = d.status === "held" || needs.some((i) => d.chat && i.public_id === d.chat && ["ask", "question"].includes(i.kind));
+        if (blocker) return handoffLine(id, "Waiting for your input", false);
+        if (d.status === "completed") return handoffLine(id, "Preparing your answer…");
+        if (!item.active) return handoffLine(id, d.detail || "Work " + d.status, false);
+        return handoffLine(id, d.status === "queued" ? "Request queued…" : "Waiting for the project…");
       };
-      const html = messageBody(m, { pending, settled: app.settled, items: row.items, debug: app.debug, projects: config.projects, delegation });
+      const handoff = handoffState(m, app.settled, app.delegations);
+      let html = messageBody(m, { pending, settled: app.settled, items: row.items, debug: app.debug, projects: config.projects, delegation, handoff, active });
+      if (report?.chat && !active && html) html += '<a class="as-citation" href="' + esc(chatUrl(report.chat)) + '">Source chat ' + ICONS.open + '</a>';
       const expanded = app.debug && node.querySelector(".as-debug[open]");
+      const wasApproval = node.querySelector(".as-card.is-proposal");
+      const beforeHeight = wasApproval ? node.offsetHeight : 0;
       if (setHtml(node, html)) {
         wire(node);
         if (expanded) node.querySelector(".as-debug")?.setAttribute("open", "");
+        node.hidden = !html;
+        if (html && hydrated && !reducedMotion() && !document.hidden && (row.active && !active || wasApproval && handoff)) {
+          const shrink = beforeHeight > node.offsetHeight;
+          node.animate([
+            { opacity: 0.2, transform: "translateY(4px)", ...(shrink && { height: beforeHeight + "px" }) },
+            { opacity: 1, transform: "none", ...(shrink && { height: node.offsetHeight + "px" }) },
+          ], { duration: 230, easing: "cubic-bezier(.2,.8,.2,1)" });
+        }
       }
-      node.hidden = !html;
-      Object.assign(row, { message: m, active, question, settled: app.settled, debug: app.debug });
+      Object.assign(row, { message: m, report, active, working: running(), question, settled: app.settled, debug: app.debug });
     }
     for (const id of row.returns) displayed.add(id);
     for (const [key, value] of row.items) app.items.set(key, value);
     if (!node.hidden && m.created_at) {
       const at = new Date(m.created_at);
       const day = Number.isFinite(at.getTime()) ? dayFormat.format(at) : "";
-      if (day && day !== lastDay) node.dataset.day = day;
+      if (lastDay && day && day !== lastDay) node.dataset.day = day;
       else delete node.dataset.day;
       lastDay = day;
     }
@@ -293,18 +346,26 @@ function paintThread(needs) {
     row.node.remove();
     rows.delete(id);
   }
-  const welcome = app.model.thread && app.settled && !running() && !el.log.querySelector("article:not([hidden])");
+  hydrated = Boolean(app.model.thread && app.settled);
+  const welcome = hydrated && !running() && !el.log.querySelector(":scope > article:not([hidden])");
   const host = welcome ? el.welcome : el.who;
   if (el.avatar.parentElement !== host) {
     el.welcome.hidden = !welcome;
-    el.who.hidden = welcome;
+    el.who.classList.toggle("is-idle", welcome);
     root.dataset.mode = welcome ? "brief" : "thread";
     host.prepend(el.avatar);
   }
-  el.older.hidden = !app.more || !visible.length;
+  el.history.classList.toggle("is-unread", freshUnread);
+  el.history.title = freshUnread ? "New answer · Show history" : "History";
+  el.history.setAttribute("aria-label", el.history.title);
+  el.older.hidden = !app.more || !visible.length || !app.older.length && !showHistory;
   const status = { session: "Signed out. Refresh to sign in.", reconnecting: "Reconnecting…", offline: "Offline" }[app.status];
-  const live = status || (!app.model.thread ? "Loading conversation…" : sending ? "Sending…" : running() ? "Working…" : "");
-  setHtml(el.live, live ? '<i class="as-dot is-' + (status ? 'err' : 'run') + '"></i>' + live : "");
+  const run = app.model.thread?.run;
+  const working = running() || sending;
+  const live = status || (!app.model.thread ? "Loading conversation…" : working ?
+    reports.has(run?.message_id) ? "Summarizing…" : "Working…" : "");
+  const indicator = status ? '<i class="as-dot is-err"></i>' : '<i class="as-spin" aria-hidden="true"></i>';
+  setHtml(el.live, live ? indicator + live : "");
   el.input.placeholder = (running() ? "Steer " : "Message ") + app.model.profile.name + "…";
   const sendLabel = running() ? "Steer" : "Send";
   el.send.title = sendLabel + " (Enter)";
@@ -315,6 +376,22 @@ function paintThread(needs) {
   follow();
 }
 
+let showHistory = false;
+function openHistory() {
+  if (session.boundary || freshUnread) {
+    session.restore();
+    freshUnread = false;
+    showHistory = true;
+    shown = Math.max(shown, 40);
+    pinned = true;
+    paintNow();
+    loadThread();
+    return;
+  }
+  showHistory = true;
+  return loadOlder();
+}
+
 async function loadOlder() {
   if (el.older.disabled) return;
   el.older.disabled = true;
@@ -322,8 +399,7 @@ async function loadOlder() {
     if (shown < messages().length) shown += 40;
     else {
       const first = app.older[0] || messages().find((m) => m.id && !m.auto);
-      if (!first) return;
-      const data = await api("/assistant/history?before=" + encodeURIComponent(first.id) + "&limit=40");
+      const data = await api("/assistant/history?before=" + encodeURIComponent(first?.id || "") + "&limit=40");
       app.older.unshift(...data.messages);
       app.more = data.more && data.messages.length > 0;
       if (!data.messages.length) toast("Beginning of conversation");
@@ -355,12 +431,16 @@ function paintNow() {
   const panels = S.boardPanels([...urgent, ...routine], moving, app.delegations);
   const working = panels.find((p) => p.work).items;
   el.name.textContent = app.model.profile.name;
-  el.count.textContent = urgent.length || needs.length || working.length || "";
+  const groups = activityGroups(needs, working, app.model.board);
+  const actionable = groups[0].reduce((n, g) => n + g.rows.length, 0);
+  el.count.textContent = actionable || working.length || needs.length || "";
   el.count.classList.toggle("is-important", Boolean(urgent.length));
   el.count.parentElement.setAttribute("aria-label", "Activity: " + urgent.length + " important, " + routine.length + " routine, " + working.length + " in progress");
-  el.greet.textContent = S.greeting(now);
+  const hasWork = groups.some((list) => list.length);
+  el.rail.hidden = !hasWork || collapsed;
+  root.classList.toggle("has-rail", !el.rail.hidden);
+  setHtml(el.groups, railHtml(groups, app.model.board.overflow));
   const summary = renderMarkdown(S.briefFallback(needs, moving));
-  setHtml(el.catchup, urgent.length ? renderMarkdown(S.briefFallback(urgent.slice(0, 3), [])) : "");
   setHtml(el.btext, summary);
   const b = app.brief;
   el.brief.hidden = !app.model.profile.settings?.features?.brief;
@@ -404,7 +484,7 @@ function loadThread() {
     threadAgain = true;
     return threadLoad;
   }
-  threadLoad = api("/chat/threads/" + encodeURIComponent(app.model.threadId))
+  threadLoad = api("/chat/threads/" + encodeURIComponent(app.model.threadId) + (session.peek ? "?peek=1" : ""))
     .then((t) => {
       threadRetryAttempt = 0;
       acceptThread(t);
@@ -438,7 +518,19 @@ function acceptThread(t) {
   if (!t || !Array.isArray(t.messages)) return;
   const prev = app.model.thread;
   if (prev && t.revision < prev.revision) return;
-  if (prev) shown += Math.max(0, t.messages.length - prev.messages.length);
+  if (session.accept(t)) {
+    shown = 40;
+    showHistory = false;
+    app.older = [];
+    app.more = true;
+    pinned = true;
+  } else if (prev) shown += Math.max(0, t.messages.length - prev.messages.length);
+  const cut = windowStart(t.messages, session.boundary);
+  freshUnread = Boolean(t.unread && cut && cut === t.messages.length);
+  if (t.unread && !freshUnread && !document.hidden && t.event_cursor != null) {
+    // A peek never reads a hidden result. A visible, newer answer can now be acknowledged.
+    api("/chat/threads/" + encodeURIComponent(app.model.threadId) + "?observed_cursor=" + encodeURIComponent(t.event_cursor)).catch(() => {});
+  }
   const live = Boolean(t.run && ["queued", "running"].includes(t.run.status));
   const sameLive = streamStarted && live && prev && prev.run && ["queued", "running"].includes(prev.run.status) &&
     prev.run.id === t.run.id && Number(t.event_cursor) < stream.cursor;
@@ -458,17 +550,15 @@ function acceptThread(t) {
 }
 
 let boardTimer = 0;
-let boardDirty = false;
 let boardEpoch = 0;
 function scheduleBoard(ms = 1200) {
   clearTimeout(boardTimer);
   boardTimer = setTimeout(async () => {
-    boardDirty = document.hidden;
-    if (boardDirty) return;
+    if (document.hidden) return;
     const epoch = ++boardEpoch;
     loadReceipts();
     try {
-      const data = await api("/assistant/state");
+      const data = await api("/assistant/state?workspace=1");
       if (epoch !== boardEpoch) return;
       const f = S.boardFlash(app.model.board, data.board);
       app.model = { ...app.model, board: data.board, profile: data.profile };
@@ -547,6 +637,7 @@ async function handleEvents(events) {
   paint();
 }
 
+let reconnectNotice;
 const stream = createStream({
   thread: app.model.threadId,
   onEvents: handleEvents,
@@ -556,9 +647,14 @@ const stream = createStream({
     await loadThread();
   },
   onStatus: (s) => {
+    clearTimeout(reconnectNotice);
     const was = app.status;
+    if (s === "reconnecting" && was !== "reconnecting") {
+      reconnectNotice = setTimeout(() => { app.status = s; paint(); }, 1200);
+      return;
+    }
     app.status = s;
-    if (s === "live" && was !== "live" && was !== "connecting") {
+    if (s === "live" && was !== "connecting") {
       scheduleBoard(0);
     }
     paint();
@@ -572,7 +668,15 @@ function fitInput() {
   el.input.style.height = el.input.scrollHeight + "px";
   el.send.disabled = sending || !el.input.value.trim();
 }
-el.input.addEventListener("input", fitInput);
+const draftKey = "fuse.assistant.draft." + app.model.threadId;
+function saveDraft() {
+  try {
+    if (el.input.value) sessionStorage.setItem(draftKey, el.input.value);
+    else sessionStorage.removeItem(draftKey);
+  } catch (_) {}
+}
+try { el.input.value = sessionStorage.getItem(draftKey) || ""; } catch (_) {}
+el.input.addEventListener("input", () => { fitInput(); saveDraft(); });
 el.input.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229) return;
   e.preventDefault();
@@ -583,8 +687,12 @@ el.form.addEventListener("submit", async (e) => {
   const text = el.input.value;
   if (!text.trim()) return;
   el.input.focus({ preventScroll: true });
-  if (await send(text.trim()) && el.input.value === text) {
+  const hit = source;
+  const ref = hit ? "\n\n[Selected source: " + JSON.stringify({ chat: hit.chat, message_id: hit.message_id, role: hit.role }) + "]" : "";
+  if (await send(text.trim() + ref) && el.input.value === text) {
+    if (source === hit && hit) selectSource(null);
     el.input.value = "";
+    saveDraft();
     fitInput();
   }
 });
@@ -784,7 +892,7 @@ async function loadReceipts() {
     for (const [id, item] of items) {
       const before = app.delegations.get(id)?.delegation;
       const { status, result, delivery } = item.delegation;
-      if (!app.settled || delivery === "detached" || (!result && ["running", "queued", "paused", "watching"].includes(status))) continue;
+      if (!app.settled || delivery === "detached" || item.delegation.summarize || (!result && ["running", "queued", "paused", "watching"].includes(status))) continue;
       if (app.updates.has(id) || before?.status !== status || before?.result !== result || before?.last_fire_at !== item.delegation.last_fire_at) updates.add(id);
     }
     app.updates = updates;
@@ -800,12 +908,14 @@ async function loadReceipts() {
 async function resolveProposal(p, confirm) {
   if (app.settled[p.id]?.processing || ["processing", "busy", "done", "dismissed"].includes(app.settled[p.id]?.state)) return;
   function settle(state, text) {
-    app.settled = { ...app.settled, [p.id]: { state, text } };
+    app.settled = { ...app.settled, [p.id]: { state, text, confirm } };
     paint();
   }
   settle("busy");
   try {
-    const res = await api(confirm ? "/assistant/actions" : "/assistant/receipts", { method: "POST", body: { proposal: p } });
+    const body = { proposal: p };
+    if (confirm && summarizes(p)) body.summarize = true;
+    const res = await api(confirm ? "/assistant/actions" : "/assistant/receipts", { method: "POST", body });
     if (res?.ok === false && res.error !== "already done") throw new Error(res.error || "That did not work.");
     if (res?.error === "already done") {
       settle("failed", "Already handled. Refreshing the result…");
@@ -815,7 +925,8 @@ async function resolveProposal(p, confirm) {
     if (!done || p.action === "dismiss_item") clearBrief();
     settle(done ? "done" : "dismissed", res?.result_text || (done ? "Done" : "Dismissed"));
     buzz(14);
-    if (done) flash("done");
+    if (done && !summarizes(p)) flash("done");
+    if (done && summarizes(p) && el.drawer.open) el.drawer.close();
     scheduleBoard();
   } catch (error) {
     settle("failed", error.message);
@@ -833,13 +944,24 @@ root.addEventListener("click", (e) => {
   if (!t || t.hasAttribute("data-hold")) return;
   const a = t.dataset.act;
   if (a === "open") return;
-  if (a === "activity") return openActivity();
+  if (a === "search") return openSearch();
+  if (a === "history") return openHistory();
+  if (a === "detach") return selectSource(null);
+  if (a === "collapse-rail") { collapsed = true; paint(); return; }
+  if (a === "activity") {
+    if (collapsed) { collapsed = false; paint(); }
+    return openActivity();
+  }
+  if (a === "inspect") {
+    openActivity();
+    return reveal(el.panels.querySelector('[tabindex][data-key="' + CSS.escape(t.dataset.key) + '"]'));
+  }
   if (a === "update") {
     const id = t.dataset.id;
     app.updates.delete(id);
     updateLink();
     const sel = '[data-delegation="' + CSS.escape(id) + '"]';
-    const card = el.log.querySelector(sel);
+    const card = t.matches(".as-handoff") ? null : el.log.querySelector(sel);
     if (!card) openActivity();
     else pinned = false;
     return reveal(card || el.panels.querySelector(sel));
@@ -924,6 +1046,7 @@ window.addEventListener("pageswap", (e) => {
 });
 
 fitViewport(root);
+if (el.input.value) fitInput();
 mountAssistantVoice({
   input: el.input, form: el.form, config: config.speech,
   renderAvatar: () => avatarSvg(app.model.profile.avatar, "idle", { uid: "as-voice" }),
@@ -932,14 +1055,21 @@ paintNow();
 loadThread();
 loadReceipts();
 if (!app.model.profile.setup_done) runSetup();
-setInterval(paint, 60000);
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    if (boardDirty) scheduleBoard(0);
-    else loadReceipts();
-    paint();
-    markSeen();
+setInterval(() => { session.remember(); paint(); }, 60000);
+function onReturn() {
+  if (session.enter() && app.model.thread) {
+    acceptThread(app.model.thread);
+    paintNow();
   }
+  loadThread();
+  scheduleBoard(0);
+  markSeen();
+}
+window.addEventListener("pagehide", session.leave);
+window.addEventListener("pageshow", (e) => { if (e.persisted) onReturn(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) session.leave();
+  else onReturn();
 });
 window.addEventListener("online", () => {
   if (!streamStarted && app.status !== "session") {
