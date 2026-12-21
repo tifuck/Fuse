@@ -218,8 +218,9 @@ complete and pins routing with a golden table.
   move ≥5 points. Include **all** matched movement, even small days: divide
   summed standard dollars or tokens by summed points and scale to 100%.
   Don't average daily rates or plotted dots.
-  **Stable** shows the signed percentage for shifts under 15% either way.
-  Shifts of ≥15% in the selected unit get a more/less arrow. Neither proves
+  **Stable** means the change rounds to 0%. Every other measured change
+  shows an arrow and magnitude in the selected unit, neutral below 15%
+  and highlighted at or above 15% in either direction. Neither proves
   a plan change. API value and tokens trigger a divergence warning if they
   move in opposite directions or their changes differ by ≥15 percentage
   points. Other cautions cover changes in coverage or meter lifecycle, open
