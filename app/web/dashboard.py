@@ -60,7 +60,11 @@ def _pricing_response(request: Request, user):
         user,
         pricing=stats.pricing_views(),
         sub_plans=plan_catalog.admin_rows(),
-        plan_offers=plan_rules.offers(),
+        plan_offers=plan_rules.offers(include_disabled=True),
+        plan_accounts=db.fetchall("""SELECT c.id, s.type AS provider FROM credentials c JOIN sources s ON s.id=c.source_id
+                                     WHERE EXISTS (SELECT 1 FROM credential_plans cp WHERE cp.credential_id=c.id)
+                                        OR EXISTS (SELECT 1 FROM quota_readings q WHERE q.credential_id=c.id)
+                                     ORDER BY s.type, c.id"""),
         provider_types=TYPES,
         pricing_synced=request.query_params.get("synced", ""),
         pricing_sync_error=request.query_params.get("error") == "1",

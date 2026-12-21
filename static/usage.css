@@ -483,6 +483,13 @@ html[data-chat-theme="ivory"] .uz {
 .uz-plan > summary { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; min-height: 44px; cursor: pointer; }
 .uz-plan > form { padding: 0.4rem 0 0.9rem; }
 .uz-price-form label { display: grid; gap: 0.25rem; color: var(--mute); font-size: var(--fs-xs); }
+.uz #offers .uz-note { margin-bottom: 0.8rem; }
+.uz #offers summary { overflow-wrap: anywhere; padding-block: 0.5rem; }
+.uz #offers summary::before { content: '▸'; color: var(--mute); }
+.uz #offers details[open] summary::before { content: '▾'; }
+.uz #offers .uz-price-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.uz #offers .uz-price-form :is(label, input, select) { min-width: 0; width: 100%; }
+.uz #offers :is(input, select, button) { min-height: 2.4rem; }
 .uz-price-form input, .uz-price-form select {
   height: 1.9rem;
   min-width: 0;
