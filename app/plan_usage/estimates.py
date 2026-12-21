@@ -71,10 +71,15 @@ def _confidence(pct: float, each: list) -> str:
 
 def _quality(pct, each, parts):
     requests = sum(p.get("requests", 0) for p in parts)
-    if any(p.get("uncertain") for p in parts) or (requests < 5 and any("requests" in p for p in parts)):
+    if requests < 5 or any(p.get("untrusted") or (p.get("uncertain") and "uncertain_pct" not in p) for p in parts):
         return "low"
-    grade = _confidence(pct, each)
-    if grade == "high" and (requests < 20 or len({p.get("day") for p in parts}) < 3
+    # Only the affected rise is uncertain, not every reading on that day.
+    # For a mixed fit it could all belong to the model being estimated.
+    uncertain = sum(p.get("uncertain_pct", 0) for p in parts)
+    if uncertain > 0.2 * pct or (each and max(each) > 2 * min(each)):
+        return "low"
+    grade = _confidence(pct - uncertain, each)
+    if grade == "high" and (uncertain > 0.05 * pct or requests < 20 or len({p.get("day") for p in parts}) < 3
                             or len({p.get("cycle", i) for i, p in enumerate(parts)}) < 3):
         return "medium"
     return grade
@@ -128,7 +133,7 @@ def model_values(parts: list[dict]) -> dict[str, dict]:
             # Check fit scatter and evidence for this model, not the total
             # number of rows (one appearance can have zero residual).
             each = [sum(v * fit[j][0] for j, v in enumerate(x)) / p["pct"]
-                    for x, p in rows if x[i] >= _TRACE * p["cost"] and p["pct"] >= MIN_CLEAN_PCT]
+                    for x, p in rows if x[i] >= _TRACE * p["cost"] and min(rate * x[i], p["pct"]) >= MIN_CLEAN_PCT]
             confidence = _quality(pct, each, mine)
             if len(rows) - len(names) <= 1 or error > 0.1:
                 confidence = "low"
@@ -154,15 +159,15 @@ def _good(c) -> bool:
 def capacity(cycles: list) -> dict | None:
     """100% of a window, weighting each clean cycle by quota moved."""
     good = [c for c in cycles if _good(c)]
-    if not good:
-        return None
     parts = [p for c in good for p in _parts(c)]
+    if round(sum(p["pct"] for p in parts), 3) < MIN_CLEAN_PCT:
+        return None
     pct = sum(c["pct_clean"] for c in good)
     each = sorted(c["cost_clean"] * 100 / c["pct_clean"] for c in good)
     confidence = _quality(pct, each, parts)
     observed = sum(c.get("pct_total", c["pct_clean"]) for c in cycles)
     if (pct < 0.8 * observed or any(c["unmetered"] or c["offsite_pct"] for c in cycles)
-            or max(each) > 2 * min(each) or sum(c.get("events", 0) for c in good) < 5):
+            or sum(c.get("events", 0) for c in good) < 5):
         confidence = "low"
     lows = [round(sum(c[k] for k in ("tok_in", "tok_cache_read", "tok_cache_write", "tok_out")) * 100 / c["pct_clean"])
             for c in good if c["pct_clean"] >= 20 and not c["unmetered"] and not c["offsite_pct"]]
@@ -270,8 +275,8 @@ def _window_parts(cycles):
     for i, c in enumerate(cycles):
         if _good(c):
             for p in _parts(c):
-                uncertain = p.get("uncertain") or c.get("unmetered") or c.get("offsite_pct")
-                parts.setdefault(c["k"], []).append({**p, "cycle": i, "uncertain": bool(uncertain)})
+                untrusted = p.get("untrusted") or c.get("unmetered") or c.get("offsite_pct")
+                parts.setdefault(c["k"], []).append({**p, "cycle": i, "untrusted": bool(untrusted)})
     return parts
 
 
@@ -286,9 +291,13 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
 
     fits = {k: model_values(rows) for k, rows in _window_parts(cycles).items()}
     rolling = {c["k"] for c in cycles if c["rolling"]}
-    models = dict.fromkeys(m for k, values in fits.items() if not k.startswith("m:") for m in values)
+    models = {}
+    for k, values in fits.items():
+        if not k.startswith("m:"):
+            for model in values:
+                models.setdefault(model, set()).add(split_key(k)[0])
     out = []
-    for model in models:
+    for model, groups in models.items():
         share = rules.model_share(provider, tier, model)
         limits, windows = [], {}
         incomplete = False
@@ -304,8 +313,9 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
             factor = share if not specific and spans.get(k) == _WEEK else 1
             cap = {"usd": value["usd"] * factor, "tokens": {"all": value["tokens"] * factor},
                    "confidence": value["confidence"], "rolling": k in rolling}
-            group = "" if specific else split_key(k)[0]
-            limits.append((group, k, cap))
+            # Model limits constrain the meters that measured this model.
+            targets = groups if specific else (split_key(k)[0],)
+            limits.extend((group, k, cap) for group in targets)
         usd, tokens, confidence = _monthly(limits, spans)
         for group, k, cap in limits:
             value = fits[k][model]
