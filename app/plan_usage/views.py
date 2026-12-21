@@ -207,13 +207,16 @@ def _trend(daily: dict[str, list]) -> dict:
         if len(dates) < 2 or not cost:
             return None
         tokens = sum(sum(p["tok"]) for p in group)
-        mix = {}
+        mix, weights = {}, {}
         for p in group:
+            cid = p["regime"][0][0]
+            weights[cid] = weights.get(cid, 0) + p["pct"] / pct
             for model, (micros, _) in p["mix"].items():
                 mix[model] = mix.get(model, 0) + micros / cost
         uncertain = sum(p.get("uncertain_pct", p["pct"] if p.get("uncertain") else 0) for p in group)
         long = None if any(p.get("long_cost") is None for p in group) else sum(p["long_cost"] for p in group) / cost
         return {"usd": cost / 1e4 / pct, "tokens": tokens * 100 / pct, "mix": mix, "long": long, "dates": dates,
+                "weights": weights, "trend_only": any(p["trend_only"] for p in group),
                 "cache": sum(p["tok"][1] for p in group) / tokens if tokens else 0,
                 "sparse": len(dates) < 3 or pct < 20 or sum(p.get("requests", 0) for p in group) < changes.MIN_REQUESTS,
                 "open": any(p["open"] for p in group), "visible": all(p["visible"] for p in group),
@@ -224,9 +227,14 @@ def _trend(daily: dict[str, list]) -> dict:
         return {}
     if a["open"] or b["open"]:
         cautions.append("Provisional")
+    if a["trend_only"] or b["trend_only"]:
+        cautions.append("Includes small samples not plotted")
     if a["uncertain"] or b["uncertain"] or not a["mix"] or not b["mix"]:
         cautions.append("Limited evidence")
     workload = []
+    # Same accounts, but at least a fifth of the measured quota shifted between them.
+    if sum(abs(weight - b["weights"][cid]) for cid, weight in a["weights"].items()) >= 0.4 - 1e-9:
+        workload.append("Account weights changed")
     if a["mix"] and b["mix"]:
         # A fifth of normalized spend moved between models.
         change = sum(abs(a["mix"].get(k, 0) - b["mix"].get(k, 0)) for k in a["mix"].keys() | b["mix"].keys())

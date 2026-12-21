@@ -6,7 +6,7 @@ import pytest
 
 from app import db
 from app.plan_usage import catalog, views
-from tests.core.plans._support import at, event, reading
+from tests.core.plans._support import account, at, event, reading
 from tests.core.plans.test_views_accuracy import DAY, WEEK, _cycle, plan
 
 
@@ -95,6 +95,21 @@ def test_small_cycles_can_support_a_trend_without_changing_comparable_rates(plan
         assert series["confidence"] == cap["confidence"] == "medium"
         assert [p["usd"] for p in series["points"]] == [10, 10]
         assert series["trend"]["usd"]["percent"] == 66.7
+        assert "Includes small samples not plotted" in series["trend"]["usd"]["caution"]
+
+
+def test_shared_accounts_with_shifting_quota_weights_warn_without_identifying_donors(plan):
+    uid, _, pid = plan
+    other = (*account(), pid)
+    for day in (1, 2, 3, 6, 7, 8):
+        pct = 30 if day < 5 else 10
+        _cycle(plan, (day, pct, 2, 1))
+        _cycle(other, (day, 40 - pct, 2, 1))
+    public = _series(plan)[0]["trend"]
+    admin = views.history(uid, True)["tiers"][pid][0]["series"][0]["trend"]
+    for unit in ("usd", "tokens"):
+        assert public[unit]["caution"] == "Workload changed"
+        assert admin[unit]["caution"] == "Account weights changed"
 
 
 def test_unknown_model_and_divergent_metrics_warn_even_when_samples_are_large(plan):
