@@ -87,10 +87,10 @@ def test_go_cache_savings_follow_utc_peak_hours_including_lifetime(fresh_db):
     from app import pricing
 
     uid = user()
-    pricing.ensure_default_prices()
     for hour in (3, 4):
         _event(uid, f"2026-11-11T{hour:02}:00:00Z", "deepseek-v4.1-flash", "opencode_go",
                prompt=100000, cached=100000, output=0, billing_lane="subscription")
+    pricing.auto_price(since_days=None)
     for window in ("24h", "all"):
         summary = stats.usage_analytics(uid, range_id=window)["summary"]
         assert summary["cache_saved"] == 44_100

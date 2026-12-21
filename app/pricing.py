@@ -317,22 +317,6 @@ DEFAULT_ABLITERATION_PRICING: dict[str, tuple] = {
     "abliterated-model-large": (("3", "0.30", None, "5"), None),
 }
 
-# OpenCode Go (opencode.ai/inference/go/v1/models): base rates before the
-# weekday multiplier. These subscription rates are not other hosts' prices.
-DEFAULT_GO_PRICING = {
-    "deepseek-v4.1-flash": (("0.15", "0.003", None, "0.60"), None),
-    "deepseek-v4.1-flash-fast": (("0.30", "0.006", None, "1.20"), None),
-    "deepseek-v4-pro": (("0.66", "0.022", None, "1.98"), None),
-}
-
-
-def go_multiplier(model: str, at: str) -> int:
-    if model not in DEFAULT_GO_PRICING or not at:
-        return 1
-    when = datetime.fromisoformat(at.replace("Z", "+00:00"))
-    return 2 if when.weekday() < 5 and (1 <= when.hour < 4 or 6 <= when.hour < 10) else 1
-
-
 # Ollama Cloud (ollama.com/pricing), billed from plan or bought credits.
 # Names as Ollama lists them; a tagged id (gemma4:31b) falls back to its name.
 DEFAULT_OLLAMA_PRICING: dict[str, tuple] = {
@@ -411,7 +395,6 @@ _DEFAULT_PRICING = (
     ("fireworks", DEFAULT_FIREWORKS_PRICING),
     ("abliteration", DEFAULT_ABLITERATION_PRICING),
     ("ollama", DEFAULT_OLLAMA_PRICING),
-    ("opencode_go", DEFAULT_GO_PRICING),
     (CURSOR_PROVIDER, DEFAULT_CURSOR_PRICING),
 )
 
@@ -789,7 +772,7 @@ def _reference_index(rows, catalog: dict | None) -> dict[str, list[tuple[int, st
     live OpenRouter catalog record. Auto rows are never a reference."""
     index: dict[str, list[tuple[int, str, dict]]] = {}
     for row in rows:
-        if row["origin"] == AUTO_ORIGIN or (row["provider"] == "opencode_go" and row["origin"] == "default"):
+        if row["origin"] == AUTO_ORIGIN:
             continue
         values = _row_values(row)
         if values["input_rate"] == 0 and values["output_rate"] == 0:
@@ -911,6 +894,22 @@ def _lyber_values(model: str) -> dict | None:
             "reasoning_rate": None, "cache_write_rate": None, "tiers": [], "openrouter_id": None}
 
 
+# opencode.ai/inference/go/v1/models: off-peak input, cache read and output
+# in microdollars per million. Auto prices yield to the request's list_cost.
+_GO_RATES = {
+    "deepseek-v4.1-flash": (150_000, 3_000, 600_000),
+    "deepseek-v4.1-flash-fast": (300_000, 6_000, 1_200_000),
+    "deepseek-v4-pro": (660_000, 22_000, 1_980_000),
+}
+
+
+def go_multiplier(model: str, at: str) -> int:
+    if model not in _GO_RATES or not at:
+        return 1
+    when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    return 2 if when.weekday() < 5 and (1 <= when.hour < 4 or 6 <= when.hour < 10) else 1
+
+
 def _openrouter_values(catalog: dict | None, model: str) -> dict | None:
     """OpenRouter's own rate for one of its ids; a free id costs $0."""
     rec = ((catalog or {}).get("by_id") or {}).get(model)
@@ -975,6 +974,10 @@ def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None
         return _refuseless_values(model)
     if provider == LYBER_PROVIDER:
         return _lyber_values(model)
+    if provider == "opencode_go" and model in _GO_RATES:
+        inp, cached, out = _GO_RATES[model]
+        return {"input_rate": inp, "cached_rate": cached, "output_rate": out,
+                "reasoning_rate": None, "cache_write_rate": None, "tiers": [], "openrouter_id": None}
     full = price_key(model)
     for key in price_keys(model, tiered=provider in _TIER_TAIL_PROVIDERS):
         refs = index.get(key)

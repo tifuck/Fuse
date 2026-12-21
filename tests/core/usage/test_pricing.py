@@ -213,11 +213,12 @@ def test_go_deepseek_rates_reprice_history_and_respect_reported_list_cost(fresh_
     record("2026-12-20T02:00:00Z")  # Sunday
     record("2026-12-21T01:00:00Z")
     record("2026-12-21T04:00:00Z", cost_micros=1234)
-    pricing.ensure_default_prices()
+    pricing.auto_price(since_days=None)
     record("2026-12-21T06:00:00Z")
     record("2026-12-21T10:00:00Z")
     assert _costs("opencode_go", model) == [753, 1506, 1234, 1506, 753]
     record("2026-12-21T01:00:00Z", model + "-fast")
+    pricing.auto_price(since_days=None)
     assert _costs("opencode_go", model + "-fast") == [3012]
     db.save_model_price("opencode_go", model, 100_000, 0, 0, None)
     assert _costs("opencode_go", model) == [100] * 5

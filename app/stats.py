@@ -593,7 +593,7 @@ def _cache_savings(models: list[dict], go_peak: Counter) -> tuple[int, bool]:
         diff = int(rate["input_micros_per_million"] or 0) - int(rate["cached_input_micros_per_million"] or 0)
         if diff > 0:
             cached = model["cached"]
-            if model["provider"] == "opencode_go" and rate["origin"] == "default":
+            if model["provider"] == "opencode_go" and rate["origin"] == "auto":
                 cached += go_peak[model["name"]]
             saved += (cached * diff) // 1_000_000
             known = True
