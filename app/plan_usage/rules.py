@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
+from math import isfinite
 from typing import NamedTuple
 
 from .. import db
@@ -42,6 +43,9 @@ class Offer(NamedTuple):
 
 _HOLIDAY = "claude-holiday-2026"
 _CUTOFF = "2026-12-21T18:00:00Z"
+_PERSONAL = ("pro", "max", "ultra")
+_TEAM = ("team", "team_premium")
+_HOLIDAY_TIERS = _PERSONAL + _TEAM + ("enterprise", "enterprise_premium")
 _PREFIX = "plan-offer:v1:"
 OFFERS = (
     Offer("claude", "2026-12-21T19:00:00Z", "2027-01-04T00:00:00Z", 2.0, "Holiday 2x usage", "",
@@ -78,7 +82,7 @@ def offers(*, include_disabled: bool = False) -> list[Offer]:
 
 def digest(rows: list[Offer]) -> str:
     """Changes when an offer does: every kept cycle is then measured again."""
-    return hashlib.sha256(repr((rows, _CUTOFF, PEAK, OUTSIDE_PLAN, MODEL_SHARE)).encode()).hexdigest()[:12]
+    return hashlib.sha256(repr((rows, _CUTOFF, _HOLIDAY_TIERS, PEAK, OUTSIDE_PLAN, MODEL_SHARE)).encode()).hexdigest()[:12]
 
 
 def _family(name: str, family: str) -> bool:
@@ -105,66 +109,86 @@ def _scheduled(offer: Offer, instant: datetime) -> bool:
     return (inside and str(day) in offer.weekdays) != offer.offpeak
 
 
-def _holiday_tiers(cred_id: int | None, override: bool | None) -> tuple[str, ...]:
-    """A successful pre-cutoff Claude reading proves prior existence; adding
-    a credential to Fuse does not. Enterprise exclusions and a different Team
-    organization cannot be inferred from a personal account's age."""
-    if not cred_id or override is False:
+def _holiday_tiers(cred_id: int | None) -> tuple[str, ...]:
+    """Keep the latest pre-cutoff reading's account type through retention.
+    A credential or owner-dated period alone doesn't prove prior existence.
+    Personal history cannot establish the age of a Team organization."""
+    if not cred_id:
         return ()
-    personal = ("pro", "max", "ultra")
-    team = ("team", "team_premium")
-    if override is True:
-        return personal + team + ("enterprise", "enterprise_premium")
-    previous = db.fetchone("""SELECT plan FROM quota_readings WHERE credential_id=? AND provider='claude'
-                              AND taken_at<? ORDER BY taken_at DESC, id DESC LIMIT 1""", (cred_id, _CUTOFF))
-    if previous and previous["plan"] in team:
-        return team
-    if previous and previous["plan"] in (*personal, "max_5x", "max_20x", "free"):
-        return personal
-    return ()
+    key = f"{_PREFIX}proof:{_HOLIDAY}:{_CUTOFF}:{cred_id}"
+    with db.tx() as conn:
+        saved = conn.execute("SELECT value FROM schema_meta WHERE key=?", (key,)).fetchone()
+        family = saved["value"] if saved else ""
+        previous = conn.execute("""SELECT plan FROM quota_readings WHERE credential_id=? AND provider='claude'
+                                   AND taken_at<? ORDER BY taken_at DESC, id DESC LIMIT 1""", (cred_id, _CUTOFF)).fetchone()
+        if previous:
+            plan = previous["plan"]
+            current = "team" if plan in _TEAM else ""
+            if plan in (*_PERSONAL, "max_5x", "max_20x", "free"):
+                current = "personal"
+            if current != family:
+                _store(conn, key, current)
+                family = current
+    return {"team": _TEAM, "personal": _PERSONAL}.get(family, ())
 
 
 def gain(rows: list[Offer], provider: str, *, credential_id: int | None = None):
-    """Compile account eligibility once per build. Evaluate tier and meter at
-    request time; only explicitly stackable offers multiply the best rate."""
+    """Compile and retain account evidence once per build. Only explicitly
+    stackable offers multiply the best rate. Check at.uncertain before using
+    the numeric rate: an unconfirmed offer may change it."""
     mine = []
     for r in rows:
         if not r.enabled or r.provider != provider or r.credential_id not in (None, credential_id):
             continue
         override = dict(r.overrides).get(credential_id)
-        if override is False:
-            continue
         tiers = (r.tier,) if r.tier else None
         if r.builtin == _HOLIDAY:
-            tiers = _holiday_tiers(credential_id, override)
-            if not tiers:
-                continue
+            tiers = _holiday_tiers(credential_id)
+            if override is True:
+                tiers = _HOLIDAY_TIERS
+        if override is False:
+            continue
         names = tuple(m.strip().lower() for m in r.models.split(",") if m.strip())
         mine.append((r, tiers, names))
 
-    def at(model: str, when: str, *, tier: str | None = None, window: str | None = None) -> float:
-        best = stacked = 1.0
+    def evaluate(model, when, tier, window):
+        best = stacked = possible = 1.0
         instant = None
         for r, tiers, names in mine:
-            if not r.starts_at <= when < r.ends_at or (tiers and tier not in tiers) or (r.window and window != r.window):
+            if not r.starts_at <= when < r.ends_at or (r.window and window != r.window):
                 continue
             if names and not any(_matches(provider, model.lower(), n) for n in names):
                 continue
-            if r.builtin == _HOLIDAY:
-                if window not in ("5h", "7d") and not (window or "").startswith("m:seven_day_"):
-                    continue
-                if outside_plan(provider, tier, model):
-                    continue
             if (r.weekdays, r.start_hour, r.end_hour, r.offpeak) != ("1234567", 0, 24, False):
                 instant = instant or datetime.fromisoformat(when.replace("Z", "+00:00"))
                 if not _scheduled(r, instant):
                     continue
+            if r.builtin == _HOLIDAY:
+                if window not in ("5h", "7d") and not (window or "").startswith("m:seven_day_"):
+                    continue
+                if outside_plan(provider, tier, model) or (tier and tier not in _HOLIDAY_TIERS):
+                    continue
+                if tier not in tiers:
+                    possible = max(possible, r.factor)
+                    continue
+            elif tiers and tier not in tiers:
+                continue
             if r.stack:
                 stacked *= r.factor
             else:
                 best = max(best, r.factor)
-        return best * stacked
+        factor = best * stacked
+        if not isfinite(factor):
+            return 1.0, True
+        return factor, possible > best
 
+    def at(model: str, when: str, *, tier: str | None = None, window: str | None = None) -> float:
+        return evaluate(model, when, tier, window)[0]
+
+    def uncertain(model: str, when: str, *, tier: str | None = None, window: str | None = None) -> bool:
+        return evaluate(model, when, tier, window)[1]
+
+    at.uncertain = uncertain
     return at
 
 
