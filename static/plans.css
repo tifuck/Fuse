@@ -254,7 +254,7 @@
   .pl-trend-change div:first-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.25rem 0.7rem; align-items: baseline; }
 }
 .pl-trend svg { cursor: crosshair; }
-.pl-trend svg:focus-visible { outline: 2px solid var(--focus-ring); }
+.pl-plot svg:focus-visible { outline: 2px solid var(--focus-ring); }
 .pl-trend .pl-readout {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.8rem;
   margin-top: 0.45rem; padding-top: 0.6rem; border-top: 1px solid var(--line); overflow-wrap: anywhere;
@@ -458,21 +458,21 @@
   .pl-item-sub { grid-column: 1 / -1; grid-row: 4; padding-left: 0 !important; }
 }
 @container page (max-width: 46rem) {
-  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table) :is(tbody, tfoot) { display: block; }
-  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table) tr {
+  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table, .pl-compare:not(.pl-days)) :is(tbody, tfoot) { display: block; }
+  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table, .pl-compare:not(.pl-days)) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table, .pl-compare:not(.pl-days)) tr {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem 1rem;
     border-top: 1px solid var(--line); padding-block: 1rem;
   }
-  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table) td {
+  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table, .pl-compare:not(.pl-days)) td {
     padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; text-align: left;
   }
-  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table) :is(td:first-child, th[scope="row"]) { grid-column: 1 / -1; font-weight: 600; }
-  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table) td[data-label]::before {
+  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table, .pl-compare:not(.pl-days)) :is(td:first-child, th[scope="row"]) { grid-column: 1 / -1; font-weight: 600; }
+  .pl :is(.pl-cycle-table, .pl-models, .pl-by-model .uz-table, .pl-compare:not(.pl-days)) td[data-label]::before {
     content: attr(data-label); display: block; margin-bottom: 0.15rem; font-size: var(--fs-sm); color: var(--uz-sub); font-weight: 400;
   }
   .pl .pl-cell-name > span { max-width: 11rem; white-space: normal; overflow-wrap: anywhere; }
-  .pl .pl-models .pl-cell-name > span { max-width: none; }
+  .pl :is(.pl-models, .pl-compare:not(.pl-days)) .pl-cell-name > span { max-width: none; }
   .pl-detail .pl-cell-notes { grid-column: 1 / -1; }
   .pl-detail .pl-cell-notes.is-empty { display: none; }
 
