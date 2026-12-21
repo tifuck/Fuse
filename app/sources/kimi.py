@@ -726,10 +726,6 @@ def _store_billing(cred_id: int, parsed: dict, *, error: str = "", region: str |
             extra["email"] = profile["email"]
         if profile.get("name"):
             extra["name"] = profile["name"]
-        if profile.get("plan_type"):
-            extra["plan_type"] = profile["plan_type"]
-            parsed = dict(parsed)
-            parsed.setdefault("plan_type", profile["plan_type"])
     if error:
         billing["last_error"] = error[:200]
         extra["billing"] = billing
@@ -737,8 +733,9 @@ def _store_billing(cred_id: int, parsed: dict, *, error: str = "", region: str |
             accounts.update_extra(cred_id, extra)
         return billing
     clean = {k: v for k, v in parsed.items() if not str(k).startswith("_")}
-    if extra.get("plan_type") and not clean.get("plan_type"):
-        clean["plan_type"] = extra["plan_type"]
+    plan = clean.get("plan_type") or (profile or {}).get("plan_type") or billing.get("plan_type") or extra.get("plan_type")
+    if plan:
+        clean["plan_type"] = extra["plan_type"] = plan
     billing.update(clean)
     billing["fetched_at"] = now
     billing["last_error"] = ""

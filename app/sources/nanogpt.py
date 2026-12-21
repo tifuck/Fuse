@@ -677,6 +677,9 @@ async def fetch_usage(key: str) -> tuple[dict | None, str]:
         # A pay-as-you-go reading: no plan, only money.
         data = {}
     parsed = parse_usage(data)
+    if not isinstance(data.get("active"), bool):
+        # A balance alone can't confirm a cancellation for plan history.
+        parsed["windows_stale"] = True
     if balance is not None and balance >= 0:
         parsed["prepaid_cents"] = int(round(balance * 100))
     return parsed, ""

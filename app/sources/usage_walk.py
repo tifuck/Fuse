@@ -24,7 +24,7 @@ from . import openrouter as openrouter_mod
 from . import refuseless as refuseless_mod
 from . import pool_refresh
 from . import zai as zai_mod
-from .pool_pick import CHATGPT_FREE_PLANS, chatgpt_plan_type
+from .pool_pick import chatgpt_plan_type
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +82,8 @@ def _checked_at(extra: dict) -> str:
 def _is_paid(kind: str, extra: dict) -> bool:
     billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
     if kind == "chatgpt":
-        plan = chatgpt_plan_type(extra)
-        if not plan:
-            return True
-        return plan not in CHATGPT_FREE_PLANS
+        # Go has Free's model access but is a paid subscription.
+        return chatgpt_plan_type(extra) != "free"
     if kind == "openrouter":
         info = extra.get("key_info") if isinstance(extra.get("key_info"), dict) else {}
         return not bool(info.get("is_free_tier"))

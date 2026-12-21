@@ -303,8 +303,7 @@ def _store_billing(cred_id: int, billing: dict, *, plan_type: str = "", project_
         extra["plan_type"] = plan_type
     if project_id:
         extra["project_id"] = project_id
-    if tier_id:
-        extra["tier_id"] = tier_id
+    extra["tier_id"] = tier_id
     source = db.fetchone("SELECT config FROM sources WHERE id=?", (row["source_id"],))
     try:
         cfg = json.loads((source["config"] if source else None) or "{}")
@@ -863,8 +862,13 @@ async def _read_tier(token: str, tier: dict) -> None:
         return
     info, _ = _extract_load_info(data) if status == 200 else ({}, "")
     if info:
-        tier.update(project_id=info.get("project_id") or tier["project_id"], plan_type=info.get("plan_type") or tier["plan_type"],
-                    tier_id=info.get("tier_id") or tier["tier_id"], tier_checked_at=db.now())
+        tier["project_id"] = info["project_id"]
+        name = info["plan_type"]
+        if info["tier_id"] or name != "Antigravity":
+            # A name-only reply can change plans, but cannot tell the two Ultras apart.
+            if info["tier_id"] or name.casefold() != tier["plan_type"].casefold():
+                tier["tier_id"] = info["tier_id"]
+            tier.update(plan_type=name, tier_checked_at=db.now())
 
 
 def _tier_due(checked_at: str) -> bool:
@@ -912,14 +916,15 @@ async def refresh_stale_quotas() -> None:
     await pool_refresh.sweep("antigravity", rows, refresh_quota, "Antigravity quota refresh", ttl=STALE_QUOTA_TTL)
 
 
-def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "", project_id: str = "", tier_id: str = "",
+def _save_quota(row, windows: list[dict], last_error: str, *, plan_type: str = "", project_id: str = "", tier_id: str | None = None,
                 tier_checked_at: str = "") -> dict:
     """Store one quota read on the account; a failed read keeps the last windows."""
     extra = accounts.cred_extra(row)
     billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
     plan_type = plan_type or str(extra.get("plan_type") or billing.get("plan_type") or "Antigravity")
     project_id = project_id or str(extra.get("project_id") or billing.get("project_id") or "") or CONSUMER_PROJECT
-    tier_id = tier_id or str(extra.get("tier_id") or billing.get("tier_id") or "")
+    if tier_id is None:
+        tier_id = str(extra.get("tier_id") or billing.get("tier_id") or "")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     effective_windows = windows if windows else list(billing.get("windows") or [])
     peak = max((w["percent"] for w in effective_windows if isinstance(w, dict) and w.get("percent") is not None), default=None)
