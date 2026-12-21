@@ -207,6 +207,16 @@
 .pl-key-rough { width: 1.3rem; height: 0.55rem; border-radius: 2px; background-color: var(--uz-sub); }
 
 /* —— Plan and model history —— */
+.pl-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 0 1.5rem; }
+.pl-overview button {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.6rem; align-items: baseline;
+  text-align: left; color: var(--mist); padding: 0.65rem 0.35rem; border-bottom: 1px solid var(--line);
+  font-size: var(--fs-md); font-weight: 550; overflow-wrap: anywhere;
+}
+.pl-overview button:hover { background: var(--uz-hover); }
+.pl-overview small { grid-column: 1 / -1; font-size: var(--fs-sm); color: var(--uz-sub); font-weight: 400; }
+.pl-overview b { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.pl-overview .pl-insufficient, .pl-trend-change b.pl-insufficient { color: var(--mute); font-weight: 400; }
 .pl-how, .pl-trend-summary, .pl-series-list { color: var(--uz-sub); font-size: var(--fs-sm); line-height: 1.5; }
 .pl-how, .pl-how p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 .pl-how { justify-content: space-between; }
@@ -246,7 +256,7 @@
 .pl-trend-change b { color: var(--mist); font-size: var(--fs-md); }
 .pl-trend-change b.pl-done { color: var(--uz-good); }
 .pl-trend-change b.pl-flag { color: var(--uz-warn); }
-.pl-trend-change div:first-child b { font-size: 1.35rem; line-height: 1.1; }
+.pl-trend-change b.pl-shift { font-size: 1.35rem; line-height: 1.1; }
 .pl-trend-change small { display: block; margin-top: 0.25rem; }
 .pl-trend-change p { grid-column: 1 / -1; }
 @container page (max-width: 36rem) {

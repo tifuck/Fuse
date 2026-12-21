@@ -303,7 +303,11 @@
   function windowKeys(t) {
     const keys = Object.keys(t.selected?.windows || t.by_window || {});
     const at = (k) => (VIEW_ORDER.includes(k) ? VIEW_ORDER.indexOf(k) : VIEW_ORDER.length);
-    return keys.sort((a, b) => at(a) - at(b) || a.localeCompare(b));
+    // A model meter can already bind its parent window. Keep both raw rates in the drawer.
+    return keys.filter((k) => !t.selected || !k.startsWith("m:") || !keys.some((other) =>
+      !other.startsWith("m:") && t.windows[k]?.span && t.windows[k].span === t.windows[other]?.span
+      && usable(t.selected, k) === usable(t.selected, other)
+    )).sort((a, b) => at(a) - at(b) || a.localeCompare(b));
   }
   function measure(t, what) {
     const tokens = state.unit === "tokens";
@@ -324,9 +328,8 @@
   function limited(t) {
     return t.limited || MIXED_BILLING.includes(t.provider) || Object.values(t.windows || {}).some((w) => w.limited);
   }
-  function rough(t, what) {
-    const source = t.selected || t;
-    const confidence = what === "month" ? source.confidence : (t.selected?.windows || t.by_window)?.[what]?.confidence;
+  function rough(t, what, model = t.selected) {
+    const confidence = what === "month" ? (model || t).confidence : (model?.windows || t.by_window)?.[what]?.confidence;
     return confidence !== "high" || limited(t) || t.inferred || t.historical || t.measured_through;
   }
   function groupScaleTop(rows) {
@@ -446,15 +449,16 @@
     if (!models.length) return '<p class="pl-note">No individual model estimate from accounts visible to you.</p>';
     const cols = [...new Set(models.flatMap((m) => Object.keys(m.windows)))];
     const label = (k) => shortWindowName(k, models.find((m) => m.windows[k]).windows[k].label);
-    function cell(title, value, confidence, raw = null) {
-      const estimate = value === null ? "—" : (confidence === "high" ? "" : "≈") + measureText(value, "month");
-      const full = raw !== null && raw !== value ? `<small>${measureText(raw, "month")} at 100%</small>` : "";
+    function cell(title, value, approximate, raw = null) {
+      const prefix = approximate ? "≈" : "";
+      const estimate = value === null ? "—" : prefix + measureText(value, "month");
+      const full = raw !== null && raw !== value ? `<small>${prefix}${measureText(raw, "month")} at 100%</small>` : "";
       return `<td class="num" data-label="${esc(title)}">${estimate}${full}</td>`;
     }
     return `<div class="pl-scroll pl-by-model" role="region" aria-label="Usable estimates by model" tabindex="0"><table class="uz-table">
       <thead><tr><th scope="col">One model · usable</th>${cols.map((k) => `<th scope="col" class="num">${esc(label(k))}</th>`).join("")}<th scope="col" class="num">Month</th></tr></thead>
       <tbody>${models.map((m) => `<tr><th scope="row">${esc(m.model)}${capped(m) ? `<small>${share(m.share)} weekly cap</small>` : ""}</th>
-        ${cols.map((k) => cell(label(k), usable(m, k), m.windows[k]?.confidence, num(m.windows[k]?.[state.unit]))).join("")}${cell("Month", modelMonth(m), m.confidence)}</tr>`).join("")}</tbody>
+        ${cols.map((k) => cell(label(k), usable(m, k), rough(t, k, m), num(m.windows[k]?.[state.unit]))).join("")}${cell("Month", modelMonth(m), rough(t, "month", m))}</tr>`).join("")}</tbody>
     </table></div>${models.some(capped) ? '<p class="pl-note">100% extrapolates the rate before caps. Only the usable estimate accounts for the model limit.</p>' : ""}`;
   }
 
@@ -474,10 +478,10 @@
     const winItems = keys.map((k) => {
       const w = t.by_window[k];
       const tok = tokenTotal(w.tokens);
-      const isRough = w.confidence !== "high";
+      const isRough = rough(t, k, null);
       return `<div class="pl-exp-item">
         <span class="pl-exp-label">${esc(w.label)}${w.rolling ? " (rolling)" : ""}</span>
-        <strong>${isRough ? "≈" : ""}${dollars(w.usd)}${tok ? ` <small>${esc(compact(tok))} tokens</small>` : ""}</strong>
+        <strong>${isRough ? "≈" : ""}${dollars(w.usd)}${tok ? ` <small>${isRough ? "≈" : ""}${esc(compact(tok))} tokens</small>` : ""}</strong>
       </div>`;
     }).join("");
 
@@ -526,7 +530,7 @@
     }
 
     return `<div class="pl-exp-wrap" id="pl-exp-${t.plan_id}"${open ? "" : ' aria-hidden="true" inert'}><div class="pl-exp-inner"><div class="pl-exp">
-      <div class="pl-exp-wins"><span class="pl-note">Observed mix · full windows</span>${winItems}<button type="button" class="btn sm" data-pl-trend="${t.plan_id}">${t.historical || t.measured_through ? "All history" : "History by model"}</button></div>
+      <div class="pl-exp-wins"><span class="pl-note">Observed mix · full windows</span>${winItems}<button type="button" class="btn sm" data-pl-trend="${t.plan_id}">${t.historical || t.measured_through || t.fallback ? "All history" : "History by model"}</button></div>
       ${modelTable(t)}
       ${extra.length ? `<div class="pl-exp-meta">${extra.join("")}</div>` : ""}
     </div></div></div>`;
@@ -562,12 +566,17 @@
     const range = t.selected || m === null ? "" : modelRange(t);
     const confidence = (t.selected || t).confidence;
     const confidenceLabel = confidence ? `${capitalize(confidence)} confidence` : "Confidence unknown";
+    const prior = t.fallback;
+    const priorModel = prior && t.selected && prior.models?.find((model) => model.model === t.selected.model);
+    const previous = !prior?.measured_through || m !== null ? null : t.selected
+      ? (priorModel ? modelMonth(priorModel) : null) : measure(prior, "month");
     const caveats = [
       t.historical || t.measured_through ? `Historical${t.measured_through ? " through " + trendDate(t.measured_through.slice(0, 10)) : ""}` : "",
       t.inferred ? "Inferred tier" : "",
       !t.confirmed && t.monthly_usd != null ? "Unconfirmed price" : "",
       limited(t) ? "Limited coverage" : "",
-      m === null ? "No monthly estimate" : confidence === "high" && isRough ? "" : confidenceLabel,
+      m === null ? "No current monthly estimate" : confidence === "high" && isRough ? "" : confidenceLabel,
+      previous === null ? "" : `Historical ≈${measureText(previous, "month")}/mo through ${trendDate(prior.measured_through.slice(0, 10))}`,
       t.selected && capped(t.selected) ? `${share(t.selected.share)} weekly cap` : "",
     ].filter(Boolean);
 
@@ -693,7 +702,7 @@
     if (tiers.some((t) => rough(t, "month"))) notes.push('<span class="pl-key"><i class="pl-key-rough"></i>≈ Limited or variable data</span>');
     notes.push("<span>Tokens include cache reads and writes. Estimates exclude bonus resets and offer boosts. Open a plan for workload and coverage.</span>");
     if (tiers.some((t) => t.inferred)) notes.push("<span>≈ before a price means the tier was inferred.</span>");
-    if (tiers.some((t) => t.historical || t.measured_through)) notes.push("<span>Historical figures use earlier measurements, not current evidence.</span>");
+    if (tiers.some((t) => t.historical || t.measured_through || t.fallback)) notes.push("<span>Historical figures use earlier measurements, not current evidence.</span>");
     if (rows.some((t) => !t.confirmed)) notes.push("<span>Some list prices are unconfirmed (editable in Admin › Pricing).</span>");
 
     const context = state.model ? `Only visible ${esc(state.model)} estimates · one scale across plans.` : "Each plan’s observed workload · bars scale within each group.";
@@ -736,8 +745,16 @@
     </section>`;
   }
 
-  function historyRow(t) {
-    const id = t.plan_id;
+  function historyTier(id) {
+    const current = data.tiers.find((t) => t.plan_id === id);
+    if (current) return current;
+    const plan = data.catalog.find((c) => c.id === id);
+    if (!plan) return null;
+    const provider = [...data.tiers, ...data.accounts].find((t) => t.provider === plan.provider);
+    return { ...plan, plan_id: id, provider_label: plan.provider_label || provider?.provider_label || capitalize(plan.provider.replaceAll("_", " ")) };
+  }
+
+  function historySelection(id) {
     const meters = historyData.tiers[id];
     const preferred = ["7d", "30d", "plan", "1d", "5h"];
     const rank = (m) => {
@@ -745,11 +762,25 @@
       return index < 0 ? preferred.length : index;
     };
     meters.sort((a, b) => rank(a) - rank(b) || b.series.length - a.series.length || a.k.localeCompare(b.k));
-    const model = state.models.has(id) ? state.models.get(id) : state.model;
+    const model = state.models.has(id) ? state.models.get(id) : state.model || null;
     const meter = meters.find((m) => m.k === state.meters.get(id))
+      || meters.find((m) => m.series.some((s) => s.model === model && s.trend?.[state.unit]?.percent != null))
       || meters.find((m) => m.series.some((s) => s.model === model)) || meters[0];
+    const selected = meter.series.find((s) => s.model === model) || meter.series[0];
+    return { meters, meter, selected };
+  }
+
+  function historyShortcut(t) {
+    const { meter, selected } = historySelection(t.plan_id);
+    const { signal, caution } = trendSignal(selected);
+    const context = [shortWindowName(meter.k, meter.label), selected.model || "All models", caution].filter(Boolean);
+    return `<button type="button" data-pl-jump="${t.plan_id}"><span>${esc(planName(t))}</span>${signal}<small>${esc(context.join(" · "))}</small></button>`;
+  }
+
+  function historyRow(t) {
+    const id = t.plan_id;
+    const { meters, meter, selected } = historySelection(id);
     const series = meter.series;
-    const selected = series.find((s) => s.model === model) || series[0];
     const accounts = meter.accounts || [];
     const split = accounts.length > 0 && state.byAccount.has(id);
     const count = new Set(accounts.map((p) => p.account_id)).size;
@@ -821,24 +852,36 @@
     return niceMax(Math.max(top, ...series.points.map((p) => p[state.unit])) * 1.06);
   }
 
+  function trendSignal(series) {
+    const t = series.trend?.[state.unit];
+    const p = num(t?.percent);
+    if (p === null || num(t.before) === null || num(t.after) === null) return { signal: '<b class="pl-insufficient">Not enough data</b>', caution: t?.caution || "" };
+    const notes = t.caution ? t.caution.split("; ") : [];
+    if (series.confidence === "low" && !notes.includes("Limited evidence")) notes.push("Limited evidence");
+    const caution = notes.join(" · ");
+    if (notes.includes("No shared plan period")) return { signal: '<b class="pl-insufficient">Not comparable</b>', caution };
+    if (Math.abs(p) < historyData.threshold * 100) {
+      return { signal: `<b class="pl-steady">Stable · ${p > 0 ? "+" : ""}${p}%</b>`, caution };
+    }
+    const direction = p > 0 ? "↑" : "↓";
+    const wording = p > 0 ? "more" : "less";
+    return { signal: `<b class="pl-shift ${p > 0 ? "pl-done" : "pl-flag"}">${direction} ${Math.abs(p)}% ${wording}</b>`, caution };
+  }
+
   function trendSummary(series, label, mixed) {
     const t = series.trend?.[state.unit];
     const heading = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${esc([plural(series.points.length, "observation"), mixed].filter(Boolean).join(" · "))}</span></div>`;
     const cap = capped(series) ? `<p class="pl-note warn">100% extrapolation only · usable share capped at ${share(series.share)}.</p>` : "";
     if (!t || num(t.before) === null || num(t.after) === null) return `${heading}${cap}<p class="pl-note">Not enough history to compare periods.</p>`;
-    const p = num(t.percent);
-    const sparse = series.confidence === "low" || series.points.length < 3;
-    const caution = [t.caution || (sparse ? "Limited evidence" : ""), mixed ? "Workloads may differ" : ""].filter(Boolean).join(" · ");
+    const { signal, caution } = trendSignal(series);
     const unit = state.unit === "usd" ? "API value" : "tokens";
-    const direction = p > 0 ? "Up" : p < 0 ? "Down" : "";
-    const amount = p === null ? "No % comparison" : p === 0 ? "0% measured" : `${p > 0 ? "+" : "−"}${Number(Math.abs(p).toFixed(2)) || "<0.01"}%`;
+    const other = num(series.trend[state.unit === "usd" ? "tokens" : "usd"]?.percent);
+    const context = other === null || caution.includes("No shared plan period") ? "" : ` · ${state.unit === "usd" ? "Tokens" : "API value"} ${other > 0 ? "+" : ""}${other}%`;
     const dates = (a, b) => a === b ? trendDate(a) : `${a.slice(0, 4) === b.slice(0, 4) ? dayLabel(a) : trendDate(a)} – ${trendDate(b)}`;
     const value = state.unit === "usd" ? money : (v) => intFmt.format(Math.round(v));
     const period = (name, v, a, b) => `<div>${name} <b>${esc(value(v))}</b><small>${esc(dates(a, b))}</small></div>`;
     return `${heading}${cap}<div class="pl-trend-change">
-      <div><b class="${caution ? "" : p > 0 ? "pl-done" : p < 0 ? "pl-flag" : ""}">
-        ${direction ? `<span aria-hidden="true">${p > 0 ? "↑" : "↓"}</span><span class="visually-hidden">${direction}</span>` : ""} ${esc(amount)}</b>
-        <small>Observed ${unit} · ${esc(label)}</small></div>
+      <div>${signal}<small>${unit} · ${esc(label + context)}</small></div>
       ${period("Earlier", t.before, t.from, lastDay(t.split))}${period("Recent", t.after, t.split, t.through)}
       ${caution ? `<p class="pl-note warn">${esc(caution)}</p>` : ""}
     </div>`;
@@ -893,7 +936,7 @@
       if (current === next) return;
       current = next;
       const p = points[current], d = days[current];
-      const factor = num(p.factor);
+      const factor = admin || el.hasAttribute("data-pl-period-plot") ? num(p.factor) : null;
       const adjustment = factor === 0 ? "Mixed offer rates · normalized" : factor > 1 ? `${factor}× offer · normalized` : "";
       const value = money(p.usd), tokens = `${compact(p.tokens)} tokens`;
       const sample = p.measured_pct != null ? `${p.measured_pct}% quota sampled` : "";
@@ -932,21 +975,24 @@
 
   function renderHistory() {
     if (!historyData || state.tab !== "history") return;
-    const rows = data.tiers.filter((t) => historyData.tiers[t.plan_id]);
+    const rows = Object.keys(historyData.tiers).map((id) => historyTier(Number(id))).filter(Boolean);
     if (!rows.length) {
       historyView.innerHTML = `<p class="uz-panel uz-empty">No qualifying quota measurements${!state.allHistory ? " in this range. Try All." : " yet. A window needs at least 5% of clean quota use."}</p>`;
       return;
     }
-    historyView.innerHTML = `<p class="pl-note">Earlier vs recent: quota-weighted halves of observed history, not confirmed plan changes. Models, caching and API prices can shift.</p>
+    const groups = planGroups(rows);
+    historyView.innerHTML = `<p class="pl-note">Recent vs earlier · ${state.unit === "usd" ? "API value" : "tokens"} per full window. Arrows mark shifts of at least ${pct(historyData.threshold * 100)}, not confirmed plan changes.</p>
+      <nav class="pl-overview" aria-label="Plan trends across accounts">${groups.flatMap((g) => g.rows.map(historyShortcut)).join("")}</nav>
       <div class="pl-how"><p><i></i>Estimate <i class="open"></i>Provisional <i class="avg"></i>Average</p>
       <details><summary>Reading the chart</summary>
         ${data.accounts.length ? "<p>By account shows each plan period on the same dates and scale. Set the price paid to distinguish complimentary and paid access. List price alone never marks an account as paid.</p>" : ""}
+        <p>The overview combines accounts for the selected model and window. We compare quota-weighted rates in two calendar halves, with at least two qualifying days in each. Stable means within the threshold, not proof of unchanged limits.</p>
         <p>Each dot estimates a full window through that UTC date. Small samples can span days. Open circles can change. A faint line crosses dates without an estimate, not zero usage.</p>
         <p>Early resets aren’t extra plan value. An offer rate on a point marks actual adjustments to standard rates, not eligibility for the whole day.</p>
         <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
         <p>“All models” includes mixed usage across the plan. Model rows say what a full window buys on that model alone, ${admin ? "across accounts" : "on accounts you own"}; mixed usage can inform estimates. Model dots need sufficiently isolated usage. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
         <p>≈ means limited or variable data. Each cycle needs at least 5 percentage points of clean use. Repricing can change past estimates. For mixed billing, some paid traffic may be included.</p>
-      </details></div>` + planGroups(rows).map((g) => `<section class="uz-panel pl-group-card"><header class="pl-group-head"><div class="pl-group-title"><h2>${esc(g.title)}</h2></div></header>${g.rows.map(historyRow).join("")}</section>`).join("");
+      </details></div>` + groups.map((g) => `<section class="uz-panel pl-group-card"><header class="pl-group-head"><div class="pl-group-title"><h2>${esc(g.title)}</h2></div></header>${g.rows.map(historyRow).join("")}</section>`).join("");
     drawTrends();
   }
 
@@ -999,11 +1045,14 @@
     const coverage = [priced === active.length ? plural(priced, "account") : `${priced} of ${plural(active.length, "account")} priced`,
       listPrices ? `${listPrices} at list price` : ""].filter(Boolean).join(" · ");
     const capacity = [`${measured.length} of ${active.length} measured`, util === null ? "" : `${share(util)} est. utilization`];
+    const included = accounts.filter((a) => a.month.realized_usd != null);
     const partial = accounts.some((a) => a.month.unpriced || a.unmetered_share || MIXED_BILLING.includes(a.provider));
+    const scope = included.length < accounts.length ? `${included.length} of ${plural(accounts.length, "account")} measured`
+      : off ? `Includes ${plural(off, "disabled account")}` : "All accounts";
     el.innerHTML = `
       <div><dt>Monthly cost</dt><dd>${cost}<small>${active.length ? coverage : "Disabled plans excluded"}</small></dd></div>
       ${measured.length ? `<div><dt>Est. API capacity / mo</dt><dd>${money(possible)}<small>${capacity.filter(Boolean).join(" · ")}</small></dd></div>` : ""}
-      <div><dt>Included API value · ${data.days}d</dt><dd>${money(t.realized_usd)}<small>${off ? `Includes ${plural(off, "disabled account")}` : "All accounts"}${partial ? " · partial or uncertain" : ""}</small></dd></div>`;
+      <div><dt>Included API value · ${data.days}d</dt><dd>${included.length ? money(t.realized_usd) : "Unknown"}<small>${scope}${partial ? " · partial or uncertain" : ""}</small></dd></div>`;
   }
   // "Claude Gpt · Weekly" -> "Claude Gpt": one row per metered group, shortest window first.
   function quotaGroup(w) {
@@ -1063,11 +1112,11 @@
     if (m.limited || a.windows.some((w) => w.capacity?.limited)) notes.push('<p class="pl-note warn">Limited measurement coverage. Capacity and utilization may be unreliable.</p>');
     if (m.unpriced) notes.push(`<p class="pl-note warn">Partial API value: ${plural(m.unpriced, "usage record")} without a price.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests lacked token counts.</p>`);
-    if (m.bonus_resets) notes.push(`<p class="pl-note">${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)} of quota in ${data.days}d. It counts as bonus use, not plan value.</p>`);
+    if (m.bonus_resets && m.bonus_usd > 0) notes.push(`<p class="pl-note">${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)} of quota in ${data.days}d. It counts as bonus use, not plan value.</p>`);
     if (num(m.offer_usd) >= 0.01) notes.push(`<p class="pl-note">Limited-time offers covered about ${money(m.offer_usd)} of use in ${data.days}d. It counts as bonus use, not plan value.</p>`);
     const period = [];
     if (m.current_usd != null) period.push(`Current period in range: ${money(m.current_usd)} included`);
-    if (m.available_usd != null) period.push(`est. ${perMonth(m.available_usd)} available with bonuses`);
+    if (m.available_usd != null) period.push(`est. ${perMonth(m.available_usd)} available${m.bonus_usd > 0 || m.offer_usd > 0 ? " with bonuses" : ""}`);
     if (m.current_usd != null && m.realized_per_dollar != null && !a.disabled) {
       period.push(`${ratioText(m.realized_per_dollar)} effective API value per ${a.plan.price_source === "own" ? "paid" : "list"} dollar at this monthly pace`);
     }
@@ -1083,7 +1132,7 @@
           <div class="pl-acct-name"><h3 id="pl-acct-${a.id}">${esc(a.name)}</h3>${a.disabled ? '<span class="pl-disabled">Disabled</span>' : ""}</div>
           <p class="pl-acct-meta">${planCell(a)}${owner}<span>${esc(meta)}</span></p>
         </div>
-        <div class="pl-acct-stat"><span>Included · ${data.days}d</span><b class="pl-val-num">${money(m.realized_usd)}</b></div>
+        <div class="pl-acct-stat"><span>Included · ${data.days}d</span><b class="pl-val-num">${m.realized_usd == null ? "Unknown" : money(m.realized_usd)}</b></div>
         <div class="pl-acct-stat"><span>Est. utilization</span>${badge}</div>
       </div>
       <div class="pl-acct-body">
@@ -1295,12 +1344,15 @@
   }
 
   /* Quota % per window (stepped lines) over Fuse cost per hour (bars). */
+  function usageLabel() {
+    return detail.provider === "lyber" ? "Recorded" : "Included";
+  }
   function quotaBlock() {
     const legend =
       (detail.windows || []).map((w, i) => `<span><i class="uz-dot" style="background:${cssVar(WINDOW_COLORS[i % WINDOW_COLORS.length])}"></i>${esc(w.label)} used</span>`).join("") +
-      `<span><i class="uz-dot" style="background:${cssVar("--uz-s4")}"></i>Included value per hour</span>`;
+      `<span><i class="uz-dot" style="background:${cssVar("--uz-s4")}"></i>${usageLabel()} value per hour</span>`;
     return `<section class="pl-block" aria-labelledby="pl-quota-title">
-      <div class="pl-block-head"><div><h3 id="pl-quota-title">Quota and included API value</h3><p class="uz-sub">UTC · gaps after resets or long pauses. Use arrow keys to inspect each hour.</p></div></div>
+      <div class="pl-block-head"><div><h3 id="pl-quota-title">Quota and ${usageLabel().toLowerCase()} API value</h3><p class="uz-sub">UTC · gaps after resets or long pauses. Use arrow keys to inspect each hour.</p></div></div>
       <div class="pl-plot" data-pl-quota></div>
       <div class="uz-legend">${legend}</div>
       <p class="pl-readout" data-pl-readout></p>
@@ -1355,7 +1407,7 @@
     const X = (t) => left + ((t - t0) / (t1 - t0)) * plotW;
     const Y = (p) => top + pctH - (Math.max(0, Math.min(100, p)) / 100) * pctH;
     const names = wins.map((x) => x.label).join(" and ");
-    let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" aria-valuemin="${t0}" aria-valuemax="${t1 - 1}" aria-label="${esc(`${names} quota used, and included API value per hour, ${dayLabel(detail.start)} to ${dayLabel(lastDay(detail.end))}`)}">`;
+    let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" aria-valuemin="${t0}" aria-valuemax="${t1 - 1}" aria-label="${esc(`${names} quota used, and ${usageLabel().toLowerCase()} API value per hour, ${dayLabel(detail.start)} to ${dayLabel(lastDay(detail.end))}`)}">`;
     [0, 50, 100].forEach((p) => {
       const gy = Math.round(Y(p)) + 0.5;
       svg += `<line class="grid${p ? "" : " base"}" x1="${left}" x2="${w - right}" y1="${gy}" y2="${gy}"/><text class="axis" x="${left - 8}" y="${gy + 3.5}" text-anchor="end" aria-hidden="true">${p}%</text>`;
@@ -1404,7 +1456,7 @@
         return `${win.label} ${pct(p[1])} at ${when(p[0], SHORT)}`;
       });
       const hour = hours.find(([ht]) => t >= ht && t < ht + 3600);
-      parts.push(hour ? `${money(hour[1])} included that hour` : "No recorded usage that hour");
+      parts.push(hour ? `${money(hour[1])} ${usageLabel().toLowerCase()} that hour` : "No recorded usage that hour");
       out.textContent = `${when(t, SHORT)} UTC · ${parts.join(" · ")}`;
       node.setAttribute("aria-valuenow", Math.floor(t));
       node.setAttribute("aria-valuetext", out.textContent);
@@ -1494,14 +1546,14 @@
         <td class="num" data-label="${USAGE_COLUMNS[5]}">${money(m.cost_usd)}${m.unpriced ? `<small>${plural(m.unpriced, "request")} unpriced</small>` : ""}</td>
       </tr>`;
     const table = models.length
-      ? `<div class="pl-scroll" role="region" aria-label="Included usage by model" tabindex="0"><table class="uz-table pl-models">
+      ? `<div class="pl-scroll" role="region" aria-label="${usageLabel()} usage by model" tabindex="0"><table class="uz-table pl-models">
           <thead><tr><th scope="col">Model</th>${USAGE_COLUMNS.map((l) => `<th scope="col" class="num">${l}</th>`).join("")}</tr></thead>
           <tbody>${models.map((m) => row(m, `<span title="${esc(m.model)}">${esc(m.model || "Unknown")}</span>`)).join("")}</tbody>
           ${models.length > 1 ? `<tfoot>${row(t, "Total")}</tfoot>` : ""}
         </table></div>`
       : '<p class="uz-empty">No Fuse usage on this account in this range.</p>';
     return `<section class="pl-block" aria-labelledby="pl-usage-title">
-      <div class="pl-block-head"><div><h3 id="pl-usage-title">Usage</h3><p class="uz-sub">Included usage at API prices (UTC), ${esc(dayLabel(u.start || detail.start))} to ${esc(dayLabel(lastDay(u.end || detail.end)))}</p></div></div>
+      <div class="pl-block-head"><div><h3 id="pl-usage-title">Usage</h3><p class="uz-sub">${usageLabel()} usage at API prices${detail.provider === "lyber" ? " · included share unknown" : ""} (UTC), ${esc(dayLabel(u.start || detail.start))} to ${esc(dayLabel(lastDay(u.end || detail.end)))}</p></div></div>
       <div class="uz-stats pl-usage-stats">
         ${stat("API value", money(t.cost_usd), t.unpriced ? `${plural(t.unpriced, "request")} unpriced` : "At API prices")}
         ${stat("Requests", intFmt.format(t.requests || 0), t.requests ? `${intFmt.format(t.ok || 0)} succeeded` : "None")}
@@ -1532,7 +1584,7 @@
     const val = (day) => Number((byDay.get(day) || {})[cost ? "cost_usd" : "tokens"]) || 0;
     const max = Math.max(0, ...days.map(val));
     if (!max) {
-      el.innerHTML = `<p class="uz-empty">${byDay.size ? "No measured values for this metric." : "No included usage recorded in this range."}</p>`;
+      el.innerHTML = `<p class="uz-empty">${byDay.size ? "No measured values for this metric." : "No usage recorded in this range."}</p>`;
       return;
     }
     const fmt = cost ? money : compact;
@@ -1899,7 +1951,7 @@
       state.tab = ds.plTab || "history";
       if (ds.plTrend) {
         const t = data.tiers.find((item) => item.plan_id === Number(ds.plTrend));
-        state.allHistory = Boolean(t?.historical || t?.measured_through);
+        state.allHistory = Boolean(t?.historical || t?.measured_through || t?.fallback);
         if (t && state.model) {
           state.models.set(t.plan_id, state.model);
           state.meters.delete(t.plan_id);
@@ -1918,14 +1970,24 @@
         drawDaily();
       }
     } else if ("plRetry" in ds) showHistory();
-    else if (ds.plWindow || ds.plSeries || "plSplit" in ds) {
+    else if (ds.plJump) {
+      const row = historyView.querySelector(`[data-pl-history="${Number(ds.plJump)}"]`);
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "start" });
+    } else if (ds.plWindow || ds.plSeries || "plSplit" in ds) {
       const row = b.closest("[data-pl-history]");
       const id = Number(row.dataset.plHistory);
       const meters = historyData.tiers[id];
       if ("plSplit" in ds) state.byAccount.has(id) ? state.byAccount.delete(id) : state.byAccount.add(id);
       else if (ds.plWindow) state.meters.set(id, meters[ds.plWindow].k);
-      else state.models.set(id, meters[row.querySelector("[data-pl-chart]").dataset.plChart].series[ds.plSeries].model);
-      row.outerHTML = historyRow(data.tiers.find((t) => t.plan_id === id));
+      else {
+        const meter = meters[row.querySelector("[data-pl-chart]").dataset.plChart];
+        state.meters.set(id, meter.k);
+        state.models.set(id, meter.series[ds.plSeries].model);
+      }
+      const tier = historyTier(id);
+      row.outerHTML = historyRow(tier);
+      $(`[data-pl-jump="${id}"]`).outerHTML = historyShortcut(tier);
       drawTrends([$(`[data-pl-history="${id}"]`)]);
       const pressed = ds.plWindow ? "[data-pl-window][aria-pressed=true]" : ds.plSeries ? "[data-pl-series][aria-pressed=true]" : "[data-pl-split]";
       $(`[data-pl-history="${id}"] ${pressed}`)?.focus({ preventScroll: true });
