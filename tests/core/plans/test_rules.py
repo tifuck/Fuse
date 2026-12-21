@@ -134,6 +134,16 @@ def test_paid_extras_are_not_the_plans_quota(fresh_db):
     assert (five["cost_clean"], week["cost_clean"], week["cost_total"]) == (1_000_000, 1_000_000, 13_000_000)
 
 
+def test_a_turn_finished_past_a_full_five_hours_still_counts_for_the_week(fresh_db):
+    uid, cred = account()
+    both = lambda five, week: [_win(five, 300, "5h", 18000), _win(week, 5 * DAY)]
+    for t, five, week in ((0, 0, 0), (20, 100, 10), (40, 100, 12)):
+        reading(cred, t, both(five, week), invokes=t)
+        event(uid, cred, t + 10, 1_000_000 if t < 20 else 200_000)
+    _, week = _cycles(cred)
+    assert (week["pct_clean"], week["cost_clean"]) == (12, 1_200_000)
+
+
 def _part(pct, **mix):
     return {"day": "2026-12-12", "pct": pct, "cost": sum(mix.values()), "tok": [0, 0, 0, 0],
             "mix": {m: [c, c] for m, c in mix.items()}}

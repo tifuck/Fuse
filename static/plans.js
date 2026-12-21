@@ -423,6 +423,7 @@
       .map((m) => [m, monthModels(base).find((x) => x.model === m.model)])
       .filter(([, x]) => x)
       .sort(([a, x], [b, y]) => Math.min(rank(b), rank(y)) - Math.min(rank(a), rank(x)))[0];
+    if (!shared && monthModels(t).length && monthModels(base).length) return "";
     const a = shared ? modelMonth(shared[1]) : measure(base, "month");
     const b = shared ? modelMonth(shared[0]) : measure(t, "month");
     const vRatio = a && b !== null ? b / a : null;
@@ -437,6 +438,10 @@
   }
   function liveOffers(provider) {
     return offersFor(provider).filter((o) => Date.parse(o.end) > Date.now());
+  }
+  function offerChip(provider) {
+    const o = liveOffers(provider).find((x) => !x.models);
+    return o ? `<span class="pl-offer" title="${esc(o.label)}: not part of these figures">${esc(o.factor)}× quota until ${esc(when(o.end, { month: "short", day: "numeric" }))}, not counted</span>` : "";
   }
   function offerNote(o) {
     const name = o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.label)}</a>` : esc(o.label);
@@ -551,7 +556,7 @@
       .filter(Boolean);
     const step = !showProvider ? stepUpNote(base, t) : "";
     const range = m === null ? "" : modelRange(t);
-    const offer = liveOffers(t.provider).find((o) => !o.models);
+    const offer = showProvider ? offerChip(t.provider) : "";
 
     let badge = "";
     if (state.unit === "usd" && per1 !== null) {
@@ -580,7 +585,7 @@
             ${winChips.join("")}
             ${range ? `<span title="The same quota buys more of some models than of others">${esc(range)}</span>` : ""}
             ${step ? `<span class="pl-step-up">${esc(step)}</span>` : ""}
-            ${offer ? `<span class="pl-offer" title="${esc(offer.label)}: not part of these figures">${esc(offer.factor)}× until ${esc(when(offer.end, { month: "short", day: "numeric" }))}, not counted</span>` : ""}
+            ${offer}
             ${t.measured_through ? `<span class="pl-dated">Data through ${esc(when(t.measured_through, DATE))}</span>` : ""}
           </span>
         </div>
@@ -653,6 +658,7 @@
             ${g.provider ? `<i class="uz-dot" style="background:${providerColor(g.provider)}"></i>` : ""}
             <h2>${esc(g.title)}</h2>
             ${g.sub ? `<span class="pl-group-sub">${esc(g.sub)}</span>` : ""}
+            ${g.provider ? offerChip(g.provider) : ""}
           </div>
           ${head}
         </header>

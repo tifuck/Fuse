@@ -92,7 +92,7 @@
 .pl-item-sub b { color: var(--uz-sub); font-weight: 500; }
 .pl-step-up { color: var(--uz-sub); }
 .pl-dated { color: var(--uz-warn); }
-.pl-offer { color: var(--brass); }
+.pl-offer { color: var(--brass); font-size: var(--fs-xs); }
 
 /* —— Subsidy bar —— */
 .pl-item-bar { min-width: 0; padding: 0 0.25rem; }

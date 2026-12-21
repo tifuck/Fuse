@@ -28,7 +28,8 @@ released today) is left out, like use elsewhere, and the rest counts.
 Usage after a window hits 100% is left out: it is blocked or billed as
 overage. So is the stretch in which it got there, once half the window is
 measured: requests running at that moment finish past the limit. Usage while
-another of the account's windows is full is not the plan's either.
+another of the account's windows is full is not the plan's either, unless this
+window still moves.
 
 Costs and tokens are counted at the plan's standard rate (rules.py): usage in
 a 2x offer counts half, Z.AI's peak hours double. cost_total stays what the
@@ -289,13 +290,15 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
         if a.pct >= CAPPED:
             break
         hi = bisect_right(times, b.t)
+        rise = b.pct - a.pct
         unpriced = False
         spent, tok, think, mix = 0.0, [0.0] * 4, 0.0, {}
         for i in range(lo, hi):
             ev = events[i]
             micros, total = int(ev["estimated_cost_micros"] or 0), int(ev["total_tokens"] or 0)
             cost += micros
-            if ev["outside"] or any(start < times[i] <= end for start, end in blocked):
+            # A turn finishing past a full five hours can still count toward the week: then the week moves.
+            if ev["outside"] or (rise <= 0 and any(start < times[i] <= end for start, end in blocked)):
                 continue
             prompt, cached, written = int(ev["prompt_tokens"] or 0), int(ev["cached_tokens"] or 0), int(ev["cache_write_tokens"] or 0)
             counted, output, model = int(ev["count_request"]), int(ev["output_tokens"] or 0), str(ev["model"] or "")
@@ -317,7 +320,6 @@ def _measure(cycle: dict, events: list, times: list[float], provider: str) -> di
             seen = mix.setdefault(model, [0.0, 0.0])
             seen[0] += micros * rate
             seen[1] += total * rate
-        rise = b.pct - a.pct
         anomaly = anomaly or rise < -NOISE_PCT
         traffic = hi > lo or (account_meter and (a.busy or b.busy or (a.invokes is not None and b.invokes > a.invokes)))
         last, lo = b, hi
