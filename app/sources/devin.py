@@ -511,8 +511,8 @@ async def refresh_status(cred, *, force: bool = False) -> None:
         _store_billing(int(cred["id"]), {}, error=err or "auth failed")
         return
     status = await fetch_status(token)
-    if not str(status.get("plan_type") or ""):
-        status["plan_type"] = billing.get("plan_type") or ""
+    if status.get("pro") and not status.get("plan_type") and str(billing.get("plan_type") or "").lower() == "free":
+        status["plan_type"] = "Pro"
     _store_billing(int(cred["id"]), status)
 
 

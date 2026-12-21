@@ -1061,6 +1061,23 @@ def test_relink_keeps_the_same_donors_row(pool):
     assert extra_of(cid)["refresh_token"] == "saved"
 
 
+def test_new_plan_name_without_id_replaces_the_previous_tier(fresh_db, monkeypatch):
+    cred = account("antigravity", user(), {
+        "auth_kind": "oauth", "access_token": "at-1", "expires_at": iso(86400),
+        "tier_id": "g1-ultra-tier", "plan_type": "Google AI Ultra"})
+
+    def upstream(request):
+        if _call_name(request) == "loadCodeAssist":
+            return httpx.Response(200, json={"paidTier": {"name": "Google AI Pro"}})
+        return httpx.Response(200, json={"buckets": [{"bucketId": "gemini-weekly", "window": "weekly",
+                                                      "resetTime": iso(86400), "remainingFraction": 0.5}]})
+
+    with http(upstream, monkeypatch):
+        billing = run(antigravity.refresh_quota(row(cred), force=True))
+    assert billing["plan_type"] == "Google AI Pro"
+    assert not billing["tier_id"] and not extra_of(cred).get("tier_id")
+
+
 def test_quota_refresh_rereads_the_tier_when_use_falls_or_the_last_read_is_old(fresh_db, monkeypatch):
     owner = user()
     reset = "2030-01-01T00:00:00Z"

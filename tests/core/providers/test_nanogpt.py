@@ -229,6 +229,21 @@ def test_the_probe_and_a_pasted_key_read_usage_never_a_completion(nano, upstream
     assert db.fetchone("SELECT COUNT(*) AS n FROM usage_events")["n"] == 0
 
 
+def test_balance_alone_does_not_end_a_subscription_period(nano, upstream):
+    _, sid, users = nano
+    cid = _link(sid, users[0], "sk-nano-aaaaaaaaaaaa", allows_balance=False)
+    upstream.on("POST", "/check-balance", httpx.Response(200, json={"usd_balance": 5}))
+    usage = [httpx.Response(500)]
+    upstream.on("GET", "/subscription/v1/usage", lambda request: usage[0])
+    billing = asyncio.run(nanogpt.refresh_usage(cred_row(cid), force=True))
+    assert billing["prepaid_cents"] == 500 and not nanogpt.shareable({"billing": billing})
+    sql = "SELECT detected FROM credential_plans WHERE credential_id=? AND ended_at IS NULL"
+    assert db.fetchone(sql, (cid,))["detected"] == "subscription"
+    usage[0] = httpx.Response(200, json={"active": False})
+    asyncio.run(nanogpt.refresh_usage(cred_row(cid), force=True))
+    assert db.fetchone(sql, (cid,))["detected"] == "pay as you go"
+
+
 def test_balance_is_read_without_a_subscription_reading(fresh_db, upstream):
     usage = [httpx.Response(200, json={"active": False, "state": "inactive", "dailyInputTokens": None, "weeklyInputTokens": None})]
     upstream.on("POST", "/check-balance", httpx.Response(200, json={"usd_balance": "12.3456", "nano_balance": "0"}))

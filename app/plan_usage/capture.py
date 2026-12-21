@@ -34,7 +34,7 @@ def _reading(before: dict, after: dict) -> dict | None:
             if new[stamp] == old.get(stamp):
                 # Stamps have second precision: Claude's initial profile and
                 # first usage read can share one. Ignore metadata-only writes.
-                if detected_plan(new) == detected_plan(old) and normalize(new) == normalize(old):
+                if not old.get("windows_stale") and detected_plan(new) == detected_plan(old) and normalize(new) == normalize(old):
                     continue
             elif (epoch(new[stamp]) or 0) < (epoch(old.get(stamp)) or 0):
                 # A metadata writer can hand update_extra an older snapshot.

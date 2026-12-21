@@ -518,8 +518,6 @@ def decode_user_status(data: bytes) -> dict:
             plan = text.title()
         if not name and text and " " in text and len(text) < 80 and "@" not in text:
             name = text
-    if not plan and pro:
-        plan = "Pro"
     return {"pro": pro, "name": name, "email": email, "plan_type": plan, "strings": strings}
 
 

@@ -183,7 +183,8 @@ def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> 
     if current is not None:
         previous = current["detected"]
         # Missing profile details are not a downgrade from Max 20x to Max 5x.
-        if not detected or (previous and detected == "max" and same_plan(previous, detected)):
+        if (not detected or (provider == "mimo" and previous and detected == "token plan")
+                or (previous and detected == "max" and same_plan(previous, detected))):
             detected = previous
         if previous == detected and (current["confirmed"] or current["plan_id"] is not None):
             return detected
