@@ -54,13 +54,24 @@ def _keys_response(
 
 
 def _pricing_response(request: Request, user):
+    sub_plans = plan_catalog.admin_rows()
+    # A new subscription can qualify before its first quota reading or tier assignment.
+    providers = sorted({p[0] for p in plan_catalog.SEED} | {p["provider"] for p in sub_plans})
+    plan_accounts = db.fetchall(
+        f"""SELECT c.id, c.label, s.type AS provider FROM credentials c JOIN sources s ON s.id=c.source_id
+            WHERE s.type IN ({','.join('?' * len(providers))})
+               OR EXISTS (SELECT 1 FROM credential_plans cp WHERE cp.credential_id=c.id)
+               OR EXISTS (SELECT 1 FROM quota_readings q WHERE q.credential_id=c.id)
+            ORDER BY s.type, c.id""", tuple(providers),
+    )
     return render(
         request,
         "admin_pricing.html",
         user,
         pricing=stats.pricing_views(),
-        sub_plans=plan_catalog.admin_rows(),
-        plan_offers=plan_rules.offers(),
+        sub_plans=sub_plans,
+        plan_offers=plan_rules.offers(include_disabled=True),
+        plan_accounts={a["id"]: a for a in plan_accounts},
         provider_types=TYPES,
         pricing_synced=request.query_params.get("synced", ""),
         pricing_sync_error=request.query_params.get("error") == "1",

@@ -14,7 +14,7 @@ a little low. Use that falls back before its window's reset (a reset card, or an
 larger limit) ends the cycle at the last reading before the fall, and a new
 one starts at the first reading after it, keyed by when it began; a new plan
 name does the same. Both stay measurable; only the stretch between those two
-readings is lost; a fall of NOISE_PCT or less is noise. A reset the provider
+readings is lost; a small fall short of zero is noise. A reset the provider
 grants can also move the reset time: ChatGPT's starts a full span from then.
 A new window that began before the old one was due, after its last reading,
 is that kind of reset too, measured from 0% at its start. Either way the
@@ -41,20 +41,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import NamedTuple
 
 from .. import db
 from . import changes, rules
-from .windows import normalize, same_plan, split_key
+from .windows import _slug, normalize, observations, same_plan, split_key
 
 logger = logging.getLogger(__name__)
 
 OFFSITE_PCT = 2.0
-# A fall of more than this many points before the window's reset starts a new
-# cycle; a smaller one is noise (Google's percent wobbles down by up to ~1.7
+# A fall to zero or by more than this many points before the reset starts a
+# new cycle; a smaller dip is noise (Google's percent wobbles down by up to ~1.7
 # points between reads with no reset, seen on prod 2026-12-12).
 NOISE_PCT = 2.0
 # Antigravity meters Gemini and the partner models (Claude, GPT) in separate
@@ -71,6 +73,9 @@ SAME_RESET = 120
 PART_PCT = 10.0
 KEEP_DAYS = 180
 PRICES_KEY = "plan_usage_prices_at"
+RETRY_KEY = "plan_usage_retry"
+REBUILD_PREFIX = "plan-rebuild:"
+_UPSERT = "INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
 # Legacy events have no routing lane. A positive NanoGPT bill still
 # identifies paid usage, even if today's catalog includes that model.
 PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid') "
@@ -84,6 +89,9 @@ PLAN_COST = """CASE WHEN source_type IN ('opencode_go','opencode_go:subscription
                THEN reported_cost_micros ELSE estimated_cost_micros END"""
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 _last_id = 0
+# Rebuilt with the first pass after a restart. A split cycle's stored
+# reset_at can be a synthetic key, not the deadline that closes it.
+_close_at: dict[int, float] = {}
 
 
 class Point(NamedTuple):
@@ -105,24 +113,36 @@ def ts(value: str) -> float:
     return datetime.strptime(str(value)[:20], _FMT).replace(tzinfo=timezone.utc).timestamp()
 
 
-def _series(rows) -> tuple[dict[str, list[Point]], dict[str, int]]:
-    series: dict[str, list[Point]] = {}
-    spans: dict[str, int] = {}
-    for row in rows:
-        try:
-            windows = json.loads(row["windows"] or "[]")
-        except ValueError:
-            continue
+@dataclass
+class Run:
+    points: list[Point] = field(default_factory=list)
+    span: int | None = None
+    end: float | None = None
+
+
+def _series(rows) -> dict[str, list[Run]]:
+    series: dict[str, list[Run]] = {}
+    previous = None
+    for row, seen, ended in observations(rows):
         t = ts(row["taken_at"])
-        for win in windows:
-            k = win.get("k") if isinstance(win, dict) else None
-            if not k or win.get("pct") is None:
-                continue
+        for k in ended:
+            # A confirmed omission dates to the first missing read.
+            series[k][-1].end = t if k in seen else previous
+        for k, win in seen.items():
+            runs = series.setdefault(k, [])
+            if not runs or runs[-1].end is not None:
+                runs.append(Run())
+            run = runs[-1]
             if win.get("span"):
-                spans[k] = int(win["span"])
-            series.setdefault(k, []).append(Point(t, float(win["pct"]), win.get("reset"), win.get("used"),
-                                                  int(row["invokes"] or 0), int(row["busy"] or 0), row["plan"] or "", win.get("span")))
-    return series, spans
+                run.span = int(win["span"])
+            run.points.append(Point(t, float(win["pct"]), win.get("reset"), win.get("used"),
+                                    int(row["invokes"] or 0), int(row["busy"] or 0), row["plan"] or "", win.get("span")))
+        previous = t
+    return series
+
+
+def _fell(before: float, after: float) -> bool:
+    return before - after > NOISE_PCT or (before > 0 and after == 0)
 
 
 def restarted(before: dict, after: dict, now: float) -> bool:
@@ -135,7 +155,7 @@ def restarted(before: dict, after: dict, now: float) -> bool:
         prev = old.get(win["k"])
         if prev is None or not prev["reset"] or prev["reset"] <= now:
             continue
-        if prev["pct"] - win["pct"] > NOISE_PCT or (win["reset"] and abs(win["reset"] - prev["reset"]) > SAME_RESET):
+        if _fell(prev["pct"], win["pct"]) or (prev["pct"] and win["reset"] and abs(win["reset"] - prev["reset"]) > SAME_RESET):
             return True
     return False
 
@@ -143,9 +163,20 @@ def restarted(before: dict, after: dict, now: float) -> bool:
 def _drifts(points: list[Point]) -> bool:
     """Resets that keep moving before they are reached: a rolling window.
     One early reset (Google resets before the stated time) is not."""
-    pairs = [(a, b) for a, b in zip(points, points[1:]) if a.reset and b.reset]
-    moved = sum(1 for a, b in pairs if abs(b.reset - a.reset) > SAME_RESET and b.t < a.reset - 60)
-    return moved >= 3 and moved * 3 >= len(pairs)
+    active = moved = clock = 0
+    for a, b in zip(points, points[1:]):
+        if not (a.reset and b.reset and a.pct and b.pct) or b.t >= a.reset - 60 or _fell(a.pct, b.pct):
+            continue
+        # Repeated grants can advance several fixed deadlines in one day.
+        # Unlike a rolling clock, each opens a fresh window between polls.
+        if b.span and a.t < b.reset - b.span < b.t:
+            continue
+        active += 1
+        if abs(b.reset - a.reset) > SAME_RESET:
+            moved += 1
+            if b.span and b.reset - b.span == b.t and a.reset - b.span == a.t:
+                clock += 1
+    return (moved >= 3 or clock >= 2) and moved * 3 >= active
 
 
 def _started(points: list[Point], span: int | None) -> list[Point]:
@@ -153,11 +184,19 @@ def _started(points: list[Point], span: int | None) -> list[Point]:
     with no reset time (Claude) or one that moves with the clock (ChatGPT,
     OpenCode Go). A reset time that holds still at 0% is a window just begun."""
     if not any(p.reset for p in points):
-        return points
+        return points if any(p.pct for p in points) else []
     held = {p.reset for a, b in zip(points, points[1:]) if a.reset and b.reset
             and abs(b.reset - a.reset) < min(5, (b.t - a.t) / 2) for p in (a, b)}
     points = [p for p in points if not p.reset or p.t < p.reset]  # a late read of the last window
-    return [p for p in points if p.pct or (p.reset and (p.reset in held or not span or p.reset - p.t < span - SAME_RESET))]
+    used = []
+    for p in points:
+        if p.pct or (p.reset and (p.reset in held or not span or p.reset - p.t < span - SAME_RESET)):
+            used.append(p)
+        elif used and used[-1].pct and used[-1].reset and p.t < used[-1].reset - SAME_RESET:
+            # Keep the first early return to idle, not its moving deadline.
+            # A later first-use time can anchor the actual new cycle.
+            used.append(p._replace(reset=None))
+    return used
 
 
 def _granted(group: list[Point], p: Point, span: int | None) -> bool:
@@ -165,9 +204,9 @@ def _granted(group: list[Point], p: Point, span: int | None) -> bool:
     reading but before its reset was due, with use to give back. A provider's
     slightly early natural reset (Google) is not one."""
     old, last, span = group[0].reset, group[-1], p.span or span
-    if not (old and p.reset and span) or last.pct <= NOISE_PCT:
+    if not (old and p.reset and span and last.pct):
         return False
-    return last.t < p.reset - span < old - max(SAME_RESET, span // 20)
+    return last.t < p.reset - span <= p.t and p.reset - span < old - SAME_RESET
 
 
 def _same_period(a: Point, b: Point, bounds: list[float]) -> bool:
@@ -179,14 +218,25 @@ def _fixed(points: list[Point], span: int | None, watched_since: float, bounds: 
     for p in points:
         group = groups[-1][1] if groups else None
         same = group is not None and _same_period(group[-1], p, bounds)
-        if not group or (group[-1].reset is None) != (p.reset is None) or (
-                abs(p.reset - group[0].reset) > SAME_RESET if p.reset is not None else same and p.pct < group[-1].pct - 0.5):
-            granted = same and _granted(group, p, span)
-            groups.append(("reset", [p], group[-1].pct) if granted else ("window", [p], None))
-        elif not same:
+        if not group:
+            groups.append(("window", [p], None))
+            continue
+        last, reset = group[-1], group[0].reset
+        moved = (reset is None) != (p.reset is None) or (reset and p.reset and abs(p.reset - reset) > SAME_RESET)
+        fell = _fell(last.pct, p.pct)
+        if not same:
             groups.append(("plan", [p], None))
-        elif p.pct < group[-1].pct - NOISE_PCT:
-            groups.append(("reset", [p], round(group[-1].pct - p.pct, 3)))
+        elif moved and p.reset and groups[-1][2] is not None and not any(q.pct for q in group):
+            # Transfer the idle reset, not a second bonus or an idle stretch.
+            opened = p.reset - (p.span or span) if p.span or span else None
+            baseline = [] if opened and last.t <= opened <= p.t else [last._replace(reset=p.reset)]
+            groups[-1] = ("reset", [*baseline, p], groups[-1][2])
+        elif moved and _granted(group, p, span):
+            groups.append(("reset", [p], last.pct))
+        elif fell and reset and p.t < reset - SAME_RESET:
+            groups.append(("reset", [p], round(last.pct - p.pct, 3)))
+        elif moved or fell:
+            groups.append(("window", [p], None))
         else:
             group.append(p)
     out = []
@@ -204,12 +254,12 @@ def _fixed(points: list[Point], span: int | None, watched_since: float, bounds: 
         anchored = False
         if start != "plan" and reset and duration and before < reset - duration <= first.t:
             anchor = Point(reset - duration, 0.0, reset, 0.0 if first.used is not None else None, None, 0, first.plan, duration)
-            anchored = _same_period(anchor, first, bounds) and (first.pct > 0 or anchor.t < first.t)
-            if anchored:
+            anchored = _same_period(anchor, first, bounds)
+            if anchored and (first.pct > 0 or anchor.t < first.t):
                 group = [anchor, *group]
-        key = reset if start == "window" and reset else first.t
+        key = reset if start == "window" and reset and (not i or reset != groups[i - 1][1][0].reset) else first.t
         # A cycle cut short by an early reset or a new plan is over.
-        ends = min(reset, after) if reset and after else reset
+        ends = min(reset, after) if reset and after else reset or after
         # The request that opened the window can share its start second.
         out.append({"reset_at": int(key), "points": group, "rolling": 0, "ends": ends, "start": start, "span": duration,
                     "gave": gave, "include_start": anchored})
@@ -230,7 +280,7 @@ def _rolling(points: list[Point], span: int, bounds: list[float]) -> list[dict]:
             start = "window"
         elif not _same_period(current[-1], p, bounds):
             start = "plan"
-        elif p.pct < current[-1].pct - NOISE_PCT:
+        elif _fell(current[-1].pct, p.pct):
             start, gave = "reset", round(current[-1].pct - p.pct, 3)
         elif cold and len(current) == 1 and current[0].pct <= 1.0:
             prior = out.pop()
@@ -238,6 +288,8 @@ def _rolling(points: list[Point], span: int, bounds: list[float]) -> list[dict]:
         else:
             current.append(p)
             continue
+        if out:
+            out[-1]["ends"] = min(out[-1]["ends"], p.t)
         # Only a new cold start can extend the observation span. A partial
         # reset or upgrade still has units that can expire at the old limit.
         if cold:
@@ -255,131 +307,57 @@ def _meter(provider: str, key: str) -> str:
         family = key.removeprefix("m:seven_day_")
         if family in ("fable", "opus", "sonnet", "haiku", "mythos"):
             return "m:" + family
-    if provider == "chatgpt" and "spark" in key[2:].split("_"):
-        return "m:spark"
+    if provider == "chatgpt":
+        # ChatGPT's additional limits name a model, optionally followed by
+        # a display window. A base model does not include its mini variant.
+        name = _slug(key[2:], 62).removesuffix("_limit")
+        model = re.sub(r"_(?:5_hour|daily|weekly|monthly|usage|\d+[smhd])$", "", name).removesuffix("_limit")
+        if model in ("spark", "codex_spark"):
+            return "m:spark"
+        if model and model not in ("model", "unknown"):
+            return "m:" + model
     return "m:unknown"
 
 
 def _belongs(provider: str, group: str, model: str) -> bool:
     name = model.lower().rsplit("/", 1)[-1]
     if group.startswith("m:"):
-        return group != "m:unknown" and group[2:] in name.replace("_", "-").split("-")
+        if group == "m:unknown":
+            return False
+        if provider == "chatgpt" and group != "m:spark":
+            return group[2:] == _slug(name, len(name))
+        return group[2:] in name.replace("_", "-").split("-")
     owns = GROUP_MODELS.get((provider, group))
     return owns(name) if owns else not group
 
 
-def _full(points: list[Point]) -> list[tuple[float, float]]:
-    """When a window was at its limit: from the reading that says so to the
-    next one that does not, or its reset."""
-    return [(a.t, min(b.t, a.reset or b.t)) for a, b in zip(points, points[1:]) if a.pct >= CAPPED]
+def _full(points: list[Point], until: float | None = None) -> list[tuple[float, float]]:
+    """Blocked after the cap through the next reading, retirement or reset.
+    The last capped reading can still block a sibling meter until its reset."""
+    spans = []
+    for i, p in enumerate(points):
+        if p.pct < CAPPED:
+            continue
+        end = p.reset
+        if i + 1 < len(points):
+            nxt = points[i + 1]
+            end = min(end or nxt.t, nxt.t)
+            if nxt.reset and nxt.span and p.t < nxt.reset - nxt.span < end:
+                end = nxt.reset - nxt.span
+        elif until is not None:
+            end = min(end or until, until)
+        if end and end > p.t:
+            if spans and spans[-1][1] == p.t:
+                spans[-1] = (spans[-1][0], end)
+            else:
+                spans.append((p.t, end))
+    return spans
 
 
 def _measure(cycle: dict, events: list, times: list[float], provider: str) -> dict:
-    points = cycle["points"]
-    # Invokes and in-flight work are account-wide. They cannot explain a
-    # movement on a specific model/group meter or a mixed billing lane.
-    account_meter = not _meter(provider, cycle["k"]) and provider != "nanogpt"
-    blocked = cycle.get("blocked", ())
-    cost = offered = count = unmetered = peak = 0
-    reasoning = kept = 0.0
-    parts: list[dict] = []
-    complete = True
-    offsite, anomaly, last = 0.0, False, points[0]
-    lo = bisect_left(times, last.t) if cycle.get("include_start") else bisect_right(times, last.t)
-    for a, b in zip(points, points[1:]):
-        if a.pct >= CAPPED:
-            break
-        hi = bisect_right(times, b.t)
-        rise = b.pct - a.pct
-        unpriced = False
-        spent, tok, think, mix = 0.0, [0.0] * 4, 0.0, {}
-        for i in range(lo, hi):
-            ev = events[i]
-            micros, total = int(ev["estimated_cost_micros"] or 0), int(ev["total_tokens"] or 0)
-            cost += micros
-            # A turn finishing past a full five hours can still count toward the week: then the week moves.
-            if ev["outside"] or (rise <= 0 and any(start < times[i] <= end for start, end in blocked)):
-                continue
-            prompt, cached, written = int(ev["prompt_tokens"] or 0), int(ev["cached_tokens"] or 0), int(ev["cache_write_tokens"] or 0)
-            counted, output, model = int(ev["count_request"]), int(ev["output_tokens"] or 0), str(ev["model"] or "")
-            count += counted
-            unmetered += counted if not total or ev["usage_status"] == "partial" else 0
-            unpriced = unpriced or bool(total and not ev["pricing_known"])
-            if (not counted or not total or not micros or not model or ev["usage_status"] != "complete"
-                    or ev["request_status"] != "success" or prompt + output != total):
-                complete = False
-            rate = 1 / ev["gain"]
-            offered += micros * (1 - rate)
-            if rules.is_peak(provider, times[i]):
-                peak += micros
-                rate *= rules.PEAK[provider][1]
-            spent += micros * rate
-            for j, n in enumerate((max(prompt - cached - written, 0), cached, written, output)):
-                tok[j] += n * rate
-            think += int(ev["reasoning_tokens"] or 0) * rate
-            seen = mix.setdefault(model, [0.0, 0.0])
-            seen[0] += micros * rate
-            seen[1] += total * rate
-        anomaly = anomaly or rise < -NOISE_PCT
-        traffic = hi > lo or (account_meter and (a.busy or b.busy or (a.invokes is not None and b.invokes > a.invokes)))
-        last, lo = b, hi
-        if rise >= OFFSITE_PCT and not traffic:
-            offsite += rise
-        elif not unpriced and (b.pct < CAPPED or kept < 50) and (rise or spent):
-            kept += rise
-            reasoning += think
-            day = iso(b.t)[:10]
-            if not parts or (parts[-1]["day"] != day and parts[-1]["pct"] >= PART_PCT):
-                parts.append({"day": day, "pct": 0.0, "cost": 0.0, "tok": [0.0] * 4, "mix": {}})
-            _join(parts[-1], {"day": day, "pct": rise, "cost": spent, "tok": tok, "mix": mix})
-    if len(parts) > 1 and parts[-1]["pct"] < PART_PCT:
-        tail = parts.pop()
-        _join(parts[-1], {**tail, "day": parts[-1]["day"]})
-    pct_total = max(0.0, last.pct - points[0].pct)
-    used_total = last.used - points[0].used if last.used is not None and points[0].used is not None else None
-    names = {p.plan for p in points}
-    tok = [round(sum(p["tok"][j] for p in parts)) for j in range(4)]
-    standard = round(sum(p["cost"] for p in parts))
-    clean = (not anomaly and count > 0 and max(sum(tok), cost, standard, round(reasoning)) <= db.SQLITE_INT_MAX
-             and all(same_plan(a, b) for a in names for b in names)
-             and unmetered <= MAX_UNMETERED * count and sum(tok) > 0)
-    pct_clean = max(0.0, kept) if clean else 0.0
-    used_clean = None
-    if clean and used_total is not None:
-        used_clean = used_total * pct_clean / pct_total if pct_total else used_total
-    mix = {}
-    for p in parts:
-        for model, (micros, _) in p["mix"].items():
-            mix[model] = mix.get(model, 0) + micros
-    return {
-        "complete": complete,
-        "start_at": iso(points[0].t), "end_at": iso(last.t), "readings": len(points),
-        "plan": last.plan, "pct_total": round(pct_total, 3), "pct_clean": round(pct_clean, 3),
-        "used_total": used_total, "used_clean": used_clean,
-        "cost_total": min(cost, db.SQLITE_INT_MAX), "cost_clean": standard if clean else 0,
-        "cost_offer": min(round(offered), db.SQLITE_INT_MAX),
-        "tok_in": tok[0] if clean else 0, "tok_cache_read": tok[1] if clean else 0,
-        "tok_cache_write": tok[2] if clean else 0, "tok_out": tok[3] if clean else 0,
-        "tok_reasoning": round(reasoning) if clean else 0, "events": count, "unmetered": unmetered,
-        "offsite_pct": round(offsite, 3), "clean": 1 if clean else 0,
-        "peak_share": round(peak / cost, 4) if provider in rules.PEAK and cost else None,
-        "model_mix": json.dumps({m: round(c) for m, c in mix.items() if c} if clean else {}, separators=(",", ":")),
-        "parts": json.dumps([{"day": p["day"], "pct": round(p["pct"], 3), "cost": round(p["cost"]),
-                              "tok": [round(n) for n in p["tok"]],
-                              "mix": {m: [round(c), round(t)] for m, (c, t) in p["mix"].items() if c}}
-                             for p in parts] if clean else [], separators=(",", ":")),
-    }
+    from . import metering
 
-
-def _join(part: dict, more: dict) -> None:
-    part["day"] = more["day"]
-    part["pct"] += more["pct"]
-    part["cost"] += more["cost"]
-    part["tok"] = [a + b for a, b in zip(part["tok"], more["tok"])]
-    for model, (micros, tokens) in more["mix"].items():
-        seen = part["mix"].setdefault(model, [0.0, 0.0])
-        seen[0] += micros
-        seen[1] += tokens
+    return metering.measure(cycle, events, times, provider)
 
 
 _FIELDS = ("provider", "plan_id", "plan", "span", "start_at", "end_at", "readings", "closed", "rolling", "clean",
@@ -400,9 +378,12 @@ def _save_cycles(conn, cred_id: int, since: float, values: list[dict], *, full: 
     if full:
         # Pruning lost the beginning of these cycles. Even the key of a
         # surviving tail can change when its first read or plan split is gone.
-        kept = [r for r in existing.values() if r["start_at"] < cutoff]
-        values = [v for v in values if not any(r["k"] == v["k"] and (
-            r["reset_at"] == v["reset_at"] or r["end_at"] >= v["start_at"]) for r in kept)]
+        kept = {key for key, r in existing.items() if r["start_at"] < cutoff}
+        through = {}
+        for key in kept:
+            k = key[0]
+            through[k] = max(through.get(k, ""), existing[key]["end_at"])
+        values = [v for v in values if (v["k"], v["reset_at"]) not in kept and v["start_at"] > through.get(v["k"], "")]
     resets: dict[str, list[int]] = {}
     changed = []
     for v in values:
@@ -414,8 +395,14 @@ def _save_cycles(conn, cred_id: int, since: float, values: list[dict], *, full: 
             changed.append(tuple(v[c] for c in _COLUMNS))
 
     # Apply reset tolerance only to unmatched rows: two real cycles can be close.
-    obsolete = [(r["id"],) for (k, reset), r in existing.items()
-                if r["start_at"] >= cutoff or any(abs(t - reset) <= SAME_RESET for t in resets.get(k, ()))]
+    for times in resets.values():
+        times.sort()
+    obsolete = []
+    for (k, reset), r in existing.items():
+        times = resets.get(k, ())
+        i = bisect_left(times, reset - SAME_RESET)
+        if r["start_at"] >= cutoff or (i < len(times) and times[i] <= reset + SAME_RESET):
+            obsolete.append((r["id"],))
     if obsolete:
         conn.executemany("DELETE FROM quota_cycles WHERE id=?", obsolete)
     if changed:
@@ -442,15 +429,17 @@ def _samples(cycle, events, times, provider, period_start):
             continue
         if i == first:
             continue
-        if p.pct < points[i - 1].pct - NOISE_PCT or p.plan != points[first].plan:
+        if _fell(points[i - 1].pct, p.pct) or not same_plan(p.plan, points[first].plan):
             yield None
             first = i
             continue
         if p.busy or p.pct - points[first].pct < changes.MIN_MOVE:
             continue
-        if bisect_right(times, p.t) - bisect_right(times, points[first].t) < changes.MIN_REQUESTS:
+        include_start = cycle.get("include_start") and not first
+        lo = (bisect_left if include_start else bisect_right)(times, points[first].t)
+        if bisect_right(times, p.t) - lo < changes.MIN_REQUESTS:
             continue
-        part = _measure({**cycle, "points": points[first:i + 1], "include_start": cycle.get("include_start") and not first},
+        part = _measure({**cycle, "points": points[first:i + 1], "include_start": include_start},
                         events, times, provider)
         yield changes.observation(part, int(points[first].t), int(p.t), span)
         first = i
@@ -463,34 +452,35 @@ def _plan_at(periods, when: str) -> int | None:
     return None
 
 
-def build(cred_id: int, *, full: bool = False) -> int:
+def build(cred_id: int, *, full: bool = False) -> int | None:
     """Recompute the account's cycles that its kept readings cover: the
-    current ones (a span back plus a day), or every one when full."""
+    current ones (a span back plus a day), or every one when full. None
+    means a pending price walk deferred this account."""
     now = time.time()
-    if full:
-        since = load = now - KEEP_DAYS * 86400
-    else:
-        last = db.fetchone("SELECT windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
-                           (cred_id,))
-        try:
-            spans = [int(w.get("span") or 0) for w in json.loads(last["windows"] if last else "[]")]
-        except (ValueError, TypeError, AttributeError):
-            spans = []
-        span = max([7 * 86400, *spans])
-        since = now - span - 86400
-        # A cycle that reaches into the range is read whole: a fixed window's
-        # readings go back at most one span before its reset, so a cycle split
-        # by a reset or a new plan keys and measures as a full build makes it.
-        # shortcut: a window with no reset time can run longer; it is cut here.
-        load = since - span
-    rows = db.fetchall(
-        "SELECT taken_at, provider, plan, invokes, busy, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? ORDER BY taken_at, id",
-        (cred_id, iso(load)),
-    )
-    if not rows:
-        return 0
+    cutoff = now - KEEP_DAYS * 86400
+    span = 7 * 86400
+    if not full:
+        # The latest reply alone may omit a long meter. Use saved spans as
+        # a hint, then check all the runs we are about to replace.
+        saved = db.fetchone("SELECT MAX(span) AS span FROM quota_cycles WHERE credential_id=? AND (closed=0 OR end_at>=?)",
+                            (cred_id, iso(now - span - 86400)))
+        span = max(span, int(saved["span"] or 0))
+    while True:
+        since = cutoff if full else max(cutoff, now - span - 86400)
+        # Read a further span to include cycles straddling the rewrite range.
+        load = max(cutoff, since - span)
+        rows = db.fetchall(
+            "SELECT taken_at, provider, plan, invokes, busy, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? ORDER BY taken_at, id",
+            (cred_id, iso(load)),
+        )
+        if not rows:
+            return 0
+        series = _series(rows)
+        longest = max((p.span or 0 for runs in series.values() for run in runs for p in run.points), default=0)
+        if full or longest <= span:
+            break
+        span = longest
     provider = rows[-1]["provider"]
-    watched_since = ts(db.fetchone("SELECT MIN(taken_at) AS t FROM quota_readings WHERE credential_id=?", (cred_id,))["t"])
     # Each plan period after the first starts new cycles, also where the
     # readings name no plan (a change the owner dated on /plans).
     periods = db.fetchall("""SELECT cp.started_at, p.tier FROM credential_plans cp LEFT JOIN sub_plans p ON p.id=cp.plan_id
@@ -506,19 +496,33 @@ def build(cred_id: int, *, full: bool = False) -> int:
         # Ten daily samples plus two days of freshness fit the readings
         # already loaded. Only the usual range goes back to quota_cycles.
         measure_since = min(since, max(period_start, now - 12 * changes.DAY))
-    series, spans_by_key = _series(rows)
     cycles = []
-    for k, points in series.items():
-        span = spans_by_key.get(k)
-        used = _started(points, span)
-        if _drifts(used):
-            found = _rolling(points, span, bounds) if span else []
-        else:
-            found = _fixed(used, span, watched_since, bounds)
-        for cycle in found:
-            if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= measure_since:
-                cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
+    full_at = {}
+    for k, runs in series.items():
+        for i, run in enumerate(runs):
+            points, span = run.points, run.span
+            full_at.setdefault(k, []).extend(_full(points, run.end))
+            used = _started(points, span)
+            if _drifts(used):
+                found = _rolling(points, span, bounds) if span else []
+            else:
+                # As in current_keys, seeing a sibling earlier does not mean
+                # we were watching this meter when its window began.
+                found = _fixed(used, span, points[0].t, bounds)
+            if i and found and (found[0]["points"][0].t == points[0].t or found[0]["reset_at"] == runs[i - 1].points[-1].reset):
+                # The old and new meters can report the same deadline. Keep
+                # both halves, with no reset credit or cross-gap measurement.
+                found[0].update(start="plan", reset_at=int(points[0].t), include_start=False)
+            for cycle in found:
+                if run.end is not None:
+                    cycle["ends"] = min(cycle["ends"] or run.end, run.end)
+                # A confirmed grant is evidence even before the first request.
+                # Its idle marker is replaced, not added to, on the next build.
+                observed = cycle["points"]
+                if (len(observed) >= 2 or cycle["gave"]) and observed[0].t >= load and observed[-1].t >= measure_since:
+                    cycles.append({"k": k, "span": observed[0].span or span, **cycle})
     events = []
+    gain_at = rules.gain(rules.offers(), provider, credential_id=cred_id)
     if cycles:
         lo = min(c["points"][0].t for c in cycles)
         hi = max(c["points"][-1].t for c in cycles)
@@ -529,13 +533,10 @@ def build(cred_id: int, *, full: bool = False) -> int:
                FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<=? AND {PLAN_USAGE} ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
         )
-        gain = rules.gain(rules.offers(), provider)
         began = [p["started_at"] for p in periods]
-        events = [{**ev, "gain": gain(str(ev["model"] or ""), ev["created_at"]), "outside": bool(periods) and rules.outside_plan(
-            provider, periods[max(bisect_right(began, ev["created_at"]) - 1, 0)]["tier"], str(ev["model"] or ""))} for ev in events]
-    # Use while one account-wide limit is full is billed outside the plan (or
-    # blocked): it says nothing about the account's other limits.
-    full_at = {k: _full(points) for k, points in series.items() if not _meter(provider, k)}
+        for i, ev in enumerate(events):
+            tier = periods[max(bisect_right(began, ev["created_at"]) - 1, 0)]["tier"] if periods else None
+            events[i] = {**ev, "tier": tier, "outside": rules.outside_plan(provider, tier, str(ev["model"] or ""))}
     stamp = iso(now)
     values = []
     # A reset seen again after another (a provider's early reset) keys the same cycle: the longer one stays.
@@ -548,8 +549,16 @@ def build(cred_id: int, *, full: bool = False) -> int:
         if group not in by_group:
             mine = events if not group else [ev for ev in events if _belongs(provider, group, str(ev["model"] or ""))]
             by_group[group] = (mine, [ts(ev["created_at"]) for ev in mine])
-        if not group:
-            cycle["blocked"] = [span for k, spans in full_at.items() if k != cycle["k"] for span in spans]
+        cycle["gain_at"] = gain_at
+        cycle["blocked"] = []
+        for k, spans in full_at.items():
+            if not spans or k == cycle["k"] or _meter(provider, k) not in ("", group):
+                continue
+            # A sibling's cap matters only within this cycle. Intervals for
+            # each meter are disjoint and ordered by both start and end.
+            lo = bisect_left(spans, cycle["points"][0].t, key=lambda s: s[1])
+            hi = bisect_right(spans, cycle["points"][-1].t, key=lambda s: s[0])
+            cycle["blocked"].extend(spans[lo:hi])
         measured = _measure(cycle, *by_group[group], provider)
         if period_start is not None and measured["end_at"] >= current["started_at"]:
             samples = series.setdefault(cycle["k"], [])
@@ -566,11 +575,10 @@ def build(cred_id: int, *, full: bool = False) -> int:
                        "reset_pct": cycle["gave"],
                        "computed_at": stamp})
     with db.tx() as conn:
-        # A stalled price walk must not freeze every other account. Its
-        # completion invalidates any cycles deferred here.
+        # A stalled price walk must not freeze every other account.
         pending = {r["key"] for r in conn.execute("SELECT key FROM schema_meta WHERE key LIKE 'reprice_pending:%'")}
         if pending and any(db._reprice_marker(provider, model) in pending for model in {e["model"] for e in events}):
-            return 0
+            return None
         # An owner can correct the tier while this build measures events.
         # Resolve it under the same lock as set_account, through the cycle writes.
         periods = conn.execute("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id"
@@ -579,37 +587,74 @@ def build(cred_id: int, *, full: bool = False) -> int:
             value["plan_id"] = _plan_at(periods, value["end_at"])
         if current and any(series.values()):
             changes.record(conn, cred_id, current, series, now)
-        return _save_cycles(conn, cred_id, since, values, full=full)
+        saved = _save_cycles(conn, cred_id, since, values, full=full)
+    deadline = min((c["ends"] for c in cycles if c["ends"] and c["ends"] > now), default=None)
+    if deadline:
+        _close_at[cred_id] = deadline
+    else:
+        _close_at.pop(cred_id, None)
+    return saved
+
+
+def queue_rebuild(conn, cred_id: int) -> None:
+    """Version the request so a concurrent build cannot clear a newer correction."""
+    conn.execute(_UPSERT, (REBUILD_PREFIX + str(cred_id), str(time.time_ns())))
 
 
 def build_due() -> int:
-    """Rebuild the accounts with readings new since the last pass (all of
-    them, over every kept reading, once prices or past events changed), and drop
+    """Rebuild accounts with new readings, expired windows or tier corrections
+    (all accounts once prices or past events changed), and drop
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = f"v6:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
+    prices_at = f"v8:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
-    db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))
-    rows = db.fetchall("SELECT credential_id, MAX(id) AS top FROM quota_readings WHERE id>? GROUP BY credential_id",
-                       (0 if full else _last_id,))
-    top = _last_id
-    failed = False
-    for row in rows:
+    now = time.time()
+    cutoff = iso(now - KEEP_DAYS * 86400)
+    db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (cutoff,))
+    queued = {int(r["key"][len(REBUILD_PREFIX):]): r for r in db.fetchall(
+        "SELECT key, value FROM schema_meta WHERE key LIKE ?", (REBUILD_PREFIX + "%",))}
+    rows = db.fetchall("SELECT credential_id, MAX(id) AS top FROM quota_readings WHERE id>? AND taken_at>=? GROUP BY credential_id",
+                       (0 if full else _last_id, cutoff))
+    retry = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (RETRY_KEY,))
+    due = {int(row["credential_id"]): full for row in rows}
+    pending = {cid: False for cid, deadline in _close_at.copy().items() if deadline <= now}
+    if retry and not full:
+        pending.update({int(k): v for k, v in json.loads(retry["value"]).items()})
+    pending.update(dict.fromkeys(queued, True))
+    if pending and not full:
+        # Deletion cascades to readings, but not to persisted retries.
+        marks = ",".join("?" * len(pending))
+        retained = db.fetchall(f"""SELECT DISTINCT credential_id FROM quota_readings
+                                   WHERE credential_id IN ({marks}) AND taken_at>=?""", (*pending, cutoff))
+        for row in retained:
+            cid = int(row["credential_id"])
+            due[cid] = pending[cid]
+    for cid in pending:
+        _close_at.pop(cid, None)
+    failed = {}
+    for cred_id, rebuild in due.items():
         try:
-            build(int(row["credential_id"]), full=full)
+            if build(cred_id, full=rebuild) is None:
+                failed[cred_id] = rebuild
         except Exception:
-            failed = True
-            logger.warning("Plan cycles for credential %s not rebuilt", row["credential_id"], exc_info=True)
-        top = max(top, int(row["top"]))
-    if failed:
-        return len(rows)
-    _last_id = top
-    if full:
-        db.execute("INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (PRICES_KEY, prices_at))
-    return len(rows)
+            failed[cred_id] = rebuild
+            logger.warning("Plan cycles for credential %s not rebuilt", cred_id, exc_info=True)
+    # Acknowledge successes without losing full-pass failures on restart.
+    if full or failed or retry or queued:
+        with db.tx() as conn:
+            for cid, marker in queued.items():
+                if cid not in failed:
+                    conn.execute("DELETE FROM schema_meta WHERE key=? AND value=?", (marker["key"], marker["value"]))
+            if failed:
+                conn.execute(_UPSERT, (RETRY_KEY, json.dumps(failed)))
+            elif retry:
+                conn.execute("DELETE FROM schema_meta WHERE key=?", (RETRY_KEY,))
+            if full:
+                conn.execute(_UPSERT, (PRICES_KEY, prices_at))
+    _last_id = max((int(row["top"]) for row in rows), default=_last_id)
+    return len(due)
 
 
 async def build_due_job() -> None:

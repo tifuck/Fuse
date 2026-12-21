@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 
 from .. import db
+from . import rules
 from .windows import num, same_plan
 
 # Monthly list prices in USD, checked against the providers' pricing pages
@@ -199,6 +200,10 @@ def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> 
             if plan_id != current["plan_id"]:
                 conn.execute("UPDATE quota_cycles SET plan_id=? WHERE credential_id=? AND end_at>=?",
                              (plan_id, cred_id, current["started_at"]))
+                # A finer detection can change which offers or paid extras
+                # applied. Capture holds the credential lock: rebuild later.
+                from .cycles import queue_rebuild
+                queue_rebuild(conn, cred_id)
         return detected
     if current is not None:
         conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (now, current["id"]))
@@ -248,6 +253,10 @@ def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, 
             # including cycles older than the incremental rebuild horizon.
             conn.execute("UPDATE quota_cycles SET plan_id=? WHERE credential_id=? AND end_at>=?",
                          (plan_id, cred_id, current["started_at"]))
+    if changed_at or current["plan_id"] != plan_id:
+        # Re-evaluate tier-specific offers and exclusions after releasing the lock.
+        from . import cycles
+        cycles.build(cred_id, full=True)
 
 
 def set_period_price(cred_id: int, period_id: int, price_micros: int | None, months: int) -> bool:
@@ -272,6 +281,18 @@ def monthly_cost(account_plan, plan) -> int | None:
     return None
 
 
+def _check_identity(conn, plan_id: int, identity: tuple[str, str] | None = None) -> None:
+    row = conn.execute("SELECT provider, tier FROM sub_plans WHERE id=?" + db.for_update(conn), (plan_id,)).fetchone()
+    if not row:
+        raise ValueError("Unknown plan")
+    if identity == (row["provider"], row["tier"]):
+        return
+    if (conn.execute("SELECT 1 FROM credential_plans WHERE plan_id=? LIMIT 1", (plan_id,)).fetchone()
+            or conn.execute("SELECT 1 FROM quota_cycles WHERE plan_id=? LIMIT 1", (plan_id,)).fetchone()
+            or rules.uses_tier(conn, row["provider"], row["tier"])):
+        raise ValueError("This plan is in use. Keep its provider and tier to preserve account history.")
+
+
 def save_plan(*, plan_id: int | None, provider: str, tier: str, label: str, alias_list: list[str],
               price_micros: int, currency: str, usd_rate: float, published_json: dict, confirmed: bool) -> None:
     now = db.now()
@@ -279,6 +300,7 @@ def save_plan(*, plan_id: int | None, provider: str, tier: str, label: str, alia
               json.dumps(published_json), 1 if confirmed else 0, now)
     with db.tx() as conn:
         if plan_id:
+            _check_identity(conn, plan_id, (provider, tier))
             conn.execute(
                 """UPDATE sub_plans SET provider=?, tier=?, label=?, aliases=?, price_micros=?, currency=?, usd_rate=?,
                    published=?, confirmed=?, updated_at=?, origin='manual' WHERE id=?""",
@@ -293,7 +315,9 @@ def save_plan(*, plan_id: int | None, provider: str, tier: str, label: str, alia
 
 
 def delete_plan(plan_id: int) -> None:
-    db.execute("DELETE FROM sub_plans WHERE id=?", (plan_id,))
+    with db.tx() as conn:
+        _check_identity(conn, plan_id)
+        conn.execute("DELETE FROM sub_plans WHERE id=?", (plan_id,))
 
 
 def admin_rows() -> list[dict]:

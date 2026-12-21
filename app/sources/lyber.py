@@ -135,4 +135,9 @@ async def read_usage(key: str) -> tuple[dict | None, str]:
             return None, f"plan_usage http {r.status_code}"
     serving = replies[2].json() if replies[2].status_code == 200 else None
     parsed = parse_usage(replies[0].json(), replies[1].json(), serving)
-    return parsed, "" if parsed else "plan_usage unexpected reply"
+    if not parsed:
+        return None, "plan_usage unexpected reply"
+    # Keep the observed balance, but separate it from the plan meter.
+    # No request can be attributed to included credit from this read.
+    parsed["windows"][0].update(label="Monthly (plan, banked and prepaid)", group="mixed_credits")
+    return parsed, ""

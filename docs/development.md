@@ -61,102 +61,200 @@ complete and pins routing with a golden table.
   provider's usage is a subscription (API-equivalent value), paid per token or
   free; /usage can hide the paid part. The price job imports each new copy of
   the OpenRouter catalog once and auto-prices models that served unpriced usage.
-- Plan usage (`app/plan_usage/`, page /plans): every successful usage read of
-  an account (a new `billing.fetched_at`, or an error-free `plan_usage` read)
-  is kept in `quota_readings` by `accounts.update_extra` (`capture`), as
-  windows with stable keys (`windows.normalize`); an unchanged read is skipped
-  for up to an hour. `cycles.build_due` (refresh loop) joins them with the
-  account's `usage_events` into `quota_cycles`: per window cycle, the percent
-  moved and the API-equivalent cost and tokens behind it. A cycle counts
-  toward capacity only with at least 5 percentage points of clean movement
-  (unexplained rises of 2+ points and stretches with unpriced usage removed,
-  ≤5% missing/partial requests, same plan, nothing after 100%, nor the stretch
-  that reached it once half the window is measured: requests in flight overrun
-  the limit); a fixed window starts at 0% only if the account was already
-  watched then. Every 5-hour window seen on prod is fixed from its first use
-  (Kimi's from a fixed grid), whatever the provider calls it: rolling is only a
-  window whose reset time keeps moving while in use (`_drifts`), measured from
-  a cold start for one span. An idle window (0%, no reset time or one that
-  moves with the clock) is no cycle (`_started`). Count the opening second even
-  if the first percentage rounds to zero. In Plans, Go's reported per-request list
-  cost takes precedence over an automatic price, not over a manual price.
-  Use that falls before its reset (a reset
-  card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
-  parts still count; so does a new window that began before the old one was
-  due (ChatGPT's granted reset moves the reset a full span on), measured from
-  0% where it began. An early reset keeps the percent it gave back
-  (`reset_pct`): /plans values it at measured capacity as bonus quota, added
-  to what an account could use (utilization) but never to the plan's value; an account's own capacity counts its current plan only,
-  older cycles stay with their tier. A fall of 2 points or less is noise.
-  Each plan period after the first starts new cycles. A new plan name opens
-  one (capture); Claude, which reads its plan apart from usage, reads it again
-  when use falls or starts over before its reset (`cycles.restarted`), so an
-  upgrade dates from its first read. For a change the reads do not name
-  (OpenCode Go, MiMo, seat types) the owner dates it under Edit plan › Plan
-  changed on (`set_account(changed_at=…)`): the old period and its cycles keep
-  their tier. A tier with no clean cycles in the range shows its last measured
-  stretch of the range's length, dated (`measured_through`), so a plan an
-  account upgraded from stays comparable.
-  `rules.py` holds what providers publish about how quota is charged: `OFFERS`
-  (2x weeks and the like, plus the admin's own from `plan_offers`,
-  /admin/pricing#offers), `PEAK` hours, models `OUTSIDE_PLAN` (Fable on Claude
-  Pro runs on paid credits) and `MODEL_SHARE` (half the week for Fable on Max).
-  `cost_clean` and the `tok_` columns count usage at the standard, off-peak
-  rate; `cost_total` is what it cost and `cost_offer` what an offer covered (a
-  bonus, like a reset). Changing an offer measures every kept cycle again. Give
-  an offer only a published factor. Tests run with no offers or peak hours
-  (`tests/core/plans/conftest.py`).
-  The same quota buys different amounts of different models: a tier's figure
-  follows the mix used, and `views.model_values` splits it by least squares over
-  the cycles' `parts` (days of 10+ points). Checked on prod 2026-12-21: Claude
-  Max is 5.0x Pro on Opus, as published, and Fable gets about half of Opus.
-  Antigravity is matched on its tier id (both Ultra tiers share one name),
-  rereads it every 6 h and when use falls, and each of its metered groups
-  counts only its own models' usage. `sub_plans` is the tier catalog
-  (/admin/pricing#plans, seeded list prices; ChatGPT Pro mappings inferred), `credential_plans` each
-  account's plan periods and owner price, `provider_reports` a provider's
-  own usage figures compared with Fuse's (`reports.compare`): typed in, or read
-  by `fetch.py` where the provider publishes them (Z.AI's undocumented
-  model-usage hours in UTC+8, NanoGPT's usage API), one report per closed UTC
-  day per account (`fetch_due`, last 7 days) or any range on request. Readings are
-  kept 180 days, cycles for good; a credential's removal keeps its cycles
-  without the link. `scripts/qa/plans_seed.py` seeds made-up accounts on dev.
-  A completed reprice invalidates retained estimates, even on deletion. The
-  monthly estimate requires a weekly or longer fixed meter, uses the tightest
-  fixed constraint and its token mix per group, and scales to 30.44 days.
-  Model-only meters never add to account capacity. A window's low token
-  estimate needs two clean cycles of 20+ points and isn't a guaranteed floor.
-- Plans › History (`/plans/history.json`): read retained clean cycles, not the
-  Usage page's per-user totals. A point sums the cycles' `parts` of that UTC
-  day, so a weekly window has points like a 5-hour one, not one per week,
-  scaled to 100% after summing costs, token components and clean movement.
-  A live cycle's last point moves with its last reading. All windows of a plan
-  share one date axis. No points before data; a faint line crosses gaps. Compare may sum independent groups, but History keeps meters
-  separate: their cycles need not end together. Only owners and admins see
-  model estimates from their visible accounts; mixed days inform a model's
-  estimate but only days on one model are its points. API prices
-  can be revised for retained readings; older cycles are not price snapshots.
-  Full rebuilds preserve the cycle straddling the reading retention cutoff.
-  By account splits each meter by visible credential and historical plan period,
-  retaining model filters and common axes. Price paid comes from the period, not
-  the catalog: zero means complimentary, NULL means unknown. A price correction
-  names the period and credential. To split a same-tier price change, use the
-  dated plan editor; the old period keeps its price.
-- Capacity changes (`app/plan_usage/changes.py`): the refresh job partitions
-  a meter into disjoint samples of at least 15 points and five complete priced
-  requests. Within the same account, tier period and meter, compare at least
-  five baseline samples over a day with five over two days (three over a day
-  for Fuse-only accounts). Require comparable models, token mix, unit prices,
-  request size and peak share, stable bands within 8% of their medians,
-  ≥10% separation and a ≥15% shift in both median API dollars and tokens per
-  100%. This deliberately misses sparse or variable work. Concurrent external
-  traffic can still distort the measurements. NanoGPT, OpenCode Go and Lyber have
-  mixed billing and don't raise alerts. The private, dated log in
-  `schema_meta` (`plan-change:` keys) survives cycle rebuilds and range changes;
-  a new baseline starts at the observed shift. The incremental detector can
-  use 12 days of evidence even when only eight days of cycles are rewritten.
-  The log appears on Plans, not in push notifications. These are observed changes
-  for the account, not evidence of a provider-wide policy change.
+- The Plans page (`/plans`, `app/plan_usage/`) estimates what **one
+  subscription** delivers, not the Usage page's per-user totals. Compare
+  combines measurements by provider and tier, not by price. Published limits
+  in `sub_plans` (`/admin/pricing#plans`) give ratios, not measured capacity.
+  Choose one model for a like-for-like comparison: the default **Observed
+  mix** can differ between plans. Account details, models, model-specific
+  meters and prices paid are for owners and admins only.
+- **Tiers and periods** (`catalog.py`): match an exact provider tier, then a
+  unique alias. A shared alias needs an owner choice. ChatGPT `prolite`,
+  `pro`, `promax` map to Pro 100, 200, 500 by inference. Claude's rate tier
+  distinguishes Max 5x from 20x; Antigravity's tier id distinguishes the two
+  Google AI Ultra plans. Claude rechecks its profile on an early restart;
+  Antigravity rechecks its tier after 6 h or when usage falls. Missing detail
+  need not mean a downgrade. OpenCode Go and MiMo default to Go and Lite;
+  NanoGPT's `subscription` maps to Pro. Confirm unnamed upgrades and premium
+  seats under Edit plan.
+  A detected change opens a `credential_plans` period. A finer name for
+  the same plan keeps the period and owner settings. **Plan changed on**
+  splits the current period at UTC midnight (pick a plan and a later date,
+  no later than today), even for a same-tier price change. Blank date corrects
+  the current period. Each split starts new cycles; previous periods keep
+  their tier and price. History can correct just one credential/period price:
+  zero means complimentary, NULL unknown. Accounts uses the owner's USD price
+  over 1, 3, 6 or 12 months, falling back to list price, not proof of payment.
+- **Meters** (`capture.py`, `windows.py`): `accounts.update_extra` records
+  fresh `billing` or `plan_usage` windows in `quota_readings`. A profile alone
+  can update the tier, not replace a meter. Unchanged idle reads normally
+  wait an hour. Two consecutive valid omissions retire a limit; a changed
+  explicit cap starts a new series immediately. Neither gives reset credit.
+  A returning meter starts fresh. `views._meter_epochs` caches the latest
+  gauge, starts and breaks by database pool, credential, retained reading
+  count and both ends (ids and dates), so appends and pruning refresh it.
+  Gauges go stale on missing data, after two hours or at reset.
+  Trust reported spans and billing dates over labels. A weekly-only
+  ChatGPT Pro read has no 5h limit to fill in. Unknown
+  Z.AI durations, Grok on-demand spend and Lyber's combined plan, banked and
+  prepaid balance aren't evidence of subscription capacity. Lyber keeps
+  account traffic for audit, not as known included value.
+- **Cycles** (`cycles.py`): a fixed window can start at 0% at reset minus
+  span only if watched then, in the same period. Include the opening second.
+  Ignore idle zeroes with no deadline or one that follows the clock. Repeated
+  drift in use, not a “rolling” label, calls for measuring at most one span
+  from a cold start (≤1%). A drop of >2 percentage points or back to zero
+  splits a cycle; smaller dips and recoveries don't create usage. For a fixed
+  window, an early drop returns the difference; a fresh full window starting
+  between reads before the old deadline returns the previous usage. Allow
+  120 s of reset jitter. Count a grant seen idle only once (`reset_pct`).
+- **Evidence** (`metering.py`): join `usage_events` by credential, meter and
+  time. Each `quota_cycles` estimate needs ≥5 clean percentage points, priced
+  usage and tokens. Ignore unexplained idle rises (flag ≥2 points), unpriced
+  stretches and those with >5% missing or incomplete requests. A meter stops
+  at 99.5%; exclude the clipped stretch too, except a single fully observed
+  request from zero. Another meter may still move as a request finishes.
+  Concurrent traffic outside Fuse can look like Fuse usage and bias estimates.
+  Count uncached input, cache reads, cache writes and output once; reasoning
+  is part of output. Use the served model when known (e.g. borrowed ChatGPT
+  requests lose Fast). Retries consume quota without extra logical requests.
+  `db.record_usage` prices mixed Claude 5-minute/hour cache writes only with
+  a valid split and known rates at insertion. Both use the full prompt's
+  tier; short writes cost 1.25× input unless manual pricing applies to both.
+  Only the combined count survives, so repricing preserves the estimate or
+  its unknown status. Cache lifetime is not evidence of subscription billing.
+- **Standard vs actual** (`rules.py`, `ledger.py`): for capacity, multiply
+  retained API value and tokens by peak rate divided by offer factor
+  (`cost_clean`, `tok_*`). A 2x offer halves burn; Z.AI doubles it weekdays
+  06:00–10:00 UTC. `cost_total` is gross, unadjusted cycle traffic; overlapping
+  cycles are not additive. Actual included usage sums account events at API
+  prices, not normalized units or the subscription bill. Exclude known paid
+  lanes, positive NanoGPT charges and out-of-plan models at the event's tier.
+  Go's reported list cost overrides automatic, not manual pricing. Without
+  lane evidence, a persistent full account meter with no progress suggests
+  overage; missing follow-up alone doesn't prove it. NanoGPT, OpenCode Go
+  and Lyber can mix paid and included work; unpriced usage leaves gaps.
+- **Offers** (`/admin/pricing#offers`): give only documented factors.
+  `rules.gain` checks the credential, then each request's UTC time, tier,
+  meter and model (exact id or `family:` prefix; bare Claude families work).
+  Start inclusive, end exclusive. Overnight hours belong to the starting
+  weekday; off-peak inverts the whole weekly schedule. Take the best ordinary
+  factor, then multiply by each stackable offer. Custom offers live in
+  `plan_offers`; `schema_meta` holds scope and built-in switches. Global off
+  wins over account overrides.
+  Claude holiday 2x runs from 2026-12-21 19:00 to 2027-01-04 00:00 UTC on
+  included 5h, 7d and named weekly model meters. The latest Claude reading
+  strictly before 2026-12-21 18:00 UTC determines the account type. `rules.gain`
+  saves it in `schema_meta` across pruning. Neither credential creation
+  nor a dated plan proves eligibility. Personal and Team evidence don't
+  transfer; Free can establish personal history but gets no boost. Enterprise
+  or missing evidence needs confirmation. If unresolved eligibility could
+  change the rate, the returned callable's `uncertain` check excludes the
+  entire stretch from capacity and bonuses, not actual usage. A numeric 1
+  alone doesn't prove standard burn. Z.AI's GLM-5.3-Flash
+  2x uses UTC+8 dates (2026-11-24 through 2026-12-24 inclusive). Plan tests
+  disable offers and peak hours by default (`tests/core/plans/conftest.py`).
+- **Observed vs achievable** (`estimates.py`): extrapolate a full window as
+  `100 × sum(standard value or tokens) / sum(clean points)`. This is a rate,
+  not a promise that one model may use 100%. `model_values` omits traces
+  below 2% of spend. It fits varying mixes by weighted least squares; nearly
+  proportional mixes or relative standard error above 20% require isolated
+  observations instead.
+  For a monthly projection, hold each group's longest fixed meter's spend mix
+  constant. A group needs a measured fixed week or longer; scale by 30.44
+  days using quota-weighted spans. The tightest applicable limit sets both
+  value and tokens. Add independent groups (Antigravity Gemini and Claude/GPT),
+  never duplicate limits or model meters. Short, rolling and matching model
+  limits can constrain the result but cannot establish a monthly budget.
+  Fable is outside Claude Pro, Team and Enterprise. On Max, Ultra and Team
+  Premium its variants share half the weekly **quota**, not half the dollars.
+  Don't halve a separate Fable meter again. Inseparable mixes can leave only
+  a limited estimate. Long-prompt share (≥272k input) describes workload,
+  not an assumed quota discount.
+- **Confidence** grades evidence, not probability. Below two samples or 20
+  points is low. High requires ≥4 samples, ≥150 points and a highest rate
+  at most 1.25× the lowest; otherwise medium. History's all-model grade uses
+  this cycle check alone. Compare also requires ≥20 requests over ≥3 days for
+  high window confidence. Uncertainty, <80% clean movement or >2× spread can
+  force low. Model fits have extra error checks. The lowest token estimate
+  needs two clean cycles of ≥20 points without unexplained or unmetered
+  usage; it isn't a floor. `≈` can also flag limited coverage, an inferred
+  tier or an older estimate. Without a current fixed week or longer, a prior
+  range of the same length (`measured_through`) stays separate from current
+  short limits, account totals and History.
+- **Dates and returns** (`views.py`, `app/web/plans.py`): 7/30/90/180 whole
+  UTC dates include today; History also accepts 0 (all). Account and report
+  dates are inclusive `YYYY-MM-DD` (default 14 days; endpoints at most 400
+  days apart), stored as `[start, next midnight after end)`. Clip overlapping
+  cycles by dated `parts`, not by prorating. Flat-meter costs carry forward
+  only to a matched rise. Date the whole stretch (cost, tokens, offer and
+  movement) on its last event day; a midnight crossing adds uncertain weight.
+  Exclude a part if its `from_day` precedes the selection. Actuals and offer
+  eligibility still use request times. Account audit keeps full counters.
+  Range usage includes older periods and disabled accounts; current monthly
+  totals omit disabled accounts. Compare today's price and allowance only
+  to the current period's pace. Normally scale by elapsed time capped at the
+  selected range, with a one-day minimum. For an upgrade or other period
+  change after the range began, use actual time since the change (minimum
+  one second), even on the first day. The first profile read isn't a change.
+  Utilization divides monthly pace by projected capacity plus monthly offer
+  savings (`cost_offer`) and reset credit at measured capacity. Neither bonus
+  adds plan value. Take each bonus's largest clean non-model meter total per
+  group. Offer savings count even below the projection threshold; resets
+  need a measured fixed window of ≥7 days.
+- **History** (`/plans/history.json`): keep meters separate. By account splits
+  visible credentials by period on common axes. Mixed observations can inform
+  model averages, but model points and trends require ≥95% of a cycle-day's
+  spend on that model. For display, accumulate small days to 10 points; keep
+  a final ≥5-point sample or merge a smaller tail into the preceding point
+  through the tail's date. Gaps aren't zero; open points are provisional.
+  Earlier vs Recent splits the calendar span from first to last positive
+  movement in half (odd day goes to Recent), before grouping dots. Compare
+  only the account, plan period, meter epoch and fixed/rolling combinations
+  present in both halves. Deleted accounts can't match. With no shared
+  period, return “No shared plan period” and no rates, percent or direction.
+  Each half needs a positive cost total and ≥2 matched days with movement.
+  Either two days each move ≥5 points or the smaller days together
+  move ≥5 points. Include **all** matched movement, even small days: divide
+  summed standard dollars or tokens by summed points and scale to 100%.
+  Don't average daily rates or plotted dots.
+  **Stable** means the change rounds to 0%. Every other measured change
+  shows an arrow and magnitude in the selected unit, neutral below 15%
+  and highlighted at or above 15% in either direction. Neither proves
+  a plan change. API value and tokens trigger a divergence warning if they
+  move in opposite directions or their changes differ by ≥15 percentage
+  points. Other cautions cover changes in coverage or meter lifecycle, open
+  points, sparse samples
+  (<3 days, <20 points or <5 requests in either half) and limited evidence
+  (including >20% uncertain movement). Moving ≥20% of spend between models
+  or shifting cache-read token share or long-prompt spend share by ≥15 points
+  flags a workload change; details require visibility into both samples.
+  Repricing can move history too. The ±15% band around the average is a
+  guide, not a confidence interval or alert trigger.
+- **Capacity changes** (`changes.py`) are a separate private log on Plans,
+  not push notifications or proof of provider policy. Each disjoint sample
+  needs ≥15 points and five complete priced requests on the same account,
+  current plan period and meter. Compare ≥5 baseline samples spanning ≥1 day
+  with ≥5 spanning ≥2 days (≥3 over ≥1 day for Fuse-only). Require comparable
+  model and token mix, unit price, request size and peak share, no gaps over
+  three days and evidence within two days. Both median dollars and tokens per
+  100% must shift ≥15% in the same direction, with each band within 8% of
+  its median and ≥10% separation. Mixed-billing providers above are excluded.
+  The detector can look back 12 days on an incremental build. `schema_meta`
+  (`plan-change:`) keeps dated entries across rebuilds; a new baseline starts
+  at the shift.
+- **Refresh and audit**: `cycles.build_due` processes new readings, expired
+  windows and per-account rebuilds queued by finer tier detection. Completed
+  repricing (including price removal), deleted user traffic and changed rule
+  digests trigger rebuilding retained evidence. Tier corrections and dated
+  splits remeasure the account. Pending repricing defers affected accounts;
+  failed or deferred refreshes retry. Readings last 180 days; cycles survive
+  pruning (including the straddling cycle) and credential removal unlinks them.
+  `provider_reports` compares all account traffic, including paid usage,
+  with manual figures or API reports (`fetch.py`: Z.AI hours in UTC+8,
+  NanoGPT usage). The job covers the last seven closed UTC days for enabled
+  accounts; on-demand reports can be provisional. `scripts/qa/plans_seed.py`
+  supplies synthetic accounts on dev.
 - Model on/off (`app/providers/model_prefs.py`): per user and provider,
   group defaults (`spec.model_groups`) plus per-model overrides in
   `user_model_prefs`; every listing and `pick` apply them.

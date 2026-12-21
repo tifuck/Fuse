@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import db
 from ..database_errors import IntegrityError
-from ..plan_usage import catalog, cycles, fetch, reports, rules, views
+from ..plan_usage import catalog, fetch, reports, rules, views
 from ..sources import TYPES
 from .deps import _json_object, render, require_admin, require_user
 
@@ -151,9 +151,6 @@ async def plans_account_save(request: Request, cred_id: int):
                                 period_months=period, fuse_only=bool(body.get("fuse_only")), changed_at=changed_at)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    if changed_at:
-        # Split the cycles at the change now, not on the next refresh pass.
-        await asyncio.to_thread(cycles.build, cred_id, full=True)
     return JSONResponse({"ok": True})
 
 
@@ -243,30 +240,43 @@ async def admin_plans_save(
         raise HTTPException(400, "USD rate must be positive")
     try:
         await asyncio.to_thread(
-            catalog.save_plan, plan_id=int(plan_id) if plan_id.isdigit() else None, provider=provider, tier=tier,
+            catalog.save_plan, plan_id=_optional_id(plan_id), provider=provider, tier=tier,
             label=(label.strip() or tier)[:80], alias_list=[a.strip().lower()[:64] for a in aliases.split(",") if a.strip()],
             price_micros=_micros(price, limit=1_000_000) or 0, currency=(currency.strip().upper() or "USD")[:8],
             usd_rate=rate, published_json=_published(published), confirmed=bool(confirmed),
         )
     except IntegrityError:
         raise HTTPException(400, "That provider already has this tier") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     return RedirectResponse("/admin/pricing#plans", status_code=303)
 
 
 @router.post("/admin/plans/delete")
-async def admin_plans_delete(request: Request, plan_id: int = Form()):
+async def admin_plans_delete(request: Request, plan_id: int = Form(gt=0, le=db.SQLITE_INT_MAX)):
     user, redir = await asyncio.to_thread(require_admin, request)
     if redir:
         return redir
-    await asyncio.to_thread(catalog.delete_plan, plan_id)
+    try:
+        await asyncio.to_thread(catalog.delete_plan, plan_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     return RedirectResponse("/admin/pricing#plans", status_code=303)
 
 
 def _hour(raw: str) -> str:
     try:
-        return datetime.strptime(raw, "%Y-%m-%dT%H:%M").strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.strptime(raw, "%Y-%m-%dT%H:%M").isoformat() + "Z"
     except ValueError:
         raise HTTPException(400, "Start and end are UTC times") from None
+
+
+def _optional_id(raw: str) -> int | None:
+    if not raw:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", raw) or int(raw) > db.SQLITE_INT_MAX:
+        raise HTTPException(400, "Invalid identifier")
+    return int(raw)
 
 
 @router.post("/admin/plans/offers")
@@ -278,19 +288,48 @@ async def admin_plan_offer_add(
     starts_at: str = Form(),
     ends_at: str = Form(),
     factor: float = Form(),
+    offer_id: str = Form(""),
+    credential_id: str = Form(""),
+    tier: str = Form(""),
+    window: str = Form(""),
+    weekdays: str = Form("1234567"),
+    start_hour: int = Form(0),
+    end_hour: int = Form(24),
+    offpeak: bool = Form(False),
+    stack: bool = Form(False),
 ):
     user, redir = await asyncio.to_thread(require_admin, request)
     if redir:
         return redir
     start, end = _hour(starts_at), _hour(ends_at)
-    if provider not in TYPES or not label.strip() or end <= start or not 1 < factor <= 100:
-        raise HTTPException(400, "An offer needs a provider, a name, an end after its start and a factor above 1")
-    await asyncio.to_thread(rules.add, provider, label.strip()[:80], models.strip()[:255], start, end, factor)
+    if provider not in TYPES:
+        raise HTTPException(400, "Unknown provider")
+    try:
+        await asyncio.to_thread(
+            rules.add, provider, label, models, start, end, factor, offer_id=_optional_id(offer_id),
+            credential_id=_optional_id(credential_id), tier=tier, window=window, weekdays=weekdays,
+            start_hour=start_hour, end_hour=end_hour, offpeak=offpeak, stack=stack,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return RedirectResponse("/admin/pricing#offers", status_code=303)
+
+
+@router.post("/admin/plans/offers/builtin")
+async def admin_plan_offer_builtin(request: Request, builtin: str = Form(), state: str = Form(),
+                                   credential_id: str = Form("")):
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if redir:
+        return redir
+    try:
+        await asyncio.to_thread(rules.set_builtin, builtin, state, _optional_id(credential_id))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     return RedirectResponse("/admin/pricing#offers", status_code=303)
 
 
 @router.post("/admin/plans/offers/delete")
-async def admin_plan_offer_delete(request: Request, offer_id: int = Form()):
+async def admin_plan_offer_delete(request: Request, offer_id: int = Form(gt=0, le=db.SQLITE_INT_MAX)):
     user, redir = await asyncio.to_thread(require_admin, request)
     if redir:
         return redir

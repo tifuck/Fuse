@@ -330,6 +330,9 @@ ROLLUP_MODEL_SQL = "SUBSTR(COALESCE(NULLIF(e.model, ''), 'Unknown'), 1, 512)"
 # lanes share a price). Bare provider ids also cover pre-lane history.
 USAGE_LANES = {f"{provider}:{lane}": lane
                for provider in ("nanogpt", "opencode_go") for lane in ("paid", "subscription")}
+# Keep the reported TTL through repricing. The ledger has one write count,
+# so it cannot reproduce a mixed-TTL split at a single model rate.
+USAGE_LANES.update({"claude:5m": "subscription", "claude:mixed": "subscription"})
 _ROLLUP_PRICE = ("cost", "estimated_cost", "priced", "priced_tokens", "unpriced_events")
 ROLLUP_SUMS = ("tokens", "requests", "prompt", "completion", "output", "reasoning", "cached", "cache_write",
                "ok_requests", "failed", "cancelled") + _ROLLUP_PRICE
@@ -406,6 +409,10 @@ def record_usage(
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
+        if provider in ("claude", "antigravity") and usage.get("served_model"):
+            # Only catalog-confirmed identities from the native translators.
+            requested_model = requested_model or model
+            model = usage["served_model"]
         if provider == "chatgpt" and credential_id and model.endswith("-fast"):
             from .sources import chatgpt_catalog, pool_policy
 
@@ -427,12 +434,22 @@ def record_usage(
         # Only NanoGPT's positive charge implies paid fallback: OpenCode Go
         # also reports a positive list price for covered requests.
         lane = "paid" if provider == "nanogpt" and reported_cost else usage.get("billing_lane")
+        short_write = token("cache_write_5m_tokens") if provider == "claude" else 0
+        if short_write:
+            # A clipped write count no longer describes the reported split.
+            if cache_write != token("cache_write_tokens"):
+                lane, price = "mixed", None
+            else:
+                lane = "5m" if short_write == cache_write else "mixed"
         source_type = f"{provider}:{lane}"
         if source_type not in USAGE_LANES:
             source_type = provider
         estimated_cost = _estimated_cost(
-            price, pt, output, visible, rt, cached, cache_write, ts, reported_cost, source_type,
-        ) if price else 0
+            price, pt, output, visible, rt, cached, cache_write, ts, reported_cost, source_type, short_write,
+        ) if price else None
+        if estimated_cost is None:
+            price = None
+            estimated_cost = 0
         effective_cost = reported_cost if reported_cost is not None else estimated_cost
         conn.execute(
             """INSERT INTO usage_events
@@ -564,8 +581,8 @@ def _event_total(prompt: int, output: int, total: int) -> int:
 
 def _estimated_cost(
     price, prompt: int, output: int, visible: int, reasoning: int, cached: int, cache_write: int,
-    at: str = "", reported: int | None = None, source_type: str = "",
-) -> int:
+    at: str = "", reported: int | None = None, source_type: str = "", short_write: int = 0,
+) -> int | None:
     origin = _pget(price, "origin")
     if source_type == "openrouter" and reported is not None and origin != "manual":
         return int(reported)
@@ -617,9 +634,19 @@ def _estimated_cost(
         elif not cache_known:
             cached_rate = input_rate
         if tier.get("cache_write_rate") is not None:
+            write_known = True
             write_rate = int(tier["cache_write_rate"])
         elif not write_known:
             write_rate = input_rate
+    if source_type == "claude:mixed":
+        if not 0 < short_write < cache_write or (origin != "manual" and not write_known):
+            return None
+    elif source_type == "claude:5m":
+        short_write = cache_write
+    # Both lifetimes use the full prompt's tier. Round only the combined event.
+    write_cost = cache_write * write_rate
+    if short_write and origin != "manual":
+        write_cost = (cache_write - short_write) * write_rate + short_write * input_rate * 5 // 4
     reasoning_known = bool(_pget(price, "reasoning_known"))
     reasoning_rate = int(_pget(price, "reasoning_micros_per_million") or 0)
     output = max(int(output or 0), 0)
@@ -629,7 +656,7 @@ def _estimated_cost(
     numerator = (
         normal_input * input_rate
         + cached * cached_rate
-        + cache_write * write_rate
+        + write_cost
         + (output * output_rate if not reasoning_known else (output - reasoning) * output_rate + reasoning * reasoning_rate)
     )
     if origin == "auto" and usage_provider(source_type) == "opencode_go":
@@ -830,7 +857,10 @@ def resume_reprices() -> None:
 
 def _reprice_history(provider: str, model: str, price) -> None:
     for source_type in usage_sources(provider):
-        _walk_history(source_type, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
+        # Only the combined write count survives insertion. Mixed events keep
+        # their rate-at-event estimate, or stay unknown if no price existed.
+        if source_type != "claude:mixed":
+            _walk_history(source_type, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
     with tx() as conn:
         conn.execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
         invalidate_plan_estimates(conn)

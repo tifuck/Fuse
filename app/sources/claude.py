@@ -933,7 +933,7 @@ class ClaudeSource:
                         continue
                     return ChatResult(status=obj["error"]["code"], body=obj, usage=usage,
                                       credential_id=cred["id"], model=fuse_id(upstream), attempts=attempts)
-                usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
+                usage = reply.pop("usage", obj.get("usage"))
                 failover.served()
                 await asyncio.to_thread(bind, "claude", session_id, cred["id"])
                 remember()
