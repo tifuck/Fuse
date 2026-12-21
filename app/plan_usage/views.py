@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import time
+from bisect import bisect_right
 from datetime import date, timedelta
+from functools import lru_cache
 from itertools import groupby
 
 from .. import accounts, db
@@ -20,7 +22,7 @@ from .estimates import (
     MIN_CLEAN_PCT, MONTH, _ALONE, _CONFIDENCE, _TRACE, _by_model, _confidence,
     _parts, _per_window, _possible, _solve, _spans, by_window, capacity, model_values, project,
 )
-from .windows import current_keys, same_plan, split_key
+from .windows import observations, same_plan, split_key
 
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _PUBLIC_CAP = ("usd", "tokens", "min_tokens", "units", "confidence", "rolling", "long_share", "limited")
@@ -53,16 +55,31 @@ def _range(days: int, now: float) -> tuple[str, str]:
     return iso(end - days * 86400) if days else "", iso(end)
 
 
+def _mixed_credit(c) -> bool:
+    # Older Lyber balances used an ordinary monthly key, before the
+    # provider adapter distinguished banked and prepaid credit.
+    group, base = split_key(c["k"])
+    return c["provider"] == "lyber" and (group == "mixed_credits" or base in ("30d", "plan", "monthly")
+                                         or (c["span"] or 0) >= 28 * 86400)
+
+
 def _measured(c) -> bool:
-    return bool(c["clean"] and c["pct_clean"] >= MIN_CLEAN_PCT and c["cost_clean"] > 0)
+    return bool(c["clean"] and c["pct_clean"] >= MIN_CLEAN_PCT and c["cost_clean"] > 0 and not _mixed_credit(c))
+
+
+def _anchor(c) -> bool:
+    return (_measured(c) and not c["rolling"] and not c["k"].startswith("m:") and (c["span"] or 0) >= 7 * 86400)
 
 
 def _clip(c, since: str, end: str):
     """Restrict a straddling cycle's clean observations, not just its end date.
     Older summaries without dated evidence cannot be apportioned."""
-    if since <= c["start_at"] and c["end_at"] < end:
+    if since[:10] < c["start_at"][:10] and c["end_at"] < end:
         return c
-    parts = [p for p in json.loads(c["parts"] or "[]") if since[:10] <= p["day"] < end[:10]]
+    original = json.loads(c["parts"] or "[]")
+    parts = [p for p in original if since[:10] <= p.get("from_day", p["day"]) and p["day"] < end[:10]]
+    if since <= c["start_at"] and c["end_at"] < end and len(parts) == len(original):
+        return c
     if not parts:
         return None
     mix = {}
@@ -72,6 +89,7 @@ def _clip(c, since: str, end: str):
     tokens = {key: sum(p["tok"][i] for p in parts)
               for i, key in enumerate(("tok_in", "tok_cache_read", "tok_cache_write", "tok_out"))}
     return {**c, **tokens, "parts": json.dumps(parts), "model_mix": json.dumps(mix),
+            "clean": bool(c["clean"] and c["pct_clean"] > 0 and c["cost_clean"] > 0),
             "pct_clean": round(sum(p["pct"] for p in parts), 3), "cost_clean": sum(p["cost"] for p in parts),
             "cost_offer": sum(p.get("offer", 0) for p in parts), "used_clean": None,
             "events": sum(p.get("requests", 0) for p in parts)}
@@ -92,14 +110,18 @@ def _limited(caps: dict, keys, provider: str) -> bool:
             or any(w["limited"] or w["confidence"] == "low" or w["rolling"] for w in caps.values()))
 
 
-def _offered(cycles: list, spans: dict[str, float], since: str) -> int:
-    """Use that offers covered since `since` (USD micros), per group on its
-    long window with the most of it."""
+def _offered(cycles: list) -> int:
+    """Actual covered use survives a clip below the projection threshold.
+    Overlapping windows can describe the same requests; count one per group."""
+    covered: dict[str, int] = {}
+    for c in cycles:
+        k = c["k"]
+        if c["clean"] and not _mixed_credit(c) and not k.startswith("m:"):
+            covered[k] = covered.get(k, 0) + int(c["cost_offer"] or 0)
     groups: dict[str, int] = {}
-    for k, span in spans.items():
-        if span >= 7 * 86400 and not k.startswith("m:"):
-            group = split_key(k)[0]
-            groups[group] = max(groups.get(group, 0), sum(int(c["cost_offer"] or 0) for c in cycles if c["k"] == k and c["end_at"] >= since))
+    for k, amount in covered.items():
+        group = split_key(k)[0]
+        groups[group] = max(groups.get(group, 0), amount)
     return sum(groups.values())
 
 
@@ -112,7 +134,7 @@ def _bonus(cycles: list, caps: dict[str, dict], spans: dict[str, float], since: 
         if k.startswith("m:") or cap.get("rolling") or (spans.get(k) or 0) < 7 * 86400:
             continue
         given = [c["reset_pct"] for c in cycles if c["k"] == k and c["start_kind"] == "reset" and c["reset_pct"]
-                 and c["start_at"] >= since]
+                 and c["start_at"] >= since and c["clean"]]
         value = round(sum(given) * cap["usd"] * 1e4)
         group = split_key(k)[0]
         if given and value > groups.get(group, (0, 0))[1]:
@@ -141,26 +163,46 @@ def _trend(daily: dict[str, list]) -> dict:
     if min(len(earlier), len(recent)) < 2:
         return {}
 
+    before, after = ({p["regime"] for day in half for p in daily[day]} for half in (earlier, recent))
+    common = before & after
+    cautions = []
+    if before != after:
+        cautions.append("Coverage changed")
+    if len({r[0] for r in before | after}) < len(before | after):
+        cautions.append("Meter lifecycle changed")
+    if not common:
+        cautions.append("No shared plan period")
+
     def sample(half):
-        group = [p for day in half for p in daily[day]]
+        group = []
+        dates = []
+        for day in half:
+            parts = [p for p in daily[day] if not common or p["regime"] in common]
+            if sum(p["pct"] for p in parts) >= MIN_CLEAN_PCT:
+                group.extend(parts)
+                dates.append(day)
         pct = sum(p["pct"] for p in group)
         cost = sum(p["cost"] for p in group)
+        if len(dates) < 2 or not cost:
+            return None
         tokens = sum(sum(p["tok"]) for p in group)
         mix = {}
         for p in group:
             for model, (micros, _) in p["mix"].items():
                 mix[model] = mix.get(model, 0) + micros / cost
-        return {"usd": cost / 1e4 / pct, "tokens": tokens * 100 / pct, "mix": mix,
+        uncertain = sum(p.get("uncertain_pct", p["pct"] if p.get("uncertain") else 0) for p in group)
+        long = None if any(p.get("long_cost") is None for p in group) else sum(p["long_cost"] for p in group) / cost
+        return {"usd": cost / 1e4 / pct, "tokens": tokens * 100 / pct, "mix": mix, "long": long, "dates": dates,
                 "cache": sum(p["tok"][1] for p in group) / tokens if tokens else 0,
-                "periods": {p["period"] for p in group}, "sparse": len(half) < 3 or pct < 20,
-                "open": any(p["open"] for p in group), "uncertain": any(p.get("uncertain") for p in group)}
+                "sparse": len(dates) < 3 or pct < 20 or sum(p.get("requests", 0) for p in group) < changes.MIN_REQUESTS,
+                "open": any(p["open"] for p in group),
+                "uncertain": not tokens or long is None or uncertain > pct * 0.2 or any(p["untrusted"] for p in group)}
 
     a, b = sample(earlier), sample(recent)
-    cautions = []
+    if not a or not b:
+        return {}
     if a["open"] or b["open"]:
         cautions.append("Provisional")
-    if a["periods"] != b["periods"]:
-        cautions.append("Coverage changed")
     if a["uncertain"] or b["uncertain"] or not a["mix"] or not b["mix"]:
         cautions.append("Limited evidence")
     if a["mix"] and b["mix"]:
@@ -170,9 +212,11 @@ def _trend(daily: dict[str, list]) -> dict:
             cautions.append("Model mix changed")
     if abs(a["cache"] - b["cache"]) >= 0.15:
         cautions.append("Cache use changed")
+    if a["long"] is not None and b["long"] is not None and abs(a["long"] - b["long"]) >= 0.15:
+        cautions.append("Long prompt share changed")
     if a["sparse"] or b["sparse"]:
         cautions.append("Sparse data")
-    return {"trend": {k: {"from": days[0], "through": days[-1], "split": split,
+    return {"trend": {k: {"from": a["dates"][0], "through": b["dates"][-1], "split": split,
                          "before": round(a[k], digits), "after": round(b[k], digits),
                          "percent": round(100 * (b[k] / a[k] - 1), 1) if a[k] else None,
                          "caution": "; ".join(cautions) or None}
@@ -189,9 +233,21 @@ def _series(parts: list[dict], private: bool) -> dict:
             values["cache_share"] = _ratio(result["tokens"]["cache_read"], values["tokens"])
         return values
 
+    # A rounded meter or a read crossing midnight can put cost on a day
+    # with no rise. Pair it within its own cycle, never another account's.
     daily: dict[str, list] = {}
-    for p in parts:
-        daily.setdefault(p["day"], []).append(p)
+    for _, cycle in groupby(parts, key=lambda p: p["cycle"]):
+        pending, buckets = [], []
+        for p in cycle:
+            pending.append(p)
+            if p["pct"] > 0:
+                buckets.append(pending)
+                pending = []
+        if not buckets:
+            continue
+        buckets[-1].extend(pending)
+        for bucket in buckets:
+            daily.setdefault(bucket[-1]["day"], []).extend(bucket)
     groups, pending = [], []
     for _, group in sorted(daily.items()):
         pending.extend(group)
@@ -210,7 +266,7 @@ def _series(parts: list[dict], private: bool) -> dict:
         if factors != {1}:
             point["factor"] = factors.pop() if len(factors) == 1 else 0
         points.append(point)
-    return {**(estimate(parts) if parts else {}), **_trend(daily), "points": points}
+    return {**(estimate(parts) if daily else {}), **_trend(daily), "points": points}
 
 
 def _history_series(rows: list, *, private: bool = False) -> list[dict]:
@@ -218,15 +274,17 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
     for i, c in enumerate(rows):
         mine = _parts(c)
         for p in mine:
-            if p["pct"] <= 0 or p["cost"] <= 0:
+            if p["pct"] <= 0 and p["cost"] <= 0:
                 continue
             try:
                 date.fromisoformat(p["day"])
             except (TypeError, ValueError):
                 continue
+            untrusted = bool(c["provider"] in _MIXED or not c["credential_id"] or not p["cost"]
+                             or ("uncertain_pct" not in p and (c["offsite_pct"] or c["unmetered"] or not p["pct"])))
             parts.append({**p, "cycle": i, "open": not c["closed"] and p is mine[-1],
-                          "uncertain": p.get("uncertain") or c["provider"] in _MIXED,
-                          "period": (c["credential_id"], c["period_id"])})
+                          "untrusted": untrusted, "uncertain": untrusted or p.get("uncertain"),
+                          "regime": ((c["credential_id"], c["period_id"]), c["epoch"], c["rolling"])})
     if not parts:
         return []
     out = [{"model": None, **_series(parts, private),
@@ -235,9 +293,9 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
     values = model_values(visible)
     for model, value in sorted(values.items(), key=lambda v: -v[1]["pct"]):
         # A mixed day shows no one model's rate: only days on this one are points.
-        alone = [p for p in visible if p["mix"].get(model, (0, 0))[0] >= _ALONE * p["cost"]]
+        alone = [p for p in visible if p["cost"] and p["mix"].get(model, (0, 0))[0] >= _ALONE * p["cost"]]
         share = rules.model_share(rows[0]["provider"], rows[0]["tier"], model)
-        capped = share < 1 and not rows[0]["k"].startswith("m:") and (rows[0]["span"] or 0) >= 7 * 86400
+        capped = share < 1 and not rows[0]["k"].startswith("m:") and rows[0]["span"] == 7 * 86400
         out.append({"model": model, **_series(alone, private), "usd": value["usd"], "tokens": value["tokens"],
                     "confidence": value["confidence"], **({"share": share} if capped else {}),
                     "cycles": len({p["cycle"] for p in visible if p["mix"].get(model, (0, 0))[0] >= _TRACE * p["cost"]})})
@@ -277,7 +335,7 @@ def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
     since, end = _range(days, now)
     rows = db.fetchall(
         """SELECT c.provider, p.tier, c.credential_id, c.span, c.start_at, c.clean,
-                  c.plan_id, c.k, c.end_at, c.closed, c.pct_clean, c.cost_clean,
+                  c.plan_id, c.k, c.end_at, c.closed, c.pct_clean, c.cost_clean, c.rolling, c.offsite_pct, c.unmetered,
                   c.tok_in, c.tok_cache_read, c.tok_cache_write, c.tok_out, c.model_mix, c.parts,
                   CASE WHEN ? OR a.id IS NOT NULL THEN 1 ELSE 0 END AS visible,
                   a.id AS account_id, cp.id AS period_id, cp.started_at, cp.ended_at, cp.price_micros, cp.period_months
@@ -290,13 +348,15 @@ def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
            WHERE c.clean=1 AND c.pct_clean>=? AND c.end_at>=? AND c.end_at<?
            ORDER BY c.end_at, c.id""",
         (int(is_admin), int(is_admin), user_id, MIN_CLEAN_PCT, since, end))
+    _, _, boundaries = _readings(now)
     meters: dict[tuple[int, str], list] = {}
     for row in rows:
         if row["k"].startswith("m:") and not row["visible"]:
             continue
         c = _clip(row, since, end)
         if c and _measured(c):
-            meters.setdefault((c["plan_id"], c["k"]), []).append(c)
+            breaks = boundaries.get(c["credential_id"], {}).get(c["k"], ())
+            meters.setdefault((c["plan_id"], c["k"]), []).append({**c, "epoch": bisect_right(breaks, c["end_at"])})
     tiers: dict[int, list] = {}
     for (plan_id, k), group in meters.items():
         series = _history_series(group)
@@ -307,19 +367,36 @@ def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
     return {"tiers": tiers, "today": today, "threshold": changes.MIN_CHANGE}
 
 
+@lru_cache(maxsize=256)
+def _meter_epochs(pool_id, cid, first_id, last_id, first, last, count):
+    """Cache only the latest gauge and lifecycle dates. Reads are append-only;
+    both ends of the retained range matter when old readings expire."""
+    rows = db.fetchall("""SELECT taken_at, windows FROM quota_readings WHERE credential_id=?
+                          AND taken_at>=? AND taken_at<=? AND id>=? AND id<=? ORDER BY taken_at, id""",
+                       (cid, first, last, first_id, last_id))
+    starts, boundaries = {}, {}
+    for row, seen, ended in observations(rows):
+        for k in ended:
+            starts.pop(k, None)
+            boundaries.setdefault(k, []).append(row["taken_at"])
+        for k in seen:
+            # The first retained sighting need not be the start of a meter.
+            starts.setdefault(k, row["taken_at"] if row["taken_at"] > first else "")
+    return rows[-1] if rows else None, starts, boundaries
+
+
 def _readings(now: float):
-    rows = db.fetchall("""SELECT credential_id, taken_at, windows FROM quota_readings
-                          WHERE taken_at>=? AND taken_at<=? ORDER BY credential_id, taken_at, id""",
+    rows = db.fetchall("""SELECT credential_id, MIN(id) AS first_id, MAX(id) AS last_id, COUNT(*) AS n,
+                                 MIN(taken_at) AS first_at, MAX(taken_at) AS last_at
+                          FROM quota_readings WHERE taken_at>=? AND taken_at<=? GROUP BY credential_id""",
                        (iso(now - KEEP_DAYS * 86400), iso(now)))
-    latest, epochs = {}, {}
-    for cid, group in groupby(rows, lambda r: r["credential_id"]):
-        readings = list(group)
-        latest[cid] = readings[-1]
-        # A first retained sighting need not be the start of the limit. A
-        # later appearance establishes a boundary we must not average across.
-        first = readings[0]["taken_at"]
-        epochs[cid] = {k: start if start > first else "" for k, start in current_keys(readings).items()}
-    return latest, epochs
+    latest, epochs, boundaries = {}, {}, {}
+    pool_id = id(db.connect())
+    for r in rows:
+        cid = r["credential_id"]
+        latest[cid], epochs[cid], boundaries[cid] = _meter_epochs(
+            pool_id, cid, r["first_id"], r["last_id"], r["first_at"], r["last_at"], r["n"])
+    return latest, epochs, boundaries
 
 
 def _active(c, epochs) -> bool:
@@ -352,7 +429,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
     now = time.time()
     since, end = _range(days, now)
     cycles = db.fetchall(f"SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE end_at>=? AND end_at<?", (since, end))
-    latest_by_id, epochs = _readings(now)
+    latest_by_id, epochs, _ = _readings(now)
     plans = {int(p["id"]): p for p in catalog.plans()}
     rows = db.fetchall(
         """SELECT c.id, c.label, c.disabled, c.donated_by, c.extra, c.created_at, s.type FROM credentials c JOIN sources s ON s.id=c.source_id
@@ -417,16 +494,18 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         windows = _gauges(latest, keys, caps, spans, now, period_start)
         cost = catalog.monthly_cost(account_plan, plan)
         possible, _, confidence = project(measured, caps, spans, row["type"], plan["tier"] if plan else None)
-        used = int(use["cost"] or 0)
-        current = int(use["current_cost"] or 0)
+        # Lyber uses one key for both credit types. Keep the request ledger
+        # in account detail without implying those dollars were included.
+        used = None if row["type"] == "lyber" else int(use["cost"] or 0)
+        current = None if used is None else int(use["current_cost"] or 0)
         # The full-range total can include another tier. Only the current
         # period's rate can be compared with today's price and allowance.
         first = ts(use["current_first"]) if use["current_first"] else now
         start = ts(period_start) if period_start else min(ts(row["created_at"]), first)
         scale = MONTH / max(86400, min(days * 86400, now - start))
-        used_month = round(current * scale)
+        used_month = round(current * scale) if current is not None else None
         resets, bonus = _bonus(own_cycles, caps, spans, since)
-        offered = _offered(own_cycles, spans, since)
+        offered = _offered(own_cycles)
         # Bonus quota could be used on top of the plan's own.
         available = possible + round((bonus + offered) * scale) if possible is not None else None
         # Rises outside Fuse are gross; small falls between them net out of pct_total.
@@ -472,24 +551,27 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
 
     # A retired plan keeps its last measured stretch of the selected length.
     # Never present that evidence as current, or revive a removed limit.
-    measured_through: dict[int, str] = {}
-    missing = [pid for pid in plans if not any(_measured(c) for c in by_tier.get(pid, []))]
+    samples = [(pid, rows, None) for pid, rows in by_tier.items()]
+    missing = [pid for pid in plans if not any(_anchor(c) for c in by_tier.get(pid, []))]
     if missing:
         older: dict[int, list] = {}
         for c in db.fetchall(
                 f"""SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE end_at<? AND clean=1 AND pct_clean>=? AND cost_clean>0
                     AND plan_id IN ({','.join('?' * len(missing))}) ORDER BY end_at DESC""",
                 (since, MIN_CLEAN_PCT, *missing)):
-            if tier_match(c):
+            if tier_match(c) and _measured(c):
                 older.setdefault(c["plan_id"], []).append(c)
         for plan_id, old in older.items():
-            through = old[0]["end_at"]
+            anchor = next((c for c in old if _anchor(c)), None)
+            if not anchor and any(_measured(c) for c in by_tier.get(plan_id, [])):
+                continue
+            through = (anchor or old[0])["end_at"]
             start, stop = _range(days, ts(through))
-            by_tier[plan_id] = [c for raw in old if raw["end_at"] >= start and (c := _clip(raw, start, stop))]
-            measured_through[plan_id] = through
+            prior = [c for raw in old if start <= raw["end_at"] <= through and (c := _clip(raw, start, stop))]
+            samples.append((plan_id, prior, through))
 
-    tiers = []
-    for plan_id, observations in by_tier.items():
+    tiers = {}
+    for plan_id, observations, through in samples:
         plan = plans[plan_id]
         tier_cycles = [c for c in observations if _measured(c)]
         visible = [c for c in tier_cycles if is_admin or c["credential_id"] in ids]
@@ -498,7 +580,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         spans = _spans(tier_cycles)
         possible, possible_tokens, confidence = project(tier_cycles, caps, spans, plan["provider"], plan["tier"])
         expected = {k for cid, current in account_plans.items() if current["plan_id"] == plan_id for k in epochs.get(cid, {})}
-        historical = plan_id in measured_through
+        historical = through is not None
         limited = (historical or possible is None or _limited(caps, expected, plan["provider"])
                    or any(c["events"] and not c["clean"] for c in observations))
         visible_spans = _spans(visible)
@@ -510,7 +592,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             spans.update({k: s for k, s in visible_spans.items() if k.startswith("m:")})
         if not caps:
             continue
-        tiers.append({
+        tier = {
             "confidence": confidence, "limited": limited, "historical": historical,
             "plan_id": plan_id, "provider": plan["provider"], "provider_label": PROVIDER_LABELS.get(plan["provider"], plan["provider"]),
             "tier": plan["tier"], "label": plan["label"],
@@ -522,29 +604,38 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "models": _by_model(visible, visible_spans, plan["provider"], plan["tier"]),
             "peak_factor": rules.PEAK[plan["provider"]][1] if plan["provider"] in rules.PEAK else None,
             "possible_usd": _usd(possible), "possible_tokens": possible_tokens, "value_per_dollar": _ratio(possible, cost),
-            "published": catalog.published(plan), "measured_through": measured_through.get(plan_id),
-        })
+            "published": catalog.published(plan), "measured_through": through,
+        }
+        # Keep today's short limits intact. The dated comparison has its own
+        # workload, constraints and projections, never used in account totals.
+        if plan_id in tiers:
+            tiers[plan_id]["fallback"] = tier
+        else:
+            tiers[plan_id] = tier
 
     # A disabled account is not part of what the subscriptions cost or could deliver now.
     active = [a for a in out_accounts if not a["disabled"]]
     priced = [a for a in active if a["month"]["cost_usd"]]
     both = [a for a in priced if a["month"]["possible_usd"] is not None]
     measured = [a for a in active if a["month"]["possible_usd"] is not None]
+    tracked = [a for a in priced if a["month"]["realized_month_usd"] is not None]
+    utilized = [a for a in measured if a["month"]["realized_month_usd"] is not None]
     cost_all = sum(a["month"]["cost_usd"] for a in priced)
     return {
         "days": days,
         "admin": is_admin,
         "accounts": out_accounts,
-        "tiers": sorted(tiers, key=lambda t: (t["provider"], t["monthly_usd"] or 0)),
+        "tiers": sorted(tiers.values(), key=lambda t: (t["provider"], t["monthly_usd"] or 0)),
         "totals": {
             "cost_usd": round(cost_all, 2),
             "realized_usd": round(sum(a["month"]["realized_usd"] or 0 for a in out_accounts), 2),
             "possible_usd": round(sum(a["month"]["possible_usd"] for a in measured), 2) if measured else None,
             "value_per_dollar": _ratio(sum(a["month"]["possible_usd"] for a in both),
                                        sum(a["month"]["cost_usd"] for a in both)),
-            "realized_per_dollar": _ratio(sum(a["month"]["realized_month_usd"] for a in priced), cost_all),
-            "utilization": _ratio(sum(a["month"]["realized_month_usd"] for a in measured),
-                                  sum(a["month"]["available_usd"] for a in measured)),
+            "realized_per_dollar": _ratio(sum(a["month"]["realized_month_usd"] for a in tracked),
+                                          sum(a["month"]["cost_usd"] for a in tracked)),
+            "utilization": _ratio(sum(a["month"]["realized_month_usd"] for a in utilized),
+                                  sum(a["month"]["available_usd"] for a in utilized)),
         },
         "offers": [{"provider": o.provider, "label": o.label, "factor": o.factor, "models": o.models, "url": o.url,
                     "start": o.starts_at, "end": o.ends_at}
@@ -579,7 +670,7 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
     # The valuation and offer chips use only the selected dates.
     def valuation(c):
         measured = _clip(c, start, end)
-        if not measured:
+        if not measured or not measured["clean"] or _mixed_credit(measured):
             return {"capacity_usd": None, "offer_usd": None}
         value = round(measured["cost_clean"] * 100 / measured["pct_clean"]) if _measured(measured) else None
         return {"capacity_usd": _usd(value), "offer_usd": _usd(measured["cost_offer"])}
