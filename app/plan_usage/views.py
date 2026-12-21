@@ -5,8 +5,10 @@ cycles' API-equivalent cost (and tokens) over the percent they moved, summed
 before dividing so small cycles weigh little. A plan's monthly value is its
 long windows' capacity times how often they reset in a month (the tightest
 one, summed over separately metered groups). Quota a provider gives back
-early (a reset card, ChatGPT's reset) is a bonus: valued apart, it widens
-what an account could have used, never the plan's value. Everyone sees tier figures, a
+early (a reset card, ChatGPT's reset) or stretches for a while (rules.OFFERS)
+is a bonus: valued apart, it widens what an account could have used, never
+the plan's value. The same quota buys different amounts of different models,
+so a plan's figure follows what was used; model_values tells them apart. Everyone sees tier figures, a
 property of the plan; accounts, what they used and what they cost, only
 their owner and admins.
 """
@@ -18,7 +20,7 @@ import math
 import time
 
 from .. import accounts, db
-from . import catalog, changes, fetch, reports
+from . import catalog, changes, fetch, reports, rules
 from .cycles import PLAN_COST, PLAN_USAGE, iso, ts
 from .windows import same_plan, split_key
 
@@ -26,6 +28,12 @@ MIN_CLEAN_PCT = 5.0
 MONTH = 30.44 * 86400
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _CONFIDENCE = ("low", "medium", "high")
+# A model under this share of the cost is a trace: its own rate would be noise.
+_TRACE = 0.02
+# A day is on one model when at least this much of its cost is.
+_ALONE = 0.95
+# How far off a model's rate may be (one standard error) and still be shown.
+_MAX_ERROR = 0.2
 # Tier capacity fields that sum the donors' own cycles: admins only.
 _DONOR_FIELDS = ("mix", "spread", "pct_measured", "cycles")
 
@@ -49,16 +57,94 @@ def _ratio(a, b) -> float | None:
     return round(a / b, 3) if a is not None and b else None
 
 
-def _per_window(cycles: list, pct: float) -> dict:
-    def per100(field: str) -> int:
-        return round(sum(int(c[field] or 0) for c in cycles) * 100 / pct)
+def _parts(c) -> list[dict]:
+    """A cycle's measured days (cycles.PART_PCT points or more each). A cycle
+    from before they were kept is one, dated by its last reading."""
+    parts = json.loads(c["parts"] or "[]")
+    if parts:
+        return parts
+    tok = [int(c[f] or 0) for f in ("tok_in", "tok_cache_read", "tok_cache_write", "tok_out")]
+    cost = int(c["cost_clean"] or 0)
+    return [{"day": c["end_at"][:10], "pct": c["pct_clean"], "cost": cost, "tok": tok,
+             "mix": {m: [v, round(sum(tok) * v / cost)] for m, v in json.loads(c["model_mix"] or "{}").items()} if cost else {}}]
 
+
+def _per_window(parts: list[dict]) -> dict:
+    pct = sum(p["pct"] for p in parts)
     return {
-        "usd": _usd(per100("cost_clean")),
-        "tokens": {name: per100(field) for name, field in (
-            ("input", "tok_in"), ("cache_read", "tok_cache_read"),
-            ("cache_write", "tok_cache_write"), ("output", "tok_out"))},
+        "usd": _usd(round(sum(p["cost"] for p in parts) * 100 / pct)),
+        "tokens": {name: round(sum(p["tok"][i] for p in parts) * 100 / pct)
+                   for i, name in enumerate(("input", "cache_read", "cache_write", "output"))},
     }
+
+
+def _solve(a: list[list[float]]) -> list[list[float]] | None:
+    """The inverse of a small symmetric matrix, or None when it has none."""
+    n = len(a)
+    m = [[*row, *(1.0 if i == j else 0.0 for j in range(n))] for i, row in enumerate(a)]
+    for i in range(n):
+        top = max(range(i, n), key=lambda r: abs(m[r][i]))
+        if abs(m[top][i]) <= 1e-9 * abs(a[i][i] or 1):
+            return None
+        m[i], m[top] = m[top], m[i]
+        m[i] = [v / m[i][i] for v in m[i]]
+        for r in range(n):
+            if r != i and m[r][i]:
+                m[r] = [v - m[r][i] * w for v, w in zip(m[r], m[i])]
+    return [row[n:] for row in m]
+
+
+def model_values(parts: list[dict]) -> dict[str, dict]:
+    """What 100% of a window is worth on each model: {model: {usd, tokens,
+    pct, confidence}}. Days on one model say it directly. Mixed days are
+    split by least squares, percent = sum(cost of a model x its rate), each
+    day weighted by its size; on one model that is the plain ratio. A model
+    whose rate the days cannot pin down is left out."""
+    cost, tokens = {}, {}
+    for p in parts:
+        for model, (micros, n) in p["mix"].items():
+            cost[model] = cost.get(model, 0) + micros
+            tokens[model] = tokens.get(model, 0) + n
+    total = sum(cost.values())
+    names = [m for m in cost if m and cost[m] >= _TRACE * total]
+    rows = []
+    for p in parts:
+        seen = [p["mix"].get(m, (0, 0))[0] for m in names]
+        if sum(seen) > 0 and p["pct"] > 0:
+            # A trace's cost goes with the models it ran beside.
+            rows.append(([v * p["cost"] / sum(seen) for v in seen], p["pct"], p["cost"]))
+    found: dict[str, tuple[float, float]] = {}
+    keep = list(range(len(names)))
+    while len(keep) > 1 and len(rows) > len(keep):
+        inverse = _solve([[sum(x[i] * x[j] / size for x, _, size in rows) for j in keep] for i in keep])
+        if inverse is None:
+            break
+        b = [sum(x[i] * pct / size for x, pct, size in rows) for i in keep]
+        rates = [sum(v * w for v, w in zip(line, b)) for line in inverse]
+        worst = min(range(len(keep)), key=rates.__getitem__)
+        if rates[worst] <= 0:
+            keep.pop(worst)
+            continue
+        left = sum((pct - sum(x[i] * r for i, r in zip(keep, rates))) ** 2 / size for x, pct, size in rows) / (len(rows) - len(keep))
+        found = {names[i]: (r, math.sqrt(max(0.0, left * inverse[j][j])) / r) for j, (i, r) in enumerate(zip(keep, rates))}
+        break
+    out = {}
+    for i, model in enumerate(names):
+        alone = [(x[i], pct) for x, pct, size in rows if x[i] >= _ALONE * size]
+        if model in found and found[model][1] <= _MAX_ERROR:
+            rate, error = found[model]
+            pct = rate * sum(x[i] for x, _, _ in rows)
+            confidence = "high" if pct >= 150 and error <= 0.1 else "medium" if pct >= 20 else "low"
+        elif alone:
+            pct = sum(p for _, p in alone)
+            rate = pct / sum(c for c, _ in alone)
+            confidence = _confidence(pct, [c / p for c, p in alone])
+        else:
+            continue
+        if pct >= MIN_CLEAN_PCT:
+            out[model] = {"usd": round(1e-4 / rate, 4), "tokens": round(100 / rate * tokens[model] / cost[model]),
+                          "pct": pct, "confidence": confidence}
+    return out
 
 
 def _confidence(pct: float, each: list) -> str:
@@ -84,7 +170,7 @@ def capacity(cycles: list) -> dict | None:
         for model, micros in json.loads(c["model_mix"] or "{}").items():
             mix[model] = mix.get(model, 0) + int(micros)
     return {
-        **_per_window(good, pct),
+        **_per_window([p for c in good for p in _parts(c)]),
         "min_tokens": min(lows) if len(lows) >= 2 else None,
         "units": round(sum(c["used_clean"] for c in metered) * 100 / metered_pct, 1) if metered_pct else None,
         "pct_measured": round(pct, 1),
@@ -158,6 +244,38 @@ def _possible(windows: dict[str, dict], spans: dict[str, float]) -> tuple[int | 
     return sum(value for value, _ in groups.values()), tokens
 
 
+def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -> list[dict]:
+    """What the plan is worth spent on one model: per window, and a month at
+    full use. A model held to a share of the weekly limit gets that share."""
+    found: dict[str, dict] = {}
+    for k in dict.fromkeys(c["k"] for c in cycles if not c["k"].startswith("m:")):
+        mine = [c for c in cycles if c["k"] == k and c["pct_clean"] >= MIN_CLEAN_PCT]
+        for model, value in model_values([p for c in mine for p in _parts(c)]).items():
+            found.setdefault(model, {})[k] = {**value, "label": window_label(k), "rolling": any(c["rolling"] for c in mine)}
+    out = []
+    for model, windows in found.items():
+        share = rules.model_share(provider, tier, model)
+        usd, tokens = _possible({k: {"usd": w["usd"] * (share if (spans.get(k) or 0) >= 7 * 86400 else 1),
+                                     "tokens": {"all": w["tokens"] * share}, "rolling": w["rolling"]}
+                                 for k, w in windows.items()}, spans)
+        long = [w["confidence"] for k, w in windows.items() if (spans.get(k) or 0) >= 7 * 86400]
+        out.append({"model": model, "share": share, "possible_usd": _usd(usd), "possible_tokens": tokens["all"] if tokens else None,
+                    "confidence": min(long, key=_CONFIDENCE.index) if long else "low",
+                    "windows": {k: {f: w[f] for f in ("label", "usd", "tokens", "confidence")} for k, w in windows.items()}})
+    return sorted(out, key=lambda m: -(m["possible_usd"] or 0))
+
+
+def _offered(cycles: list, spans: dict[str, float], since: str) -> int:
+    """Use that offers covered since `since` (USD micros), per group on its
+    long window with the most of it."""
+    groups: dict[str, int] = {}
+    for k, span in spans.items():
+        if span >= 7 * 86400 and not k.startswith("m:"):
+            group = split_key(k)[0]
+            groups[group] = max(groups.get(group, 0), sum(int(c["cost_offer"] or 0) for c in cycles if c["k"] == k and c["end_at"] >= since))
+    return sum(groups.values())
+
+
 def _bonus(cycles: list, caps: dict[str, dict], spans: dict[str, float], since: str) -> tuple[int, int]:
     """Early resets since `since` and the quota they gave back (USD micros at
     measured capacity), on the long fixed windows the monthly value uses. One
@@ -182,44 +300,49 @@ def _account_name(row, extra: dict) -> str:
 
 _CYCLE_COLUMNS = ("credential_id, provider, plan_id, plan, start_kind, k, reset_at, span, start_at, end_at, closed, rolling, clean, "
                   "pct_total, pct_clean, used_clean, cost_total, cost_clean, tok_in, tok_cache_read, tok_cache_write, "
-                  "tok_out, events, unmetered, offsite_pct, peak_share, model_mix, reset_pct")
+                  "tok_out, events, unmetered, offsite_pct, peak_share, model_mix, reset_pct, cost_offer, parts")
 
 
-def _series(rows: list, model: str | None, private: bool) -> dict:
+def _series(parts: list[dict], private: bool, minimum: float = 0) -> dict:
+    """An estimate over all the parts, and one per day they end on."""
     def estimate(group):
-        moved = sum(c["pct_clean"] for c in group)
-        result = _per_window(group, moved)
+        result = _per_window(group)
         values = {"usd": result["usd"], "tokens": sum(result["tokens"].values())}
         if private:
-            values["measured_pct"] = round(moved, 2)
+            values["measured_pct"] = round(sum(p["pct"] for p in group), 2)
             values["cache_share"] = _ratio(result["tokens"]["cache_read"], values["tokens"])
         return values
 
     daily: dict[str, list] = {}
-    for c in rows:
-        daily.setdefault(c["end_at"][:10], []).append(c)
-    return {
-        "model": model, **estimate(rows),
-        **({"cycles": len(rows)} if model else {}),
-        "confidence": _confidence(sum(c["pct_clean"] for c in rows),
-                                  [c["cost_clean"] * 100 / c["pct_clean"] for c in rows]),
-        "points": [{"day": day, **estimate(group), "open": any(not c["closed"] for c in group)}
-                   for day, group in daily.items()],
-    }
+    for p in parts:
+        daily.setdefault(p["day"], []).append(p)
+    return {**(estimate(parts) if parts else {}),
+            "points": [{"day": day, **estimate(group), "open": any(p["open"] for p in group)}
+                       for day, group in sorted(daily.items()) if sum(p["pct"] for p in group) >= minimum]}
 
 
-def _history_series(rows: list, *, private: bool = False) -> list[dict]:
-    groups: dict[str | None, list] = {None: rows}
-    for c in rows:
-        mix = json.loads(c["mix"]) if c["mix"] else {}
-        if len(mix) == 1:
-            model, cost = next(iter(mix.items()))
-            if model and cost == c["cost_clean"] and cost > 0:
-                groups.setdefault(model, []).append(c)
-    return [_series(group, model, private) for model, group in groups.items()]
+def _history_series(rows: list, since: str, *, private: bool = False) -> list[dict]:
+    parts = []
+    for i, c in enumerate(rows):
+        mine = _parts(c)
+        # Only a cycle's last day still moves.
+        parts += [{**p, "cycle": i, "open": not c["closed"] and p is mine[-1], "mix": p["mix"] if c["visible"] else {}}
+                  for p in mine if p["day"] >= since[:10] and p["pct"] > 0]
+    if not parts:
+        return []
+    out = [{"model": None, **_series(parts, private, MIN_CLEAN_PCT),
+            "confidence": _confidence(sum(p["pct"] for p in parts), [c["cost_clean"] * 100 / c["pct_clean"] for c in rows])}]
+    values = model_values(parts)
+    for model, value in sorted(values.items(), key=lambda v: -v[1]["pct"]):
+        # A mixed day shows no one model's rate: only days on this one are points.
+        alone = [p for p in parts if p["cost"] and p["mix"].get(model, (0, 0))[0] >= _ALONE * p["cost"]]
+        out.append({"model": model, **_series(alone, private, MIN_CLEAN_PCT), "usd": value["usd"], "tokens": value["tokens"],
+                    "confidence": value["confidence"],
+                    "cycles": len({p["cycle"] for p in parts if p["mix"].get(model, (0, 0))[0] >= _TRACE * p["cost"] > 0})})
+    return out
 
 
-def _account_history(rows: list) -> list[dict]:
+def _account_history(rows: list, since: str) -> list[dict]:
     # The list price says nothing about who received a promotion. Keep
     # different billing periods apart even when the tier did not change.
     periods: dict[tuple[int, int | None], list] = {}
@@ -234,24 +357,25 @@ def _account_history(rows: list) -> list[dict]:
             "start": period["started_at"], "end": period["ended_at"],
             "price_usd": _usd(period["price_micros"]), "period_months": period["period_months"] or 1,
             "monthly_usd": _usd(catalog.monthly_cost(period, None)),
-            "cycles": len(group), "series": _history_series(group, private=True),
+            "cycles": len(group), "series": _history_series(group, since, private=True),
         })
-    return out
+    return [p for p in out if p["series"]]
 
 
 def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
-    """Tier capacity by last observation day, never carried into missing days.
+    """Tier capacity by the day it was measured on, never carried into missing
+    days. A weekly window has a point for every day that moved it enough
+    (cycles.PART_PCT), like a five-hour one, not one per week.
 
     Independent meters may finish on different days. Keep them separate so
-    an absent group cannot look like a quota cut. A model's cost share is
-    not its quota share: only one priced model can explain a model estimate.
+    an absent group cannot look like a quota cut.
     """
     today = iso(time.time())[:10]
     since = iso(ts(today + "T00:00:00Z") - (days - 1) * 86400) if days else ""
     rows = db.fetchall(
         """SELECT c.plan_id, c.k, c.end_at, c.closed, c.pct_clean, c.cost_clean,
-                  c.tok_in, c.tok_cache_read, c.tok_cache_write, c.tok_out,
-                  CASE WHEN ? OR a.id IS NOT NULL THEN c.model_mix END AS mix,
+                  c.tok_in, c.tok_cache_read, c.tok_cache_write, c.tok_out, c.model_mix, c.parts,
+                  CASE WHEN ? OR a.id IS NOT NULL THEN 1 ELSE 0 END AS visible,
                   a.id AS account_id, cp.id AS period_id, cp.started_at, cp.ended_at, cp.price_micros, cp.period_months
            FROM quota_cycles c JOIN sub_plans p ON p.id=c.plan_id AND p.provider=c.provider
            LEFT JOIN credentials a ON a.id=c.credential_id AND (? OR a.donated_by=?)
@@ -267,10 +391,11 @@ def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
         meters.setdefault((c["plan_id"], c["k"]), []).append(c)
     tiers: dict[int, list] = {}
     for (plan_id, k), group in meters.items():
-        tiers.setdefault(plan_id, []).append({
-            "k": k, "label": window_label(k),
-            "series": _history_series(group), "accounts": _account_history(group),
-        })
+        series = _history_series(group, since)
+        if series and series[0]["points"]:
+            tiers.setdefault(plan_id, []).append({
+                "k": k, "label": window_label(k), "series": series, "accounts": _account_history(group, since),
+            })
     return {"tiers": tiers, "today": today, "threshold": changes.MIN_CHANGE}
 
 
@@ -358,8 +483,9 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
         scale = MONTH / max(86400, min(days * 86400, time.time() - start))
         used_month = round(used * scale)
         resets, bonus = _bonus(own_cycles, caps, spans, since)
+        offered = _offered(own_cycles, spans, since)
         # Bonus quota could be used on top of the plan's own.
-        available = possible + round(bonus * scale) if possible is not None else None
+        available = possible + round((bonus + offered) * scale) if possible is not None else None
         # Rises outside Fuse are gross; small falls between them net out of pct_total.
         moved = sum(max(c["pct_total"], c["offsite_pct"]) for c in own_cycles)
         out_accounts.append({
@@ -391,7 +517,7 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
                 "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
                 "value_per_dollar": _ratio(possible, cost), "realized_month_usd": _usd(used_month),
                 "realized_per_dollar": _ratio(used_month, cost), "utilization": _ratio(used_month, available),
-                "available_usd": _usd(available), "bonus_resets": resets, "bonus_usd": _usd(bonus),
+                "available_usd": _usd(available), "bonus_resets": resets, "bonus_usd": _usd(bonus), "offer_usd": _usd(offered),
             },
             "offsite_share": _ratio(sum(c["offsite_pct"] for c in own_cycles), moved),
             "unmetered_share": _ratio(sum(c["unmetered"] for c in own_cycles), sum(c["events"] for c in own_cycles)),
@@ -441,6 +567,8 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "accounts": len({c["credential_id"] for c in tier_cycles if c["credential_id"] is not None}),
             "windows": {k: {**cap, "label": window_label(k), "span": spans.get(k)} for k, cap in caps.items()},
             "by_window": by_window(caps),
+            "models": _by_model([c for c in tier_cycles if is_admin or c["credential_id"] in ids], spans, plan["provider"], plan["tier"]),
+            "peak_factor": rules.PEAK[plan["provider"]][1] if plan["provider"] in rules.PEAK else None,
             "possible_usd": _usd(possible), "possible_tokens": possible_tokens, "value_per_dollar": _ratio(possible, cost),
             "published": catalog.published(plan), "measured_through": measured_through.get(plan_id),
         })
@@ -473,6 +601,9 @@ def page(user_id: int, is_admin: bool, days: int = 30) -> dict:
             "utilization": _ratio(sum(a["month"]["realized_month_usd"] for a in measured),
                                   sum(a["month"]["available_usd"] for a in measured)),
         },
+        "offers": [{"provider": o.provider, "label": o.label, "factor": o.factor, "models": o.models, "url": o.url,
+                    "start": o.starts_at, "end": o.ends_at}
+                   for o in rules.offers() if o.starts_at <= iso(time.time())],
         "catalog": [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
                      "monthly_usd": _usd(catalog.monthly_cost(None, p)), "confirmed": bool(p["confirmed"])}
                     for p in plans.values()],
@@ -516,7 +647,8 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
             "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if c["pct_clean"] >= MIN_CLEAN_PCT else None,
             "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
             "peak_share": c["peak_share"], "plan": c["plan"], "start_kind": c["start_kind"], "reset_pct": c["reset_pct"],
-        } for c in cycles],
+            "offer_usd": _usd(c["cost_offer"]),
+        } for c in cycles if c["pct_total"] or c["events"]],
         "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
                     for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],
         "usage": reports.breakdown(cred_id, start, end, plan_only=True),

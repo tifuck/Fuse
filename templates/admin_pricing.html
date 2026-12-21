@@ -94,5 +94,31 @@
     </form>
     </details>
   </section>
+
+  <section class="uz-card" id="offers" aria-labelledby="offers-title">
+    <header class="uz-card-head">
+      <div><h2 id="offers-title">Limited-time offers</h2><p class="uz-sub">When a provider makes quota go further for a while, Plans counts that use at the standard rate, so the plan does not look bigger than it is.</p></div>
+    </header>
+    <p class="uz-note">Resets need no entry: Plans sees them in the quota readings. Add an offer when a provider doubles limits or halves what use counts. 2 means quota lasts twice as long. Adding or removing one measures past cycles again within a few minutes.</p>
+    <div class="uz-table-wrap">
+      <table class="uz-table">
+        <thead><tr><th scope="col">Provider</th><th scope="col">Offer</th><th scope="col">Models</th><th scope="col">From (UTC)</th><th scope="col">Until (UTC)</th><th scope="col" class="num">Quota goes</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>{% for o in plan_offers %}<tr><td data-label="Provider">{{ provider_types.get(o.provider, o.provider) }}</td><td data-label="Offer">{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">{{ o.label }}</a>{% else %}{{ o.label }}{% endif %}</td><td data-label="Models" class="mono">{{ o.models or 'All' }}</td><td data-label="From (UTC)" class="mono">{{ o.starts_at[:16]|replace('T', ' ') }}</td><td data-label="Until (UTC)" class="mono">{{ o.ends_at[:16]|replace('T', ' ') }}</td><td data-label="Quota goes" class="mono num">{{ '%g'|format(o.factor) }}× as far</td><td>{% if o.id %}<form method="post" action="/admin/plans/offers/delete" data-confirm="Delete the {{ o.label }} offer?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="offer_id" value="{{ o.id }}"><button class="btn danger sm" type="submit">Delete</button></form>{% else %}<span class="badge">built in</span>{% endif %}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <details class="uz-plan">
+    <summary><strong>Add an offer</strong></summary>
+    <form method="post" action="/admin/plans/offers" class="uz-price-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select></label>
+      <label>Name <input type="text" name="label" required maxlength="80" placeholder="Holiday 2x usage"></label>
+      <label class="uz-wide">Models <input type="text" name="models" maxlength="255" placeholder="All models, or parts of names: fable, gpt-6.3"></label>
+      <label>From (UTC) <input type="datetime-local" name="starts_at" required></label>
+      <label>Until (UTC) <input type="datetime-local" name="ends_at" required></label>
+      <label>Quota goes (×) <input type="number" name="factor" min="1.01" max="100" step="0.01" value="2" required></label>
+      <button type="submit" class="btn sm">Add offer</button>
+    </form>
+    </details>
+  </section>
 </div>
 {% endblock %}

@@ -69,12 +69,16 @@ complete and pins routing with a golden table.
   account's `usage_events` into `quota_cycles`: per window cycle, the percent
   moved and the API-equivalent cost and tokens behind it. A cycle counts
   toward capacity only with at least 5 percentage points of clean movement
-  (unexplained rises of 2+ points removed, ≤5% missing/partial requests,
-  all tokens priced, same plan, nothing after 100%); a fixed window starts at
-  0% only if the account was already watched then, a rolling one is measured
-  from a cold start for one span. OpenCode Go calls its 5-hour window rolling
-  but fixes its deadline on first use. Count the opening second even if the
-  first percentage rounds to zero. In Plans, Go's reported per-request list
+  (unexplained rises of 2+ points and stretches with unpriced usage removed,
+  ≤5% missing/partial requests, same plan, nothing after 100%, nor the stretch
+  that reached it once half the window is measured: requests in flight overrun
+  the limit); a fixed window starts at 0% only if the account was already
+  watched then. Every 5-hour window seen on prod is fixed from its first use
+  (Kimi's from a fixed grid), whatever the provider calls it: rolling is only a
+  window whose reset time keeps moving while in use (`_drifts`), measured from
+  a cold start for one span. An idle window (0%, no reset time or one that
+  moves with the clock) is no cycle (`_started`). Count the opening second even
+  if the first percentage rounds to zero. In Plans, Go's reported per-request list
   cost takes precedence over an automatic price, not over a manual price.
   Use that falls before its reset (a reset
   card, an upgrade) or a new plan name splits a cycle (`start_kind`), so both
@@ -93,6 +97,19 @@ complete and pins routing with a golden table.
   their tier. A tier with no clean cycles in the range shows its last measured
   stretch of the range's length, dated (`measured_through`), so a plan an
   account upgraded from stays comparable.
+  `rules.py` holds what providers publish about how quota is charged: `OFFERS`
+  (2x weeks and the like, plus the admin's own from `plan_offers`,
+  /admin/pricing#offers), `PEAK` hours, models `OUTSIDE_PLAN` (Fable on Claude
+  Pro runs on paid credits) and `MODEL_SHARE` (half the week for Fable on Max).
+  `cost_clean` and the `tok_` columns count usage at the standard, off-peak
+  rate; `cost_total` is what it cost and `cost_offer` what an offer covered (a
+  bonus, like a reset). Changing an offer measures every kept cycle again. Give
+  an offer only a published factor. Tests run with no offers or peak hours
+  (`tests/core/plans/conftest.py`).
+  The same quota buys different amounts of different models: a tier's figure
+  follows the mix used, and `views.model_values` splits it by least squares over
+  the cycles' `parts` (days of 10+ points). Checked on prod 2026-12-21: Claude
+  Max is 5.0x Pro on Opus, as published, and Fable gets about half of Opus.
   Antigravity is matched on its tier id (both Ultra tiers share one name),
   rereads it every 6 h and when use falls, and each of its metered groups
   counts only its own models' usage. `sub_plans` is the tier catalog
@@ -110,13 +127,14 @@ complete and pins routing with a golden table.
   Model-only meters never add to account capacity. A window's low token
   estimate needs two clean cycles of 20+ points and isn't a guaranteed floor.
 - Plans › History (`/plans/history.json`): read retained clean cycles, not the
-  Usage page's per-user totals. A point uses cycles ending on that UTC day,
+  Usage page's per-user totals. A point sums the cycles' `parts` of that UTC
+  day, so a weekly window has points like a 5-hour one, not one per week,
   scaled to 100% after summing costs, token components and clean movement.
-  A live cycle's point moves with its last reading. No points before data or
-  across gaps. Compare may sum independent groups, but History keeps meters
+  A live cycle's last point moves with its last reading. All windows of a plan
+  share one date axis. No points before data; a faint line crosses gaps. Compare may sum independent groups, but History keeps meters
   separate: their cycles need not end together. Only owners and admins see
-  model estimates from their visible accounts; a cycle with several priced
-  models contributes to the tier but never to an individual model. API prices
+  model estimates from their visible accounts; mixed days inform a model's
+  estimate but only days on one model are its points. API prices
   can be revised for retained readings; older cycles are not price snapshots.
   Full rebuilds preserve the cycle straddling the reading retention cutoff.
   By account splits each meter by visible credential and historical plan period,
